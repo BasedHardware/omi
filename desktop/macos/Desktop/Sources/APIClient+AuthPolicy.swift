@@ -48,6 +48,19 @@ extension APIClient {
     }
   }
 
+  /// Every request belongs to the account whose credential it carries, whether
+  /// or not its caller named one: it is replayed only with that account's
+  /// credential, and its response is dropped once another account is signed in.
+  nonisolated func boundToCredentialOwner(_ authPolicy: RequestAuthPolicy, of request: URLRequest) -> RequestAuthPolicy
+  {
+    guard authPolicy.expectedAuthOwnerId == nil,
+      let header = request.value(forHTTPHeaderField: "Authorization"), header.hasPrefix("Bearer ")
+    else { return authPolicy }
+    var bound = authPolicy
+    bound.expectedAuthOwnerId = AuthService.tokenOwnerId(from: String(header.dropFirst("Bearer ".count)))
+    return bound
+  }
+
   /// Resolves the single owner authority for a request before any token lookup
   /// or network I/O. Supplying both forms is allowed only when they identify
   /// the same owner; a caller must never be able to pair owner A's precondition

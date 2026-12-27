@@ -1,3 +1,8 @@
+// The settings sidebar: section navigation plus its search model.
+//
+// Search is metadata-driven (keywords per SettingsSection) rather than
+// text-matching the views, so a settings row stays discoverable by concept even
+// when its on-screen title does not contain the search term.
 import OmiTheme
 import SwiftUI
 
@@ -97,10 +102,6 @@ struct SettingsSearchItem: Identifiable {
       subtitle: "Improve recognition of names, brands, and technical terms",
       keywords: ["vocabulary", "words", "custom words", "dictionary"], section: .transcription,
       icon: "waveform", settingId: "transcription.vocabulary"),
-    SettingsSearchItem(
-      name: "Local VAD Gate", subtitle: "Skip silence to reduce transcription cost",
-      keywords: ["vad", "silence", "gate", "cost", "deepgram"], section: .transcription,
-      icon: "waveform", settingId: "transcription.vadgate"),
     SettingsSearchItem(
       name: "Silent Type", subtitle: "Keeps what you dictate with Omi Type out of the chat",
       keywords: ["silent", "type", "dictation", "voice typing", "private", "chat context"],
@@ -208,12 +209,6 @@ struct SettingsSearchItem: Identifiable {
       name: "Upgrade Plan", subtitle: "Buy Omi Pro",
       keywords: ["upgrade", "buy", "pricing", "checkout", "omi pro", "pro"], section: .planUsage,
       icon: "creditcard", settingId: "planusage.purchase"),
-
-    // Referral
-    SettingsSearchItem(
-      name: "Refer a Friend", subtitle: "Share one free month of Omi Pro",
-      keywords: ["refer", "referral", "friend", "gift", "free month", "share link"],
-      section: .referral, icon: "gift", settingId: "referral.link"),
 
     // About
     SettingsSearchItem(
@@ -393,7 +388,6 @@ enum SettingsSidebarRoutes {
     .permissions,
     .shortcuts,
     .advanced,
-    .referral,
     .about,
   ]
 }
@@ -574,7 +568,6 @@ struct SettingsSidebarItem: View {
     case .floatingBar: return "sparkles"
     case .shortcuts: return "keyboard"
     case .advanced: return "cpu"
-    case .referral: return "gift"
     case .about: return "info.circle"
     case .permissions: return PermissionNavSymbol.outline
     }
@@ -634,49 +627,6 @@ struct SettingsSidebarItem: View {
         )
       }
     }
-  }
-}
-
-// MARK: - Settings Subsection Item
-struct SettingsSubsectionItem: View {
-  let subsection: SettingsContentView.AdvancedSubsection
-  let isSelected: Bool
-  let iconWidth: CGFloat
-  let onTap: () -> Void
-
-  @State private var isHovered = false
-
-  var body: some View {
-    Button(action: onTap) {
-      HStack(spacing: OmiSpacing.sm) {
-        // Indentation spacer
-        Spacer()
-          .frame(width: iconWidth + 12)
-
-        Image(systemName: subsection.icon)
-          .scaledFont(size: OmiType.body)
-          .foregroundColor(SettingsSelection.rowIcon(isSelected: isSelected))
-          .frame(width: 16)
-
-        Text(subsection.rawValue)
-          .scaledFont(size: OmiType.body, weight: SettingsSelection.rowWeight(isSelected: isSelected))
-          .foregroundColor(Ink.primary)
-
-        Spacer()
-      }
-      .padding(.horizontal, OmiSpacing.md)
-      .padding(.vertical, OmiSpacing.sm)
-      .contentShape(Rectangle())
-      .background(
-        RoundedRectangle(cornerRadius: SettingsGlassMetrics.controlRadius, style: .continuous)
-          .fill(SettingsSelection.rowFill(isSelected: isSelected, isHovering: isHovered))
-      )
-    }
-    .buttonStyle(.plain)
-    .onHover { hovering in
-      isHovered = hovering
-    }
-    .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
   }
 }
 

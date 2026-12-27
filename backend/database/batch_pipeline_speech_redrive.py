@@ -1,7 +1,6 @@
 """Explicit operator intents; a new recognizer preserves every spent paid token."""
 
 from copy import deepcopy
-from dataclasses import asdict
 from uuid import uuid4
 
 from config.policy import RecoveryPolicy
@@ -13,10 +12,16 @@ from config.batch_language_recovery import (
     REPAIR_EPOCH,
     REPAIR_PROVIDER,
 )
+from database.batch_pipeline_staging import (
+    result_attach_retirement_enabled,
+    retire_attached_result,
+    run_result_attach,
+)
 from database.batch_pipeline_policy import load_stage_policy, stage_in_transaction, record_policy_observations
 from database.batch_pipeline_terminal_empty import spent_canary
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_quarantine_recovery import RecoveryStore
+from database.batch_pipeline_legacy_period import record_period
 from utils.batch_pipeline.contracts import WorkResult, held_vad_census, held_result_allowed, worker_vad_speech
 from utils.batch_pipeline.recovery_disposition import STAGES, REASONS, padded_skipped
 from utils.batch_pipeline.scheduler import owner_key
@@ -255,7 +260,8 @@ class SpeechRedriveStore:
         record_policy_observations(observations)
         return result
 
-    def start(self, segment_id, token, plan_digest, now):
+    def start(self, segment_id, token, plan_digest, now, *, legacy_usage_period=None):
+        """``legacy_usage_period`` records a legacy funding decision (SCA-6157) with the intent."""
         _, policy = load_stage_policy(self.store, segment_id, 'recovery', server_flags=self.server_flags)
         if policy is None:
             return False
@@ -282,6 +288,7 @@ class SpeechRedriveStore:
                 return False
             marker.update(state='running', started_at=now)
             attempted(marker)
+            record_period(job, legacy_usage_period)
             tx.put('jobs', segment_id, job)
             return True
 
@@ -318,6 +325,8 @@ class SpeechRedriveStore:
         measured_held_vad_speech_seconds=None,
         independent_silence=False,
     ):
+        retirement = bool(result_uri) and result_attach_retirement_enabled()
+
         def commit(tx):
             job, binding = self.checked(tx, segment_id)
             existing = tx.get('results', segment_id)
@@ -331,8 +340,8 @@ class SpeechRedriveStore:
             ):
                 return False
             if marker.get('state') == 'completed':
-                return isinstance(result_uri, str) and job.get('result') == asdict(
-                    WorkResult(segment_id, result_uri, outcome)
+                return isinstance(result_uri, str) and WorkResult(segment_id, result_uri, outcome).matches_persisted(
+                    job.get('result')
                 )
             if marker.get('state') != 'running' or not self.terminal(job, existing, now):
                 return False
@@ -348,6 +357,7 @@ class SpeechRedriveStore:
                 return False
             job['measured_held_vad_speech_seconds'] = census
             if result_uri:
+                retire_attached_result(tx, job, segment_id, result_uri, enabled=retirement)
                 owner = tx.get('owners', owner_key(job['owner_id']))
                 owner['revision'] = owner.get('revision', 0) + 1
                 marker.update(state='completed', settled_at=now)
@@ -356,7 +366,7 @@ class SpeechRedriveStore:
                     ready_at=now,
                     merge_pending=True,
                     recovery_state='recovered',
-                    result=asdict(WorkResult(segment_id, result_uri, outcome)),
+                    result=WorkResult(segment_id, result_uri, outcome).to_dict(),
                 )
                 tx.put('owners', owner_key(job['owner_id']), owner)
             else:
@@ -366,4 +376,4 @@ class SpeechRedriveStore:
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return run_result_attach(self.store.run, commit, result_uri, enabled=retirement)

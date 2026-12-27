@@ -1,0 +1,15 @@
+# Explicit Release overlay only, after confirming the reader KSA binding.
+enabled: true
+mode: mirror
+replicas: 1
+service:
+  enabled: true
+sharedSecretName: prod-omi-backend-secrets
+settings: live
+redisSecret: prod-omi-backend-secrets
+firestoreServiceAccount: omi-pushd@based-hardware.iam.gserviceaccount.com
+custody: "off"
+appIntegrations:
+  mode: "off"
+# 13 x 28 MiB + 128 MiB reserve fits the default 512 MiB.
+maxSessions: 13

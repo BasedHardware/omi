@@ -35,8 +35,9 @@ it. At a new sync upload or recording reservation with `0 < percent < 100`,
 `config/policy/ramp.py` excludes an owner with more than 30 open items or
 more than 21,600 seconds of waiting audio. Explicit canaries follow the same
 rule. Open items are recent (six-hour) unfinished, non-quarantined batch units
-plus waiting `sync_backfill_pending` jobs and the sequencer's active legacy
-payload, deduplicated by job ID across the dispatch transition. Audio includes their known durations
+(the legacy `sync_backfill_pending` and sequencer collections were retired in
+Plan C C10/C11, so `read_owner_load` no longer counts legacy pending stock).
+Audio includes their known durations
 and the incoming upload's declared span. This catches both run 24's one 20-hour
 upload and run 25's 42 open units before they enter a typical-user ramp.
 Missing or invalid incoming WAL bounds are unknown audio, never zero. New
@@ -76,7 +77,20 @@ With several serving instances, the periodic ticks (the supervisor and metrics
 scrapes) run maintenance (staging reap, artifact cleanup, enrichment sweep,
 quarantine discovery, lease recovery and the result-ready drain) on one instance
 per 60-second Firestore lease in `{namespace}_leases`. Projection sweeps and
-gauge refreshes stay per instance. Explicit `POST /reconcile` and the
+local samplers stay per instance, except under `BATCH_PIPELINE_SWEEP_LEADER_ONLY`
+(default on; kill switch `false`): a periodic pass runs the
+projection sweep only on the holder of its own 60-second `serving_sweep` lease,
+apart from maintenance so a slow maintenance pass never sets the sweep's
+cadence. Commit and owner wakes, follow-up discovery and attempts (the fleet's
+capacity for rows no wake names), the held-owner drain and Record admission stay
+on every instance. Non-holders count `outcome=leader_skip` on
+`omi_batch_projection_stock_passes_total`. Fleet queue gauges use an independent
+20-second `queue_metrics` lease in the same store (default sample cadence 40s,
+60s export freshness bound). GPU queue queries use the 60s per-pod fallback
+because autoscaling also consumes per-pod freshness. Set
+`FIRESTORE_READ_LEVERS` entry `batch_metrics_oldest_leader` to 0 to restore
+per-instance sampling; see [queue sample ownership](runbooks/batch-queue-safety.md#fleet-queue-sample-ownership).
+Explicit `POST /reconcile` and the
 post-recovery drain always run. Every guarded step is already idempotent and
 transaction-fenced, so the lease saves reads and enqueues only. A lease-store
 error fails open to every instance running, and
@@ -91,7 +105,7 @@ backend's expected worker service-account email and Cloud Run invoker access.
 B's GPU chart uses its independent default-off worker switch, dedicated GPU pool,
 matching namespace/bucket/secret, and fresh per-pull capacity. Intake packs at
 most one hour; keep dedicated worker `BATCH_PIPELINE_UNIT_SECONDS` compatible
-with admitted units. Shared-live remains disabled and is not this deployment.
+with admitted units. The shared-live pool kind is retired and is not this deployment.
 
 Retire every pre-protocol intake revision and its outstanding requests before
 enabling a cohort; those revisions cannot recognize a durable batch route.
@@ -148,7 +162,7 @@ service endpoints, never Firebase-user endpoints. All POSTs include explicit
 `stage: prod|dev`; mismatches reject before claims. Admission flags are not worker
 RPC gates, so already accepted work drains after rollback.
 
-- `POST /pull`: `{stage, limit:1..32, pool:batch|live, capacity:PoolCapacity}`;
+- `POST /pull`: `{stage, limit:1..32, capacity:PoolCapacity}`;
   returns `{leases:[LeasedWork]}` using dataclass field names from contracts.
 - `POST /heartbeat`: `{stage, leases:[{segment_id,token}]}` (maximum32);
   returns `{accepted:[segment_id]}`. Renew every 20s; any lost/ambiguous token
@@ -157,14 +171,17 @@ RPC gates, so already accepted work drains after rollback.
   retry_after:{segment_id:seconds}}`. Rechecks current fresh restrictions or
   reserves the full-content audio upper bound with the existing stable-content
   backfill quota guard, immediately before GPU compute. The seal is lease-token
-  fenced and required for completion.
+  fenced and required for completion. A worker with Parakeet phrase boosting armed
+  sends `X-Omi-Phrase-Vocabulary: 1` and may also get
+  `vocabularies:{owner_id:{hash,phrases[<=100]}}` for owners with an allowed lease
+  (SCA-9157). It is a hint, never part of the receipt: loads run off the admission
+  executor, wait at most 0.25 s after every decision is final, and a miss omits the
+  owner. Without the header the response and its reads are unchanged.
 - `POST /complete`: `{stage,token,result:{segment_id,result_uri,outcome}}`;
   returns `{accepted:bool}`. Exact duplicate completion is idempotent.
 - `POST /redrive-dead`: `{stage,segment_id}`; redrives historical pending dead
   heads without skipping an ordered gap; returns `{accepted:bool}`.
 - `POST /fail`: `{stage,segment_id,token}`; returns `{accepted:bool}`.
-- `POST /gpu-idle`: `{stage,gpu_id,token}`; hardware owner only, after CUDA
-  quiescence. Expiry/completion never proves a shared GPU idle.
 - `POST /reconcile`: `{stage}`; bounded recovery/merge/projection/metrics.
 - `GET /metrics`: authenticated Prometheus export and bounded reconciliation.
 
@@ -221,7 +238,7 @@ platform suspends background work between requests.
 Before the first cohort, verify pending-age/owner-wait/jobs-per-second plus GPU
 utilization, actual full-chain latency/memory, correct client conversations and
 playback, content accounting/limits, lineage, deletion and restart/replay. Keep
-VAD compaction and shared-live off until their independent quality gates pass.
+VAD compaction stays off until its independent quality gate passes.
 
 
 ## All-vendor route selection (dormant)
@@ -236,17 +253,22 @@ Inside the cohort, selection reads `BATCH_VENDOR_ROUTE_TABLE` (schema in
 `vendor_route_contracts.RouteTable`), keeps the options code-owned capability admits
 (`config/stt_provider_policy.py`), skips unhealthy vendors, sends the GPU floor share
 (`gpu_floor_percent`, a stable owner bucket independent of the ramp) to GPU wherever GPU is
-capable, then takes the cheapest remaining route that is not failover-only. Soniox is
-failover-only. If no capable route is healthy, the unit still takes its first capable vendor
+capable, then takes the cheapest (or, for an ordered table, the first) remaining route that is not
+failover-only. `failover_only` is a per-table choice. Since 2026-12-25 (`he-soniox-1225`) Hebrew (`he`) starts on
+Soniox too, for uploads and for native recordings (`record_provider.TABLE_ROUTED_LANGUAGES`; other native
+recordings Parakeet cannot serve still start on Modulate, whatever their row says). Since 2026-12-18 (SCA-3656) the
+prod table starts CJK and code-switched audio (`und`, which is how `multi`/unknown units reach vendor selection,
+plus `zh`, `ko`, `yue`, `vi`, `th`) on Soniox, while Japanese (`ja`) joins every other language Parakeet cannot
+serve on Modulate (the provider stage's strict-VAD speech floor applies to both vendors). Until then
+`cjk-soniox-1214` started `ja` on Soniox as well. If no capable route is healthy, the unit still takes its first capable vendor
 route and the provider stage holds it with its audio. Selection never mints a vendor intent.
 
 | Lever | Effect |
 | --- | --- |
 | `BATCH_VENDOR_ROUTING_ENABLED=false` | Kill switch: every new admission takes today's routing. In-flight units finish on the route stamped at admission. |
 | `batch-vendor-routing` ramp percent (env fallback `BATCH_VENDOR_ROUTING_PERCENT`) | Owner share routed from the table. It uses the batch bucket and is clamped to the batch percent at read, and refused above it at write. |
-| `BATCH_VENDOR_ROUTING_UID_ALLOWLIST` | Explicit owners for a ramp step. |
-| `BATCH_VENDOR_ROUTING_SHADOW_PERCENT` | Decision computed and logged (`event=batch_vendor_route_shadow`), routing unchanged. |
 | `BATCH_VENDOR_ROUTE_TABLE` | The table. Invalid JSON or schema serves the last valid table in that process, else today's routing (`..._vendor_route_table_loads_total{outcome}`). |
+| `BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED=false` | Serves `BATCH_VENDOR_ROUTE_TABLE_PREVIOUS` (`soniox-unsupported-1127`: every language Parakeet cannot serve on Soniox) instead of the table; unset previous keeps the table. |
 
 **Ramp-name caveat.** A `_ramp` reader older than the `batch-vendor-routing` name rejects the
 whole document and serves last-known-good (legacy mode `on` on a cold start). Write that ramp
@@ -307,9 +329,8 @@ batch_pipeline_prod/dev before enablement:
 | --- | --- | --- |
 | jobs | priority, retry_started_at | first-failure age |
 | control | pN_active, pN_service, pN_batch_available_at | dedicated pull, N=0,1,2 |
-| control | pN_active, pN_service, pN_live_available_at | short live-pool pull, N=0,1,2 |
 
-These 14 additional composite declarations require production READY evidence;
+These eight additional composite declarations require production READY evidence;
 loopback tests do not prove serving index readiness. A single pull updates only
 one shard. Old global rings migrate in bounded recovery transactions; normal
 admission/pull never writes the global control document.
@@ -338,7 +359,7 @@ Merging config is not a deployment or a successful production E2E receipt.
 | `pusher.main` | No batch upload admission, serving-loop or dedicated-worker consumer; no pusher flag change |
 
 Intake and worker ceilings both stay at 3600 seconds, ASR/segmentation/VAD model
-batch stays 8, and shared-live stays off. All CPU admission/projection hosts use
+batch stays 8. All CPU admission/projection hosts use
 `based-hardware-batch-pipeline-staging` and the existing shared encryption-secret
 binding. The worker chart uses the same bucket and explicit customer data plane.
 The prod values intentionally leave `image.digest` empty: `gcp_diarizer.yml`
@@ -426,12 +447,13 @@ re-upload of the same content (`durable_status`) used to answer `failed` with
 looped. Kill switch `BATCH_PIPELINE_HELD_TERMINAL_STATUS_ENABLED` (default on)
 answers instead:
 
-- `completed` with an empty result and `reason_code: batch_unit_held` when every
+- `processing` with an empty result and `reason_code: batch_unit_held` when every
   failed unit is `failed_held` with no open `speech_redrive`,
   `terminal_disposition` or `silence_disposition` intent, and every other unit
-  is `committed`. Released apps ACK the WAL. A re-upload cannot change the
-  outcome, and the held unit's encrypted audio stays server-side for the
-  operator path above. Committed siblings are already projected; no
+  is `committed`. Phones retain their WALs without re-uploading or consuming
+  retry budget, with a five-minute poll hint even for an open surface. A server
+  artifact is not proof that the phone's independent copy may be released.
+  Committed siblings are already projected; no
   conversation ID is named. Nothing is written: the ledger, jobs and
   retention keep their held state.
 - `processing` when such an intent is open or a sibling is still in flight.
@@ -465,11 +487,12 @@ or `silence_disposition` intent still blocks it. Every other unit must have a
   recorded time, is never re-issued: its key may have expired, and that speech
   is outside the 7-day fair-use read anyway. Accounting returns nothing
   while any unit can still change, so an ineligible upload is never charged.
-- **Client.** The status poll and a re-upload answer `completed` with
+- **Client.** The status poll and a re-upload answer `processing` with
   `reason_code: batch_unit_held`, the partial result, and
-  `failed_segments` set to the held count. Released apps ACK the WAL. A
-  conversation the user has since deleted answers `conversation_deleted`, as
-  it does for a completed row.
+  `failed_segments` set to the held count and `poll_after_ms: 300000`. Phones
+  keep custody, including after 30 minutes; projected transcripts remain
+  visible independently. Deleting one projected sibling cannot acknowledge
+  unresolved siblings. Actual all-unit completion permits acknowledgement.
 - **Nothing else moves.** There is no provider call, and no job, intent,
   merge-head, owner-revision or retention write. The held units' encrypted
   audio stays for a reviewed redrive, and parked siblings keep
@@ -485,7 +508,45 @@ or `silence_disposition` intent still blocks it. Every other unit must have a
   held span. A completed row is never re-partialed. Partial writes are
   idempotent: a replay of the same state writes nothing.
 - **Rollback.** Setting the kill switch to false stops new partials. Existing
-  partial rows keep answering `completed` and can still upgrade.
+  partial rows keep answering `processing` and can still upgrade.
+
+### Metadata-proven missing artifacts
+
+`scripts/batch_pipeline_artifact_missing.py` is dry-run by default. It accepts
+only a fresh, owner/segment-bound, generation-pinned GCS metadata 404; no
+`alt=media`, decryption, provider call, completion or deletion. Its CAS keeps
+the unit `quarantined/failed_held`, records `artifact_disposition.state=missing`
+and adds a content-scoped repair hint. A client advertising
+`X-Omi-Custody-Repair-Protocol: 1` receives retryable
+`failed/batch_artifact_missing` and the original `total_files` count before
+either completed or partial handling. Other clients receive `processing` with
+five-minute polling and retain custody; they must never receive completion.
+Healthy siblings can still publish through the ordinary partial transaction.
+
+An exact-content re-upload retains the original ledger/job owner and bindings.
+Only absent spans are staged and requeued; projected jobs, projection receipts,
+processed segment IDs, paid recovery intents and charge checkpoints remain.
+The decoder must reproduce every original capture/duration boundary; changed
+input, privacy, ownership, open operator intents or decoder drift refuse the
+repair without acknowledgement. Native/provider record repairs are excluded.
+The capable client persists the original job and file count across restarts,
+keeps that bundle separate from new recordings, and sends `repair_job_id`.
+The server rejects a changed content ID (including a surviving subset) before
+ordinary admission. Missing local members hold the repair while unrelated new
+recordings can upload; they cannot establish that the lost bytes are recoverable.
+Already accepted audio may outlive the new-upload lookback: only an exact
+existing content/job-owner match crosses that age boundary, verified before
+any original-archive write. Normal stale uploads keep their age refusal.
+An already-ACKed phone WAL is not automatically resent merely because its bytes
+still exist: the phone cleared that job handle. Verify original archives or a
+separate client recovery path before promising recovery for those recordings.
+
+Roll the readers to every status-serving role before any operator apply.
+Applies remain off until a capable client is live. The rollout lead owns apply
+and deployment; a public app release needs David's separate authorization.
+Old readers can ACK held partials, so preserve the custody contract during
+rollback. Never infer audio presence
+from a missing metadata permission, timeout, or a new object generation.
 
 The record lane's capture listing (`list_audio_chunks(require_archive=True)`)
 raises when the raw-archive pack listing fails. It never returns only the
@@ -631,7 +692,7 @@ evidence, and provider failures stay held. There are no paid-intent resets.
 **Second multilingual provider — Soniox (ship on).**
 `config.stt_provider_policy.HELD_RECOVERY_SECOND_PROVIDER` names `soniox`.
 An ordinary held unit whose Modulate response is validated empty gets at most
-one Soniox `stt-async-v5` call inside the same `running` recovery intent,
+one Soniox `stt-async-v6` call inside the same `running` recovery intent,
 using the existing sync/operator or async/serving batch adapter. This includes
 short validation holds and oversized units; it no longer requires a long-speech
 handoff. Already-settled padded-empty outcomes do not spend another call.
@@ -812,12 +873,11 @@ persisted/ready receipts remain compatible with the synchronous path.
 
 Head priority splices the owner's earliest `merge_pending` job to the front of
 its existing priority queue when it is ready and found within a shared budget
-of 64 head-query/link reads per shard transaction. Duration, eligible unit kind
-and privacy must pass before any link changes; a head this pool cannot lease
-leaves FIFO intact. The selected job still pays its actual DRR cost, passes privacy checks, and respects
-fresh reservations, duration and shared-GPU capacity. It never steals a live
-lease, changes priority class, invents silence, or resolves an uncertain paid
-intent. Outside the bounded search it retains FIFO. Quarantine already removes
+of 64 head-query/link reads per shard transaction. Duration and privacy must
+pass before any link changes. A head the pool cannot lease leaves FIFO intact.
+The selected job still pays its actual DRR cost and respects fresh reservations.
+Head priority preserves the priority class and leaves uncertain paid intents
+to the existing recovery protocol. Outside the bounded search it retains FIFO. Quarantine already removes
 `merge_pending`, so a held quarantine unit is not an ordered-merge blocker;
 settled recovery re-enters the pending set. A slow leased head must finish or
 follow the existing fenced lease/recovery protocol.
@@ -954,6 +1014,39 @@ commit body:
   `fresh_first: true` and logs `event=batch_merge outcome=fresh_first` with the
   head state only.
 
+With the default-on `BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED`, a
+due GPU head can keep its original fresh stamp while queued. When the normal
+after-wait attempt holds a catch-up result at the depth cap, the transactional
+fresh gate may commit a later fresh result that has also waited long enough.
+The fresh transaction rechecks the queued head and the projection depth cap
+before selecting fresh work. If projection has freed capacity, the next
+drain resumes the normal after-wait order. Native recording siblings retain
+capture order. Set the switch to `false` to disable this retry.
+
+At a full depth cap, an aged GPU catch-up row may pass after it has waited at
+least six hours from `ready_at` (or `enqueued_at` for legacy rows without a
+ready clock). The default-on `BATCH_PIPELINE_MERGE_AGED_GPU_RELEASE_ENABLED`
+switch gates this exception; setting it to `false` keeps those rows held.
+Provider-route rows and recovered-release rows do not use this path. Each
+owner can release up to 16 aged rows during a 16-minute budget window while its
+projection watermark is unchanged, with a 60-second durable cooldown between
+releases. The budget refills after each window even if projection is stalled,
+so eligible rows continue to make bounded progress. Projection progress resets
+the per-watermark count. The release, cooldown, budget-window start and count
+are written with the result commit. Both aged-release paths also require a
+successful fresh-work check showing no ready fresh row; probe errors keep aged
+rows held. The hold and successful-release age metrics are scoped by worker
+release and namespace; their `age_source` label distinguishes `ready_at` from
+the legacy `enqueued_at` fallback.
+
+Rule `gpu_past_held_head` (reliability-experiments flag store, per account, off by default): when an owner's
+head is a ready vendor-route result held as provider backlog, a ready GPU result that has waited the head wait
+commits past it through the dead-head bypass transaction, which re-reads every earlier pending row and requires each
+to be dead or held provider backlog. It runs only after a successful fresh check found no fresh result to commit
+first; a failed or unfinished fresh check defers it. Depth cap, record siblings, engine pin and privacy fence still
+apply, and passed rows append later as `late_capture`. It does not use the fleet `backlog_release` bucket, so ramp
+it per account. Change note: `listen_pusher_pipeline/changes/2026-12-09-gpu-past-held-head.md`.
+
 The `merge_fresh` job index backs the fresh probe; without it the merge logs
 `outcome=fresh_first_unavailable` and keeps the plain order (no hold, since a
 hold would also hold fresh rows) for five minutes.
@@ -968,6 +1061,11 @@ priority, so these rows keep the fresh-lane fair-use checks (hard restriction,
 daily audio ceiling) and never draw on the backfill speech budget.
 
 ### Recovery dispatch loop
+
+`BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED` defaults on. Only explicit
+`false` skips the inline quarantine scan while the dedicated interval is
+positive. Restore `true` to resume both scans. Stock observation, explicit
+reconcile and the inline fallback with dispatch disabled remain active.
 
 `BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS` (default `5`; `off` or
 `<= 0` dispatches only from the serving pass): the serving runtime runs the
@@ -1040,9 +1138,15 @@ page; recovery and repair still return them through pending assignment to
 persisted/ready. Unchanged finishable receipts are retried each cycle: a sibling
 or destination can unblock them without changing their own result version.
 Already-ready siblings in one discovered page share a content-completion
-probe for their exact immutable binding. Every row still rechecks its receipt
-and privacy fences; persisted rows still finish their own side effects and
-probe completion. Failed/cancelled probes clear their marker. Each new
+probe for their exact immutable binding. With the default-on
+`BATCH_PIPELINE_FOLLOWUP_EARLY_COALESCE_ENABLED`, a duplicate can skip the
+read-only session check after a successful same-process, same-page probe.
+Its ready receipt and pinned policy must match, the first live deletion and
+privacy walk must cover all of its inputs and outputs, and a fresh privacy
+token must match the token revision in that walk. The proof expires within
+60 seconds. Any uncertainty runs the full check. Set the switch to `false`
+to restore the original check order. Persisted rows still finish their own
+side effects and probe completion. Failed/cancelled probes clear their marker. Each new
 discovery page gets a fresh probe; an older page keeps its marker until its
 queued/running rows finish. Priority/owed recovery work bypasses sharing,
 including owed rows also found by discovery or woken before their probe. Thus an
@@ -1075,7 +1179,11 @@ content/client completion on the deployed release before expanding admission.
 ### Owner-chain wake after recovery
 
 `BATCH_PIPELINE_OWNER_CHAIN_PROJECTION_ENABLED` defaults to `true` (kill
-switch: `false` restores the generic sweep after recovery). A settled recovery
+switch: `false` disables the request's owner-chain walk). With
+`BATCH_PIPELINE_RECOVERY_OWNER_ONLY_ENABLED` on, the recovered result receipt
+remains durable and the periodic projection sweep handles it when this flag is
+off; ordinary global reconciliation still runs its generic sweep in that call.
+A settled recovery
 re-enters the ordered merge and commits at its owner's log tail, behind that
 owner's unprojected rows, which the per-instance cursors may already have
 passed. Waiting for the assignment and follow-up cursors to come back around
@@ -1084,8 +1192,11 @@ took 5–12 minutes for one backlog owner during the 5% ramp. After
 reconcile now drains that owner's merge and walks the owner's result log from
 its `projection_watermark`, following `previous_segment_id` links (and erased
 receipts) in chain order. It stops at the first row whose assignment does not
-advance the watermark, or after 64 rows or 30 seconds. The generic sweep runs
-afterwards as before, and any error in the wake falls back to it.
+advance the watermark, or after 64 rows or 30 seconds. The generic sweep
+continues after owner projection on ordinary global reconciliation. Owner-only
+recovery requests do not run a generic sweep; the independent periodic serving
+owner handles global scans and retries. Any interrupted projection remains in
+the durable receipt for that sweep.
 
 `BATCH_PIPELINE_RECOVERED_MERGE_RELEASE_ENABLED` defaults to `true` (kill
 switch: `false`). The wake's merge drain releases the recovered unit at once.
@@ -1105,6 +1216,18 @@ an unready or fenced row is dropped from the set. Release commits carry
 `recovered_release: true` and log `event=batch_merge outcome=recovered_release
 source= head_state=` (closed labels only). `python -m
 testing.recovered_release_scenario` replays the run 18 shape.
+
+`BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED` defaults to `true` (kill
+switch: `false`). A provider-route unit settles in its own delivery, outside
+the pump, so the serving route wakes one coalesced owner drain after each
+delivery that settles a unit or ends it terminally
+(`Serving.drain_settled_async`: the owner-only merge drain and chain walk, with
+no release set, so no row skips the head wait or the depth hold). Provider
+settle stamps `ready_at` and provider admission stamps `fresh_capture`, as the
+GPU path does, and a provider row admitted before that stamp counts as
+catch-up. Without the switch a settled provider unit is found only by the
+100-row maintenance page and can use neither the head wait nor fresh-first.
+See `listen_pusher_pipeline/changes/2026-11-13-provider-merge-membership.md`.
 
 The walk is only a wakeup. Each row still passes the transactional predecessor,
 privacy, receipt-replay and owner-claim fences, so ordering is unchanged. For
@@ -1208,9 +1331,52 @@ below have their own switches; all three off is the pre-drain behaviour):
   assignment transaction replays it exactly as the check would have.
 - A recovery wake that stops at its 64-row or 30 s bound hands the owner to
   the drain. Owed follow-ups join behind follow-up discovery, as before.
-- Log lines: `event=batch_projection action=owner_drain outcome=turn steps=
-  advanced= more= elapsed_ms=` per turn, and `action=owner_chain
-  outcome=claim_busy`.
+- Log lines (DEBUG; prod uses counters): `event=batch_projection
+  action=owner_drain outcome=turn steps= advanced= more= elapsed_ms=` and
+  `action=owner_chain outcome=claim_busy`.
+
+### Follow-up desync (2026-11-05)
+
+Every serving process runs its own async follow-up discovery over the same
+`(projection_state, committed_at, __name__)` page. After a roll, all processes
+started at the head together and walked it in lockstep. Each retried the same
+unchanged blocked receipts and skipped rows that a peer had just claimed. On
+2026-11-05 the persisted/ready backlog grew past 45k over SLA while CPU stayed
+near 45 % (`data/run-2026-11-04-gpueff/projection-backlog-2026-11-05.md` in
+the workspace).
+
+`BATCH_PIPELINE_PROJECTION_FOLLOWUP_BACKOFF_SECONDS` (default `900`; `0` is
+the kill switch; negative, NaN or above 3600 keeps 900):
+- **Invariant.** Every row committed at or before a pass's mark is offered
+  within that pass, ties at the mark included. A pass begins at the head, at
+  the seed, or with no mark, and its mark is the projector clock at that moment
+  (wall clock if the projector clock fails). It ends at the page's own wrap or
+  once the cursor is strictly past the mark. Desync requires keyset pagination:
+  with `BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED=false` every page is the
+  head, so offset, backoff and pass bounds stay off.
+- **Offset.** A process's first discovery page starts at the commit time of a
+  random persisted/ready row (one 1-row read in key order), so every open row is
+  equally likely to be read however many rows its day committed
+  ([why](listen_pusher_pipeline/changes/2026-12-22-followup-random-row-start.md)). A store without
+  that read uses a hashed point between the oldest commit and now. The page still
+  wraps to the head at its end, and every pass also wraps as soon as its cursor
+  reaches rows committed after that pass began (a high-water mark, re-armed
+  on each wrap). Arrivals that keep every page full can therefore neither
+  starve rows older than the seed nor strand a row skipped in backoff. A
+  failed seed read falls back to head-first.
+- **Backoff.** A row this process saw `blocked`, `retry`, `timeout`,
+  `incomplete` (content not finishable yet) or `claim_busy` is skipped in this
+  process's discovery. The skip is 60 s, doubling per repeat up to the ceiling.
+  `claim_busy` never escalates, and any other outcome clears the entry. The skip
+  lives in process memory only (at most 20,000 rows; dropping an entry only
+  retries sooner). Targeted and owed wakes bypass it, and other processes do
+  not see it. The durable row and its fences are unchanged.
+- **Counter.** `omi_batch_pipeline_projection_followup_outcomes_total{outcome}`
+  counts `completed`, `incomplete`, `blocked`, `retry`, `timeout`,
+  `claim_busy`, `coalesced`, `sync_owned`, `backoff_skipped` and `seeded`.
+
+`BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS` (default `4`, range 1–16; unset or
+out-of-range keeps 4) sets the concurrent follow-ups per process.
 
 `BATCH_PIPELINE_PROJECTION_PREFETCH` (default `4`; `0` is the kill switch;
 malformed or above 8 keeps 4). A budgeted walk reads the next N rows ahead on
@@ -1292,3 +1458,83 @@ The [policy contract](../config/policy/README.md) owns the read map, unchanged
 legacy cohort assignments, nested live-STT retirement rule, explicit process/worker
 exceptions, replay commands and revert procedure. This change alters no environment
 values; deployment remains part of the two-lane train.
+
+The maintenance leader also samples the fresh-delivery guard at most once per
+minute using two Firestore count aggregations, never streamed documents: fresh
+results committed in the inclusive interval 10–20 minutes ago, and that cohort's
+`projection_state=pending` subset. The merge transaction alone stamps the stored
+class `results.fresh_capture` from the job's exact `True` value (missing means
+`False`); no existing routing reader changes. The gauges
+`omi_batch_pipeline_fresh_committed_window_total`,
+`omi_batch_pipeline_fresh_unprojected_window_total`,
+`omi_batch_pipeline_fresh_unprojected_ratio` and
+`omi_batch_pipeline_fresh_guard_sample_age_seconds` expose the pair and its age;
+the ratio is absent for empty/failed samples, both counts and ratio expire after
+120 s, and a failed query leaves age advancing from the last successful pair.
+`BATCH_PIPELINE_FRESH_GUARD_ENABLED=off` stops the queries and removes all guard
+gauges. Counts use declared prod/dev indexes, cost roughly one read per 1,000
+index entries per count (minimum two reads per sample), and do not alter merge,
+projection or enrichment order. See the 2026-11-13 fresh-delivery change note
+for the complete reader inventory and release-owner live acceptance procedure.
+
+An independent 20s supervised guard timer uses the same maintenance lease and
+the DB executor, rather than waiting for the general maintenance pass and its
+sync executor. The existing lock still limits all callers together to one count
+pair per 60s. A slow pass can therefore continue without delaying guard refresh;
+query failures still remove counts/ratio and let age advance. The additional
+`omi_batch_pipeline_fresh_guard_sample_timestamp_seconds` gauge records the
+successful pair's **window anchor** (before either RPC), expires with the counts,
+and lets acceptance use the identical inclusive commit bounds. On the ro-prod
+tier run `python backend/scripts/fresh_guard_cohort.py --project based-hardware
+--stage prod --sample-time <anchor>` for two count aggregations and JSON totals,
+pending, ratio, and bounds. This replaces `projection_cohort.py` for this guard's
+comparison: that tool's `fresh_first`/capture-age cohort is different. The command
+never streams documents; empty/failed counts produce a null ratio. Compare near
+the metric sample because projection can advance between reads. No healthy hour
+or live agreement is inferred from these implementation tests.
+
+The same leader also samples the per-route, per-language delivered share at most
+every 300 s. It walks one bounded page of job metadata (states in the census
+vocabulary minus `record_pending`, admitted 20 to 5 minutes ago, ordered by
+`enqueued_at`, capped at 5,000 rows) and counts each unit as delivered in target
+when the projection acknowledge stamped `jobs.delivered_in_target` within 300 s
+of `enqueued_at`. `ProjectionStore.acknowledge` writes `delivered_at` and
+`delivered_in_target` on the job row it already reads, in the transaction that
+sets `projection_state=completed`; no other reader selects them. Gauges
+`omi_batch_pipeline_delivered_share_{ratio,admitted_units,units,truncated,sample_age_seconds}`
+carry the cells; a failed page clears counts and ratio, and both expire after
+600 s. `BATCH_PIPELINE_DELIVERED_SHARE_ENABLED=off` stops the page and hides the
+gauges. The Core Features row "Did the user get a transcript?" and the
+`omi-batch-delivered-share-language` rule read them. See the 2026-11-14
+delivered-share change note and `docs/runbooks/batch-language-delivery.md`.
+
+## Lease packing observation
+
+`BATCH_PIPELINE_PACKING_SAMPLE_RATE` defaults to `0.001` of committed leases and
+accepts rates up to `0.01`. Set `0` on intake, serving, and GPU worker roles to
+disable new metadata stamps, candidate reads, and cohort completion counters.
+In Helm use `worker.packingSampleRate: '0'`.
+
+Each accepted probe reads at most 17 projected job rows in capture order for the
+selected owner. One probe may be queued or running per process. The read runs
+after commit with a one-second RPC deadline and no retry. Its Firestore origin is
+`job:batch_packing_counterfactual`. The read is a near-lease observation. Concurrent
+lease, completion, and erasure can change its view. Stale, busy, missing-anchor,
+and capped observations have explicit coverage signals. Due depth describes only
+the observed owner-priority partition. Costs multiply across worker replicas.
+
+The nine packing estimates use validated device-bound source intervals and the
+original PCM seconds before inserted gap silence. The size ceiling also includes
+decoded padding already present in the row. A pack ends at the first incompatible,
+unready, overlapping, oversize, or predecessor-blocked row, or at the count cap.
+The admission stamp carries only bounded proof and cohort metadata. Session and
+compatibility equality use owner-local digests. Logs and metric labels carry no
+customer IDs. Old or uncertain clocks and ambiguous paid-versus-trial snapshots
+remain unknown. Trial and conversion releases carry their explicit evidence.
+
+Existing readers, including GPU image `ef42ee8`, ignore the optional job stamp.
+New readers accept unstamped jobs and the worker RPC payload is unchanged. The
+ordinary fenced completion counter remains the cost denominator. The separate
+cohort counter uses the newest-source age frozen at intake and records each
+completion once. Compare coverage, sample overhead and production results before
+using the estimates to choose a packing policy.

@@ -22,9 +22,16 @@ from google.cloud import firestore
 from database._client import get_firestore_client, run_transactional, is_retryable_firestore_transaction_error
 from database.legal_holds import external_write_fence
 from utils.executors import db_executor, storage_executor, run_blocking
-from utils.observability.held_content import record_capture, record_staging_retry, PCM_CUSTODY_SECONDS
+from utils.observability.held_content import (
+    PCM_CUSTODY_SECONDS,
+    record_capture,
+    record_live_slot,
+    record_live_storage_quota_refusal,
+    record_staging_retry,
+)
 from utils.sync import cap_hold, live_cap_manifest, live_cap_capacity, live_cap_codec
 from utils.sync import live_cap_staging, live_cap_upload, live_cap_journal
+from utils.sync.live_cap_capacity import StorageQuotaExceeded
 from utils.sync.live_cap_publication import Publication
 from utils.sync.live_cap_tail import TailGrace
 from utils.sync.live_cap_capture import OrderedCapture
@@ -39,6 +46,7 @@ CHUNK_SECONDS = 60
 MAX_PENDING_SECONDS = 15
 MAX_POD_PENDING_SECONDS = 600
 WARNING_INTERVAL_SECONDS = 60.0
+REFUND_SECONDS = 5.0
 
 
 class StagingDeferred(RuntimeError):
@@ -168,7 +176,7 @@ def reserve(
             or source_bytes > MAX_MONTHLY_BYTES
             or source_chunks > MAX_MONTHLY_CHUNKS
         ):
-            raise RuntimeError('live held audio storage capacity reached')
+            raise StorageQuotaExceeded('live held audio storage capacity reached')
         tx.set(ref, {'bytes': used, 'chunks': count, 'source_bytes': source_bytes, 'source_chunks': source_chunks})
         if receipt is not None:
             tx.create(receipt, {'bytes': size})
@@ -199,6 +207,7 @@ class LiveHeldAudio:
         self.buffers = {}
         self.capacity: live_cap_capacity.Capacity | None = None
         self.capacity_identity: str | None = None
+        self._quota_refusal_recorded = False
         self._summary_ready = False
         self._charged: set[str] = set()
         self._publications: dict[str, Publication] = {}
@@ -224,6 +233,8 @@ class LiveHeldAudio:
 
     def _observe_flush(self, task: asyncio.Task) -> None:
         if not task.cancelled() and (error := task.exception()) is not None:
+            if isinstance(error, StorageQuotaExceeded):
+                return  # Counted at the reservation boundary.
             # Observe failures even when the socket waiter was cancelled,
             # without duplicating an ERROR every updater tick. The non-final
             # flush boundary separately counts each volatile retention attempt.
@@ -344,6 +355,8 @@ class LiveHeldAudio:
         custody.add_done_callback(self._observe_flush)
         try:
             await asyncio.shield(custody)
+        except StorageQuotaExceeded:
+            raise  # Keep bounded PCM for the next attempt or final close.
         except StagingDeferred as error:
             if final:
                 raise  # At close/bound, no more volatile custody is safe.
@@ -376,6 +389,8 @@ class LiveHeldAudio:
             # Every part already has a durable staging receipt. No compose or
             # follow-up read failure can revoke that custody; redrive owns seal.
             logger.warning('event=stt_cap_live_held outcome=seal_deferred exception_type=%s', type(error).__name__)
+        if self._group_parts:
+            record_live_slot(self._group_seconds, getattr(self.host.state, 'idle_heartbeat_mode', 'other'))
         self.seconds += self._group_seconds
         self._group = None
         self._group_key = None
@@ -383,22 +398,43 @@ class LiveHeldAudio:
         self._group_parts = 0
 
     async def _reserve_capacity(self, month: str) -> None:
-        if self.capacity is not None and self.capacity.month != month:
-            await run_blocking(db_executor, live_cap_capacity.release, self.capacity)
+        if self.capacity is not None and (
+            self.capacity.month != month or self.capacity.used == live_cap_capacity.BLOCK_GROUPS
+        ):
+            # Settle before acquiring, so a block of tiny clips cannot exhaust the month.
+            if not self._capacity_uncertain:
+                await self._refund_capacity(self.capacity)
             self.capacity = None
-        if self.capacity is None or self.capacity.used == live_cap_capacity.BLOCK_GROUPS:
+        if self.capacity is None:
             from uuid import uuid4
 
             # Preserve the acquisition key across an ambiguous transaction reply.
             self.capacity_identity = self.capacity_identity or uuid4().hex
-            self.capacity = await run_blocking(
-                db_executor,
-                live_cap_capacity.acquire,
-                self.host.request.uid,
-                month,
-                self.capacity_identity,
-            )
+            try:
+                self.capacity = await run_blocking(
+                    db_executor,
+                    live_cap_capacity.acquire,
+                    self.host.request.uid,
+                    month,
+                    self.capacity_identity,
+                )
+            except StorageQuotaExceeded:
+                if not self._quota_refusal_recorded:
+                    self._quota_refusal_recorded = True
+                    record_live_storage_quota_refusal()
+                    logger.warning('event=stt_cap_live_held outcome=storage_quota_refused')
+                raise
             self.capacity_identity = None
+
+    async def _refund_capacity(self, capacity: live_cap_capacity.Capacity) -> None:
+        self.capacity = None  # An abandoned refund may still commit, so later audio needs a new block.
+        try:
+            async with asyncio.timeout(REFUND_SECONDS):
+                await run_blocking(db_executor, live_cap_capacity.release, capacity)
+        except Exception as error:
+            # Audio already has durable custody. A failed or slow quota refund cannot
+            # justify an internal-error close, stop capture or erase that data.
+            logger.warning('event=stt_cap_live_held outcome=refund_deferred exception_type=%s', type(error).__name__)
 
     async def _flush(self, *, force: bool = False, seal: bool = True, final: bool = False) -> None:
         async with self._lock:
@@ -502,8 +538,11 @@ class LiveHeldAudio:
                         )
                     # Reserve one minute slot for the group's peak footprint.
                     if published:
+                        stored = source.fields.get('audio_size')
                         if self._group_parts == 0:
-                            capacity.consume()
+                            capacity.consume(stored)
+                        else:
+                            capacity.add(stored)
                         self._group_parts += 1
                         self._group_seconds += duration
                         self._group_end = start + duration
@@ -523,8 +562,12 @@ class LiveHeldAudio:
                         metadata,
                         duration,
                     )
-                    capacity.consume()
+                    capacity.consume(source.fields.get('audio_size') if published else None)
                     self._capacity_uncertain = False
+                # Deferred journal receipts and unfragmented writes each consume
+                # a standalone slot. The grouped path is measured once at seal.
+                if not self.fragmented or not published:
+                    record_live_slot(duration, getattr(self.host.state, 'idle_heartbeat_mode', 'other'))
                 # No await between durable publication and retiring bytes.
                 if not self.fragmented and published:
                     self.seconds += duration
@@ -646,21 +689,24 @@ class LiveHeldAudio:
                 if self.paused and not receiver.cap_admission.funded_paused and not receiver.cap_paused:
                     await self.flush(force=True)
                     await self.notice(paused=False)
+            except StorageQuotaExceeded:
+                continue  # The receive and final flush paths retain the same bounded PCM.
             except Exception as error:
                 # Updater errors cannot escape to the WS lifetime supervisor.
                 # PCM stays in this sink; receive/close retry the same identity.
                 self._warn_deferred('update_deferred', error)
 
-    async def finish_updates(self, updates: asyncio.Task | None, stop: asyncio.Event) -> None:
+    async def finish_updates(self, updates: asyncio.Task | None, stop: asyncio.Event) -> bool:
         try:
             async with asyncio.timeout(SHUTDOWN_DELIVERY_SECONDS):
-                await self._finish_updates(updates, stop)
+                return await self._finish_updates(updates, stop)
         except TimeoutError:
             if self.buffered_seconds():
                 raise
             _ACTIVE.discard(self)
+            return True
 
-    async def _finish_updates(self, updates: asyncio.Task | None, stop: asyncio.Event) -> None:
+    async def _finish_updates(self, updates: asyncio.Task | None, stop: asyncio.Event) -> bool:
         stop.set()
         if updates is not None:
             try:
@@ -669,33 +715,32 @@ class LiveHeldAudio:
                 pass
             except Exception as error:
                 logger.warning('event=stt_cap_live_held outcome=update_failed exception_type=%s', type(error).__name__)
-        await self.close()
+        return await self.close()
 
-    async def close(self) -> None:
+    async def close(self) -> bool:
+        """Return false if the final flush reached the storage quota with PCM still pending."""
         try:
             async with asyncio.timeout(SHUTDOWN_DELIVERY_SECONDS):
-                await self._close()
+                return await self._close()
         except TimeoutError:
             if self.buffered_seconds():
                 raise
             # A slow refund/seal/notice cannot revoke already durable custody.
             _ACTIVE.discard(self)
+            return True
 
-    async def _close(self) -> None:
+    async def _close(self) -> bool:
         try:
             await self.flush(force=True, final=True)
             if self.capacity is not None and not self._capacity_uncertain:
-                try:
-                    await run_blocking(db_executor, live_cap_capacity.release, self.capacity)
-                    self.capacity = None
-                except Exception as error:
-                    # Audio already has durable custody. A failed quota refund
-                    # cannot justify an internal-error close or erase that data.
-                    logger.warning(
-                        'event=stt_cap_live_held outcome=refund_deferred exception_type=%s', type(error).__name__
-                    )
+                await self._refund_capacity(self.capacity)
             await self.notice()
             _ACTIVE.discard(self)
+            return True
+        except StorageQuotaExceeded:
+            # There is no durable held receipt for this PCM. Preserve existing
+            # volatile custody and let the loss signal below account for it.
+            return False
         finally:
             if self.pending_bytes > 0:
                 record_capture('lost')

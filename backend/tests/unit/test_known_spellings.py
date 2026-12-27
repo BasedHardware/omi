@@ -13,6 +13,15 @@ from utils.llm import known_spellings as hints
 from utils.llm import conversation_prompt_context as context
 
 
+@pytest.fixture(autouse=True)
+def other_vocabulary_sources(monkeypatch):
+    """Preference terms and memory nouns are covered in test_user_vocabulary.py."""
+    monkeypatch.setattr(hints, 'get_user_transcription_preferences', lambda uid: {'vocabulary': []})
+    monkeypatch.setattr(hints, '_memory_terms', lambda uid: [])
+    monkeypatch.setattr(hints.redis_db, 'get_generic_cache', lambda path: None)
+    monkeypatch.setattr(hints.redis_db, 'set_generic_cache', lambda path, data, ttl: None)
+
+
 @pytest.fixture
 def sources(monkeypatch):
     monkeypatch.delenv('CONVERSATION_KNOWN_SPELLINGS', raising=False)
@@ -254,6 +263,31 @@ def test_external_text_memory_prompt_receives_hints_as_instructions(sources, mon
     )
     rendered = model.call_args.args[0].to_string()
     assert rendered.count(block) == 1
+
+
+def test_external_text_extractor_checks_source_before_model_dispatch(sources, monkeypatch, llm_modules):
+    _, _, memories = llm_modules
+    monkeypatch.setattr(memories, '_get_language_instruction', lambda *args: 'Use English.')
+    model = MagicMock(return_value='{"facts":[]}')
+    llm = SimpleNamespace(invoke=model)
+
+    def fenced():
+        raise RuntimeError('source deletion fence')
+
+    with pytest.raises(RuntimeError, match='source deletion fence'):
+        memories.extract_memories_from_text(
+            'synthetic-owner',
+            'Zeff will ask Tala to review the draft.',
+            'audio',
+            user_name='Synthetic Owner',
+            memories_str='',
+            content_date='2026-10-01',
+            llm=llm,
+            strict=True,
+            before_model_call=fenced,
+        )
+
+    model.assert_not_called()
 
 
 @pytest.mark.parametrize(

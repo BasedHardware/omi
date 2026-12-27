@@ -649,6 +649,9 @@ def test_every_fenced_work_outcome_counts_capture_seconds_once(outcome):
     result = WorkResult('a', 'encrypted://result', outcome)
     assert queue.complete(result, lease.token, 1) and queue.complete(result, lease.token, 2)
     assert registry.get_sample_value('omi_batch_pipeline_completed_audio_seconds_total', {'outcome': outcome}) == 2
+    assert registry.get_sample_value('omi_batch_rollout_completed_units_total', {'engine': 'python'}) == (
+        0 if outcome == 'unknown' else 1
+    )
 
 
 def test_privacy_delete_during_persist_never_publishes(monkeypatch):
@@ -700,10 +703,26 @@ def test_closed_metric_events_and_completed_seconds_include_silence_once():
         metrics.record(event)
     with pytest.raises(ValueError):
         metrics.record('synthetic-dynamic-event')
+    allowed = {
+        worker_metrics.MAINTENANCE_READS: {'leaf'},
+        worker_metrics.DISPATCH_ADMISSION_WAIT: {'stage', 'le'},
+        worker_metrics.DISPATCH_RECHECK: {'within_ttl'},
+        worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED: {'source_kind'},
+    }
     for collector in worker_metrics.COLLECTORS:
         for metric in collector.collect():
             for sample in metric.samples:
-                assert set(sample.labels) <= {'outcome', 'le'}
+                assert set(sample.labels) <= allowed.get(collector, {'outcome', 'le'}), collector
+
+
+def test_maintenance_reads_counter_exports_only_the_seven_pump_leaves():
+    with pytest.raises(ValueError, match='invalid maintenance leaf'):
+        with worker_metrics.maintenance_reads('synthetic-dynamic-leaf'):
+            pass
+    leaves = {
+        sample.labels['leaf'] for metric in worker_metrics.MAINTENANCE_READS.collect() for sample in metric.samples
+    }
+    assert leaves == {'shadow', 'coordination', 'recover', 'ready_cursor', 'ready_fallback', 'markers', 'held'}
 
 
 @pytest.mark.asyncio
@@ -807,13 +826,13 @@ def test_strict_vad_shadow_percent_parses_and_clamps(monkeypatch):
         '250': 100.0,
         '-3': 0.0,
         '12.5': 12.5,
-        'junk': 10.0,
-        '': 10.0,
+        'junk': 0.0,
+        '': 0.0,
     }.items():
         monkeypatch.setenv('BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT', raw)
         assert strict_vad_shadow_percent() == expected, raw
     monkeypatch.delenv('BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT')
-    assert strict_vad_shadow_percent() == 10.0
+    assert strict_vad_shadow_percent() == 0.0
 
 
 def test_strict_vad_shadow_sampling_is_deterministic_by_segment_hash(monkeypatch):
@@ -976,3 +995,78 @@ def test_release_settled_keeps_running_preparation_reserved():
             release.set()
             flight.close()
     assert budget.seconds == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'dispatch_switch, flight_switch, owners, expected_peak',
+    [('false', True, 8, 1), (None, True, 8, 2), ('true', False, 8, 1), ('true', True, 1, 1), ('true', True, 8, 2)],
+)
+async def test_gpu_dispatch_overlaps_only_independent_fresh_checks(
+    monkeypatch, dispatch_switch, flight_switch, owners, expected_peak
+):
+    from collections import Counter
+
+    if dispatch_switch is None:
+        monkeypatch.delenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', raising=False)
+    else:
+        monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', dispatch_switch)
+    monkeypatch.setenv('BATCH_ADMISSION_PARALLEL_CALLS', str(flight_switch).lower())
+    monkeypatch.setenv('STT_CAP_OFFLINE_ENFORCEMENT', 'true')
+    store = MemoryStore()
+    queue = Scheduler(store)
+    items = [replace(item(str(i)), owner_id=f'owner-{i % owners}') for i in range(8)]
+    for work in items:
+        queue.enqueue(work, time.time())
+
+    # A real PipelineWorker finishes VAD for all eight before its ASR fence.
+    # Make an initially funded owner lose allowance between these two checks.
+    vad_count = 0
+
+    def vad(samples):
+        nonlocal vad_count
+        vad_count += 1
+        return [(0, len(samples) / 16000)]
+
+    worker, words, saved, _, _, failures = setup_worker(vad=vad)
+    calls = Counter()
+    active_owners = set()
+    lock = threading.Lock()
+    active = peak = 0
+    barrier = threading.Barrier(2) if expected_peak == 2 else None
+
+    def authorize(leases):
+        nonlocal active, peak
+        ids = [lease.item.segment_id for lease in leases]
+        if not vad_count:
+            return {'allowed': ids}
+        assert vad_count == len(items)
+        call_owners = {lease.item.owner_id for lease in leases}
+        with lock:
+            assert not active_owners & call_owners
+            active_owners.update(call_owners)
+            active += 1
+            peak = max(peak, active)
+            calls.update(ids)
+        try:
+            if barrier:
+                barrier.wait(timeout=2)
+            return {
+                'allowed': [sid for sid in ids if sid != '0'],
+                'held_reason': {'0': 'allowance_exhausted'} if '0' in ids else {},
+            }
+        finally:
+            with lock:
+                active -= 1
+                active_owners.difference_update(call_owners)
+
+    pump = Pump(queue, SynchronizedWorker(worker, synchronize=lambda: None), batch_size=8, authorize_compute=authorize)
+    await asyncio.wait_for(pump.run_once(maintain=False), 8)
+    assert peak == expected_peak
+    assert calls == Counter(work.segment_id for work in items)
+    assert words.calls == [[2] * 7]
+    assert set(saved) == {work.segment_id for work in items} - {'0'}
+    assert not failures and not active_owners and not pump._admission_locks
+    denied = store.rows['jobs', '0']
+    assert denied['state'] == 'allowance_held' and denied['attempt'] == 0
+    assert ('results', '0') not in store.rows

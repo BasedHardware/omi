@@ -460,6 +460,41 @@ The Flutter app parses these to show:
 - Streaming response text
 - Final message with linked memories
 
+### Voice answer completion and push
+
+`process_voice_message_segment_stream` persists the AI message and registers one pending
+notification with its response owner before exposing `done`. The shared terminal emitter
+covers the completion sentinel, a staged error answer and graph exhaustion.
+`VoiceAnswerStreamingResponse` dispatches from its `__call__` finalizer after transport
+iteration returns or raises, so closing immediately at `done` cannot skip the push.
+It closes nested generators in the iteration task to preserve their usage-context tokens;
+cleanup and delivery are shielded from AnyIO disconnect cancellation.
+
+Dispatch remains after transport send, preserving released clients' foreground ordering
+and the existing plugin payload, saved message ID and `/chat/omi` destination. Missing
+registration, account-deletion suppression and provider rejection retain the foreground
+answer. The post-stream notification wait is bounded to two seconds. A timeout is
+indeterminate: an executor request may finish later, so the owner does not retry.
+Cancellation before answer registration sends nothing; cancellation afterward keeps the
+already registered attempt. This is request-owned best-effort delivery, not a durable queue.
+
+One content-free log correlates the message ID with `accepted` (at least one provider
+receipt), `no_acceptance` (no recorded acceptance), `failed` (setup exception) or
+`indeterminate` (timeout). A batch exception may hide an ambiguous provider result;
+`no_acceptance` does not establish rejection. Token cleanup errors preserve any known
+acceptance count. Provider acceptance does not prove iOS display. Repeated completion and
+finalization within a request send once; existing message-ID collapse tags do not provide
+global exactly-once delivery across separate requests.
+
+Verification checklist:
+- Close immediately at `done` and fully drain all three terminal branches through ASGI
+  2.3/2.4 and the actual timeout middleware; send after transport without waiting before `done`.
+- Keep the persisted ID, terminal ID and push ID equal; repeated completion sends once.
+- Preserve `done` for rejected/absent registration, suppressed accounts, setup failures
+  and timed-out sends; keep invalid-token cleanup, usage-context reset and temporary-file cleanup.
+- Inspect message-correlated receipts without answer text or tokens; confirm visible
+  background delivery separately on the released iOS client.
+
 ## Key File Locations
 
 | Component | File Path |
@@ -545,3 +580,22 @@ runs the turn, checks the active account link before delivery, and records provi
 receipts. The adapter contract tests and sanitized payload replay suite live under
 `backend/testing/messaging/`. The manual dev harness is separate from CI and uses
 dedicated test accounts. This source integration does not establish live availability.
+
+An MCP client with the user's `chat.read` Developer key can opt into voice-upload notices through `GET /v1/mcp/chat/wait`. Supply `wait_seconds` (1 to 50, default 20) and resume with `after` set to the last returned cursor. The response contains a `cursor` and `message_ids` for persisted human voice uploads on that account. Read their current contents through `GET /v1/mcp/chat`. Disconnects, capacity refusals, and a missed or expired notice are recoverable through the regular chat feed. The wake history holds at most 64 message IDs and expires two minutes after the last wait. Typed messages, AI answers, and ambient audio never enter the wake history.
+
+### Pendant Lead Agent
+
+One press of the pendant button goes to the user's Lead Agent. The pointer is `users/{uid}.lead_agent_key_id` (`PUT /v1/users/lead-agent`): an MCP API key id, or `agent:chatgpt` / `agent:claude`. A voice upload with `source=pendant` then goes to that agent. The transcript is saved as a normal human message with `routed_to_agent_key_id`, `routed_to_agent_name` and `delivery_status=pending`, and the stream sends `message:` then `routed:` (base64 JSON: `agent_key_id`, `agent_name`, `message_id`, `delivery_status`). Omi's model never runs. An agent that cannot listen (`VOICE_INBOX_UNSUPPORTED_AGENTS` in `config/mcp_agents.py`, today Instinct) is refused with a 400, and one chosen earlier reads as unset. If the key is gone or its agent cannot be reached, the upload falls back to the normal Omi answer. `BUTTON_TO_AGENT_ENABLED=false` gives every press back to Omi and keeps the choices people made.
+
+**Who gets the button.** The first setup of any agent takes it, unless the user picked another working agent in the app (`users/{uid}.lead_agent_chosen`; a missing field counts as the user's pick). A repeated setup or a ChatGPT refresh never takes it from a working agent. Deleting a key keeps the pointer, which reads as unset, so that the next Lead Agent takes over prompts from the last hour still pending for a replaced key that did not work. The move scans at most 500 chat rows and skips any row that changed since it was read. ChatGPT and Claude do not get such old prompts, because they would answer each one as if it was just said.
+
+**Agents with an MCP API key** read `/v1/mcp/voice-inbox` with that key and the `chat.read` scope. The chat row is the durable record; a key-scoped Redis wake (`/wait`) and an optional signed webhook only speed up delivery. `/wait` looks in Redis once a second and holds no connection in between, so up to 40 agents can listen on each process; `wait_seconds=0` looks once, for agents that run a script every few seconds (Muse). A prompt becomes `delivered` on an ack or a webhook 2xx, and otherwise stays pending. Pending reads scan at most the 100 newest chat rows, so an older undelivered prompt is visible only in chat. `mcp_api_keys/{key_id}.voice_inbox` holds the mode, URL and listener status, with the webhook secret encrypted for its owner. Webhook targets must be public HTTPS; they are checked on save and pinned to a checked address on each send. `GET /v1/mcp/voice-inbox/guide` is the agent-facing contract, including signature verification. `GET /v1/mcp/voice-inbox/config` tells an agent its own delivery status and whether it is the Lead Agent (`is_lead_agent`, `active_lead_agent_name`).
+
+**ChatGPT and Claude** hold no key. Each way in is a row in `users/{uid}/button_agents` (`database/button_agents.py`), with its secret encrypted for its owner.
+
+- ChatGPT subscribes a chat to `button.pressed` over [MCP Events](https://developers.openai.com/plugins/build/mcp-events) (`utils/mcp_server/events.py`), after the user sends the message from `GET /v1/users/button-agents/chatgpt/setup` in that chat. Omi checks the callback with a signed challenge, accepts only OpenAI domains, and keeps a subscription for 24 hours; ChatGPT renews it by itself. The newest live chat gets the press. A subscription dies with its OAuth connection. A chat the user disconnects in the app (`DELETE /v1/users/button-agents/chatgpt`), or one beyond the ten newest, stays as a row with `ended_at` and no address for 30 days, so that ChatGPT's own renewal is refused instead of taking the button back.
+- Claude has no inbound path but a routine with an API trigger. The user pastes the token and example request into the app (`PUT /v1/users/button-agents/claude`). They are saved only after a first test run starts.
+
+Neither can fetch a missed prompt, so after three failed tries, a storage failure or a shutdown the user gets a push that says why. A deploy first gives a running delivery 4 seconds to end (`finish_on_shutdown` in `utils/executors.py`). Each try looks up the receiver again, because the user may have removed it. Claude is not retried once a request may have reached it, because it cannot tell a repeat from a new request. `delivered_count`, `failed_count`, `last_delivered_at` and `last_delivery_error` on the row show how delivery goes.
+
+`POST /v1/users/lead-agent/test` (10 per minute) lets the user test the Lead Agent from the app. It sends one `voice_prompt.test` with no retry and no chat row, and returns `ok`, `mode`, `status_code`, `error`, `latency_ms`, `test_id` and `agent_name`. For long-poll, `ok` also needs a listener seen in the last 90 seconds (`not_listening` otherwise); a key with no setup returns `not_configured`.

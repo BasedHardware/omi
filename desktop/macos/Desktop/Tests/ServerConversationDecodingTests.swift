@@ -3,7 +3,7 @@ import XCTest
 @testable import Omi_Computer
 
 final class ServerConversationDecodingTests: XCTestCase {
-  private func decodeConversation(_ extraFields: String) throws -> ServerConversation {
+  private func decodeConversation(_ extraFields: String, status: String = "completed") throws -> ServerConversation {
     let json = """
       {
         "id": "conversation-1",
@@ -18,7 +18,7 @@ final class ServerConversationDecodingTests: XCTestCase {
           "action_items": [],
           "events": []
         },
-        "status": "completed",
+        "status": "\(status)",
         "source": "desktop",
         "discarded": false,
         "deleted": false,
@@ -64,6 +64,35 @@ final class ServerConversationDecodingTests: XCTestCase {
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .iso8601
     return try decoder.decode(ConversationSearchResult.self, from: Data(json.utf8))
+  }
+
+  func testOptionalHomeStepDecodesWithoutChangingPipelineStatus() throws {
+    let failed = try decodeConversation(",\n\"home_step\": \"failed\"", status: "processing")
+    XCTAssertEqual(failed.homeStep, "failed")
+    XCTAssertEqual(failed.status, .processing)
+    XCTAssertEqual(failed.displayState, .failed)
+    let legacy = try decodeConversation("", status: "processing")
+    XCTAssertNil(legacy.homeStep)
+    XCTAssertEqual(legacy.displayState, .processing)
+    XCTAssertNil(try decodeConversation(",\n\"home_step\": null").homeStep)
+  }
+
+  func testTranscriptionFieldsDecodeAndAMalformedOneIsIgnored() throws {
+    let late = try decodeConversation(
+      ",\n\"home_step\": \"failed\", \"transcription_wait\": \"overdue\"")
+    XCTAssertEqual(late.transcriptionWait, .delayed)
+    let held = try decodeConversation(",\n\"transcription_admission\": \"allowance_held\"")
+    XCTAssertEqual(held.transcriptionWait, .held)
+    let malformed = try decodeConversation(",\n\"transcription_wait\": 7, \"transcription_admission\": {}")
+    XCTAssertNil(malformed.transcriptionWait)
+    XCTAssertEqual(malformed.displayState, .titled("Test conversation"))
+  }
+
+  func testUnknownStatusReadsAsUnknown() throws {
+    let future = try decodeConversation("", status: "polishing")
+    XCTAssertEqual(future.status, .unknown)
+    XCTAssertEqual(future.displayState, .unknown)
+    XCTAssertFalse(future.needsAttention)
   }
 
   func testOmittedTranscriptSegmentsAreMarkedOmitted() throws {

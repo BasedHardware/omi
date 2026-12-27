@@ -40,6 +40,7 @@ def _registered(uid='owner') -> dict[str, Any]:
     return {
         'id': 'app-1',
         'uid': uid,
+        'private': True,
         'status': 'pending_mcp_auth',
         'external_integration': {
             'mcp_server_url': 'https://mcp.example.test/mcp',
@@ -92,6 +93,8 @@ def route(monkeypatch):
     monkeypatch.setattr(apps_router, 'set_mcp_code_verifier', _set_verifier)
     monkeypatch.setattr(apps_router, 'complete_mcp_oauth_authorization', _complete)
     monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: state['cache_cleared'].append(app_id))
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
+    monkeypatch.setattr(apps_router, 'invalidate_popular_apps_cache', lambda: None)
     state['redis'] = redis
     return state
 
@@ -271,6 +274,9 @@ def test_atomic_commit_preserves_other_current_integration_fields():
         'app-1', 'owner', tokens, 'https://mcp.example.test/resolved', [], firestore_client=database
     )
     saved = database.rows[path]
-    assert saved['external_integration']['setup_completed_url'] == 'https://example.test/setup'
-    assert saved['description'] == app['description']
+    candidate = database.rows['marketplace_drafts', 'app-1']['fields']
+    assert candidate['external_integration']['setup_completed_url'] == 'https://example.test/setup'
+    assert candidate['description'] == app['description']
+    assert 'mcp_oauth_tokens' not in candidate['external_integration']
+    assert saved['external_integration']['mcp_oauth_tokens']['access_token'] == 'synthetic-access'
     assert saved['status'] == 'approved'

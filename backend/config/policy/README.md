@@ -11,7 +11,7 @@ fields are ignored; missing fields use original code defaults, never current env
 | --- | --- | --- |
 | `BatchUnitPolicy` | Sync or native-record admission: batch/cohort, live-record admission, nested retire, local final-pass decision | Batch job `policy`, Redis sync job beside `ledger_fence_mode` |
 | `ProjectionPolicy` | Projection's first handling: contention, async, labels, live target, timing | Batch job `policy_parts.projection` |
-| `SchedulerPolicy` | Scheduler's first pull/failure: head priority, shared live, max attempts | Batch job `policy_parts.scheduler` |
+| `SchedulerPolicy` | Scheduler's first pull/failure: head priority, max attempts | Batch job `policy_parts.scheduler` |
 | `RecoveryPolicy` | Quarantine owner's first handling: mode/cohort, multilingual and terminal-empty decisions | Batch job `policy_parts.recovery` |
 | `FirstSummaryPolicy` | Enrichment owner when creating the obligation: cohort and deadline | Outbox `first_summary_policy` (sim: recorded obligation part) |
 
@@ -134,16 +134,19 @@ new conversations after their current recorded session ends, rather than
 changing the current arm. All `STT_ROUTING_*` and window allocation raw reads are
 rejected outside `config/policy/` by the existing local/CI AST guard.
 
-Listen also records paid-spillover admission and its three provider caps, failover recovery, connect shedding/probes/account cooldown,
+Listen also records failover recovery, connect shedding/probes/account cooldown,
 no-text diagnostics/rescue, language hint/learning cohort and demand-routing
 admission/dwell controls. Parakeet-window uses `cohort_bucket(..., bits=64)` with
 its original `parakeet-window:` salt and first eight sha256 bytes. E1's batch
 32-bit default is unchanged. Window membership is characterized over 260 fixed
 UIDs and eight percentage boundaries, including fractional percentages.
 
-The registry still marks `PARAKEET_WINDOW_ALLOCATION_PERCENT` as `rollout`, so
-it is frozen rather than promoted to a live kill switch by this change. E1's
-registry-checked ops_kill allowlist also includes #22514's live `PARAKEET_WINDOW_STRANDED_DRIFT_SETTLE_ENABLED`, retaining its original false/0/off semantics and logging the policy ID. Rollback is a revert: old code
+DEC-BTR-001 classifies the stream and window allocation percentages as permanent
+`ops_kill` controls. The window allocation is recorded in the session policy.
+Setting it to zero withdraws the window leg for new sessions. E1's live policy
+kill switches include #22514's `PARAKEET_WINDOW_STRANDED_DRIFT_SETTLE_ENABLED`,
+which retains its original false/0/off semantics and logs the policy ID.
+Rollback is a revert: old code
 ignores the additive Redis namespace and state fields; sessions without a usable
 record fall back to deterministic resolution. No env or deployment changes are
 part of E2; the lead owns the canary/deploy train.

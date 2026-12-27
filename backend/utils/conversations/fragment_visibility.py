@@ -17,15 +17,27 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 
+from config.historical_tier import STAND_IN_TITLE_PROVENANCES
+from utils.conversations import phase_shadow
+
 BATCH_RECORD_OWNERS = frozenset({'batch_live_v1', 'batch_sync_v1'})
 SETTLING_ROW_MAX_SECONDS = 60
 # The batch timeliness alarm: a row still unsettled here is an incident to show, not a fragment to hide.
 SETTLING_MAX_HOLD_SECONDS = 2 * 60 * 60
 SETTLING_FIELDS = (
+    'summary_blocked_reason',
     'record_lane_owner',
     'record_projection_revision',
     'record_upload_failed',
     'record_audio_partial',
+    # Slim list/feed reads need the same positive STT-empty proof as full rows.
+    'record_transcription_empty',
+    'episode_transcription_pending_at',
+    'server_batch_audio_closed',
+    'server_batch_audio_start',
+    'server_batch_audio_end',
+    'record_audio_closed',
+    'record_upload_sessions',
 )
 
 
@@ -143,31 +155,109 @@ def is_low_signal_sync_fragment(data: Mapping[str, Any] | None) -> bool:
     return not is_user_curated(data)
 
 
-def is_settling_fragment(data: Mapping[str, Any], *, now: float | None = None) -> bool:
-    """Whether a short batch-owned row should wait off Home for its audio.
+def is_completed_below_floor(data: Mapping[str, Any]) -> bool:
+    """A settled content verdict has no expiry; curation still releases it."""
+    decision = data.get('relevance_decision')
+    return bool(
+        _value(data.get('status')) == 'completed'
+        and not is_user_curated(data)
+        and (
+            data.get('summary_blocked_reason') == 'content_below_floor'
+            or (isinstance(decision, Mapping) and decision.get('reason') == 'content_below_floor')
+        )
+    )
 
-    Live text on a batch-owned row is provisional: batch replaces it or a later
-    recording absorbs the row. Until then a short row reads as a confusing
-    fragment ("Brief Conversation Fragment", 45s). Only presentation waits, so
-    this is no discard and no low-signal verdict; nothing is stored. Readers
-    enforce the deadline, so a lost worker cannot hide a recording forever.
+
+def _epoch(value: Any) -> float | None:
+    if isinstance(value, datetime):
+        return value.timestamp()
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return None
+
+
+def held_for_notes(data: Mapping[str, Any], *, now: float | None = None) -> bool:
+    """A kept legacy sync piece whose notes wait on its quiet hold or its open live bridge.
+
+    The only content evidence is intake's: ``keep`` (the deterministic rules did
+    not classify it as filler) and ``has_content``; no transcript is decoded. Discarded, blocked, below-floor, already-summarized and v3-layer
+    rows never qualify: a stale bridge field outlives a standalone run.
+    The wait counts from the last content arrival and ends with the settling
+    bound, so a lost obligation cannot keep a row processing.
+
+    Go Batch waits for quiet in its own store and records no hold or relevance
+    hint, so its own row qualifies while the summary it stamped is owed.
     """
-    from config.episodes import home_hide_below_floor_rows_enabled
+    hold = data.get('sync_processing_hold')
+    hold = hold if isinstance(hold, Mapping) else {}
+    bridge = data.get('sync_bridge_pending')
+    waiting = hold.get('held') is True or (isinstance(bridge, Mapping) and bool(bridge.get('target_id')))
+    waiting = waiting and data.get('sync_relevance') == 'keep'
+    go_waiting = (
+        bool(data.get('sync_batch_session_id'))
+        and data.get('sync_batch_session_id') == data.get('id')
+        and data.get('sync_relevance') is None
+        and data.get('summary_due_at') is not None
+    )
+    if (
+        not (waiting or go_waiting)
+        or _value(data.get('status')) != 'completed'
+        or not data.get('has_content')
+        or data.get('deleted')
+        or data.get('sync_merged_into')
+        or data.get('recording')
+        or data.get('v3_derived')
+        or data.get('summary_blocked_reason')
+        or data.get('summary_output_present')
+        or data.get('summary_completed_at')
+        or is_relevance_discarded(data)
+        or is_rule_discard_decision(data.get('relevance_decision'))
+        or is_completed_below_floor(data)
+    ):
+        return False
+    anchor = _epoch(hold.get('last_content_at')) or _epoch(data.get('finished_at'))
+    if anchor is None:
+        return False
+    current = datetime.now(timezone.utc).timestamp() if now is None else now
+    return current - anchor < SETTLING_MAX_HOLD_SECONDS
+
+
+@phase_shadow.compare('settling_hold')
+def is_settling_fragment(data: Mapping[str, Any], *, now: float | None = None, show_held: bool = False) -> bool:
+    """Hold minimum/floor rows across capture lanes, without discarding speech.
+
+    Batch-owned short provisional rows retain their existing hold too. User
+    curation releases every hold. Only unsettled rows expire after two hours;
+    a completed below-floor verdict stays off Home permanently. ``show_held``
+    (the legacy Home list of a non-v3 owner) shows a kept piece held for notes
+    as processing: a growing piece's ``finished_at`` keeps moving and would
+    otherwise hide it for as long as the capture lasts.
+    """
+    from config.home import home_hide_below_floor_rows_enabled
 
     if not home_hide_below_floor_rows_enabled():
         return False
-    if data.get('record_lane_owner') not in BATCH_RECORD_OWNERS or is_user_curated(data):
+    if is_completed_below_floor(data):
+        return True
+    if is_user_curated(data) or (show_held and held_for_notes(data, now=now)):
         return False
     if data.get('record_projection_revision') or data.get('record_upload_failed') or data.get('record_audio_partial'):
         return False
     if _value(data.get('status')) != 'completed':
         return False
     started, finished = data.get('started_at'), data.get('finished_at')
-    if not isinstance(started, datetime) or not isinstance(finished, datetime):
+    if not isinstance(finished, datetime):
         return False
     current = datetime.now(timezone.utc).timestamp() if now is None else now
     if current - finished.timestamp() >= SETTLING_MAX_HOLD_SECONDS:
         return False
     structured = data.get('structured')
-    server_minimum = isinstance(structured, Mapping) and structured.get('title_provenance') == 'server_minimum'
-    return server_minimum or (finished - started).total_seconds() < SETTLING_ROW_MAX_SECONDS
+    server_minimum = (
+        isinstance(structured, Mapping) and structured.get('title_provenance') in STAND_IN_TITLE_PROVENANCES
+    )
+    batch_short = (
+        isinstance(started, datetime)
+        and data.get('record_lane_owner') in BATCH_RECORD_OWNERS
+        and (finished - started).total_seconds() < SETTLING_ROW_MAX_SECONDS
+    )
+    return server_minimum or batch_short

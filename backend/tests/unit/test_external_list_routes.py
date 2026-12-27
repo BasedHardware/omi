@@ -1,7 +1,7 @@
 """Run the real four FastAPI routes with offline auth/storage dependencies."""
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from dependencies import ApiKeyAuth
 from routers import developer, mcp
 from utils import external_list_reads as cache
+from utils.conversations import media_disclosure
 from utils.mcp_server.cursors import encode_cursor
 from utils.mcp_server.handlers import memories as memory_handlers
 from utils.observability.external_lists import ExternalListMetricsMiddleware
@@ -24,6 +25,11 @@ PATHS = ['/v1/dev/user/conversations', '/v1/dev/user/memories', '/v1/dev/user/ac
 
 @pytest.fixture
 def routes(monkeypatch):
+    monkeypatch.setattr(cache, 'has_markers', lambda uid, **kwargs: False)
+    monkeypatch.setattr(developer, 'has_markers', lambda uid, **kwargs: False)
+    monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: rows)
+    # Legacy cache contract; the transcription gate has independent time-dependent responses.
+    monkeypatch.setenv('HOME_TRANSCRIPTION_PRESENTATION_GATE', 'off')
     storage = FakeRedis()
     monkeypatch.setattr(cache.action_item_versions, 'version', lambda uid: 'stable-' + uid)
     monkeypatch.setattr(cache, 'submit_with_context', immediate_population)
@@ -376,7 +382,7 @@ def test_conversation_cache_hit_retains_successful_audit_count(routes, monkeypat
     hit = client.get(PATHS[0])
     assert first.status_code == hit.status_code == 200
     assert first.content == hit.content and first.headers == hit.headers
-    assert calls.cards.call_count == 1
+    assert calls.cards.call_count == (2 if populated else 1)
     assert audit.call_count == 2
     assert [call.kwargs['returned_count'] for call in audit.call_args_list] == [int(populated)] * 2
     assert all(call.kwargs['status'] == 200 for call in audit.call_args_list)
@@ -448,3 +454,65 @@ def test_real_route_cache_separates_effective_read_limits_and_owner(routes, monk
     assert getattr(calls, origin).call_count == 3
     assert seen == [('owner', 'owner')] * 4 + [('other-owner', 'other-owner')]
     assert len(storage.entries) == 3
+
+
+def test_transcription_gate_projects_developer_list_and_bypasses_cache(routes, monkeypatch):
+    client, state, calls, storage = routes
+    monkeypatch.setenv('HOME_TRANSCRIPTION_PRESENTATION_GATE', 'on')
+    now = datetime.now(timezone.utc)
+    # Keep this route/cache contract independent of another test module's heavy
+    # import graph; it needs only the stamped batch presentation fields.
+    state.rows = [
+        {
+            'id': 'capture',
+            'created_at': now,
+            'started_at': now,
+            'finished_at': now,
+            'status': 'completed',
+            'record_lane_owner': 'batch_live_v1',
+            'home_transcription_deadline_at': now + timedelta(hours=2),
+            'structured': {'title': '', 'overview': '', 'category': 'other'},
+            'transcript_segments': [],
+        }
+    ]
+    for _ in range(2):
+        result = client.get('/v1/dev/user/conversations', headers={'Authorization': 'Bearer synthetic-key'})
+        assert result.status_code == 200, result.text
+        assert result.json()[0]['structured']['title'] == 'Transcribing…'
+    assert calls.cards.call_count == 2
+    assert not storage.entries
+
+
+@pytest.mark.parametrize('path,origin', [(PATHS[0], 'cards'), (PATHS[1], 'memories'), (PATHS[3], 'mcp_memories')])
+def test_warm_cache_rechecks_sources_before_returning_a_page(routes, monkeypatch, path, origin):
+    client, state, calls, _ = routes
+    state.rows = [
+        {
+            'id': 'synthetic',
+            'content': 'Synthetic',
+            'category': 'work',
+            'created_at': datetime(2026, 10, 18, tzinfo=timezone.utc),
+            'started_at': None,
+            'finished_at': None,
+            'structured': {'title': 'Offline', 'overview': 'Synthetic', 'category': 'work'},
+        }
+    ]
+    assert client.get(path).json()[0]['id'] == 'synthetic'
+    assert client.get(path).json()[0]['id'] == 'synthetic'
+    # Only an empty conversation page can be served without reading the sources again.
+    reads = 2 if origin == 'cards' else 1
+    assert getattr(calls, origin).call_count == reads
+    state.rows = []
+    monkeypatch.setattr(cache, 'has_markers', lambda uid, **kwargs: True)
+    monkeypatch.setattr(developer, 'has_markers', lambda uid, **kwargs: True)
+    assert client.get(path).json() == []
+    assert getattr(calls, origin).call_count == reads + 1
+
+
+def test_developer_item_omits_a_marked_conversation(routes, monkeypatch):
+    client, *_ = routes
+    monkeypatch.setattr(
+        developer.conversations_db, 'get_conversation', lambda *args: {'id': 'hidden', 'deleted': False}
+    )
+    monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: [])
+    assert client.get('/v1/dev/user/conversations/hidden').status_code == 404

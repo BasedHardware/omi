@@ -6,6 +6,7 @@ Verifies:
 """
 
 import importlib.util
+from contextlib import ExitStack
 import os
 import shutil as _shutil
 import sys
@@ -24,6 +25,10 @@ from starlette.websockets import WebSocketDisconnect
 # ``models.message_event`` can only build its models against the real
 # ``Conversation`` class.
 import utils.stt.live_failure  # noqa: F401  (import-order dependency)
+import utils.stt.allowance_session  # noqa: F401 - load real ledger before legacy google package stubs
+import utils.conversations.v3.word_floor  # noqa: F401 - real counter for pre_recorded, before utils.conversations is stubbed
+import utils.stt.allowance_watch  # noqa: F401 - retain metric owners across per-case module restoration
+import utils.stt_cap_dispatch  # noqa: F401 - retain metric owners across per-case module restoration
 
 # ---------------------------------------------------------------------------
 # Module-level stubs (same pattern as test_sync_transcription_prefs.py)
@@ -120,6 +125,24 @@ def _desktop_transcribe_isolation():
     # ``stub_modules`` teardown: evict new keys AND restore swapped values.
     _saved_modules = dict(_sys.modules)
     _saved_keys = set(_saved_modules)
+    # The real auth/timeit module now depends on directory routing. Keep this
+    # transcription-only harness off that persistence plane, just like its
+    # existing Firestore/provider collaborators.
+    directory = ModuleType('database.directory')
+    directory.__path__ = []
+    directory_router = ModuleType('database.directory.router')
+    directory_router.routing_active = lambda: False
+    directory_router.cached_plane = lambda _uid: 'firestore'
+    directory_router.DirectoryRoutingUnavailable = RuntimeError
+    directory_scope = ExitStack()
+    directory_scope.enter_context(
+        stub_modules(
+            {
+                'database.directory': directory,
+                'database.directory.router': directory_router,
+            }
+        )
+    )
     try:
         _restore_package_paths()
 
@@ -151,6 +174,7 @@ def _desktop_transcribe_isolation():
             'announcements',
             'apps',
             'auth',
+            'button_agents',
             'cache',
             'cache_manager',
             'calendar_meetings',
@@ -164,6 +188,7 @@ def _desktop_transcribe_isolation():
             'helpers',
             'import_jobs',
             'knowledge_graph',
+            'live_account_writes',
             'llm_usage',
             'mcp_api_key',
             'mem_db',
@@ -445,6 +470,7 @@ def _desktop_transcribe_isolation():
             _cur = _sys2.modules.get(_k)
             if _cur is not None and _cur is not _orig:
                 _sys2.modules[_k] = _orig
+        directory_scope.close()
 
 
 # ---------------------------------------------------------------------------
@@ -681,7 +707,6 @@ def _stub_router_deps():
     sys.modules['utils.voice_duration_limiter'] = limiter_stub
     subscription_stub = sys.modules.setdefault('utils.subscription', MagicMock())
     subscription_stub.enforce_chat_quota = MagicMock()
-    subscription_stub.is_trial_paywalled = MagicMock(return_value=False)
     # Ensure redis_db.check_rate_limit returns (True, 99, 0)
     rdb = sys.modules.get('database.redis_db')
     if rdb:
@@ -1059,6 +1084,37 @@ class TestTranscribeStreamWebSocket:
                         journey_factory.assert_called_once_with('realtime_voice', 'desktop_macos')
                         attempt.succeed.assert_called_once_with()
                         attempt.fail.assert_not_called()
+        finally:
+            _cleanup_chat_client(saved)
+
+    def test_ws_stops_when_the_owner_is_put_on_the_no_server_text_list(self):
+        """What was not sent yet stays unsent; the peer is told why."""
+        client, module, saved = _make_chat_client()
+        try:
+            provider = MagicMock(is_connection_dead=False, death_reason=None)
+            provider.send = MagicMock(return_value=True)
+            listed = MagicMock(side_effect=[False, True])
+
+            async def connect(_stream_transcript, **_kwargs):
+                return provider
+
+            with patch.object(
+                module, 'try_reserve_session_budget', return_value=(True, 120000, 120000, 7080000)
+            ), patch.object(
+                module, 'get_stt_service_for_language', return_value=(module.STTService.parakeet, 'en', 'parakeet')
+            ), patch.object(
+                module, 'process_audio_parakeet', side_effect=connect
+            ), patch.object(
+                module.server_text, 'refused', listed
+            ):
+                with client.websocket_connect(
+                    '/v2/voice-message/transcribe-stream?language=en&sample_rate=16000'
+                ) as ws:
+                    ws.send_bytes(b'\x01' * 1000)
+                    ws.send_bytes(b'\x02' * 960)
+                    closed = ws.receive()
+            assert (closed['code'], closed['reason']) == (1008, module.server_text.OFF_MESSAGE)
+            assert b''.join(call.args[0] for call in provider.send.call_args_list) == b'\x01' * 960
         finally:
             _cleanup_chat_client(saved)
 
@@ -1726,6 +1782,66 @@ class TestDurationBudgetEnforcement:
                     assert 'budget exhausted' in resp.json()['detail']
         finally:
             _cleanup_chat_client(saved)
+
+
+class TestFailedTranscriptionGivesTheTimeBack:
+    """A failed transcription returns no text, so it must not use up the daily limit."""
+
+    @staticmethod
+    def _run(send, *, used_ms=90_000, charged_ms=60_000, result=RuntimeError('provider down')):
+        client, module, saved = _make_chat_client()
+        outcome = {'side_effect': result} if isinstance(result, Exception) else {'return_value': result}
+
+        async def stream(*args, **kwargs):
+            if isinstance(result, Exception):
+                raise result
+            yield 'message: e30=\n\n'
+
+        try:
+            with patch.object(module, 'try_consume_budget', return_value=(True, used_ms, 1)), patch.object(
+                module, 'read_wav_duration_ms', return_value=charged_ms
+            ), patch.object(module, 'compute_pcm_duration_ms', return_value=charged_ms), patch.object(
+                module, 'retrieve_file_paths', return_value=['/tmp/test_vm.bin']
+            ), patch.object(
+                module, 'decode_files_to_wav', return_value=['/tmp/test_vm.wav']
+            ), patch.object(
+                module, 'transcribe_pcm_bytes', **outcome
+            ), patch.object(
+                module, 'transcribe_voice_message_segment', **outcome
+            ), patch.object(
+                module, 'process_voice_message_segment_stream', stream
+            ), patch.object(
+                module, 'settle_reserved_duration'
+            ) as settle:
+                send(client)
+                return [call.args[1:] for call in settle.call_args_list]
+        finally:
+            _cleanup_chat_client(saved)
+
+    @staticmethod
+    def _pcm(client):
+        headers = {'Content-Type': 'application/octet-stream'}
+        client.post('/v2/voice-message/transcribe', content=b'\x00' * 3200, headers=headers)
+
+    @staticmethod
+    def _multipart(client):
+        client.post('/v2/voice-message/transcribe', files={'files': ('a.webm', b'audio', 'audio/webm')})
+
+    @staticmethod
+    def _chat(client):
+        client.post('/v2/voice-messages', files=[('files', ('test.wav', b'\x00' * 100, 'audio/wav'))]).read()
+
+    @pytest.mark.parametrize('route', ['_pcm', '_multipart', '_chat'])
+    def test_provider_failure_refunds_exactly_what_was_charged(self, route):
+        assert self._run(getattr(self, route)) == [(60_000, 0)]
+
+    @pytest.mark.parametrize('route', ['_pcm', '_multipart', '_chat'])
+    def test_nothing_is_refunded_when_redis_recorded_no_charge(self, route):
+        assert self._run(getattr(self, route), used_ms=0) == [(0, 0)]
+
+    @pytest.mark.parametrize('route', ['_pcm', '_multipart', '_chat'])
+    def test_success_keeps_the_charge(self, route):
+        assert self._run(getattr(self, route), result=('Hello', 'en')) == []
 
 
 class TestVoiceMessagesEndpointBudget:

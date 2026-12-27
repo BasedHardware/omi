@@ -24,17 +24,16 @@ LEASE_RECLAIM_MARGIN_SECONDS = 60
 FINISH_MARGIN_SECONDS = 30
 
 
-def enabled():
+def enabled(*, budget=None):
     from config.dream_control import allowed
 
-    return (
-        rollout_default_off('DREAM_AGENT_ENABLED', os.getenv('DREAM_AGENT_ENABLED', 'false').strip().lower() == 'true')
-        and allowed()
-    )
+    return rollout_default_off(
+        'DREAM_AGENT_ENABLED', os.getenv('DREAM_AGENT_ENABLED', 'false').strip().lower() == 'true'
+    ) and (allowed() if budget is None else allowed(budget=budget))
 
 
-def mode():
-    return 'on' if enabled() else 'off'
+def mode(*, budget=None):
+    return 'on' if (enabled() if budget is None else enabled(budget=budget)) else 'off'
 
 
 def eligibility():
@@ -79,19 +78,6 @@ def in_paid_ramp(uid):
 def _paid_cohort(uid):
     # Listed owners stay in at any percent; the member list is cached, not read per owner.
     return in_paid_ramp(uid) or uid in allowlist_uids()
-
-
-# A dry hunt (nothing applied) doubles the owner's next hunt interval, up to 8x.
-HUNT_BACKOFF_MAX_DOUBLINGS = 3
-
-
-def backed_off_hunt_interval(size_bucket, dry_hunts):
-    """Hunt interval after consecutive dry hunts; a hunt that applies anything resets the streak."""
-    try:
-        streak = max(0, min(HUNT_BACKOFF_MAX_DOUBLINGS, int(dry_hunts or 0)))
-    except (TypeError, ValueError):
-        streak = 0
-    return hunt_interval(size_bucket) * (2**streak)
 
 
 def hunt_interval(size_bucket):

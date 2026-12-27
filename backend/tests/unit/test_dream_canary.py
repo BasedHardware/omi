@@ -37,6 +37,7 @@ def canary(monkeypatch):
     monkeypatch.setattr(storage, 'get_firestore_client', lambda: db)
     monkeypatch.setattr(review_store, 'get_firestore_client', lambda: db)
     monkeypatch.setattr(conversations, 'db', db)
+    monkeypatch.setattr('database._client.db', db)
     monkeypatch.setattr(conversations, 'get_firestore_client', lambda: db)
     monkeypatch.setattr(conversations, 'invalidate_people_stats_cache', lambda *args: None)
     monkeypatch.setattr(conversations, '_sync_conversation_search_index', lambda *args: None)
@@ -234,7 +235,8 @@ def test_canary_uses_scheduler_oidc_and_long_declared_deadline():
         origin = job['target']['uri'].removesuffix('/v2/dream-agent/' + endpoint)
         assert job['target']['oidc']['audience'] == origin + '/v2/sync-jobs/run'
     assert 'backend-sync-backfill-' not in canary['target']['uri']
-    assert 'backend-sync-backfill-' in sweep['target']['uri']
+    # SCA-7911: declared as deployed; the sweep's 2026-11-01 move to backfill was never applied in prod.
+    assert 'backend-sync-backfill-' not in sweep['target']['uri']
     assert int(canary['attempt_deadline'][:-1]) > dream_canary.DEADLINE_SECONDS
 
 

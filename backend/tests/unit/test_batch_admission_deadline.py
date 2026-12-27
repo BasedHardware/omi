@@ -129,3 +129,117 @@ async def test_failed_call_leaves_only_its_own_leases_unevaluated(monkeypatch):
             assert 'compute_admission_token' not in job and 'compute_decision' not in job
         else:
             assert job['state'] == 'committed'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('parallel', [True, False])
+async def test_independent_admission_calls_overlap_only_with_switch_on(monkeypatch, parallel):
+    import threading
+    from utils.batch_pipeline.contracts import LeasedWork
+
+    monkeypatch.setenv('BATCH_ADMISSION_PARALLEL_CALLS', str(parallel).lower())
+    rendezvous = threading.Barrier(2) if parallel else None
+    active, peak, lock = 0, 0, threading.Lock()
+    calls = []
+
+    def authorize(leases):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+            calls.append([v.item.segment_id for v in leases])
+        try:
+            if rendezvous:
+                rendezvous.wait(timeout=3)
+            return {'allowed': [v.item.segment_id for v in leases]}
+        finally:
+            with lock:
+                active -= 1
+
+    pump = Pump(Scheduler(MemoryStore()), Worker(), authorize_compute=authorize)
+    leases = [LeasedWork(item(str(n), owner=str(n)), 'token', 0, 0) for n in range(8)]
+    result = await pump._authorize_flight(leases)
+    assert sorted(result['allowed']) == [str(n) for n in range(8)]
+    assert peak == (2 if parallel else 1)
+    assert all(len(call) <= 4 for call in calls)
+    assert not pump._admission_locks
+
+
+@pytest.mark.asyncio
+async def test_owner_groups_never_overlap_across_calls_or_flights(monkeypatch):
+    import asyncio
+    import threading
+    from utils.batch_pipeline.contracts import LeasedWork
+
+    monkeypatch.setenv('BATCH_ADMISSION_PARALLEL_CALLS', 'true')
+    active, lock, violations, calls = set(), threading.Lock(), [], []
+    first_started, release = threading.Event(), threading.Event()
+
+    def authorize(leases):
+        owners = {v.item.owner_id for v in leases}
+        with lock:
+            violations.extend(active & owners)
+            active.update(owners)
+            calls.append([v.item.segment_id for v in leases])
+            first_started.set()
+        assert release.wait(3)
+        with lock:
+            active.difference_update(owners)
+        return {'allowed': [v.item.segment_id for v in leases]}
+
+    pump = Pump(Scheduler(MemoryStore()), Worker(), authorize_compute=authorize)
+    leases = [LeasedWork(item(str(n), owner='same'), 'token', 0, 0) for n in range(9)]
+    first = asyncio.create_task(pump._authorize_flight(leases))
+    while not first_started.is_set():
+        await asyncio.sleep(0)
+    second = asyncio.create_task(pump._authorize_flight(leases))
+    await asyncio.sleep(0.02)
+    assert len(calls) == 1
+    release.set()
+    results = await asyncio.gather(first, second)
+    assert all(len(result['allowed']) == 9 for result in results)
+    assert not violations and not pump._admission_locks
+    assert all(len(call) <= 4 for call in calls)
+
+
+@pytest.mark.asyncio
+async def test_expired_dispatch_ignores_late_receipts_and_bounds_outstanding_work(monkeypatch):
+    import asyncio
+    import threading
+    from utils.batch_pipeline.contracts import LeasedWork
+
+    monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_ADMISSION_PARALLEL_CALLS', 'true')
+    monkeypatch.setattr(module, 'ADMISSION_CALL_TIMEOUT_SECONDS', 0.5)
+    started = threading.Barrier(5)
+    release = threading.Event()
+    calls = []
+
+    def slow(leases):
+        ids = [v.item.segment_id for v in leases]
+        calls.append(ids)
+        if not release.is_set():
+            started.wait(timeout=10)
+            assert release.wait(15)
+        return {'allowed': ids}
+
+    pump = Pump(Scheduler(MemoryStore()), Worker(), authorize_compute=slow)
+    leases = [LeasedWork(item(str(n), owner=str(n)), 'token', 0, 0) for n in range(20)]
+    loop = asyncio.get_running_loop()
+    dispatch = asyncio.create_task(asyncio.to_thread(pump._authorize_dispatch, leases, loop))
+    try:
+        await asyncio.to_thread(started.wait, 10)
+        assert await dispatch == {}
+        # The model may never use the late allows. A second batch is held
+        # without queueing more HTTP leaves behind the still-running wave.
+        assert await asyncio.to_thread(pump._authorize_dispatch, leases, loop) == {}
+        assert len(calls) == 4
+    finally:
+        release.set()
+    assert pump._draining_dispatch is not None
+    await asyncio.wait_for(asyncio.wrap_future(pump._draining_dispatch), 2)
+    assert len(calls) == 4  # The fifth capped call never started.
+    assert not pump._admission_locks
+    receipt = await asyncio.to_thread(pump._authorize_dispatch, leases, loop)
+    assert len(receipt['allowed']) == 20 and len(calls) == 9
+    assert pump._draining_dispatch is None

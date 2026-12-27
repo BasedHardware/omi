@@ -8,22 +8,16 @@ import type { ConversationSyncPatch, LocalConversation } from '../../../../share
 
 const MATCHABLE = new Set(['pending', 'posting', 'unconfirmed', 'failed'])
 
-/**
- * Local rows whose cloud twin is present in the freshly-fetched cloud list.
- * Matching uses the same started_at/finished_at (+ segment count) rule as the
- * outbox dedupe — these round-trip from our own POST, so a match means OUR
- * conversation landed (possibly via an attempt we never got the response for).
- */
 export function findSyncedMatches(
   locals: LocalConversation[],
   cloud: CloudConversationLite[]
 ): { id: string; cloudId: string }[] {
   const out: { id: string; cloudId: string }[] = []
   for (const c of locals) {
-    if (!MATCHABLE.has(c.syncState ?? 'local_only')) continue
+    if (!c.syncState || !MATCHABLE.has(c.syncState)) continue
     if (!c.segments || c.segments.length === 0) continue
     const match = findCloudMatch(
-      { startedAt: c.startedAt, endedAt: c.endedAt, segmentCount: c.segments.length },
+      { ...c, syncState: c.syncState, segmentCount: c.segments.length },
       cloud
     )
     if (match) out.push({ id: c.id, cloudId: match })

@@ -76,6 +76,49 @@ def test_unavailable_allowance_never_calls_provider(monkeypatch, metering, reaso
     record.assert_not_called()
 
 
+@pytest.mark.parametrize('outcome', ['transport', 'upstream', 'invalid_json', 'cancelled'])
+def test_failed_one_shot_releases_shadow_hold_as_zero(monkeypatch, outcome):
+    import asyncio
+    from unittest.mock import AsyncMock
+    from utils.stt.allowance_session import Operation
+
+    monkeypatch.setenv('STT_GPU_FLEET_OFF', 'false')
+    monkeypatch.setattr(Operation, 'reserve_async', AsyncMock())
+    billed = Mock()
+    monkeypatch.setattr(Operation, 'billed', billed)
+    fake = _FakeSttClient(
+        response=_FakeResponse(status_code=503 if outcome == 'upstream' else 200),
+        exc=(
+            httpx.ReadTimeout('test')
+            if outcome == 'transport'
+            else asyncio.CancelledError() if outcome == 'cancelled' else None
+        ),
+    )
+    client = _make_client(monkeypatch, fake)
+    if outcome == 'cancelled':
+        import concurrent.futures
+
+        with pytest.raises(concurrent.futures.CancelledError):
+            _upload(client)
+    else:
+        assert _upload(client).status_code in {502, 503}
+    billed.assert_called_once_with(0)
+
+
+def test_completed_one_shot_with_uncertain_billing_retains_shadow_hold(monkeypatch, metering):
+    from unittest.mock import AsyncMock
+    from utils.stt.allowance_session import Operation
+
+    monkeypatch.setenv('STT_GPU_FLEET_OFF', 'false')
+    monkeypatch.setattr(Operation, 'reserve_async', AsyncMock())
+    billed = Mock()
+    monkeypatch.setattr(Operation, 'billed', billed)
+    metering[1].side_effect = TimeoutError
+    fake = _FakeSttClient(response=_FakeResponse(json_data={'text': 'done'}))
+    assert _upload(_make_client(monkeypatch, fake)).status_code == 200
+    billed.assert_not_called()
+
+
 @pytest.mark.parametrize('remaining', [10, None])
 def test_success_charges_media_duration_even_without_transcript(monkeypatch, metering, remaining):
     allowance, record = metering
@@ -88,7 +131,7 @@ def test_success_charges_media_duration_even_without_transcript(monkeypatch, met
         transcription_seconds=10,
         usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'parakeet_proxy'},
     )
-    assert allowance.call_args_list == [call(_UID, source=None, byok_active=False)] * 2
+    assert allowance.call_args_list == [call(_UID, source=None, byok_active=False, provision_subscription=False)] * 2
 
 
 def test_provider_failure_does_not_record_success_usage(monkeypatch, metering):
@@ -172,8 +215,7 @@ def _make_client(monkeypatch, fake_stt_client, authed=True) -> TestClient:
     if authed:
         app.dependency_overrides[auth.get_current_user_uid] = lambda: _UID
     monkeypatch.setattr(stt_router, 'get_stt_proxy_client', lambda: fake_stt_client)
-    # Rate limiting is fail-open on Redis errors, but skip it entirely so unit
-    # tests never touch a Redis connection attempt.
+    # Skip the Redis dependency unless the test exercises rate limiting.
     monkeypatch.setattr(auth, '_enforce_rate_limit', lambda *args, **kwargs: None)
     monkeypatch.setenv('HOSTED_PARAKEET_API_URL', _PARAKEET_URL)
     return TestClient(app)
@@ -307,6 +349,20 @@ def test_requires_auth(monkeypatch):
     client = _make_client(monkeypatch, _FakeSttClient(), authed=False)
     response = _upload(client)
     assert response.status_code == 401
+
+
+def test_redis_unavailable_blocks_transcription_before_allowance(monkeypatch, metering):
+    from redis.exceptions import RedisError
+
+    fake = _FakeSttClient()
+    enforce = auth._enforce_rate_limit
+    client = _make_client(monkeypatch, fake)
+    monkeypatch.setattr(auth, '_enforce_rate_limit', enforce)
+    monkeypatch.setattr(auth, 'check_rate_limit', Mock(side_effect=RedisError('synthetic outage')))
+
+    assert _upload(client).status_code == 503
+    assert fake.calls == []
+    metering[0].assert_not_called()
 
 
 def test_503_when_parakeet_not_configured(monkeypatch):
@@ -543,7 +599,7 @@ def test_platform_forwarding_and_admission_before_slot(monkeypatch, metering):
     )
     assert response.status_code == 200
     assert states == [False, True]
-    assert allowance.call_args_list == [call(_UID, source='ios', byok_active=False)] * 2
+    assert allowance.call_args_list == [call(_UID, source='ios', byok_active=False, provision_subscription=False)] * 2
 
 
 def test_credit_rechecked_after_queueing(monkeypatch, metering):

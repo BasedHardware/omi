@@ -185,7 +185,6 @@ def check_auth_seed(path: Path, required: bool) -> CheckResult:
 def collect_checks(args: argparse.Namespace, root: Path) -> list[CheckResult]:
     checks = [
         check_tool("xcrun SwiftPM", ["xcrun", "swift", "--version"]),
-        check_tool("cargo", ["cargo", "--version"]),
         check_pyyaml(),
     ]
     if args.skip_node:

@@ -21,6 +21,9 @@ def marker(monkeypatch):
     redis.set.side_effect = AssertionError('success must not claim Redis')
     redis.eval.side_effect = AssertionError('success must not settle Redis')
     monkeypatch.setattr(analytics.redis_db, 'r', redis)
+    # The daily rollup is a separate, fail-open Redis writer (test_mcp_daily_rollup.py);
+    # keep it off here so the raw path's no-Redis contract is pinned on its own.
+    monkeypatch.setenv(analytics.mcp_daily_rollup.ENABLED_ENV, 'false')
     monkeypatch.setattr(analytics, 'emit_product_event', capture)
     return redis, capture
 
@@ -116,6 +119,8 @@ def test_scheduler_ignores_diagnostic_sampling_and_preserves_success_time(marker
     monkeypatch.setenv(analytics.MCP_TOOL_CALL_USER_SAMPLE_RATE_ENV, '0')
     for _ in range(3):
         analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex')
+    # The marker fixture turns the rollup off, so the raw event is the fallback record,
+    # unsampled and stamped with the success time.
     assert capture.call_count == 3
     assert capture.call_args.kwargs['properties']['initiator'] == 'unknown'
     assert capture.call_args.kwargs['timestamp'].tzinfo == timezone.utc
@@ -177,7 +182,9 @@ def test_success_uses_clientinfo_and_never_infers_user_from_auth_or_user_agent(m
     auth = MCPAuthContext(uid='u', auth_type='oauth', scopes=['memories.read'])
     request = transport.McpRequestContext(auth, client_name='chatgpt', user_agent='ChatGPT')
     transport._handle_tool_call(auth, request, 1, {'name': 'get_memories', 'arguments': {}}, DEFAULT_PROTOCOL_VERSION)
-    success.assert_called_once_with(uid='u', tool_name='get_memories', client_name='unknown')
+    success.assert_called_once_with(
+        uid='u', tool_name='get_memories', client_name='unknown', agent='unknown', plan_tier=None
+    )
     success.reset_mock()
     transport._handle_tool_call(
         auth,
@@ -186,7 +193,9 @@ def test_success_uses_clientinfo_and_never_infers_user_from_auth_or_user_agent(m
         {'name': 'get_memories', 'arguments': {}, '_meta': {'io.modelcontextprotocol/clientInfo': {'name': 'codex'}}},
         DEFAULT_PROTOCOL_VERSION,
     )
-    success.assert_called_once_with(uid='u', tool_name='get_memories', client_name='codex')
+    success.assert_called_once_with(
+        uid='u', tool_name='get_memories', client_name='codex', agent='unknown', plan_tier=None
+    )
 
 
 def test_top_level_clientinfo_is_attributed_per_tool_message(monkeypatch):
@@ -205,7 +214,9 @@ def test_top_level_clientinfo_is_attributed_per_tool_message(monkeypatch):
             '_meta': {'io.modelcontextprotocol/clientInfo': {'name': 'codex'}},
         },
     )
-    success.assert_called_once_with(uid='u', tool_name='get_memories', client_name='codex')
+    success.assert_called_once_with(
+        uid='u', tool_name='get_memories', client_name='codex', agent='unknown', plan_tier=None
+    )
 
 
 def test_local_http_success_marker_includes_shared_defaults_and_ignores_failed_posts(monkeypatch):
@@ -233,6 +244,9 @@ def test_local_http_success_marker_includes_shared_defaults_and_ignores_failed_p
     )
     monkeypatch.setattr(analytics, 'submit_with_context', lambda executor, fn, *args, **kwargs: fn(*args, **kwargs))
     monkeypatch.setenv(analytics.MCP_TOOL_CALL_USER_SAMPLE_RATE_ENV, '0')
+    monkeypatch.delenv(analytics.mcp_daily_rollup.ENABLED_ENV, raising=False)
+    rolled = []
+    monkeypatch.setattr(analytics.mcp_daily_rollup, 'record_success', lambda **kwargs: rolled.append(kwargs))
     product_telemetry.set_product_telemetry_client_for_tests(fake)
     app = FastAPI()
     app.include_router(mcp_sse.router)
@@ -249,19 +263,12 @@ def test_local_http_success_marker_includes_shared_defaults_and_ignores_failed_p
             failed = client.post('/v1/mcp', json=request)
             assert failed.status_code == 200
             assert failed.json()['result']['isError'] is True
-            assert not any(
-                call.kwargs['event'] == analytics.MCP_TOOL_USE_SUCCEEDED for call in fake.capture.call_args_list
-            )
+            assert rolled == []
             assert client.post('/v1/mcp', json=request).status_code == 200
             assert client.post('/v1/mcp', json=request).status_code == 200
-        successes = [
-            call.kwargs
-            for call in fake.capture.call_args_list
-            if call.kwargs['event'] == analytics.MCP_TOOL_USE_SUCCEEDED
-        ]
-        assert len(successes) == 2
-        assert successes[0]['properties']['source_platform'] == 'mcp'
-        assert successes[0]['properties']['emitter'] == 'server'
-        assert successes[0]['properties']['initiator'] == 'unknown'
+        # MCP-RAW-100: two successes reach the daily rollup; no raw event is captured.
+        assert not any(call.kwargs['event'] == analytics.MCP_TOOL_USE_SUCCEEDED for call in fake.capture.call_args_list)
+        assert len(rolled) == 2
+        assert rolled[0]['uid'] == 'u' and rolled[0]['initiator'] == 'unknown'
     finally:
         product_telemetry.set_product_telemetry_client_for_tests(None)

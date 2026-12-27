@@ -20,6 +20,14 @@ from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 
 
+@pytest.fixture(autouse=True)
+def legacy_service_contract(monkeypatch):
+    # This file characterizes the pre-protection batching/order contract and
+    # rollback, including its exact transaction count. Enabled discovery has
+    # its own explicit extra-read/claim/batch bounds in protected_share tests.
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', 'off')
+
+
 class SnapshotTransaction(MemoryTransaction):
     def __init__(self, rows, counts):
         super().__init__(rows)
@@ -69,9 +77,9 @@ class SnapshotStore(MemoryStore):
         self.counts['claims'] += 1
         return super().acquire_pull_claim(shard, token, now, ttl)
 
-    def control_candidate(self, priority, pool, now, *, worker_id='', exclude=()):
+    def control_candidates(self, priority, pool, now, *, worker_id='', fanout=None):
         self.counts['candidate_queries'] += 1
-        return super().control_candidate(priority, pool, now, worker_id=worker_id, exclude=exclude)
+        return super().control_candidates(priority, pool, now, worker_id=worker_id, fanout=fanout)
 
 
 def owners_in_shard(n, start=0):
@@ -311,4 +319,5 @@ def test_fresh_batch_never_spends_backfill_and_priority_stays_strict():
     for n in range(3):
         queue.enqueue(item(f'fresh-{n}', capture=n, priority=Priority.FRESH), 0)
         queue.enqueue(item(f'deep-{n}', owner='deep', capture=n), 0)
-    assert [v.item.segment_id for v in queue.pull(1, 4)] == ['fresh-0', 'fresh-1', 'fresh-2', 'deep-0']
+    assert [v.item.segment_id for v in queue.pull(1, 4)] == ['fresh-0', 'fresh-1', 'fresh-2']
+    assert [v.item.segment_id for v in queue.pull(1, 4)] == ['deep-0', 'deep-1', 'deep-2']

@@ -1,0 +1,167 @@
+"""Uploads that the server kept and Python transcribes leave the same two times on the recording as Go Batch does.
+
+Real projection and assignment run over a strict in-memory Firestore; owner, rows and words are synthetic.
+"""
+
+from dataclasses import asdict, replace
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from database import conversations as db
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.test_batch_pipeline_projection_donor_dedupe import batch_projection  # noqa: F401
+from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
+from tests.unit.test_sync_cross_job_assignment import chunk, conversations, intake, load_dependencies  # noqa: F401
+from tests.unit.test_sync_donor_live_dedupe import WORDS, flags, setup_transfer  # noqa: F401
+from utils.batch_pipeline.go_backfill import Backfill
+from utils.batch_pipeline.scheduler import Scheduler
+from utils.conversations.v3 import quiet_server, triggers
+
+ACCEPTED = 1_700_000_000.25
+LATER = ACCEPTED + 3600
+PHONE = None
+DAY = 86400
+UPLOAD = SimpleNamespace(record_origin=False, native_record=False)
+
+
+def at(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc)
+
+
+def words(index, accepted_at):
+    """The next ten seconds of one talk, from a held file or (without a time) from the phone."""
+    line = chunk(f'unit-{index}', 1000 + 10 * index, text=f'Sentence number {index} is about topic {index * 7}.')
+    line.update(recording=True, v3_pending=True, v3_speech_landed_at=datetime.now(timezone.utc))
+    return {**line, '_batch_held_accepted_at': accepted_at}
+
+
+@pytest.mark.parametrize(
+    'arrivals, taken, expected',
+    [
+        ([ACCEPTED], False, ACCEPTED),
+        ([PHONE], False, None),
+        ([ACCEPTED, LATER], False, LATER),
+        ([LATER, ACCEPTED], False, LATER),
+        ([LATER, ACCEPTED], True, LATER),
+        ([ACCEPTED, PHONE], False, None),
+        ([PHONE, ACCEPTED], False, 0),  # The card has the phone's words too, and those are fresh.
+        ([PHONE, ACCEPTED], True, 0),
+        ([ACCEPTED, PHONE, LATER], False, 1),
+        ([PHONE, ACCEPTED, LATER], True, 0),
+    ],
+)
+def test_the_newest_words_carry_when_the_server_accepted_them(arrivals, taken, expected):
+    """``taken``: the builder takes the words after each arrival. A small number is the arrival whose landing counts."""
+    store = StrictFirestore()
+    landed = []
+    for index, accepted_at in enumerate(arrivals):
+        intake(store, words(index, accepted_at))
+        [row] = conversations(store)
+        assert '_batch_held_accepted_at' not in row
+        landed.append(row['v3_speech_landed_at'])
+        if taken:
+            row['v3_pending'] = False
+            store.rows[('users', 'u', 'conversations', row['id'])] = row
+    assert len(row['transcript_segments']) == len(arrivals)
+    times = {None: None, ACCEPTED: at(ACCEPTED), LATER: at(LATER), **dict(enumerate(landed))}
+    assert quiet_server._released_file_accepted_at(row) == times[expected]
+
+
+def test_a_repeat_of_the_same_file_changes_neither_time():
+    store = StrictFirestore()
+    intake(store, words(0, ACCEPTED))
+    [before] = conversations(store)
+    intake(store, words(0, LATER))
+    [after] = conversations(store)
+    for field in ('v3_speech_landed_at', quiet_server.RELEASED_LANDED_FIELD, quiet_server.HELD_ACCEPTED_FIELD):
+        assert after[field] == before[field]
+
+
+def test_a_held_file_that_joins_two_recordings_without_new_words_is_dated_too(flags, monkeypatch):  # noqa: F811
+    store, live, _donor = setup_transfer(monkeypatch, WORDS + ' tomorrow')
+    live.update(recording=True, v3_pending=True, v3_speech_landed_at=at(ACCEPTED - DAY))
+    live.update(record_lane_owner='batch_live_v1', record_projection_revision=1)
+    repeat = {**chunk('repeat', 1002, WORDS), 'data_protection_level': 'standard', '_batch_held_accepted_at': ACCEPTED}
+    row, created, _ = db.assign_sync_conversation('u', repeat, target_id='live', firestore_client=store)
+    assert not created
+    texts = [segment['text'] for segment in row['transcript_segments']]
+    assert texts == [WORDS, WORDS + ' tomorrow']  # Only the words of the other recording moved here.
+    assert quiet_server._released_file_accepted_at(row) == at(ACCEPTED)
+
+
+@pytest.mark.parametrize('waited, kept', [(2 * DAY, True), (DAY + 1, True), (DAY, False), (600, False)])
+def test_an_upload_parked_until_its_owner_has_allowance_counts_from_its_arrival(waited, kept):
+    store, work = MemoryStore(), replace(item('parked'), requires_compute_admission=True)
+    store.run(lambda tx: Scheduler.enqueue_in_transaction(tx, work, ACCEPTED, park_allowance=True))
+    assert store.rows['jobs', 'parked']['state'] == 'allowance_held'
+    released = ACCEPTED + waited
+    store.run(lambda tx: Scheduler.release_allowance_in_transaction(tx, tx.get('jobs', 'parked'), released))
+    job = store.rows['jobs', 'parked']
+    assert job['state'] == 'ready'
+    assert quiet_server.upload_kept_since(job, UPLOAD, released) == (ACCEPTED if kept else None)
+
+
+@pytest.mark.parametrize(
+    'job, binding, since',
+    [
+        ({'enqueued_at': ACCEPTED}, UPLOAD, ACCEPTED),
+        ({'enqueued_at': ACCEPTED, 'held_accepted_at': LATER}, UPLOAD, LATER),
+        ({'enqueued_at': ACCEPTED}, SimpleNamespace(record_origin=True, native_record=False), None),
+        ({'enqueued_at': ACCEPTED}, SimpleNamespace(record_origin=False, native_record=True), None),
+        ({'enqueued_at': 'yesterday'}, UPLOAD, None),
+        ({'enqueued_at': float('nan')}, UPLOAD, None),
+        ({'enqueued_at': 0.0}, UPLOAD, None),
+        ({}, UPLOAD, None),
+        (None, UPLOAD, None),
+    ],
+)
+def test_only_uploads_the_server_kept_are_dated(job, binding, since):
+    assert quiet_server.upload_kept_since(job, binding, ACCEPTED + 2 * DAY) == since
+
+
+@pytest.mark.parametrize('value', [float('inf'), float('nan'), ACCEPTED * 1000, -1, 0, True, 'yesterday', None])
+def test_a_broken_accept_time_is_dropped(value):
+    held = Backfill('content', accepted_at=value)
+    assert held.accepted_at is None and held.capture_facts() == {}
+
+
+def projected(lane, monkeypatch, admitted, **job_fields):
+    """Project one upload into a new recording and return the stored row."""
+    monkeypatch.setattr(triggers, 'conversations_v3_enabled', lambda uid: admitted)
+    monkeypatch.setattr(triggers, 'changed', lambda *a, **k: None)
+    lane.context['conversation_id'] = None
+    binding = replace(lane.binding, target_conversation_id=None)
+    work = replace(lane.work, capture_time_trust='untrusted', requires_compute_admission=False)
+    job = lane.client.rows[(f'{lane.namespace}_jobs', 'segment')]
+    job.update(work.to_dict(), projection_binding=asdict(binding), **job_fields)
+    lane.projector.project('segment')
+    receipt = lane.client.rows[(f'{lane.namespace}_results', 'segment')]['projection']
+    return lane.client.rows[('users', 'u', 'conversations', receipt['conversation_id'])]
+
+
+@pytest.mark.parametrize('waited, kept', [(2 * DAY, True), (600, False)])
+def test_projection_dates_an_upload_that_waited_in_the_queue(batch_projection, monkeypatch, waited, kept):  # noqa: F811
+    monkeypatch.setattr(batch_projection.projector, 'clock', lambda: ACCEPTED + waited)
+    stored = projected(batch_projection, monkeypatch, True, enqueued_at=ACCEPTED)
+    assert stored['recording'] is True
+    assert quiet_server._released_file_accepted_at(stored) == (at(ACCEPTED) if kept else None)
+
+
+@pytest.mark.parametrize('admitted', [True, False])
+@pytest.mark.parametrize('accepted_at', [ACCEPTED, None])
+def test_projection_reads_the_time_from_the_job(batch_projection, monkeypatch, admitted, accepted_at):  # noqa: F811
+    stored = projected(
+        batch_projection, monkeypatch, admitted, **({'held_accepted_at': accepted_at} if accepted_at else {})
+    )
+    assert bool(stored.get('recording')) is admitted
+    marked = admitted and accepted_at
+    assert quiet_server._released_file_accepted_at(stored) == (at(accepted_at) if marked else None)
+    assert (quiet_server.HELD_ACCEPTED_FIELD in stored) is bool(marked)
+    if marked:
+        sound_ended = max(at(ACCEPTED), stored['finished_at'])
+        for hours, quiet in ((23, False), (25, True)):
+            card = {'finished_at': stored['finished_at'], 'v3_recording_ids': ['r']}
+            quiet_server.mark(card, {'r': stored}, sound_ended + timedelta(hours=hours))
+            assert card.get('v3_quiet_repair', False) is quiet

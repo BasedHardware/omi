@@ -8,6 +8,7 @@
    "duration_seconds": 117.77,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -56,9 +57,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -66,6 +66,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -75,6 +76,7 @@
    },
    "final_result": {
     "conversation_id": "conv-1",
+    "fresh_capture": false,
     "late_capture": false,
     "log_sequence": 1,
     "owner_id": "owner-1",
@@ -117,6 +119,7 @@
    "duration_seconds": 217.61,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -155,9 +158,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -165,6 +167,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -174,6 +177,7 @@
    },
    "final_result": {
     "conversation_id": "conv-2",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 2,
     "owner_id": "owner-1",
@@ -216,6 +220,7 @@
    "duration_seconds": 329.81,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -264,9 +269,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -274,6 +278,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -283,6 +288,7 @@
    },
    "final_result": {
     "conversation_id": "conv-3",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 1,
     "owner_id": "owner-2",
@@ -300,7 +306,7 @@
    },
    "job_transitions": [
     "<1s ready",
-    "<1s leased",
+    "<5s leased",
     "<30s result_ready",
     "<30s committed",
     "<30s committed client:completed"
@@ -325,6 +331,7 @@
    "duration_seconds": 559.77,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -363,9 +370,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -373,6 +379,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -382,6 +389,7 @@
    },
    "final_result": {
     "conversation_id": "conv-4",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 2,
     "owner_id": "owner-2",
@@ -399,7 +407,7 @@
    },
    "job_transitions": [
     "<1s ready",
-    "<1s leased",
+    "<5s leased",
     "<30s result_ready",
     "<30s committed",
     "<30s committed client:completed"
@@ -424,6 +432,7 @@
    "duration_seconds": 552.98,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -472,9 +481,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -482,6 +490,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -491,6 +500,7 @@
    },
    "final_result": {
     "conversation_id": "conv-5",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 1,
     "owner_id": "owner-3",
@@ -508,7 +518,7 @@
    },
    "job_transitions": [
     "<1s ready",
-    "<5s leased",
+    "<30s leased",
     "<30s result_ready",
     "<30s committed",
     "<30s committed client:completed"
@@ -533,6 +543,7 @@
    "duration_seconds": 447.66,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -571,9 +582,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -581,6 +591,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -590,6 +601,7 @@
    },
    "final_result": {
     "conversation_id": "conv-6",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 2,
     "owner_id": "owner-3",
@@ -607,7 +619,7 @@
    },
    "job_transitions": [
     "<1s ready",
-    "<5s leased",
+    "<30s leased",
     "<30s result_ready",
     "<30s committed",
     "<30s committed client:completed"
@@ -632,6 +644,7 @@
    "duration_seconds": 525.29,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -670,9 +683,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -680,6 +692,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -689,6 +702,7 @@
    },
    "final_result": {
     "conversation_id": "conv-7",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 3,
     "owner_id": "owner-3",
@@ -706,7 +720,7 @@
    },
    "job_transitions": [
     "<1s ready",
-    "<5s leased",
+    "<30s leased",
     "<30s result_ready",
     "<30s committed",
     "<30s committed client:completed"

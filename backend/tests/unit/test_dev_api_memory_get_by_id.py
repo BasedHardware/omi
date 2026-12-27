@@ -77,6 +77,7 @@ def _drop_stale_module(name: str, expected_file: Path) -> None:
 
 _stubs = [
     'ulid',
+    'google_crc32c',
     'pinecone',
     'typesense',
     'opuslib',
@@ -110,8 +111,10 @@ _stubs = [
     'firebase_admin.firestore',
     'google',
     'google.cloud',
+    'google.cloud.exceptions',
     'google.cloud.firestore',
     'google.cloud.firestore_v1',
+    'google.cloud.storage',
     'utils.other.storage',
     'utils.stt.pre_recorded',
     'utils.stt.vad',
@@ -238,7 +241,7 @@ def _grant(allowed, status_code=200, reason='universal_memory'):
     )
 
 
-def _build(fetch_result=None, fetch_error=None, grant_allowed=True, monkeypatch=None):
+def _build(fetch_result=None, fetch_error=None, grant_allowed=True, monkeypatch=None, service_cls=None):
     from fastapi import HTTPException  # noqa: E402
 
     auth_context, decision = _grant(grant_allowed, status_code=200 if grant_allowed else 403)
@@ -247,8 +250,12 @@ def _build(fetch_result=None, fetch_error=None, grant_allowed=True, monkeypatch=
     if fetch_error is not None:
         fetch_mock.side_effect = fetch_error
     else:
-        fetch_mock.return_value = fetch_result
-    monkeypatch.setattr(developer_module, 'fetch_memory_dict', fetch_mock)
+        model_obj = MagicMock()
+        model_obj.model_dump.return_value = fetch_result
+        fetch_mock.return_value = model_obj
+    svc = MagicMock()
+    svc.fetch = fetch_mock
+    monkeypatch.setattr(developer_module, 'MemoryService', service_cls or MagicMock(return_value=svc))
     app = FastAPI()
     app.include_router(developer_router)
     app.dependency_overrides[get_developer_memory_default_memory_read_context] = lambda: auth_context
@@ -265,6 +272,7 @@ def test_get_by_id_returns_validated_memory(monkeypatch):
     assert body['visibility'] == 'private'
     assert fetch_mock.call_args.args[0] == 'uid1'
     assert fetch_mock.call_args.args[1] == 'm1'
+    assert fetch_mock.call_args.kwargs.get('enforce_default_list_visibility') is True
 
 
 def test_get_by_id_missing_returns_404(monkeypatch):
@@ -316,3 +324,67 @@ def test_get_memory_operation_id_is_unique():
     dupes = [op for op, count in Counter(op_ids).items() if count > 1]
     assert dupes == []
     assert 'getMemory' in op_ids
+
+@pytest.mark.parametrize(
+    'case,overrides',
+    [
+        ('archived', {'tier': 'archive'}),
+        ('rejected_by_user', {'promotion': {'user_review': False}}),
+        ('hidden_status', {'status': 'hidden'}),
+        ('hidden_promotion', {'promotion': {'hidden': True}}),
+        ('restricted_sensitivity', {'sensitivity_labels': ['credential']}),
+    ],
+)
+def test_get_by_id_hides_non_default_visible_memories_as_404(monkeypatch, case, overrides):
+    """Archived, user-rejected, hidden, and restricted memories must return 404."""
+    from datetime import datetime, timezone  # noqa: E402
+    from fastapi import HTTPException  # noqa: E402
+    from models.product_memory import (  # noqa: E402
+        MemoryAccessPolicy,
+        MemoryItem,
+        MemoryItemStatus,
+        MemoryLayer,
+        ProcessingState,
+        SourceState,
+    )
+    from utils.memory.canonical_memory_adapter import _canonical_scan_item_visible  # noqa: E402
+
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    item_kwargs = dict(
+        memory_id=f'm-{case}',
+        uid='uid1',
+        content='test memory content',
+        category='core',
+        tier=MemoryLayer.long_term,
+        status=MemoryItemStatus.active,
+        processing_state=ProcessingState.processed,
+        source_state=SourceState.active,
+        visibility='private',
+        captured_at=now,
+        created_at=now,
+        updated_at=now,
+        promotion={},
+        sensitivity_labels=[],
+        version=1,
+        user_asserted=True,
+        ledger_commit_id='commit-1',
+        ledger_sequence=1,
+    )
+    item_kwargs.update(overrides)
+    item = MemoryItem(**item_kwargs)
+    assert not _canonical_scan_item_visible(
+        item,
+        policy=MemoryAccessPolicy.for_omi_chat(archive_capability=False),
+        now=now,
+        include_pending_processing=True,
+        include_archive=False,
+        device_scope='all',
+        client_device_id=None,
+    ), f'{case} memory should be excluded by default list visibility'
+
+    client, _ = _build(
+        fetch_error=HTTPException(status_code=404, detail='Memory not found'),
+        monkeypatch=monkeypatch,
+    )
+    resp = client.get(f'/v1/dev/user/memories/m-{case}')
+    assert resp.status_code == 404

@@ -139,7 +139,8 @@ def test_gauntlet_worker_uses_real_frozen_language_adapter(monkeypatch, proof):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     'language,single,escapes',
-    [(None, False, False), ('und', True, False), ('vi', True, True), ('en', False, False), ('en', True, False)],
+    # Legacy is never served (plan C C11), so no language escapes to it before staging.
+    [(None, False, False), ('und', True, False), ('vi', True, False), ('en', False, False), ('en', True, False)],
 )
 async def test_new_batch_intake_routes_by_effective_sync_language(monkeypatch, language, single, escapes):
     # Per-unit guard behavior on the pre-exclusion admission path.

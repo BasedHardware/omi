@@ -20,6 +20,8 @@ WITH cost_window AS (
     FORMAT_DATE('%F', snapshot_date) AS snapshot_date, run_id
   FROM \`based-hardware.omi_finops.plan_revenue_daily\`, cost_window
   WHERE date = last_day
+    AND (date < DATE '2026-12-01' OR (trial_credit_usd_day IS NOT NULL
+      AND trial_credit_organic_delta_usd_day IS NOT NULL AND prepaid_revenue_usd_day IS NOT NULL))
 ), reconciliation AS (
   SELECT FORMAT_DATE('%F', date) AS day, pool, delta_pct, run_id, inputs_settled
   FROM \`based-hardware.omi_finops.unit_cost_reconciliation\`, cost_window
@@ -58,6 +60,7 @@ const LABELS: Record<string, string> = {
   plus: "Omi Plus",
   operator: "Operator",
   architect: "Omi Architect",
+  system: "System",
 };
 type Component = (typeof COMPONENTS)[number];
 export interface CostRow {
@@ -223,10 +226,12 @@ export function buildPlanEconomics(snapshot: EconomicsSnapshot, today: string) {
     revenueAsOf <= today &&
     new Set(snapshot.revenue.map((r) => r.plan)).size ===
       snapshot.revenue.length &&
+    new Set(snapshot.revenue.map((r) => r.run_id)).size === 1 &&
     snapshot.revenue.every(
       (r) =>
         r.day === windowEnd &&
-        r.run_id === runs.get(r.day) &&
+        !!r.run_id &&
+        (r.run_id === runs.get(r.day) || r.snapshot_date === r.day) &&
         Number.isFinite(r.mrr_usd) &&
         r.mrr_usd >= 0 &&
         Number.isInteger(r.paying_subs) &&
@@ -255,9 +260,9 @@ export function buildPlanEconomics(snapshot: EconomicsSnapshot, today: string) {
         revenueValid && !problem
           ? snapshot.revenue.find((r) => r.plan === plan)
           : undefined;
-      const free = plan === "basic";
-      const mrr = free && !problem ? 0 : revenue?.mrr_usd ?? null;
-      const subs = free && !problem ? 0 : revenue?.paying_subs ?? null;
+      const nonRevenue = plan === "basic" || plan === "system";
+      const mrr = nonRevenue && !problem ? 0 : revenue?.mrr_usd ?? null;
+      const subs = nonRevenue && !problem ? 0 : revenue?.paying_subs ?? null;
       const cost = monthly("fully_loaded") + monthly("stt_vendor_low");
       const highCost = monthly("fully_loaded") + monthly("stt_vendor_high");
       return {
@@ -289,7 +294,9 @@ export function buildPlanEconomics(snapshot: EconomicsSnapshot, today: string) {
         activeUsersPerDay: hasCost ? round(userDays / 7) : null,
         unitBasis:
           problem ||
-          (free
+          (plan === "system"
+            ? "System: no paid subscribers"
+            : plan === "basic"
             ? "Free: no paid subscribers"
             : !revenue
             ? "Revenue/subscriber mapping unavailable"
@@ -300,7 +307,7 @@ export function buildPlanEconomics(snapshot: EconomicsSnapshot, today: string) {
           problem ||
           (!hasCost
             ? "Cost unavailable"
-            : !free && !revenue
+            : !nonRevenue && !revenue
             ? "Revenue unavailable"
             : "Includes estimated STT"),
       };

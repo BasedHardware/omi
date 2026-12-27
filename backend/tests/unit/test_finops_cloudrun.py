@@ -11,11 +11,13 @@ from __future__ import annotations
 import datetime as dt
 import importlib.util
 import json
+import os
 import pathlib
 import subprocess
 import sys
 
 import pytest
+import yaml
 
 _FINOPS = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "finops"
 _BACKEND = pathlib.Path(__file__).resolve().parents[2]
@@ -148,7 +150,7 @@ def test_deploy_workflow_stripe_mount_cannot_fail_a_dev_deploy(cloudrun):
     unprovisioned dev project cannot fail the job deploy during secret
     resolution (Luna r2 P2)."""
     lines = _WORKFLOW.read_text().splitlines()
-    gate = next((i for i, l in enumerate(lines) if '"${{ github.event.inputs.environment }}" == "prod"' in l), None)
+    gate = next((i for i, l in enumerate(lines) if '"$DEPLOY_ENVIRONMENT" == "prod"' in l), None)
     assert gate is not None, "expected an environment == prod gate around the Stripe mount"
     mount = next(
         (i for i, l in enumerate(lines) if "secrets+=" in l and "STRIPE_READ_API_KEY=STRIPE_READ_API_KEY" in l), None
@@ -272,8 +274,6 @@ def test_cloudrun_entry_identity_fails_closed_without_adc(monkeypatch):
     monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
     monkeypatch.setenv("FINOPS_AUTH", "cloudrun")
     # mask ambient gcloud ADC for a deterministic no-ADC environment
-    import os
-
     env = {k: v for k, v in os.environ.items() if k != "GOOGLE_APPLICATION_CREDENTIALS"}
     env["FINOPS_ADC_MASK_DIR"] = "1"
     # run with a scrubbed CLOUDSDK_CONFIG so ~/.config/gcloud ADC is invisible
@@ -355,6 +355,62 @@ def test_explicit_date_refuses_unsettled_and_accepts_the_hole():
     assert entry.dates_for_run(today, set(), "2026-09-27") == ["2026-09-27"]
 
 
+def _entry_main(monkeypatch, name, env, book_rc=0, run_rc=0):
+    entry = _load(name, _FINOPS / "cloudrun_entry.py")
+    for k in ("FINOPS_DATE", "FINOPS_BACKFILL_FROM", "FINOPS_SPEND_BACKFILL_FROM"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    calls = []
+    monkeypatch.setattr(entry.cloudrun, "assert_runtime_identity", lambda: "sa")
+    monkeypatch.setattr(entry, "ensure_config", lambda: None)
+    monkeypatch.setattr(entry, "load_present_days", lambda start, end: None)
+    monkeypatch.setattr(entry, "run_one", lambda date: calls.append(("run", date)) or run_rc)
+
+    def sub(date, backfill_from="", spend_only=False, book_only=False):
+        calls.append(("book" if book_only else "sub", date))
+        return book_rc
+
+    monkeypatch.setattr(entry, "subprocess_run", sub)
+    return entry.main(), calls
+
+
+def test_daily_run_writes_the_plan_book_before_the_heavy_dates(monkeypatch):
+    frontier = (dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=2)).isoformat()
+    rc, calls = _entry_main(monkeypatch, "finops_entry_book", {}, run_rc=1)
+    # The book lands first, so the failed full run still leaves today's snapshot.
+    assert calls == [("book", frontier), ("run", frontier)]
+    assert rc == 1
+
+
+def test_a_failed_book_step_only_warns(monkeypatch, capsys):
+    frontier = (dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=2)).isoformat()
+    rc, calls = _entry_main(monkeypatch, "finops_entry_book_fail", {}, book_rc=1)
+    assert calls == [("book", frontier), ("run", frontier)]
+    assert rc == 0
+    assert "plan book snapshot failed" in capsys.readouterr().err
+
+
+def test_explicit_reruns_take_no_book_snapshot(monkeypatch):
+    rc, calls = _entry_main(monkeypatch, "finops_entry_book_explicit", {"FINOPS_DATE": "2026-11-20"})
+    assert calls == [("run", "2026-11-20")]
+    assert rc == 0
+
+
+def test_a_failed_execution_has_a_declared_alert():
+    alert = json.loads((_BACKEND / "deploy/monitoring/finops-unit-cost-job-failed.alert.json").read_text())
+    [condition] = alert["conditions"]
+    threshold = condition["conditionThreshold"]
+    # The job's own name, the completed-execution metric, every non-success result, on the first one.
+    assert 'resource.labels.job_name="finops-unit-cost-job"' in threshold["filter"]
+    assert 'metric.type="run.googleapis.com/job/completed_execution_count"' in threshold["filter"]
+    assert 'metric.labels.result!="succeeded"' in threshold["filter"]
+    assert (threshold["comparison"], threshold["thresholdValue"], threshold["duration"]) == ("COMPARISON_GT", 0, "0s")
+    assert alert["enabled"] and alert["notificationChannels"] == []  # bound at apply time
+    workflow = (_BACKEND.parent / ".github/workflows/gcp_finops_unit_cost_job.yml").read_text()
+    assert "finops-unit-cost-job" in workflow  # the job name the alert keys on
+
+
 def test_pull_log_tail_is_what_cloud_logging_will_see(tmp_path, monkeypatch):
     monkeypatch.delenv("FINOPS_AUTH", raising=False)
     mod = _load("finops_ruc_tail", _FINOPS / "run_unit_cost.py")
@@ -362,3 +418,31 @@ def test_pull_log_tail_is_what_cloud_logging_will_see(tmp_path, monkeypatch):
     log.write_text("provider pull failed: openai_admin.py\nHTTP 401\n")
     assert "HTTP 401" in mod.pull_log_tail(log)
     assert mod.pull_log_tail(tmp_path / "missing.log") == ""
+
+
+def test_deploy_workflow_updates_the_job_by_a_verified_full_sha_digest(cloudrun):
+    """SCA-6861: the job is updated only by a registry digest whose image records the
+    full source SHA; never by a mutable or short tag."""
+    steps = yaml.safe_load(_WORKFLOW.read_text())["jobs"]["deploy"]["steps"]
+    by_name = {step["name"]: step for step in steps}
+    names = [step["name"] for step in steps]
+    build = by_name["Build runtime image"]["with"]
+    assert "org.opencontainers.image.revision=${{ steps.image-tag.outputs.full_sha }}" in build["labels"]
+    verify = by_name["Verify the pushed digest records the full source SHA"]
+    assert verify["id"] == "digest"
+    script = verify["run"]
+    for check in ("^[0-9a-f]{40}$", "image_summary.digest", 'docker pull -q "$REPO@$digest"'):
+        assert check in script
+    assert '[[ "$label" == "$FULL_SHA" ]]' in script
+    assert "digest $digest records revision '$label', expected $FULL_SHA" in script
+    assert "exit 1" in script.split('[[ "$label" == "$FULL_SHA" ]]', 1)[1]
+    assert 'org.opencontainers.image.revision' in script and 'echo "image=$REPO@$digest"' in script
+    deploy = by_name["Deploy to Cloud Run Job"]["run"]
+    assert '--image="${{ steps.digest.outputs.image }}"' in deploy
+    assert "--labels=source-sha=${{ steps.image-tag.outputs.full_sha }}" in deploy
+    assert "outputs.short_sha }}\" \\" not in deploy.split("--image=")[1].splitlines()[0]
+    assert (
+        names.index("Push verified runtime image")
+        < names.index(verify["name"])
+        < names.index("Deploy to Cloud Run Job")
+    )

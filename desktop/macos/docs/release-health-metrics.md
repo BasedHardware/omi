@@ -150,13 +150,18 @@ the release-evidence layer (`#9523`) will consume.
   With at least 10 eligible outcomes, exact-zero delivered outcomes is unhealthy.
 - **Alarm:** exact-zero advice users with at least 50 macOS DAU, or exact-zero
   delivered eligible outcomes, is unhealthy. Fewer than 50 DAU or fewer than 10
-  eligible delivery outcomes is `unknown`, never success or failure. The scheduled
-  `desktop_release_doctor.yml` job runs hourly, keeps one durable GitHub issue
-  open while unhealthy, closes it after measured recovery, and treats a broken
-  PostHog query as an alarm rather than silently passing.
-- **Monitor credentials:** the scheduled job reads the repository Actions secret
+  eligible delivery outcomes is `unknown`, never success or failure. The
+  `desktop_release_doctor.yml` hourly schedule is paused while the stale Beta
+  candidate tracked in issue #26838 is recovered. Re-enable the schedule when
+  that issue resolves; use manual dispatch while it is paused. Its `proactive-health`
+  job is schedule-only, so proactive-delivery measurements and durable alarms are also
+  paused; the workflow remains available for manual beta-freshness checks. When
+  scheduled again, it keeps one durable GitHub issue open while unhealthy,
+  closes it after measured recovery, and treats a broken PostHog query as an
+  alarm rather than silently passing.
+- **Monitor credentials:** when its schedule is active, the job reads the repository Actions secret
   `POSTHOG_PERSONAL_API_KEY` and Actions variables `POSTHOG_PROJECT_ID` and `POSTHOG_HOST`. It deliberately
-  does not use the approval-protected `prod` environment, which would leave hourly
+  does not use the approval-protected `prod` environment, which would leave scheduled
   checks waiting for a human. Missing configuration produces a neutral `unconfigured`
   result and no health alarm because no measurement occurred. A configured query that
   fails produces `monitor_error` and opens the durable issue; neither state turns the metric green.

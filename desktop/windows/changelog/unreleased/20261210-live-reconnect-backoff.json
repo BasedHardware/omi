@@ -1,0 +1,1 @@
+{ "changes": ["Live transcription now backs off and stops retrying a connection that keeps dropping right after it opens, keeping the recording and showing an error instead of reconnecting every few seconds"] }

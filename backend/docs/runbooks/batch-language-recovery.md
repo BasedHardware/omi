@@ -28,6 +28,13 @@ attempt also prevents an operator from buying Soniox again for the same unit.
   buys neither call.
 - A full positive VAD frame, unknown/invalid VAD, provider failure or malformed
   response cannot authorize this silence disposition. Keep custody held.
+- `BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED` (default **off**) adds
+  one disposition: two **validated empty** recognizers on a unit with a full
+  positive VAD frame settle `no_recoverable_speech` with both receipts and the
+  language-guard evidence, instead of staying held. It is not a silence
+  verdict: the result keeps the measured spans and speech seconds. A refused
+  or failed Soniox call (including units above the 60-second ceiling) still
+  holds. Off restores the hold for new settlements.
 - The job's `recovery.recognizers` / `speech_redrive.recognizers` stores provider,
   outcome, word count (null means unobserved), and measured VAD seconds. The job's
   `measured_held_vad_speech_seconds` remains the T2 census value. `refused` means
@@ -74,10 +81,14 @@ batch re-ramp will clear.
 
 ## Spend and rollback
 
-`BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED` defaults **off** in code per lead
-ruling 404ca5. Prod declares it `true` on backend-integration only (activated
-2026-10-27 02:07Z per lead 5da7dc/ebc45a); dev and the GPU worker stay off.
-Explicit `true` enables the capped path; `false` stops new Soniox attempts. It never falls back to another Modulate call. Rollback:
+`BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED` defaults **on** in code.
+Explicit deployment overrides still apply; dev and the GPU worker stay pinned off.
+Unsupported-language provider jobs whose final attempt is validated empty enter
+`held` for the existing Modulate-then-one-Soniox recovery. The route's
+`provider_reason=unsupported_language` and the worker failure reason both identify
+guarded jobs. Other worker failures remain terminal `failed_held`.
+Explicit `false` restores immediate worker `failed_held` and stops new Soniox
+attempts. It never falls back to another Modulate call. Rollback:
 set it false on the recovery role/operator, retaining all held obligations.
 
 `BATCH_PIPELINE_INDEPENDENT_RECOVERY_MAX_SECONDS` defaults to **60** and can only
@@ -87,9 +98,58 @@ recovery. Company-funded Soniox rechecks the batch allowance even for units
 originally admitted with customer-funded credentials. Guarded Modulate dispatch
 also rechecks company funding. With the feature enabled, a positive input-bound
 worker VAD receipt permits that existing Modulate attempt when CPU VAD has no
-spans, including captures above 60 seconds. An absent, zero or unbound receipt
-does not permit it. The configured independent-call cap still applies to Soniox;
-a longer unit that Modulate cannot recover remains held for a separately reviewed plan.
+spans, including captures above 60 seconds. That existing worker-proof path
+is unchanged.
+
+`BATCH_PIPELINE_GUARDED_LONG_RECOVERY_MAX_SECONDS` remains **0** in prod, dev
+and code defaults: the long-recovery extension is in its kill state. The code
+path is retained, but newly admitted units have neither strict CPU VAD spans
+nor a valid input-bound worker speech receipt. Their Modulate words therefore
+raise `WordsWithoutVad` and remain `failed_held`; enabling this extension now
+would add paid calls without a recoverable new population. The planscost lead
+keeps it off following Luna's P1 review.
+
+Before this cap is ever raised, recovery must be able to **accept words with
+independent acoustic evidence for that newly admitted population**: obtain and
+validate input-bound speech evidence independent of transcript word clocks,
+then use it in ordinary accepted settlement with measured speech accounting.
+Regression tests must prove the new success path, privacy/funding/one-attempt
+fences and unchanged false-silence protections, followed by lead review of the
+activation and spend plan. Existing worker-receipt successes are not evidence
+that this new population can recover; they already pass the existing gate.
+
+The dormant extension still refuses invalid/nonfinite caps, clamps any future
+cap at 7200 s, requires the master recovery flag and rechecks company funding.
+It never widens Soniox's 60-second ceiling or relaxes acoustic validation:
+Modulate empty retains Modulate `empty` and Soniox `refused` receipts above
+60 seconds; words without VAD retain their positive word-count receipt and
+stay held. Neither case fabricates silence or reopens an already `failed_held`
+intent. Keeping the cap at `0` and redeploying backend-integration preserves
+this kill state; existing held backlog remains operator-owned.
+
+The global backfill daily-hours deployment setting is **1665** (3x the prior
+555), but binds only if `SYNC_BACKFILL_ADMISSION_LIMITS=true`; that separate
+control remains off. Cloud Tasks `sync-backfill-fresh` concurrency remains the
+production pacer. Its reviewed in-tree source is
+`backend/deploy/ops/prod.yaml` (`cloud_tasks.sync-backfill-fresh`: 90 concurrent
+dispatches / 15 dispatches per second). The lead separately sizes that config
+and uses `backend/scripts/ops_train.py` / `.github/workflows/config_train.yml`
+to plan, apply and verify it; these declarations are not live-state evidence.
+The warning rule `omi-sync-backfill-queue-wait-high` watches
+p95 `omi_sync_queue_wait_seconds{lane="backfill"}` above 1800 seconds for 30
+minutes. The existing buckets jump from 900 to 3600 s (no 1800 s boundary),
+so the quantile threshold is interpolated. This histogram samples tasks at execution, so it cannot detect a
+fully stalled queue with no dispatches; keep backlog/oldest-ready monitoring.
+The lead checks live rule state/history and sizes dispatch capacity separately.
+Rollback reverts the hours values and pauses the warning rule.
+
+When worker silence disposition is rolled back, sampled record units that reach
+empty ASR additionally emit `strict_silent_asr_empty` from the strict-VAD shadow
+counter if strict VAD confirms silence. This observation never changes the
+EMPTY_ASR quarantine, payload or accounting. With worker silence disposition on,
+this extra inspection does not run. `BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT=0`
+disables the observation; deploying worker source makes it available for future
+rollback qualification.
 Polling has a 120 s budget and 60-GET
 ceiling; individual requests have at most a 20 s I/O timeout. Cleanup uses two
 bounded requests. Recovery never automatically resubmits a timed-out job.
@@ -126,6 +186,38 @@ custody. Cleanup errors emit `event=soniox_batch_cleanup outcome=failed`; a cras
 or lost upload acknowledgement can leave vendor data until automatic expiry.
 Soniox documents [30-day async retention](https://soniox.com/docs/security-and-privacy).
 No live provider acceptance or cleanup has been tested using customer content.
+
+## Parked, never-attempted units
+
+#27398 parks a `held` unit once it is older than the recovery catch-up window. Until #28410 that
+included language-guarded units that never had a recovery attempt, and nothing read a parked unit
+back. `requeue-quarantined` sends a unit to Parakeet, which refuses this audio again.
+
+- **New units.** The sweep no longer parks a language-guarded `held` unit with no recovery marker
+  (`started_at`, `settled_at`, `recognizers`, `provider`, `paid_attempt`, `missing_result_history`),
+  no speech redrive or disposition, a recovery-enabled recorded policy, and staged input that still
+  exists (kept `owners/` input at any age, `session-staging/` input younger than 59 days, #27930). It dispatches it to ordinary recovery. Every other aged hold still parks.
+- **Parked stock.** `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED=true` plus
+  `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS` (comma-separated uids, or `*`) or
+  `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_UNITS` (unit ids) lets the recovery leader return such
+  parked units to `quarantined`/`held` with a fresh held deadline. It then dispatches each one as the
+  sweep would. Empty scope is off. Each sweep takes one eighth of the dispatch batch. Owner pages
+  continue from the position in `control/quarantine_recovery_parked_language`, so a new leader
+  resumes after the rows already walked; a changed owner list starts from its first row.
+- The unpark transaction keeps the content, privacy and dormant-hold checks of `requeue-quarantined`.
+  It refuses a `session-staging/` input at day 59 (#27930) and never deletes or moves audio. Recovery then
+  applies the usual prepare, funding (`sync_allowed`), legacy waiver, wake lease and one-attempt
+  fences: Modulate on the whole unit, then Soniox only at 60 seconds or less.
+- `omi_batch_pipeline_parked_language_recovery_total{lane,outcome}` counts both paths
+  (`lane=walk` for dispatches instead of parking, `lane=parked` for returned units).
+
+Canary: bind `_OWNERS` as a secret on the recovery role (uids never go in Git), set the switch on
+for one owner, and watch `lane=parked` and that owner's receipts. Then use `*` after the lead
+approves the spend. Turning the switch off stops the next pass; units already returned keep their
+ordinary recovery intent.
+
+Spend at repo rates (Modulate $0.06/h, Soniox $0.10/h): at most $0.16 per hour of units of 60 s or
+less and $0.06 per hour above that.
 
 ## Existing held units: operator-owned release step
 
@@ -172,3 +264,41 @@ failure code says `empty_asr`.
 
 No production audio, transcripts, account data or vendor calls are needed to
 develop or locally verify this path. Use only synthetic fixtures.
+
+## Parked non-language empty_asr units
+
+**Parked recordings are closed**, except (1) this capped automatic retry for paid users and (2) the
+owner-allowlisted language recovery above, used when a user asks (one pilot owner is on it today)
+(David, 2026-12-22, SCA-6641). The pass unparks a row only when `upload_entitlement.classify(owner)` is `paid`.
+Free, trial, lapsed, unknown and failed lookups stay parked, untouched, counted as `unpaid`, and use
+none of the hourly cap. A plan lookup is cached per owner for five minutes.
+
+`#27398` parks dormant `held` units past the catch-up window into `quarantine_parked`. That
+stranded ~39,000 non-language `worker_failed` holds with `worker_failure.reason == 'empty_asr'`
+that never had a recovery attempt (`#28410`).
+
+- **Default-off scoped pass.** `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED=true` plus
+  `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS` (comma-separated 12-char `sha256(uid)[:12]`
+  owner tags, or `*`) or `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS` (unit ids) lets the
+  recovery leader unpark eligible rows to `quarantined`/`held` with a fresh 7-day
+  `held_deadline_at` and `empty_asr_unparked_at` (anti-repark guard), then dispatch them through
+  the ordinary recovery path (prepare, funding/allowance, privacy, VAD, Modulate -> Soniox).
+- **Disjoint & fail-closed.** Excludes `language_guarded(job)` (`unsupported_language`), any prior
+  recovery keys (`started_at`, `settled_at`, `recognizers`, `provider`, `paid_attempt`,
+  `missing_result_history`), and any `silence_disposition`, `terminal_disposition`, or
+  `speech_redrive`. Aligned with `#28519`: kept `owners/` objects remain eligible past day 59;
+  only `session-staging/` inputs (`age_deleted(job)`) are refused at day 59 (`TERMINAL_SECONDS`).
+- **Bounded reads & hourly rate cap.** Candidate discovery scans at most 4 projected pages of
+  64 rows (`<= 256` reads/pass) using `(state == 'quarantine_parked', __name__)`, persisting the
+  cursor and hourly counter in `control/quarantine_recovery_parked_empty_asr`.
+  A finished walk is not repeated until 24 hours after it started (`walk_started_at`,
+  `walk_complete`, same document); a scope change starts a new one.
+  `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR` defaults to `200` (clamped `1..2000`;
+  `0` or malformed disables unparking), and per-pass unparks are capped at `max(1, budget // 8)`.
+- **Telemetry & rollback.** `omi_batch_pipeline_parked_empty_asr_recovery_total{outcome}` tracks
+  every attempt (`queued`, `recovered`, `ineligible`, `disabled`, `refused`, `cancelled`,
+  `rate_limited`, `allowance_held`, `unpaid`). Paid owners' rows that are neither proven eligible for a free local
+  `speech_floor` close nor funded (`BYOK`, `legacy_period`, or `sync_allowed`) stay cleanly in
+  `quarantine_parked` with `allowance_held` and zero writes. Setting `_ENABLED=false` or
+  `_MAX_PER_HOUR=0` stops the next pass immediately; already-unparked rows retain their ordinary
+  recovery intent and anti-repark guard.

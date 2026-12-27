@@ -707,7 +707,11 @@ def test_delete_conversation_invalidates_cache_when_proactivity_cleanup_fails(wr
 def test_transition_conversation_status_invalidates(writer_env):
     store, invalidated = writer_env
     store.seed_conv('u1', 'c1', status='in_progress')
-    conversations_db.transition_conversation_status('u1', 'c1', 'processing')
+    from models.conversation_enums import ConversationStatus
+
+    assert conversations_db.claim_conversation_status(
+        'u1', 'c1', ConversationStatus.in_progress, ConversationStatus.processing
+    )
     assert store.rows[store.conv_path('u1', 'c1')]['status'] == 'processing'
     assert invalidated == ['u1']
 
@@ -779,6 +783,8 @@ def test_assign_conversation_speaker_invalidates_before_observers(writer_env, mo
     store, invalidated = writer_env
     import database.speaker_assignment_effects as effects
     import database.speaker_learning_jobs as learning
+    import database.people_stats_cache as stats_cache
+    from utils.observability import speaker_identification
 
     events = []
 
@@ -786,12 +792,12 @@ def test_assign_conversation_speaker_invalidates_before_observers(writer_env, mo
         invalidated.append(uid)
         events.append(('invalidate', uid))
 
-    monkeypatch.setattr(conversations_db, 'invalidate_people_stats_cache', record_invalidation)
+    monkeypatch.setattr(stats_cache, 'invalidate_people_stats_cache', record_invalidation)
     current = {'id': 'c1', 'transcript_segments': [{'id': 's0', 'person_id': 'p1'}]}
     monkeypatch.setattr(
         effects,
         'run_assignment_transaction',
-        lambda client, assign: (current, {'person_id': 'p1'}, [], [{'id': 's0'}]),
+        lambda client, assign, **kwargs: (current, {'person_id': 'p1'}, [], [{'id': 's0'}]),
     )
     monkeypatch.setattr(learning, 'extract_learning_receipt_markers', lambda *a, **k: None)
     monkeypatch.setattr(
@@ -800,7 +806,7 @@ def test_assign_conversation_speaker_invalidates_before_observers(writer_env, mo
         lambda *_a, **_k: events.append(('learning_events', None)),
     )
     monkeypatch.setattr(
-        conversations_db,
+        speaker_identification,
         'record_speaker_review',
         lambda uid, *_a, **_k: events.append(('speaker_review', uid)),
     )
@@ -1012,24 +1018,17 @@ def test_finalization_intent_retries_contention_and_invalidates_only_on_creation
 
 def test_cache_client_bounds_socket_io(monkeypatch):
     """A stalled Redis must not block conversation writers: the cache client carries socket timeouts."""
-    built = {}
-
-    class _Recorder:
-        def __init__(self, **kwargs):
-            built.update(kwargs)
-
     monkeypatch.setattr(people_stats_cache, '_bounded_client', None)
-    monkeypatch.setattr(redis_db.redis, 'Redis', _Recorder)
     monkeypatch.setenv('REDIS_DB_HOST', 'redis.internal')
     monkeypatch.setenv('REDIS_DB_PORT', '6380')
     monkeypatch.setenv('REDIS_DB_PASSWORD', 'cache-secret')
-    assert isinstance(people_stats_cache._redis(), _Recorder)
-    assert built['host'] == 'redis.internal'
-    assert built['port'] == 6380
-    assert built['password'] == 'cache-secret'
-    assert built['socket_timeout'] == people_stats_cache.PEOPLE_STATS_REDIS_TIMEOUT_SECONDS
-    assert built['socket_connect_timeout'] == people_stats_cache.PEOPLE_STATS_REDIS_TIMEOUT_SECONDS
-    assert built['health_check_interval'] == 30
+    kwargs = people_stats_cache._redis().connection_pool.connection_kwargs
+    assert kwargs['host'] == 'redis.internal'
+    assert kwargs['port'] == 6380
+    assert kwargs['password'] == 'cache-secret'
+    assert kwargs['socket_timeout'] == people_stats_cache.PEOPLE_STATS_REDIS_TIMEOUT_SECONDS
+    assert kwargs['socket_connect_timeout'] == people_stats_cache.PEOPLE_STATS_REDIS_TIMEOUT_SECONDS
+    assert kwargs['health_check_interval'] == 30
     assert 0 < people_stats_cache.PEOPLE_STATS_REDIS_TIMEOUT_SECONDS <= 0.5
 
 
@@ -1067,3 +1066,19 @@ def test_reset_unlock_conversations_is_bounded_and_repairs_cache_on_empty_retry(
     invalidated.clear()
     assert conversations_db.unlock_all_conversations('u1', limit=100) == 0
     assert invalidated == ['u1']
+
+
+def test_delete_conversation_erases_live_archive_ledger(writer_env, monkeypatch):
+    store, _ = writer_env
+    store.seed_conv('u1', 'c1', status='completed')
+    child = (*store.conv_path('u1', 'c1'), 'pipeline_ledger', 'live_archive_repair')
+    store.rows[child] = {'payload': b'private'}
+
+    def erase(collection, *, client):
+        for key in list(client.rows):
+            if key[:-1] == collection._path:
+                del client.rows[key]
+
+    monkeypatch.setattr(conversations_db, 'delete_collection_recursive', erase)
+    conversations_db.delete_conversation('u1', 'c1')
+    assert child not in store.rows

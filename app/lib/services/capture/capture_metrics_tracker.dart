@@ -1,3 +1,4 @@
+import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -24,7 +25,6 @@ class CaptureMetricsTracker {
   int get lifetimeBleBytesReceived => _lifetimeBleBytesReceived;
   int get lifetimeWsSocketBytesSent => _lifetimeWsSocketBytesSent;
 
-  @visibleForTesting
   bool get isSampling => _timer?.isActive ?? false;
 
   void addMetricsListener() {
@@ -43,11 +43,13 @@ class CaptureMetricsTracker {
   }
 
   void addBleBytes(int count) {
+    PhoneWorkCounters.bleReceived += count;
     _lifetimeBleBytesReceived += count;
     _bleBytesReceived += count;
   }
 
   void addSocketBytes(int count) {
+    PhoneWorkCounters.socketSent += count;
     _lifetimeWsSocketBytesSent += count;
     _wsSocketBytesSent += count;
   }

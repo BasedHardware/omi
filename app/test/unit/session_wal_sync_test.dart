@@ -169,6 +169,42 @@ void main() {
 
       expect(result, isEmpty);
     });
+
+    test('repeated reads follow every WAL and list change and the clock', () {
+      var clock = DateTime.fromMillisecondsSinceEpoch(1000000 * 1000);
+      final timed = LocalWalSyncImpl(listener, now: () => clock);
+      const start = 1000000 - 300;
+      final a = _makeWal(timerStart: start + 10);
+      final b = _makeWal(timerStart: start + 20);
+      final future = _makeWal(timerStart: 1000000 + 5);
+      timed.testWals = [a, b, future];
+      List<int> read([int from = start]) => timed.getSessionUnsyncedWals(from).map((w) => w.timerStart).toList();
+
+      expect(read(), [start + 10, start + 20]);
+      expect(read(), [start + 10, start + 20], reason: 'an unchanged list reads the same');
+      final result = timed.getSessionUnsyncedWals(start)..clear();
+      expect(result, isEmpty);
+      expect(read(), [start + 10, start + 20], reason: 'callers get their own list');
+
+      b.status = WalStatus.synced;
+      expect(read(), [start + 10], reason: 'a status change on a listed WAL');
+      a.storage = WalStorage.sdcard;
+      expect(read(), isEmpty, reason: 'a storage change');
+      a.storage = WalStorage.disk;
+      a.timerStart = start - 1;
+      expect(read(), isEmpty, reason: 'a timerStart change');
+      expect(read(start - 1), [start - 1], reason: 'a different session start');
+
+      timed.testWals.add(_makeWal(timerStart: start + 30));
+      expect(read(), [start + 30], reason: 'an in-place add');
+      timed.testWals.removeWhere((w) => w.timerStart == start + 30);
+      expect(read(), isEmpty, reason: 'an in-place removal');
+      timed.testWals = [_makeWal(timerStart: start + 40), future];
+      expect(read(), [start + 40], reason: 'a replaced list');
+
+      clock = clock.add(const Duration(seconds: 5));
+      expect(read(), [start + 40, 1000000 + 5], reason: 'the now bound is applied on every read');
+    });
   });
 
   group('getSessionWals', () {
@@ -242,5 +278,27 @@ void main() {
       final content = walFile.readAsStringSync();
       expect(content.contains('"status":"synced"'), true);
     });
+  });
+
+  // Astra pre-release review of #28889, finding 6: the Standard batch budget reads this.
+  test('unacknowledged disk audio counts refused and future-dated rows the session view leaves out', () {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    Wal batch(Wal wal, int bytes) => wal
+      ..filePath = 'audio_omimobilebatch_$bytes.bin'
+      ..storageTotalBytes = bytes;
+    final refused = batch(_makeWal(timerStart: now - 60, status: WalStatus.uploadRejected), 1)
+      ..uploadRejectionReason = WalUploadRejection.tooLarge; // HTTP 413, still on disk
+    final futureDated = batch(_makeWal(timerStart: now + 3600), 10); // the clock rolled back after capture
+    final unsent = batch(_makeWal(timerStart: now - 30), 100);
+    sync.testWals = [
+      refused,
+      futureDated,
+      unsent,
+      batch(_makeWal(timerStart: now - 90, status: WalStatus.synced), 1000),
+      batch(_makeWal(timerStart: now - 20, storage: WalStorage.mem), 10000),
+      _makeWal(timerStart: now - 20, status: WalStatus.uploadRejected)..storageTotalBytes = 100000, // a pendant row
+    ];
+    expect(sync.getSessionUnsyncedWals(0), [unsent], reason: 'the session view: unsent and not in the future');
+    expect(sync.unacknowledgedBatchUsage, (files: 3, bytes: 111));
   });
 }

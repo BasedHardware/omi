@@ -11,6 +11,33 @@ from starlette.responses import PlainTextResponse
 from scripts import route_policy_inventory as inventory
 
 
+def test_spaces_policies_declare_auth_byok_validation():
+    manifest = inventory.load_manifest(Path(__file__).parents[2] / 'route_policy_manifest.yaml')
+    spaces = [route for route in manifest['routes'] if route['path'].startswith('/v1/spaces/{sid}/')]
+    assert {route['path'].rsplit('/', 1)[1] for route in spaces} == {'changes', 'snapshot', 'mutations', 'cursors'}
+    assert all(route['policy']['byok'] == 'validated_when_headers_present' for route in spaces)
+
+
+def test_app_review_lifecycle_routes_have_scoped_auth_and_billing_policy():
+    manifest = inventory.load_manifest(Path(__file__).parents[2] / 'route_policy_manifest.yaml')
+    policies = {route['path']: route['policy'] for route in manifest['routes']}
+
+    submission = policies['/v2/internal/app-review-config/submissions']
+    assert submission['auth'] == {
+        'mechanisms': ['codemagic_submission_token'],
+        'placement': 'handler',
+        'scopes': [],
+    }
+    assert submission['surface'] == 'internal_task'
+    assert submission['visibility'] == 'internal'
+    assert submission['data_domain'] == 'billing'
+
+    sweep = policies['/v2/app-review-config/sweep']
+    assert sweep['auth']['mechanisms'] == ['service_oidc']
+    assert sweep['timeout_class'] == 'sync_job'
+    assert sweep['data_domain'] == 'billing'
+
+
 def _policy(**overrides):
     policy = {
         'review_status': 'reviewed',
@@ -128,21 +155,21 @@ def test_beta_promotion_token_is_registered_for_only_the_two_beta_admission_rout
     ]
 
 
-def test_plugin_capability_routes_declare_the_conversation_audio_scope(shipped_manifest):
-    manifest = shipped_manifest
-    routes = [
-        route
-        for route in manifest['routes']
+def test_plugin_capability_routes_declare_their_required_scopes(shipped_manifest):
+    routes = {
+        (route['method'], route['path']): route['policy']['auth']
+        for route in shipped_manifest['routes']
         if 'plugin_capability' in route.get('policy', {}).get('auth', {}).get('mechanisms', [])
-    ]
-    assert [(route['method'], route['path']) for route in routes] == [
-        ('GET', '/v1/apps/{app_id}/backup-audio/{conversation_id}'),
-        ('HEAD', '/v1/apps/{app_id}/backup-audio/{conversation_id}'),
-    ]
-    assert all(
-        route['policy']['auth'] == {'mechanisms': ['plugin_capability'], 'placement': 'handler', 'scopes': ['audio']}
-        for route in routes
-    )
+    }
+    scopes = {
+        ('GET', '/v1/apps/{app_id}/backup-audio/{conversation_id}'): ['audio'],
+        ('HEAD', '/v1/apps/{app_id}/backup-audio/{conversation_id}'): ['audio'],
+        ('POST', '/v1/apps/{app_id}/zapier-connection'): ['setup'],
+    }
+    assert routes == {
+        route: {'mechanisms': ['plugin_capability'], 'placement': 'handler', 'scopes': required}
+        for route, required in scopes.items()
+    }
 
 
 def test_beta_breakglass_routes_reuse_existing_admin_key_authority(shipped_manifest):
@@ -421,14 +448,24 @@ def test_timeout_override_validation_runs_both_directions():
     def sync_job():
         return {'ok': True}
 
+    @app.post('/v2/batch-census/run')
+    def batch_census():
+        return {'ok': True}
+
     @app.post('/v2/no-override')
     def no_override():
         return {'ok': True}
 
-    entries = inventory.iter_inventory_entries(app, paths_timeout={'/v2/sync-jobs/run': 1500, '/missing': 10})
+    timeout_overrides = {
+        '/v2/sync-jobs/run': 1500,
+        '/v2/batch-census/run': 1500,
+        '/missing': 10,
+    }
+    entries = inventory.iter_inventory_entries(app, paths_timeout=timeout_overrides)
     manifest = _manifest(
         [
             _route('POST', '/v2/sync-jobs/run', policy=_policy(timeout_class='sync_job')),
+            _route('POST', '/v2/batch-census/run', policy=_policy(timeout_class='sync_job')),
             _route('POST', '/v2/no-override', policy=_policy(timeout_class='audio_merge')),
         ]
     )
@@ -436,7 +473,7 @@ def test_timeout_override_validation_runs_both_directions():
     problems, summary = inventory.validate_inventory(
         entries=entries,
         manifest=manifest,
-        paths_timeout={'/v2/sync-jobs/run': 1500, '/missing': 10},
+        paths_timeout=timeout_overrides,
     )
 
     joined = '\n'.join(problems)

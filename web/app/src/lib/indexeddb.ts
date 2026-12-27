@@ -9,6 +9,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Memory } from '@/types/conversation';
 import { memoryCacheScopeKey, type MemoryCacheScope } from './cache';
+import { withoutOwnerOnly } from './ownerOnlyMemories';
 
 interface CachedMemory extends Memory {
   cacheKey: string;
@@ -79,7 +80,7 @@ export async function cacheMemories(
         await memoryStore.delete(memory.cacheKey);
       }
     }
-    for (const memory of memories) {
+    for (const memory of withoutOwnerOnly(memories)) {
       await memoryStore.put({
         ...memory,
         cacheKey: `${scopePrefix}${memory.id}`,

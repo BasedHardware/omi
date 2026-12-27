@@ -52,7 +52,6 @@ _STUBBED = [
     'database.apps',
     'database.goals',
     'database.notifications',
-    'database.tasks',
     'database.trends',
     'database.calendar_meetings',
     'database.screen_activity',
@@ -63,6 +62,8 @@ _STUBBED = [
     'firebase_admin.auth',
     'google.cloud.firestore',
     'google.cloud.firestore_v1',
+    # Real code imports Or from this submodule; a plain stub parent cannot serve submodules.
+    'google.cloud.firestore_v1.base_query',
     'langchain_core',
     'langchain_core.output_parsers',
     'langchain_core.callbacks',
@@ -79,11 +80,9 @@ _STUBBED = [
     'modal',
     'utils.cloud_tasks',
     'utils.other.storage',
-    'utils.other.hume',
     'utils.webhooks',
     'utils.task_sync',
     'utils.analytics',
-    'utils.retrieval.rag',
     'utils.llm.memories',
     'utils.llm.conversation_processing',
     'utils.llm.external_integrations',
@@ -399,3 +398,158 @@ class TestNeverMutatesTheUsersCalendar:
                 meetings=[_meeting_record()],
             )
         write_back.assert_not_called()
+
+
+def _external_integration_conversation():
+    from models.conversation import ExternalIntegrationCreateConversation
+    from models.conversation_enums import ConversationSource, ExternalIntegrationConversationSource
+
+    return ExternalIntegrationCreateConversation(
+        text='Synthetic integration transcript.',
+        text_source=ExternalIntegrationConversationSource.audio,
+        started_at=CONVERSATION_START,
+        finished_at=CONVERSATION_END,
+        source=ConversationSource.external_integration,
+    )
+
+
+class TestExternalIntegrationCreateConversation:
+    """Regression for Cloud Error Reporting group ``CMma2pfi_ePzeg``.
+
+    ``ExternalIntegrationCreateConversation`` carried neither
+    ``calendar_meeting_context`` nor ``external_data``, so a resolved context
+    raised ``ValueError`` out of ``process_conversation`` and the conversation
+    never completed. The create model now carries the context as a field, the
+    same way ``CreateConversation`` does, and the persisted ``Conversation``
+    carries it in ``external_data``.
+    """
+
+    def test_a_resolved_context_is_stored_on_the_create_model(self):
+        conversation = _external_integration_conversation()
+
+        _enrich(conversation, meetings=[_meeting_record()])
+
+        context = conversation.calendar_meeting_context
+        assert context is not None, 'the resolved context was dropped instead of stored'
+        assert context.title == 'Scaling Forever sync'
+        assert [p.name for p in context.participants] == ['David Zhang', 'Ash']
+
+    def test_the_context_reaches_the_persisted_conversation(self):
+        from models.structured import Structured
+
+        conversation = _external_integration_conversation()
+        _enrich(conversation, meetings=[_meeting_record()])
+
+        persisted = pc._get_conversation_obj(
+            'uid-meeting',
+            Structured(title='Synthetic summary'),
+            conversation,
+            relevance_discarded=False,
+        )
+
+        raw = persisted.external_data['calendar_meeting_context']
+        assert isinstance(raw, dict), 'the persisted shape must stay a JSON mapping'
+        assert raw['calendar_event_id'] == 'evt-scaling-forever'
+        assert CalendarMeetingContext(**raw).title == 'Scaling Forever sync'
+        assert persisted.external_data['text'] == 'Synthetic integration transcript.'
+
+
+FOUR_HOURS = (datetime(2026, 8, 18, 18, 0, tzinfo=timezone.utc), datetime(2026, 8, 18, 22, 0, tzinfo=timezone.utc))
+HALF_HOUR = (datetime(2026, 8, 18, 19, 30, tzinfo=timezone.utc), datetime(2026, 8, 18, 20, 0, tzinfo=timezone.utc))
+
+
+def _event(title, window, **extra):
+    return {
+        'id': f'doc-{title}',
+        'calendar_event_id': f'evt-{title}',
+        'title': title,
+        'start_time': window[0],
+        'end_time': window[1],
+        'duration_minutes': int((window[1] - window[0]).total_seconds() / 60),
+        'participants': [],
+        'calendar_source': 'ios_calendar',
+        **extra,
+    }
+
+
+def _phone_conversation(event, *, source='omi', text='Talking for long enough to earn meeting treatment.'):
+    """A finished recording that carries listen's stamp of the meeting active at its start."""
+    from models.conversation_enums import ConversationSource
+
+    conversation = _desktop_conversation()
+    conversation.source = ConversationSource(source)
+    conversation.transcript_segments[0].text = text
+    keys = ('calendar_event_id', 'calendar_source', 'start_time', 'end_time', 'duration_minutes', 'title')
+    conversation.external_data = {'calendar_meeting_context': {key: event[key] for key in keys}}
+    return conversation
+
+
+class TestMeetingAtStartFollowsTheLinkRules:
+    ZOOM = {'meeting_link': 'https://zoom.us/j/1'}
+
+    @pytest.mark.parametrize(
+        ('event', 'stored'),
+        [
+            (_event('Harbour Festival', FOUR_HOURS), True),
+            (_event('Harbour Festival', FOUR_HOURS), False),  # the stored event is gone: its own window decides
+            (_event('Quarterly Forecast', HALF_HOUR, **ZOOM), True),
+        ],
+    )
+    def test_an_unspecific_meeting_leaves_no_title(self, event, stored):
+        conversation = _phone_conversation(event)
+        _enrich(conversation, meetings=[event] if stored else [])
+
+        assert _stored_context(conversation) is None
+        # An explicit None: the persist write merges maps, so a missing key would keep the stored stamp.
+        assert conversation.external_data == {'calendar_meeting_context': None}
+
+    @pytest.mark.parametrize(
+        ('event', 'conversation_options'),
+        [
+            (_event('Design Review', HALF_HOUR), {}),
+            (_event('Quarterly Forecast', HALF_HOUR, **ZOOM), {'text': 'Let us open the forecast for next year.'}),
+            (_event('Quarterly Forecast', HALF_HOUR, **ZOOM), {'source': 'desktop'}),
+        ],
+    )
+    @pytest.mark.parametrize('stored', [True, False])
+    def test_the_meeting_that_was_recorded_keeps_its_title(self, event, conversation_options, stored):
+        conversation = _phone_conversation(event, **conversation_options)
+        _enrich(conversation, meetings=[event] if stored else [])
+
+        assert _stored_context(conversation).title == event['title']
+
+    def test_a_long_workshop_recorded_for_most_of_its_time_keeps_its_title(self):
+        event = _event('Hardware Workshop', FOUR_HOURS)
+        conversation = _phone_conversation(event)
+        conversation.started_at, conversation.finished_at = FOUR_HOURS[0], datetime(
+            2026, 8, 18, 20, 30, tzinfo=timezone.utc
+        )
+        _enrich(conversation, meetings=[event])
+
+        assert _stored_context(conversation).title == 'Hardware Workshop'
+
+    def test_a_refused_desktop_mapping_falls_back_to_a_tighter_event(self):
+        ambient, tight = _event('Harbour Festival', FOUR_HOURS), _event('Design Review', HALF_HOUR)
+        conversation = _phone_conversation(ambient, source='desktop')
+        calls = _enrich(conversation, meetings=[ambient, tight], mapped_id=ambient['id'], mapped_meeting=ambient)
+
+        assert len(calls) == 1
+        assert _stored_context(conversation).title == 'Design Review'
+
+    def test_the_kill_switch_keeps_the_stamp(self):
+        event = _event('Harbour Festival', FOUR_HOURS)
+        conversation = _phone_conversation(event)
+        _enrich(conversation, env={'CALENDAR_LINK_SPECIFICITY_ENABLED': 'false'})
+
+        assert _stored_context(conversation).title == 'Harbour Festival'
+
+    def test_a_context_the_client_sent_is_never_dropped(self):
+        conversation = _phone_conversation(_event('Harbour Festival', FOUR_HOURS))
+        conversation.external_data = {
+            'calendar_meeting_context': CalendarMeetingContext(
+                calendar_event_id='client-evt', title='Chosen', start_time=FOUR_HOURS[0], duration_minutes=240
+            ).model_dump(mode='python')
+        }
+        _enrich(conversation)
+
+        assert _stored_context(conversation).title == 'Chosen'

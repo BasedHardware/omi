@@ -8,6 +8,7 @@ import inspect
 from threading import RLock
 from datetime import datetime
 import re
+from typing import Any
 
 TOKEN_FIELD = 'memo_token'
 SCHEMA_FIELD = 'memo_schema'
@@ -16,6 +17,17 @@ TOKEN_SCHEMA = 1
 CONVERSATION_AUTHORITY_FIELDS = frozenset(
     {'deleted', 'sync_merged_into', 'record_lane_owner', 'uses_custom_stt', 'private_cloud_sync_enabled'}
 )
+
+
+def omit_unchanged_conversation_authority(payload: dict, current: dict) -> None:
+    """Avoid rotating the memo when a transactional update leaves authority intact.
+
+    The current row must be read in the same transaction. Missing fields remain
+    in the payload because an explicit setting can change the privacy decision.
+    """
+    for field in CONVERSATION_AUTHORITY_FIELDS:
+        if field in payload and field in current and payload[field] == current[field]:
+            del payload[field]
 
 
 def token_version(snapshot):
@@ -41,6 +53,10 @@ def token_version(snapshot):
 class PrivacyAttempt:
     def __init__(self):
         self._entries = OrderedDict()
+        # Owner-level decisions (lever bpp_owner_memo): one entry per owner per
+        # attempt, carrying the certified conversation-id union. Separate from
+        # the id-set entries so every existing consumer keeps its keying.
+        self._owners = OrderedDict()
         self._lock = RLock()
         self._closed = False
 
@@ -62,14 +78,34 @@ class PrivacyAttempt:
             while len(self._entries) > 1024:
                 self._entries.popitem(last=False)
 
+    def owner_get(self, key):
+        """The owner's decision entry, or None; certified per use by the caller."""
+        with self._lock:
+            return None if self._closed else self._owners.get(key)
+
+    def owner_put(self, key, entry):
+        with self._lock:
+            if self._closed:
+                return
+            self._owners[key] = entry
+            self._owners.move_to_end(key)
+            while len(self._owners) > 1024:
+                self._owners.popitem(last=False)
+
+    def owner_forget(self, key):
+        with self._lock:
+            self._owners.pop(key, None)
+
     def reset(self):
         with self._lock:
             self._entries.clear()
+            self._owners.clear()
 
     def close(self):
         with self._lock:
             self._closed = True
             self._entries.clear()
+            self._owners.clear()
 
 
 _ATTEMPT: ContextVar[PrivacyAttempt | None] = ContextVar('batch_privacy_attempt', default=None)
@@ -95,6 +131,27 @@ def batch_privacy_attempt():
         _ATTEMPT.reset(token)
 
 
+@contextmanager
+def scoped_privacy_attempt(lever_key: str):
+    """Open a fresh attempt for one store call when none is current (lever bpp_attempt_scope).
+
+    The attempt memo only certifies reuse with the memo token read inside the
+    authorizing transaction, so an authority write (revoke/delete/purge) between two
+    decisions in this scope rotates the token and the next decision walks live. An
+    outer attempt, when present, is reused unchanged. Lever off: no-op.
+    """
+    if current_attempt() is not None:
+        yield
+        return
+    from config.firestore_read_levers import lever_enabled
+
+    if not lever_enabled('bpp_attempt_scope', lever_key):
+        yield
+        return
+    with batch_privacy_attempt():
+        yield
+
+
 def with_batch_privacy_attempt(function):
     if inspect.iscoroutinefunction(function):
 
@@ -113,3 +170,43 @@ def with_batch_privacy_attempt(function):
                 return function(*args, **kwargs)
 
     return wrapped
+
+
+# This holds raw snapshots, including NOT_FOUND, never authorization decisions.
+# The batch store creates a new scope inside each SDK callback, after a retry has
+# opened a new transaction. References must belong to the same customer client.
+_TRANSACTION_READS: ContextVar[tuple[Any, Any, dict[str, Any]] | None] = ContextVar(
+    'batch_transaction_reads', default=None
+)
+_TRANSACTION_READ_LIMIT = 512
+
+
+@contextmanager
+def batch_transaction_reads(client, transaction):
+    token = _TRANSACTION_READS.set((client, transaction, {}))
+    try:
+        yield
+    finally:
+        _TRANSACTION_READS.reset(token)
+
+
+def transaction_snapshot(reference, transaction, read):
+    scope = _TRANSACTION_READS.get()
+    if scope is None or transaction is not scope[1] or getattr(reference, '_client', None) is not scope[0]:
+        return read()
+    # Never bypass the SDK's read-after-write check if an existing caller has
+    # written directly to the raw transaction instead of staging via the store.
+    if not getattr(transaction, 'in_progress', True) or getattr(transaction, '_write_pbs', ()):
+        return read()
+    snapshots = scope[2]
+    path = reference.path
+    # Authority tokens and account deletion markers must be read afresh on each
+    # check. In particular, certificate acceptance times the actual token RPC.
+    if not path.startswith('users/'):
+        return read()
+    if path in snapshots:
+        return snapshots[path]
+    snapshot = read()
+    if len(snapshots) < _TRANSACTION_READ_LIMIT:
+        snapshots[path] = snapshot
+    return snapshot

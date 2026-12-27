@@ -22,6 +22,8 @@ from fake_firestore.document import (
     set_by_path,
 )
 from fake_firestore.query import FakeQuery
+from google.api_core.exceptions import FailedPrecondition
+from google.cloud.firestore_v1 import DELETE_FIELD, LastUpdateOption
 from fake_firestore.transaction import FakeTransaction
 
 # Module-level singleton — set by conftest.py before backend imports.
@@ -30,6 +32,7 @@ _original_document_set = None
 _original_document_delete = None
 _original_snapshot_to_dict = None
 _delete_field_noop_patched = False
+_document_update_patched = False
 
 
 class _DocumentIdAwareDict(dict):
@@ -66,12 +69,51 @@ def _patch_document_id_query_ordering():
 
     FakeDocumentSnapshot.to_dict = _to_dict
 
+    # The fake filters via _get_by_field_path, not to_dict. The SDK
+    # compares __name__ against references with the full document path.
+    original_field = FakeDocumentSnapshot._get_by_field_path
+
+    def _query_field(self, field_path):
+        if field_path == '__name__':
+            return self.reference
+        return original_field(self, field_path)
+
+    FakeDocumentSnapshot._get_by_field_path = _query_field
+
     # fake-firestore applies stable sorts in declaration order, making the LAST
     # field primary. Firestore's first order_by is primary. #20629's explicit
     # created_at/document-id cursor reproduced the reversal in the HTTP journey.
+    # A cursor may name the document by reference, as the SDK takes it; snapshots answer __name__ with the ID. Unmatched,
+    # the fake starts over, and a list longer than one page repeats its first page.
+    original_cursor = FakeQuery._apply_cursor
+
+    def _apply_cursor(self, fields, *args, **kwargs):
+        if isinstance(fields, dict) and hasattr(fields.get('__name__'), 'id'):
+            fields = {**fields, '__name__': fields['__name__'].id}
+        return original_cursor(self, fields, *args, **kwargs)
+
+    FakeQuery._apply_cursor = _apply_cursor
+
     original_query_stream = FakeQuery.stream
+    original_get_all = MockFirestore.get_all
+
+    def _single_attempt(kwargs):
+        # The in-memory client never retries. Only accept the SDK policy
+        # used by bounded reads, so real retry policies still fail loudly.
+        from database.firestore_retry import FIRESTORE_NO_RETRY
+
+        retry = kwargs.pop('retry', None)
+        if retry is not None and retry is not FIRESTORE_NO_RETRY:
+            raise NotImplementedError('hermetic Firestore reads do not model RPC retry policies')
+
+    def _get_all(self, *args, **kwargs):
+        _single_attempt(kwargs)
+        return original_get_all(self, *args, **kwargs)
+
+    MockFirestore.get_all = _get_all
 
     def _ordered_stream(self, *args, **kwargs):
+        _single_attempt(kwargs)
         ordered = copy(self)
         ordered.orders = list(reversed(self.orders))
         return original_query_stream(ordered, *args, **kwargs)
@@ -92,7 +134,11 @@ def _patch_document_merge_preserves_subcollections():
 
     _original_document_set = FakeDocumentReference.set
 
-    def _set(self, data: dict, merge: bool = False, timeout: Optional[float] = None) -> None:
+    def _set(self, data: dict, merge: bool = False, timeout: Optional[float] = None, *, retry=None) -> None:
+        # Real bounded writers explicitly disable RPC retries. This in-memory
+        # adapter performs no RPC, and the third-party fake has no retry keyword.
+        if retry is not None:
+            raise NotImplementedError('hermetic Firestore set does not model RPC retry policies')
         if not merge:
             return _original_document_set(self, data, merge=merge, timeout=timeout)
 
@@ -104,7 +150,9 @@ def _patch_document_merge_preserves_subcollections():
             try:
                 document = get_by_path(self._data, self._path)
             except KeyError:
-                return _original_document_set(self, data, merge=False, timeout=timeout)
+                # A new document has nothing to delete.
+                present = {name: value for name, value in data.items() if value is not DELETE_FIELD}
+                return _original_document_set(self, present, merge=False, timeout=timeout)
 
             if not isinstance(document, dict):
                 return _original_document_set(self, data, merge=False, timeout=timeout)
@@ -136,6 +184,43 @@ def _patch_delete_field_missing_key_noop():
 
     fake_firestore_transformations._apply_deletes = _apply_deletes
     _delete_field_noop_patched = True
+
+
+def _patch_document_updates():
+    """Handle dotted updates and fall back on unsupported revision preconditions.
+
+    Proof: tests/integration/test_conversation_terminal_family_firestore.py.
+    fake-firestore only creates absent parents and otherwise attempts to assign
+    into None. Real Firestore replaces a non-map ancestor with a map.
+    """
+    global _document_update_patched
+    if _document_update_patched:
+        return
+
+    def _apply_updates(document: dict, data: dict) -> None:
+        for key, value in data.items():
+            path = key.split('.')
+            parent = document
+            for part in path[:-1]:
+                if not isinstance(parent.get(part), dict):
+                    parent[part] = {}
+                parent = parent[part]
+            parent[path[-1]] = value
+
+    original_update = FakeDocumentReference.update
+
+    def _update(self, data, timeout=None, *, option=None):
+        if isinstance(option, LastUpdateOption):
+            # The fake generates a new snapshot timestamp on each access, so
+            # it cannot certify a revision. Exercise the transaction fallback.
+            raise FailedPrecondition('hermetic Firestore does not track document revisions')
+        if option is not None:
+            raise NotImplementedError('unsupported hermetic Firestore update precondition')
+        return original_update(self, data, timeout=timeout)
+
+    FakeDocumentReference.update = _update
+    fake_firestore_transformations._apply_updates = _apply_updates
+    _document_update_patched = True
 
 
 def _patch_document_delete_missing_doc_noop():
@@ -184,6 +269,7 @@ def setup_fake_firestore() -> MockFirestore:
     global _mock_store
     _patch_document_merge_preserves_subcollections()
     _patch_delete_field_missing_key_noop()
+    _patch_document_updates()
     _patch_document_delete_missing_doc_noop()
     _patch_document_id_query_ordering()
     _patch_transaction_create()

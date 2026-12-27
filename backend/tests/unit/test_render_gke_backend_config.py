@@ -62,6 +62,7 @@ def test_config_map_entries_falls_back_to_legacy_manifest_shape(
         'RAPID_API_HOST',
         'REDIS_DB_HOST',
         'STT_PRERECORDED_MODEL',
+        'PRERECORDED_SONIOX_FAILOVER_ENABLED',
         'STT_SERVICE_MODELS',
         'TYPESENSE_HOST',
         'TWILIO_ACCOUNT_SID',
@@ -276,7 +277,10 @@ def test_config_writers_get_bindings_in_selected_environment_and_preserve_existi
 
 
 @pytest.mark.parametrize('read_fails', [False, True])
-def test_real_config_apply_preserves_refs_and_stops_before_mutation_on_read_failure(monkeypatch, tmp_path, read_fails):
+@pytest.mark.parametrize('render_only', [False, True])
+def test_real_config_apply_preserves_refs_and_stops_before_mutation_on_read_failure(
+    monkeypatch, tmp_path, read_fails, render_only
+):
     import json
     import subprocess
     import sys
@@ -333,9 +337,10 @@ else: raise SystemExit(2)
         'TEST_READ_FAILS': str(int(read_fails)),
         'TEST_PRICE_KEY': keys[0],
     }
-    result = subprocess.run(
-        ['bash', str(BACKEND_ROOT / 'scripts/deploy-backend-config.sh')], env=env, capture_output=True, text=True
-    )
+    command = ['bash', str(BACKEND_ROOT / 'scripts/deploy-backend-config.sh')]
+    if render_only:
+        command.append('--render-only')
+    result = subprocess.run(command, env=env, capture_output=True, text=True)
     invoked = [json.loads(line) for line in calls.read_text().splitlines()]
     assert invoked[0] == [
         '-n',
@@ -352,7 +357,14 @@ else: raise SystemExit(2)
         assert not applied.exists()
     else:
         assert result.returncode == 0, result.stderr
-        assert json.loads(applied.read_text())['data'] == {
+        assert '--dry-run=client' in next(call for call in invoked if 'create' in call)
+        if render_only:
+            assert len(invoked) == 2
+            assert not applied.exists()
+            rendered = result.stdout
+        else:
+            assert 'price_previously_configured' not in result.stdout
+            rendered = applied.read_text()
+        assert json.loads(rendered)['data'] == {
             key: 'price_previously_configured' if key == keys[0] else '' for key in keys
         }
-        assert 'price_previously_configured' not in result.stdout

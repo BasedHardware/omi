@@ -92,6 +92,7 @@ class _BluetoothGuidanceListenerState extends State<BluetoothGuidanceListener> {
       _queue.enqueue(
         'bluetooth-guidance-${guidance.id}',
         PromptPriority.high,
+        phoneWide: true,
         show: (promptContext) => _present(readiness, guidance, promptContext),
       );
     });

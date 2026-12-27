@@ -42,12 +42,14 @@ def list_memories(
 ) -> None:
     ctx = _ctx(typer_ctx)
     with ctx.make_client() as client:
-        items = client.get(
+        items, unfinished = client.list_rows(
             "/v1/dev/user/memories",
-            params={"limit": limit, "offset": offset, "categories": categories},
+            {"limit": limit, "offset": offset, "categories": categories},
         )
     if ctx.renderer.json_mode:
         ctx.renderer.emit(items)
+        if unfinished:
+            raise unfinished
         return
     rows = []
     for m in items or []:
@@ -62,6 +64,8 @@ def list_memories(
             }
         )
     ctx.renderer.emit(rows, columns=_LIST_COLUMNS, title=f"memories (limit={limit})")
+    if unfinished:
+        raise unfinished
 
 
 @app.command("get", help="Fetch a single memory by ID.")

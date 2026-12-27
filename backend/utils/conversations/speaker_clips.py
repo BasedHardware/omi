@@ -1,16 +1,19 @@
 """Assemble one speaker clip from a session's verified decoded cache."""
 
+import audioop
 import math
 from typing import List, Optional, Tuple
 
 from database.audio_timeline import COVERAGE_TOLERANCE_SECONDS
-from utils.conversations.speaker_sync_store import in_sync_store
+from utils.conversations.speaker_sync_store import in_store
 from utils.other.audio_chunks import AudioChunkReadSession
 from utils.stt.conversation_speakers import MIN_EMBED_SECONDS
 
 SAMPLE_RATE = 16000
 # Long segments often hold more than one voice; the middle is the most representative.
 MAX_CLIP_SECONDS = 15.0
+ACTIVITY_FRAME_BYTES = SAMPLE_RATE * 2 // 50  # 20 ms of PCM16.
+ACTIVITY_MIN_RMS = 100  # Ignore near-silent frames, about -50 dBFS.
 
 
 def _inward_sample(bound: float, origin: float, *, exclusive_end: bool) -> int:
@@ -34,7 +37,7 @@ def verified_clip(
     end: float,
     *,
     windows: Optional[List[Tuple[float, float]]] = None,
-    sync_store_only: bool = False,
+    store: Optional[str] = None,
 ) -> Tuple[Optional[bytes], str]:
     """Assemble at most 15s from the invocation's generation-pinned decoded cache.
 
@@ -55,7 +58,7 @@ def verified_clip(
     for chunk in sorted(session.chunks, key=lambda c: c.get('span', {}).get('start', c['timestamp'])):
         chunk_start = chunk.get('span', {}).get('start', chunk['timestamp'])
         pcm, _ = session.cache.get(chunk['path'], (None, 'missing_blob'))
-        if pcm is None or (sync_store_only and not in_sync_store(chunk)):
+        if pcm is None or (store is not None and not in_store(chunk, store)):
             continue
         chunk_end = chunk_start + len(pcm) / (SAMPLE_RATE * 2)
         if chunk_end <= position or chunk_start >= end:
@@ -82,3 +85,19 @@ def verified_clip(
         clip = b''.join(pieces)
         return (clip, 'none') if len(clip) >= MIN_EMBED_SECONDS * SAMPLE_RATE * 2 else (None, 'clip_too_short')
     return None, 'chunk_boundary' if pieces else 'no_clip'
+
+
+def verified_speech_seconds(
+    session: AudioChunkReadSession, start: float, end: float, store: Optional[str], word_seconds: Optional[float]
+) -> float:
+    """Estimate activity in the exact candidate clip, bounded by proven word time when available."""
+    clip, _ = verified_clip(session, start, end, store=store)
+    if clip is None:
+        return 0.0
+    active_bytes = 0
+    for offset in range(0, len(clip), ACTIVITY_FRAME_BYTES):
+        frame = clip[offset : offset + ACTIVITY_FRAME_BYTES]
+        if audioop.rms(frame, 2) >= ACTIVITY_MIN_RMS:
+            active_bytes += len(frame)
+    seconds = active_bytes / (SAMPLE_RATE * 2)
+    return min(seconds, word_seconds) if word_seconds is not None and 0 <= word_seconds < math.inf else seconds

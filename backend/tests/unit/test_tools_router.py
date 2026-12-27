@@ -102,6 +102,9 @@ _SYS_MODULE_NAMES = [
     "database.vector_db",
     "database.action_items",
     "database.notifications",
+    "database.ports",
+    "database.ports.action_items",
+    "database.ports.base",
     "utils",
     "utils.notifications",
     "utils.conversations",
@@ -110,7 +113,11 @@ _SYS_MODULE_NAMES = [
     "utils.conversations.search",
     "utils.conversations.mcp_transcript_search",
     "utils.conversations.transcript_chunks",
+    "utils.conversations.history_gate",
     "utils.conversations.transcript_for_llm",
+    "utils.conversations.layer",
+    "utils.observability",
+    "utils.observability.fallback",
     "utils.retrieval",
     "utils.retrieval.tools",
     "utils.retrieval.tools.calendar_tools",
@@ -121,10 +128,13 @@ _SYS_MODULE_NAMES = [
     "utils.retrieval.tool_services.memories",
     "utils.retrieval.tool_services.action_items",
     "utils.retrieval.tool_result_boundaries",
+    "utils.task_intelligence",
+    "utils.task_intelligence.task_source_validation",
     "utils.other",
     "utils.other.endpoints",
     "utils.memory",
     "utils.memory.chat_memory_adapter",
+    "utils.memory.compatibility_reads",
     "utils.memory.default_read_rollout",
     "utils.memory.memory_system",
     "utils.memory.memory_service",
@@ -164,12 +174,16 @@ sys.modules["database.auth"].get_user_name = MagicMock(return_value="Test User")
 
 # Stub database packages
 _stub_package("database")
+# Let the real task source validator import the storage-neutral exception.
+_stub_package("database.ports").__path__ = [str(BACKEND_DIR / "database" / "ports")]
 sys.modules["database._client"].db = MagicMock()
 
 # Stub database.conversations
 conversations_db = _stub_module("database.conversations")
 conversations_db.get_conversations = MagicMock(return_value=[])
 conversations_db.get_conversations_by_id = MagicMock(return_value=[])
+conversations_db.get_conversation = MagicMock(return_value=None)
+conversations_db.is_soft_deleted = MagicMock(side_effect=lambda c: bool(c and c.get('deleted')))
 
 # Stub database.users
 users_db = _stub_module("database.users")
@@ -212,12 +226,16 @@ _stub_package("utils.retrieval")
 _stub_package("utils.retrieval.tools")
 _stub_package("utils.retrieval.tool_services")
 direct_transcript_svc = _stub_module("utils.retrieval.tool_services.transcript_search")
+lexical_recall_stub = _stub_module("utils.retrieval.lexical_recall")
+lexical_recall_stub.conversation_missing_words = MagicMock(return_value=[])
+lexical_recall_stub.keyword_result_header = lambda query, count, missing: f"{count} keyword matches"
 direct_transcript_svc.search_saved_transcripts_text = MagicMock(return_value="Direct transcript search result")
 _stub_package("utils.other")
 _stub_package("utils.memory")
 transcript_for_llm_stub = _stub_module("utils.conversations.transcript_for_llm")
 transcript_for_llm_stub.owner_safe_transcript_segments = lambda segments, **_kwargs: (list(segments), "")
 
+_stub_module("utils.memory.compatibility_reads").memory_sort_key = MagicMock(return_value=(0.0, ""))
 memory_service_stub = _stub_module("utils.memory.memory_service")
 
 
@@ -341,6 +359,13 @@ transcript_search_mod.merge_summary_and_transcript_ids = MagicMock(
 )
 transcript_search_mod.search_chat_transcript_chunks = MagicMock(return_value=_ChatTranscriptSearch([], False))
 transcript_chunks_mod = _stub_module("utils.conversations.transcript_chunks")
+# The free-history gate has its own suite; here it hides nothing.
+history_gate_mod = _stub_module("utils.conversations.history_gate")
+history_gate_mod.search_note = lambda _cutoff: ''
+history_gate_mod.apply = lambda _uid, rows: list(rows)
+history_gate_mod.HistoryGate = lambda _uid: MagicMock(
+    cutoff=lambda: None, floor_timestamp=lambda start: start, rows=list, row=lambda value: value
+)
 
 
 def _hydrate_chunk_texts(_uid, conversations, *, clock=None):
@@ -354,6 +379,7 @@ transcript_chunks_mod.hydrate_chunk_texts = MagicMock(side_effect=_hydrate_chunk
 def reset_conversation_search_stubs():
     search_mod.keyword_search_conversation_ids.reset_mock()
     search_mod.keyword_search_conversation_ids.return_value = []
+    search_mod.keyword_search_conversation_ids.side_effect = None
     search_mod.parse_exact_conversation_reference.reset_mock()
     search_mod.parse_exact_conversation_reference.return_value = None
     search_mod.conversation_matches_date_range.reset_mock()
@@ -444,6 +470,8 @@ memories_model_mod.MemoryDB = FakeMemoryDB
 # ---------------------------------------------------------------------------
 sys.path.insert(0, str(BACKEND_DIR))
 
+_stub_module("utils.observability.fallback").record_fallback = MagicMock()
+
 # Now load the shared service modules
 _load_module_from_file("utils.model_text", BACKEND_DIR / "utils" / "model_text.py")
 _load_module_from_file("utils.user_clock", BACKEND_DIR / "utils" / "user_clock.py")
@@ -463,10 +491,14 @@ memories_svc = _load_module_from_file(
     "utils.retrieval.tool_services.memories",
     BACKEND_DIR / "utils" / "retrieval" / "tool_services" / "memories.py",
 )
+# The real product by-id guard: it only wraps the stubbed database reader.
+_load_module_from_file("utils.conversations.layer", BACKEND_DIR / "utils" / "conversations" / "layer.py")
 action_items_svc = _load_module_from_file(
     "utils.retrieval.tool_services.action_items",
     BACKEND_DIR / "utils" / "retrieval" / "tool_services" / "action_items.py",
 )
+task_source_validator = sys.modules["utils.task_intelligence.task_source_validation"]
+action_items_svc.conversations_db = conversations_db
 router_mod = _load_module_from_file(
     "routers.tools",
     BACKEND_DIR / "routers" / "tools.py",
@@ -481,6 +513,12 @@ rate_limit_config_mod = _load_module_from_file(
 restore_sys_modules(_SYS_MODULES_SNAPSHOT)
 importlib.import_module("database").notifications = notifications_db
 del _SYS_MODULES_SNAPSHOT, _SYS_MODULE_NAMES
+
+
+@pytest.fixture(autouse=True)
+def use_fixture_task_source_reader(monkeypatch):
+    # The service may have imported the validator before our database stubs were installed.
+    monkeypatch.setattr(task_source_validator, "conversations_db", conversations_db)
 
 
 # ===========================================================================
@@ -759,6 +797,30 @@ class TestSearchConversationsText:
         assert 'Secret excerpt' not in result
         assert transcript_search_mod.chat_transcript_excerpts.call_args.args[0] == []
 
+    def test_a_failed_search_is_not_reported_as_no_conversations(self):
+        search_mod.keyword_search_conversation_ids.side_effect = lambda **kwargs: (
+            [] if not kwargs.get('raise_on_error') else (_ for _ in ()).throw(RuntimeError('index down'))
+        )
+        result = conversations_svc.search_conversations_text(uid="test-uid", query="test query")
+        assert "No conversations found" not in result
+        assert "could not be retrieved right now" in result
+
+    def test_other_indexes_still_answer_when_the_keyword_index_fails(self):
+        search_mod.keyword_search_conversation_ids.side_effect = RuntimeError('index down')
+        vector_db.query_vectors.return_value = ["conv-1"]
+        conversations_db.get_conversations_by_id.return_value = [{'id': 'conv-1', 'transcript_segments': []}]
+        result = conversations_svc.search_conversations_text(uid="test-uid", query="test query")
+        assert "[1 conversations formatted]" in result
+        assert "keyword index could not be searched" in result
+
+    @pytest.mark.parametrize('row', [None, {'id': 'conv-1', 'is_locked': True}])
+    def test_a_failed_keyword_index_is_named_when_the_other_hits_cannot_be_shown(self, row):
+        search_mod.keyword_search_conversation_ids.side_effect = RuntimeError('index down')
+        vector_db.query_vectors.return_value = ["conv-1"]
+        conversations_db.get_conversations_by_id.return_value = [row] if row else []
+        result = conversations_svc.search_conversations_text(uid="test-uid", query="test query")
+        assert "keyword index could not be searched" in result
+
     def test_no_results(self):
         result = conversations_svc.search_conversations_text(uid="test-uid", query="test query")
         assert "No conversations found" in result
@@ -774,7 +836,7 @@ class TestSearchConversationsText:
             {'id': 'conv-1', 'transcript_segments': []},
         ]
         result = conversations_svc.search_conversations_text(uid="test-uid", query="test query")
-        assert "1 nearest conversations" in result
+        assert "1 keyword matches" in result  # no vector index here, so it must not claim semantic search
         assert "1 conversations formatted" in result
 
     def test_exact_reference_bypasses_keyword_and_vector_search(self):
@@ -863,6 +925,14 @@ class TestSearchMemoriesText:
         memories_db.get_memories_by_ids.reset_mock()
         memories_db.get_memories_by_ids.return_value = []
 
+    def test_search_query_stays_out_of_logs(self, caplog):
+        query = "a note for Alex Example"
+        with caplog.at_level("INFO", logger=memories_svc.logger.name):
+            result = memories_svc.search_memories_text(uid="test-uid", query=query)
+        assert query in result
+        assert "search_memories_text" in caplog.text
+        assert query not in caplog.text
+
     def test_no_results(self):
         result = memories_svc.search_memories_text(uid="test-uid", query="cooking")
         assert "No memories found" in result
@@ -939,6 +1009,14 @@ class TestCreateActionItemText:
         notif_mod.send_action_item_data_message.reset_mock()
         notif_mod.send_action_item_created_notification.reset_mock()
 
+    def test_creation_logs_only_the_created_id(self, caplog):
+        description = "Private task fixture"
+        with caplog.at_level("INFO", logger=action_items_svc.logger.name):
+            result = action_items_svc.create_action_item_text(uid="test-uid", description=description)
+        assert "Added" in result
+        assert description not in caplog.text
+        assert "test-item-id" in caplog.text
+
     def test_empty_description_rejected(self):
         result = action_items_svc.create_action_item_text(uid="test-uid", description="")
         assert "Error" in result
@@ -961,6 +1039,37 @@ class TestCreateActionItemText:
     def test_invalid_due_format(self):
         result = action_items_svc.create_action_item_text(uid="test-uid", description="Test", due_at="bad-date")
         assert "Error" in result
+
+    def test_missing_conversation_rejected(self):
+        conversations_db.get_conversation.reset_mock()
+        conversations_db.get_conversation.return_value = None
+        result = action_items_svc.create_action_item_text(
+            uid="test-uid", description="Test", conversation_id="conv-missing"
+        )
+        assert "Error" in result
+        assert "not found" in result.lower()
+        action_items_db.create_action_item.assert_not_called()
+
+    def test_soft_deleted_conversation_rejected(self):
+        conversations_db.get_conversation.reset_mock()
+        conversations_db.get_conversation.return_value = {'id': 'conv-del', 'deleted': True}
+        result = action_items_svc.create_action_item_text(
+            uid="test-uid", description="Test", conversation_id="conv-del"
+        )
+        assert "Error" in result
+        assert "not found" in result.lower()
+        action_items_db.create_action_item.assert_not_called()
+
+    def test_valid_conversation_accepted(self):
+        conversations_db.get_conversation.reset_mock()
+        conversations_db.get_conversation.return_value = {'id': 'conv-live', 'deleted': False}
+        result = action_items_svc.create_action_item_text(
+            uid="test-uid", description="Test", conversation_id="conv-live"
+        )
+        assert "Added" in result
+        action_items_db.create_action_item.assert_called_once()
+        call_args = action_items_db.create_action_item.call_args[0]
+        assert call_args[1]['conversation_id'] == 'conv-live'
 
 
 # ===========================================================================
@@ -987,6 +1096,13 @@ class TestUpdateActionItemText:
         action_items_db.get_action_item.return_value = {'id': 'ai-1', 'description': 'Test', 'is_locked': True}
         result = action_items_svc.update_action_item_text(uid="test-uid", action_item_id="ai-1", completed=True)
         assert "paid plan" in result.lower()
+
+    def test_soft_deleted_item_rejected(self):
+        action_items_db.get_action_item.return_value = {'id': 'ai-1', 'description': 'Test', 'deleted': True}
+        result = action_items_svc.update_action_item_text(uid="test-uid", action_item_id="ai-1", completed=True)
+        assert "Error" in result
+        assert "not found" in result.lower()
+        action_items_db.update_action_item.assert_not_called()
 
     def test_no_changes(self):
         action_items_db.get_action_item.return_value = {'id': 'ai-1', 'description': 'Test'}
@@ -1181,6 +1297,27 @@ class TestRouterEndpoints:
         body = resp.json()
         assert body["tool_name"] == "update_action_item"
         assert "completed" in body["result_text"].lower()
+
+    def test_create_action_item_endpoint_with_soft_deleted_conversation(self):
+        conversations_db.get_conversation.return_value = {'id': 'conv-del', 'deleted': True}
+        resp = self.client.post(
+            "/v1/tools/action-items",
+            json={"description": "Test task", "conversation_id": "conv-del"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["tool_name"] == "create_action_item"
+        assert body["is_error"] is True
+        assert "not found" in body["result_text"].lower()
+
+    def test_update_action_item_endpoint_soft_deleted_task(self):
+        action_items_db.get_action_item.return_value = {'id': 'ai-del', 'description': 'Task', 'deleted': True}
+        resp = self.client.patch("/v1/tools/action-items/ai-del", json={"completed": True})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["tool_name"] == "update_action_item"
+        assert body["is_error"] is True
+        assert "not found" in body["result_text"].lower()
 
     def test_create_calendar_event_endpoint(self):
         resp = self.client.post(

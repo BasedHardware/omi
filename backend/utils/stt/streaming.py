@@ -1,3 +1,13 @@
+"""Live STT provider sockets: fallback connection chains, per-language/surface
+provider selection, and the process-local health circuit.
+
+The chain must advance to the next configured provider when a primary cannot
+open a socket -- one dead provider otherwise took entire deployments' live
+transcription down (#11695, #11752). The full incident narratives and routing
+rationale live in backend/utils/stt/ARCHITECTURE.md so this file stays under
+the product-file line ratchet.
+"""
+
 from utils.stt_cap_dispatch import live_provider
 import asyncio
 import inspect
@@ -20,7 +30,6 @@ from deepgram.clients.live.v1 import LiveOptions
 from config.stt_provider_policy import (
     DEEPGRAM_PROVIDERS,
     MODULATE_PROVIDER,
-    PARAKEET_PROVIDER,
     SONIOX_PROVIDER,
     STTServingSurface,
     deepgram_provider_for_runtime,
@@ -30,16 +39,16 @@ from config.stt_provider_policy import (
     parakeet_supports_language,
     provider_for_model_token,
     provider_is_enabled,
+    model_is_enabled,
     supports_live_multilingual_mode,
 )
 from config.policy.listen import service_models, account_circuit_cooldown
 from utils.stt.live_rollout import (
     configured_chain_enabled,
     window_allocation,
-    window_language,
     window_language_supported,
 )
-from config.parakeet_ja import window_endpoint
+from config.live_stt_gpu_fleet import parakeet_window_endpoint
 from utils.stt.live_health import health
 from utils.stt.language_policy import LiveLanguageProfile, prefer_hintable_soniox
 from utils.async_tasks import create_named_task
@@ -64,14 +73,21 @@ from config.live_stt_registry import DEFAULT_IDS, Target
 from config.live_stt_replay import ReplayLimits
 from config.live_stt_recovery import recovery_enabled
 from utils.stt.recovery_state import current_recovery
-from utils.stt.socket import STTSocket
+from utils.stt.socket import STTSocket, close_supplier
 from utils.stt.live_reason import (
     LOCAL_DELIVERY_EXPIRED,
     LOCAL_DELIVERY_REPLAY_SEND_STALLED,
     LOCAL_DELIVERY_SEND_QUEUE_FULL,
 )
-from utils.stt.replay_delivery import AudioDeliveryExpired, RecoveryWriteStalled, RecoveryWriterPace, paced_send
+from utils.stt.replay_delivery import (
+    AudioDeliveryExpired,
+    RecoveryWriteStalled,
+    RecoveryWriterPace,
+    abort_replay_socket,
+    paced_send,
+)
 from utils.stt.send_queue import AudioSendQueue
+from utils.stt.modulate_terms import send_modulate_config
 from utils.observability.demand_cohort import MeteredSyncTransport, create_wire_meter, telemetry_call
 from utils.stt.soniox import SafeSonioxSocket, process_audio_soniox  # fmt: skip  # pyright: ignore[reportUnusedImport]  # noqa: F401 — re-exported for backward compat
 from utils.stt.live_router import target_circuit
@@ -310,7 +326,7 @@ def _primary_streaming_service() -> Optional[STTService]:
             return STTService.deepgram
         if provider == MODULATE_PROVIDER:
             return STTService.modulate
-        if provider == PARAKEET_PROVIDER:
+        if provider == STTService.parakeet.value:
             return STTService.parakeet
         if provider == SONIOX_PROVIDER:
             return STTService.soniox
@@ -404,7 +420,7 @@ async def _primary_is_serving(primary_service: STTService, socket: STTSocket) ->
 
 
 async def _connect_serving_fallback(
-    connect: Callable[[], Awaitable[Optional[STTSocket]]], service: STTService
+    connect: Callable[[], Awaitable[Optional[STTSocket]]], service: STTService, *, close_on_cancel: bool = False
 ) -> STTSocket:
     """Connect a fallback provider and prove it is actually serving before adopting it."""
 
@@ -428,7 +444,13 @@ async def _connect_serving_fallback(
     if socket is None:
         _record_failure('config_incomplete')
         raise RuntimeError(f'{service.value} returned no socket')
-    if not await fallback_socket_is_serving(socket):
+    try:
+        serving = await fallback_socket_is_serving(socket)
+    except asyncio.CancelledError:
+        if close_on_cancel:
+            await abort_replay_socket(socket)
+        raise
+    if not serving:
         detail = getattr(socket, 'death_reason', None) or 'stream rejected'
         typed = getattr(socket, 'typed_death_reason', None)
         _record_failure(typed if isinstance(typed, str) else _fallback_failure_reason(RuntimeError(detail)))
@@ -459,6 +481,7 @@ async def connect_stt_socket_with_fallback(
     routing_languages: tuple[str, ...] = (),
     routing_models: dict[str, str | None] | None = None,
     failed_targets: set[str] | None = None,
+    close_on_cancel: bool = False,
 ) -> Tuple[STTSocket, STTService]:
     """Connect a serving provider; see ARCHITECTURE.md (incident history)."""
     if configured_chain_enabled() if use_config is None else use_config:
@@ -500,6 +523,7 @@ async def connect_stt_socket_with_fallback(
     else:
         primary_permitted = circuit.allow_request()
     if primary_permitted:
+        socket = None
         try:
             if recovery is not None:
                 recovery.reserve(primary_identity, primary_service.value)
@@ -559,6 +583,12 @@ async def connect_stt_socket_with_fallback(
                 else:
                     reason = _fallback_failure_reason(RuntimeError(detail))
                     circuit.record_failure(error_class=reason)
+        except asyncio.CancelledError:
+            if close_on_cancel:
+                circuit.release_probe()
+                if socket is not None:
+                    await abort_replay_socket(socket)
+            raise
         except DeepgramConnectionRejection:
             # A typed, non-retryable account refusal (HTTP 401/402/403) keeps
             # its class for the fallback legs and the circuit: mapping it to
@@ -642,9 +672,9 @@ async def connect_stt_socket_with_fallback(
             dial_budget = recovery.dial_budget() if recovery is not None else None
             if dial_budget is not None:
                 async with asyncio.timeout(dial_budget):
-                    fallback_socket = await _connect_serving_fallback(connect, service)
+                    fallback_socket = await _connect_serving_fallback(connect, service, close_on_cancel=close_on_cancel)
             else:
-                fallback_socket = await _connect_serving_fallback(connect, service)
+                fallback_socket = await _connect_serving_fallback(connect, service, close_on_cancel=close_on_cancel)
         except ProviderAccountRejection as error:
             service_circuit = _circuit_for_primary(service)
             service_circuit.record_account_rejection(error_class='quota')
@@ -908,10 +938,10 @@ def deepgram_fallback_model(language: Optional[str]) -> Optional[str]:
 
 
 def parakeet_is_configured_fallback(language: Optional[str]) -> bool:
-    """RNNT fallback eligibility; see ARCHITECTURE.md (incident history)."""
+    """RNNT fallback eligibility, including the operator-restored model slot."""
     return (
         STTService.parakeet.value in (model.strip() for model in service_models(stt_service_models))
-        and provider_is_enabled(PARAKEET_PROVIDER, STTServingSurface.STREAMING)
+        and model_is_enabled('parakeet', STTServingSurface.STREAMING)
         and bool(os.getenv('HOSTED_PARAKEET_API_URL'))
         and parakeet_supports_language(STTServingSurface.STREAMING, language or 'en')
     )
@@ -971,7 +1001,7 @@ def get_stt_service_for_language(
     )
     if surface == STTServingSurface.STREAMING and prefer_hintable_soniox(
         language_profile,
-        service_models(stt_service_models),
+        service_models(stt_service_models, surface=surface),
         exclude,
         lambda: _circuit_for_primary(STTService.soniox).cooldown_elapsed()
         and _circuit_for_primary(STTService.soniox).account_cooldown_elapsed(),
@@ -1003,18 +1033,18 @@ def get_stt_service_for_language(
             if (
                 model == 'parakeet-window'
                 and surface == STTServingSurface.STREAMING
-                and provider_is_enabled(PARAKEET_PROVIDER, surface)
+                and model_is_enabled(model, surface)
             ):
                 if not window_allocation(window_uid):
                     parakeet_fallback_reason = 'allocation_rejected'
-                elif not window_language_supported(language, requested_language, window_uid):
+                elif not window_language_supported(language, requested_language):
                     parakeet_fallback_reason = 'capability_mismatch'
-                elif window_endpoint(window_language(language, requested_language)):
+                elif parakeet_window_endpoint():
                     return (STTService.parakeet, requested_language, model), parakeet_fallback_reason
                 else:
                     parakeet_fallback_reason = 'config_incomplete'
             if model == 'parakeet':
-                if provider_is_enabled(PARAKEET_PROVIDER, surface) and os.getenv('HOSTED_PARAKEET_API_URL'):
+                if model_is_enabled(model, surface) and os.getenv('HOSTED_PARAKEET_API_URL'):
                     if parakeet_supports_language(surface, requested_language):
                         return (STTService.parakeet, requested_language, 'parakeet'), parakeet_fallback_reason
                     else:
@@ -1058,7 +1088,7 @@ def get_stt_service_for_language(
                 outcome='degraded',
             )
 
-    models = service_models(stt_service_models)
+    models = service_models(stt_service_models, surface=surface)
     if configured_chain_enabled() and window_uid is None:
         models = [model for model in models if model.strip() != 'parakeet-window']
     selected, parakeet_fallback_reason = select(models)
@@ -1292,17 +1322,41 @@ async def connect_to_deepgram_with_backoff(
                         rejection.status,
                     )
                     raise rejection
-            result = await run_blocking(
-                sync_executor,
-                connect_to_deepgram,
-                on_message,
-                on_error,
-                language,
-                sample_rate,
-                channels,
-                model,
-                keywords,
+            dial_task = asyncio.ensure_future(
+                run_blocking(
+                    sync_executor,
+                    connect_to_deepgram,
+                    on_message,
+                    on_error,
+                    language,
+                    sample_rate,
+                    channels,
+                    model,
+                    keywords,
+                )
             )
+            try:
+                result = await asyncio.shield(dial_task)
+            except asyncio.CancelledError:
+
+                def _close_late_deepgram(done_task: asyncio.Future[Any]) -> None:
+                    if done_task.cancelled():
+                        return
+                    try:
+                        conn = done_task.result()
+                    except Exception:
+                        return
+                    if conn is not None:
+                        try:
+                            sync_executor.submit(conn.finish)
+                        except Exception:
+                            try:
+                                conn.finish()
+                            except Exception:
+                                pass
+
+                dial_task.add_done_callback(_close_late_deepgram)
+                raise
             if result is not None:
                 return result
             # start() returned False — retry unless this is the last attempt
@@ -1602,6 +1656,9 @@ def typed_modulate_connect_failure(error: BaseException) -> Optional[ModulateCon
     )
 
 
+SEND_DRAIN_SECONDS = 10.0  # How long queued audio may take to leave once a Modulate stream ends.
+
+
 class SafeModulateSocket(STTSocket):
     max_replay_rate = 1.0  # Real-time ceiling; see replay_delivery and the replay runbook.
     stream_end: ProviderStreamEnd = DETACHED_STREAM_END  # Replaced in __init__.
@@ -1816,31 +1873,39 @@ class SafeModulateSocket(STTSocket):
     async def _drain_and_close(self) -> None:
         try:
             await asyncio.sleep(0)
-            _EOS_SENTINEL = b'__EOS__'
-            try:
-                self._send_queue.put_nowait(_EOS_SENTINEL)
+            try:  # An unsent tail latches dead so the caller replays it.
+                self._send_queue.put_nowait(b'__EOS__')
             except asyncio.QueueFull:
-                pass
+                self._mark_dead('send queue full while draining', typed_reason=LOCAL_DELIVERY_SEND_QUEUE_FULL)
+                self._send_task.cancel()
+            # asyncio.wait raises only when this drain is cancelled, never because the send loop was.
+            _, unsent = await asyncio.wait({self._send_task}, timeout=SEND_DRAIN_SECONDS)
+            if unsent:
+                self._mark_dead('send queue drain timed out', typed_reason=LOCAL_DELIVERY_REPLAY_SEND_STALLED)
             try:
-                await asyncio.wait_for(self._send_task, timeout=10)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
-                pass
-            try:
-                await asyncio.wait_for(self._done_event.wait(), timeout=60)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
+                if not self._dead:  # No EOS reached Modulate, so no done frame is coming.
+                    await asyncio.wait_for(self._done_event.wait(), timeout=60)
+            except asyncio.TimeoutError:
                 logger.warning('Modulate drain timed out waiting for done message')
                 self._done_timed_out = True
+        finally:  # Also when the owner is cancelled: nothing may keep running after it.
+            self._send_task.cancel()
+            try:
                 if self._prev_partial_text:
                     self._flush_partial()
-        except Exception:
-            pass
-        if self._prev_partial_text:
-            self._flush_partial()
-        self._recv_task.cancel()
-        try:
-            await self._ws.close()
-        except Exception:
-            pass
+            finally:
+                self._recv_task.cancel()
+                try:
+                    await asyncio.wait({self._send_task, self._recv_task})
+                finally:
+                    try:
+                        await close_supplier(self._ws)
+                    finally:
+                        self._record_spend_close()
+
+    def _record_spend_close(self) -> None:
+        # A terminal provider duration has no verified billing semantics here.
+        telemetry_call(self, '_demand_wire', 'close_spend', text_seen=self.stream_end.text_seen)
 
     def _note_wire_audio(self, data: bytes) -> None:
         try:
@@ -1982,6 +2047,8 @@ class SafeModulateSocket(STTSocket):
             self.stream_end.record(self._ws, error=e)
         except Exception as e:
             self._mark_dead(f'ws recv error: {e}', cause=connection_loss_cause(e))
+        finally:
+            self._record_spend_close()
 
     def _handle_partial_utterance(self, msg: Dict[str, Any]) -> None:
         # Modulate sends cumulative partial_utterance messages during streaming
@@ -2080,6 +2147,7 @@ async def process_audio_modulate(
     sample_rate: int,
     language: str,
     preseconds: int = 0,
+    custom_terms: Optional[List[str]] = None,
 ) -> SafeModulateSocket:
     api_key = os.getenv('MODULATE_API_KEY')
     if not api_key:
@@ -2113,6 +2181,7 @@ async def process_audio_modulate(
             raise typed_failure from error
         raise
     observe_connect_seconds('modulate', time.monotonic() - started)
+    await send_modulate_config(ws, custom_terms)
     loop = asyncio.get_running_loop()
     sock = SafeModulateSocket(ws, stream_transcript, loop, preseconds=preseconds, sample_rate=sample_rate)
     logger.info('Modulate Velma-2 streaming connection established')
@@ -2122,6 +2191,7 @@ async def process_audio_modulate(
 # --- Parakeet (self-hosted, opt-in) ---------------------------------------------------------------
 PARAKEET_WINDOW_SECONDS = float(os.getenv('PARAKEET_WINDOW_SECONDS', '6.0'))
 PARAKEET_WS_CONNECT_TIMEOUT = float(os.getenv('PARAKEET_WS_CONNECT_TIMEOUT', '10.0'))
+PARAKEET_WS_DRAIN_TIMEOUT = 10.0  # Queued audio + "finalize"; the 5s flush + 10s receiver grace get 20s more.
 
 
 def _pcm16_to_wav_bytes(pcm: bytes, sample_rate: int) -> bytes:
@@ -2396,7 +2466,10 @@ class ParakeetWebSocketSocket(STTSocket):
         self._stream_transcript: Callable[[List[Dict[str, Any]]], None] = stream_transcript
         self._ws_url = ws_url
         self._sample_rate = sample_rate
-        self._send_queue: asyncio.Queue[Optional[bytes]] = asyncio.Queue(maxsize=1000)
+        self._send_queue: asyncio.Queue[bytes | str | None] = asyncio.Queue(maxsize=1000)
+        self._flush_ack: tuple[int, asyncio.Future[None]] | None = None
+        self._flushes_sent = 0
+        self._flushes_acked = 0
         self._closed = False
         self._dead = False
         self._dead_reason: Optional[str] = None
@@ -2405,6 +2478,7 @@ class ParakeetWebSocketSocket(STTSocket):
         self._receiver_task: Optional[asyncio.Task[None]] = None
         self._connected_event = asyncio.Event()
         self._startup_event = asyncio.Event()
+        self._finalize_sent = asyncio.Event()
         self._startup_failure_reason = 'provider_5xx'
 
     async def start(self) -> None:
@@ -2438,6 +2512,20 @@ class ParakeetWebSocketSocket(STTSocket):
             return False
         return True
 
+    async def checkpoint_flush(self) -> None:
+        if self._flush_ack is not None and not self._flush_ack[1].done():
+            raise RuntimeError('Previous Parakeet flush is unresolved')
+        ack = asyncio.get_running_loop().create_future()
+        self._send_queue.put_nowait('flush')
+        self._flushes_sent += 1
+        pending = (self._flushes_sent, ack)
+        self._flush_ack = pending
+        try:
+            await ack
+        finally:
+            if self._flush_ack is pending:
+                self._flush_ack = None
+
     def finish(self) -> None:
         self._finalized = True
         self._queue_finalize_nowait()
@@ -2455,19 +2543,28 @@ class ParakeetWebSocketSocket(STTSocket):
         return self._dead_reason
 
     async def drain_and_close(self) -> None:
-        if self._connected_event.is_set():
-            await self._send_queue.put(None)
+        sender = self._sender_task
+        if self._connected_event.is_set() and not self._dead and sender and not sender.done():
+            try:
+                self._send_queue.put_nowait(None)
+            except asyncio.QueueFull:
+                self._mark_dead('parakeet ws send queue full while draining')
         self._closed = True
-        if self._sender_task and not self._sender_task.done():
-            try:
-                await asyncio.wait_for(self._sender_task, timeout=10)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
-                self._cancel_task(self._sender_task)
-        if self._receiver_task and not self._receiver_task.done():
-            try:
-                await asyncio.wait_for(self._receiver_task, timeout=10)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
-                self._cancel_task(self._receiver_task)
+        try:
+            if sender and not sender.done():
+                sent = asyncio.ensure_future(self._finalize_sent.wait())
+                try:  # A slow receiver must not eat the audio drain window.
+                    await asyncio.wait({sender, sent}, timeout=PARAKEET_WS_DRAIN_TIMEOUT, return_when='FIRST_COMPLETED')
+                finally:
+                    sent.cancel()
+                if self._finalize_sent.is_set():
+                    await asyncio.wait({sender}, timeout=20)
+                self._cancel_task(sender)  # Closes the provider socket, which ends the receiver.
+            if self._receiver_task and not self._receiver_task.done():
+                await asyncio.wait({self._receiver_task}, timeout=10)
+        finally:
+            for task in (sender, self._receiver_task):
+                self._cancel_task(task)
 
     def _mark_dead(self, reason: str) -> None:
         self._dead = True
@@ -2475,7 +2572,15 @@ class ParakeetWebSocketSocket(STTSocket):
 
     def _cancel_task(self, task: Optional[asyncio.Task[None]]) -> None:
         if task and not task.done():
+            self._latch_unflushed_tail()
             task.cancel()
+
+    def _latch_unflushed_tail(self) -> None:
+        # Flushed only once the receiver ended on its own after finalize; otherwise the caller must replay.
+        receiver = self._receiver_task
+        flushed = self._finalize_sent.is_set() and receiver is not None and receiver.done() and not receiver.cancelled()
+        if not flushed and not self._dead:
+            self._mark_dead('parakeet ws drain ended before the provider flushed the tail')
 
     def _queue_finalize_nowait(self) -> None:
         if self._closed:
@@ -2507,6 +2612,7 @@ class ParakeetWebSocketSocket(STTSocket):
                         data = await asyncio.wait_for(self._send_queue.get(), timeout=0.1)
                         if data is None:
                             await ws.send("finalize")
+                            self._finalize_sent.set()
                             await asyncio.sleep(5)
                             break
                         await ws.send(data)
@@ -2522,6 +2628,7 @@ class ParakeetWebSocketSocket(STTSocket):
                     try:
                         await asyncio.wait_for(self._receiver_task, timeout=10)
                     except (asyncio.TimeoutError, asyncio.CancelledError):
+                        self._latch_unflushed_tail()  # wait_for already cancelled the receiver.
                         self._cancel_task(self._receiver_task)
 
         except Exception as e:
@@ -2549,6 +2656,17 @@ class ParakeetWebSocketSocket(STTSocket):
                         loaded: object = json.loads(msg)
                         if isinstance(loaded, dict):
                             seg: Dict[str, Any] = cast(Dict[str, Any], loaded)
+                            if seg.get("type") in ("flushed", "flush_failed"):
+                                # Replies follow provider receive order, including replies
+                                # to waits the caller abandoned. Never lend one to a later End.
+                                self._flushes_acked += 1
+                                if self._flush_ack is not None and self._flush_ack[0] == self._flushes_acked:
+                                    ack = self._flush_ack[1]
+                                    if not ack.done():
+                                        if seg.get("type") == "flushed":
+                                            ack.set_result(None)
+                                        else:
+                                            ack.set_exception(RuntimeError('Provider dropped queued audio'))
                             if seg.get("text"):
                                 self._stream_transcript([seg])
                     except json.JSONDecodeError:

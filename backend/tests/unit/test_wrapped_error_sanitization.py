@@ -46,8 +46,12 @@ class WrappedErrorSanitizationTests(unittest.TestCase):
         google_cloud.__path__ = []
         google_cloud_exceptions = sys.modules.get("google.cloud.exceptions") or ModuleType("google.cloud.exceptions")
         google_cloud_exceptions.__getattr__ = lambda name: type(name, (Exception,), {})
-        google_cloud_firestore = sys.modules.get("google.cloud.firestore") or ModuleType("google.cloud.firestore")
-        google_cloud_firestore.transactional = lambda fn: fn
+        google_cloud_firestore = sys.modules.get("google.cloud.firestore")
+        if google_cloud_firestore is None:
+            google_cloud_firestore = ModuleType("google.cloud.firestore")
+            google_cloud_firestore.transactional = lambda fn: fn
+            # The router imports BudgetedSnapshot, which subclasses Transaction at import time.
+            google_cloud_firestore.Transaction = object
         google_cloud_firestore_v1 = sys.modules.get("google.cloud.firestore_v1") or ModuleType(
             "google.cloud.firestore_v1"
         )
@@ -91,6 +95,7 @@ class WrappedErrorSanitizationTests(unittest.TestCase):
             "google.auth.transport": google_auth_transport,
             "google.auth.transport.requests": google_auth_transport_requests,
             "google.oauth2": google_oauth2,
+            "google.oauth2.id_token": google_oauth2.id_token,
             "google.protobuf": MagicMock(),
             "google.protobuf.duration_pb2": MagicMock(),
         }
@@ -102,11 +107,7 @@ class WrappedErrorSanitizationTests(unittest.TestCase):
         stubs["firebase_admin"] = firebase_admin
         stubs["firebase_admin.auth"] = firebase_admin_auth
 
-        stubs["redis"] = MagicMock()
         stubs["cachetools"] = MagicMock()
-        prom = sys.modules.get("prometheus_client")
-        if prom is None or not hasattr(prom, "start_http_server"):
-            stubs["prometheus_client"] = MagicMock()
 
         generate_mock = ModuleType("utils.wrapped.generate_2025")
         generate_mock.generate_wrapped_2025 = MagicMock()

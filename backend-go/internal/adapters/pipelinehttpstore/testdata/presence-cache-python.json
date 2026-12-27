@@ -1,0 +1,49 @@
+{
+  "generated_by": "backend/database/action_items_cache.py list_cache_key and write_cached_list at origin/main 11c4799dc10fba011863d4801adaed494de50909",
+  "entries": [
+    {
+      "uid": "uid-test-1",
+      "version": 0,
+      "ids": [
+        "c-a",
+        "c-b"
+      ],
+      "body": {
+        "c-a": true,
+        "c-b": false
+      },
+      "key": "ail:uid-test-1:0:9c46a310c01bf1fe",
+      "value": "{\"etag\": \"\", \"body\": {\"c-a\": true, \"c-b\": false}}",
+      "ttl": 15
+    },
+    {
+      "uid": "uid-test-1",
+      "version": 7,
+      "ids": [
+        "<&>",
+        "back\\slash",
+        "plain",
+        "q\"uote",
+        "tab\tx",
+        "",
+        "é",
+        "日本",
+        "😀x"
+      ],
+      "body": {
+        "<&>": true,
+        "back\\slash": false,
+        "plain": false,
+        "q\"uote": false,
+        "tab\tx": false,
+        "": false,
+        "é": false,
+        "日本": true,
+        "😀x": false
+      },
+      "key": "ail:uid-test-1:7:2ca86fda3bb5ece7",
+      "value": "{\"etag\": \"\", \"body\": {\"<&>\": true, \"back\\\\slash\": false, \"plain\": false, \"q\\\"uote\": false, \"tab\\tx\": false, \"\\u007f\": false, \"\\u00e9\": false, \"\\u65e5\\u672c\": true, \"\\ud83d\\ude00x\": false}}",
+      "ttl": 15
+    }
+  ]
+}

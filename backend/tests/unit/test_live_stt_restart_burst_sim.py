@@ -21,8 +21,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from config import live_stt_state
-from config.live_stt_registry import DEFAULT_TARGETS
-from tests.unit.test_live_cost_router import MemoryRedis, controls, seed_cost_interest  # noqa: F401 -- autouse fixture
+from tests.unit.test_live_cost_router import (  # noqa: F401 -- autouse fixture
+    DEFAULT_TARGETS,
+    MemoryRedis,
+    controls,
+    seed_cost_interest,
+)
 from utils.stt import live_chain, live_health, live_recovery, pod_drain, streaming as st
 from utils.stt.live_gate import GateState, transition
 from utils.stt.live_outcome import LiveLegOutcome
@@ -51,7 +55,7 @@ def anyio_backend():
 
 @pytest.fixture
 def draining(monkeypatch):
-    monkeypatch.setattr(pod_drain, '_draining', False)
+    monkeypatch.setattr(pod_drain, '_drain_started_at', None)
     return pod_drain
 
 
@@ -469,7 +473,7 @@ def test_sigterm_marker_chains_the_previous_handler(monkeypatch):
     calls = []
     installed = {}
     monkeypatch.setattr(pod_drain, '_installed', False)
-    monkeypatch.setattr(pod_drain, '_draining', False)
+    monkeypatch.setattr(pod_drain, '_drain_started_at', None)
     monkeypatch.setattr(signal, 'getsignal', lambda _sig: lambda *args: calls.append(args))
     monkeypatch.setattr(signal, 'signal', lambda sig, handler: installed.__setitem__(sig, handler))
     pod_drain.install_drain_signal_marker()

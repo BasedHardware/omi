@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "FC-overlapping-gatt-slot-double-reply",
+  "family": "write-fence",
+  "violated_contract": "A keyed async completion slot for a serialized command queue must be claimed only when the command starts at the queue head and settled at most once across callback, timeout, rejection, and disconnect cleanup; registering at enqueue time lets overlapping operations overwrite the slot and trigger a second Pigeon reply (IllegalStateException: Reply already submitted) on deadline expiration.",
+  "canonical_prevention": "Register completion slots only when a queued GATT command begins running at the head of the queue after confirming the active link, guard settlement with a single-shot AtomicBoolean across ACK/timeout/rejection/cleanup, and fail queued-but-unstarted commands during peripheral cleanup.",
+  "canonical_prevention_artifact": [
+    "app/android/app/src/test/kotlin/com/friend/ios/ble/GattCommandDeadlineTest.kt"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/android/app/src/main/kotlin/com/friend/ios/ble/**"
+  ],
+  "status": "open"
+}

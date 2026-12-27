@@ -153,7 +153,14 @@ async def _current_pass_state(uid: str, conversation_id: str, bucket: str, remai
     transcript extends: the Mac then runs a fresh pass for the new fingerprint,
     and the notes must wait for that one. Both reads are re-done each poll.
     """
-    conversation = await _bounded(get_conversation_content_window_fields, uid, conversation_id, budget=remaining())
+    budget = remaining()
+    conversation = await _bounded(
+        get_conversation_content_window_fields,
+        uid,
+        conversation_id,
+        budget=budget,
+        deadline_monotonic=time.monotonic() + budget,
+    )
     window = trusted_content_window(conversation) if conversation else None
     if window is None:
         return 'no_window'

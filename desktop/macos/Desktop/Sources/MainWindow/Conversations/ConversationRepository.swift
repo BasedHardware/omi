@@ -79,13 +79,13 @@ struct ConversationRepositorySnapshot: Equatable {
 protocol ConversationRemoteDataSource: Sendable {
   func list(query: ConversationListQuery, offset: Int, limit: Int) async throws -> [ServerConversation]
   func count(query: ConversationListQuery) async throws -> Int
-  func detail(id: String) async throws -> ServerConversation
+  func detail(id: String, polling: Bool, userOpen: Bool) async throws -> ServerConversation
   func search(text: String, includeDiscarded: Bool) async throws -> [ServerConversation]
   func restore(id: String) async throws -> ServerConversation
   func setStarred(id: String, starred: Bool) async throws -> ServerConversation
   func updateTitle(id: String, title: String) async throws -> ServerConversation
   func moveToFolder(id: String, folderId: String?) async throws -> ServerConversation
-  func delete(id: String) async throws
+  func delete(id: String) async throws -> ConversationDeleteOutcome
 }
 
 protocol ConversationLocalDataSource: Sendable {
@@ -144,8 +144,8 @@ struct LiveConversationRemoteDataSource: ConversationRemoteDataSource {
     )
   }
 
-  func detail(id: String) async throws -> ServerConversation {
-    try await APIClient.shared.getConversation(id: id, includeDiscarded: true)
+  func detail(id: String, polling: Bool, userOpen: Bool) async throws -> ServerConversation {
+    try await APIClient.shared.getConversation(id: id, includeDiscarded: true, polling: polling, userOpen: userOpen)
   }
 
   func search(text: String, includeDiscarded: Bool) async throws -> [ServerConversation] {
@@ -173,7 +173,7 @@ struct LiveConversationRemoteDataSource: ConversationRemoteDataSource {
     try await APIClient.shared.moveConversationToFolder(conversationId: id, folderId: folderId)
   }
 
-  func delete(id: String) async throws {
+  func delete(id: String) async throws -> ConversationDeleteOutcome {
     try await APIClient.shared.deleteConversation(id: id)
   }
 }
@@ -297,6 +297,8 @@ final class ConversationRepository {
   private var deletionTokens: [String: UUID] = [:]
   private var confirmedRestores: [String: ServerConversation] = [:]
   private var confirmedRestoreRevisions: [String: Date] = [:]
+  /// Deleted for good this session. A search that began before the delete still names them.
+  private var deletedIDs: Set<String> = []
   private var currentQuery: ConversationListQuery?
   private var nextPageOffset = 0
   private var isLoadingMore = false
@@ -308,6 +310,7 @@ final class ConversationRepository {
   private(set) var isLoading = false
   private(set) var error: String?
   var onSnapshot: ((ConversationRepositorySnapshot) -> Void)?
+  var activeLocalCaptureIds: () -> Set<String> = { [] }
   private nonisolated(unsafe) var ownerChangeObserver: NSObjectProtocol?
 
   init(remote: ConversationRemoteDataSource, local: ConversationLocalDataSource) {
@@ -349,6 +352,7 @@ final class ConversationRepository {
 
   func load(query: ConversationListQuery, includeCache: Bool = true) async {
     let session = cacheWriteScope.capture()
+    let previous = conversations
     requestGeneration += 1
     let generation = requestGeneration
     let queryChanged = currentQuery != query
@@ -378,9 +382,14 @@ final class ConversationRepository {
           // that races a pending star/title/folder edit (e.g. the user toggles a
           // filter mid-mutation) paints the bare cached rows and visually reverts
           // the edit until the remote call lands.
-          conversations = cached.map {
-            ConversationReconciliationPolicy.apply(
-              mutation: pendingMutations[$0.id], to: confirmedRestores[$0.id] ?? $0)
+          conversations = cached.map { cachedRow in
+            // Local storage predates Home projections. Its omitted field must
+            // not restart a known failed row while the server is unavailable.
+            let projected = ConversationReconciliationPolicy.retainingHomeFailure(
+              server: confirmedRestores[cachedRow.id] ?? cachedRow,
+              current: previous.first { $0.id == cachedRow.id })
+            return ConversationReconciliationPolicy.apply(
+              mutation: pendingMutations[cachedRow.id], to: projected)
           }
           count = cachedCount
           emit(.cache)
@@ -396,11 +405,12 @@ final class ConversationRepository {
       let received = try await listTask
       let serverCount = try? await countTask
       guard generation == requestGeneration else { return }
-      let server = received.map(applyingConfirmedRestore)
+      let server = accepting(received)
 
       let result = ConversationReconciliationPolicy.mergeList(
         server: server,
         current: conversations,
+        activeLocalCaptureIds: activeLocalCaptureIds(),
         pendingMutations: pendingMutations,
         pendingMutationTTL: .greatestFiniteMagnitude
       )
@@ -418,7 +428,7 @@ final class ConversationRepository {
       hasMore = Self.hasMorePages(
         loaded: nextPageOffset,
         totalCount: isCountAuthoritative ? count : nil,
-        received: server.count
+        received: received.count
       )
       isLoading = false
       emit(.server)
@@ -452,7 +462,7 @@ final class ConversationRepository {
     do {
       let received = try await remote.list(query: query, offset: offset, limit: Self.pageSize)
       guard generation == requestGeneration, currentQuery == query else { return }
-      let server = received.map(applyingConfirmedRestore)
+      let server = accepting(received)
 
       let result = ConversationReconciliationPolicy.mergeList(
         server: server,
@@ -470,7 +480,7 @@ final class ConversationRepository {
       hasMore = Self.hasMorePages(
         loaded: nextPageOffset,
         totalCount: isCountAuthoritative ? count : nil,
-        received: server.count
+        received: received.count
       )
       emit(.server)
       await storeInBackground(server, session: session)
@@ -486,9 +496,9 @@ final class ConversationRepository {
     let generation = searchGeneration
     let received = try await remote.search(text: text, includeDiscarded: includeDiscarded)
     guard generation == searchGeneration else { throw CancellationError() }
-    let results = received.map(applyingConfirmedRestore)
+    let results = accepting(received)
     await storeInBackground(results, session: session)
-    return results
+    return results.filter { !deletedIDs.contains($0.id) }
   }
 
   func cancelSearch() {
@@ -500,36 +510,44 @@ final class ConversationRepository {
   func detail(
     id: String,
     seed: ServerConversation,
+    polling: Bool = false,
+    userOpen: Bool = false,
     onCached: ((ServerConversation) -> Void)? = nil
   ) async throws -> ServerConversation {
-    try await detail(id: id, fallback: seed, onCached: onCached)
+    try await detail(id: id, fallback: seed, polling: polling, userOpen: userOpen, onCached: onCached)
   }
 
   /// A detail known only by id — another device's recording of an event, which
   /// the loaded list may not hold. Same cache-then-revalidate path, but with no
   /// seed to fall back on a failed fetch with nothing cached throws.
   func detail(id: String) async throws -> ServerConversation {
-    try await detail(id: id, fallback: nil, onCached: nil)
+    try await detail(id: id, fallback: nil, polling: false, userOpen: false, onCached: nil)
   }
 
   private func detail(
     id: String,
     fallback seed: ServerConversation?,
+    polling: Bool,
+    userOpen: Bool,
     onCached: ((ServerConversation) -> Void)?
   ) async throws -> ServerConversation {
     let session = cacheWriteScope.capture()
+    let projection = conversations.first { $0.id == id } ?? seed
     if let cached = try? await local.detail(id: id) {
       try ensureCurrentSession(session)
       onCached?(
         ConversationReconciliationPolicy.retainingLoadedTranscript(
-          server: confirmedRestores[id] ?? cached, current: cached))
+          server: ConversationReconciliationPolicy.retainingHomeFailure(
+            server: confirmedRestores[id] ?? cached, current: projection), current: cached))
     }
 
     do {
-      let received = try await remote.detail(id: id)
+      let received = try await remote.detail(id: id, polling: polling, userOpen: userOpen)
       try ensureCurrentSession(session)
-      let server = applyingConfirmedRestore(received)
-      try? await local.store(server, scope: cacheWriteScope, generation: session)
+      let server = ConversationReconciliationPolicy.retainingHomeFailure(
+        server: applyingConfirmedRestore(received),
+        current: conversations.first { $0.id == id } ?? projection)
+      await storeInBackground([server], session: session)
       try ensureCurrentSession(session)
       if pendingMutations[id] != nil {
         updateMutationBaseline(id: id, canonical: server)
@@ -545,11 +563,15 @@ final class ConversationRepository {
       if let cached = try? await local.detail(id: id) {
         try ensureCurrentSession(session)
         return ConversationReconciliationPolicy.retainingLoadedTranscript(
-          server: confirmedRestores[id] ?? cached, current: cached)
+          server: ConversationReconciliationPolicy.retainingHomeFailure(
+            server: confirmedRestores[id] ?? cached, current: conversations.first { $0.id == id } ?? projection),
+          current: cached)
       }
       try ensureCurrentSession(session)
-      guard let seed else { throw error }
-      return confirmedRestores[id] ?? seed
+      guard let current = conversations.first(where: { $0.id == id }) ?? confirmedRestores[id] ?? seed else {
+        throw error
+      }
+      return current
     }
   }
 
@@ -591,13 +613,14 @@ final class ConversationRepository {
   /// Replace a conversation in local state with a freshly-fetched server
   /// version. Used after reprocess so the row sees the new `status` and full
   /// `structured` payload (not just title), which matters when reprocess
-  /// transitions a `.failed` conversation back to `.completed`.
+  /// restarts processing or completes. Unlike ordinary detail reads, this response
+  /// acknowledges recovery even when it omits the list-only `home_step` field.
   func replace(_ conversation: ServerConversation) {
     let session = cacheWriteScope.capture()
-    replaceVisible(conversation)
+    replaceVisible(conversation, preserveHomeFailure: false)
     emit(.server)
     Task {
-      try? await local.store(conversation, scope: cacheWriteScope, generation: session)
+      await storeInBackground([conversation], session: session)
     }
   }
 
@@ -624,7 +647,8 @@ final class ConversationRepository {
     emit(.server)
   }
 
-  func delete(id: String) async throws {
+  @discardableResult
+  func delete(id: String) async throws -> ConversationDeleteOutcome {
     guard deletionTokens[id] == nil else { throw CancellationError() }
     let session = cacheWriteScope.capture()
     let deletionToken = UUID()
@@ -639,11 +663,18 @@ final class ConversationRepository {
 
     try ensureCurrentSession(session)
     try Task.checkCancellation()
-    try await remote.delete(id: id)
+    let outcome = try await remote.delete(id: id)
     try ensureCurrentSession(session)
-    try? await local.delete(id: id, scope: cacheWriteScope, generation: session)
+    guard outcome.succeeded else { return outcome }
+    deletedIDs.insert(id)
+    do {
+      try await local.delete(id: id, scope: cacheWriteScope, generation: session)
+    } catch {
+      logError("Conversations: Failed to evict deleted conversation from local cache", error: error)
+    }
     try ensureCurrentSession(session)
     remove(id: id)
+    return outcome
   }
 
   func reset() {
@@ -660,6 +691,7 @@ final class ConversationRepository {
     deletionTokens = [:]
     confirmedRestores = [:]
     confirmedRestoreRevisions = [:]
+    deletedIDs = []
     conversations = []
     count = nil
     isCountAuthoritative = false
@@ -819,7 +851,7 @@ final class ConversationRepository {
     )
   }
 
-  private func replaceVisible(_ conversation: ServerConversation) {
+  private func replaceVisible(_ conversation: ServerConversation, preserveHomeFailure: Bool = true) {
     guard matchesCurrentQuery(conversation) else {
       let removedVisibleRow = conversations.contains { $0.id == conversation.id }
       conversations.removeAll { $0.id == conversation.id }
@@ -842,7 +874,10 @@ final class ConversationRepository {
     {
       return
     }
-    conversations[index] = conversation
+    conversations[index] =
+      preserveHomeFailure
+      ? ConversationReconciliationPolicy.retainingHomeFailure(server: conversation, current: existing)
+      : conversation
   }
 
   private func matchesCurrentQuery(_ conversation: ServerConversation) -> Bool {
@@ -882,8 +917,17 @@ final class ConversationRepository {
     return restored
   }
 
+  /// The server's rows without those deleted while the request ran.
+  private func accepting(_ received: [ServerConversation]) -> [ServerConversation] {
+    received.filter { !deletedIDs.contains($0.id) }.map(applyingConfirmedRestore)
+  }
+
   private func storeInBackground(_ server: [ServerConversation], session: Int) async {
     try? await local.storeMany(server, scope: cacheWriteScope, generation: session)
+    // A row deleted before or during the write must not stay in the cache.
+    for row in server where deletedIDs.contains(row.id) {
+      try? await local.delete(id: row.id, scope: cacheWriteScope, generation: session)
+    }
   }
 
   private func emit(_ source: ConversationSnapshotSource) {

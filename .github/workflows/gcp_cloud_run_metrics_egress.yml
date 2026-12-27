@@ -1,33 +1,58 @@
 name: Deploy Cloud Run Metrics Egress
 
 on:
-  push:
-    branches: [ "main" ]
-    paths:
-      - 'backend/charts/monitoring/prometheus-stackdriver-exporter/*_omi_cloud_run_metrics_exporter.yaml'
-      - 'backend/charts/monitoring/kube-prometheus-stack/*_omi_monitoring_values.yaml'
-      - 'backend/charts/monitoring/alerts/live-stt.json'
-      - 'backend/charts/monitoring/alerts/resilience.json'
-      - 'backend/charts/monitoring/live-alert-gate.json'
-      - 'backend/charts/monitoring/mute-timings.json'
-      - 'backend/charts/monitoring/gmp/frontend-values.prod.yaml'
-      - 'backend/scripts/verify_pusher_live_alert_route.py'
-      - '.github/workflows/gcp_cloud_run_metrics_egress.yml'
   workflow_dispatch:
     inputs:
       environment:
-        description: 'Select the monitoring environment to deploy'
+        description: 'Select the monitoring environment to deploy (dev monitoring retired; prod only)'
         required: true
-        default: development
+        default: prod
         type: choice
         options:
-          - development
           - prod
+      scope:
+        description: 'Use sync-exporter only for the isolated production census prefix.'
+        type: choice
+        default: all
+        options: [all, sync-exporter]
+      sync_mode:
+        description: 'Preflight is read-only. Apply and rollback require the same preflight baseline revision.'
+        type: choice
+        default: preflight
+        options: [preflight, apply, rollback]
+      sync_sha:
+        description: 'Full reviewed main SHA required for each sync-exporter dispatch.'
+        type: string
+        default: ''
+      sync_revision:
+        description: 'Helm revision before the census change. Leave blank for preflight.'
+        type: string
+        default: ''
+      import_grafana:
+        description: 'Import the live-STT Grafana alert rules into the selected environment. Default true keeps the existing behavior; set false to deploy the Helm and exporter changes without touching Grafana.'
+        required: false
+        default: true
+        type: boolean
+      pager_only:
+        description: 'Read the nine production batch pager rules. Select prod. Skips Helm deploy and Grafana import.'
+        required: false
+        default: false
+        type: boolean
+      adapter_only:
+        description: 'Upgrade prod-omi-prometheus-adapter (chart 4.14.2) after the rollback and render gates pass, first applying the gated LB request exporter (prod-omi-prometheus-stackdriver-exporter) filter values. Skips the Cloud Run exporter, stack, Grafana and pager jobs. Not with pager_only or adapter_rollback_revision.'
+        required: false
+        default: false
+        type: boolean
+      adapter_rollback_revision:
+        description: 'Roll prod-omi-prometheus-adapter back to this Helm revision (positive integer). Skips every other job. Not with pager_only or adapter_only.'
+        required: false
+        default: ''
+        type: string
 
 # Monitoring releases share one mutation domain per environment. Do not cancel
 # an in-flight Helm upgrade because --atomic rollback must be allowed to finish.
 concurrency:
-  group: deploy-cloud-run-metrics-egress-${{ github.event.inputs.environment || 'development' }}
+  group: deploy-cloud-run-metrics-egress-${{ github.event.inputs.environment || 'prod' }}
   cancel-in-progress: false
 
 permissions:
@@ -43,8 +68,8 @@ jobs:
   deploy:
     # workflow_dispatch can be started from any ref in the UI. Only reviewed
     # main configuration may receive deployment credentials.
-    if: github.ref == 'refs/heads/main'
-    environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.scope == 'sync-exporter' || (inputs.pager_only != true && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''))
+    environment: prod
     permissions:
       contents: read
       id-token: write
@@ -56,9 +81,34 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
+      - name: Validate sync exporter dispatch
+        env:
+          SCOPE: ${{ inputs.scope }}
+          MODE: ${{ inputs.sync_mode }}
+          REVIEWED_SHA: ${{ inputs.sync_sha }}
+          BASELINE: ${{ inputs.sync_revision }}
+          PAGER_ONLY: ${{ inputs.pager_only }}
+          ADAPTER_ONLY: ${{ inputs.adapter_only }}
+          ADAPTER_REVISION: ${{ inputs.adapter_rollback_revision }}
+          ENV_SLUG: ${{ vars.ENV }}
+        run: |
+          set -euo pipefail
+          if [[ "$SCOPE" == all ]]; then
+            [[ "$MODE" == preflight && -z "$REVIEWED_SHA" && -z "$BASELINE" ]] || exit 1
+            exit 0
+          fi
+          [[ "$SCOPE" == sync-exporter && "$ENV_SLUG" == prod ]] || exit 1
+          [[ "$PAGER_ONLY" == false && "$ADAPTER_ONLY" == false && -z "$ADAPTER_REVISION" ]] || exit 1
+          [[ "$REVIEWED_SHA" == "$GITHUB_SHA" && "$REVIEWED_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || exit 1
+          case "$MODE" in
+            preflight) [[ -z "$BASELINE" ]] ;;
+            apply|rollback) [[ "$BASELINE" =~ ^[1-9][0-9]*$ ]] ;;
+            *) exit 1 ;;
+          esac
+
       # Required repo or prod Environment variable; fail before credentials/Helm.
       - name: Validate prod dead-man notification channels
-        if: github.event.inputs.environment == 'prod'
+        if: github.event.inputs.environment == 'prod' && inputs.scope == 'all'
         env:
           ALERT_CHANNELS: ${{ vars.MONITORING_DEADMAN_NOTIFICATION_CHANNELS }}
         run: |
@@ -69,6 +119,7 @@ jobs:
           fi
 
       - name: Resolve environment-specific release contract
+        if: inputs.scope == 'all'
         env:
           ENV_SLUG: ${{ vars.ENV }}
         run: |
@@ -137,13 +188,32 @@ jobs:
           location: us-central1
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
+      - name: Compare and reconcile only the sync exporter census prefix
+        if: inputs.scope == 'sync-exporter'
+        env:
+          MODE: ${{ inputs.sync_mode }}
+          BASELINE: ${{ inputs.sync_revision }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -m venv "$RUNNER_TEMP/sync-tools"
+          "$RUNNER_TEMP/sync-tools/bin/pip" install --timeout 15 --retries 2 PyYAML==6.0.2
+          if [[ "$MODE" != rollback ]]; then
+            helm pull --repo https://prometheus-community.github.io/helm-charts prometheus-stackdriver-exporter \
+              --version 4.8.3 --destination "$RUNNER_TEMP"
+            echo "146ff7aa20e5ad6b1159e04240038419d1b7f16ccf223019a48e8592507b285b  $RUNNER_TEMP/prometheus-stackdriver-exporter-4.8.3.tgz" | sha256sum --check
+          fi
+          "$RUNNER_TEMP/sync-tools/bin/python" backend/scripts/sync_exporter_census.py "$MODE" "$BASELINE"
+
       - name: Add pinned chart repository
+        if: inputs.scope == 'all'
         run: |
           set -euo pipefail
           helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
           helm repo update prometheus-community
 
       - name: Render Cloud Run metrics egress releases
+        if: inputs.scope == 'all'
         run: |
           set -euo pipefail
           helm template "$EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
@@ -181,6 +251,7 @@ jobs:
       # The sync exporter goes first so the families it takes over from the main
       # exporter are being collected before the main exporter stops reading them.
       - name: Deploy isolated Cloud Run sync metrics exporter
+        if: inputs.scope == 'all'
         run: |
           set -euo pipefail
           helm upgrade --install "$SYNC_EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
@@ -192,6 +263,7 @@ jobs:
             --timeout 10m
 
       - name: Deploy isolated Cloud Run metrics exporter
+        if: inputs.scope == 'all'
         run: |
           set -euo pipefail
           helm upgrade --install "$EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
@@ -203,6 +275,7 @@ jobs:
             --timeout 10m
 
       - name: Deploy Prometheus scrape configuration
+        if: inputs.scope == 'all'
         run: |
           set -euo pipefail
           stack_values=(--values "$STACK_VALUES")
@@ -230,7 +303,7 @@ jobs:
             --timeout 15m
 
       - name: Verify operator-created production Prometheus replicas
-        if: github.event.inputs.environment == 'prod'
+        if: github.event.inputs.environment == 'prod' && inputs.scope == 'all'
         run: |
           set -euo pipefail
           PROD_CONTEXT=gke_based-hardware_us-central1_prod-omi-gke
@@ -255,6 +328,7 @@ jobs:
             --pvcs-json "$RUNNER_TEMP/prometheus-pvcs.json"
 
       - name: Verify deployed egress resources
+        if: inputs.scope == 'all'
         run: |
           set -euo pipefail
           helm status "$EXPORTER_RELEASE" --namespace "$MONITORING_NAMESPACE"
@@ -269,7 +343,7 @@ jobs:
           done
 
       - name: Verify production GMP query path
-        if: github.event.inputs.environment == 'prod'
+        if: github.event.inputs.environment == 'prod' && inputs.scope == 'all'
         env:
           MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
         run: |
@@ -288,7 +362,7 @@ jobs:
       # Runs after Helm so a Monitoring permission gap cannot block the Grafana/Prometheus
       # rollout; it still fails the job (fail closed) when the dead-man cannot be reconciled.
       - name: Ensure external prod Grafana dead-man
-        if: github.event.inputs.environment == 'prod'
+        if: github.event.inputs.environment == 'prod' && inputs.scope == 'all'
         env:
           ALERT_CHANNELS: ${{ vars.MONITORING_DEADMAN_NOTIFICATION_CHANNELS }}
         run: |
@@ -300,10 +374,11 @@ jobs:
   provision-live-alerts:
     # Grafana alert provisioning is independent of Helm deploy health: a
     # Helm failure must not suppress live-STT alert updates.
-    if: github.ref == 'refs/heads/main'
-    environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
+    # Skip imports for pager-only dispatches or explicit import_grafana=false.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.environment == 'prod' && inputs.adapter_only != true && inputs.adapter_rollback_revision == '' && github.event.inputs.import_grafana != 'false' && inputs.scope == 'all' && inputs.sync_mode == 'preflight' && inputs.sync_sha == '' && inputs.sync_revision == ''
+    environment: prod
     concurrency:
-      group: grafana-alert-provisioning-${{ github.event.inputs.environment == 'prod' && 'prod' || 'dev' }}
+      group: grafana-alert-provisioning-prod
       cancel-in-progress: false
     permissions:
       contents: read
@@ -326,7 +401,6 @@ jobs:
           trap cleanup EXIT
           test -n "$MONITOR_GRAFANA_TOKEN"
           case "${{ vars.ENV }}" in
-            dev|development) grafana_url=https://monitor.omiapi.com ;;
             prod) grafana_url=https://monitor.omi.me ;;
             *) echo "Unsupported Grafana environment." >&2; exit 1 ;;
           esac
@@ -347,7 +421,6 @@ jobs:
           trap cleanup EXIT
           test -n "$MONITOR_GRAFANA_TOKEN"
           case "${{ vars.ENV }}" in
-            dev|development) grafana_url=https://monitor.omiapi.com ;;
             prod) grafana_url=https://monitor.omi.me ;;
             *) echo "Unsupported Grafana environment." >&2; exit 1 ;;
           esac
@@ -358,3 +431,395 @@ jobs:
             --mode fleet \
             --alert-set live-stt \
             --fail-on gated
+
+  batch-pager-receipt:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only && inputs.environment == 'prod' && inputs.adapter_only != true && inputs.adapter_rollback_revision == '' && inputs.scope == 'all' && inputs.sync_mode == 'preflight' && inputs.sync_sha == '' && inputs.sync_revision == ''
+    environment: prod
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout reviewed monitoring configuration
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Read production batch pager rules and evaluated state
+        env:
+          MONITOR_GRAFANA_VIEWER_TOKEN: ${{ secrets.MONITOR_GRAFANA_VIEWER_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$MONITOR_GRAFANA_VIEWER_TOKEN"
+          umask 077
+          token_file="$(mktemp "$RUNNER_TEMP/omi-grafana-viewer.XXXXXX")"
+          trap 'rm -f "$token_file"' EXIT
+          printf '%s' "$MONITOR_GRAFANA_VIEWER_TOKEN" > "$token_file"
+          unset MONITOR_GRAFANA_VIEWER_TOKEN
+          python3 backend/scripts/verify_pusher_live_alert_route.py \
+            --grafana-url https://monitor.omi.me \
+            --token-file "$token_file" \
+            --mode fleet \
+            --fail-on gated \
+            --batch-pager-receipt
+
+  # Agent-runnable prod adapter upgrade/rollback (SCA-8856, SCA-8045). Runs only
+  # when an adapter input is set; every other job skips. The rollback and render
+  # gates run before any cluster write, and the prior revision goes to the summary.
+  prometheus-adapter:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.adapter_only || inputs.adapter_rollback_revision != '') && inputs.scope == 'all' && inputs.sync_mode == 'preflight' && inputs.sync_sha == '' && inputs.sync_revision == ''
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ADAPTER_RELEASE: prod-omi-prometheus-adapter
+      ADAPTER_CHART_VERSION: 4.14.2
+      ADAPTER_VALUES: backend/charts/monitoring/prometheus-adapter/prod_omi_prometheus_adapter.yaml
+      MONITORING_NAMESPACE: prod-omi-monitoring
+      PROD_CONTEXT: gke_based-hardware_us-central1_prod-omi-gke
+      # The LB request exporter feeds the Listen request rule (SCA-8856), so an
+      # upgrade applies its reviewed filter before the adapter reads it.
+      LB_EXPORTER_RELEASE: prod-omi-prometheus-stackdriver-exporter
+      LB_EXPORTER_CHART_VERSION: 4.13.0
+      LB_EXPORTER_VALUES: backend/charts/monitoring/prometheus-stackdriver-exporter/prod_omi_stackdriver_exporter.yaml
+    steps:
+      - name: Validate adapter dispatch inputs
+        env:
+          PAGER_ONLY: ${{ inputs.pager_only }}
+          ADAPTER_ONLY: ${{ inputs.adapter_only }}
+          ROLLBACK_REVISION: ${{ inputs.adapter_rollback_revision }}
+        run: |
+          set -euo pipefail
+          if [[ "$PAGER_ONLY" == true ]]; then
+            echo "pager_only cannot be combined with an adapter input." >&2
+            exit 1
+          fi
+          if [[ "$ADAPTER_ONLY" == true && -n "$ROLLBACK_REVISION" ]]; then
+            echo "adapter_only and adapter_rollback_revision are mutually exclusive." >&2
+            exit 1
+          fi
+          if [[ -n "$ROLLBACK_REVISION" ]]; then
+            if [[ ! "$ROLLBACK_REVISION" =~ ^[1-9][0-9]*$ ]]; then
+              echo "adapter_rollback_revision must be a positive integer Helm revision." >&2
+              exit 1
+            fi
+            mode=rollback
+          elif [[ "$ADAPTER_ONLY" == true ]]; then
+            mode=upgrade
+          else
+            echo "No adapter mode selected." >&2
+            exit 1
+          fi
+          {
+            echo "ADAPTER_MODE=$mode"
+            echo "ADAPTER_ROLLBACK_REVISION=$ROLLBACK_REVISION"
+          } >> "$GITHUB_ENV"
+
+      - name: Checkout reviewed adapter configuration
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install Helm
+        uses: azure/setup-helm@v5
+
+      - name: Google Auth (prod WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-monitoring-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Get GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: us-central1
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Add pinned chart repository and comparator tools
+        run: |
+          set -euo pipefail
+          helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
+          helm repo update prometheus-community
+          python3 -m venv "$RUNNER_TEMP/adapter-tools"
+          "$RUNNER_TEMP/adapter-tools/bin/pip" install --timeout 15 --retries 2 PyYAML==6.0.2
+
+      # Read-only. Helm history reads release secrets; the prior deployed revision
+      # is the upgrade's rollback target and must be chart 4.14.2.
+      - name: Capture live adapter state and the deployed revision
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/adapter-review"
+          mkdir -p "$dir"
+          helm --kube-context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            history "$ADAPTER_RELEASE" --max 256 -o json > "$dir/history.json"
+          read -r prior_revision prior_chart < <(python3 - "$dir/history.json" <<'PY'
+          import json, sys
+          deployed = [r for r in json.load(open(sys.argv[1])) if r.get('status') == 'deployed']
+          if len(deployed) != 1:
+              raise SystemExit(f'HOLD: expected exactly one deployed revision, found {len(deployed)}')
+          print(deployed[0]['revision'], deployed[0]['chart'])
+          PY
+          )
+          if [[ ! "$prior_revision" =~ ^[1-9][0-9]*$ ]]; then
+            echo "HOLD: could not read the deployed adapter revision." >&2
+            exit 1
+          fi
+          helm --kube-context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            get manifest "$ADAPTER_RELEASE" --revision "$prior_revision" > "$dir/rollback.yaml"
+          test -s "$dir/rollback.yaml"
+          kubectl --context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            get configmap "$ADAPTER_RELEASE" -o yaml > "$dir/configmap.yaml"
+          kubectl --context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            get deployment "$ADAPTER_RELEASE" -o yaml > "$dir/deployment.yaml"
+          kubectl --context "$PROD_CONTEXT" \
+            get apiservices v1beta1.external.metrics.k8s.io v1beta1.custom.metrics.k8s.io -o yaml > "$dir/apiservices.yaml"
+          # The pre-change HPA set is the rollback gate's live consumer list and
+          # the post-change readback's required-metric list.
+          kubectl --context "$PROD_CONTEXT" get hpa -A -o json > "$dir/hpas.json"
+          {
+            echo "ADAPTER_REVIEW_DIR=$dir"
+            echo "ADAPTER_PRIOR_REVISION=$prior_revision"
+            echo "ADAPTER_PRIOR_CHART=$prior_chart"
+          } >> "$GITHUB_ENV"
+
+      - name: Gate the upgrade on the rollback manifest and the candidate render
+        if: env.ADAPTER_MODE == 'upgrade'
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$ADAPTER_PRIOR_CHART" != "prometheus-adapter-$ADAPTER_CHART_VERSION" ]]; then
+            echo "HOLD: deployed revision $ADAPTER_PRIOR_REVISION is $ADAPTER_PRIOR_CHART, not prometheus-adapter-$ADAPTER_CHART_VERSION." >&2
+            exit 1
+          fi
+          py="$RUNNER_TEMP/adapter-tools/bin/python"
+          # Rollback safety: the prior revision's stored manifest must carry both
+          # APIServices and every live rule and Deployment argument.
+          "$py" backend/scripts/diff_prod_adapter.py --require-live-config \
+            --rendered "$ADAPTER_REVIEW_DIR/rollback.yaml" \
+            --configmap "$ADAPTER_REVIEW_DIR/configmap.yaml" \
+            --deployment "$ADAPTER_REVIEW_DIR/deployment.yaml" \
+            --apiservices "$ADAPTER_REVIEW_DIR/apiservices.yaml"
+          helm template "$ADAPTER_RELEASE" prometheus-community/prometheus-adapter \
+            --version "$ADAPTER_CHART_VERSION" --namespace "$MONITORING_NAMESPACE" \
+            --api-versions apiregistration.k8s.io/v1 \
+            --values "$ADAPTER_VALUES" > "$ADAPTER_REVIEW_DIR/rendered.yaml"
+          # Candidate: only reviewed rule transitions, matching Deployment args,
+          # both APIService specs, and this release's Helm ownership.
+          "$py" backend/scripts/diff_prod_adapter.py \
+            --rendered "$ADAPTER_REVIEW_DIR/rendered.yaml" \
+            --configmap "$ADAPTER_REVIEW_DIR/configmap.yaml" \
+            --deployment "$ADAPTER_REVIEW_DIR/deployment.yaml" \
+            --apiservices "$ADAPTER_REVIEW_DIR/apiservices.yaml"
+
+      # Read-only. The exporter render may differ from live only in its
+      # --monitoring.filters arguments; anything else is unreviewed drift.
+      - name: Gate the LB exporter upgrade on its live render
+        if: env.ADAPTER_MODE == 'upgrade'
+        run: |
+          set -euo pipefail
+          umask 077
+          helm template "$LB_EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
+            --version "$LB_EXPORTER_CHART_VERSION" --namespace "$MONITORING_NAMESPACE" \
+            --values "$LB_EXPORTER_VALUES" > "$ADAPTER_REVIEW_DIR/exporter-rendered.yaml"
+          kubectl --context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            get deployment "$LB_EXPORTER_RELEASE" -o yaml > "$ADAPTER_REVIEW_DIR/exporter-live.yaml"
+          "$RUNNER_TEMP/adapter-tools/bin/python" - "$ADAPTER_REVIEW_DIR/exporter-rendered.yaml" \
+            "$ADAPTER_REVIEW_DIR/exporter-live.yaml" "$LB_EXPORTER_CHART_VERSION" <<'PY'
+          import sys
+          import yaml
+          rendered = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.get('kind') == 'Deployment']
+          live = yaml.safe_load(open(sys.argv[2]))
+          if len(rendered) != 1:
+              raise SystemExit(f'HOLD: expected one rendered exporter Deployment, found {len(rendered)}')
+          chart = live['metadata'].get('labels', {}).get('helm.sh/chart')
+          if chart != f'prometheus-stackdriver-exporter-{sys.argv[3]}':
+              raise SystemExit(f'HOLD: live exporter chart is {chart}, not {sys.argv[3]}')
+          new = rendered[0]['spec']['template']['spec']['containers'][0]
+          old = live['spec']['template']['spec']['containers'][0]
+          if new['image'] != old['image']:
+              raise SystemExit(f'HOLD: exporter image {old["image"]} would change to {new["image"]}')
+          def kept(args):
+              return [a for a in args if not a.startswith('--monitoring.filters=')]
+          if kept(new.get('args', [])) != kept(old.get('args', [])):
+              raise SystemExit('HOLD: exporter args differ beyond --monitoring.filters')
+          # The Listen request rule sums the listend backend; the render must export it.
+          if not any(a.startswith('--monitoring.filters=') and 'custom-domains-api-omi-me-listend-49a4-be' in a
+                     for a in new.get('args', [])):
+              raise SystemExit('HOLD: rendered exporter filters do not cover the listend LB backend')
+          print('Exporter filters:', [a for a in new.get('args', []) if a.startswith('--monitoring.filters=')])
+          PY
+
+      - name: Gate the rollback on the requested revision
+        if: env.ADAPTER_MODE == 'rollback'
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$ADAPTER_ROLLBACK_REVISION" == "$ADAPTER_PRIOR_REVISION" ]]; then
+            echo "HOLD: revision $ADAPTER_ROLLBACK_REVISION is already deployed." >&2
+            exit 1
+          fi
+          python3 - "$ADAPTER_REVIEW_DIR/history.json" "$ADAPTER_ROLLBACK_REVISION" <<'PY'
+          import json, sys
+          revisions = {str(r['revision']): r for r in json.load(open(sys.argv[1]))}
+          if sys.argv[2] not in revisions:
+              raise SystemExit(f'HOLD: revision {sys.argv[2]} is not in the adapter history')
+          print('Rollback target:', json.dumps(revisions[sys.argv[2]], sort_keys=True))
+          PY
+          helm --kube-context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            get manifest "$ADAPTER_RELEASE" --revision "$ADAPTER_ROLLBACK_REVISION" > "$ADAPTER_REVIEW_DIR/target.yaml"
+          # The target must keep every live rule except this upgrade's reviewed
+          # additions, every metric a live HPA consumes, the live Deployment
+          # arguments and both APIService specs.
+          "$RUNNER_TEMP/adapter-tools/bin/python" backend/scripts/diff_prod_adapter.py --rollback-target \
+            --rendered "$ADAPTER_REVIEW_DIR/target.yaml" \
+            --configmap "$ADAPTER_REVIEW_DIR/configmap.yaml" \
+            --deployment "$ADAPTER_REVIEW_DIR/deployment.yaml" \
+            --apiservices "$ADAPTER_REVIEW_DIR/apiservices.yaml" \
+            --hpas "$ADAPTER_REVIEW_DIR/hpas.json"
+
+      - name: Record the prior revision and rollback command
+        run: |
+          set -euo pipefail
+          {
+            echo "## prod-omi-prometheus-adapter $ADAPTER_MODE"
+            echo
+            echo "- Prior deployed revision: \`$ADAPTER_PRIOR_REVISION\` (\`$ADAPTER_PRIOR_CHART\`)"
+            echo "- Chart version: \`$ADAPTER_CHART_VERSION\`"
+            echo "- Source commit: \`$GITHUB_SHA\`"
+            if [[ "$ADAPTER_MODE" == rollback ]]; then
+              echo "- Rolling back to revision: \`$ADAPTER_ROLLBACK_REVISION\`"
+            fi
+            echo "- Rollback: dispatch this workflow with \`adapter_rollback_revision=$ADAPTER_PRIOR_REVISION\`, equivalent to:"
+            echo
+            echo '```'
+            echo "helm rollback $ADAPTER_RELEASE $ADAPTER_PRIOR_REVISION --namespace $MONITORING_NAMESPACE --wait --timeout 10m"
+            echo '```'
+            if [[ "$ADAPTER_MODE" == upgrade ]]; then
+              echo "- An upgrade also applies \`$LB_EXPORTER_VALUES\` to \`$LB_EXPORTER_RELEASE\` first; undo with \`helm rollback $LB_EXPORTER_RELEASE --namespace $MONITORING_NAMESPACE --wait\`."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upgrade the LB request exporter
+        if: env.ADAPTER_MODE == 'upgrade'
+        run: |
+          set -euo pipefail
+          helm upgrade "$LB_EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
+            --kube-context "$PROD_CONTEXT" \
+            --version "$LB_EXPORTER_CHART_VERSION" \
+            --namespace "$MONITORING_NAMESPACE" \
+            --values "$LB_EXPORTER_VALUES" \
+            --atomic \
+            --wait \
+            --timeout 10m
+          kubectl --context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            rollout status "deployment/$LB_EXPORTER_RELEASE" --timeout=5m
+
+      - name: Upgrade the production adapter
+        if: env.ADAPTER_MODE == 'upgrade'
+        run: |
+          set -euo pipefail
+          helm upgrade "$ADAPTER_RELEASE" prometheus-community/prometheus-adapter \
+            --kube-context "$PROD_CONTEXT" \
+            --version "$ADAPTER_CHART_VERSION" \
+            --namespace "$MONITORING_NAMESPACE" \
+            --values "$ADAPTER_VALUES" \
+            --atomic \
+            --wait \
+            --timeout 10m
+
+      - name: Roll back the production adapter
+        if: env.ADAPTER_MODE == 'rollback'
+        run: |
+          set -euo pipefail
+          helm rollback "$ADAPTER_RELEASE" "$ADAPTER_ROLLBACK_REVISION" \
+            --kube-context "$PROD_CONTEXT" \
+            --namespace "$MONITORING_NAMESPACE" \
+            --wait \
+            --timeout 10m
+
+      - name: Verify adapter readiness and live HPA metrics
+        run: |
+          set -euo pipefail
+          helm --kube-context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" status "$ADAPTER_RELEASE"
+          kubectl --context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            rollout status "deployment/$ADAPTER_RELEASE" --timeout=5m
+          for api in v1beta1.external.metrics.k8s.io v1beta1.custom.metrics.k8s.io; do
+            kubectl --context "$PROD_CONTEXT" wait --for=condition=Available "apiservice/$api" --timeout=5m
+          done
+          kubectl --context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            get configmap "$ADAPTER_RELEASE" -o jsonpath='{.data.config\.yaml}' > "$RUNNER_TEMP/live-config.yaml"
+          echo "Live backend_listen_requests_per_pod rule:"
+          "$RUNNER_TEMP/adapter-tools/bin/python" - "$RUNNER_TEMP/live-config.yaml" <<'PY'
+          import sys
+          import yaml
+          config = yaml.safe_load(open(sys.argv[1]))
+          rules = [r for r in config.get('externalRules', []) if r['name']['as'] == 'backend_listen_requests_per_pod']
+          if len(rules) != 1:
+              raise SystemExit('HOLD: live backend_listen_requests_per_pod rule missing')
+          print(yaml.safe_dump(rules[0], sort_keys=True))
+          PY
+          # The adapter relists once a minute; require a nonempty metric read.
+          metric=/apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/backend_listen_requests_per_pod
+          for attempt in 1 2 3 4 5 6; do
+            if kubectl --context "$PROD_CONTEXT" get --raw "$metric" > "$RUNNER_TEMP/metric.json" \
+              && python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("items") else 1)' "$RUNNER_TEMP/metric.json"; then
+              cat "$RUNNER_TEMP/metric.json"
+              break
+            fi
+            if [[ "$attempt" == 6 ]]; then
+              echo "HOLD: backend_listen_requests_per_pod returned no items after the upgrade/rollback." >&2
+              exit 1
+            fi
+            sleep 30
+          done
+          # SCA-8856: after an upgrade the rule also sums the listend LB backend. The old
+          # backend alone reads about 0.1 per pod, so a value of at least 1 proves the
+          # exporter feeds listend samples rather than the or vector(0) fallback.
+          if [[ "${ADAPTER_MODE:-}" == upgrade ]]; then
+            for attempt in $(seq 1 20); do
+              if kubectl --context "$PROD_CONTEXT" get --raw "$metric" > "$RUNNER_TEMP/metric.json" \
+                && python3 -c 'import json,sys; v=json.load(open(sys.argv[1]))["items"][0]["value"]; sys.exit(0 if (float(v[:-1]) / 1000 if v.endswith("m") else float(v)) >= 1 else 1)' "$RUNNER_TEMP/metric.json"; then
+                echo "Listen request rate per pod includes listend:"
+                cat "$RUNNER_TEMP/metric.json"
+                break
+              fi
+              if [[ "$attempt" == 20 ]]; then
+                echo "HOLD: backend_listen_requests_per_pod stayed below 1 after the upgrade; listend samples are missing." >&2
+                exit 1
+              fi
+              sleep 30
+            done
+          fi
+          # Every adapter-served metric a live HPA consumes must still be
+          # served; the pre-change HPA and ConfigMap captures are the source of
+          # truth so a rule the change dropped cannot pass green on the Listen
+          # metric alone, and held-back rules HPAs reference are skipped.
+          "$RUNNER_TEMP/adapter-tools/bin/python" backend/scripts/diff_prod_adapter.py \
+            --hpa-reads --hpas "$ADAPTER_REVIEW_DIR/hpas.json" \
+            --configmap "$ADAPTER_REVIEW_DIR/configmap.yaml" > "$RUNNER_TEMP/hpa-metric-paths.txt"
+          test -s "$RUNNER_TEMP/hpa-metric-paths.txt"
+          while IFS= read -r metric_path; do
+            for attempt in 1 2 3 4 5 6; do
+              if kubectl --context "$PROD_CONTEXT" get --raw "$metric_path" > "$RUNNER_TEMP/hpa-metric.json" \
+                && python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("items") else 1)' \
+                  "$RUNNER_TEMP/hpa-metric.json"; then
+                echo "Served: $metric_path"
+                break
+              fi
+              if [[ "$attempt" == 6 ]]; then
+                echo "HOLD: $metric_path returned no items after the upgrade/rollback." >&2
+                exit 1
+              fi
+              sleep 30
+            done
+          done < "$RUNNER_TEMP/hpa-metric-paths.txt"
+          kubectl --context "$PROD_CONTEXT" --namespace prod-omi-backend get hpa prod-omi-backend-listen -o wide
+          kubectl --context "$PROD_CONTEXT" --namespace prod-omi-backend describe hpa prod-omi-backend-listen \
+            | sed -n '/^Metrics:/,/^Events:/p'

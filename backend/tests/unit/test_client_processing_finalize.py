@@ -73,6 +73,8 @@ from models.conversation import Conversation
 from models.conversation_enums import ConversationSource, ConversationStatus
 from models.structured import Structured
 from models.transcript_segment import TranscriptSegment
+from database import _client as firestore_client
+from tests.support.isolated_prometheus import isolated_prometheus
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.support.dream_firestore import DreamFirestore
@@ -102,21 +104,9 @@ def _build_fakes() -> dict[str, ModuleType]:
         fakes[name] = mod
         return mod
 
-    database_pkg = ModuleType('database')
-    database_pkg.__path__ = [str(_BACKEND / 'database')]  # type: ignore[attr-defined]
-    add('database', database_pkg)
-
-    client_mod = ModuleType('database._client')
-    client_mod.db = MagicMock(name='db')
-    client_mod.get_firestore_client = lambda: client_mod.db
-    client_mod.get_data_plane_firestore_client = lambda: client_mod.db
-    client_mod.document_id_from_seed = lambda seed: 'seed-id'
-    client_mod.run_transactional = MagicMock()
-    add('database._client', client_mod)
     vector_db = add('database.vector_db', AutoMockModule('database.vector_db'))
     for attr in (
         'find_similar_memories',
-        'upsert_memory_vector',
         'delete_memory_vector',
         'upsert_vector2',
         'update_vector_metadata',
@@ -147,7 +137,6 @@ def _build_fakes() -> dict[str, ModuleType]:
 
     memories = add('database.memories', AutoMockModule('database.memories'))
     memories.save_memories = MagicMock()
-    memories.delete_memories_for_conversation = MagicMock(return_value={'vector_delete_ids': []})
     memories.get_memories = MagicMock(return_value=[])
 
     redis = add('database.redis_db', AutoMockModule('database.redis_db'))
@@ -158,7 +147,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     for name in (
         'database.conversations',
         'database.notifications',
-        'database.tasks',
         'database.trends',
         'database.action_items',
         'database.folders',
@@ -187,9 +175,11 @@ def _build_fakes() -> dict[str, ModuleType]:
         'get_app_result',
         'should_discard_conversation',
         'get_conversation_notes',
+        'conversation_notes_steps',
         'validate_structured_source_segment_ids',
         'generate_summary_with_prompt',
         'SummaryProviderError',
+        'stream_app_result',
     ):
         setattr(conv_proc, attr, MagicMock())
     add('utils.llm.conversation_processing', conv_proc)
@@ -217,7 +207,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     )
 
     subscription = add('utils.subscription', AutoMockModule('utils.subscription'))
-    subscription.is_trial_paywalled = MagicMock(return_value=False)
     subscription.should_defer_desktop_processing = MagicMock(return_value=False)
     subscription.request_has_llm_byok_key = MagicMock(return_value=False)
     subscription.should_skip_omi_paid_postprocessing = MagicMock(return_value=False)
@@ -242,8 +231,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     add('utils.llm.chat', AutoMockModule('utils.llm.chat'))
     add('utils.llm.clients', AutoMockModule('utils.llm.clients'))
     add('utils.notifications', AutoMockModule('utils.notifications'))
-    add('utils.other.hume', AutoMockModule('utils.other.hume'))
-    add('utils.retrieval.rag', AutoMockModule('utils.retrieval.rag'))
     add('utils.webhooks', AutoMockModule('utils.webhooks'))
     add('utils.task_sync', AutoMockModule('utils.task_sync'))
     add('utils.other.storage', AutoMockModule('utils.other.storage'))
@@ -277,7 +264,8 @@ def _build_fakes() -> dict[str, ModuleType]:
     retraction.retraction_can_be_skipped = MagicMock(return_value=False)
 
     task_intelligence = ModuleType('utils.task_intelligence')
-    task_intelligence.__path__ = []  # type: ignore[attr-defined]
+    # Keep pure policy modules importable while persistence adapters stay stubbed.
+    task_intelligence.__path__ = [str(_BACKEND / 'utils' / 'task_intelligence')]  # type: ignore[attr-defined]
     add('utils.task_intelligence', task_intelligence)
     capture = AutoMockModule('utils.task_intelligence.conversation_capture')
     capture.capture_enabled = MagicMock(return_value=False)
@@ -330,6 +318,10 @@ def _add_conversations_fakes(fakes: dict[str, ModuleType]) -> None:
     add('utils.conversations.share_email', AutoMockModule('utils.conversations.share_email'))
     add('utils.conversations.analytics', AutoMockModule('utils.conversations.analytics'))
     add('utils.speaker_identification', AutoMockModule('utils.speaker_identification'))
+    # Evict any cached real copy so the fresh router binds a teaching module that
+    # sees the database.conversations stub above (an earlier file in the same
+    # process may have imported the real one); stub_modules restores it on exit.
+    fakes['utils.speaker_assignment_teaching'] = None
     add('utils.app_integrations', AutoMockModule('utils.app_integrations'))
     add('utils.retrieval.tools.calendar_tools', AutoMockModule('utils.retrieval.tools.calendar_tools'))
     add('utils.retrieval.tools.google_utils', AutoMockModule('utils.retrieval.tools.google_utils'))
@@ -359,7 +351,12 @@ def stack():
     """Pay routers.conversations + process_conversation import cost in setup."""
     fakes = _build_fakes()
     _add_conversations_fakes(fakes)
-    with stub_modules(fakes):
+    with pytest.MonkeyPatch.context() as patch, isolated_prometheus(), stub_modules(fakes):
+        client = MagicMock()
+        patch.setattr(firestore_client, '_firestore_client', client)
+        patch.setattr(firestore_client, '_customer_firestore_client', client)
+        patch.setattr(firestore_client, '_data_plane_firestore_client', client)
+        patch.setattr(firestore_client, 'document_id_from_seed', lambda seed: 'seed-id')
         pc = load_module_fresh(
             'utils.conversations.process_conversation',
             os.path.join(str(_BACKEND), 'utils', 'conversations', 'process_conversation.py'),
@@ -460,7 +457,6 @@ def _spy_managed_effects(monkeypatch: pytest.MonkeyPatch, pc: Any) -> dict[str, 
     monkeypatch.setattr(pc, 'assign_conversation_to_folder', spies['assign_folder'])
     monkeypatch.setattr(pc, 'should_defer_desktop_processing', spies['should_defer'])
     monkeypatch.setattr(pc, '_enrich_meeting_context', lambda *args, **kwargs: None)
-    monkeypatch.setattr(pc, 'is_trial_paywalled', lambda *args, **kwargs: False)
     return spies
 
 
@@ -635,7 +631,7 @@ def _assert_projection_on_reread(store: dict[str, Any]) -> None:
 
 def _prepare_durable_finalize(monkeypatch: pytest.MonkeyPatch, conv: Any, conversation: Conversation) -> dict[str, Any]:
     captured: dict[str, Any] = {'doc': {}}
-    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid: {'id': cid})
+    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid, **_kw: {'id': cid})
     monkeypatch.setattr(conv, 'deserialize_conversation', lambda data: conversation)
     monkeypatch.setattr(conv.byok, 'has_byok_keys', lambda: False)
 
@@ -1195,7 +1191,7 @@ def _capture_segment_write(monkeypatch: pytest.MonkeyPatch, conv: Any) -> dict[s
 
     monkeypatch.setattr(conv.conversations_db, 'update_conversation_segments', fake_update)
 
-    def assign(uid, cid, **kwargs):
+    def assign(uid, cid, *, live_capture, **kwargs):
         conversation = conv.deserialize_conversation({})
         raw = conversation.model_dump()
         before = raw['transcript_segments']
@@ -1371,7 +1367,7 @@ def test_segment_assign_route_invalidates_projection(monkeypatch, stack) -> None
     _pc, conv = stack
     conversation = _assignable_conversation()
     captured = _capture_segment_write(monkeypatch, conv)
-    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid: {'id': cid})
+    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid, **_kw: {'id': cid})
     monkeypatch.setattr(conv, 'deserialize_conversation', lambda data: conversation)
     handler = _route_endpoint(conv, '/v1/conversations/{conversation_id}/segments/{segment_idx}/assign')
 
@@ -1388,7 +1384,7 @@ def test_assign_speaker_route_invalidates_projection(monkeypatch, stack) -> None
     _pc, conv = stack
     conversation = _assignable_conversation()
     captured = _capture_segment_write(monkeypatch, conv)
-    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid: {'id': cid})
+    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid, **_kw: {'id': cid})
     monkeypatch.setattr(conv, 'deserialize_conversation', lambda data: conversation)
 
     result = conv.set_assignee_conversation_speaker(_CONV_ID, 0, 'person_id', value='person-9', uid=_UID)
@@ -1404,7 +1400,7 @@ def test_bulk_assign_route_invalidates_projection(monkeypatch, stack) -> None:
     _pc, conv = stack
     conversation = _assignable_conversation()
     captured = _capture_segment_write(monkeypatch, conv)
-    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid: {'id': cid})
+    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid, **_kw: {'id': cid})
     monkeypatch.setattr(conv, 'deserialize_conversation', lambda data: conversation)
     data = conv.BulkAssignSegmentsRequest(segment_ids=['seg-0'], assign_type='is_user', value='true')
 
@@ -1421,7 +1417,7 @@ def test_assign_without_projection_is_unaffected(monkeypatch, stack) -> None:
     _pc, conv = stack
     conversation = _assignable_conversation(with_projection=False)
     captured = _capture_segment_write(monkeypatch, conv)
-    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid: {'id': cid})
+    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid, **_kw: {'id': cid})
     monkeypatch.setattr(conv, 'deserialize_conversation', lambda data: conversation)
 
     result = conv.set_assignee_conversation_segment(_CONV_ID, 0, 'is_user', value='true', uid=_UID)
@@ -1514,7 +1510,7 @@ def _prepare_finalize_loser(
 
     monkeypatch.setattr(conv, 'retrieve_in_progress_conversation', lambda uid: {'id': redis_conversation.id})
     monkeypatch.setattr(conv, 'deserialize_conversation', deserialize)
-    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid: {'id': cid, '_which': 'latest'})
+    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid, **_kw: {'id': cid, '_which': 'latest'})
     monkeypatch.setattr(conv.redis_db, 'get_cached_user_geolocation', lambda uid: None)
     monkeypatch.setattr(conv.lifecycle_service, 'admit_processing', lambda *_args, **_kwargs: False)
     monkeypatch.setattr(conv, 'process_conversation', MagicMock(name='process_conversation'))
@@ -1636,7 +1632,7 @@ def _prepare_winner_loser_interleave(
         return winner
 
     monkeypatch.setattr(conv, 'deserialize_conversation', deserialize)
-    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid: {'id': cid, '_which': 'latest'})
+    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid, **_kw: {'id': cid, '_which': 'latest'})
 
     original_process = conv.process_conversation
 
@@ -2603,3 +2599,25 @@ def test_scope_only_attribution_change_drops_projection_at_router_and_transactio
         _UID, {'transcript_segments': segments}, {'client_processing': projection, 'status': 'processing'}
     )
     assert updates == {'status': 'processing'} and not updates.submitted_projection_bound
+
+
+def test_an_in_progress_end_resolves_speakers_on_the_end_path(monkeypatch, stack) -> None:
+    """The synchronous End is an End the owner asked for: 45 s, and a labels run may follow (speaker_budget)."""
+    from utils.conversations import speaker_budget
+
+    pc, conv = stack
+    _enable_flag(monkeypatch, pc)
+    _spy_managed_effects(monkeypatch, pc)
+    _authorize(monkeypatch, pc, _basic_decision())
+    _install_sync_finalize_store(monkeypatch, pc, conv)
+    _prepare_finalize(monkeypatch, conv, _in_progress())
+    paths = []
+    original = conv.process_conversation
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        paths.append(speaker_budget.current_path())
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(conv, 'process_conversation', recording)
+    conv.process_in_progress_conversation(request=conv.ProcessConversationRequest(), uid=_UID)
+    assert paths == ['end'] and speaker_budget.current_path() != 'end'

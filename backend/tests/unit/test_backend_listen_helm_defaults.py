@@ -87,8 +87,9 @@ def test_backend_listen_helm_template_uses_runtime_project_for_google_cloud_proj
     assert f'name: GOOGLE_CLOUD_PROJECT\n              value: "{expected["runtime_gcp_project_id"]}"' in rendered
     assert 'name: OMI_FIRESTORE_DATA_PLANE_PROJECT\n              value: "based-hardware"' in rendered
     assert 'name: POSTHOG_PROJECT_API_KEY' in rendered
+    assert 'name: SONIOX_IDLE_COHORT_' not in rendered
     if env_name == 'prod':
-        assert 'name: SERVER_BATCH_ONLY_VISIBLE_RESTORE_PERCENT\n              value: "0"' in rendered
+        assert 'name: SERVER_BATCH_ONLY_VISIBLE_RESTORE_PERCENT' not in rendered
         token = _env_value(_load_values(expected['values_file']), 'POSTHOG_PRODUCT_CAPTURE_TOKEN')
         assert token and f'name: POSTHOG_PRODUCT_CAPTURE_TOKEN\n              value: "{token}"' in rendered
     assert f'image: "{expected["image_repository"]}:abc1234"' in rendered
@@ -129,13 +130,6 @@ def test_prod_listen_carries_the_paired_100_mobile_batch_only_percent():
         text=True,
     ).stdout
     assert 'name: SERVER_BATCH_ONLY_MOBILE_PERCENT\n              value: "100"' in rendered
-
-
-def test_prod_visible_restore_starts_at_zero_in_its_own_roll():
-    values = _load_values(ENV_IDENTITY_DEFAULTS['prod']['values_file'])
-    flag = 'SERVER_BATCH_ONLY_VISIBLE_RESTORE_PERCENT'
-    assert _env_value(values, flag) == '0'
-    assert sum(entry.get('name') == flag for entry in values['env']) == 1
 
 
 def test_backend_listen_helm_template_requires_image_tag():
@@ -288,7 +282,6 @@ def test_windowed_live_rollout_is_prod_canary_and_bounded():
     assert _env_value(prod, 'PARAKEET_WINDOW_MAX_EMPTY_STREAK') == '4'
     assert _env_value(dev, 'PARAKEET_WINDOW_MAX_SESSIONS') == '1'
     for values in (prod, dev):
-        assert _env_value(values, 'PARAKEET_WINDOW_DIARIZATION') == 'false'
         assert _env_value(values, 'PARAKEET_WINDOW_PACE_SECONDS') == '6'
         assert _env_value(values, 'PARAKEET_WINDOW_MAX_CONTEXT_SECONDS') == '24'
         assert _env_value(values, 'STT_CIRCUIT_HALF_OPEN_PROBES') == '1'
@@ -340,3 +333,31 @@ def test_prod_listen_hpa_scales_on_cpu_with_socket_guards():
     # leg; the floor drops to the residual (opt-outs + desktop) size. The 10-24
     # note's peak path (max 60, requests, guards) is unchanged. Rollback: 30.
     assert (hpa['spec']['minReplicas'], hpa['spec']['maxReplicas']) == (20, 60)
+
+
+ADAPTER_DIR = ROOT / "backend" / "charts" / "monitoring" / "prometheus-adapter"
+
+
+def _listen_requests_rule(env):
+    config = yaml.safe_load((ADAPTER_DIR / f'{env}_omi_prometheus_adapter.yaml').read_text())
+    rules = [rule for rule in config['rules']['external'] if rule['name']['as'] == 'backend_listen_requests_per_pod']
+    assert len(rules) == 1
+    return rules[0]
+
+
+def test_dev_listen_requests_guard_counts_only_successful_upgrades():
+    """Dev counts sessions, not rejected handshakes; zero keeps the HPA computing."""
+    query = _listen_requests_rule('dev')['metricsQuery']
+    assert 'response_code="101"' in query
+    assert query.rstrip().endswith('or vector(0)')
+
+
+def test_prod_listen_requests_guard_counts_every_response_code():
+    """SCA-8045 revert: the prod 101-only guard failed its 24h lag gate, so prod
+    counts every LB response code again, as it did before #27963. SCA-8856: listend
+    took /v4/listen at the LB, so both backends count; zero keeps the HPA computing
+    once the always-present series query lists the rule."""
+    query = _listen_requests_rule('prod')['metricsQuery']
+    assert 'response_code' not in query
+    assert 'custom-domains-api-omi-me-(backend-listen|listend)-49a4-be' in query
+    assert query.rstrip().endswith('or vector(0)')

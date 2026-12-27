@@ -6,14 +6,13 @@ Collection: users/{uid}/advice
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from google.api_core.exceptions import NotFound
-from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from ._client import db
-from .read_boundary import parse_snapshot_or_none, parse_snapshots
+from .read_boundary import parse_snapshot_or_none
 from models.advice import Advice
 
 logger = logging.getLogger(__name__)
@@ -45,25 +44,6 @@ def create_advice(uid: str, content: str, category: str = 'other', **kwargs: Any
     }
     _user_col(uid, 'advice').document(advice_id).set(doc)
     return doc
-
-
-def get_advice(
-    uid: str, category: Optional[str] = None, limit: int = 50, offset: int = 0, include_dismissed: bool = False
-) -> List[Advice]:
-    col = _user_col(uid, 'advice')
-    query = col.order_by('created_at', direction=firestore.Query.DESCENDING)
-    if category:
-        query = query.where(filter=FieldFilter('category', '==', category))
-    if not include_dismissed:
-        query = query.where(filter=FieldFilter('is_dismissed', '==', False))
-    if offset > 0:
-        query = query.offset(offset)
-    query = query.limit(limit)
-
-    # Route reads through the shared boundary: one malformed/legacy stored doc is
-    # dropped (and logged non-PII) instead of surfacing as a response-model 500 on
-    # the whole feed. document_id_field injects the snapshot id into Advice.id.
-    return parse_snapshots(Advice, query.stream(), document_id_field='id')
 
 
 def update_advice(

@@ -8,6 +8,7 @@
    "duration_seconds": 4.86,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "compute_decision": {
      "outcome": "unattempted"
     },
@@ -22,7 +23,15 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "worker_validation",
+     "provider_error": "unknown",
+     "stage": "assemble_words",
+     "worker_reason": "empty_asr"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "failure": {
@@ -86,6 +95,7 @@
    "duration_seconds": 6.33,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "compute_decision": {
      "outcome": "unattempted"
     },
@@ -98,6 +108,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -107,6 +118,7 @@
    },
    "final_result": {
     "conversation_id": "conv-2",
+    "fresh_capture": false,
     "late_capture": false,
     "log_sequence": 1,
     "owner_id": "owner-1",
@@ -143,6 +155,7 @@
    "duration_seconds": 8.0,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -158,7 +171,15 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "worker_validation",
+     "provider_error": "unknown",
+     "stage": "assemble_words",
+     "worker_reason": "empty_asr"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "privacy_generation": 0,
@@ -193,6 +214,7 @@
    },
    "final_result": {
     "conversation_id": "conv-3",
+    "fresh_capture": false,
     "late_capture": true,
     "log_sequence": 2,
     "owner_id": "owner-2",
@@ -211,8 +233,8 @@
    },
    "job_transitions": [
     "<1s ready",
-    "<1s leased",
-    "<5s quarantined recovery:held",
+    "<5s leased",
+    "<30s quarantined recovery:held",
     "<30s quarantined recovery:prepared",
     "<30s quarantined recovery:running",
     "<30s result_ready recovery:recovered",
@@ -242,6 +264,7 @@
    "duration_seconds": 11.4,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -255,6 +278,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -264,6 +288,7 @@
    },
    "final_result": {
     "conversation_id": "conv-4",
+    "fresh_capture": false,
     "late_capture": false,
     "log_sequence": 1,
     "owner_id": "owner-2",
@@ -281,9 +306,9 @@
    },
    "job_transitions": [
     "<1s ready",
-    "<1s leased",
-    "<5s result_ready",
-    "<5s committed",
+    "<5s leased",
+    "<30s result_ready",
+    "<30s committed",
     "<30s committed client:completed"
    ],
    "owner": "owner-2",
@@ -297,7 +322,7 @@
     "words_provider": "parakeet"
    },
    "result_transitions": [
-    "<5s pending outcome:success",
+    "<30s pending outcome:success",
     "<30s completed outcome:success"
    ]
   },
@@ -306,6 +331,7 @@
    "duration_seconds": 11.3,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -321,7 +347,15 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "worker_validation",
+     "provider_error": "unknown",
+     "stage": "assemble_words",
+     "worker_reason": "empty_asr"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "privacy_generation": 0,
@@ -356,6 +390,7 @@
    },
    "final_result": {
     "conversation_id": "conv-5",
+    "fresh_capture": false,
     "late_capture": true,
     "log_sequence": 3,
     "owner_id": "owner-3",
@@ -374,7 +409,7 @@
    },
    "job_transitions": [
     "<1s ready",
-    "<5s leased",
+    "<1s leased",
     "<30s quarantined recovery:held",
     "<30s quarantined recovery:prepared",
     "<30s quarantined recovery:running",
@@ -405,6 +440,7 @@
    "duration_seconds": 9.74,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -418,6 +454,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -427,6 +464,7 @@
    },
    "final_result": {
     "conversation_id": "conv-6",
+    "fresh_capture": false,
     "late_capture": false,
     "log_sequence": 1,
     "owner_id": "owner-3",
@@ -444,7 +482,7 @@
    },
    "job_transitions": [
     "<1s ready",
-    "<5s leased",
+    "<1s leased",
     "<30s result_ready",
     "<30s committed",
     "<30s committed client:completed"
@@ -469,6 +507,7 @@
    "duration_seconds": 525.29,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -482,6 +521,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -491,6 +531,7 @@
    },
    "final_result": {
     "conversation_id": "conv-7",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 2,
     "owner_id": "owner-3",
@@ -508,7 +549,7 @@
    },
    "job_transitions": [
     "<1s ready",
-    "<5s leased",
+    "<1s leased",
     "<30s result_ready",
     "<30s committed",
     "<30s committed client:completed"

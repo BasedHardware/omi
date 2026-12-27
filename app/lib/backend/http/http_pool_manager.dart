@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:pool/pool.dart';
 
+import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/services/dev_controls/journey_faults.dart';
 import 'package:omi/backend/http/api_edge_throttle_telemetry.dart';
 
@@ -27,7 +28,8 @@ class _ObservedStreamedResponse extends http.StreamedResponse implements http.Ba
 }
 
 class HttpPoolManager {
-  static final HttpPoolManager instance = HttpPoolManager._();
+  static final HttpPoolManager instance =
+      HttpPoolManager._(onTransportFailure: ConnectivityService.recheckIfInitialized);
 
   late IOClient _client;
   late final Pool _pool;
@@ -42,10 +44,12 @@ class HttpPoolManager {
   final Duration _retiredGrace;
   final int _maxRetired;
   final Duration _connectionTimeout;
+  final VoidCallback? _onTransportFailure;
   bool _disposed = false;
 
-  // GET deduplication: URL -> pending future
-  final Map<String, Future<http.Response>> _pendingGets = {};
+  /// Reads now running, by the sign-in that sent them and their address. An
+  /// address alone names no reader: most are the same for every account.
+  final Map<(String?, String), Future<http.Response>> _pendingGets = {};
 
   /// A retired pool is force-closed after this. It outlasts every bounded
   /// request through the pool (an upload waits up to 5 min for headers and
@@ -63,10 +67,12 @@ class HttpPoolManager {
     Duration retiredGrace = retiredClientGrace,
     int maxRetired = maxRetiredClients,
     Duration connectTimeout = connectionTimeout,
+    VoidCallback? onTransportFailure,
   })  : _zone = Zone.current,
         _retiredGrace = retiredGrace,
         _maxRetired = maxRetired,
-        _connectionTimeout = connectTimeout {
+        _connectionTimeout = connectTimeout,
+        _onTransportFailure = onTransportFailure {
     _client = _newClient();
     _pool = Pool(10, timeout: const Duration(seconds: 60));
   }
@@ -76,7 +82,13 @@ class HttpPoolManager {
     Duration retiredGrace = retiredClientGrace,
     int maxRetired = maxRetiredClients,
     Duration connectTimeout = connectionTimeout,
-  }) : this._(retiredGrace: retiredGrace, maxRetired: maxRetired, connectTimeout: connectTimeout);
+    VoidCallback? onTransportFailure,
+  }) : this._(
+          retiredGrace: retiredGrace,
+          maxRetired: maxRetired,
+          connectTimeout: connectTimeout,
+          onTransportFailure: onTransportFailure,
+        );
 
   IOClient _newClient() => IOClient(
         _zone.run(
@@ -119,10 +131,13 @@ class HttpPoolManager {
   /// A transport failure can mean the network under the pool is gone, and the
   /// failed socket's idle siblings were opened on the same network. Only the
   /// pool that failed is replaced, so a burst of its failures resets once.
-  void _resetAfterTransportFailure(Object error, IOClient failedClient) {
-    if (error is http.RequestAbortedException) return;
-    if (error is! SocketException && error is! http.ClientException) return;
-    if (identical(failedClient, _client)) resetConnections();
+  void _handleTransportFailure(Object error, IOClient failedClient, {bool sent = true}) {
+    if (_disposed || !identical(failedClient, _client) || error is http.RequestAbortedException) return;
+    final reset = error is SocketException || error is http.ClientException;
+    if (reset) resetConnections();
+    if (sent && (reset || error is TimeoutException || error is HandshakeException)) {
+      _onTransportFailure?.call();
+    }
   }
 
   /// Stamps a fresh X-Request-Start-Time on any outgoing request.
@@ -139,27 +154,29 @@ class HttpPoolManager {
     http.Request Function() requestBuilder, {
     Duration timeout = const Duration(seconds: 30),
     int retries = 1,
+    bool retryServerErrors = true,
+    bool shareGet = true,
   }) async {
     final sample = requestBuilder();
-    final isGet = sample.method == 'GET';
-    final url = sample.url.toString();
+    final isGet = shareGet && sample.method == 'GET';
+    final read = (sample.headers['Authorization'], sample.url.toString());
 
-    // Deduplicate GET requests
-    if (isGet && _pendingGets.containsKey(url)) {
-      return _pendingGets[url]!;
+    // Deduplicate GET requests. A read that must see an earlier write opts out: a running one can predate it.
+    if (isGet && _pendingGets.containsKey(read)) {
+      return _pendingGets[read]!;
     }
 
     final future = _pool.withResource(() async {
-      return _executeWithRetry(requestBuilder, timeout, retries);
+      return _executeWithRetry(requestBuilder, timeout, retries, retryServerErrors);
     });
 
     if (isGet) {
       // Share the cleanup future with callers so request failures cannot escape
       // through a second, unobserved future (even when the caller catches them).
       final tracked = future.whenComplete(() {
-        _pendingGets.remove(url);
+        _pendingGets.remove(read);
       });
-      _pendingGets[url] = tracked;
+      _pendingGets[read] = tracked;
       return tracked;
     }
     return future;
@@ -190,7 +207,12 @@ class HttpPoolManager {
   @visibleForTesting
   void applyJourneyFaultsForTesting(http.BaseRequest request) => _applyJourneyFaults(request);
 
-  Future<http.Response> _executeWithRetry(http.Request Function() requestBuilder, Duration timeout, int retries) async {
+  Future<http.Response> _executeWithRetry(
+    http.Request Function() requestBuilder,
+    Duration timeout,
+    int retries,
+    bool retryServerErrors,
+  ) async {
     http.Response? lastResponse;
     Object? lastError;
 
@@ -198,6 +220,7 @@ class HttpPoolManager {
       final attemptDeadline = Stopwatch()..start();
       final abort = Completer<void>();
       final client = _client;
+      var sent = false;
       try {
         final built = requestBuilder();
         final request = http.AbortableRequest(built.method, built.url, abortTrigger: abort.future)
@@ -209,6 +232,7 @@ class HttpPoolManager {
           ..bodyBytes = built.bodyBytes;
         stampRequestTime(request);
         _applyJourneyFaults(request);
+        sent = true;
         final streamed = await client.send(request).timeout(
           timeout,
           onTimeout: () {
@@ -230,23 +254,16 @@ class HttpPoolManager {
           },
         );
 
-        if (lastResponse.statusCode < 500) {
+        if (lastResponse.statusCode < 500 || !retryServerErrors) {
           return lastResponse;
         }
         lastError = Exception('Server error: ${lastResponse.statusCode}');
-      } on TimeoutException {
-        lastError = TimeoutException('Request timeout');
-      } on SocketException catch (e) {
-        lastError = e;
-        _resetAfterTransportFailure(e, client);
-      } on HandshakeException catch (e) {
-        lastError = e;
-      } on http.ClientException catch (e) {
-        lastError = e;
-        _resetAfterTransportFailure(e, client);
       } catch (e) {
-        lastError = e;
-        rethrow;
+        if (e is! TimeoutException && e is! SocketException && e is! HandshakeException && e is! http.ClientException) {
+          rethrow;
+        }
+        lastError = e is TimeoutException ? TimeoutException('Request timeout') : e;
+        _handleTransportFailure(e, client, sent: sent);
       }
 
       if (i < retries) {
@@ -271,14 +288,14 @@ class HttpPoolManager {
         return _ObservedStreamedResponse(
           response,
           response.stream.handleError((Object error, StackTrace stackTrace) {
-            _resetAfterTransportFailure(error, client);
+            _handleTransportFailure(error, client);
             Error.throwWithStackTrace(error, stackTrace);
           }),
           response is http.BaseResponseWithUrl ? (response as http.BaseResponseWithUrl).url : request.url,
         );
       },
       onError: (Object error, StackTrace stackTrace) {
-        _resetAfterTransportFailure(error, client);
+        _handleTransportFailure(error, client);
         Error.throwWithStackTrace(error, stackTrace);
       },
     );

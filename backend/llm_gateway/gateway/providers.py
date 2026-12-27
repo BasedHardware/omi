@@ -10,6 +10,7 @@ import os
 import time
 import logging
 import math
+import re
 from typing import Any, Protocol, cast
 
 import google.auth
@@ -28,9 +29,16 @@ from llm_gateway.gateway.accounting import (
     openai_usage_from_response,
     vertex_usage_from_response,
 )
-from llm_gateway.gateway.cache_policy import INTERNAL_POLICY, cache_owner_scope, provider_cache_request
+from llm_gateway.gateway.cache_policy import (
+    INTERNAL_POLICY,
+    OUTLINE_LANE,
+    cache_owner_scope,
+    provider_cache_request,
+    shared_outline_request,
+)
 from llm_gateway.gateway.vertex_cache import CacheReceipt, VertexContentCache, scoped_cache_stream, validated_stream
 from llm_gateway.gateway.credentials import CredentialContext
+from llm_gateway.gateway.vertex_embedding_cache import VertexEmbeddingRunner
 from llm_gateway.gateway.schemas import CredentialMode, FailureClass, ProviderRef, ProviderRejection
 from llm_gateway.gateway.provider_types import (  # noqa: F401 — re-exported provider contract
     GENERIC_PROVIDER_FAILURE_MESSAGE,
@@ -47,7 +55,6 @@ from llm_gateway.gateway.vertex_wire import (  # noqa: F401 — re-exported wire
     _openai_sse_done,  # pyright: ignore[reportPrivateUsage, reportUnusedImport]
     _text_content,  # pyright: ignore[reportPrivateUsage, reportUnusedImport]
     _validate_embeddings_response_shape,  # pyright: ignore[reportPrivateUsage]
-    _vertex_embedding_predict_request,  # pyright: ignore[reportPrivateUsage]
     _vertex_headers,  # pyright: ignore[reportPrivateUsage]
     _vertex_predict_to_openai_embeddings,  # pyright: ignore[reportPrivateUsage]
     _vertex_request,  # pyright: ignore[reportPrivateUsage]
@@ -74,7 +81,6 @@ PROVIDER_ERROR_DETAIL_BYTES = 1000
 EXPOSE_PROVIDER_ERROR_DETAILS_ENV_VAR = 'LLM_GATEWAY_EXPOSE_PROVIDER_ERROR_DETAILS'
 GOOGLE_CLOUD_PROJECT_ENV_VAR = 'GOOGLE_CLOUD_PROJECT'
 GOOGLE_CLOUD_PLATFORM_SCOPE = 'https://www.googleapis.com/auth/cloud-platform'
-VERTEX_EMBEDDING_CONCURRENCY = 8
 
 
 class ChatCompletionProvider(Protocol):
@@ -110,6 +116,28 @@ class SystemOneProvider(Protocol):
     ) -> 'ProviderResponse': ...
 
 
+def _chat_cache_request(
+    request: Mapping[str, Any], provider_ref: ProviderRef, credentials: CredentialContext
+) -> tuple[dict[str, Any], str]:
+    policy = request.get(INTERNAL_POLICY, {})
+    owner = cache_owner_scope(credentials.caller)
+    body = provider_cache_request(request, owner=owner)
+    if (
+        owner
+        and credentials.mode == CredentialMode.OMI_PAID
+        and provider_ref.provider == 'openai'
+        and provider_ref.model == body.get('model')
+        and policy.get('lane') == OUTLINE_LANE
+        and policy.get('mode') == 'explicit'
+    ):
+        shared = shared_outline_request(body)
+        if shared is not None:
+            return shared, 'shared_outline'
+    if not body.get('prompt_cache_options'):
+        return body, 'implicit'
+    return body, 'explicit' if cache_requested_for_openai_request(body) else 'none'
+
+
 class OpenAICompatibleChatCompletionProvider:
     def __init__(
         self,
@@ -134,7 +162,7 @@ class OpenAICompatibleChatCompletionProvider:
         timeout_ms: int,
     ) -> ProviderResponse:
         cache_policy = request.get(INTERNAL_POLICY, {})
-        request = provider_cache_request(request, owner=cache_owner_scope(credentials.caller))
+        request, cache_mode = _chat_cache_request(request, provider_ref, credentials)
         api_key = _resolve_provider_api_key(
             credentials=credentials,
             provider_ref=provider_ref,
@@ -166,6 +194,11 @@ class OpenAICompatibleChatCompletionProvider:
                         error_preview,
                         credential_mode=credentials.mode,
                         retry_after_header=response.headers.get('retry-after'),
+                        flex_headers=(
+                            response.headers
+                            if provider_ref.provider == 'openai' and request.get('service_tier') == 'flex'
+                            else None
+                        ),
                     )
                 body = await _read_limited_response(response, max_bytes=_configured_max_response_bytes())
                 parsed = _parse_limited_json_response(body)
@@ -180,11 +213,7 @@ class OpenAICompatibleChatCompletionProvider:
             accounting=replace(
                 openai_usage_from_response(parsed, cache_requested=cache_requested_for_openai_request(request)),
                 lane_id=cache_policy.get('lane', 'unknown'),
-                cache_mode=(
-                    'explicit'
-                    if cache_requested_for_openai_request(request) and request.get('prompt_cache_options')
-                    else 'none' if request.get('prompt_cache_options') else 'implicit'
-                ),
+                cache_mode=cache_mode,
                 cacheable_prefix_tokens=cache_policy.get('prefix_tokens', 0),
             ),
         )
@@ -198,7 +227,7 @@ class OpenAICompatibleChatCompletionProvider:
         timeout_ms: int,
     ):
         cache_policy = request.get(INTERNAL_POLICY, {})
-        request = provider_cache_request(request, owner=cache_owner_scope(credentials.caller))
+        request, cache_mode = _chat_cache_request(request, provider_ref, credentials)
         api_key = _resolve_provider_api_key(
             credentials=credentials,
             provider_ref=provider_ref,
@@ -240,12 +269,7 @@ class OpenAICompatibleChatCompletionProvider:
                         if isinstance(data, dict) and isinstance(data.get('usage'), Mapping):
                             data['_gateway_cache_receipt'] = {
                                 'lane': cache_policy.get('lane', 'unknown'),
-                                'mode': (
-                                    'explicit'
-                                    if cache_requested_for_openai_request(request)
-                                    and request.get('prompt_cache_options')
-                                    else 'none' if request.get('prompt_cache_options') else 'implicit'
-                                ),
+                                'mode': cache_mode,
                                 'prefix_tokens': cache_policy.get('prefix_tokens', 0),
                             }
                         yield f'data: {json.dumps(data, separators=(",", ":"))}\n\n'.encode()
@@ -490,6 +514,9 @@ class VertexGeminiProvider(VertexPTPolicyMixin):
         )
         self._reservations = ReservationState()
         self._model_unavailable_at: dict[str, float] = {}
+        self._embeddings = VertexEmbeddingRunner(
+            create_instance=self._create_embedding_instance, access_token=self._vertex_access_token, now=now
+        )
 
     async def create_chat_completion(
         self,
@@ -725,72 +752,12 @@ class VertexGeminiProvider(VertexPTPolicyMixin):
         timeout_ms: int,
     ) -> ProviderResponse:
         self._reject_byok(credentials)
-        endpoint = self._endpoint(provider_ref.model, method='predict')
-        payload = _vertex_embedding_predict_request(request)
-        instances = payload['instances']
-        if len(instances) == 1:
-            # A single predict keeps the existing per-request wire timeout.
-            # Only batches need to share a shrinking budget across requests.
-            headers = _vertex_headers(await self._vertex_access_token(), ptr.REQUEST_TYPE_SHARED)
-            vector = await self._create_embedding_instance(
-                endpoint,
-                instances[0],
-                headers=headers,
-                credentials=credentials,
-                model=provider_ref.model,
-                timeout_ms=timeout_ms,
-            )
-            return ProviderResponse(
-                response={
-                    'object': 'list',
-                    'data': [{'object': 'embedding', 'embedding': vector, 'index': 0}],
-                    'model': provider_ref.model,
-                },
-                accounting=ProviderResponseMetadata(usage=None),
-            )
-        deadline = self._now() + max(timeout_ms, 0) / 1000.0
-        vectors: list[list[float] | None] = [None] * len(instances)
-        pending = iter(enumerate(instances))
-
-        async def worker(headers: dict[str, str]) -> None:
-            for index, instance in pending:
-                remaining_ms = int((deadline - self._now()) * 1000)
-                if remaining_ms <= 0:
-                    raise ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT)
-                vectors[index] = await self._create_embedding_instance(
-                    endpoint,
-                    instance,
-                    headers=headers,
-                    credentials=credentials,
-                    model=provider_ref.model,
-                    timeout_ms=remaining_ms,
-                )
-
-        # gemini-embedding-001 accepts ONE text per :predict, unlike AI Studio
-        # batchEmbedContents. Fixed workers bound fan-out (including queued
-        # items) without allocating a task for every input. One deadline also
-        # covers ADC, pool wait and response reads; httpx timeouts are per IO.
-        # https://cloud.google.com/vertex-ai/generative-ai/docs/model-reference/text-embeddings-api
-        try:
-            async with asyncio.timeout(max(timeout_ms, 0) / 1000.0):
-                headers = _vertex_headers(await self._vertex_access_token(), ptr.REQUEST_TYPE_SHARED)
-                try:
-                    async with asyncio.TaskGroup() as group:
-                        for _ in range(min(VERTEX_EMBEDDING_CONCURRENCY, len(instances))):
-                            group.create_task(worker(headers))
-                except* ProviderFailure as failures:
-                    # TaskGroup cancels and drains siblings before exposing the
-                    # first typed error; never return a partially embedded batch.
-                    raise failures.exceptions[0] from None
-        except TimeoutError as exc:
-            raise ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT) from exc
-
-        data = [{'object': 'embedding', 'embedding': vector, 'index': i} for i, vector in enumerate(vectors)]
-        # Vertex reports billable characters rather than tokens. Keep usage
-        # NOT_REPORTED rather than fabricating aggregate token counts.
-        return ProviderResponse(
-            response={'object': 'list', 'data': data, 'model': provider_ref.model},
-            accounting=ProviderResponseMetadata(usage=None),
+        return await self._embeddings.create_embedding(
+            request,
+            endpoint=self._endpoint(provider_ref.model, method='predict'),
+            model=provider_ref.model,
+            credentials=credentials,
+            timeout_ms=timeout_ms,
         )
 
     async def _create_embedding_instance(
@@ -845,6 +812,7 @@ class VertexGeminiProvider(VertexPTPolicyMixin):
             raise ProviderFailure(FailureClass.PROVIDER_5XX_OMI_PAID, upstream_http_status=upstream_status) from exc
 
     async def aclose(self) -> None:
+        self._embeddings.clear()
         await self._reservations.aclose()
         if self._owns_http_client:
             await self._http_client.aclose()
@@ -1284,12 +1252,47 @@ def parse_retry_after_seconds(value: str | None) -> float | None:
     return float(int(text))
 
 
+def _flex_429_diagnostics(body: bytes, headers: httpx.Headers) -> str:
+    # The bounded preview can be truncated or echo user input. Never log free text, even for unknown codes.
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError):
+        payload = None
+    error = payload.get('error') if isinstance(payload, dict) else None
+    code = error.get('code') if isinstance(error, dict) else None
+    if code not in ('flex_unavailable', 'rate_limit_exceeded', 'insufficient_quota', 'billing_hard_limit_reached'):
+        code = 'unknown'
+
+    def field(name: str, pattern: str) -> str:
+        value = headers.get(name)
+        if value is None:
+            return 'missing'
+        return value if len(value) <= 32 and re.fullmatch(pattern, value) else 'invalid'
+
+    count = r'[0-9]{1,15}'
+    duration = r'(?:[0-9]{1,9}(?:\.[0-9]{1,6})?(?:ms|s|m|h|d)){1,5}'
+    delay = r'[0-9]{1,12}(?:\.[0-9]{1,6})?'
+    fields = [f'code={code}']
+    for kind in ('requests', 'tokens'):
+        for key, pattern in (('limit', count), ('remaining', count), ('reset', duration)):
+            fields.append(f"{key}_{kind}={field(f'x-ratelimit-{key}-{kind}', pattern)}")
+    fields.extend(
+        [
+            f"retry_after={field('retry-after', delay)}",
+            f"retry_after_ms={field('retry-after-ms', delay)}",
+            f"should_retry={field('x-should-retry', 'true|false')}",
+        ]
+    )
+    return ' '.join(fields)
+
+
 def _raise_for_status(
     status_code: int,
     body: bytes = b'',
     *,
     credential_mode: CredentialMode = CredentialMode.OMI_PAID,
     retry_after_header: str | None = None,
+    flex_headers: httpx.Headers | None = None,
 ) -> None:
     byok = credential_mode == CredentialMode.BYOK
     if status_code in {401, 403}:
@@ -1304,11 +1307,20 @@ def _raise_for_status(
             safe_message=_provider_error_message(status_code, body),
             upstream_http_status=status_code,
         )
+    if status_code == 402:
+        raise ProviderFailure(
+            FailureClass.BYOK_QUOTA if byok else FailureClass.PROVIDER_402_OMI_PAID,
+            safe_message=_provider_error_message(status_code, body),
+            upstream_http_status=status_code,
+        )
     if status_code == 429:
         raise ProviderFailure(
             FailureClass.BYOK_RATE_LIMIT if byok else FailureClass.PROVIDER_429_OMI_PAID,
             safe_message=_provider_error_message(status_code, body),
             retry_after_seconds=parse_retry_after_seconds(retry_after_header),
+            flex_429_diagnostics=(
+                _flex_429_diagnostics(body, flex_headers) if flex_headers is not None and not byok else None
+            ),
             upstream_http_status=status_code,
         )
     if status_code >= 500:

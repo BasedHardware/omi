@@ -16,10 +16,16 @@ No hostnames are set, allowing IP-literal HTTP and WebSocket requests.
 | Route | Native health | Backend timeout | Draining |
 | --- | --- | --- | --- |
 | `/diarizer-batch` | `/health` | 900s | default 0s |
-| `/nllb` | `/health` | 30s | default 0s |
 | `/vad` | `/health` | 30s | default 0s |
 | `/diarizer` | `/health` | 30s | default 0s |
 | `/parakeet` | `/health` | 120s | 130s |
+
+`/diarizer/v2/embedding` (SCA-5987) exists only while the diarizer release's
+`liveEmbeddingL4.percent` is above 0. It weights the T4 `-gw` Service against
+`prod-omi-batch-pipeline-worker-live-embedding` (batch L4 MPS clients, health
+on their serving port). At 100 the diarizer's ClusterIP Service also selects
+those pods, because in-cluster callers use it by DNS and a plain Service cannot
+weight.
 
 Health checks go directly to pod port 8080, without a route prefix; interval 10s,
 timeout 5s. Session affinity remains unset, matching current BackendConfigs.
@@ -170,7 +176,6 @@ PY
 )"
 verify_route() {
   local prefix="$1" mode="${2:-health}" release="${ML_ENV}-omi-$1"
-  if [ "$prefix" = nllb ]; then release="${ML_ENV}-omi-nllb-translation"; fi
   kubectl --context="$ML_CONTEXT" -n "$ML_NAMESPACE" wait \
     --for=condition=Programmed "gateway/$ML_GATEWAY" --timeout=15m
   kubectl --context="$ML_CONTEXT" -n "$ML_NAMESPACE" get "gateway/$ML_GATEWAY" \
@@ -219,7 +224,7 @@ verify_route diarizer-batch
 verify_route diarizer-batch batch
 ```
 
-### 2. Existing services: nllb → vad → diarizer embeddings → parakeet
+### 2. Existing services: vad → diarizer embeddings → parakeet
 
 Capture the current release revision and all values without printing runtime env.
 The install helper keeps the live immutable image and deployed values, enables
@@ -257,9 +262,6 @@ install_route() {
   kubectl --context="$ML_CONTEXT" -n "$ML_NAMESPACE" rollout status \
     "deployment/$release" --timeout=35m
 }
-install_route nllb-translation
-verify_route nllb
-# Lead commits/deploys NLLB caller diff below, then watches ≥30 minutes.
 install_route vad
 verify_route vad
 # Lead commits/deploys VAD caller diff below, then watches ≥30 minutes.
@@ -274,9 +276,7 @@ verify_route parakeet
 ```
 
 Stop between services until error rate, p95, fallbacks and load balancer backend
-health have been watched for at least 30 minutes on real switched traffic. NLLB's
-current fallback is Gemini (the legacy `google` token resolves to Gemini), not an
-assumed independent Google Translate path. Parakeet goes last; it may slip without
+health have been watched for at least 30 minutes on real switched traffic. Parakeet goes last; it may slip without
 blocking the batch cohort. Keep every old Ingress/IP/DNS for at least seven days
 after its last caller migrates. Do not remove them in this rollout.
 
@@ -294,7 +294,6 @@ and the owning workflow checks before deployment.
 | Env | Old dev value | Old prod value | New full value (both, respective IP) |
 | --- | --- | --- | --- |
 | `HOSTED_DIARIZATION_API_URL` | unset | unset | `http://<ip>/diarizer-batch` |
-| `HOSTED_TRANSLATION_API_URL` | `http://nllb.omiapi.com` | `http://nllb.omi.me` | `http://<ip>/nllb` |
 | `HOSTED_VAD_API_URL` | `http://vad.omiapi.com:80/v1/vad` | `http://vad.omi.me:80/v1/vad` | `http://<ip>/vad/v1/vad` |
 | `HOSTED_SPEAKER_EMBEDDING_API_URL` | `http://diarizer.omiapi.com:80` | `http://diarizer.omi.me:80` | `http://<ip>/diarizer` |
 | `HOSTED_PARAKEET_API_URL` | `http://parakeet.omiapi.com` | `http://parakeet.omi.me` | `http://<ip>/parakeet` |
@@ -305,9 +304,6 @@ Exact source/caller ownership as reviewed on origin/main:
   lead's batch feature commit adds `HOSTED_DIARIZATION_API_URL=$ML_BASE/diarizer-batch`
   only to final-pass hosts; pyannote adapter appends `/v2/diarization`. Do not change
   `HOSTED_NEMOTRON_DIARIZATION_API_URL` (the other rollout lane).
-- NLLB: development backend-listen only (`dev.overlay.yaml`). Prod retired NLLB on
-  2026-11-02 and binds no endpoint; translation runs on Luna. The httpx client retains
-  `/nllb` when posting `/v1/translate`. Deploy through `gcp_backend_listen_helm.yml`.
 - VAD: backend-listen env in each `backend/charts/backend-listen/*_values.yaml`
   (not currently owned by runtime_env manifest). The two VAD clients POST the
   complete env URL, so include `/v1/vad`. This also covers speech-profile calls.
@@ -350,7 +346,6 @@ PY
     "deployment/$release" --timeout=35m
 }
 # Invoke only for the affected, caller-reverted service:
-# rollback_route nllb-translation
 # rollback_route vad
 # rollback_route diarizer
 # rollback_route parakeet

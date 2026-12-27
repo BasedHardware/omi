@@ -3,10 +3,11 @@
 from copy import deepcopy
 import json
 import os
+from typing import Any
 
 import pytest
 
-from routers.listen import receiver, transcripts
+from routers.listen import transcripts
 from database import conversations as db
 from utils.manual_speaker_assignments import acknowledged_teaching, apply_manual_assignments, teaching_segment_ids
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -14,7 +15,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
 
-def _flush_processor(host):
+def _flush_processor(host) -> Any:
     from types import SimpleNamespace
     from routers.listen.transcripts import TranscriptProcessor
 
@@ -57,7 +58,7 @@ def world(monkeypatch):
 def read(world):
     store, path, _ = world
     raw = deepcopy(store.rows[path])
-    raw['transcript_segments'] = db._decode_transcript_segments_strict(
+    raw['transcript_segments'] = db.decode_transcript_segments_verified(
         'u', raw['transcript_segments'], raw.get('transcript_segments_compressed', False)
     )
     raw['manual_speaker_assignments'] = db.decode_manual_speaker_assignments(
@@ -70,7 +71,7 @@ def test_selected_edit_survives_stale_snapshot_and_preserves_append(world):
     store, path, stale = world
     appended = dict(stale[1], id='later', start=2, end=3)
     store.rows[path]['transcript_segments'].append(appended)
-    raw, ids, removed, before = db.assign_conversation_speaker('u', 'c', person_id='new', segment_ids=['s1'])
+    raw, ids, removed, _ = db.assign_conversation_speaker('u', 'c', person_id='new', segment_ids=['s1'])
     assert ids == ['s1'] and removed == ['sample']
     assert len(raw['transcript_segments']) == 3
     assert raw['manual_speaker_assignments']['segments']['s1']['person_id'] == 'new'
@@ -221,7 +222,9 @@ def test_silent_flush_retries_dirty_write_and_publishes_acknowledged_identity(wo
             )
         )
         processor.cache = SimpleNamespace(
-            get=AsyncMock(return_value=snapshot), protection_level='standard', update_segments=lambda segments: None
+            get=AsyncMock(return_value=snapshot),
+            protection_level='standard',
+            update_segments=lambda conversation_id, segments: None,
         )
         processor._deliver_segments = AsyncMock()
         with patch.object(
@@ -281,7 +284,9 @@ def test_interleaved_flush_retries_newer_speaker_decision(monkeypatch):
             persistence=SimpleNamespace(call=persist),
         )
         processor = _flush_processor(host)
-        processor.cache = SimpleNamespace(get=load, protection_level='standard', update_segments=lambda _s: None)
+        processor.cache = SimpleNamespace(
+            get=load, protection_level='standard', update_segments=lambda conversation_id, segments: None
+        )
         monkeypatch.setattr(
             transcripts,
             'deserialize_conversation',
@@ -344,7 +349,9 @@ def test_silence_flush_payload_is_proportional_to_changed_identities():
             )
         )
         processor.cache = SimpleNamespace(
-            get=AsyncMock(return_value=raw), protection_level='standard', update_segments=lambda items: None
+            get=AsyncMock(return_value=raw),
+            protection_level='standard',
+            update_segments=lambda conversation_id, segments: None,
         )
         processor._deliver_segments = AsyncMock()
         with patch.object(
@@ -369,11 +376,8 @@ def test_socket_cannot_teach_without_persisted_manual_receipt(world):
     from routers.listen.receiver import ListenReceiver
 
     async def exercise():
-        receiver = object.__new__(ListenReceiver)
+        receiver: Any = object.__new__(ListenReceiver)
         sent = []
-
-        async def spawn_task(coro, **kwargs):
-            await coro
 
         tasks = []
 
@@ -428,11 +432,12 @@ def test_locked_conversation_and_all_selectors_invalidate_through_real_owner(wor
     with pytest.raises(PermissionError):
         db.assign_conversation_speaker('u', 'c', person_id='new', segment_ids=['s1'])
     store.rows[path]['is_locked'] = False
-    for kwargs in (
+    selectors: tuple[dict[str, Any], ...] = (
         dict(segment_index=0),
         dict(segment_ids=['s1']),
         dict(speaker_id=4),
-    ):
+    )
+    for kwargs in selectors:
         store.rows[path]['client_processing'] = {'structure': {'title': 'old'}}
         db.assign_conversation_speaker('u', 'c', person_id='new', **kwargs)
         assert store.rows[path]['client_processing'] is db.firestore.DELETE_FIELD
@@ -508,7 +513,7 @@ def test_enhanced_receipt_has_no_plaintext_person_id(world):
 
 def test_speaker_wide_teaching_candidates_are_longest_first_and_bounded():
     durations = [1.0, 9.0, 3.0, 7.0, 2.0, 4.0]
-    segments = [
+    segments: list[dict[str, Any]] = [
         dict(
             id=f's{i}',
             speaker='SPEAKER_00',
@@ -601,7 +606,7 @@ def test_reviewed_evidence_is_retracted_for_every_positive_source(world, source,
 
 
 def test_range_assignment_preserves_history_and_future_cluster_segments(world):
-    store, path, segments = world
+    _, _, segments = world
     # First label the cluster; a range correction must cover only the second segment.
     db.assign_conversation_speaker('u', 'c', person_id='old', speaker_id=4)
     raw, ids, *_ = db.assign_conversation_speaker('u', 'c', person_id='new', speaker_id=4, time_range=(1, 2))
@@ -662,3 +667,113 @@ def test_merged_donor_range_selects_using_original_offsets(world):
     assert ids == ['s1']
     assert raw['transcript_segments'][0]['person_id'] is None
     assert raw['transcript_segments'][1]['person_id'] == 'new'
+
+
+def _matcher_with_manual_mapping():
+    """A real SpeakerMatcher whose voice 4 carries a live manual mapping."""
+    from types import SimpleNamespace as _NS
+
+    from routers.listen.speakers import SpeakerMatcher
+
+    matcher: Any = SpeakerMatcher(_NS())
+    matcher.speaker_to_person[4] = ('old', 'Old Name')
+    matcher._mapping_origin[4] = 'manual'
+    matcher.voice_candidates[4] = ['p9']
+    matcher._suggested_person[4] = 'p9'
+    matcher.segment_identity_status = {'s0': object(), 's1': object()}
+    matcher.segment_assignments = {}
+    return matcher
+
+
+def test_socket_rejection_clears_speaker_wide_inference_map(world):
+    """A winning not_a_person exclusion must retire speaker_to_person.
+
+    Otherwise process_speaker_assigned_segments falls back to the stale map
+    for each newly arriving segment of the rejected speaker, relabeling
+    future media speech after the exclusion.
+    """
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from routers.listen.receiver import ListenReceiver
+
+    async def exercise():
+        receiver: Any = object.__new__(ListenReceiver)
+
+        def spawn_task(coro, **kwargs):
+            raise AssertionError('no task may spawn for a rejection')
+
+        receiver.host = SimpleNamespace(
+            state=SimpleNamespace(current_conversation_id='c', speaker_map_dirty=False),
+            speakers=_matcher_with_manual_mapping(),
+            transcripts=SimpleNamespace(cache=SimpleNamespace(get=AsyncMock(return_value=read(world)))),
+            private_cloud_sync_enabled=True,
+            send_speaker_sample_request=AsyncMock(),
+            spawn=spawn_task,
+        )
+        # The speaker was already recognized earlier in the live session, then
+        # the user excluded the voice ("Not a person") from another surface.
+        db.assign_conversation_speaker('u', 'c', speaker_id=4, rejection={'kind': 'not_a_person', 'person_id': None})
+        receiver.host.transcripts.cache.get.return_value = read(world)
+
+        await receiver._handle_speaker_assigned(dict(person_id=None, segment_ids=['s1'], assign_type='not_a_person'))
+
+        assert 4 not in receiver.host.speakers.speaker_to_person
+        assert 4 in receiver.host.speakers.voice_identity_status  # retracted to no_match, not deleted
+        # Full matcher state retires with the mapping: a leftover manual
+        # _mapping_origin would block future automatic matches for a restored
+        # voice (manual-origin guard in _publish_decisions), and stale
+        # candidates/suggestions would resurface the rejected label.
+        assert 4 not in receiver.host.speakers._mapping_origin
+        assert 4 not in receiver.host.speakers.voice_candidates
+        assert 4 not in receiver.host.speakers._suggested_person
+        # Segment-level status for the rejected speaker's segments is dropped
+        # (s0/s1 both belong to speaker 4), not left stale.
+        assert 's0' not in receiver.host.speakers.segment_identity_status
+        assert 's1' not in receiver.host.speakers.segment_identity_status
+        assert receiver.host.state.speaker_map_dirty
+
+    asyncio.run(exercise())
+
+
+def test_socket_rejection_clears_per_segment_assignments(world):
+    """A winning whole-voice rejection must drop per-segment person mappings.
+
+    A segment that already carries a segment_assignments entry but is absent
+    from the socket payload (e.g. it arrived while the exclusion PATCH was in
+    flight) keeps its stale mapping otherwise, and
+    process_speaker_assigned_segments prefers segment_assignments over
+    speaker_to_person — later persistence would relabel that segment despite
+    the winning rejection.
+    """
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from routers.listen.receiver import ListenReceiver
+
+    async def exercise():
+        matcher = _matcher_with_manual_mapping()
+        # s0 belongs to speaker 4 but is NOT in the payload below: its
+        # pre-existing per-segment mapping must still retire with the voice.
+        matcher.segment_assignments = {'s0': 'old', 'unrelated': 'keep'}
+        receiver: Any = object.__new__(ListenReceiver)
+
+        receiver.host = SimpleNamespace(
+            state=SimpleNamespace(current_conversation_id='c', speaker_map_dirty=False),
+            speakers=matcher,
+            transcripts=SimpleNamespace(cache=SimpleNamespace(get=AsyncMock(return_value=read(world)))),
+            private_cloud_sync_enabled=True,
+            send_speaker_sample_request=AsyncMock(),
+            spawn=lambda coro, **kwargs: asyncio.ensure_future(coro),
+        )
+        db.assign_conversation_speaker('u', 'c', speaker_id=4, rejection={'kind': 'not_a_person', 'person_id': None})
+        receiver.host.transcripts.cache.get.return_value = read(world)
+
+        await receiver._handle_speaker_assigned(dict(person_id=None, segment_ids=['s1'], assign_type='not_a_person'))
+
+        # Every by_id segment owned by the rejected speaker loses its mapping;
+        # segments of other speakers keep theirs.
+        assert 's0' not in matcher.segment_assignments
+        assert 'unrelated' in matcher.segment_assignments
+
+    asyncio.run(exercise())

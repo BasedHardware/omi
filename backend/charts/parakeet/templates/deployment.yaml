@@ -1,6 +1,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: {{ include "parakeet.fullname" . }}
   labels:
     {{- include "parakeet.labels" . | nindent 4 }}
@@ -8,8 +12,8 @@ spec:
   {{- with .Values.progressDeadlineSeconds }}
   progressDeadlineSeconds: {{ . }}
   {{- end }}
-  {{- if .Values.maintenanceMode }}
-  # Explicit zero invokes HPA maintenance mode; keep the HPA and its positive minimum.
+  {{- if or .Values.fleetRetired .Values.maintenanceMode }}
+  # Retirement removes the HPA; explicit maintenance alone retains its positive minimum.
   replicas: 0
   {{- else if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
@@ -23,7 +27,11 @@ spec:
   {{- end }}
   template:
     metadata:
-      {{- with .Values.podAnnotations }}
+      {{- $annotations := deepCopy (.Values.podAnnotations | default dict) }}
+      {{- with .Values.chartSourceCommit }}
+      {{- $_ := set $annotations "omi.ai/chart-source-commit" . }}
+      {{- end }}
+      {{- with $annotations }}
       annotations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -51,12 +59,18 @@ spec:
           securityContext:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          image: "{{ required "image.repository is required" .Values.image.repository }}:{{ required "image.tag is required" .Values.image.tag }}"
+          image: "{{ required "image.repository is required" .Values.image.repository }}{{ if .Values.image.digest }}@{{ .Values.image.digest }}{{ else }}:{{ required "image.tag is required" .Values.image.tag }}{{ end }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           {{- with .Values.env }}
           env:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          # Keep serving while the Service, NEG and Gateway stop routing here;
+          # terminationGracePeriodSeconds covers this plus in-flight requests.
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "15"]
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}

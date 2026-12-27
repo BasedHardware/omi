@@ -164,11 +164,14 @@ class MessagingStore:
         now = now or datetime.now(timezone.utc)
         proof_ref = self.db.collection('channel_link_proofs').document(key(proof))
         identity = self.identity(message.channel, message.provider, message.external_user_id)
+        staged: dict[str, Any] = {}
 
         @firestore.transactional
         def apply(tx):
             token = proof_ref.get(transaction=tx).to_dict()
             existing = identity.get(transaction=tx).to_dict() or {}
+            if staged and not token and existing == staged:
+                return existing  # The commit landed, spent the proof and lost its reply.
             if not token or token['expires_at'] <= now:
                 raise PermissionError('Invalid or expired link proof')
             if (token['channel'], token['provider']) != (message.channel, message.provider):
@@ -229,6 +232,7 @@ class MessagingStore:
             tx.set(self.user(uid).collection('channel_links').document(identity.id), link)
             tx.delete(proof_ref)
             tx.delete(self.user(uid).collection('channel_link_proofs').document(proof_ref.id))
+            staged.update(link)
             return link
 
         try:
@@ -490,6 +494,8 @@ class MessagingStore:
         @firestore.transactional
         def apply(tx):
             row = ref.get(transaction=tx).to_dict()
+            if row and row.get('token') == token:
+                return token  # The commit landed and its reply was lost.
             if row:
                 age = _age(row, now)
                 if age < STALE_SECONDS:
@@ -580,6 +586,8 @@ class MessagingStore:
                 current = ref.get(transaction=tx).to_dict()
                 if not current:
                     raise PermissionError('Session removed')
+                if current.get('channel_events_migrated'):
+                    return
                 self.assert_session_link(tx, uid, current)
                 tx.set(fence, {'created_at': datetime.now(timezone.utc)})
                 tx.update(document.reference, {'sequence': sequence})
@@ -587,7 +595,18 @@ class MessagingStore:
             run_with_transaction_contention_retry(
                 self.db.transaction, apply, operation_name='messaging_fence_migration'
             )
-        ref.update({'channel_events_migrated': True, 'channel_event_sequence': sequence})
+
+        @firestore.transactional
+        def finish(tx):
+            current = ref.get(transaction=tx).to_dict()
+            if not current:
+                raise PermissionError('Session removed')
+            # A concurrent turn may have finished migration and appended new events.
+            if not current.get('channel_events_migrated'):
+                self.assert_session_link(tx, uid, current)
+                tx.update(ref, {'channel_events_migrated': True, 'channel_event_sequence': sequence})
+
+        run_with_transaction_contention_retry(self.db.transaction, finish, operation_name='messaging_fence_migration')
 
     def has_event(self, uid, session_id, event_ids):
         self.migrate_event_fences(uid, session_id)

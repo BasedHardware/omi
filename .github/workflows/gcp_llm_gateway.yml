@@ -55,15 +55,16 @@ on:
         required: false
         default: false
         type: boolean
+      skip_backend_secrets:
+        description: 'Skip reapplying shared <env>-omi-backend-secrets; the read-only gateway credential check still runs'
+        required: false
+        default: false
+        type: boolean
 
-# LLM Gateway deployment reapplies shared backend-secrets, so it joins the
-# full backend mutation domain for the selected environment.
-# B5 (named by David, 2026-10-19 fourth round #9): every prod deploy writer shares the
-# prod-train lock, so trains, config-trains and GPU/listen deploys never overlap and the
-# ramp controller can refuse while one runs (backend/scripts/prod_train_lock.py).
-# Break-glass keeps the pre-B5 per-target lock. Development groups are unchanged.
+# Both gateway entry points can reapply the same backend-secrets release as Listen. A gateway-only
+# release (skip_backend_secrets) writes no shared object, so it waits only for other gateway releases.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && github.event.inputs.skip_backend_secrets == 'true' && 'deploy-gke-llm-gateway-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-gke-backend-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:
@@ -76,6 +77,10 @@ env:
 
 jobs:
   deploy:
+    # Both workflow locks reach the same Helm release, so the job itself allows one writer.
+    concurrency:
+      group: deploy-gke-llm-gateway-release-${{ github.event.inputs.environment }}
+      cancel-in-progress: false
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       actions: 'read'
@@ -94,7 +99,14 @@ jobs:
             exit 1
           fi
       - name: Delete huge unnecessary tools folder
-        run: rm -rf /opt/hostedtoolcache
+        run: |
+          # Rename, then delete in the background: the foreground delete took 36 s p50.
+          if sudo mv /opt/hostedtoolcache /opt/hostedtoolcache.old; then
+            sudo install -d -m 777 /opt/hostedtoolcache
+            sudo sh -c 'nohup rm -rf /opt/hostedtoolcache.old >/dev/null 2>&1 &'
+          else
+            rm -rf /opt/hostedtoolcache
+          fi
 
       - name: Checkout
         uses: actions/checkout@v7
@@ -102,7 +114,15 @@ jobs:
           # Production starts from fresh main only to validate the requested
           # immutable SHA; development retains its caller-selected branch.
           ref: ${{ github.event.inputs.environment == 'prod' && 'main' || github.event.inputs.branch }}
-          fetch-depth: 0
+
+      - name: Fetch main's commit history
+        # History without old file contents: about 10 s after a shallow checkout, against 110 s for everything.
+        run: |
+          for wait in 5 15 30; do
+            git fetch --no-tags --unshallow --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main && exit 0
+            sleep "$wait"
+          done
+          exit 1
 
       - name: Admit production source and image identity
         id: admitted_source
@@ -145,7 +165,7 @@ jobs:
             else
               proof_path="${RUNNER_TEMP}/release-eligibility-${DEPLOY_SHA}.json"
               gh api -H "Accept: application/vnd.github+json" \
-                "repos/${GITHUB_REPOSITORY}/actions/workflows/release-eligibility.yml/runs?event=push&branch=main&status=completed&head_sha=${DEPLOY_SHA}&per_page=100" \
+                "repos/${GITHUB_REPOSITORY}/actions/workflows/release-eligibility.yml/runs?status=completed&head_sha=${DEPLOY_SHA}&per_page=100" \
                 > "$proof_path"
               python3 .github/scripts/verify_backend_release_admission.py \
                 --sha "$DEPLOY_SHA" \
@@ -184,12 +204,14 @@ jobs:
             .github/actions/firestore-readiness
             backend/scripts
             backend/database
+            backend/deploy
 
       - name: Verify serving Firestore indexes
         uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
         with:
           source_sha: ${{ env.CHECKED_OUT_SHA }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+          database: ${{ github.event.inputs.environment == 'prod' && 'omi-uc1' || vars.FIRESTORE_DATABASE_ID || '(default)' }}
           workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github' || 'projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github' }}
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 
@@ -220,6 +242,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Install Helm
         uses: azure/setup-helm@v5
@@ -287,6 +311,8 @@ jobs:
           # deploy-llm-gateway.sh on the image.tag it built above.
           IMAGE_REPOSITORY: ${{ env.ROLE_IMAGE_REPOSITORY }}
           IMAGE_DIGEST: ${{ env.ROLE_IMAGE_DIGEST }}
+          # Scopes a gateway-only release: the shared secret reapply is skipped, the presence check is not.
+          SKIP_BACKEND_SECRETS: ${{ github.event.inputs.skip_backend_secrets == 'true' && 'true' || 'false' }}
         run: |
           IMAGE_TAG="${IMAGE_TAG}" backend/scripts/deploy-llm-gateway.sh
           if [[ -n "$IMAGE_DIGEST" ]]; then

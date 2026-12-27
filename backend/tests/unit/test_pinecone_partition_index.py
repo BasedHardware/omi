@@ -1,6 +1,7 @@
 """Provider-boundary and tenant-isolation checks for partition routing."""
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
@@ -16,7 +17,11 @@ from database import pinecone_partition_index as adapter
 from database import pinecone_partition_state as state
 from database.legal_holds import DestructiveOperationInProgress
 from database.pinecone_provider_errors import BARRIER_ID
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
+from tests.unit.fixtures.strict_firestore_transaction import (
+    StrictFirestore,
+    StrictFirestoreSnapshot,
+    StrictFirestoreTransaction,
+)
 
 
 class RecordingIndex:
@@ -75,6 +80,7 @@ class RecordingIndex:
 
 @pytest.fixture
 def harness(monkeypatch):
+    monkeypatch.setattr(state, '_mutations', state.MutationRegistry(grace_seconds=0))
     monkeypatch.setenv('PINECONE_PARTITIONS_ENABLED', 'true')
     db = StrictFirestore()
 
@@ -88,6 +94,7 @@ def harness(monkeypatch):
         '_begin_mutation',
         '_finish_mutation',
         '_mark_mutation_uncertain',
+        '_uncertain_mutations_allow_account_purge',
         '_begin_migration',
         '_cancel_migration',
         '_cutover',
@@ -136,14 +143,17 @@ def test_account_purge_queries_are_metered_for_both_copies(harness, monkeypatch)
     scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
     scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
     assert [(args[:3], kwargs) for args, kwargs in calls] == [
-        ((key.family, key.family, 'account_purge_verify'), {'succeeded': True}),
-        ((key.family, key.partition_namespace, 'account_purge_verify'), {'succeeded': True}),
+        ((key.family, key.family, 'account_purge_verify'), {'succeeded': True, 'error': None}),
+        ((key.family, key.partition_namespace, 'account_purge_verify'), {'succeeded': True, 'error': None}),
     ]
     assert all(args[3]['usage'] == {'read_units': 1} for args, _ in calls)
     raw.failure = RuntimeError('provider unavailable')
     with pytest.raises(RuntimeError, match='provider unavailable'):
         scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
-    assert calls[-1] == ((key.family, key.family, 'account_purge_verify', None), {'succeeded': False})
+    assert calls[-1] == (
+        (key.family, key.family, 'account_purge_verify', None),
+        {'succeeded': False, 'error': raw.failure},
+    )
 
 
 def test_reads_switch_primary_without_cache_and_preserve_complete_filter(harness):
@@ -225,6 +235,101 @@ def test_unknown_provider_outcome_permanently_blocks_migration(harness):
     raw.failure = None
     scoped.upsert(namespace=key.family, vectors=[record()])
     assert state.get_route(key, firestore_client=db).uncertain_count == 1
+
+
+@pytest.mark.parametrize('interruption', [KeyboardInterrupt, SystemExit])
+@pytest.mark.parametrize('operation', ['upsert', 'delete', 'purge'])
+def test_process_interruption_preserves_unknown_provider_outcome(harness, interruption, operation):
+    scoped, raw, key, db = harness
+    raw.failure = interruption()
+    with pytest.raises(interruption):
+        if operation == 'upsert':
+            scoped.upsert(namespace=key.family, vectors=[record()])
+        elif operation == 'delete':
+            scoped.delete(namespace=key.family, ids=['owner-a-record'])
+        else:
+            scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
+    route = state.get_route(key, firestore_client=db)
+    assert route.pending_count == 0
+    assert route.uncertain_count == 1
+    with pytest.raises(state.PartitionBusy):
+        state.begin_migration(key, uuid4().hex, firestore_client=db)
+
+
+def test_shutdown_settles_running_ticket_without_claiming_provider_ack(harness):
+    scoped, raw, key, db = harness
+    entered, release = Event(), Event()
+
+    def wait_for_shutdown():
+        entered.set()
+        assert release.wait(5)
+
+    raw.before_write = wait_for_shutdown
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        result = pool.submit(scoped.upsert, namespace=key.family, vectors=[record()])
+        try:
+            assert entered.wait(5)
+            assert state.drain_mutations() == 1
+            assert state.drain_mutations() == 0
+            route = state.get_route(key, firestore_client=db)
+            assert route.pending_count == 0
+            assert route.uncertain_count == 1
+            assert route.latest_write_lsn == 0
+            with pytest.raises(state.PartitionBusy):
+                state.begin_migration(key, uuid4().hex, firestore_client=db)
+        finally:
+            release.set()
+        result.result(timeout=5)
+    # A late provider ack must not erase the uncertainty recorded at shutdown.
+    assert state.get_route(key, firestore_client=db).uncertain_count == 1
+
+
+def test_provider_ack_inside_shutdown_grace_settles_normally(harness, monkeypatch):
+    scoped, raw, key, db = harness
+    registry = state.MutationRegistry(grace_seconds=1)
+    monkeypatch.setattr(state, '_mutations', registry)
+    entered, release, draining = Event(), Event(), Event()
+    wait = registry._lock.wait
+
+    def wait_for_provider():
+        entered.set()
+        assert release.wait(5)
+
+    def entered_grace(timeout):
+        draining.set()
+        return wait(timeout)
+
+    raw.before_write = wait_for_provider
+    monkeypatch.setattr(registry._lock, 'wait', entered_grace)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        result = pool.submit(scoped.upsert, namespace=key.family, vectors=[record()])
+        try:
+            assert entered.wait(2)
+            drain = pool.submit(state.drain_mutations)
+            assert draining.wait(2)
+        finally:
+            release.set()
+        result.result(timeout=2)
+        assert drain.result(timeout=2) == 0
+    route = state.get_route(key, firestore_client=db)
+    assert (route.pending_count, route.uncertain_count, route.latest_write_lsn) == (0, 0, raw.lsn)
+    assert len([call for call in raw.calls if call[0] == 'upsert']) == 1
+
+
+def test_provider_ack_followed_by_failed_finish_does_not_orphan_ticket(harness, monkeypatch):
+    scoped, raw, key, db = harness
+
+    def fail_finish(*args):
+        raise RuntimeError('Firestore finish unavailable')
+
+    monkeypatch.setattr(state, '_finish_mutation', fail_finish)
+    with pytest.raises(RuntimeError, match='finish unavailable'):
+        scoped.upsert(namespace=key.family, vectors=[record()])
+    assert len([call for call in raw.calls if call[0] == 'upsert']) == 1
+    route = state.get_route(key, firestore_client=db)
+    assert route.pending_count == 0
+    assert route.uncertain_count == 1
+    assert state.drain_mutations() == 0
 
 
 def test_upsert_cannot_route_record_for_other_owner(harness):
@@ -535,6 +640,324 @@ def test_purge_attempts_known_erasures_despite_uncertainty_but_never_claims_done
     assert state.get_route(key, firestore_client=db).uncertain_count == 1
     with pytest.raises(state.PartitionBusy):
         scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+
+
+class UrlLimitedIndex(RecordingIndex):
+    """Pinecone's gateway rejects an oversized fetch query string (prod: 1,000 ids -> 413)."""
+
+    def fetch(self, **kwargs):
+        if sum(len('&ids=') + len(vector_id) for vector_id in kwargs['ids']) > 60_000:
+            raise PineconeApiException(status=413, reason='Request Entity Too Large')
+        return super().fetch(**kwargs)
+
+
+def test_account_wipe_sized_delete_fetches_owner_check_in_url_bounded_batches(harness):
+    _, _, key, db = harness
+    raw = UrlLimitedIndex()
+    uid = 'U' * 28  # production UID length
+    scoped = adapter.owner_index(raw, uid, index_name=key.index_name, firestore_client=db)
+    ids = [f'{uid}-{uuid4()}' for _ in range(1000)]  # vector_db's account-wipe chunk size
+    scoped.delete(namespace='ns1', ids=ids)
+    fetches = [call[2]['ids'] for call in raw.calls if call[0] == 'fetch']
+    assert len(fetches) > 2
+    assert all(sum(len('&ids=') + len(i) for i in batch) <= adapter._FETCH_QUERY_BUDGET_BYTES for batch in fetches)
+    assert sorted(i for batch in fetches for i in batch) == sorted(ids * 2)  # both copies checked
+    assert [call[2]['ids'] for call in raw.calls if call[0] == 'delete'] == [ids, ids]
+    route = state.get_route(state.PartitionKey(key.index_name, 'ns1', uid), firestore_client=db)
+    assert route.pending_count == route.uncertain_count == 0
+
+
+def test_account_purge_completes_after_its_own_delete_outcome_was_lost(harness):
+    scoped, raw, key, db = harness
+    raw.failure = ConnectionError('connection reset before the delete acknowledgement')
+    with pytest.raises(ConnectionError):
+        scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
+    assert state.get_route(key, firestore_client=db).uncertain_count == 1
+    raw.failure = None
+    for _ in range(2):  # the wipe retry, then an idempotent repeat
+        scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
+        scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+    # The lost delete still blocks migration until an operator reconciles it.
+    assert state.get_route(key, firestore_client=db).uncertain_count == 1
+    with pytest.raises(state.PartitionBusy):
+        state.begin_migration(key, uuid4().hex, firestore_client=db)
+
+
+@pytest.mark.parametrize('method', ['upsert', 'update'])
+def test_account_purge_still_waits_for_an_uncertain_write(harness, method):
+    scoped, raw, key, db = harness
+    raw.fetch_records['owner-a-record'] = Vector(**record())
+    raw.failure = TimeoutError('provider may still apply this write')
+    with pytest.raises(TimeoutError):
+        if method == 'upsert':
+            scoped.upsert(namespace=key.family, vectors=[record()])
+        else:
+            scoped.update('owner-a-record', namespace=key.family, set_metadata={'category': 'work'})
+    raw.failure = None
+    scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
+    with pytest.raises(state.PartitionBusy, match='outstanding vector work'):
+        scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+
+
+DELETION_REQUESTED_AT = datetime(2026, 1, 10, 12, tzinfo=timezone.utc)
+
+
+def _leave_uncertain_write(scoped, raw, key, method='upsert'):
+    raw.fetch_records['owner-a-record'] = Vector(**record())
+    raw.failure = TimeoutError('provider may still apply this write')
+    with pytest.raises(TimeoutError):
+        if method == 'upsert':
+            scoped.upsert(namespace=key.family, vectors=[record()])
+        else:
+            scoped.update('owner-a-record', namespace=key.family, set_metadata={'category': 'work'})
+    raw.failure = None
+
+
+def _request_deletion(
+    monkeypatch,
+    db,
+    key,
+    *,
+    admitted_at,
+    read_at,
+    requested_at=DELETION_REQUESTED_AT,
+    wipe_status='running',
+):
+    """Give journal rows the server times a real snapshot carries, then place the deletion marker."""
+    original_init = StrictFirestoreSnapshot.__init__
+
+    def init_with_server_times(snapshot, data):
+        original_init(snapshot, data)
+        snapshot.create_time, snapshot.read_time = admitted_at, read_at
+
+    monkeypatch.setattr(StrictFirestoreSnapshot, '__init__', init_with_server_times)
+    marker = {}
+    if wipe_status is not None:
+        marker['wipe_status'] = wipe_status
+    if requested_at is not None:
+        marker['wipe_intent_at'] = requested_at
+    db.rows[db.collection('account_deletions').document(key.uid).path] = marker
+
+
+@pytest.mark.parametrize('method', ['upsert', 'update'])
+def test_account_purge_finishes_past_a_stale_write_admitted_before_the_request(harness, monkeypatch, method):
+    scoped, raw, key, db = harness
+    _leave_uncertain_write(scoped, raw, key, method)
+    _request_deletion(
+        monkeypatch,
+        db,
+        key,
+        admitted_at=DELETION_REQUESTED_AT - timedelta(days=2),
+        read_at=DELETION_REQUESTED_AT + timedelta(days=7),
+    )
+    scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
+    scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+    # Nothing was settled: clear the deletion marker so begin_migration hits the unsettled-write guard.
+    assert state.get_route(key, firestore_client=db).uncertain_count == 1
+    db.rows.pop(db.collection('account_deletions').document(key.uid).path, None)
+    with pytest.raises(state.PartitionBusy, match='unfinished provider mutations'):
+        state.begin_migration(key, uuid4().hex, firestore_client=db)
+
+
+def test_account_purge_finds_a_stale_write_that_lands_after_its_delete(harness, monkeypatch):
+    scoped, raw, key, db = harness
+    _leave_uncertain_write(scoped, raw, key)
+    _request_deletion(
+        monkeypatch,
+        db,
+        key,
+        admitted_at=DELETION_REQUESTED_AT - timedelta(days=2),
+        read_at=DELETION_REQUESTED_AT + timedelta(days=7),
+    )
+    scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
+    raw.matches = [{'id': 'owner-a-record'}]  # the old request landed between the delete and the check
+    monkeypatch.setattr(adapter.time, 'sleep', lambda seconds: None)
+    with pytest.raises(state.PartitionBusy, match='not yet visible'):
+        scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+    raw.matches = []
+    scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})  # the wipe retry
+    scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+
+
+def test_account_purge_waits_while_an_uncertain_write_may_still_be_in_flight(harness, monkeypatch):
+    scoped, raw, key, db = harness
+    _leave_uncertain_write(scoped, raw, key)
+    _request_deletion(
+        monkeypatch,
+        db,
+        key,
+        admitted_at=DELETION_REQUESTED_AT - timedelta(hours=1),
+        read_at=DELETION_REQUESTED_AT + timedelta(hours=22, minutes=59),
+    )
+    scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
+    with pytest.raises(state.PartitionBusy, match='outstanding vector work'):
+        scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+
+
+def test_account_purge_refuses_an_uncertain_write_admitted_after_the_request(harness, monkeypatch, caplog):
+    scoped, raw, key, db = harness
+    _leave_uncertain_write(scoped, raw, key)
+    _request_deletion(
+        monkeypatch,
+        db,
+        key,
+        admitted_at=DELETION_REQUESTED_AT + timedelta(minutes=5),
+        read_at=DELETION_REQUESTED_AT + timedelta(days=30),
+    )
+    scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
+    with caplog.at_level('ERROR', logger=state.logger.name):
+        with pytest.raises(state.PartitionBusy, match='outstanding vector work'):
+            scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+    assert 'outcome=uncertain_write_after_deletion_request' in caplog.text
+    assert key.uid not in caplog.text
+
+
+def test_account_purge_waits_for_a_stale_write_without_a_dated_request(harness, monkeypatch):
+    scoped, raw, key, db = harness
+    _leave_uncertain_write(scoped, raw, key)
+    _request_deletion(
+        monkeypatch,
+        db,
+        key,
+        admitted_at=DELETION_REQUESTED_AT - timedelta(days=2),
+        read_at=DELETION_REQUESTED_AT + timedelta(days=7),
+        requested_at=None,
+    )
+    scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
+    with pytest.raises(state.PartitionBusy, match='outstanding vector work'):
+        scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+
+
+@pytest.mark.parametrize(
+    ('admitted_at', 'read_at', 'requested_at'),
+    [
+        (
+            DELETION_REQUESTED_AT.replace(tzinfo=None) - timedelta(days=2),
+            DELETION_REQUESTED_AT + timedelta(days=7),
+            DELETION_REQUESTED_AT,
+        ),
+        (
+            DELETION_REQUESTED_AT - timedelta(days=2),
+            DELETION_REQUESTED_AT.replace(tzinfo=None) + timedelta(days=7),
+            DELETION_REQUESTED_AT,
+        ),
+        (
+            None,
+            DELETION_REQUESTED_AT + timedelta(days=7),
+            DELETION_REQUESTED_AT,
+        ),
+        (
+            DELETION_REQUESTED_AT - timedelta(days=2),
+            None,
+            DELETION_REQUESTED_AT,
+        ),
+        (
+            DELETION_REQUESTED_AT - timedelta(days=2),
+            DELETION_REQUESTED_AT + timedelta(days=7),
+            DELETION_REQUESTED_AT.replace(tzinfo=None),
+        ),
+    ],
+)
+def test_account_purge_waits_when_timestamps_are_naive_or_missing(
+    harness, monkeypatch, admitted_at, read_at, requested_at
+):
+    scoped, raw, key, db = harness
+    _leave_uncertain_write(scoped, raw, key)
+    _request_deletion(
+        monkeypatch,
+        db,
+        key,
+        admitted_at=admitted_at,
+        read_at=read_at,
+        requested_at=requested_at,
+    )
+    scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
+    with pytest.raises(state.PartitionBusy, match='outstanding vector work'):
+        scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+
+
+@pytest.mark.parametrize('wipe_status', ['cancelled', 'billing_failed', None, 123])
+def test_account_purge_ignores_non_blocking_or_malformed_deletion_status(harness, monkeypatch, caplog, wipe_status):
+    scoped, raw, key, db = harness
+    _leave_uncertain_write(scoped, raw, key)
+    _request_deletion(
+        monkeypatch,
+        db,
+        key,
+        admitted_at=DELETION_REQUESTED_AT - timedelta(days=2),
+        read_at=DELETION_REQUESTED_AT + timedelta(days=7),
+        wipe_status=wipe_status,
+    )
+    scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
+    with caplog.at_level('ERROR', logger=state.logger.name):
+        with pytest.raises(state.PartitionBusy, match='outstanding vector work'):
+            scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+    assert 'outcome=uncertain_write_after_deletion_request' not in caplog.text
+
+
+def test_account_purge_never_stops_waiting_for_an_uncertain_copy_write(harness, monkeypatch):
+    scoped, raw, key, db = harness
+    ticket = state.begin_mutation(
+        key, affected_ids=['owner-a-record'], operation_kind='copy_upsert', firestore_client=db
+    )
+    state.mark_mutation_uncertain(key, ticket, firestore_client=db)
+    _request_deletion(
+        monkeypatch,
+        db,
+        key,
+        admitted_at=DELETION_REQUESTED_AT - timedelta(days=2),
+        read_at=DELETION_REQUESTED_AT + timedelta(days=7),
+    )
+    scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
+    with pytest.raises(state.PartitionBusy, match='outstanding vector work'):
+        scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+
+
+def test_account_purge_allows_exact_24h_boundary_and_refuses_equal_request_time(harness, monkeypatch, caplog):
+    scoped, raw, key, db = harness
+    _leave_uncertain_write(scoped, raw, key)
+    _request_deletion(
+        monkeypatch,
+        db,
+        key,
+        admitted_at=DELETION_REQUESTED_AT - timedelta(seconds=1),
+        read_at=DELETION_REQUESTED_AT - timedelta(seconds=1) + state.ACCOUNT_PURGE_STALE_WRITE_AFTER,
+    )
+    scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
+    scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+
+    _request_deletion(
+        monkeypatch,
+        db,
+        key,
+        admitted_at=DELETION_REQUESTED_AT,
+        read_at=DELETION_REQUESTED_AT + timedelta(days=2),
+    )
+    with caplog.at_level('ERROR', logger=state.logger.name):
+        with pytest.raises(state.PartitionBusy, match='outstanding vector work'):
+            scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+    assert 'outcome=uncertain_write_after_deletion_request' in caplog.text
+
+
+def test_account_purge_logs_post_request_write_even_alongside_copy_upsert(harness, monkeypatch, caplog):
+    scoped, raw, key, db = harness
+    ticket = state.begin_mutation(
+        key, affected_ids=['owner-a-record'], operation_kind='copy_upsert', firestore_client=db
+    )
+    state.mark_mutation_uncertain(key, ticket, firestore_client=db)
+    _leave_uncertain_write(scoped, raw, key)
+    _request_deletion(
+        monkeypatch,
+        db,
+        key,
+        admitted_at=DELETION_REQUESTED_AT + timedelta(minutes=1),
+        read_at=DELETION_REQUESTED_AT + timedelta(days=2),
+    )
+    scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
+    with caplog.at_level('ERROR', logger=state.logger.name):
+        with pytest.raises(state.PartitionBusy, match='outstanding vector work'):
+            scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+    assert 'outcome=uncertain_write_after_deletion_request' in caplog.text
 
 
 @pytest.mark.parametrize('method', ['upsert', 'update'])

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional, Sequence
@@ -52,20 +53,23 @@ from config.conversation_smart_merge import (
     smart_merge_mode,
 )
 from config.jev_decisions import JEV_MODEL
-from config.merge_before_processing import enabled as merge_before_processing_enabled
+from config.merge_before_processing import enabled as merge_before_processing_enabled, v3_excluded, v3_owned
+from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from database import conversations as conversations_db
 from database import notifications as notification_db
 from database import smart_merge as smart_merge_db
+from database.conversation_markers import deleted_ids
 from database.firestore_read_metrics import FirestoreReadSite
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable
 from database.sync_bridges import mark_sync_bridge_cleaned
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled
-from utils.episodes.boundaries import merge_allowed
+from utils.conversations.v3 import Conflict as V3Conflict
 from utils.conversations.action_item_refresh import transfer_donor
 from utils.sync import processing_hold
 from utils.enrichment import outbox as enrichment_outbox
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.summary_delivery import PROCESS_CONTEXT, present as summary_present
+from config import historical_tier
 from config.merge_ancestry import flatten_updates
 from utils.conversations.merge_conversations import copy_sync_bridge_audio, retract_sync_bridge_source
 from utils.conversations.process_conversation import process_conversation, save_structured_vector
@@ -104,6 +108,7 @@ from utils.metrics import (
     record_smart_merge_flatten,
 )
 from utils.observability.fallback import record_fallback
+from utils.observability.finalization import finalization_diagnostic_id
 from utils.other.storage import compute_audio_files_fingerprint, enqueue_conversation_artifact_build
 
 logger = logging.getLogger(__name__)
@@ -409,7 +414,7 @@ def _decide(
 ) -> Optional[_MergePlan]:
     """Ask (or reuse) the decision; a plan only in merge mode at or above the threshold."""
     new_row = conversations_db.get_conversation(uid, conversation_id, read_site=FirestoreReadSite.SMART_MERGE)
-    if not new_row:
+    if not new_row or historical_tier.is_historical(new_row) or not python_owns_finalization(new_row):
         return None
     new_row = dict(new_row, id=conversation_id)
     new_segments = _segments(new_row)
@@ -436,7 +441,15 @@ def _decide(
     if reason is not None:
         _skip(mode, reason, uid, conversation_id)
         return None
+    if v3_excluded() and v3_owned(survivor_meta):
+        # Before any owed legacy refresh: a v3 survivor's notes are v3's to write.
+        _skip(mode, SkipReason.V3_OWNED, uid, conversation_id)
+        return None
     survivor_id = str(survivor_meta['id'])
+    if deleted_ids(uid, (survivor_id, conversation_id)):
+        # The user deleted one of them; its row may not say so yet. Before any refresh or model call.
+        _skip(mode, SkipReason.CONVERSATION_NOT_ELIGIBLE, uid, conversation_id)
+        return None
     if refresh_owed(survivor_meta) and mode is SmartMergeMode.MERGE:
         # A refresh a crashed or dead-lettered job still owes: pay it before deciding.
         try:
@@ -450,14 +463,11 @@ def _decide(
             )
 
     survivor = conversations_db.get_conversation(uid, survivor_id, read_site=FirestoreReadSite.SMART_MERGE)
-    if not survivor:
+    if not survivor or historical_tier.is_historical(survivor) or not python_owns_finalization(survivor):
         _skip(mode, SkipReason.NO_PREDECESSOR, uid, conversation_id)
         return None
     survivor = dict(survivor, id=survivor_id)
     survivor_segments = _segments(survivor)
-    if not merge_allowed(uid, survivor, new_row):
-        _skip(mode, 'boundary', uid, conversation_id)
-        return None
     if smart_merge_db.has_intervening_discarded(uid, survivor, new_row):
         _skip(mode, SkipReason.INTERVENING_DISCARDED, uid, conversation_id)
         return None
@@ -797,6 +807,8 @@ def finish_absorb(uid: str, donor_id: str, *, owner: str, resumed: bool = False)
         _cleanup_flattened_ancestors(uid, donor_id, donor, survivor_id)
         step = 'refresh'
         refresh_survivor(uid, survivor_id, owner=owner)
+    except processing_hold.ProcessingDeferred:
+        raise  # Scheduling waits retain donor custody without spending retry budget.
     except Exception as error:
         # Bounded: no ids, no message text (provider errors can quote transcript).
         logger.warning('event=smart_merge outcome=incomplete step=%s cause=%s', step, _incomplete_cause(error))
@@ -804,10 +816,12 @@ def finish_absorb(uid: str, donor_id: str, *, owner: str, resumed: bool = False)
             raise
         raise SmartMergeIncomplete(type(error).__name__) from error
     if resumed:
-        logger.info('event=smart_merge outcome=resumed_ok')
+        # Closed vocabulary: the hash only, never the raw finalization job id.
+        logger.info('event=smart_merge outcome=resumed_ok job_hash=%s', finalization_diagnostic_id(owner))
 
 
-_DEFERRED_RETRACTION = (DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable)
+_DEFERRED_EXTERNAL_WRITES = (DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable)
+_SURVIVOR_VECTOR_FENCED = 'survivor_vector_fenced'
 
 
 def _cleanup_donor(uid: str, donor_id: str, donor: Mapping[str, Any], survivor_id: str) -> None:
@@ -824,7 +838,7 @@ def _cleanup_donor(uid: str, donor_id: str, donor: Mapping[str, Any], survivor_i
             transfer_donor(uid, donor_id, survivor_id)
         try:
             retract_sync_bridge_source(uid, donor_id)
-        except _DEFERRED_RETRACTION:
+        except _DEFERRED_EXTERNAL_WRITES:
             # Same policy as the sync bridge: the exclusive destructive gate or a
             # hold wins; the receipt stays pending for a later replay.
             deferred = True
@@ -885,6 +899,8 @@ def refresh_survivor(
     """Regenerate the survivor once for its current revision, under a short lease."""
     if processing_hold.owns_runtime() and not settled:
         row = conversations_db.get_conversation(uid, survivor_id, read_site=FirestoreReadSite.SMART_MERGE)
+        if row is not None and not python_owns_finalization(row):
+            raise processing_hold.finalization_owner_deferral(target_id=survivor_id)
         if row and not row.get('deleted') and processing_hold.enabled_for(row) and processing_hold.sync_sourced(row):
             if not refresh_owed(row) or int(smart_merge_state(row).get('delegated_revision') or 0) >= revision(row):
                 return
@@ -910,8 +926,12 @@ def refresh_survivor(
             raise SmartMergeIncomplete('refresh_lease_busy')
         return
     try:
-        _refresh_claimed(uid, survivor_id, claimed, owner=owner, skip_processing=skip_processing)
-    except Exception:
+        _refresh_claimed(uid, survivor_id, claimed, owner=owner, settled=settled, skip_processing=skip_processing)
+    except Exception as error:
+        if isinstance(error, V3Conflict) and str(error) == 'account_deletion':
+            if settled:
+                raise
+            return
         # A failed refresh must not park the owed refresh behind its own lease for
         # REFRESH_LEASE_SECONDS; compare-and-release so another owner's lease survives.
         try:
@@ -920,16 +940,28 @@ def refresh_survivor(
             logger.warning(
                 'event=smart_merge outcome=lease_release_failed exception_type=%s', type(release_error).__name__
             )
+        # Direct donor finalization uses its existing incomplete retry contract.
+        # The settled enrichment path owns an outbox row that can schedule a deferral.
+        if (
+            not settled
+            and isinstance(error, processing_hold.ProcessingDeferred)
+            and error.reason == _SURVIVOR_VECTOR_FENCED
+        ):
+            raise SmartMergeIncomplete('survivor_vector_failed') from error
         raise
 
 
-def _refresh_claimed(uid: str, survivor_id: str, claimed: int, *, owner: str, skip_processing: bool = False) -> None:
+def _refresh_claimed(
+    uid: str, survivor_id: str, claimed: int, *, owner: str, settled: bool, skip_processing: bool = False
+) -> None:
     row = conversations_db.get_conversation(uid, survivor_id, read_site=FirestoreReadSite.SMART_MERGE)
     if not row or row.get('deleted') or revision(row) != claimed:
         if row and not row.get('deleted'):
             raise SmartMergeIncomplete('survivor_changed_before_refresh')
         return
-    if skip_processing:
+    if not python_owns_finalization(row):
+        raise processing_hold.finalization_owner_deferral(target_id=survivor_id)
+    if skip_processing or historical_tier.is_historical(row):
         # Unchanged/immaterial/capped content still settles the merge ledger.
         # Use both revision fences before releasing the owed refresh.
         if not smart_merge_db.checkpoint_survivor_processing(
@@ -960,6 +992,12 @@ def _refresh_claimed(uid: str, survivor_id: str, claimed: int, *, owner: str, sk
                 persistence_observer=lambda owned: persistence.__setitem__('owned', owned),
                 smart_merge_refresh=(claimed, owner),
             )
+        except FinalizationOwnedElsewhere as error:
+            raise processing_hold.finalization_owner_deferral(target_id=survivor_id) from error
+        except V3Conflict as error:
+            if str(error) != 'account_deletion':
+                record_conversation_smart_merge_refresh('failed')
+            raise
         except Exception:
             record_conversation_smart_merge_refresh('failed')
             raise
@@ -976,6 +1014,11 @@ def _refresh_claimed(uid: str, survivor_id: str, claimed: int, *, owner: str, sk
             # Deleted, or a sync append moved the transcript on; the next decision
             # against this survivor pays the refresh it still owes.
             record_conversation_smart_merge_refresh('fenced')
+            if settled:
+                # The outbox replay rechecks deletion, redirects and the latest sync revision.
+                raise processing_hold.ProcessingDeferred(
+                    'refresh_not_persisted', time.time() + enrichment_outbox.LIVE_DEFER_SECONDS
+                )
             raise SmartMergeIncomplete('refresh_not_persisted')
         if not smart_merge_db.checkpoint_survivor_processing(
             uid, survivor_id, owner=owner, revision=claimed, sync_revision=row.get('sync_content_revision')
@@ -987,6 +1030,11 @@ def _refresh_claimed(uid: str, survivor_id: str, claimed: int, *, owner: str, sk
 
         if not lazy_enrichment_enabled(uid):
             save_structured_vector(uid, processed)
+    except _DEFERRED_EXTERNAL_WRITES as error:
+        record_conversation_smart_merge_refresh('deferred')
+        raise processing_hold.ProcessingDeferred(
+            _SURVIVOR_VECTOR_FENCED, time.time() + enrichment_outbox.LIVE_DEFER_SECONDS
+        ) from error
     except Exception as error:
         logger.warning(
             'event=smart_merge outcome=vector_failed exception_type=%s uid=%s survivor=%s',

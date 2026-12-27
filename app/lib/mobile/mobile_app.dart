@@ -5,20 +5,31 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/home/page.dart';
 import 'package:omi/pages/settings/restore_account.dart';
-import 'package:omi/pages/onboarding/permissions/permissions_checker.dart';
 import 'package:omi/pages/onboarding/wrapper.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/services/account_cutover/account_cutover_blocking_gate.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 class MobileApp extends StatefulWidget {
-  const MobileApp({super.key});
+  const MobileApp({super.key, this.onAdmitted});
+
+  /// Called when the account check lets a signed-in account in (see [AccountDeletionGate.onAdmitted]).
+  final VoidCallback? onAdmitted;
+
+  /// Whether a signed-in launch lands on Home rather than consent or onboarding.
+  static bool opensHome() =>
+      SharedPreferencesUtil().aiConsentGiven &&
+      SharedPreferencesUtil().onboardingCompleted &&
+      !OnboardingWrapper.rerunForTesting;
 
   @override
   State<MobileApp> createState() => _MobileAppState();
@@ -58,6 +69,15 @@ class _MobileAppState extends State<MobileApp> {
           return AccountDeletionGate(
             key: ValueKey(authProvider.user?.uid ?? SharedPreferencesUtil().uid),
             check: authProvider.checkAccountDeletion,
+            onAdmitted: widget.onAdmitted,
+            onErrorShown: (kind) => const TypedEvents().emit(AccountCheckErrorShown(
+              reason: switch (kind) {
+                ApiProblemKind.transport => AccountCheckErrorShownReason.network,
+                ApiProblemKind.authTerminal || ApiProblemKind.authTransient => AccountCheckErrorShownReason.session,
+                ApiProblemKind.server => AccountCheckErrorShownReason.server,
+                _ => AccountCheckErrorShownReason.other,
+              },
+            )),
             onFinished: () =>
                 Navigator.of(context).pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false),
             onRestored: () {
@@ -71,16 +91,10 @@ class _MobileAppState extends State<MobileApp> {
                 // begins, even if the server says they completed onboarding
                 // previously. OnboardingWrapper renders the consent step in
                 // that case and routes them straight to home after Continue.
-                if (!SharedPreferencesUtil().aiConsentGiven) {
-                  return const OnboardingWrapper();
-                }
-                if (SharedPreferencesUtil().onboardingCompleted && !OnboardingWrapper.rerunForTesting) {
-                  if (!SharedPreferencesUtil().permissionsCompleted) {
-                    return const _PermissionsGate();
-                  }
-                  return const HomePageWrapper();
-                }
-                return const OnboardingWrapper();
+                // An onboarded account goes straight Home, even on a fresh install: Home asks for
+                // notifications next to the first daily recap and for location at the first
+                // recording, instead of a permissions screen up front.
+                return MobileApp.opensHome() ? const HomePageWrapper() : const OnboardingWrapper();
               },
             ),
           );
@@ -90,45 +104,5 @@ class _MobileAppState extends State<MobileApp> {
         }
       },
     );
-  }
-}
-
-/// Checks if permissions are already granted. If so, marks as completed
-/// and shows home. Otherwise shows the permissions interstitial.
-class _PermissionsGate extends StatefulWidget {
-  const _PermissionsGate();
-
-  @override
-  State<_PermissionsGate> createState() => _PermissionsGateState();
-}
-
-class _PermissionsGateState extends State<_PermissionsGate> {
-  bool? _permissionsGranted;
-
-  @override
-  void initState() {
-    super.initState();
-    _check();
-  }
-
-  Future<void> _check() async {
-    final granted = await arePermissionsGranted();
-    if (granted) {
-      SharedPreferencesUtil().permissionsCompleted = true;
-    }
-    if (mounted) {
-      setState(() => _permissionsGranted = granted);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_permissionsGranted == null) {
-      return Scaffold(backgroundColor: OmiColors.surface0, body: const Center(child: OmiSpinner()));
-    }
-    if (_permissionsGranted!) {
-      return const HomePageWrapper();
-    }
-    return const PermissionsInterstitialPage();
   }
 }

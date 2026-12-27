@@ -1,4 +1,4 @@
-"""Read-only release prerequisite: accepted staging must not age out in GCS.
+"""Read-only release prerequisite for staging and canonical audio in GCS.
 
 Reads bucket metadata only, never objects, IAM policies or secret payloads.
 Output contains aggregate policy receipts, never bucket/env values or prefixes.
@@ -27,6 +27,7 @@ from google.oauth2 import service_account
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import retention_contract  # noqa: E402
+from utils.batch_pipeline.input_retention import STAGING_BUCKET, TERMINAL_SECONDS  # noqa: E402
 
 
 def read_bucket_metadata(name: str) -> dict[str, Any]:
@@ -97,7 +98,12 @@ def policy_failure(
             return 'lifecycle_delete'
         if action not in {'Delete', 'SetStorageClass', 'AbortIncompleteMultipartUpload'}:
             return 'unsupported_lifecycle_action'
-    if governed is not None and retention_contract.floor_violations(governed[0], governed[1], lifecycle):
+    if governed is not None and retention_contract.floor_violations(
+        governed[0],
+        governed[1],
+        lifecycle,
+        input_terminal_seconds=TERMINAL_SECONDS if bucket == STAGING_BUCKET else None,
+    ):
         return 'lifecycle_delete'
     return None
 
@@ -109,16 +115,40 @@ def _governed(contract: dict[str, Any] | None, bucket: str | None) -> tuple[dict
     return contract, bucket
 
 
+def _has_voice_scratch_backstop(metadata: dict[str, Any], bucket: str, contract: dict[str, Any] | None) -> bool:
+    governed = _governed(contract, bucket)
+    if governed is None:
+        return False
+    lifecycle = metadata.get('lifecycle') or {}
+    for rule in lifecycle.get('rule', []):
+        if not isinstance(rule, dict) or not isinstance(rule.get('action'), dict):
+            continue
+        condition = rule.get('condition') or {}
+        if rule['action'].get('type') == 'Delete' and retention_contract.custom_time_delete_allowed(
+            governed[0], governed[1], condition
+        ):
+            return True
+    return False
+
+
 def audit(
     names: Sequence[str],
     reader: Callable[[str], dict[str, Any]] = read_bucket_metadata,
     contract: dict[str, Any] | None = None,
+    voice_scratch_buckets: Sequence[str] = (),
 ) -> dict[str, Any]:
     targets = []
+    voice_scratch_required = set(voice_scratch_buckets)
     for index, name in enumerate(names, start=1):
         try:
             metadata = reader(name)
             reason = policy_failure(metadata, name, contract)
+            if (
+                reason is None
+                and name in voice_scratch_required
+                and not _has_voice_scratch_backstop(metadata, name, contract)
+            ):
+                reason = 'voice_scratch_backstop_missing'
             governed = _governed(contract, name)
             receipt = {
                 'target': index,
@@ -143,23 +173,39 @@ def audit(
 
 def main(argv: Sequence[str] | None = None, *, reader: Callable[[str], dict[str, Any]] = read_bucket_metadata) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--bucket', action='append', default=[], help='Audit every staging target; repeat as needed')
+    parser.add_argument('--bucket', action='append', default=[], help='Add a bucket to audit; repeat as needed')
+    parser.add_argument(
+        '--require-voice-scratch-backstop',
+        action='store_true',
+        help='Require the per-object Custom-Time Delete backstop on BUCKET_TEMPORAL_SYNC_LOCAL',
+    )
     args = parser.parse_args(argv)
     if os.getenv('GCP_AGENT_TIER') not in {'ro-prod', 'ro-dev'}:
         print(json.dumps({'status': 'FAIL', 'reason': 'read_only_agent_tier_required'}))
         return 2
+    temporal_bucket = os.getenv('BUCKET_TEMPORAL_SYNC_LOCAL')
+    if args.require_voice_scratch_backstop and not temporal_bucket:
+        print(json.dumps({'status': 'FAIL', 'reason': 'missing_voice_scratch_target'}))
+        return 2
     # Explicit targets supplement, rather than hide, configured regional targets.
     raw = [
-        os.getenv('BUCKET_TEMPORAL_SYNC_LOCAL'),
+        temporal_bucket,
         os.getenv('BUCKET_AUDIO_DERIVED'),
         os.getenv('BUCKET_BATCH_PIPELINE'),
+        os.getenv('BUCKET_AUDIO_CANONICAL_REGIONAL'),
         *args.bucket,
     ]
     names = list(dict.fromkeys(value.removeprefix('gs://').rstrip('/') for value in raw if value))
     if not names or any(not re.fullmatch(r'[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]', name) for name in names):
         print(json.dumps({'status': 'FAIL', 'reason': 'invalid_or_missing_targets'}))
         return 2
-    result = audit(names, reader, retention_contract.load())
+    voice_scratch_buckets = [names[0]] if args.require_voice_scratch_backstop else []
+    result = audit(
+        names,
+        reader,
+        retention_contract.load(),
+        voice_scratch_buckets=voice_scratch_buckets,
+    )
     print(json.dumps(result, sort_keys=True))
     return 0 if result['status'] == 'PASS' else 1
 

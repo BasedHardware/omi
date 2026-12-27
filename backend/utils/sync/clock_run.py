@@ -25,6 +25,7 @@ import re
 from typing import Optional
 
 SYNC_CLOCK_RUN_FIELD = 'sync_clock_run'
+ESTIMATED_POLICY = 'estimated_source_isolated_v1'
 
 # Lowercase alphanumeric, bounded: the run is a client nonce, never user text.
 # Only the part directly before the trailing timestamp counts, so a device name
@@ -41,6 +42,11 @@ def clock_run_from_path(path: str) -> Optional[str]:
     """The estimated-clock run named in a sync upload or VAD segment filename."""
     if not clock_run_partition_enabled():
         return None
+    return capture_clock_run_from_path(path)
+
+
+def capture_clock_run_from_path(path: str) -> Optional[str]:
+    """Immutable run identity for admitted clock anchors, independent of flags."""
     match = _TOKEN.search(os.path.basename(path))
     return match.group(1) if match else None
 

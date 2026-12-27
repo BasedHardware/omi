@@ -103,7 +103,12 @@ def test_error_serves_last_known_good_indefinitely(reader, clock):
     snap = rp.ramp_snapshot()
     assert snap.source == 'lkg'
     assert snap.error_seconds >= 300
-    assert rp.RUNTIME_PERCENT_SOURCE.labels(source='lkg')._value.get() == 1
+    assert (
+        rp.RUNTIME_PERCENT_SOURCE.labels(
+            source='lkg', revision=rp.runtime_revision(), revision_name=rp.os.getenv('K_REVISION', '')
+        )._value.get()
+        == 1
+    )
 
 
 def test_malformed_document_is_an_error_not_a_value(reader, clock):
@@ -185,7 +190,8 @@ def test_one_mode_write_rolls_every_bucket_back_without_changing_percent(reader,
         assert rp.legacy_sync_mode('synthetic-owner') == 'on'
 
 
-def test_legacy_retirement_read_error_serves_on_even_with_a_dark_lkg(reader, clock, monkeypatch):
+def test_legacy_retirement_read_error_keeps_a_dark_lkg(reader, clock, monkeypatch):
+    # SCA-2965: serving 'on' on a read error re-created legacy jobs after legacy went dark.
     outcomes, _ = reader
     monkeypatch.setattr(rp, 'cohort_bucket', lambda uid, salt: 0)
     outcomes.extend(
@@ -196,8 +202,25 @@ def test_legacy_retirement_read_error_serves_on_even_with_a_dark_lkg(reader, clo
     )
     assert rp.legacy_sync_mode('synthetic-owner') == 'dark'
     clock[0] += 31
-    assert rp.legacy_sync_mode('synthetic-owner') == 'on'
+    assert rp.legacy_sync_mode('synthetic-owner') == 'dark'
+    assert rp.legacy_sync_mode() == 'on'  # ownerless needs legacy-sync AND batch at 100
+    assert rp.ramp_snapshot().source == 'lkg'
     assert rp.runtime_percent('batch-pipeline', env_default=100) == 25
+
+
+def test_legacy_retirement_read_error_keeps_an_on_lkg(reader, clock):
+    # The kill switch: an explicit 'on' survives a read error too.
+    outcomes, _ = reader
+    outcomes.extend(
+        [
+            ramp_doc(legacy_sync='on', percents={'legacy-sync': 100, 'batch-pipeline': 100}),
+            RuntimeError('synthetic read failure'),
+        ]
+    )
+    assert rp.legacy_sync_mode('synthetic-owner') == 'on'
+    clock[0] += 31
+    assert rp.legacy_sync_mode('synthetic-owner') == 'on'
+    assert rp.ramp_snapshot().source == 'lkg'
 
 
 @pytest.mark.parametrize('batch_percent,legacy_percent', [(0, 0), (5, 5), (25, 25), (50, 25), (100, 50), (25, 50)])
@@ -257,11 +280,9 @@ def test_event_loop_cold_path_never_blocks(monkeypatch, clock):
 
 def test_bound_config_modules_read_runtime_percent(monkeypatch):
     monkeypatch.setattr(policy, '_percent_resolver', lambda name, default: {'first-summary': 100.0}.get(name, default))
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_ENABLED', 'true')
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_PERCENT', '0')
-    assert summary_guarantee.enabled('synthetic-owner')
+    assert summary_guarantee.first_summary_pending({'uid': 'synthetic-owner'})
     monkeypatch.setattr(policy, '_percent_resolver', lambda name, default: default)
-    assert not summary_guarantee.enabled('synthetic-owner')
+    assert summary_guarantee.first_summary_pending({'uid': 'synthetic-owner'})
     # After E1 the batch and retire percents come from the policy resolver, which reads _ramp
     # through the same seam (production only; explicit replay flags never read it).
     monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
@@ -400,3 +421,168 @@ def test_shared_read_never_inherits_request_context():
     seen = []
     rp._submit_read(lambda: seen.append(request_uid.get())).result(timeout=5)
     assert seen == [None]
+
+
+def test_external_batch_keeps_other_last_known_good_but_refuses_stale_grants(monkeypatch):
+    from dataclasses import replace
+
+    snapshot = rp.RampSnapshot(
+        revision=2,
+        percents={store.GO_BATCH_BUCKET_PERCENT: 10, 'batch-pipeline': 100},
+        legacy_sync='dark',
+        locked_by=None,
+        source='firestore',
+    )
+    monkeypatch.setattr(rp, 'ramp_snapshot', lambda: snapshot)
+    assert rp.runtime_percent(store.GO_BATCH_BUCKET_PERCENT, env_default=-1) == 10
+    snapshot = replace(snapshot, source='lkg')
+    assert rp.runtime_percent(store.GO_BATCH_BUCKET_PERCENT, env_default=-1) == -1
+    assert rp.runtime_percent('batch-pipeline', env_default=0) == 100
+
+
+GO = store.GO_BATCH_BUCKET_PERCENT
+
+
+def bind_go_batch(monkeypatch):
+    from config import go_batch
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(
+        policy, '_percent_resolver', lambda name, default: rp.runtime_percent(name, env_default=default)
+    )
+    return go_batch
+
+
+def test_external_batch_grant_ends_at_expiry_of_the_firestore_read(monkeypatch, clock):
+    """SCA-9064: a firestore value past its TTL grants nothing and observes no rollback."""
+    from dataclasses import replace
+
+    go_batch = bind_go_batch(monkeypatch)
+    for percent, granted, rollback in ((100.0, True, False), (0.0, False, True)):
+        snapshot = rp.RampSnapshot(
+            revision=2, percents={GO: percent}, legacy_sync='dark', locked_by=None, source='firestore'
+        )
+        monkeypatch.setattr(rp, 'ramp_snapshot', lambda: snapshot)
+        snapshot = replace(snapshot, expires=clock[0] + 1e-6)
+        assert rp.runtime_percent(GO, env_default=-1) == percent
+        assert go_batch.external_bucket_contains('synthetic-owner') is granted
+        assert go_batch.external_batch_rollback_active() is rollback
+        for expires in (clock[0], clock[0] - 30.0):
+            snapshot = replace(snapshot, expires=expires)
+            assert rp.runtime_percent(GO, env_default=-1) == -1
+            assert go_batch.external_bucket_contains('synthetic-owner') is False
+            assert go_batch.external_batch_rollback_active() is False
+
+
+def test_refresh_in_flight_past_expiry_serves_env_default_for_external_batch(monkeypatch, clock):
+    """The only firestore snapshot past expiry is one whose next read has not finished."""
+    go_batch = bind_go_batch(monkeypatch)
+    submitted = []
+    monkeypatch.setattr(rp, '_background_submitter', submitted.append)
+    monkeypatch.setattr(
+        rp, '_cache', rp._RampCache(lambda: store.normalize_ramp_document(ramp_doc(percents={GO: 100.0})))
+    )
+    rp.runtime_percent(GO, env_default=-1)
+    submitted.pop()()  # the first read completes at t=1000
+    assert rp.runtime_percent(GO, env_default=-1) == 100.0
+    clock[0] += rp.TTL_SECONDS - 1e-3
+    assert go_batch.external_bucket_contains('synthetic-owner') is True
+    assert not submitted  # still fresh: no read scheduled
+    clock[0] += 1e-3
+    assert go_batch.external_bucket_contains('synthetic-owner') is False
+    assert len(submitted) == 1  # the refresh is scheduled and still in flight
+    assert rp.ramp_snapshot().source == 'firestore'
+    clock[0] += 600.0  # a refresh that never finishes never re-grants
+    assert rp.runtime_percent(GO, env_default=-1) == -1
+    assert go_batch.external_bucket_contains('synthetic-owner') is False
+    assert go_batch.external_batch_rollback_active() is False
+    submitted.pop()()
+    assert rp.runtime_percent(GO, env_default=-1) == 100.0
+
+
+def held_reader(monkeypatch, read):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
+    submitted = []
+    monkeypatch.setattr(rp, '_background_submitter', submitted.append)
+    monkeypatch.setattr(rp, '_cache', rp._RampCache(read))
+    return submitted
+
+
+def test_idle_scrape_reports_last_go_control_without_extending_admission(monkeypatch, clock):
+    submitted = held_reader(monkeypatch, lambda: store.normalize_ramp_document(ramp_doc(percents={GO: 1.0})))
+    monkeypatch.setenv('K_REVISION', 'idle-scrape')
+    rp._cache.start_refresh()
+    submitted.pop()()
+    assert rp.runtime_percent(GO, env_default=0) == 1.0
+
+    clock[0] += 60
+    samples = [sample for metric in rp.RuntimePercentCollector().collect() for sample in metric.samples]
+    assert [s.value for s in samples if s.labels.get('name') == GO and s.labels['revision_name'] == 'idle-scrape'] == [
+        1.0
+    ]
+    assert len(submitted) == 1
+    assert rp.runtime_percent(GO, env_default=0) == 0
+    submitted.pop()()
+    assert rp.runtime_percent(GO, env_default=0) == 1.0
+
+
+def test_a_positive_read_held_across_the_zero_write_never_outlives_its_start(monkeypatch, clock):
+    """SCA-9064 F1: the read saw 100 before the zero write, then stalled past its 30 s life."""
+    go_batch = bind_go_batch(monkeypatch)
+    control = [100.0]
+
+    def read():
+        seen = control[0]
+        if seen:
+            control[0] = 0.0  # the operator writes zero while this read is held
+            clock[0] += rp.TTL_SECONDS + 1  # released after its original lifetime
+        return store.normalize_ramp_document(ramp_doc(percents={GO: seen}))
+
+    submitted = held_reader(monkeypatch, read)
+    rp.runtime_percent(GO, env_default=-1)
+    started = clock[0]
+    submitted.pop()()
+    assert rp._cache.expires == started + rp.TTL_SECONDS < clock[0]
+    assert rp.runtime_percent(GO, env_default=-1) == -1
+    assert go_batch.external_bucket_contains('synthetic-owner') is False
+    assert go_batch.external_batch_rollback_active() is False
+    submitted.pop()()  # the next read sees the zero
+    assert go_batch.external_batch_rollback_active() is True
+
+
+def test_a_slow_read_is_usable_only_until_30_s_after_it_started(monkeypatch, clock):
+    def read():
+        clock[0] += 10.0
+        return store.normalize_ramp_document(ramp_doc(percents={GO: 100.0}))
+
+    submitted = held_reader(monkeypatch, read)
+    rp.runtime_percent(GO, env_default=-1)
+    started = clock[0]
+    submitted.pop()()
+    clock[0] = started + rp.TTL_SECONDS - 1e-3
+    assert rp.runtime_percent(GO, env_default=-1) == 100.0
+    clock[0] = started + rp.TTL_SECONDS
+    assert rp.runtime_percent(GO, env_default=-1) == -1
+
+
+def test_error_and_unscheduled_refreshes_stamp_expiry_from_their_start(monkeypatch, clock):
+    def read():
+        clock[0] += 5.0
+        raise TimeoutError('read timed out')
+
+    submitted = held_reader(monkeypatch, read)
+    rp.runtime_percent(GO, env_default=-1)
+    started = clock[0]
+    submitted.pop()()
+    assert rp._cache.expires == started + rp.TTL_SECONDS
+    assert rp.runtime_percent(GO, env_default=-1) == -1
+
+    def refuse(fn):
+        raise RuntimeError('executor shut down')
+
+    monkeypatch.setattr(rp, '_background_submitter', refuse)
+    clock[0] = rp._cache.expires
+    attempted = clock[0]
+    assert rp.runtime_percent(GO, env_default=-1) == -1
+    assert rp._cache.expires == attempted + rp.TTL_SECONDS

@@ -21,6 +21,7 @@ from typing import Any, Callable
 
 from starlette.websockets import WebSocketState
 
+from utils.ws_drain import listen_restart_started
 from utils.stt.live_metrics import RECOVERY_ATTEMPTS, provider_family
 from utils.observability.demand_cohort import record_metric
 from utils.observability.demand_cohort import demand_cohort
@@ -117,7 +118,8 @@ class LiveRecoveryController:
             return self._latch_leaving()
         client = getattr(getattr(self.host, 'request', None), 'websocket', None)
         if (
-            getattr(client, 'client_state', None) == WebSocketState.DISCONNECTED
+            listen_restart_started(client)
+            or getattr(client, 'client_state', None) == WebSocketState.DISCONNECTED
             or getattr(client, 'application_state', None) == WebSocketState.DISCONNECTED
         ):
             return self._latch_leaving()

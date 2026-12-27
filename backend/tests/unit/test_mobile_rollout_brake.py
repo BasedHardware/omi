@@ -1,6 +1,7 @@
 """Fake Play edit lifecycle tests; no network or credentials."""
 
 import copy
+from datetime import datetime, timedelta, timezone
 import io
 from pathlib import Path
 import sys
@@ -13,6 +14,11 @@ sys.path.insert(0, str(SCRIPTS))
 import mobile_rollout_brake as brake
 
 FIX = "Fixed pendant audio loss when the device reconnects."
+# Play's own wording for the two review modes it has switched between since October 2026.
+HELD_REQUIRED = (
+    "Changes cannot be sent for review automatically. Please set the query parameter changesNotSentForReview to true."
+)
+HELD_REFUSED = "Changes are sent for review automatically. The query parameter changesNotSentForReview must not be set."
 
 
 class Request:
@@ -29,13 +35,13 @@ class FakePlay:
         self.live = {
             "track": "production",
             "releases": [
-                {"versionCodes": ["1460"], "status": "completed", "name": "old"},
+                {"versionCodes": ["1460"], "status": "completed", "name": "1.0.567 (g:6a94c400,n:-00)"},
                 {"versionCodes": ["1471"], "status": status, "userFraction": 0.1, "name": "1.0.568"},
             ],
         }
         self.calls = []
         self.pending = None
-        self.held_pending = None
+        self.held_required = False
         self.mismatch = False
         self.update_mismatch = False
         self.fraction_mismatch = False
@@ -80,12 +86,13 @@ class FakePlay:
         request = Request(lambda: {})
 
         def execute():
+            held = parse_qs(urlsplit(request.uri).query).get("changesNotSentForReview") == ["true"]
+            if held is not self.held_required:
+                error = RuntimeError(HELD_REQUIRED if self.held_required else HELD_REFUSED)
+                error.resp = Mock(status=400)
+                raise error
             if not self.mismatch:
-                query = parse_qs(urlsplit(request.uri).query)
-                if query.get("changesNotSentForReview") == ["true"]:
-                    self.held_pending = copy.deepcopy(self.pending)
-                else:
-                    self.live = copy.deepcopy(self.pending)
+                self.live = copy.deepcopy(self.pending)
             return {}
 
         request.fn = execute
@@ -104,21 +111,24 @@ class FakePlay:
 
 
 class BrakeTests(unittest.TestCase):
-    def run_action(self, play, action="halt", code="1471", confirm="brake", held_mode=False):
-        with patch.object(brake.promote, "CHANGES_NOT_SENT_FOR_REVIEW", held_mode):
-            return brake.run_brake(
-                action, code, confirm, edit_factory=lambda: (play, "original"), quiescence_check=lambda: None
-            )
+    def setUp(self):
+        self.installs = patch.object(brake.train, "_android_installs", return_value=({}, 1000)).start()
+        patch.dict(brake.os.environ, {"ANDROID_SUBMIT_ALLOWED_BUILD": "1.0.569/1477"}).start()
+        self.addCleanup(patch.stopall)
 
-    def test_non_held_halt_preserves_everything_except_status_and_reads_fresh_edit(self):
+    def run_action(self, play, action="halt", code="1471", confirm="brake"):
+        return brake.run_brake(
+            action, code, confirm, edit_factory=lambda: (play, "original"), quiescence_check=lambda: None
+        )
+
+    def test_halt_preserves_everything_except_status_and_reads_fresh_edit(self):
         play = FakePlay()
         expected = copy.deepcopy(play.live)
         expected["releases"][1]["status"] = "halted"
-        with patch.object(brake.promote, "CHANGES_NOT_SENT_FOR_REVIEW", False):
-            self.assertEqual(
-                self.run_action(play),
-                "BRAKE_RESULT action=halt versionCode=1471 status_before=inProgress status_after=halted userFraction=0.1",
-            )
+        self.assertEqual(
+            self.run_action(play),
+            "BRAKE_RESULT action=halt versionCode=1471 status_before=inProgress status_after=halted userFraction=0.1",
+        )
         self.assertEqual(play.live, expected)
         self.assertEqual([name for name, _ in play.calls], ["get", "update", "commit", "insert", "get", "delete"])
         self.assertEqual(play.calls[-2][1]["editId"], "readback")
@@ -131,22 +141,22 @@ class BrakeTests(unittest.TestCase):
             if "track" in args:
                 self.assertEqual(args["track"], "production")
 
-    def test_held_mode_fails_closed_before_opening_halt_or_resume_edit(self):
-        for action, status in [("halt", "inProgress"), ("resume", "halted")]:
+    def test_play_requiring_manual_review_commits_nothing_and_points_to_the_console(self):
+        for action, status in [("halt", "inProgress"), ("resume", "halted"), ("stage", "halted")]:
             with self.subTest(action=action):
-                play = FakePlay(status)
-                edit_factory = Mock(return_value=(play, "original"))
-                with patch.object(brake.promote, "CHANGES_NOT_SENT_FOR_REVIEW", True):
-                    with self.assertRaisesRegex(brake.BrakeError, "Test and release.*verify the live track"):
-                        brake.run_brake(
-                            action,
-                            "1471",
-                            "brake",
-                            edit_factory=edit_factory,
-                            quiescence_check=lambda: None,
-                        )
-                edit_factory.assert_not_called()
-                self.assertEqual(play.calls, [])
+                play = self.halted_play() if action == "stage" else FakePlay(status)
+                play.held_required = True
+                live_before = copy.deepcopy(play.live)
+                with self.assertRaisesRegex(brake.BrakeError, "nothing was committed.*verify the live track"):
+                    self.stage(play) if action == "stage" else self.run_action(play, action)
+                self.assertEqual(play.live, live_before)
+                self.assertEqual([name for name, _ in play.calls][-2:], ["commit", "delete"])
+
+    def test_other_commit_errors_are_not_reported_as_manual_review(self):
+        play = FakePlay()
+        play.commit = Mock(return_value=Request(Mock(side_effect=TimeoutError())))
+        with self.assertRaises(TimeoutError):
+            self.run_action(play)
 
     def test_status_never_updates_or_commits(self):
         play = FakePlay()
@@ -233,18 +243,17 @@ class BrakeTests(unittest.TestCase):
         ]
         return play
 
-    def stage(self, play, code="1477", fraction="0.01", supersedes="1471", confirm="brake", held_mode=False):
-        with patch.object(brake.promote, "CHANGES_NOT_SENT_FOR_REVIEW", held_mode):
-            return brake.run_brake(
-                "stage",
-                code,
-                confirm,
-                user_fraction=fraction,
-                supersedes=supersedes,
-                notes_line=f"  {FIX}  ",
-                edit_factory=lambda: (play, "original"),
-                quiescence_check=lambda: None,
-            )
+    def stage(self, play, code="1477", fraction="0.01", supersedes="1471", confirm="brake"):
+        return brake.run_brake(
+            "stage",
+            code,
+            confirm,
+            user_fraction=fraction,
+            supersedes=supersedes,
+            notes_line=f"  {FIX}  ",
+            edit_factory=lambda: (play, "original"),
+            quiescence_check=lambda: None,
+        )
 
     def test_stage_replaces_only_halted_release_at_requested_fraction(self):
         play = self.halted_play()
@@ -257,7 +266,7 @@ class BrakeTests(unittest.TestCase):
         self.assertEqual(staged["versionCodes"], ["1477"])
         self.assertEqual(staged["status"], "inProgress")
         self.assertEqual(staged["userFraction"], 0.01)
-        self.assertRegex(staged["name"], r"^1\.0\.569 \(gate \d{4}-\d{2}-\d{2}-\d{4}\)$")
+        self.assertRegex(staged["name"], r"^1\.0\.569 \(g:[0-9a-f]{8},n:-\)$")
         self.assertIsNotNone(brake.train._gate_receipt_dt(staged["name"]))
         self.assertEqual(
             staged["releaseNotes"],
@@ -276,17 +285,66 @@ class BrakeTests(unittest.TestCase):
         self.assertNotIn("changesNotSentForReview", parse_qs(urlsplit(play.commit_request.uri).query))
         self.assertEqual([args["track"] for name, args in play.calls if name == "update"], ["production"])
 
-    def test_held_stage_commit_remains_pending_instead_of_changing_live_track(self):
+    def test_stage_keeps_the_weekly_limit_and_the_exception_lifts_it(self):
+        yesterday = datetime.now(timezone.utc) - timedelta(days=1)
+        for label, name, installs in (
+            ("wide release began yesterday", f"1.0.567 (g:{int(yesterday.timestamp()):08x},n:-00)", {}),
+            ("halted release reached many phones", "1.0.567 (g:6a94c400,n:-00)", {1471: 51}),
+        ):
+            for value, allowed in (
+                (None, False),
+                ("unset", False),
+                ("1.0.569/1478>crash: the app closes on start", False),
+                ("1.0.569/1477>new design", False),
+                ("1.0.569/1477>crash: the app closes on start", True),
+            ):
+                with self.subTest(label, value=value):
+                    play = self.halted_play()
+                    play.live["releases"][0]["name"] = name
+                    self.installs.return_value = (installs, 1000)
+                    with patch.dict(brake.os.environ, {"ANDROID_WEEKLY_EXCEPTION": value} if value else {}):
+                        if allowed:
+                            self.assertIn("status_after=inProgress", self.stage(play))
+                            continue
+                        with self.assertRaisesRegex(brake.BrakeError, "^weekly limit: "):
+                            self.stage(play)
+                    self.assertEqual([call for call, _ in play.calls], ["get", "get", "get", "delete"])
+
+    def test_only_stage_needs_the_exact_allowed_build(self):
+        for value in ("", "unset", "1.0.569/1478"):
+            play = self.halted_play()
+            with self.subTest(value=value), patch.dict(brake.os.environ, {"ANDROID_SUBMIT_ALLOWED_BUILD": value}):
+                with self.assertRaisesRegex(brake.BrakeError, "^ANDROID_SUBMIT_ALLOWED_BUILD is "):
+                    self.stage(play)
+                self.assertEqual([call for call, _ in play.calls], ["get", "get", "get", "delete"])
+                self.assertIn("status_after=halted", self.run_action(FakePlay()))
+                self.assertIn("status_after=inProgress", self.run_action(FakePlay("halted"), "resume"))
+
+    def test_stage_accepts_a_recorded_start_for_the_halted_release(self):
         play = self.halted_play()
-        live_before = copy.deepcopy(play.live)
+        self.installs.return_value = ({1471: 51}, 1000)
+        with patch.dict(brake.os.environ, {"ANDROID_RELEASE_STARTED": "1.0.568/1471@2026-11-01T10:00Z"}):
+            self.assertIn("status_after=inProgress", self.stage(play))
 
-        with self.assertRaisesRegex(brake.BrakeError, "post-commit production readback mismatch"):
-            self.stage(play, held_mode=True)
+    def test_weekly_limit_never_blocks_halt_resume_or_status(self):
+        self.installs.side_effect = AssertionError("the limit must not run")
+        with patch.object(brake.train, "android_weekly_hold", side_effect=AssertionError("the limit must not run")):
+            self.assertIn("status_after=halted", self.run_action(FakePlay()))
+            self.assertIn("status_after=inProgress", self.run_action(FakePlay("halted"), "resume"))
+            self.assertIn("status_after=inProgress", self.run_action(FakePlay(), "status", confirm=""))
 
-        self.assertEqual(play.live, live_before)
-        self.assertIsNotNone(play.held_pending)
-        self.assertEqual(play.held_pending["releases"][1]["versionCodes"], ["1477"])
-        self.assertEqual(play.held_pending["releases"][1]["status"], "inProgress")
+    def test_codemagic_declares_every_brake_input(self):
+        text = (SCRIPTS.parents[1] / "codemagic.yaml").read_text(encoding="utf-8")
+        workflow = text.split("\n  android-rollout-brake:\n")[1].split("\n    scripts:\n")[0]
+        for name in (
+            "BRAKE_NOTES_LINE",
+            "ANDROID_WEEKLY_EXCEPTION",
+            "ANDROID_RELEASE_STARTED",
+            "ANDROID_SUBMIT_ALLOWED_BUILD",
+        ):
+            self.assertIn(f'        {name}: "unset"', workflow)
+        with self.assertRaisesRegex(brake.BrakeError, "BRAKE_NOTES_LINE"):
+            brake.run_brake("stage", "1477", "brake", user_fraction="0.01", supersedes="1471", notes_line="unset")
 
     def test_stage_refuses_unless_superseded_release_is_halted(self):
         for status in ["inProgress", "completed", "draft"]:
@@ -341,17 +399,16 @@ class BrakeTests(unittest.TestCase):
         first = "a" * 320
         last = "b" * 150
         play.live["releases"][1]["releaseNotes"] = [{"language": "en-US", "text": f"{first}; {last}"}]
-        with patch.object(brake.promote, "CHANGES_NOT_SENT_FOR_REVIEW", False):
-            brake.run_brake(
-                "stage",
-                "1477",
-                "brake",
-                user_fraction="0.01",
-                supersedes="1471",
-                notes_line="Fixes audio loss when your Omi reconnects",
-                edit_factory=lambda: (play, "original"),
-                quiescence_check=lambda: None,
-            )
+        brake.run_brake(
+            "stage",
+            "1477",
+            "brake",
+            user_fraction="0.01",
+            supersedes="1471",
+            notes_line="Fixes audio loss when your Omi reconnects",
+            edit_factory=lambda: (play, "original"),
+            quiescence_check=lambda: None,
+        )
         self.assertEqual(
             play.live["releases"][1]["releaseNotes"],
             [{"language": "en-US", "text": f"{first}; Fixes audio loss when your Omi reconnects"}],
@@ -409,10 +466,93 @@ class BrakeTests(unittest.TestCase):
             paths.append(path)
             return {"workflow_runs": [{"status": "completed"}]} if "/runs?" in path else {"state": "disabled_manually"}
 
-        brake.require_quiesced_writers(fetch)
+        scheduler_reads = []
+
+        def scheduler_fetch():
+            scheduler_reads.append("app-review-config-sweep-hourly")
+            return {"state": "PAUSED"}
+
+        brake.require_quiesced_writers(fetch, scheduler_fetch)
         self.assertEqual(len(paths), 4)
+        self.assertEqual(scheduler_reads, ["app-review-config-sweep-hourly"])
         for workflow in ["mobile_rollout_watch.yml", "mobile_daily_train.yml"]:
             self.assertIn(f"actions/workflows/{workflow}", paths)
+
+    def test_scheduler_pause_check_uses_cloud_scheduler_scope_and_exact_job_request(self):
+        response = Mock()
+        response.json.return_value = {"state": "PAUSED"}
+        with patch.dict(brake.os.environ, {"GCLOUD_SERVICE_ACCOUNT_CREDENTIALS": '{"type":"service_account"}'}):
+            with patch(
+                "google.oauth2.service_account.Credentials.from_service_account_info", return_value=object()
+            ) as credentials_factory:
+                with patch("google.auth.transport.requests.AuthorizedSession") as session_factory:
+                    session_factory.return_value.get.return_value = response
+
+                    self.assertEqual(brake.scheduler_job_json(), {"state": "PAUSED"})
+
+        credentials_factory.assert_called_once_with(
+            {"type": "service_account"},
+            scopes=["https://www.googleapis.com/auth/cloud-scheduler"],
+        )
+        session_factory.assert_called_once_with(credentials_factory.return_value)
+        session_factory.return_value.get.assert_called_once_with(
+            "https://cloudscheduler.googleapis.com/v1/projects/based-hardware/locations/us-central1/"
+            "jobs/app-review-config-sweep-hourly",
+            timeout=30,
+        )
+        response.raise_for_status.assert_called_once_with()
+
+    def test_scheduler_pause_check_without_existing_identity_fails_closed(self):
+        with patch.dict(brake.os.environ, {"GCLOUD_SERVICE_ACCOUNT_CREDENTIALS": ""}):
+            with self.assertRaisesRegex(brake.BrakeError, "cannot verify app-review-config-sweep-hourly"):
+                brake.scheduler_job_json()
+
+    def test_scheduler_pause_check_fails_closed_for_unverified_responses(self):
+        cases = (
+            (RuntimeError("403 forbidden"), {"state": "PAUSED"}),
+            (None, ValueError("invalid JSON")),
+            (None, ["PAUSED"]),
+        )
+        for status_error, body in cases:
+            with self.subTest(status_error=status_error, body=body):
+                response = Mock()
+                response.raise_for_status.side_effect = status_error
+                if isinstance(body, Exception):
+                    response.json.side_effect = body
+                else:
+                    response.json.return_value = body
+                with patch.dict(brake.os.environ, {"GCLOUD_SERVICE_ACCOUNT_CREDENTIALS": '{"type":"service_account"}'}):
+                    with patch(
+                        "google.oauth2.service_account.Credentials.from_service_account_info", return_value=object()
+                    ):
+                        with patch("google.auth.transport.requests.AuthorizedSession") as session_factory:
+                            session_factory.return_value.get.return_value = response
+
+                            with self.assertRaisesRegex(
+                                brake.BrakeError, "cannot verify app-review-config-sweep-hourly"
+                            ):
+                                brake.scheduler_job_json()
+
+    def test_default_quiescence_helpers_are_resolved_at_call_time(self):
+        paths = []
+
+        def fetch(path):
+            paths.append(path)
+            return {"workflow_runs": []} if "/runs?" in path else {"state": "disabled_manually"}
+
+        with patch.object(brake, "github_json", side_effect=fetch):
+            with patch.object(brake, "scheduler_job_json", return_value={"state": "PAUSED"}) as scheduler:
+                brake.require_quiesced_writers()
+
+        self.assertEqual(len(paths), 4)
+        scheduler.assert_called_once_with()
+
+    def test_active_app_review_scheduler_refuses_to_open_a_play_edit(self):
+        def fetch(path):
+            return {"workflow_runs": [{"status": "completed"}]} if "/runs?" in path else {"state": "disabled_manually"}
+
+        with self.assertRaisesRegex(brake.BrakeError, "app-review-config-sweep-hourly"):
+            brake.require_quiesced_writers(fetch, lambda: {"state": "ENABLED"})
 
     def test_active_unknown_or_unavailable_writers_refuse(self):
         for state in [{"state": "active"}, {}, {"state": "disabled_inactivity"}]:

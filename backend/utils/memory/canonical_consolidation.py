@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from datetime import datetime
 from dataclasses import dataclass, field
 from google.cloud.firestore_v1 import FieldFilter, transactional
@@ -19,6 +20,7 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, model_validator
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.legal_holds import assert_no_destructive_operation_transaction
+from database.conversation_effect_fence import ConversationEffectSource
 from database.memory_apply_store import apply_long_term_patch_firestore, require_canonical_intake_enabled
 from models.memory_evidence import SourceState
 from models.memory_apply import (
@@ -37,6 +39,8 @@ from models.memory_promotion import PromotionGraphPlan, build_promotion_admissio
 from models.product_memory import MemoryItem, MemoryItemStatus, MemoryLayer, ProcessingState
 from models.product_memory import RESTRICTED_SENSITIVITY_LABELS, undecided_visible
 from utils.observability.fallback import record_fallback
+from config.llm_spend import memory_model_call_reuse_enabled
+from utils.observability import memory_call_reuse
 from utils.log_sanitizer import sanitize_pii
 from utils.memory.memory_system import ensure_canonical_apply_control_state
 from utils.memory.canonical_required_processing import (
@@ -340,6 +344,7 @@ def apply_consolidation_decision(
     now: datetime,
     db_client: Any,
     quarantine: bool = False,
+    effect_source: ConversationEffectSource | None = None,
 ) -> List[str]:
     """Atomically settle one source item, including LT graph assertion/supersedes."""
     source = pending_by_id.get(decision.source_memory_id)
@@ -417,6 +422,7 @@ def apply_consolidation_decision(
             operation_id=operation.operation_id,
             patch_payload=patch_payload,
             proposed_operation=operation,
+            effect_source=effect_source,
             db_client=db_client,
         )
         if result.status != ApplyStatus.retryable_head_mismatch:
@@ -602,8 +608,11 @@ def complete_required_intake(uid, *, db_client, now, run_id, limit=25, job_budge
     return report
 
 
+MAX_OBSERVATIONS = 25
+
+
 class ObservationIntakeBatch(BaseModel):
-    decisions: List[ConsolidationAgentDecision] = Field(max_length=25)
+    decisions: List[ConsolidationAgentDecision] = Field(max_length=MAX_OBSERVATIONS)
 
 
 @dataclass
@@ -612,8 +621,60 @@ class ObservationIntakeCompletion(RequiredIntakeCompletion):
     error_code: Optional[str] = None
 
 
+def _parse_observation_intake(
+    content: Any, items: List[MemoryItem]
+) -> tuple[List[ConsolidationAgentDecision], Optional[Literal['json', 'schema', 'empty']]]:
+    if not isinstance(content, str) or not content.strip():
+        return [], 'empty'
+    # Keep the outer container intact, including a bare list so validation can
+    # reject it. Decode one complete value and allow trailing prose.
+    start = re.search(r'\{(?=\s*(?:"|\}|$))|\[(?=\s*(?:\{|\[|"|\]|$))', content)
+    if start is None:
+        return [], 'json'
+    try:
+        payload, _ = json.JSONDecoder().raw_decode(content, start.start())
+    except (ValueError, RecursionError):
+        return [], 'json'
+    by_id = {item.memory_id: item for item in items}
+    try:
+        batch = ObservationIntakeBatch.model_validate(payload)
+        returned_ids = {decision.source_memory_id for decision in batch.decisions}
+        if len(batch.decisions) != len(items) or len(returned_ids) != len(items) or returned_ids != set(by_id):
+            return [], 'schema'
+        for decision in batch.decisions:
+            _validate_observation_decision(by_id[decision.source_memory_id], decision)
+    except ValueError:
+        if len(items) > 1 and len(by_id) == len(items) and memory_model_call_reuse_enabled():
+            return _valid_siblings(payload, by_id), 'schema'
+        return [], 'schema'
+    return batch.decisions, None
+
+
+def _valid_siblings(payload: Any, by_id: dict[str, MemoryItem]) -> list[ConsolidationAgentDecision]:
+    """Keep independently valid rows only when every requested id appears exactly once."""
+    rows = payload.get('decisions') if isinstance(payload, dict) else None
+    if not isinstance(rows, list) or len(rows) > MAX_OBSERVATIONS or len(rows) != len(by_id):
+        return []
+    ids = {
+        row['source_memory_id']
+        for row in rows
+        if isinstance(row, dict) and isinstance(row.get('source_memory_id'), str)
+    }
+    if ids != set(by_id):
+        return []
+    valid = []
+    for row in rows:
+        try:
+            decision = ConsolidationAgentDecision.model_validate(row)
+            _validate_observation_decision(by_id[decision.source_memory_id], decision)
+        except ValueError:
+            continue
+        valid.append(decision)
+    return valid
+
+
 def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[ConsolidationAgentDecision]:
-    """Bound each provider request; split large partitions without dropping items."""
+    """Bound provider requests and recover invalid responses without dropping items."""
     # Lazy: provider stack stays out of capture/read-only imports.
     from langchain_core.output_parsers import PydanticOutputParser
 
@@ -643,7 +704,10 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
         'Age alone is never grounds to reject or archive. Preserve captured content on promotion. '
         'Do not infer recurrence from one observation. Do not create references, merge, replace '
         'or supersede: those are independently verified Dream cleanup work. '
-        'Use reconciliation=create and exact evidence_ids. Never change the source subject.\n'
+        'Use reconciliation=create for every route. For promote, provide memory_text, exact evidence_ids, '
+        'basis_for_memory explicit or recurring, the matching source subject_entity_id, a predicate, '
+        'and high confidence with relationship_to_user/aboutness paired as self/primary_user, '
+        'owned_work/user_owned_project, or adopted/user_relationship; otherwise use review, archive, or reject.\n'
         + parser.get_format_instructions()
     )
     payload = json.dumps(
@@ -659,6 +723,8 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
         ],
         default=str,
     )
+    parsed = []
+    retry_reason = 'capacity'
     if len(payload.encode()) > 64_000:
         log = logging.getLogger(__name__)
         oversized = len(items) == 1
@@ -683,22 +749,56 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
                     rationale='Observation exceeds the bounded intake context; owner review required.',
                 )
             ]
-        middle = len(items) // 2
-        return (
-            decisions
-            + plan_observation_intake(items[:middle], llm=llm)
-            + plan_observation_intake(items[middle:], llm=llm)
+    else:
+        llm = llm if llm is not None else get_llm('memory_l2', request_timeout=60, max_retries=0)
+        response = llm.invoke(
+            [
+                {'role': 'system', 'content': prompt},
+                {'role': 'user', 'content': payload},
+            ]
         )
-    response = (llm if llm is not None else get_llm('memory_l2', request_timeout=60, max_retries=0)).invoke(
-        [
-            {'role': 'system', 'content': prompt},
-            {'role': 'user', 'content': payload},
-        ]
-    )
-    content = response.content
-    if not isinstance(content, str):
-        raise ValueError('observation_intake_non_text_response')
-    return decisions + parser.parse(content).decisions
+        parsed, parse_error = _parse_observation_intake(response.content, items)
+        if parse_error is None:
+            return decisions + parsed
+        retry_reason = parse_error if memory_model_call_reuse_enabled() else 'disabled'
+        log = logging.getLogger(__name__)
+        singleton = len(items) == 1
+        record_fallback(
+            component='memory_analytics',
+            from_mode='observation_intake',
+            to_mode='owner_review' if singleton else 'bounded_partitions',
+            reason='unavailable',
+            outcome='degraded',
+            log=log,
+        )
+        log.warning(
+            'event=memory_observation_intake outcome=%s parse=%s item_count=%d',
+            'review' if singleton else 'split',
+            parse_error,
+            len(items),
+        )
+        if singleton:
+            return decisions + [
+                ConsolidationAgentDecision(
+                    source_memory_id=items[0].memory_id,
+                    route='review',
+                    rationale='unparseable intake output',
+                )
+            ]
+
+    # Keep the same split, order and retry budget for each failed half.
+    # An intact sibling costs no second call. Nothing is written until
+    # _settle_observation_intake validates the entire recovered partition.
+    middle = len(items) // 2
+    by_id = {decision.source_memory_id: decision for decision in parsed}
+    for half in (items[:middle], items[middle:]):
+        if all(item.memory_id in by_id for item in half):
+            memory_call_reuse.record('memory-l2', 'reused')
+            decisions.extend(by_id[item.memory_id] for item in half)
+        else:
+            memory_call_reuse.record('memory-l2', retry_reason)
+            decisions.extend(plan_observation_intake(half, llm=llm))
+    return decisions
 
 
 def _validate_observation_decision(item: MemoryItem, decision: ConsolidationAgentDecision) -> None:
@@ -757,7 +857,7 @@ def _load_observation_intake(uid, memory_ids, *, db_client):
     return control, items
 
 
-def _settle_observation_intake(uid, context, decisions, report, *, db_client, now, run_id):
+def _settle_observation_intake(uid, context, decisions, report, *, db_client, now, run_id, effect_source=None):
     control, items = context
     by_id = {item.memory_id: item for item in items}
     if len(decisions) != len(items) or {d.source_memory_id for d in decisions} != set(by_id):
@@ -784,6 +884,7 @@ def _settle_observation_intake(uid, context, decisions, report, *, db_client, no
             run_id=run_id,
             now=now,
             db_client=db_client,
+            **({"effect_source": effect_source} if effect_source is not None else {}),
         )
         if decision.route == 'promote':
             report.promoted_memory_ids.append(source.memory_id)
@@ -811,7 +912,7 @@ def observation_intake_enabled() -> bool:
     return os.getenv('MEMORY_OBSERVATION_INTAKE_ENABLED', 'true').strip().lower() not in {'0', 'false', 'off', 'no'}
 
 
-def complete_observation_intake(uid, *, memory_ids, db_client, now, run_id, planner=None):
+def complete_observation_intake(uid, *, memory_ids, db_client, now, run_id, planner=None, effect_source=None):
     """Route committed observations independently of Dream cleanup eligibility.
 
     The extraction caller is already a synchronous postprocessing leaf. Expiry
@@ -821,14 +922,23 @@ def complete_observation_intake(uid, *, memory_ids, db_client, now, run_id, plan
     report = ObservationIntakeCompletion(uid=uid)
     if not observation_intake_enabled():
         return report
-    ids = list(dict.fromkeys(memory_ids))[:25]
+    ids = list(dict.fromkeys(memory_ids))[:MAX_OBSERVATIONS]
     if not ids:
         return report
     try:
         context = _load_observation_intake(uid, ids, db_client=db_client)
         if context[1]:
             decisions = (planner or plan_observation_intake)(context[1])
-            _settle_observation_intake(uid, context, decisions, report, db_client=db_client, now=now, run_id=run_id)
+            _settle_observation_intake(
+                uid,
+                context,
+                decisions,
+                report,
+                db_client=db_client,
+                now=now,
+                run_id=run_id,
+                effect_source=effect_source,
+            )
     except Exception as exc:
         _observation_intake_failed(report, ids, exc)
     return report

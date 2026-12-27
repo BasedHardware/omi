@@ -403,7 +403,6 @@ def test_silent_worker_http_replay_uses_real_claim_fanout_and_completion(store, 
     for name in [
         'smart_merge_step',
         'trigger_external_integrations',
-        '_episode_after_finalization',
         'resolve_frame_request_authority',
     ]:
         monkeypatch.setattr(finalizer, name, AsyncMock(side_effect=AssertionError('silent replay escaped')))

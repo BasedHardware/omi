@@ -32,7 +32,9 @@ def test_net_is_gross_plus_signed_credits_and_predecessor_is_excluded():
             {"table": CURRENT_BILLING_TABLE, "gross": "10.00", "credits": "-2.50"},
             {"table": CURRENT_BILLING_TABLE, "gross": "4.00", "credits": "0.50"},
             {"table": PREDECESSOR_BILLING_TABLE, "gross": "999.00", "credits": "-100.00"},
-        ]
+        ],
+        current_table=CURRENT_BILLING_TABLE,
+        predecessor_table=PREDECESSOR_BILLING_TABLE,
     )
     assert totals == {
         "gross": Decimal("14.00"),

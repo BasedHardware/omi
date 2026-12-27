@@ -6,6 +6,7 @@ import uuid
 
 import pytest
 
+from tests.unit.fixtures.live_stt_registry import enabled_live_targets
 from fakes.firestore import get_mock_firestore, read_conversation
 from fakes.stt import fake_suggested_transcript_event, install_streaming_stt_fake
 from listen_test_helpers import (
@@ -273,7 +274,7 @@ def test_listen_client_conversation_id_never_resumes_global_conversation(client,
     def stale_global_lookup(_uid):
         raise AssertionError(f"identified listen must not resume stale global conversation {stale_conversation['id']}")
 
-    monkeypatch.setattr(listen_conversations, "retrieve_in_progress_conversation", stale_global_lookup)
+    monkeypatch.setattr(listen_conversations, "conversation_to_resume", stale_global_lookup)
 
     with client.websocket_connect(
         "/v4/web/listen?"
@@ -430,6 +431,7 @@ def test_web_listen_streaming_stt_send_failure_fails_over_and_the_session_surviv
     replacement socket in the same flush, a transcript flows from it, and the
     client socket never sees ``stt_failed``.
     """
+    enabled_live_targets(monkeypatch)
     from utils.stt.streaming import STTService
     from utils.stt import streaming as st
     from utils.stt.provider_resilience import ProviderCircuitBreaker

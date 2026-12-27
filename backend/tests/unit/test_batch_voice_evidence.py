@@ -232,6 +232,33 @@ def test_full_32_label_float32_payload_fits_64k_without_precision_truncation():
     assert schema.decode(body) == data
 
 
+def test_excluded_turns_only_veto_overlap_inside_the_recording():
+    wav = audio_unit(1, b'\x01\x00' * (4 * 16000)).wav
+    turns = [
+        {'speaker': 'SPEAKER_00', 'start': 0, 'end': 4},
+        {'speaker': 'SPEAKER_01', 'start': 3, 'end': 4.005},
+        {'speaker': 'SPEAKER_02', 'start': 4.005, 'end': 4.01},
+    ]
+    windows = {}
+    extract = Mock(return_value=VECTOR)
+    payload = schema.extract(
+        wav, turns, 1, extract, exclude_labels={'SPEAKER_01', 'SPEAKER_02'}, measured_windows=windows
+    )
+    assert [(row['label'], row['seconds']) for row in payload['labels']] == [('SPEAKER_00', 3)]
+    assert windows == {'SPEAKER_00': [(1, 4)]}
+    extract.assert_called_once()
+
+
+@pytest.mark.parametrize('start, end, excluded', [(3, 4.005, False), (3, float('inf'), True), (5, 4, True)])
+def test_invalid_voice_clocks_still_fail_before_embedding(start, end, excluded):
+    wav = audio_unit(1, b'\x01\x00' * (4 * 16000)).wav
+    extract = Mock(return_value=VECTOR)
+    turns = [{'speaker': 'SPEAKER_00', 'start': start, 'end': end}]
+    with pytest.raises(ValueError, match='invalid diarization clocks'):
+        schema.extract(wav, turns, 1, extract, exclude_labels={'SPEAKER_00'} if excluded else set())
+    extract.assert_not_called()
+
+
 def test_exclusive_union_measures_once_and_never_embeds_overlap():
     wav = audio_unit(1, b'\x01\x00' * (10 * 16000)).wav
     turns = [
@@ -329,6 +356,52 @@ def fixture_conversation(units):
             for i, unit in enumerate(units)
         ],
     )
+
+
+def v3_source_evidence():
+    store, artifacts, objects, capture = state()
+    item, _ = persist(store, artifacts, capture, upload=False)
+    source_id = 'synthetic-recording'
+    source = {'claims': [{'conversation_id': CID, 'start': capture, 'end': capture + 11}]}
+    store.client.rows[('users', UID, 'conversations', source_id)] = source
+    target = store.client.rows[('users', UID, 'conversations', CID)]
+    target['v3_recording_ids'] = [source_id]
+    result = store.client.rows[(NS + '_results', item.segment_id)]
+    result['projection_parts']['0']['conversation_id'] = source_id
+    uri = artifacts.persist_voice_evidence(item, payload(capture))
+    db.publish(store, item, uri, source_id)
+    conversation = fixture_conversation([item.segment_id])
+    conversation.v3_recording_ids = [source_id]
+    return store, artifacts, objects, conversation, source, target, result, capture
+
+
+@pytest.mark.parametrize('restriction', [None, 'partial', 'sibling', 'deleted_span', 'locked', 'shared', 'unlinked'])
+def test_v3_vectors_require_exclusive_whole_unit_claim(monkeypatch, restriction):
+    monkeypatch.setenv(flags.FINAL_PASS_V3_SOURCES_ENV, 'true')
+    store, artifacts, objects, conversation, source, target, result, capture = v3_source_evidence()
+    if restriction == 'partial':
+        source['claims'][0]['end'] = capture + 5
+    elif restriction == 'sibling':
+        source['claims'].append({'conversation_id': 'sibling', 'start': capture + 1, 'end': capture + 2})
+    elif restriction == 'deleted_span':
+        source['deleted_spans'] = [{'start': capture + 1, 'end': capture + 2}]
+    elif restriction == 'locked':
+        source['is_locked'] = True
+    elif restriction == 'shared':
+        result['projection_parts']['0']['size_rollover_outputs'] = [{'conversation_id': 'sibling'}]
+    elif restriction == 'unlinked':
+        target['v3_recording_ids'] = []
+    vectors, _, _ = evidence.load_vectors(UID, conversation, time.monotonic() + 10, store=store, artifacts=artifacts)
+    assert set(vectors) == ({'s0'} if restriction is None else set())
+    assert objects.downloads == (1 if restriction is None else 0)
+
+
+def test_v3_claim_revoked_during_download_refuses_projection(monkeypatch):
+    monkeypatch.setenv(flags.FINAL_PASS_V3_SOURCES_ENV, 'true')
+    store, artifacts, objects, conversation, source, _, _, _ = v3_source_evidence()
+    objects.after_download = lambda: source.update(claims=[])
+    with pytest.raises(PermissionError, match='voice evidence revoked'):
+        evidence.load_vectors(UID, conversation, time.monotonic() + 10, store=store, artifacts=artifacts)
 
 
 def test_materialized_centroid_copies_are_bounded_by_labels_not_sentence_count(monkeypatch):

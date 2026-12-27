@@ -1,17 +1,18 @@
 import threading
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 from cachetools import TTLCache
 
 from database._client import db as firestore_db
 from database.auth import get_user_name
 from models.knowledge_ledger_policy import (
+    LEDGER_SCHEMA_VERSION,
     PROFILE_CHARACTER_BUDGET,
+    is_prompt_memory_eligible,
+    is_prompt_memory_visible as _is_prompt_visible,
     render_bounded_profile,
 )
 from models.memories import Memory, MemoryDB
-from models.product_memory import MemoryKind, MemorySubjectScope
-from utils.memory.knowledge_ledger import LEDGER_SCHEMA_VERSION
 from utils.memory.knowledge_ledger_migration import read_ledger_migration_completion
 from utils.memory.memory_service import MemoryService
 import logging
@@ -94,59 +95,9 @@ def _render_legacy_prompt_context(
 
 def _render_ledger_prompt_context(user_name: Optional[str], rows: List[MemoryDB]) -> str:
     """Render current slotted self-facts."""
-    facts = [
-        row
-        for row in rows
-        if row.kind == MemoryKind.fact
-        and row.subject_scope == MemorySubjectScope.primary_user
-        and row.intent_backed
-        and row.user_review is not False
-        and row.invalid_at is None
-        and row.slot
-        and row.content.strip()
-    ]
+    facts = [row for row in rows if is_prompt_memory_eligible(row)]
     profile = render_bounded_profile(facts, character_budget=PROFILE_CHARACTER_BUDGET)
     return f"Current profile for {user_name or 'the user'}:\n{profile or '(no current slotted facts)'}\n"
-
-
-def safe_create_memory(memory_data: Dict[str, Any]) -> MemoryDB:
-    """Safely create a MemoryDB instance handling legacy categories"""
-    try:
-        return MemoryDB(**memory_data)
-    except Exception as e:
-        # Handle legacy category conversion if needed
-        if 'category' in memory_data and isinstance(memory_data['category'], str):
-            # Make a copy to avoid modifying the original data
-            fixed_data: Dict[str, Any] = dict(memory_data)
-            # Set a default/fallback category if the category is causing issues
-            if 'category' in str(e):
-                # Use a safe default category
-                if memory_data['category'] in [
-                    'core',
-                    'hobbies',
-                    'lifestyle',
-                    'interests',
-                    'work',
-                    'skills',
-                    'learnings',
-                ]:
-                    fixed_data['category'] = 'interesting'
-                else:
-                    fixed_data['category'] = 'system'
-                return MemoryDB(**fixed_data)
-        # If we couldn't fix it, re-raise the exception
-        raise
-
-
-def _is_prompt_visible(memory: MemoryDB) -> bool:
-    """Rejected, pending-review, locked, and invalidated rows stay out of prompts."""
-    if memory.is_locked:
-        return False
-    if memory.user_review is False:
-        return False
-    if memory.invalid_at is not None:
-        return False
-    return True
 
 
 def get_prompt_data(

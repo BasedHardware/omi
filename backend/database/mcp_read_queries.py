@@ -11,7 +11,22 @@ def _desc(path: str) -> FirestoreIndexField:
     return FirestoreIndexField(path, order='DESCENDING')
 
 
+# What the deletion rule reads from a card (utils/conversations/media_disclosure.py). No response carries these.
+MCP_DELETION_RULE_FIELD_PATHS = (
+    'v3_recording_ids',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+    'v3_derived',
+    'capture_time_trust',
+    'manual_end',
+    'client_device_id',
+    'device_key',
+    'capture_device_key',
+    'early_recording_opened',
+)
 MCP_CONVERSATION_CARD_FIELD_PATHS = (
+    *MCP_DELETION_RULE_FIELD_PATHS,
+    'recording',
     'id',
     'status',
     'discarded',
@@ -26,6 +41,8 @@ MCP_CONVERSATION_CARD_FIELD_PATHS = (
     'created_at',
     'started_at',
     'finished_at',
+    'arrival_at',
+    'clock',
     'language',
     'is_locked',
     'data_protection_level',
@@ -41,11 +58,26 @@ MCP_CONVERSATION_CARD_FIELD_PATHS = (
     'structured.overview',
     'structured.category',
     'structured.emoji',
+    # Optional conversation-state fields (conversations v3); absent on older documents.
+    'kind',
+    'home_hidden',
+    'home_hidden_reason',
+    'pre_pairing_quarantined',
+    'summary_covers_through',
 )
 MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS = MCP_CONVERSATION_CARD_FIELD_PATHS + (
     'transcript_segments',
     'transcript_segments_compressed',
     'has_transcript_corrections',
+    'transcript_correction_overlay',
+)
+
+MCP_CONVERSATION_INGEST_QUERY = FirestoreQuerySpec(
+    identifier='mcp_conversation_ingest',
+    collection_group='conversations',
+    query_scope='COLLECTION',
+    filters=(FirestoreQueryFilter('arrival_at', '>=', 'ingested_since'),),
+    index_fields=(_asc('arrival_at'), _asc('__name__')),
 )
 
 MCP_DAILY_RECORDINGS_QUERY = FirestoreQuerySpec(

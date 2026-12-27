@@ -88,13 +88,13 @@ def login(
         renderer.info(
             "  [bold]2[/bold]) API key  — paste a developer key from app.omi.me (recommended for agents/CI)"
         )
-    choice = typer.prompt("Choose 1 or 2", default="1").strip()
+    choice = typer.prompt("Choose 1 or 2", default="1", err=ctx.renderer.json_mode).strip()
 
     if choice in {"1", "browser", "b"}:
         return _do_browser_login(ctx, provider=provider)
     if choice in {"2", "api-key", "key", "k"}:
         api_key_input = typer.prompt(
-            "Paste your Omi developer API key", hide_input=True
+            "Paste your Omi developer API key", hide_input=True, err=ctx.renderer.json_mode
         ).strip()
         return _do_api_key_login(ctx, api_key_input)
     raise UsageError(

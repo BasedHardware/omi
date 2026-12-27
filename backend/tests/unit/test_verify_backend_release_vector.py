@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import ast
+import hashlib
 import importlib.util
 import json
+import re
 import subprocess
 from pathlib import Path
 import sys
@@ -47,6 +50,32 @@ def _expectation() -> verifier.DeploymentExpectation:
         region='us-central1',
         environment='dev',
     )
+
+
+def test_integration_only_vector_has_no_omitted_consumer_or_gke_reads():
+    kwargs = dict(
+        commit_sha='d' * 40,
+        deploy_run_id='123',
+        deploy_run_attempt='1',
+        project='based-hardware',
+        region='us-central1',
+        environment='prod',
+        integration_only=True,
+        expected_image='gcr.io/based-hardware/backend@sha256:' + 'a' * 64,
+    )
+    expectation = verifier.build_expectation(**kwargs)
+    assert set(expectation.revisions) == {'backend-integration'}
+    commands = verifier.build_read_only_commands(expectation, include_listener=False, include_revision_documents=True)
+    assert set(commands) == {'cloud_run/backend-integration', 'cloud_run_revision/backend-integration'}
+    verifier.assert_commands_are_read_only(commands)
+    for changes in (
+        {'environment': 'dev'},
+        {'project': 'elsewhere'},
+        {'commit_sha': 'abcdef1'},
+        {'service_images': {'backend-sync': 'x@sha256:' + 'a' * 64}},
+    ):
+        with pytest.raises(ValueError, match='integration-only'):
+            verifier.build_expectation(**{**kwargs, **changes})
 
 
 def _cloud_run_document(*, revision: str, image: str, environment: str = 'dev') -> dict:
@@ -379,9 +408,9 @@ def test_prod_deploy_invokes_legacy_binding_migration_before_deploy() -> None:
     text = backend_deploy_contract_text('gcp_backend.yml')
 
     assert 'preflight-cloud-run-deploy.py' in text
-    assert text.count('--migrate-legacy-public-binding') == 4
-    for service in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
-        assert f'--migrate-legacy-public-binding {service}' in text
+    assert 'for service in $SELECTED_CLOUD_RUN_SERVICES' in text
+    assert '--migrate-legacy-public-binding "$service"' in text
+    assert 'SELECTED_CLOUD_RUN_SERVICES=backend backend-sync backend-integration' in text
     assert text.index('migrate-legacy-public-binding') < text.index('Deploy ${{ inputs.service }} to Cloud Run')
 
 
@@ -391,9 +420,9 @@ def test_dev_deploy_invokes_legacy_binding_migration_only_for_dev_services() -> 
 
     assert 'environment: development' in text
     assert 'preflight-cloud-run-deploy.py' in text
-    assert text.count('--migrate-legacy-public-binding') == 4
-    for service in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
-        assert f'--migrate-legacy-public-binding {service}' in text
+    assert 'for service in $SELECTED_CLOUD_RUN_SERVICES' in text
+    assert '--migrate-legacy-public-binding "$service"' in text
+    assert 'SELECTED_CLOUD_RUN_SERVICES=backend backend-sync backend-integration' in text
     assert text.index('migrate-legacy-public-binding') < text.index('Deploy ${{ inputs.service }} to Cloud Run')
     assert '--check-runtime-bindings' in text
     assert text.index('migrate-legacy-public-binding') < text.index('--check-runtime-bindings')
@@ -440,7 +469,10 @@ def test_static_backend_deploys_only_check_the_serving_firestore_schema() -> Non
         assert 'service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com' in text
         assert 'workloadIdentityPools/omi-gha-deploy-' in text
         assert 'GCP_FIRESTORE_READONLY_CREDENTIALS' not in text
-        assert 'needs: firestore_readiness' in text
+        assert re.search(
+            r"(?m)^    needs: (?:firestore_readiness|\[[^\]\n]*\bfirestore_readiness\b[^\]\n]*\])$",
+            text,
+        )
 
 
 def test_dev_firestore_readiness_requires_read_only_credentials_for_the_runtime_project() -> None:
@@ -464,38 +496,32 @@ def test_dev_firestore_readiness_requires_read_only_credentials_for_the_runtime_
 
 
 def test_static_firestore_index_migration_is_approved_and_main_scoped() -> None:
-    """Static guard: serving-schema writes stay outside backend deployment workflows.
+    """Schema writes remain pinned, confirmed and environment-protected.
 
-    The lane is no longer dispatch-only. #11684/#11731: the manifest fix merged
-    and nothing applied it, so /v3/memories 503'd for ~5h. A merged manifest
-    change now triggers the migration, and the prod GitHub Environment's
-    required reviewer -- not a typed string a push cannot supply -- is what
-    approves it. The typed confirmation is still mandatory on the manual path.
-
-    The lock also left the backend-stack domain: reconciliation is create-only
-    and monotone, so it cannot invalidate a readiness answer, while sharing the
-    group let a `waiting` deploy approval hold schema repair hostage during the
-    same incident.
+    SCA-2225: a pending automatic prod migration blocked the release owner's
+    pinned reconcile for three hours. Push validates locally and reports an
+    owned pending deadline; the explicit release dispatch retains all guards.
+    Development still applies automatically under its shared manual/dev lock.
     """
 
     workflow = BACKEND_DIR.parent / '.github/workflows/gcp_firestore_indexes.yml'
     text = workflow.read_text(encoding='utf-8')
-    resolved_environment = (
-        "${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'prod' }}"
-    )
+    resolved_environment = "${{ github.event.inputs.environment }}"
 
     assert 'workflow_dispatch:' in text
     assert 'APPLY_FIRESTORE_INDEXES' in text
-    assert 'if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then' in text
-    assert 'elif [[ "$EVENT_NAME" != "push" ]]; then' in text
+    assert 'if [[ "$EVENT_NAME" != "workflow_dispatch" || "$CONFIRMATION" != "APPLY_FIRESTORE_INDEXES" ]]; then' in text
+    assert 'elif [[ "$EVENT_NAME" != "push" ]]; then' not in text
+    assert '\nconcurrency:' not in text
+    assert 'SCHEMA_PENDING source=$GITHUB_SHA owner=release-owner deadline=$deadline' in text
     assert "github.ref == 'refs/heads/main'" in text
     assert "  push:\n    branches: [ \"main\" ]\n    paths:\n      - 'firestore.indexes.json'\n" in text
-    # An empty environment binds no GitHub Environment and bypasses the prod
-    # approval; an unresolved group serializes nothing.
+    # Manual environments are validated before auth; each writer acquires the
+    # exact environment group without locking credential-free push/PR checks.
     assert f'group: firestore-schema-{resolved_environment}' in text
     assert f'environment: {resolved_environment}' in text
     assert 'group: deploy-backend-stack-' not in text
-    assert 'environment: ${{ github.event.inputs.environment }}' not in text
+    assert 'environment: ${{ github.event.inputs.environment }}' in text
     assert 'ref: ${{ github.sha }}' in text
     assert 'git rev-parse HEAD' in text
     assert 'if [[ "$checked_sha" != "$GITHUB_SHA" ]]; then' in text
@@ -571,10 +597,7 @@ def test_static_manual_deploy_requires_an_admitted_main_source() -> None:
     assert 'github.event.inputs.branch' not in text
     assert 'Checkout current main for source admission' in readiness
     assert 'git merge-base --is-ancestor "$DEPLOY_SHA" "$main_sha"' in readiness
-    assert (
-        'actions/workflows/release-eligibility.yml/runs?event=push&branch=main&status=completed&head_sha=${DEPLOY_SHA}'
-        in readiness
-    )
+    assert 'actions/workflows/release-eligibility.yml/runs?status=completed&head_sha=${DEPLOY_SHA}' in readiness
     assert '.github/scripts/verify_backend_release_admission.py' in readiness
     assert "printf 'admitted_sha=%s\\n' \"$DEPLOY_SHA\" >> \"$GITHUB_OUTPUT\"" in readiness
     assert 'admitted_sha: ${{ needs.firestore_readiness.outputs.admitted_sha }}' in deploy
@@ -596,12 +619,88 @@ def test_static_release_vector_verify_binds_the_workflow_short_sha() -> None:
         text = backend_deploy_contract_text(workflow_name)
         assert 'verify_backend_release_vector.py' in text, f'{workflow_name} must invoke the release-vector verifier'
         # Count verify invocations and the --short-sha wiring; require a 1:1 match.
-        invocations = text.count('verify_backend_release_vector.py')
+        invocations = text.count('verify_backend_release_vector.py') - text.count('--preflight-listen-slot-a')
         wired = text.count('--short-sha "${{ steps.image-tag.outputs.short_sha }}"')
         assert invocations == wired, (
             f'{workflow_name}: {invocations} release-vector verify call(s) but '
             f'{wired} --short-sha wiring(s); each verify must bind the workflow short SHA'
         )
+
+
+def test_prod_all_targets_checks_the_listen_route_before_deployment():
+    action = DEPLOY_BACKEND_STACK_ACTION.read_text()
+    auth = action.index('- name: Set up gcloud')
+    guard = action.index('- name: Verify production all-targets deploy can write Listen slot A')
+    repair = action.index('PREFLIGHT_ARGS+=(--repair-traffic)')
+    assert auth < guard < repair
+    step = action[guard : action.index('    - name:', guard + 1)]
+    assert "inputs.runtime_env == 'prod' && inputs.deploy_targets == 'all'" in step
+    assert 'verify_backend_release_vector.py" --preflight-listen-slot-a' in step
+
+
+@pytest.mark.parametrize('slot_b_serving', [False, True])
+def test_slot_a_preflight_reads_only_the_live_route(monkeypatch, capsys, slot_b_serving):
+    from scripts.listen_canary_routes import SECOND_SLOT
+    from tests.unit.test_listen_canary_routes import snapshot
+
+    route = snapshot()
+    if slot_b_serving:
+        route['pathMatchers'][0]['pathRules'][0]['service'] = SECOND_SLOT
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        return SimpleNamespace(returncode=0, stdout=json.dumps(route))
+
+    monkeypatch.setattr(sys, 'argv', ['verify_backend_release_vector.py', '--preflight-listen-slot-a'])
+    monkeypatch.setattr(verifier.subprocess, 'run', run)
+    assert verifier.main() == int(slot_b_serving)
+    assert calls == [
+        [
+            'gcloud',
+            'compute',
+            'url-maps',
+            'describe',
+            'custom-domains-49a4',
+            '--global',
+            '--project=based-hardware',
+            '--format=json',
+        ]
+    ]
+    assert ('slot B is serving' in capsys.readouterr().err) == slot_b_serving
+
+
+@pytest.mark.parametrize('slot_b_serving', [False, True])
+def test_slot_a_preflight_allows_independent_listend_on_v4_listen(monkeypatch, capsys, slot_b_serving):
+    from scripts.listen_canary_routes import BACKEND_ROOT, HOST, INCUMBENT, RULE_PATHS, SECOND_SLOT, URL_MAP
+
+    listend = BACKEND_ROOT + 'custom-domains-api-omi-me-listend-49a4-be'
+    active_slot = SECOND_SLOT if slot_b_serving else INCUMBENT
+    route = {
+        'name': URL_MAP,
+        'fingerprint': 'live',
+        'hostRules': [{'hosts': [HOST], 'pathMatcher': 'api'}],
+        'pathMatchers': [
+            {
+                'name': 'api',
+                'routeRules': [
+                    {
+                        'priority': idx,
+                        'matchRules': [{'fullPathMatch': path}],
+                        'service': listend if path == '/v4/listen' else active_slot,
+                    }
+                    for idx, path in enumerate(sorted(RULE_PATHS), start=10)
+                ],
+            }
+        ],
+    }
+
+    monkeypatch.setattr(sys, 'argv', ['verify_backend_release_vector.py', '--preflight-listen-slot-a'])
+    monkeypatch.setattr(
+        verifier.subprocess, 'run', lambda command, **kwargs: SimpleNamespace(returncode=0, stdout=json.dumps(route))
+    )
+    assert verifier.main() == int(slot_b_serving)
+    assert ('slot B is serving' in capsys.readouterr().err) == slot_b_serving
 
 
 def test_expectation_binds_commit_to_deploy_run_revision_and_image() -> None:
@@ -1049,6 +1148,17 @@ def test_collect_documents_fails_closed_when_a_query_stalls(monkeypatch) -> None
         verifier.collect_documents({'cloud_run/backend': ['gcloud', 'run', 'services', 'describe', 'backend']})
 
 
+@pytest.mark.parametrize(('resource', 'check'), [('services', 'cloud_run'), ('revisions', 'cloud_run_revision')])
+def test_collect_documents_reports_only_the_check_and_exit_status(monkeypatch, resource, check) -> None:
+    result = SimpleNamespace(returncode=17, stdout='private stdout', stderr='private stderr')
+    monkeypatch.setattr(verifier.subprocess, 'run', lambda *args, **kwargs: result)
+
+    with pytest.raises(RuntimeError) as error:
+        verifier.collect_documents({f'{check}/backend-sync-backfill': ['gcloud', 'run', resource, 'describe']})
+
+    assert str(error.value) == f'{check}/backend-sync-backfill query failed: exit status 17'
+
+
 def test_latest_ready_poll_refreshes_only_lagging_services_until_convergence() -> None:
     expectation = _expectation()
     converged = _documents(expectation)
@@ -1071,6 +1181,39 @@ def test_latest_ready_poll_refreshes_only_lagging_services_until_convergence() -
     assert not outcome.timed_out
     assert refreshes == [{'cloud_run/backend-integration', 'cloud_run_revision/backend-integration'}]
     assert verifier.evaluate(expectation, outcome.documents) == []
+
+
+def test_latest_ready_poll_retains_the_admitted_traffic_share() -> None:
+    service = 'backend'
+    expectation = verifier.build_expectation(
+        commit_sha='a' * 40,
+        deploy_run_id='12345',
+        deploy_run_attempt='1',
+        project='based-hardware',
+        region='us-central1',
+        environment='prod',
+        cloud_run_service=service,
+    )
+    lagging = _lagging_serving_documents(expectation, service)
+    converged = _documents(expectation)
+    for snapshot in (lagging, converged):
+        snapshot[f'cloud_run/{service}']['status']['traffic'] = [
+            {'revisionName': expectation.revisions[service], 'percent': 90},
+            {'revisionName': 'backend-previous', 'percent': 10},
+        ]
+
+    outcome = verifier.poll_latest_ready_convergence(
+        expectation,
+        lagging,
+        [service],
+        wait_seconds=5,
+        interval_seconds=0.01,
+        include_listener=False,
+        expected_serving_percent=90,
+        collector=lambda commands: {key: converged[key] for key in commands},
+    )
+
+    assert outcome.converged
 
 
 def test_latest_ready_poll_times_out_when_the_pointer_never_converges() -> None:
@@ -1240,6 +1383,132 @@ def test_candidate_verification_never_polls_the_latest_ready_pointer(tmp_path, m
     assert rc == 0
     assert len(calls) == 1
     assert 'latest_ready_lag_poll' not in report
+
+
+@pytest.mark.parametrize(
+    ('name', 'entries'),
+    [
+        (None, None),
+        ('SYNC_TASKS_HANDLER_URL', [{'value': 'https://sibling.invalid/v2/sync-jobs/run'}]),
+        ('SYNC_TASKS_OIDC_AUDIENCE', []),
+        ('SYNC_TASKS_QUEUE', [{'value': 'sync-backfill'}]),
+        ('BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', [{'value': 'true'}]),
+        ('BATCH_PROJECTION_OUTBOX', [{'value': False}]),
+        ('BATCH_PROJECTION_OUTBOX', [{'value': 'false'}, {'value': 'false'}]),
+        ('BATCH_PROJECTION_OUTBOX', [{'valueFrom': {'secretKeyRef': {'name': 'flag'}}}]),
+    ],
+)
+def test_prod_backfill_candidate_gate_checks_literal_revision_env(name, entries) -> None:
+    service = 'backend-sync-backfill'
+    revision = f'{service}-candidate'
+    endpoint = 'https://backfill.invalid/v2/sync-jobs/run'
+    bindings = {
+        'SYNC_TASKS_HANDLER_URL': endpoint,
+        'SYNC_TASKS_OIDC_AUDIENCE': endpoint,
+        'SYNC_TASKS_QUEUE': 'sync-backfill-fresh',
+        'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED': 'false',
+        'BATCH_PROJECTION_OUTBOX': 'false',
+    }
+    env = [{'name': key, 'value': value} for key, value in bindings.items() if key != name]
+    if entries is not None:
+        env.extend({'name': name, **entry} for entry in entries)
+    candidate = {
+        'metadata': {'name': revision, 'labels': {'serving.knative.dev/service': service}},
+        'spec': {'containers': [{'name': 'backend-1', 'env': env}]},
+    }
+    errors = verifier.evaluate_backfill_candidate_env(
+        candidate, revision, hashlib.sha256(endpoint.encode()).hexdigest()
+    )
+    expected_errors = [] if name is None else [f'cloud_run/{service}: {name}']
+    assert len(errors) == len(expected_errors)
+    assert all(actual.startswith(expected) for actual, expected in zip(errors, expected_errors))
+    assert all(endpoint not in error for error in errors)
+
+
+@pytest.mark.parametrize(
+    ('status', 'message'),
+    [
+        ({}, 'serving traffic status is unavailable'),
+        ({'traffic': []}, 'serving traffic status is unavailable'),
+        ({'traffic': {}}, 'serving traffic status is unavailable'),
+        ({'traffic': ['invalid']}, 'serving traffic target is ambiguous'),
+        ({'traffic': [{'latestRevision': True, 'percent': 100}]}, 'serving traffic target is ambiguous'),
+        ({'traffic': [{'revisionName': 'old', 'percent': '100'}]}, 'serving traffic target is ambiguous'),
+        ({'traffic': [{'revisionName': 'old', 'percent': True}]}, 'serving traffic target is ambiguous'),
+        (
+            {'traffic': [{'revisionName': 'old', 'latestRevision': 'true', 'percent': 100}]},
+            'serving traffic target is ambiguous',
+        ),
+        ({'traffic': [{'revisionName': 'old', 'percent': 90}]}, 'serving traffic allocation is incomplete'),
+        (
+            {'traffic': [{'revisionName': 'old', 'percent': 99}, {'revisionName': 'candidate', 'percent': 1}]},
+            'expected revision carries traffic before promotion',
+        ),
+        (
+            {
+                'traffic': [{'revisionName': 'old', 'latestRevision': True, 'percent': 100}],
+                'latestReadyRevisionName': 'candidate',
+            },
+            'serving traffic target is ambiguous',
+        ),
+        (
+            {'traffic': [{'latestRevision': True, 'percent': 100}], 'latestReadyRevisionName': 'candidate'},
+            'expected revision carries traffic before promotion',
+        ),
+        (
+            {'traffic': [{'latestRevision': True, 'percent': 100}], 'latestReadyRevisionName': 'old'},
+            None,
+        ),
+        (
+            {'traffic': [{'revisionName': 'old', 'percent': 100}, {'revisionName': 'candidate', 'tag': 'verify'}]},
+            None,
+        ),
+        (
+            {
+                'traffic': [
+                    {'revisionName': 'old', 'percent': 100},
+                    {'revisionName': 'candidate', 'tag': 'verify', 'percent': 0},
+                ],
+            },
+            None,
+        ),
+    ],
+)
+def test_backfill_candidate_requires_resolved_zero_traffic(status, message) -> None:
+    errors = verifier.evaluate_candidate_zero_traffic('backend-sync-backfill', 'candidate', status)
+    assert errors == ([] if message is None else [f'cloud_run/backend-sync-backfill: {message}'])
+
+
+@pytest.mark.parametrize(
+    ('configured', 'message'),
+    [
+        ([{'revisionName': 'old', 'percent': 100}], None),
+        ([{'latestRevision': True, 'percent': 100}], 'configured and serving candidate traffic disagree'),
+        ([{'revisionName': 'candidate', 'percent': 100}], 'configured and serving candidate traffic disagree'),
+        ([{'revisionName': 'old', 'latestRevision': True, 'percent': 100}], 'configured traffic target is ambiguous'),
+    ],
+)
+def test_backfill_candidate_cross_checks_configured_traffic(configured, message) -> None:
+    service = 'backend-sync-backfill'
+    document = _cloud_run_document(revision='candidate', image='expected-image', environment='prod')
+    document['status']['traffic'] = [{'revisionName': 'old', 'percent': 100}]
+    document['spec']['traffic'] = configured
+
+    errors = verifier.evaluate_cloud_run_service(
+        service,
+        'candidate',
+        'expected-image',
+        document,
+        expected_environment='prod',
+        require_serving_traffic=False,
+        expected_revision_document=_cloud_run_revision_document(image='expected-image'),
+        require_resolved_candidate_traffic=True,
+    )
+    assert errors == ([] if message is None else [f'cloud_run/{service}: {message}'])
+
+
+def test_candidate_action_omits_retired_backfill_binding() -> None:
+    assert '--backfill-binding-sha256' not in DEPLOY_BACKEND_STACK_ACTION.read_text(encoding='utf-8')
 
 
 def test_main_passes_errors_into_evidence_so_a_successful_check_writes_evidence(tmp_path) -> None:
@@ -1580,7 +1849,7 @@ def test_backend_promotions_are_phase_aware_and_restore_the_recorded_traffic_sna
         snapshot_step = text[snapshot : text.index('\n    - name:', snapshot + 1)]
         assert 'cloud_run_traffic_snapshot.py' in snapshot_step
         assert ' capture' in snapshot_step
-        for service in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
+        for service in ('backend', 'backend-sync', 'backend-integration'):
             assert f'--service {service}' in snapshot_step
 
         restore_step = text[restore : text.index('\n    - name:', restore + 1)]
@@ -1592,11 +1861,8 @@ def test_backend_promotions_are_phase_aware_and_restore_the_recorded_traffic_sna
             assert fragment in restore_step
         if workflow_name == 'gcp_backend.yml':
             serving_smoke = text.index('Smoke promoted production serving API')
-            development_smoke = text.index('Smoke What Matters Now datastore query')
             assert serving_vector < serving_smoke < restore
-            assert serving_vector < development_smoke < restore
             assert "steps.smoke-promoted-production-serving-api.outcome == 'failure'" in restore_step
-            assert "steps.smoke-what-matters-now-datastore-query.outcome == 'failure'" in restore_step
         else:
             assert "inputs.deploy_profile == 'auto-dev'" in restore_step
         assert 'cancelled()' in restore_step
@@ -1615,19 +1881,19 @@ def test_production_cloud_run_only_boundary_smokes_serving_after_promotion():
 
     assert 'transactional GKE/config rollback parity does not exist' not in boundary
     assert workflow.index('validate-production-boundary') < workflow.index('  firestore_readiness:')
-    assert 'needs: validate-production-boundary' in workflow
     assert 'needs: [validate-production-boundary, firestore_readiness, record_break_glass]' in workflow
-    for forbidden in ('actions/checkout', 'google-github-actions/auth', 'docker build', 'docker push', 'gcloud run'):
+    assert boundary.count('actions/checkout') == 1
+    assert 'ref: ${{ github.workflow_sha }}' in boundary
+    assert 'sparse-checkout: /.github/scripts/verify_backend_deploy_levers.py' in boundary
+    for forbidden in ('google-github-actions/auth', 'docker build', 'docker push', 'gcloud run'):
         assert forbidden not in boundary
 
     snapshot = workflow.index('Capture Cloud Run pre-promotion traffic snapshot')
     traffic = workflow.index('Shift Cloud Run traffic to validated revisions')
     verify = workflow.index('Verify serving backend release vector')
     smoke = workflow.index('Smoke promoted production serving API')
-    development_smoke = workflow.index('Smoke What Matters Now datastore query')
     restore = workflow.index('Restore Cloud Run traffic snapshot after failed promotion')
     assert snapshot < traffic < verify < smoke < restore
-    assert snapshot < traffic < verify < development_smoke < restore
     assert '--tag={0}' in workflow
     assert "default: 'cloud-run-only'" in workflow
     assert 'environment=prod, deploy_targets=all is unsupported' in workflow
@@ -1637,7 +1903,6 @@ def test_production_cloud_run_only_boundary_smokes_serving_after_promotion():
     assert '--data \'{"tag":"v0.0.0+1-macos"}\'' in workflow
     assert "--data '{}')" not in workflow
     assert "steps.smoke-promoted-production-serving-api.outcome == 'failure'" in workflow
-    assert "steps.smoke-what-matters-now-datastore-query.outcome == 'failure'" in workflow
     assert 'CLOUD_RUN_ONLY="--cloud-run-only"' in workflow
     assert 'probe-transcription-candidate-from-cloud-run.sh' not in workflow
 
@@ -1684,7 +1949,12 @@ def test_backend_listen_rollout_wait_can_cover_a_real_rollout():
             text = backend_deploy_contract_text(workflow_name)
         else:
             text = (root / '.github/workflows' / workflow_name).read_text(encoding='utf-8')
-        found = [match for pattern in patterns for match in pattern.findall(text)]
+        if workflow_name == 'gcp_backend_listen_helm.yml':
+            assert 'LISTEN_SERVICE: backend-listen' in text
+            assert 'RELEASE="${LISTEN_RELEASE:-${{ vars.ENV }}-omi-${LISTEN_SERVICE}}"' in text
+            found = re.findall(r'rollout status "deploy/\$RELEASE" --timeout=(\d+)s', text)
+        else:
+            found = [match for pattern in patterns for match in pattern.findall(text)]
         assert found, f'{workflow_name} must wait on the backend-listen rollout'
         for value in found:
             assert int(value) >= required_seconds, (
@@ -1706,3 +1976,54 @@ def test_backend_listen_rollout_wait_can_cover_a_real_rollout():
         f'progressDeadlineSeconds={progress_deadline}s is below the {required_seconds}s a roll at '
         f'the HPA floor needs ({waves} waves x {per_pod_startup_seconds}s startup budget)'
     )
+
+
+def _collect_deploy_script_argparse_literals(directory, pattern):
+    paths = sorted((REPOSITORY_ROOT / directory).glob(pattern))
+    literals = []
+    for path in paths:
+        source = path.read_text(encoding='utf-8')
+        if '%' not in source:
+            continue
+        # Python can normalize Unicode identifiers to the keywords we scan for.
+        if source.isascii() and 'help' not in source and 'description' not in source:
+            continue
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            for keyword in node.keywords:
+                if keyword.arg not in ('help', 'description'):
+                    continue
+                for value in ast.walk(keyword.value):
+                    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                        literals.append((path, value.lineno, value.value))
+    return literals
+
+
+@pytest.fixture(scope='module')
+def deploy_script_argparse_literals(request):
+    # Only scan groups selected in this worker.
+    groups = dict.fromkeys(
+        item.callspec.params['argparse_script_group']
+        for item in request.session.items
+        if isinstance(item, pytest.Function)
+        and item.getparent(pytest.Module) is request.node
+        and 'deploy_script_argparse_literals' in item.fixturenames
+    )
+    return {group: _collect_deploy_script_argparse_literals(*group) for group in groups}
+
+
+@pytest.mark.parametrize(
+    'argparse_script_group',
+    [
+        pytest.param(('backend/scripts', '*.py'), id='backend/scripts-*.py'),
+        pytest.param(('infra/rollout', '**/*.py'), id='infra/rollout-**/*.py'),
+        pytest.param(('.github/scripts', '**/*.py'), id='.github/scripts-**/*.py'),
+    ],
+)
+def test_deploy_script_argparse_percent_escapes(argparse_script_group, deploy_script_argparse_literals):
+    # Deploy run 42177595382: Python 3.14 rejects bare % while building the parser.
+    for path, lineno, literal in deploy_script_argparse_literals[argparse_script_group]:
+        remainder = re.sub(r'%%|%\([^)]+\)s', '', literal)
+        assert '%' not in remainder, f'{path}:{lineno}: escape literal percent as %%'

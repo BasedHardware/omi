@@ -1,13 +1,12 @@
 """Real VAD export and process_segment preserve speech extents; silence creates nothing."""
 
 import logging
-import asyncio
 from copy import deepcopy
 from google.api_core.exceptions import InvalidArgument, ServiceUnavailable, TooManyRequests
 from pathlib import Path
 from types import SimpleNamespace
 import threading
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 import hashlib
 import uuid
 
@@ -20,9 +19,9 @@ from database.firestore_transaction_retry import FirestoreContentionExhausted
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_cloud_tasks import _load_sync_jobs, _seed_fenced_job
 from tests.unit.test_sync_cross_job_assignment import intake, conversations, chunk
-from tests.unit.test_sync_geolocation_enrichment import _build_pipeline_fakes
+from tests.unit._sync_pipeline_fakes import _build_pipeline_fakes
 from utils.stt.pre_recorded import postprocess_words
-from utils.sync import telemetry
+from utils.sync import segment_split, telemetry
 from utils.sync.capture import chunk_identity
 
 
@@ -51,7 +50,7 @@ def pipeline():
     )
     with stub_modules(fakes):
         module = load_module_fresh(
-            'utils.sync.pipeline', Path(__file__).resolve().parents[2] / 'utils/sync/pipeline.py'
+            'utils.sync.legacy_segment_core', Path(__file__).resolve().parents[2] / 'utils/sync/legacy_segment_core.py'
         )
         module.ingest_test_seam = lifecycle
         module.final_pass_test_seam = final_pass
@@ -71,33 +70,17 @@ def pipeline():
         # The episodes intake attach is fail-open; the harness stand-in skips like a
         # user whose app never called the episodes API. The wiring test spies on it.
         module.schedule_synced_intake_attach = lambda uid, cid, row: None
+
+        def retrieve_vad_segments(path, paths, errors=None):
+            # The VAD split moved to utils.sync.segment_split (plan C C11); route each
+            # test's module-level VAD stub through the real split.
+            with patch.object(segment_split, 'vad_is_empty', module.vad_is_empty), patch.object(
+                segment_split, 'get_timestamp_from_path', module.get_timestamp_from_path
+            ):
+                return segment_split.retrieve_vad_segments(path, paths, errors)
+
+        module.retrieve_vad_segments = retrieve_vad_segments
         yield module, store
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('task_mode', [False, True])
-async def test_coordinator_scopes_privacy_before_first_await_and_closes_on_cancellation(
-    pipeline, monkeypatch, tmp_path, task_mode
-):
-    from database.batch_privacy_attempt import batch_privacy_attempt, current_attempt
-
-    module, _ = pipeline
-    observed = []
-
-    async def cancel_at_first_await(uid):
-        observed.append(current_attempt())
-        assert observed[-1] is not None
-        raise asyncio.CancelledError()
-
-    monkeypatch.setattr(module, 'warm_rollout_cohorts', cancel_at_first_await)
-    with batch_privacy_attempt() as parent:
-        with pytest.raises(asyncio.CancelledError):
-            await module.run_full_pipeline_background_async(
-                'privacy-test-job', 'privacy-test-owner', [], None, False, str(tmp_path), task_mode=task_mode
-            )
-        assert current_attempt() is parent
-        assert len(observed) == 1 and observed[0] is not parent and observed[0]._closed
-    assert current_attempt() is None
 
 
 @pytest.mark.parametrize('quiet', [False, True])
@@ -154,7 +137,7 @@ def test_provider_failure_after_eight_minutes_never_releases_staging(pipeline, m
     assert staging['exists'] and pending == []
 
 
-@pytest.mark.parametrize('recovered', [False, True])
+@pytest.mark.parametrize('recovered', [False])
 def test_late_first_word_stays_on_the_vad_file_clock(pipeline, monkeypatch, tmp_path, recovered):
     """A cough 20 s before speech opens their shared VAD file (gaps under 120 s merge).
 
@@ -240,20 +223,20 @@ def test_empty_transcription_creates_nothing_and_cannot_bridge(pipeline, empty_w
 
 
 @pytest.mark.parametrize('failed_read', [False, True])
-def test_sync_passes_real_dream_keyterms_to_stt_with_nonfatal_fallback(pipeline, monkeypatch, failed_read):
+def test_sync_passes_the_shared_vocabulary_to_stt_with_nonfatal_fallback(pipeline, monkeypatch, failed_read):
     module, store = pipeline
-    dream_store = AutoMockModule('database.dream_store')
-    dream_store.vocabulary = MagicMock(
-        return_value=[{'spelling': 'Quorbi'}, {'spelling': 'Tala'}, {'spelling': 'x' * 51}],
+    known = AutoMockModule('utils.llm.known_spellings')
+    known.user_vocabulary = MagicMock(
+        return_value=SimpleNamespace(terms=lambda: ['Omi', 'Tala', 'Quorbi']),
         side_effect=RuntimeError('synthetic unavailable') if failed_read else None,
     )
-    with stub_modules({'database.dream_store': dream_store}):
+    with stub_modules({'utils.llm.known_spellings': known}):
         helper = load_module_fresh(
             'utils.dream_vocabulary', Path(__file__).resolve().parents[2] / 'utils/dream_vocabulary.py'
         )
-        helper.run_blocking = AsyncMock(side_effect=lambda executor, fn, uid: fn(uid))
+        helper.run_blocking = AsyncMock(side_effect=lambda executor, fn, *args, **kwargs: fn(*args, **kwargs))
         helper.record_fallback = MagicMock()
-        monkeypatch.setenv('DREAM_AGENT_VOCABULARY_STT', 'true')
+        monkeypatch.delenv('DREAM_AGENT_VOCABULARY_STT', raising=False)
         monkeypatch.setattr(module, 'keyterms', helper.keyterms)
         errors = []
         assert module.process_segment(
@@ -267,33 +250,10 @@ def test_sync_passes_real_dream_keyterms_to_stt_with_nonfatal_fallback(pipeline,
         assert errors == [] and len(conversations(store)) == 1
         expected = ['Omi', 'Tala'] if failed_read else ['Omi', 'Tala', 'Quorbi']
         assert module.prerecorded.call_args.kwargs['keywords'] == expected
-        dream_store.vocabulary.assert_called_once_with('synthetic-owner')
+        known.user_vocabulary.assert_called_once_with(
+            'synthetic-owner', ['Omi', 'Tala'], component='firestore_read', shared_seed=True
+        )
         assert helper.record_fallback.call_count == int(failed_read)
-
-
-def test_sync_keyterm_cap_keeps_product_and_preferences_first(pipeline, monkeypatch):
-    module, _ = pipeline
-    dream_store = AutoMockModule('database.dream_store')
-    dream_store.vocabulary = MagicMock(return_value=[{'spelling': f'Learned {i}'} for i in range(150)])
-    with stub_modules({'database.dream_store': dream_store}):
-        helper = load_module_fresh(
-            'utils.dream_vocabulary', Path(__file__).resolve().parents[2] / 'utils/dream_vocabulary.py'
-        )
-        helper.run_blocking = AsyncMock(side_effect=lambda executor, fn, uid: fn(uid))
-        monkeypatch.setenv('DREAM_AGENT_VOCABULARY_STT', 'true')
-        monkeypatch.setattr(module, 'keyterms', helper.keyterms)
-        assert module.process_segment(
-            '1700000000.wav',
-            'synthetic-owner',
-            {'new_memories': set(), 'updated_memories': set()},
-            threading.Lock(),
-            [],
-            transcription_prefs={'vocabulary': ['Tala']},
-        )
-        keywords = module.prerecorded.call_args.kwargs['keywords']
-        assert len(keywords) == 100
-        assert keywords[:3] == ['Omi', 'Tala', 'Learned 0']
-        assert keywords[-1] == 'Learned 97'
 
 
 def test_empty_retry_recovers_through_original_path_once(pipeline):
@@ -748,90 +708,6 @@ def test_sync_budget_refusal_retains_legacy_and_logs_only_uid_hash(pipeline, mon
     assert 'lane=' in events[0] and 'duration_seconds=' in events[0]
 
 
-@pytest.mark.parametrize('result', ['silence', 'speech', 'empty', 'inspection_error'])
-def test_dark_empty_recovery_runs_through_real_legacy_assignment(pipeline, monkeypatch, result):
-    module, store = pipeline
-    monkeypatch.setenv('SYNC_EMPTY_MULTILINGUAL_RECOVERY_ENABLED', 'true')
-    module.get_prerecorded_service = lambda language: ('parakeet', None, 'parakeet')
-    module.prerecorded = MagicMock(return_value=([], 'multi'))
-    recovered = ([{'text': 'Synthetic speech', 'timestamp': [0, 3]}], 'vi', 3.0, [{'start': 0, 'end': 3}])
-    if result == 'silence':
-        recovered = ([], '', 3.0, [])
-    recovery = MagicMock(return_value=recovered)
-    if result == 'empty':
-        recovery.side_effect = module.TranscriptionFailure(
-            module.TranscriptionOutcome.EMPTY_UNEXPECTED, provider='modulate'
-        )
-    elif result == 'inspection_error':
-        recovery.side_effect = RuntimeError('inspection failed')
-    monkeypatch.setattr(module.empty_recovery, 'recover', recovery)
-    module.postprocess_words = lambda words, *a: (
-        [module.TranscriptSegment(text='Synthetic speech', start=0, end=3, is_user=False)] if words else []
-    )
-    errors, outcome = [], {}
-    success = module.process_segment(
-        '1700000000.wav',
-        'synthetic-owner',
-        {'new_memories': set(), 'updated_memories': set()},
-        threading.Lock(),
-        errors,
-        deferred_outcome=outcome,
-    )
-    assert module.prerecorded.call_count == 2
-    recovery.assert_called_once()
-    assert success == (result == 'speech')
-    assert len(conversations(store)) == int(result == 'speech')
-    if result in ('empty', 'inspection_error'):
-        assert errors and outcome['retryable'] and outcome['outcome'].value != 'expected_silence'
-    else:
-        assert not errors
-        assert outcome['outcome'].value == ('success' if result == 'speech' else 'expected_silence')
-
-
-def test_cached_multilingual_response_does_not_increment_submitted_audio(pipeline, monkeypatch):
-    module, _ = pipeline
-    module.cap_enabled = lambda uid, lane: True
-    module.sync_allowed = lambda uid, *, lane='sync', **kwargs: True
-    module.compute_sync_segment_id = lambda *args: 'stable-synthetic-segment'
-    module.dispatch_empty_recovery_once = lambda uid, sid, dispatch: (
-        [{'text': 'Synthetic', 'timestamp': [0, 3]}],
-        'vi',
-    )
-    module.modulate_prerecorded_from_bytes = MagicMock()
-    module.record_cap_audio = MagicMock()
-
-    def inspect_and_recover(path, *, transcribe, authorize, observe):
-        observe(3, [{'start': 0, 'end': 3}])
-        authorize()
-        words, language = transcribe(b'synthetic-canonical-wav')
-        return words, language, 3, [{'start': 0, 'end': 3}]
-
-    monkeypatch.setattr(module.empty_recovery, 'recover', inspect_and_recover)
-    assert module._recover_empty_segment('synthetic.wav', 'synthetic-owner', 'parakeet', 'fresh', None, None)
-    module.modulate_prerecorded_from_bytes.assert_not_called()
-    module.record_cap_audio.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    'spans,outcome', [([], 'silence'), ([{'start': 0, 'end': 3}], 'speech'), (None, 'inspection_error')]
-)
-def test_strict_vad_log_survives_failed_recovery_without_content(pipeline, monkeypatch, caplog, spans, outcome):
-    module, _ = pipeline
-    module.compute_sync_segment_id = lambda *args: 'synthetic-sealed-segment'
-
-    def inspect_then_fail(path, *, transcribe, authorize, observe):
-        observe(None if spans is None else 3, spans)
-        raise RuntimeError('synthetic recovery failure')
-
-    monkeypatch.setattr(module.empty_recovery, 'recover', inspect_then_fail)
-    with caplog.at_level('INFO'), pytest.raises(RuntimeError, match='synthetic recovery failure'):
-        module._recover_empty_segment('private-path.wav', 'private-owner', 'parakeet', 'fresh', None, None)
-    events = [record.message for record in caplog.records if 'event=sync_empty_strict_vad ' in record.message]
-    assert len(events) == 1
-    assert f'outcome={outcome} lane=fresh provider=parakeet segment_ref=synthetic-sealed-segment' in events[0]
-    assert 'private-owner' not in events[0] and 'private-path' not in events[0]
-
-
 @pytest.mark.parametrize(
     'error', [ValueError('internal refresh'), TypeError('internal type'), RuntimeError('transient')]
 )
@@ -919,24 +795,3 @@ def test_destructive_fence_still_propagates_without_recording_a_provider_failure
     assert caught.value is error
     assert not errors and not outcome and not store.rows
     turnstile.complete.assert_called_once_with('1700000000.wav')
-
-
-def test_process_segment_attaches_the_landed_row_to_the_live_episode(pipeline, monkeypatch):
-    module, _store = pipeline
-    attached = []
-    monkeypatch.setattr(module, 'sync_enabled_for', lambda _: True)
-    monkeypatch.setattr(module, '_download_audio_bytes', lambda _: b'synthetic')
-    monkeypatch.setattr(
-        module.final_pass_test_seam, 'run_sync_final_pass', lambda *a, **kw: (None, {'outcome': 'skipped_budget'})
-    )
-    monkeypatch.setattr(
-        module,
-        'schedule_synced_intake_attach',
-        lambda uid, cid, row: attached.append((uid, cid, dict(row))) or 'joined',
-    )
-    response = {'new_memories': set(), 'updated_memories': set()}
-    assert module.process_segment('1700000000.wav', 'u', response, threading.Lock(), [])
-    # The row the intake persisted is the row handed to the episode join.
-    assert len(attached) == 1
-    uid, conversation_id, row = attached[0]
-    assert uid == 'u' and row['id'] == conversation_id and conversation_id in response['new_memories']

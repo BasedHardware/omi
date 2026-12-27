@@ -15,7 +15,6 @@ from config.plan_catalog import (
     allocation_limit,
     configured_billing_price_plans,
     get_plan_allocation,
-    get_plan_contract,
     plan_uses_overage,
     resolve_stripe_price_plan,
 )
@@ -29,6 +28,8 @@ from scripts.generate_plan_catalog import (
     validate_compatibility,
     validate_publishable_catalog,
 )
+
+pytestmark = pytest.mark.usefixtures('isolated_git_env')
 
 
 def test_catalog_is_valid_and_generated_projection_is_current():
@@ -206,6 +207,12 @@ def test_typed_allocations_resolve_owner_policy_without_zero_unlimited_conventio
     assert get_plan_allocation(PlanType.unlimited_v2, 'chat')['exhaustion'] == {'kind': 'hard_cap'}
 
 
+@pytest.mark.parametrize('plan', list(PlanType))
+def test_words_and_insights_are_usage_statistics(plan):
+    assert allocation_limit(plan, 'words_transcribed') is None
+    assert allocation_limit(plan, 'insights_gained') is None
+
+
 def test_measurement_contract_makes_cost_visibility_explicit():
     assert MEASUREMENT_CONTRACTS['chat']['cost_status'] == 'partial'
     assert MEASUREMENT_CONTRACTS['transcription']['cost_status'] == 'missing'
@@ -224,16 +231,6 @@ def test_measurement_contract_makes_cost_visibility_explicit():
     assert 'publishable: plus.chat still requires B3' not in errors
     assert 'publishable: unlimited_v2.chat still requires B3' not in errors
     assert 'publishable: chat cost accounting is not complete' in errors
-
-
-def test_joined_plan_contract_answers_policy_and_cost_coverage_in_one_query():
-    contract = get_plan_contract(PlanType.architect)
-
-    assert contract['plan']['id'] == 'architect'
-    assert contract['plan']['desktop_profile'] == 'desktop_architect'
-    assert contract['features']['chat']['policy']['unit'] == 'usd_cent'
-    assert contract['features']['chat']['policy']['limit']['value'] == 40_000
-    assert contract['features']['chat']['measurement']['cost_status'] == 'partial'
 
 
 def test_compatibility_guard_rejects_destructive_identity_and_billing_changes():

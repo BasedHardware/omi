@@ -55,11 +55,13 @@ The application therefore starts a second Prometheus HTTP listener bound specifi
 
 ## Backend collector CPU
 
-The `backend` service collector uses **0.25 vCPU / 512Mi** with its existing broad
-**30s** scrape configuration. Seven days of native Cloud Monitoring
-`run.googleapis.com/container/cpu/usage` (2026-10-19..25, `container_name=collector`,
-hourly `ALIGN_PERCENTILE_99`, then `REDUCE_MAX` across revisions) peaked at
-**1.60 CPU-seconds per 60s sample**; 0.25 CPU supplies 15 CPU-seconds/minute.
+The `backend` service collector uses **0.08 vCPU / 512Mi** (was 0.25 until 2026-12-22)
+with its existing broad scrape configuration, now every 120s. Seven days of native Cloud Monitoring
+`run.googleapis.com/container/cpu/usage` (2026-12-15..22, `container_name=collector`,
+hourly p99, then the maximum across revisions) peaked at
+**1.14 CPU-seconds per 60s sample** (1.41 at the highest sample); 0.08 CPU supplies 4.8 CPU-seconds/minute.
+The earlier 0.25 CPU sizing came from a 1.60 peak at the 30s cadence (2026-10-19..25).
+Split deploys apply this value through `stage_split_image.py`, which also applies the ops memory limit.
 The matching memory p99 peaked at **211 MiB**, so its 512Mi limit stays.
 Application resources, billing mode, probes, scrape configuration and metric
 families keep their existing settings. Desktop uses its separately qualified
@@ -71,7 +73,7 @@ reducing the total instance CPU denominator can increase autoscaling and absorb
 some savings. Book only the net service bill after instance growth is measured.
 
 The lead owns rollout. Qualify a zero-traffic candidate in dev first, verifying
-collector readiness and fresh metric timestamps at the same 30s cadence. Then
+collector readiness and fresh metric timestamps at the 120s scrape cadence. Then
 route production **5% -> 25% -> 100%**, holding each step for **one hour**, through
 one peak-load window. Before expanding, compare the candidate with the old
 revision for application request p95, live first-text p95, 5xx, collector probe
@@ -161,6 +163,17 @@ remain; eagerly initialized live-STT fallback components are dropped. Backend
 keeps its broad 30s configuration with the CPU allocation above; desktop uses
 its own CPU profile above, while listen and jobs retain their existing profiles.
 
+Since SCA-2067 (2026-11-13) the fleet also keeps the enrichment LLM cost/usage
+families the SCA-1960 guardrail regression reads: `omi_conversation_llm_calls_total`
+(attributable calls by bounded feature/outcome), `omi_shaped_agent_input_tokens_total`
+(shaped input tokens by feature and cache kind), the `omi_notes_agent_*` counters
+and histograms (runs, decisions, tokens, repairs, estimated cost, latency).
+SCA-2057 proved all three were dropped by this keep rule even though
+`backend-integration` emits them. The names are explicit, not a prefix catch-all; the worst-case bound is
+~400 series per instance against the 15000-sample ceiling. The cost families are
+estimates — the gateway ledger is authoritative — and an empty vector means the
+family was not scraped, never that spend was zero.
+
 The fleet and David gates currently read projection logs and durable job state;
 the fleet gate also reads native `run.googleapis.com/request_count`. These paths
 are unaffected by metric relabeling. Consumer changes must update the allowlist
@@ -181,7 +194,7 @@ application secrets before any revision, binding, or traffic mutation. A missing
 required secret stops the action; it is never auto-created. This catches the
 late-discovered prerequisite class behind the #22089 failure without new IAM.
 
-Backend and all three sync collectors use `--config-env`: the helper puts the
+Backend, all three sync collectors, and `desktop-backend` (dev and prod) use `--config-env`: the helper puts the
 literal RunMonitoring YAML in `OMI_GMP_RUN_MONITORING_CONFIG` on the collector only.
 The digest-pinned image includes `/bin/sh` and `/run-gmp-entrypoint`. Its entrypoint
 reads `/etc/rungmp/config.yaml`, not an OTel `--config=env:...` argument. A shell
@@ -193,7 +206,7 @@ Other application secret bindings and old serving revisions remain unchanged.
 
 Concurrent deployments cannot overwrite one another's configuration because the
 YAML belongs to each immutable Cloud Run revision. The backend keeps its broad
-30s config; sync receives the filtered 60s config. Desktop and job callers retain
+30s config; sync receives the filtered 60s config. Only Cloud Run Job callers retain
 the existing-secret path: the helper requires that secret to exist and pins the
 numeric resource returned by `versions add`, never a shared label or `latest`
 lookup. They do not create secrets either. No collector config is sensitive;
@@ -297,7 +310,9 @@ sum by (service_name, journey, outcome) (
 
 Confirm the exact normalized name in Prometheus before installing an alert; Stackdriver exporter builds names from `stackdriver`, monitored resource type, Cloud Monitoring metric type, and value type. It retains metric and monitored-resource labels. Cloud Monitoring distributions become Prometheus histograms; the exporter reconstructs `_sum` as distribution mean multiplied by count. Both bucket-based `histogram_quantile` and `_sum / _count` queries are available, but verify the normalized series names after deployment.
 
-Do not add uid, conversation, request, revision, or configuration labels. `service_name`, bounded journey/outcome labels, and the required instance identity are sufficient. Revision/configuration target labels are explicitly disabled in the checked-in `RunMonitoring` config to avoid rollout-driven series churn.
+Do not add uid, conversation, request, or configuration labels. The runtime rollout
+adoption families are the explicit revision-label exception; see
+[runtime rollout export](runtime-rollout-export.md). `service_name`, bounded journey/outcome labels, and the required instance identity are sufficient. Revision/configuration target labels are explicitly disabled in the checked-in `RunMonitoring` config to avoid rollout-driven series churn.
 
 ## Cost and cardinality
 
@@ -305,7 +320,7 @@ There are three costs:
 
 1. GMP ingestion: at a 30-second interval, `S` exported series across `I` average active instances produce approximately `86,400 * S * I` samples per 30-day month. At the documented first-tier $0.06/million samples, 100 series across 10 instances is about $5.18/month.
 2. Cloud Monitoring reads: the isolated 30-second exporter reduces API series reads by about 30x compared with the existing 1-second exporter. Keep the `omi_` metric relabel and service filter narrow.
-3. Cloud Run resources: backend and desktop-backend default to a 0.25-vCPU / 512Mi collector with independent 1-CPU rollback options; the three sync/integration services use their smaller profile above. Always-allocated CPU is retained because Google warns request-based CPU can miss low-QPS scrapes. Instance CPU is the sum of container limits; the general fractional-instance restrictions do not alone establish that a fractional collector is invalid on a multi-container instance above 1 vCPU. The recorded sync control-plane validation is configuration evidence for that shape, not desktop qualification or runtime load acceptance. With prod min scale 1, desktop's application and sidecar are billed while idle; measure total service cost after the rollout.
+3. Cloud Run resources: backend defaults to a 0.08-vCPU and desktop-backend to a 0.25-vCPU, both 512Mi collector, with independent 1-CPU rollback options; the three sync/integration services use their smaller profile above. Always-allocated CPU is retained because Google warns request-based CPU can miss low-QPS scrapes. Instance CPU is the sum of container limits; the general fractional-instance restrictions do not alone establish that a fractional collector is invalid on a multi-container instance above 1 vCPU. The recorded sync control-plane validation is configuration evidence for that shape, not desktop qualification or runtime load acceptance. With prod min scale 1, desktop's application and sidecar are billed while idle; measure total service cost after the rollout.
 
 The 10,000-sample and 30-label scrape limits cap accidental explosions. A limit breach fails the scrape and should be treated as an observability incident, not raised without a label review.
 
@@ -338,7 +353,7 @@ After merge, platform deployment is still required; repository changes alone do 
 gh workflow run gcp_cloud_run_metrics_egress.yml --ref main -f environment=development
 ```
 
-2. Run the normal backend and desktop-backend deployment workflows in dev. They require the existing `cloud-run-gmp-config` and add immutable versions from the checked-in non-sensitive config, pin that numeric secret version into a two-container no-traffic candidate, and run the existing acceptance gates before promotion.
+2. Run the normal backend and desktop-backend deployment workflows in dev. They deliver the checked-in non-sensitive collector config via revision-local `OMI_GMP_RUN_MONITORING_CONFIG` (`--config-env`) into a two-container no-traffic candidate without adding Secret Manager versions, and run the existing acceptance gates before promotion.
 3. Confirm each Cloud Run revision has two containers without displaying environment values:
 
 ```bash

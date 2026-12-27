@@ -15,6 +15,9 @@ class ConversationMergeJournal {
   static bool hasEntries(String owner) =>
       owner.isNotEmpty && SharedPreferencesUtil().getString('pendingConversationMerges:$owner').isNotEmpty;
 
+  /// Forgets every pending merge of [owner] on every backend (sign-out).
+  static Future<bool> clear(String owner) => SharedPreferencesUtil().remove('pendingConversationMerges:$owner');
+
   List<PendingConversationMerge> load() {
     final raw = SharedPreferencesUtil().getString(_key);
     if (raw.isEmpty) return [];

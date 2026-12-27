@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from typing import Any
 
+from database.conversation_finalization_schema import FINALIZATION_HISTORY_TTL
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 
 from database._client import get_firestore_client
@@ -17,12 +19,26 @@ def quiet_check_id(uid: str, conversation_id: str) -> str:
     return 'quiet-' + sha256(f'{uid}\0{conversation_id}'.encode()).hexdigest()
 
 
-def _retire(transaction: Any, ref: Any, *, failure_code: str | None = None) -> None:
-    updates: dict[str, Any] = {
+def quiet_done_fields(now: datetime, *, already_terminal: bool = False) -> dict[str, Any]:
+    return {
+        **({} if already_terminal else {'expires_at': now + FINALIZATION_HISTORY_TTL}),
         'status': 'quiet_done',
         'reconcile_after_at': firestore.DELETE_FIELD,
-        'updated_at': datetime.now(timezone.utc),
+        'updated_at': now,
     }
+
+
+def stage_quiet_retirement(transaction: Any, job: dict) -> None:
+    # A reopened quiet check reuses its document and keeps its original created_at.
+    accepted = job.get('created_at') if job.get('dispatch_generation') == 1 else None
+    stage_queue_rows(transaction, 'conversation_finalization', 'done', accepted_at=accepted, disposition='retired')
+
+
+def _retire(transaction: Any, ref: Any, job: dict, *, failure_code: str | None = None) -> None:
+    # A repeated delivery may update a failure code, but cannot extend terminal retention.
+    updates = quiet_done_fields(datetime.now(timezone.utc), already_terminal=job.get('status') == 'quiet_done')
+    if job.get('status') == 'waiting_quiet':
+        stage_quiet_retirement(transaction, job)
     if failure_code is not None:
         updates['last_failure_code'] = failure_code
     transaction.update(ref, updates)
@@ -67,10 +83,13 @@ def restore_quiet_check_in_transaction(
     if job.get('kind') != 'listen_quiet_check':
         return
     now = datetime.now(timezone.utc)
+    if job.get('status') == 'quiet_done':
+        stage_queue_rows(transaction, 'conversation_finalization', 'in')
     transaction.update(
         ref,
         {
             'status': 'waiting_quiet',
+            'expires_at': firestore.DELETE_FIELD,
             'dispatch_generation': int(job.get('dispatch_generation') or 0) + 1,
             'due_at': now,
             'reconcile_after_at': now,
@@ -86,11 +105,11 @@ def stop_quiet_check(
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('conversation_finalization_jobs').document(job_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def stop(transaction: Any) -> None:
         job = ref.get(transaction=transaction).to_dict() or {}
         if job.get('kind') == 'listen_quiet_check' and job.get('dispatch_generation') == generation:
-            _retire(transaction, ref, failure_code=failure_code)
+            _retire(transaction, ref, job, failure_code=failure_code)
 
     stop(client.transaction())
 
@@ -110,7 +129,7 @@ def stop_quiet_check_for_conversation(uid: str, conversation_id: str, *, firesto
         if (ref.get().to_dict() or {}).get('kind') != 'listen_quiet_check':
             return False
 
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def stop(transaction: Any) -> bool:
             job = ref.get(transaction=transaction).to_dict() or {}
             if job.get('kind') != 'listen_quiet_check':
@@ -123,7 +142,7 @@ def stop_quiet_check_for_conversation(uid: str, conversation_id: str, *, firesto
                 row.get(key) for key in ('deleted', 'discarded', 'sync_merged_into', 'finalization_job_id')
             ):
                 return False
-            _retire(transaction, ref)
+            _retire(transaction, ref, job)
             return True
 
         return stop(client.transaction())

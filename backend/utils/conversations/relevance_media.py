@@ -59,14 +59,14 @@ def _screen_rows(uid: str, start, end):
 
 
 def _boundaries(uid: str):
-    from utils.episodes import boundary_store
+    from utils.boundary_evidence import boundary_store
 
     windows = boundary_store.windows(uid)
     return boundary_store.load(uid, list(windows))
 
 
 def _record_boundaries(uid: str, signals):
-    from utils.episodes import boundary_store
+    from utils.boundary_evidence import boundary_store
 
     return boundary_store.record(uid, signals)
 
@@ -111,7 +111,7 @@ def classify_for_processing(uid: str, conversation: Any, *, user_kept: bool = Fa
         external = value(conversation, 'external_data', {}) or {}
         context = value(conversation, 'calendar_meeting_context') or external.get('calendar_meeting_context')
         if context:
-            from utils.episodes.boundaries import context_signal
+            from utils.boundary_evidence.boundaries import context_signal
 
             signal = context_signal(context.model_dump() if hasattr(context, 'model_dump') else context)
             if signal is not None:

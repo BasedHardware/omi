@@ -1,6 +1,8 @@
 """Live TDT runs through real admission, socket, VAD and receiver seams; no network."""
 
 import asyncio
+import json
+import time
 from collections import deque
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -15,6 +17,7 @@ from tests.unit.fixtures.replay_clock import virtual_clock  # noqa: F401
 
 from config.live_stt_recovery import session_recovery_enabled
 from utils.stt.recovery_state import LiveRecoveryController
+from config import parakeet_canary as shape_config
 
 from utils.stt import (
     connect_backoff as connect_backoff_module,
@@ -31,6 +34,8 @@ from utils.observability.fallback import record_fallback
 from utils.observability.routing_cohort import COHORT_WINDOW_FIRST_TEXT, RoutingCohort, current_routing_cohort
 from utils.stt.live_metrics import (
     WINDOW_ADMISSION,
+    EDGE_FIRST_TEXT,
+    current_listen_edge,
     WINDOW_FIRST_TEXT,
     WINDOW_FORCED_CUTS,
     WINDOW_POSTS,
@@ -52,6 +57,71 @@ from routers.listen.receiver import ListenReceiver
 
 _REAL_SLEEP = asyncio.sleep
 _REAL_WAIT_FOR_EVENT = window.wait_for_event
+
+
+@pytest.mark.asyncio
+async def test_shape_canary_post_isolated_and_zero_drains_without_cancelling(monkeypatch, replica_pool, tmp_path):
+    route_file = tmp_path / 'route.json'
+    route = {'url': shape_config.CANDIDATE, 'identity': 'a' * 64, 'percent': 5, 'expires': time.time() + 250}
+    route_file.write_text(json.dumps(route))
+    monkeypatch.setenv('PARAKEET_SHAPE_CANARY_FILE', str(route_file))
+    monkeypatch.setattr(shape_config.secrets, 'randbelow', lambda _: 0)
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    class HeldClient(Client):
+        async def post(self, url, **kwargs):
+            if shape_config.CANDIDATE in url:
+                entered.set()
+                await finish.wait()
+            return await super().post(url, **kwargs)
+
+    client = HeldClient()
+    monkeypatch.setattr(window, 'get_stt_client', lambda: client)
+    token = current_routing_cohort.set(RoutingCohort('on'))
+    try:
+        sock = window.WindowedParakeetSocket(lambda _: None, 'http://tdt.invalid', 16000, lambda: None)
+    finally:
+        current_routing_cohort.reset(token)
+    pending = asyncio.create_task(sock._post_and_parse(b'\x01\x00' * 32000, 2))
+    await entered.wait()
+    route_file.write_text(json.dumps({**route, 'percent': 0}))
+    assert not pending.done()
+    finish.set()
+    assert await pending
+    assert client.requests[0][0] == shape_config.CANDIDATE + '/v1/transcribe'
+    assert not replica_pool._states  # candidate never uses/poisons baseline replica recovery
+    assert await sock._post_and_parse(b'\x01\x00' * 32000, 2)
+    assert client.requests[1][0].startswith('http://10.0.0.')
+    assert sock._shape_route.drained
+
+
+def test_shape_session_assignment_survives_window_replacement():
+    cohort = RoutingCohort('on')
+    token = current_routing_cohort.set(cohort)
+    try:
+        a = window.WindowedParakeetSocket(lambda _: None, 'http://tdt.invalid', 16000, lambda: None)
+        b = window.WindowedParakeetSocket(lambda _: None, 'http://tdt.invalid', 16000, lambda: None)
+    finally:
+        current_routing_cohort.reset(token)
+    assert a._shape_route is b._shape_route
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('legacy_diarization', ['0', '1'])
+async def test_only_offline_window_qualification_uses_speaker_embedding(monkeypatch, legacy_diarization):
+    monkeypatch.setenv('HOSTED_SPEAKER_EMBEDDING_API_URL', 'http://embeddings.invalid')
+    monkeypatch.setenv('PARAKEET_DIARIZATION', legacy_diarization)
+    embed = AsyncMock(return_value=np.array([1.0, 0.0]))
+    monkeypatch.setattr(st, 'async_extract_embedding_from_bytes', embed)
+    live = window.WindowedParakeetSocket(lambda _: None, 'http://tdt.invalid', 16000, lambda: None)
+    offline = window.WindowedParakeetSocket(
+        lambda _: None, 'http://tdt.invalid', 16000, lambda: None, qualification_diarization=True
+    )
+    pcm = b'\x01\x00' * 16000
+    await live._assign_speaker(pcm)
+    embed.assert_not_awaited()
+    await offline._assign_speaker(pcm)
+    embed.assert_awaited_once()
 
 
 def _mock_post_pacing(monkeypatch, sleep):
@@ -85,7 +155,6 @@ def runtime(monkeypatch):
     monkeypatch.setenv('PARAKEET_WINDOW_FIRST_TEXT_CUT_ENABLED', 'false')
     monkeypatch.setenv('PARAKEET_WINDOW_FIRST_TEXT_DEADLINE_SECONDS', '12')
     monkeypatch.delenv('PARAKEET_WINDOW_DEADLINE_CUT_ENABLED', raising=False)
-    monkeypatch.delenv('PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS', raising=False)
     monkeypatch.setenv('PARAKEET_WINDOW_MAX_EMPTY_STREAK', '4')
     monkeypatch.setenv('SONIOX_API_KEY', 'test')
     monkeypatch.setenv('MODULATE_API_KEY', 'test')
@@ -598,6 +667,7 @@ async def test_funded_window_vad_pause_survives_cap_proxy_and_keeps_transcribing
 async def test_speech_only_post_silence_flush_tail_timestamps_and_usage(monkeypatch, routing_arm):
     before_accepted = WINDOW_ADMISSION.labels(outcome='accepted')._value.get()
     before_text = WINDOW_SESSION_OUTCOME.labels(outcome='text', reason='none')._value.get()
+    before_edge = EDGE_FIRST_TEXT._sum.get()
     before_first = WINDOW_FIRST_TEXT.labels(demand_cohort='ineligible')._sum.get()
     before_arms = {arm: COHORT_WINDOW_FIRST_TEXT.labels(routing_arm=arm)._sum.get() for arm in ('off', 'on', 'shadow')}
     count_name = 'omi_stt_routing_cohort_window_first_text_seconds_count'
@@ -611,11 +681,14 @@ async def test_speech_only_post_silence_flush_tail_timestamps_and_usage(monkeypa
     usage = []
     monkeypatch.setattr(live_session, 'record_live_stt_audio_seconds', lambda **kw: usage.append(kw))
     recv = receiver()
+    edge = routing_arm in ('on', 'shadow')
+    edge_token = current_listen_edge.set(edge)
     token = current_routing_cohort.set(RoutingCohort(routing_arm) if routing_arm is not None else None)
     try:
         session = LiveChainSession(recv)
         socket = await session.connect(16000)
     finally:
+        current_listen_edge.reset(edge_token)
         current_routing_cohort.reset(token)
     assert isinstance(socket.raw, st.ParakeetStreamingSocket)
     # Pure noise/silence never receives a POST, including at teardown.
@@ -648,6 +721,7 @@ async def test_speech_only_post_silence_flush_tail_timestamps_and_usage(monkeypa
     assert WINDOW_SESSION_OUTCOME.labels(outcome='text', reason='none')._value.get() == before_text + 1
     assert WINDOW_FIRST_TEXT.labels(demand_cohort='ineligible')._sum.get() > before_first
     observed = WINDOW_FIRST_TEXT.labels(demand_cohort='ineligible')._sum.get() - before_first
+    assert EDGE_FIRST_TEXT._sum.get() - before_edge == pytest.approx(observed if edge else 0)
     for arm, before in before_arms.items():
         delta = COHORT_WINDOW_FIRST_TEXT.labels(routing_arm=arm)._sum.get() - before
         assert delta == pytest.approx(observed if arm == routing_arm else 0)
@@ -5056,68 +5130,6 @@ async def test_normal_paced_first_post_holds_with_deadline_cut_on_or_off(monkeyp
         await sock._run_job(job)
         assert now[0] == pytest.approx(106.8)
         assert emitted == [] and sock._anchor_bytes == 0
-        assert sock._deadline_cut_enabled == (flag == 'true')
         assert window.WINDOW_FORCED_CUTS._value.get() == forced_before
-    finally:
-        sock.finish()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('progress', [False, True])
-@pytest.mark.parametrize(
-    'flag,bound,rescued',
-    [
-        ('true', None, True),
-        ('true', '0.8', False),
-        ('true', '1.5', True),
-        ('true', 'nan', True),
-        ('false', None, False),
-    ],
-)
-async def test_slow_nonempty_post_near_deadline_survives_only_with_qualified_cut(
-    monkeypatch, progress, flag, bound, rescued
-):
-    # Capture takes a full pace, then a slow but responding HTTP POST leaves
-    # 1.1s before the original timer expires. Exercise the real parser/anchor.
-    monkeypatch.setenv('PARAKEET_WINDOW_DEADLINE_CUT_ENABLED', flag)
-    if bound is not None:
-        monkeypatch.setenv('PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS', bound)
-    now = [100.0]
-    monkeypatch.setattr(window, 'time', SimpleNamespace(monotonic=lambda: now[0]))
-
-    class SlowClient(UnpunctuatedClient):
-        async def post(self, url, **kwargs):
-            now[0] += 4.9
-            return await super().post(url, **kwargs)
-
-    monkeypatch.setattr(window, 'get_stt_client', lambda: SlowClient())
-    monkeypatch.setattr(window.WindowedParakeetSocket, '_assign_speaker', AsyncMock(return_value=0))
-    emitted = []
-    sock = window.WindowedParakeetSocket(emitted.extend, 'http://tdt.invalid', 16000, lambda: None)
-    sock.progress_deadline_enabled = progress
-    sock._first_text_recorded = progress
-    try:
-        pcm = b'\x01\x00' * 16000 * 6
-        sock.mark_speech()
-        assert sock.send(pcm[:640])
-        now[0] += sock._pace_seconds
-        sock.mark_speech()
-        assert sock.send(pcm[640:])
-        assert sock._deadline_speech_at == 100.0
-        sock._next_post = now[0] + sock._pace_seconds
-        job = sock._next_job()
-        assert job is not None and not job.force
-        await sock._run_job(job)
-        assert now[0] == pytest.approx(110.9)
-        assert bool(emitted) == rescued
-        assert (sock._anchor_bytes > 0) == rescued
-        assert (sock._first_text_timer is None) == rescued
-        now[0] = 112.1
-        sock._expire_first_text()
-        assert sock.is_connection_dead != rescued
-        if rescued:
-            assert all(segment['text'].strip() for segment in emitted)
-        else:
-            assert sock.death_reason == 'first_text_deadline'
     finally:
         sock.finish()

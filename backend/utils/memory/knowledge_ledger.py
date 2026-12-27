@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
-from typing import Any, Dict, Iterable, List, Literal, Optional, cast
+from typing import Any, Dict, Iterable, List, Literal, Optional, Sequence, cast
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from models.knowledge_ledger_policy import (
+    LEDGER_SCHEMA_VERSION,
     PLAYBOOK_HANDLE_CHARACTER_LIMIT,
     PROFILE_CHARACTER_BUDGET,
     canonicalize_ledger_slot,
@@ -44,7 +45,6 @@ from utils.memory.canonical_memory_adapter import (
 )
 from utils.memory.memory_system import ensure_canonical_apply_control_state
 
-LEDGER_SCHEMA_VERSION = "knowledge_ledger.v1"
 DEFAULT_PROFILE_CHARACTER_BUDGET = PROFILE_CHARACTER_BUDGET
 MAX_PLAYBOOK_BODY_CHARACTERS = MAX_LEDGER_PLAYBOOK_BODY_CHARACTERS
 MAX_TRIGGER_CONDITION_KEYS = MAX_LEDGER_TRIGGER_CONDITION_KEYS
@@ -336,6 +336,7 @@ def amend_fact(
     curation_weight: int = 0,
     valid_from: Optional[datetime] = None,
     visibility: Literal["private", "public", "shared"] = "private",
+    sensitivity_labels: Sequence[str] = (),
     user_asserted: bool = False,
     db_client: Any = None,
     required_source_item: Optional[MemoryItem] = None,
@@ -355,6 +356,7 @@ def amend_fact(
             valid_from=valid_from,
             user_asserted=user_asserted,
             visibility=visibility,
+            sensitivity_labels=list(sensitivity_labels),
             supersedes=[prior_memory_id],
         ),
         db_client=db_client,
@@ -449,6 +451,7 @@ def amend_user_fact(
     subject_entity_id: Optional[str] = None,
     curation_weight: int = 0,
     visibility: Literal["private", "public", "shared"] = "private",
+    sensitivity_labels: Sequence[str] = (),
     db_client: Any = None,
     required_source_item: Optional[MemoryItem] = None,
 ) -> str:
@@ -471,6 +474,7 @@ def amend_user_fact(
             subject_entity_id=subject_entity_id,
             curation_weight=curation_weight,
             visibility=visibility,
+            sensitivity_labels=list(sensitivity_labels),
             supersedes=[prior_memory_id],
         ),
         db_client=db_client,

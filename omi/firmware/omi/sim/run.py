@@ -50,6 +50,32 @@ def clone(url, branch, dest, timeout):
     partial.rename(dest)
 
 
+def prepare_sdk(cache):
+    """Shallow, SHA-checked NCS manifest + Zephyr trees under cache; sets build env."""
+    # Deliberately no .west workspace: NCS's full manifest imports BabbleSim
+    # metadata even when only native_sim is requested. These two shallow trees
+    # are the exact NCS manifest and Zephyr revisions, without unrelated modules.
+    sdk = cache / "ncs-v2.9.0-standalone"
+    sdk.mkdir(exist_ok=True)
+    os.environ.update(
+        XDG_CACHE_HOME=str(cache / "cache"),
+        CCACHE_DIR=str(cache / "ccache"),
+        ZEPHYR_TOOLCHAIN_VARIANT="host",
+        ZEPHYR_BASE=str(sdk / "zephyr"),
+    )
+    clone("https://github.com/nrfconnect/sdk-nrf", "v2.9.0", sdk / "nrf", 300)
+    checked(["git", "-C", sdk / "nrf", "diff", "--exit-code", "HEAD"], timeout=120)
+    if subprocess.check_output(["git", "-C", sdk / "nrf", "rev-parse", "HEAD"], text=True).strip() != NCS_SHA:
+        raise RuntimeError("NCS manifest is not the expected v2.9.0 revision")
+    # Only the pinned NCS Zephyr tree is needed. No radio, bootloader, Nordic
+    # binary libraries, signing dependencies or unrelated SDK modules fetched.
+    clone("https://github.com/nrfconnect/sdk-zephyr", "v3.7.99-ncs2", sdk / "zephyr", 600)
+    if subprocess.check_output(["git", "-C", sdk / "zephyr", "rev-parse", "HEAD"], text=True).strip() != ZEPHYR_SHA:
+        raise RuntimeError("unexpected Zephyr revision")
+    checked(["git", "-C", sdk / "zephyr", "diff", "--exit-code", "HEAD"], timeout=120)
+    return sdk
+
+
 def inside(cache):
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise RuntimeError("native_sim/native/64 needs Linux x86_64 in this runner")
@@ -58,38 +84,21 @@ def inside(cache):
     sys.path.insert(0, str(kit))
     from startup_replay import observe
 
-    # Deliberately no .west workspace: NCS's full manifest imports BabbleSim
-    # metadata even when only native_sim is requested. These two shallow trees
-    # are the exact NCS manifest and Zephyr revisions, without unrelated modules.
-    sdk = cache / "ncs-v2.9.0-standalone"
-    sdk.mkdir(exist_ok=True)
     for name in ("boot.log", "observation.json"):
         (cache / name).unlink(missing_ok=True)
-    os.environ.update(
-        XDG_CACHE_HOME=str(cache / "cache"),
-        CCACHE_DIR=str(cache / "ccache"),
-        ZEPHYR_TOOLCHAIN_VARIANT="host",
-        ZEPHYR_BASE=str(sdk / "zephyr"),
-    )
-    clone("https://github.com/nrfconnect/sdk-nrf", "v2.9.0", sdk / "nrf", 300)
-    checked(["git", "-C", sdk / "nrf", "diff", "--exit-code", "HEAD"], timeout=10)
-    if subprocess.check_output(["git", "-C", sdk / "nrf", "rev-parse", "HEAD"], text=True).strip() != NCS_SHA:
-        raise RuntimeError("NCS manifest is not the expected v2.9.0 revision")
-    # Only the pinned NCS Zephyr tree is needed. No radio, bootloader, Nordic
-    # binary libraries, signing dependencies or unrelated SDK modules fetched.
-    clone("https://github.com/nrfconnect/sdk-zephyr", "v3.7.99-ncs2", sdk / "zephyr", 600)
-    if subprocess.check_output(["git", "-C", sdk / "zephyr", "rev-parse", "HEAD"], text=True).strip() != ZEPHYR_SHA:
-        raise RuntimeError("unexpected Zephyr revision")
-    checked(["git", "-C", sdk / "zephyr", "diff", "--exit-code", "HEAD"], timeout=10)
+    sdk = prepare_sdk(cache)
     build = cache / "build"
     checked(["cmake", "-S", sim, "-B", build, "-GNinja",
              "-DBOARD=native_sim/native/64", f"-DZEPHYR_MODULES={sdk / 'zephyr'}",
-             f"-DUSER_CACHE_DIR={cache / 'cache'}",
-             "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"], timeout=180)
+             f"-DUSER_CACHE_DIR={cache / 'cache'}", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"], timeout=180)
     checked(["cmake", "--build", build, "--parallel", "4"], timeout=600)
+    runtime = cache / "runtime-boot"
+    shutil.rmtree(runtime, ignore_errors=True)
+    runtime.mkdir()
     log = cache / "boot.log"
+    # Fresh flash, cold RAM, no boot.cfg: a plain power-on with nothing pressed.
     with log.open("w") as output:
-        checked([build / "zephyr/zephyr.exe", "-stop_at=5"], cwd=cache,
+        checked([build / "zephyr/zephyr.exe", "-stop_at=5"], cwd=runtime,
                 stdout=output, stderr=subprocess.STDOUT, timeout=30)
     text = log.read_text()
     print(text, flush=True)
@@ -97,13 +106,14 @@ def inside(cache):
     report.update(
         evidence_category="simulated_startup",
         real_main_loop_observed=ALIVE in text,
-        stubbed=["watchdog", "battery", "SD", "storage", "BLE transport",
-                 "microphone", "codec", "LED", "SPI flash", "IMU"],
+        stubbed=["battery", "SD", "storage", "BLE transport", "microphone", "codec", "LED",
+                 "SPI flash", "IMU", "SMP callback delivery"],
+        simulated=["watchdog (simulated time)", "reset register", "button/charger pins (gpio_emul)"],
         ncs_revision=NCS_SHA, zephyr_revision=ZEPHYR_SHA,
     )
-    (cache / "observation.json").write_text(json.dumps(report, indent=2) + "\n")
     if report["state"] != "initialization_reported" or not report["real_main_loop_observed"]:
-        raise RuntimeError("startup milestones/errors/main loop check failed; see observation.json")
+        raise RuntimeError("startup milestones/errors/main loop check failed; see boot.log")
+    (cache / "observation.json").write_text(json.dumps(report, indent=2) + "\n")
 
 
 def main():

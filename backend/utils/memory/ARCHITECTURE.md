@@ -135,14 +135,10 @@ deliberately absent from vector projection and therefore cannot be recovered
 reliably as vector neighbors.
 
 `decision_path_telemetry.py` emits the stable
-`canonical_memory_decision_path.v1` event for persisted capture, applied or
-blocked promotion routes, and daily-sweep candidate-gate decisions. Capture
+`canonical_memory_decision_path.v1` event for persisted capture. Capture
 events carry conversation source, resolved subject attribution, a non-PII
 classification of model-authored `about`, disagreement, distinct speaker-ID count,
-and `owner_trust`. Promotion events carry the route, stage status, and
-structured reason fields. Sweep events carry per-day counters
-(`dropped_subjectless`, `dropped_basis_proposed`, `demoted_owner_untrusted`,
-`skipped_duplicate_lookup`) with no memory or transcript text.
+and `owner_trust`, with no memory or transcript text.
 
 ## Owner attribution at capture and daily sweep
 
@@ -192,6 +188,12 @@ The normal `projection_sync` and `vector_sync` outbox is the retry authority for
 Typesense, compatibility, Pinecone, and derived graph delivery. Restricted
 items are delete-only. Provider identity is the stable `memproj:` hash of
 `(uid, memory_id)`; cleanup also removes the retired bare-ID identity.
+
+Projection workers defer during account deletion grace, preserving any provider
+repair needed after restoration. Once the deletion marker confirms irreversible
+erasure, workers settling a provider operation use that marker for delete-only
+cleanup. Graph citation cleanup verifies live account authority, current
+citations, and edge endpoints inside its transaction.
 
 `memory_graph_assertions/{memory_id}` is graph authority. Retained historical
 graph data is a bounded read overlay only and cannot admit, mutate, or delete a

@@ -13,8 +13,13 @@ mixin _AppSetupOwner on State<AppDetailPage>, WidgetsBindingObserver {
   bool setupCompleted = false;
   ConnectionWait? _setupWait;
   Future<ConnectionProbe>? _setupRead;
+  String? _setupReadUrl;
   ConnectionRead<ApiResult<AppSetupStatus>>? _ownedRead;
   bool _setupFailed = false;
+
+  /// The wait for setup ran out (the reader has not finished it in the browser), which is not a
+  /// connection failure (A4).
+  bool _setupTimedOut = false;
   bool _setupWaiting = false;
   bool _autoInstallAfterSetup = false;
   int _setupCheckGeneration = 0;
@@ -82,12 +87,15 @@ mixin _AppSetupOwner on State<AppDetailPage>, WidgetsBindingObserver {
   }
 
   Future<ConnectionProbe> _readSetup() {
+    final url = app.externalIntegration?.setupCompletedUrl;
     final current = _setupRead;
-    if (current != null) return current;
+    if (current != null && _setupReadUrl == url) return current;
+    // Fresh details replaced the URL: the older read can no longer report.
+    _ownedRead?.cancel();
+    _setupReadUrl = url;
     final generation = _setupCheckGeneration;
     final appId = app.id;
     final uid = SharedPreferencesUtil().uid;
-    final url = app.externalIntegration?.setupCompletedUrl;
     bool isCurrent() =>
         mounted &&
         generation == _setupCheckGeneration &&
@@ -111,6 +119,7 @@ mixin _AppSetupOwner on State<AppDetailPage>, WidgetsBindingObserver {
           setupCompleted = completed;
         }
         _setupFailed = result is ApiFailure;
+        _setupTimedOut = false;
       });
       if (result is ApiFailure || (result is ApiSuccess<AppSetupStatus> && result.data == AppSetupStatus.notRequired)) {
         return ConnectionProbe.failed;
@@ -162,6 +171,7 @@ mixin _AppSetupOwner on State<AppDetailPage>, WidgetsBindingObserver {
       setState(() {
         _setupWaiting = false;
         _setupFailed = outcome == ConnectionWaitOutcome.failed || outcome == ConnectionWaitOutcome.timedOut;
+        _setupTimedOut = outcome == ConnectionWaitOutcome.timedOut;
       });
       if (outcome == ConnectionWaitOutcome.connected && _autoInstallAfterSetup && !app.enabled) {
         _autoInstallAfterSetup = false;

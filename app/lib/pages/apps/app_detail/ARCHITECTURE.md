@@ -8,6 +8,7 @@ This package owns the mobile marketplace app-detail flow.
 - `app_summary.dart`: responsive app identity, rating, install count, and action presentation.
 - `reviews_section.dart`: rating summary plus create/edit/review presentation.
 - `reviews_list_page.dart`: the full reviews list.
+- `mcp_reconnect_section.dart`: new sign-in for the owner's MCP app, shown only while the server marks the stored one as refused.
 - `widgets/`: reusable presentation components with no page lifecycle ownership.
 
 Keep backend mutations in the owning page or section and pass refreshed state through callbacks. Do not duplicate install, subscription, or review mutation flows in widgets. Prefer a new focused file when a distinct section would otherwise make `app_detail.dart` grow.
