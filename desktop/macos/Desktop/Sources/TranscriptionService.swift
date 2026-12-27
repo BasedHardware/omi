@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import os
 
 /// Service for real-time speech-to-text transcription.
 /// Conversation capture: Python backend `/v4/listen` WebSocket (speech profiles, speaker assignment, memory events).
@@ -179,9 +180,10 @@ class TranscriptionService: @unchecked Sendable {
 
   // Watchdog: detect stale connections where WebSocket dies silently
   private var watchdogTask: Task<Void, Never>?
-  private var lastDataReceivedAt: Date?
+  // The URLSession receive callback and watchdog task run on different queues.
+  private let lastDataReceivedAt = OSAllocatedUnfairLock(initialState: SuspendingClock.now)
   private let watchdogInterval: TimeInterval = 30.0  // Check every 30 seconds
-  private let staleThreshold: TimeInterval = 60.0  // Reconnect if no data for 60 seconds
+  private let staleThreshold: Duration = .seconds(60)
 
   // Audio buffering
   private var audioBuffer = Data()
@@ -974,9 +976,10 @@ class TranscriptionService: @unchecked Sendable {
     // Preserve the backoff across short connections, but an open socket earns
     // another retry. Only consecutive failures to open can exhaust the budget.
     reconnectAttempts = min(reconnectAttempts, maxReconnectAttempts - 1)
-    socketOpenedAt = .now
+    let openedAt = SuspendingClock.now
+    socketOpenedAt = openedAt
+    lastDataReceivedAt.withLock { $0 = openedAt }
     openAndFlushPendingAudio()
-    lastDataReceivedAt = Date()
     log("TranscriptionService: WebSocket opened (handshake complete)")
     startWatchdog()
     if streamingMode == .conversation {
@@ -993,16 +996,18 @@ class TranscriptionService: @unchecked Sendable {
         try? await Task.sleep(nanoseconds: UInt64(self?.watchdogInterval ?? 30.0) * 1_000_000_000)
         guard !Task.isCancelled, let self = self, self.isConnected else { break }
 
-        if let lastData = self.lastDataReceivedAt,
-          Date().timeIntervalSince(lastData) > self.staleThreshold
-        {
-          log(
-            "TranscriptionService: Watchdog detected stale connection (no data for \(String(format: "%.0f", Date().timeIntervalSince(lastData)))s) - forcing reconnect"
-          )
-          self.handleDisconnection()
-        }
+        self.checkWatchdog()
       }
     }
+  }
+
+  func checkWatchdog(at now: SuspendingClock.Instant = .now) {
+    let idle = lastDataReceivedAt.withLock { $0.duration(to: now) }
+    guard idle > staleThreshold else { return }
+    log(
+      "TranscriptionService: Watchdog detected stale connection (no data for \(idle.components.seconds)s) - forcing reconnect"
+    )
+    handleDisconnection()
   }
 
   private func disconnect() {
@@ -1114,9 +1119,9 @@ class TranscriptionService: @unchecked Sendable {
     }
   }
 
-  private func handleMessage(_ message: URLSessionWebSocketTask.Message) {
+  func handleMessage(_ message: URLSessionWebSocketTask.Message, at now: SuspendingClock.Instant = .now) {
     // Track that we received data (for watchdog stale detection)
-    lastDataReceivedAt = Date()
+    lastDataReceivedAt.withLock { $0 = now }
 
     switch message {
     case .string(let text):

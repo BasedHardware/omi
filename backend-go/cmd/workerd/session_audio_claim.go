@@ -46,10 +46,26 @@ func (s sessionHTTP) claimAudio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
-		Limit int `json:"limit"`
+		Limit   int  `json:"limit"`
+		Reserve bool `json:"reserve"`
 	}
-	if !decodeSessionRequest(w, r, &request) || request.Limit < 1 || request.Limit > 64 {
+	if !decodeSessionRequest(w, r, &request) || request.Limit > 64 || request.Limit < 0 || request.Reserve != (request.Limit == 0) {
 		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
+	}
+	if request.Reserve {
+		seconds := 0
+		if s.pullAudio {
+			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			defer cancel()
+			var reserveErr error
+			seconds, reserveErr = s.store.ReserveAudio(ctx)
+			if reserveErr != nil {
+				batchComputeError(w, http.StatusServiceUnavailable)
+				return
+			}
+		}
+		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "grant_seconds": seconds})
 		return
 	}
 	type claim struct {

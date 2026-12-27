@@ -169,6 +169,13 @@ func (b *batch) conversations() (apix.Unit, error) {
 		}
 		b.conversationReads = m
 	}
+	list := b.listConfig()
+	list.Redis = homemode.RedisExists(b.redis)
+	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).WithList(list, clock.System{}, b.conversationReads)
+	return conversations.Unit(views, clock.System{}), nil
+}
+
+func (b *batch) listConfig() conversationviews.ListConfig {
 	list := b.conversationList
 	if b.flags != nil {
 		gate := syncreceipts.Gate{Snapshot: b.flags.Snapshot}
@@ -177,10 +184,7 @@ func (b *batch) conversations() (apix.Unit, error) {
 			return gate.FreshPayload(ctx, call, historygate.Key, historygate.MaxFlagAge)
 		}
 	}
-	list.Redis = homemode.RedisExists(b.redis)
-	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).
-		WithList(list, clock.System{}, b.conversationReads)
-	return conversations.Unit(views, clock.System{}), nil
+	return list
 }
 
 // taskPresence serves the one pure-read route of pipelinehttp. Presence reads the document
@@ -195,7 +199,7 @@ func (b *batch) taskPresence() (apix.Unit, error) {
 
 func (b *batch) folders() (apix.Unit, error) {
 	s := folderstore.New(b.docs, newID)
-	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithList(b.conversationList, clock.System{}, nil)
+	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithList(b.listConfig(), clock.System{}, nil)
 	return folders.Unit(folders.Ports{Folders: s, Membership: s, Views: views, Clock: clock.System{}}), nil
 }
 
