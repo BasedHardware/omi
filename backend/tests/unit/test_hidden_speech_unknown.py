@@ -1,6 +1,7 @@
 """What is unknown about hidden speech neither erases it nor brings it back (conversations_v3_hidden_speech.py)."""
 
 import random
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -318,28 +319,86 @@ async def test_the_end_of_the_term_takes_nothing_beside_a_damaged_code(
     assert owner.rows[OTHER]['claims'] and not owner.rows[OTHER].get('v3_audio_purge_pending')
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('reopened', [False, True], ids=['still deleted', 'opened by an operator'])
-async def test_opening_a_conversation_leaves_the_new_speech_owed(owner, monkeypatch, sweep, reopened):  # noqa: F811
-    """That pass shows only the conversation that was opened."""
+async def _new_speech_that_nobody_can_judge(owner, monkeypatch, *more):
+    """The codes of what is hidden are damaged when it arrives, and repaired after that pass."""
     await cards_after(owner, monkeypatch, recording(words(2, 58), words(100, 158), finished_at=at(2400)))
     row = owner.rows[OTHER]
     code, row['v3_hidden_lines'] = row['v3_hidden_lines'], row['v3_hidden_lines'][:5]
-    row['transcript_segments'] = recording(words(2, 58), words(100, 158), words(2000, 2058))['transcript_segments']
+    row['transcript_segments'] = recording(words(2, 58), words(100, 158), *more)['transcript_segments']
     assert list(await cards_after(owner, monkeypatch, row)) == [(100, 158)]
-
     owner.rows[OTHER]['v3_hidden_lines'] = code
-    if reopened:
-        owner.rows[MARK]['late_sound_shown_at'] = at(4000)
+
+
+async def _opens(owner):
     ((path, card),) = [(path, row) for path, row in owner.rows.items() if row.get('v3_derived')]
     card['v3_unlocked'] = True
     assert await service.reconcile('u', on_open=True, promote_llm=True, conversation_id=path[-1])
     assert owner.rows[OTHER]['v3_hidden_unread'] is True
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('reopened', [False, True], ids=['still deleted', 'opened by an operator'])
+async def test_opening_a_conversation_leaves_the_new_speech_owed(owner, monkeypatch, sweep, reopened):  # noqa: F811
+    """That pass shows only the conversation that was opened."""
+    await _new_speech_that_nobody_can_judge(owner, monkeypatch, words(2000, 2058))
+    if reopened:
+        owner.rows[MARK]['late_sound_shown_at'] = at(4000)
+    await _opens(owner)
+
     assert await sweep(until(owner)) == (['pass_owed'], 0)
     shown = await cards_after(owner, monkeypatch, owner.rows[OTHER])
     assert sorted(shown) == [(2 if reopened else 100, 158), (2000, 2058)]
     assert owner.rows[OTHER]['v3_hidden_unread'] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('dies', [False, True], ids=['opened', 'died between two batches'])
+@pytest.mark.parametrize('gone', ['mark', 'recording', 'clock', 'hold'])
+async def test_what_such_a_pass_hides_keeps_its_deletion(owner, monkeypatch, sweep, gone, dies):  # noqa: F811
+    """What it hid stays hidden when nothing else says so any more."""
+    await _new_speech_that_nobody_can_judge(owner, monkeypatch, words(402, 458), words(2000, 2058))
+    owner.rows[SECOND] = {
+        **owner.rows[MARK],
+        **dict.fromkeys(('created_at', 'started_at'), at(400)),
+        'finished_at': at(460),
+    }
+    owner.rows[FIRST]['deleted_spans'].append({'conversation_id': 'second', 'start': at(400), 'end': at(460)})
+    if dies:
+        with monkeypatch.context() as patched:
+            split, renew, batches = store.partition_rows, store.leases.renew, []
+
+            def between(*args, **kwargs):
+                batches.append(owner.rows[OTHER].get('v3_hidden_spans'))
+                if len(batches[-1]) > 1:
+                    raise RuntimeError('the pass dies here')
+                return renew(*args, **kwargs)
+
+            patched.setattr(
+                store, 'partition_rows', lambda *a, **k: [[pair] for batch in split(*a, **k) for pair in batch]
+            )
+            patched.setattr(store.leases, 'renew', between)
+            owner.rows[OTHER]['v3_pending'] = True
+            with suppress(RuntimeError):
+                await service.reconcile('u')
+        assert (
+            len(batches[-1]) > 1 and owner.rows[OTHER]['v3_pending'] and owner.rows[OTHER]['v3_hidden_unread'] is True
+        )
+        for path in [path for path in owner.rows if 'lease' in path[-2]]:
+            del owner.rows[path]
+    else:
+        await _opens(owner)
+    assert deleted_copies.hidden_by(owner.rows[OTHER]) == ['gone', 'second']
+
+    if gone == 'mark':
+        del owner.rows[SECOND]
+    elif gone == 'recording':
+        del owner.rows[FIRST]
+    elif gone == 'clock':
+        owner.rows[FIRST]['capture_time_trust'] = 'untrusted'
+    else:
+        owner.rows[SECOND]['legal_hold_deferred'] = True
+    shown = await cards_after(owner, monkeypatch, owner.rows[OTHER])
+    assert sorted(shown) == [(100, 158), (2000, 2058)] and owner.rows[OTHER]['v3_hidden_unread'] is False
 
 
 @pytest.mark.parametrize('spans', [[{'conversation_id': 'x'}], ['x'], 'text'])

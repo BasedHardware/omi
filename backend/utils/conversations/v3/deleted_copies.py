@@ -386,15 +386,18 @@ def look_at_empty(row: Mapping[str, Any], claims: list[Any], now: datetime | Non
     when another recording shows its last hidden part, which was opened."""
     if claims or not term_cut_already(row):
         return {}
-    soon = (now or datetime.now(timezone.utc)) + LATER
-    return {HIDDEN_UNTIL: min(utc(row.get(HIDDEN_UNTIL)) or soon, soon)}
+    return _look_soon(row, now or datetime.now(timezone.utc))
+
+
+def _look_soon(row: Mapping[str, Any], now: datetime) -> dict[str, Any]:
+    return {HIDDEN_UNTIL: min(utc(row.get(HIDDEN_UNTIL)) or now + LATER, now + LATER)}
 
 
 def stored(row: Mapping[str, Any], claims: list[Any], now: datetime, *, whole: bool = True) -> dict[str, Any]:
     """What the builder's commit writes on a recording about its hidden speech. ``claims`` is what it shows then.
 
-    Without ``whole`` the pass showed one conversation only, as one that a person opened. Speech that was hidden because
-    nobody could judge it still waits for a whole pass then.
+    Without ``whole`` the pass showed one conversation only, as one that a person opened, or it is not at its end. Speech
+    that was hidden because nobody could judge it still waits for a whole pass then.
     """
 
     def took(low: float, high: float) -> set[str]:
@@ -414,24 +417,25 @@ def stored(row: Mapping[str, Any], claims: list[Any], now: datetime, *, whole: b
             )
         )
 
-    if row.get(UNREAD) or _hid_before(row) and COMPARED not in row or row.get(HIDDEN_UNREAD) and not whole:
+    if row.get(UNREAD) or _hid_before(row) and COMPARED not in row:
         # Somebody can still repair what is stored. The sweep looks at it soon, and says so if it cannot read it either.
         known = _whole_codes(row)
         codes = {*known, *(_code(*line) for line in row.get(HIDDEN, ()))} if known else known
         return {
             HIDES_SPEECH: True,
             **({HIDDEN_LINES: ''.join(sorted(codes))} if codes else {}),
-            HIDDEN_UNTIL: min(utc(row.get(HIDDEN_UNTIL)) or now + LATER, now + LATER),
+            **_look_soon(row, now),
             HIDDEN_UNREAD: True,
         }
-    look = look_at_empty(row, claims, now)
+    owed = bool(row.get(HIDDEN_UNREAD)) and not whole
+    look = _look_soon(row, now) if owed else look_at_empty(row, claims, now)
     until = look.get(HIDDEN_UNTIL) or utc(row.get(HIDDEN_UNTIL))
     if not hides_speech(row):
         if HIDES_SPEECH not in row:
             return {}
         nothing: dict[str, Any] = {HIDES_SPEECH: False, **NOTHING_HIDDEN}
         if look:
-            nothing.update({HIDDEN_SINCE: row.get(HIDDEN_SINCE), **look})
+            nothing.update({HIDDEN_SINCE: row.get(HIDDEN_SINCE), HIDDEN_UNREAD: owed, **look})
         elif not row[HIDES_SPEECH]:
             # A look that is due can have been set since this pass began.
             del nothing[HIDDEN_UNTIL], nothing[HIDDEN_SINCE]
@@ -447,7 +451,7 @@ def stored(row: Mapping[str, Any], claims: list[Any], now: datetime, *, whole: b
         HIDDEN_LINES: ''.join(sorted({_code(low, high) for low, high, end in lines if end is not None})),
         HIDDEN_SINCE: utc(row.get(HIDDEN_SINCE)) or now,
         HIDDEN_UNTIL: min(ends[0], until or ends[0]),
-        HIDDEN_UNREAD: False,
+        HIDDEN_UNREAD: owed,
     }
 
 
