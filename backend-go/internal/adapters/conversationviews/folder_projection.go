@@ -7,6 +7,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convwire"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/historygate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
@@ -23,6 +24,7 @@ type folderPage struct {
 	shown   map[string]bool
 	views   []folders.View
 	facts   readmodel.OwnerFacts
+	cards   *disclosure.Cards
 	history *historyRule
 	applies *bool
 }
@@ -31,6 +33,7 @@ func (p *folderPage) reset(s *Store, tx docstore.TenantReadTx, owner string, b *
 	p.views = []folders.View{}
 	p.shown = map[string]bool{}
 	p.applies = nil
+	p.cards = disclosure.OwnerPage(speechReader{tx, b, pageMarkers{}}, owner)
 	var zones *rowfacts.ZoneCache
 	if s.list != nil {
 		zones = s.list.cfg.Zones
@@ -88,10 +91,15 @@ func (p *folderPage) expand(tx docstore.TenantReadTx, rows []docstore.ScanRow, b
 	return out, nil
 }
 
-func (s *Store) projectFolder(ctx context.Context, tx docstore.TenantReadTx, owner string, candidate docstore.ScanRow, opts pageOptions) error {
+func (s *Store) projectFolder(ctx context.Context, tx docstore.TenantReadTx, owner string, candidate docstore.ScanRow, opts pageOptions, skip *int) error {
 	p, b := opts.folder, opts.budget
 	id := path.Base(candidate.Path)
 	fields := candidate.Fields
+	// A source-backed row counts toward the offset only after projection.
+	if *skip > 0 && !truthy(fields["v3_recording_ids"]) {
+		*skip--
+		return ErrMissing
+	}
 	fields["id"] = id
 	var spent error
 	transcript := storedcodec.Transcript(s.codec, owner, fields, s.parts(ctx, tx, id, &b.Budget, &spent))
@@ -108,6 +116,20 @@ func (s *Store) projectFolder(ctx context.Context, tx docstore.TenantReadTx, own
 	}
 	if !ok {
 		return nil
+	}
+	row, ok, err = ownerListRow(p.cards, id, row)
+	if err != nil {
+		if errors.Is(err, readmodel.ErrBudgetExhausted) {
+			return err
+		}
+		return folderFallback()
+	}
+	if !ok {
+		return ErrMissing
+	}
+	if *skip > 0 {
+		*skip--
+		return ErrMissing
 	}
 	if err = homeproject.CardHold(row, opts.now); err != nil {
 		return folderProjectionError(err)

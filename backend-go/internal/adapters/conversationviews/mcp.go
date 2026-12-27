@@ -22,7 +22,7 @@ type mcpDoc = map[string]any
 // mcpCard selects fields for the response. Lines are loaded separately.
 const mcpCardMask = "id created_at started_at finished_at arrival_at clock status language discarded deleted dream_duplicate_of sync_merged_into pre_pairing_quarantined recording kind home_hidden home_hidden_reason summary_covers_through structured.title structured.overview structured.category structured.emoji is_locked data_protection_level user_title source is_call call_platform calendar_event_id sync_bridge_pending relevance_decision sync_relevance_user_kept has_photos starred folder_user_set v3_recording_ids v3_derived v3_audio_erased v3_audio_purge_pending capture_time_trust manual_end early_recording_opened client_device_id device_key capture_device_key"
 
-func mcpScan(uid string, q mcpoauth.ReadQuery) (docstore.GroupScan, mcpDoc, error) {
+func mcpScan(uid string, q *mcpoauth.ReadQuery) (docstore.GroupScan, mcpDoc, error) {
 	scan := docstore.GroupScan{Collection: "conversations", Fields: strings.Fields(mcpCardMask),
 		Filters: []docstore.Filter{{Field: "discarded", Operator: "==", Value: false}, {Field: "status", Operator: "==", Value: "completed"}},
 		Orders:  []docstore.ScanOrder{{Field: "created_at", Descending: true}}, DocumentIDDescending: true}
@@ -52,6 +52,12 @@ func mcpScan(uid string, q mcpoauth.ReadQuery) (docstore.GroupScan, mcpDoc, erro
 		if err != nil {
 			return scan, nil, err
 		}
+		if _, ok := pos["offset"]; ok {
+			q.Offset, err = mcpoauth.CursorOffset(pos)
+			if err != nil || q.Offset >= 250 {
+				return scan, nil, mcpoauth.ReadError(400, "Invalid cursor")
+			}
+		}
 		id := mcpValue[string](pos["id"])
 		ts := mcpValue[string](pos["ts"])
 		stamp, e := time.Parse(time.RFC3339Nano, ts)
@@ -77,7 +83,7 @@ func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) 
 	}
 	ctx, cancel, budget := s.viewContext(ctx)
 	defer cancel()
-	scan, filters, err := mcpScan(uid, q)
+	scan, filters, err := mcpScan(uid, &q)
 	if err != nil {
 		return nil, err
 	}
@@ -87,68 +93,21 @@ func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) 
 	var result mcpDoc
 	err = s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
 		list := s.newMCPList(tx, uid, budget)
-		rows, resume, e := list.page(scan, q)
+		page, e := list.page(scan, q, nil)
 		if e != nil {
 			return e
 		}
-		cards, examined, e := list.render(rows, q)
-		if e != nil {
-			return e
-		}
-		if examined < len(rows) {
-			resume = mcpPosition(rows[examined-1])
-		}
-		result = mcpDoc{"conversations": cards, "has_more": resume != nil, "effective_limit": q.Limit, "timezone": q.Zone}
-		if resume != nil {
+		result = page.result(q)
+		if page.more {
+			resume := mcpPosition(page.last)
+			if page.skip > 0 {
+				resume["offset"] = page.skip
+			}
 			result["next_cursor"] = mcpoauth.ListCursor(uid, "get_conversations", filters, resume)
 		}
 		return nil
 	})
 	return result, mcpListError(err)
-}
-
-func (l *mcpList) page(scan docstore.GroupScan, q mcpoauth.ReadQuery) ([]docstore.ScanRow, mcpDoc, error) {
-	var rows []docstore.ScanRow
-	var last docstore.ScanRow
-	skip := q.Offset
-	// Reserve one tombstone lookup per scanned candidate within the 500-read ceiling.
-	for left := 250; left > 0; {
-		scan.Limit = min(left, skip+q.Limit+1-len(rows))
-		window, err := l.budget.window(l.tx, &scan)
-		if err != nil {
-			return nil, nil, err
-		}
-		visible, err := l.visible(window, q)
-		if err != nil {
-			return nil, nil, err
-		}
-		drop := min(skip, len(visible))
-		skip -= drop
-		visible = visible[drop:]
-		need := q.Limit - len(rows)
-		if len(visible) > need {
-			// We ask for exactly one lookahead. It must be the final
-			// row, possibly alone after a hidden suffix.
-			if len(window) > 1 {
-				last = window[len(window)-2]
-			}
-			return append(rows, visible[:need]...), mcpPosition(last), nil
-		}
-		rows = append(rows, visible...)
-		if len(window) < scan.Limit {
-			return rows, nil, nil
-		}
-		last = window[len(window)-1]
-		left -= len(window)
-		if left == 0 {
-			return rows, mcpPosition(last), nil
-		}
-		scan, err = scan.AfterRow(last)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-	return rows, nil, nil
 }
 
 func listedMCP(r docstore.ScanRow, q mcpoauth.ReadQuery) bool {

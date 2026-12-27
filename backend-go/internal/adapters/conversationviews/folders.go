@@ -173,12 +173,12 @@ func (s *Store) consumeWindow(ctx context.Context, tx docstore.TenantReadTx, own
 			continue
 		}
 		err := visibleCandidate(candidate, opts, markers)
-		if err == nil && *skip > 0 {
+		if err == nil && *skip > 0 && opts.folder == nil {
 			*skip--
 			continue
 		}
 		if err == nil && opts.folder != nil {
-			err = s.projectFolder(ctx, tx, owner, candidate, opts)
+			err = s.projectFolder(ctx, tx, owner, candidate, opts, skip)
 		} else if err == nil {
 			err = s.appendCandidate(tx, owner, candidate, opts, page)
 		}

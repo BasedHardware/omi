@@ -14,17 +14,16 @@ import (
 // Share the snapshot, source cache and document allowance across refills.
 type mcpList struct {
 	speechReader
-	store *Store
-	uid   string
-	cards *disclosure.Cards
-	cut   map[string]storedDetail
+	store  *Store
+	uid    string
+	cards  *disclosure.Cards
+	speech *storedDetail
 }
 
 func (s *Store) newMCPList(tx docstore.TenantReadTx, uid string, b *viewBudget) *mcpList {
 	b.MaxDocuments = min(b.MaxDocuments, 500)
-	b.Charged = 0
 	reader := speechReader{tx, b, pageMarkers{}}
-	return &mcpList{speechReader: reader, store: s, uid: uid, cards: disclosure.OwnerPage(reader, uid), cut: make(map[string]storedDetail)}
+	return &mcpList{speechReader: reader, store: s, uid: uid, cards: disclosure.OwnerPage(reader, uid)}
 }
 
 func mcpListError(err error) error {
@@ -34,36 +33,124 @@ func mcpListError(err error) error {
 	return err
 }
 
-// Check source visibility before counting the offset, limit or lookahead.
-func (l *mcpList) visible(window []docstore.ScanRow, q mcpoauth.ReadQuery) ([]docstore.ScanRow, error) {
-	var ids []string
-	var candidates []docstore.ScanRow
-	for _, r := range window {
-		if listedMCP(r, q) {
-			ids = append(ids, path.Base(r.Path))
-			candidates = append(candidates, r)
+// Commit a row only after its source checks and any requested transcript
+// fit. Both orders can then resume immediately before an unfinished row.
+type mcpPage struct {
+	cards             []mcpDoc
+	last              docstore.ScanRow
+	skip, remaining   int
+	pending           []string
+	ingest            *ingestPosition
+	more, sizeLimited bool
+}
+
+func (p *mcpPage) result(q mcpoauth.ReadQuery) mcpDoc {
+	out := mcpDoc{"conversations": p.cards, "has_more": p.more, "effective_limit": q.Limit, "timezone": q.Zone}
+	if p.sizeLimited {
+		out["effective_limit"], out["truncated_by"] = len(p.cards), "response_budget"
+	}
+	return out
+}
+
+func (l *mcpList) page(scan docstore.GroupScan, q mcpoauth.ReadQuery, pos *ingestPosition) (mcpPage, error) {
+	p := mcpPage{cards: []mcpDoc{}, skip: q.Offset, remaining: 55000, ingest: pos}
+	for left := 250; left > 0; {
+		// Give the first row the entire allowance. On refills reserve a
+		// marker per candidate and ask for at most one lookahead.
+		scan.Limit = min(left, p.skip+q.Limit+1-len(p.cards), (l.budget.MaxDocuments-l.budget.Charged)/2)
+		if p.last.Path == "" {
+			scan.Limit = 1
 		}
+		rows, err := l.budget.window(l.tx, &scan)
+		if err == nil {
+			err = l.consume(&p, rows, q)
+		}
+		if errors.Is(err, readmodel.ErrBudgetExhausted) && p.last.Path != "" {
+			p.more = true
+			return p, nil
+		}
+		if err != nil || p.more || len(rows) < scan.Limit {
+			return p, err
+		}
+		left -= len(rows)
+		scan, err = scan.AfterRow(p.last)
+		if err != nil {
+			return p, err
+		}
+	}
+	p.more = true
+	return p, nil
+}
+
+func (l *mcpList) consume(p *mcpPage, rows []docstore.ScanRow, q mcpoauth.ReadQuery) error {
+	ids := make([]string, len(rows))
+	for i, r := range rows {
+		ids[i] = path.Base(r.Path)
 	}
 	markers, err := l.GetMany("deleted_conversations", ids)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	out := candidates[:0]
-	for i, r := range candidates {
-		if markers[i].Exists {
-			continue
+	for i, r := range rows {
+		if !markers[i].Exists && !p.pin(r) && listedMCP(r, q) {
+			// The ingest lookahead needs only the next completed position.
+			if p.ingest != nil && len(p.cards) == q.Limit && r.Fields["status"] == "completed" {
+				p.more = true
+				return nil
+			}
+			if err := l.admit(p, r, ids[i], q); err != nil || p.more {
+				return err
+			}
 		}
-		view, projectErr := l.project(r, ids[i])
-		if errors.Is(projectErr, disclosure.ErrHidden) || errors.Is(projectErr, disclosure.ErrPairingUnknown) || errors.Is(projectErr, ErrMissing) {
-			continue
-		}
-		if projectErr != nil {
-			return nil, projectErr
-		}
-		r.Fields = view
-		out = append(out, r)
+		p.last = r
 	}
-	return out, nil
+	return nil
+}
+
+func (l *mcpList) admit(p *mcpPage, r docstore.ScanRow, id string, q mcpoauth.ReadQuery) error {
+	view, err := l.project(r, id)
+	if errors.Is(err, disclosure.ErrHidden) || errors.Is(err, disclosure.ErrPairingUnknown) || errors.Is(err, ErrMissing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if p.ingest != nil && r.Fields["status"] != "completed" {
+		if inFlight(r) {
+			if len(p.pending) == 20 {
+				p.more = true
+				return nil
+			}
+			p.pending = append(p.pending, id)
+		}
+		return nil
+	}
+	if p.skip > 0 {
+		p.skip--
+		return nil
+	}
+	if len(p.cards) == q.Limit {
+		p.more = true
+		return nil
+	}
+	r.Fields = view
+	card, err := l.render(r, q)
+	if errors.Is(err, ErrMissing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	p.remaining -= mcpSize(card) + 2
+	if p.remaining < 0 {
+		if len(p.cards) == 0 {
+			return mcpoauth.ReadError(400, "Request fewer card fields.")
+		}
+		p.more, p.sizeLimited = true, true
+		return nil
+	}
+	p.cards = append(p.cards, card)
+	return nil
 }
 
 func (l *mcpList) project(r docstore.ScanRow, id string) (readmodel.Row, error) {
@@ -78,6 +165,7 @@ func (l *mcpList) project(r docstore.ScanRow, id string) (readmodel.Row, error) 
 	if !allowed {
 		return nil, disclosure.ErrHidden
 	}
+	l.speech = nil
 	var revision, correction string
 	view, err := l.cards.ProjectListed(r.Fields, func() ([]any, error) {
 		row, loadErr := l.loadSpeech(id)
@@ -98,14 +186,9 @@ func (l *mcpList) project(r docstore.ScanRow, id string) (readmodel.Row, error) 
 	if err != nil {
 		return nil, err
 	}
-	// Keep a cut transcript bound to the same continuation as a detail read.
-	if _, cut := view["transcript_segments"]; cut {
-		row, e := storedProjection(view)
-		if e != nil {
-			return nil, e
-		}
-		row.mcpRevision, row.mcpCorrection = revision, correction
-		l.cut[id] = row
+	// Reuse the decoded projection, including when the entire card fits.
+	if lines, loaded := view["transcript_segments"].([]any); loaded {
+		l.speech = &storedDetail{Transcript: openedEnhancedParts(lines), mcpRevision: revision, mcpCorrection: correction}
 		delete(view, "transcript_segments")
 	}
 	// Keep paging and access metadata on an interval view.
@@ -134,39 +217,19 @@ func (l *mcpList) loadSpeech(id string) (storedDetail, error) {
 	return row, err
 }
 
-// The second result counts consumed rows, including skipped cards. An
-// oversized card stays on the next page and cannot be the first card.
-func (l *mcpList) render(rows []docstore.ScanRow, q mcpoauth.ReadQuery) ([]mcpDoc, int, error) {
-	out := make([]mcpDoc, 0, len(rows))
-	remaining := 55000
-	for i, r := range rows {
-		card, err := mcpCard(r, q.Zone)
-		if err != nil {
-			return nil, 0, err
-		}
-		card, err = selectMCPFields(card, q.Fields)
-		if err != nil {
-			return nil, 0, err
-		}
-		if q.IncludeTranscript {
-			err = l.listSpeech(q, r, card)
-			if errors.Is(err, ErrMissing) {
-				continue
-			}
-			if err != nil {
-				return nil, 0, err
-			}
-		}
-		remaining -= mcpSize(card) + 2
-		if remaining < 0 {
-			if len(out) == 0 {
-				return nil, 0, mcpoauth.ReadError(400, "Request fewer card fields.")
-			}
-			return out, i, nil
-		}
-		out = append(out, card)
+func (l *mcpList) render(r docstore.ScanRow, q mcpoauth.ReadQuery) (mcpDoc, error) {
+	card, err := mcpCard(r, q.Zone)
+	if err != nil {
+		return nil, err
 	}
-	return out, len(rows), nil
+	card, err = selectMCPFields(card, q.Fields)
+	if err != nil {
+		return nil, err
+	}
+	if q.IncludeTranscript {
+		err = l.listSpeech(q, r, card)
+	}
+	return card, err
 }
 
 func (l *mcpList) listSpeech(q mcpoauth.ReadQuery, r docstore.ScanRow, card mcpDoc) error {
@@ -179,8 +242,10 @@ func (l *mcpList) listSpeech(q mcpoauth.ReadQuery, r docstore.ScanRow, card mcpD
 	if !q.ExplicitFormat {
 		q.Format = "lines"
 	}
-	row, cut := l.cut[q.ID]
-	if !cut {
+	var row storedDetail
+	if l.speech != nil {
+		row = *l.speech
+	} else {
 		var err error
 		row, err = l.loadSpeech(q.ID)
 		if err != nil {

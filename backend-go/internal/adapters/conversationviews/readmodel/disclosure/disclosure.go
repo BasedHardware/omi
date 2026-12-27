@@ -110,7 +110,7 @@ func (c *Cards) Shared(row readmodel.Row) (readmodel.Row, error) {
 	return card, err
 }
 
-// ProjectListed asks for decoded lines only if the source intervals require a cut.
+// ProjectListed asks for decoded lines when a source has unavailable time.
 // The caller loads them from the same snapshot as the masked card.
 func (c *Cards) ProjectListed(row readmodel.Row, load func() ([]any, error)) (readmodel.Row, error) {
 	card, _, err := c.project(row, true, load)
@@ -132,6 +132,18 @@ func (c *Cards) project(row readmodel.Row, owner bool, load func() ([]any, error
 	if err != nil {
 		return nil, false, err
 	}
+	if load != nil && claims.withheld && len(claims.allowed) == 0 {
+		return nil, false, ErrHidden
+	}
+	// A line can extend beyond the card's timestamps.
+	if load != nil && len(claims.removed) > 0 {
+		lines, loadErr := load()
+		if loadErr != nil {
+			return nil, false, loadErr
+		}
+		row = maps.Clone(row)
+		row["transcript_segments"] = lines
+	}
 	if c.ownerPage && claims.clear(row) {
 		return row, false, nil
 	}
@@ -141,14 +153,6 @@ func (c *Cards) project(row readmodel.Row, owner bool, load func() ([]any, error
 		}
 		card, err := claims.ownerText(row)
 		return card, true, err
-	}
-	if load != nil && len(claims.allowed) > 0 {
-		lines, loadErr := load()
-		if loadErr != nil {
-			return nil, false, loadErr
-		}
-		row = maps.Clone(row)
-		row["transcript_segments"] = lines
 	}
 	return claims.project(row)
 }

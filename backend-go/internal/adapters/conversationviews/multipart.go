@@ -3,6 +3,7 @@ package conversationviews
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -172,4 +173,45 @@ func normalizeEncryptedTurns(decoded []any) error {
 		}
 	}
 	return nil
+}
+
+// parts is the multipart pointer loader (transcript_multipart.Manifest.load_parts): each part's
+// stored blob in manifest order, nil for a part that does not exist. Like Python it refuses
+// before any read when the manifest holds more parts than the budget has left, then charges
+// every part, misses included. Preserve read errors separately from invalid or missing data
+// so a failed lookup cannot be mistaken for an unreadable row.
+func (s *Store) parts(ctx context.Context, tx docstore.TenantReadTx, id string, b *readmodel.Budget, spent *error) func(map[string]any) ([]any, error) {
+	return func(manifest map[string]any) ([]any, error) {
+		var keys []any
+		if list, isList := manifest["parts"].([]any); isList {
+			keys = list
+		}
+		if len(keys) > b.MaxDocuments-b.Charged {
+			*spent = readmodel.ErrBudgetExhausted
+			return nil, *spent
+		}
+		b.Charged += len(keys)
+		blobs := make([]any, 0, len(keys))
+		for _, raw := range keys {
+			key, ok := raw.(string)
+			if !ok {
+				return nil, storedcodec.ErrUndecodable
+			}
+			var part map[string]any
+			found, err := tx.Get([]string{"conversations", id, "transcript_parts", key}, &part)
+			if err != nil {
+				*spent = err
+				if s.list != nil && pastDeadline(ctx, err, s.list.clk, b) {
+					*spent = readmodel.ErrBudgetExhausted
+				}
+				return nil, err
+			}
+			if !found {
+				blobs = append(blobs, nil)
+				continue
+			}
+			blobs = append(blobs, part["blob"])
+		}
+		return blobs, nil
+	}
 }

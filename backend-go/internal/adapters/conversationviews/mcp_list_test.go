@@ -38,7 +38,7 @@ func TestMCPListResume(t *testing.T) {
 			t.Fatalf("first page: %v %v", page, err)
 		}
 		q.Cursor = mcpValue[string](page["next_cursor"])
-		scan, _, err := mcpScan(ownerID, q)
+		scan, _, err := mcpScan(ownerID, &q)
 		if err != nil || !strings.HasSuffix(scan.AfterPath, "/hidden") {
 			t.Fatalf("resume after %q: %v", scan.AfterPath, err)
 		}

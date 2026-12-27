@@ -28,40 +28,26 @@ func (s *Store) mcpIngest(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery
 		return nil, err
 	}
 	pos := ingestPosition{V: 1, Started: q.Now.UTC()}
-	scan := docstore.GroupScan{Collection: "conversations", Fields: strings.Fields(mcpCardMask), Orders: []docstore.ScanOrder{{Field: "arrival_at"}}, Filters: []docstore.Filter{{Field: "arrival_at", Operator: ">=", Value: *q.Ingested}}, Limit: 250}
+	scan := docstore.GroupScan{Collection: "conversations", Fields: strings.Fields(mcpCardMask), Orders: []docstore.ScanOrder{{Field: "arrival_at"}}, Filters: []docstore.Filter{{Field: "arrival_at", Operator: ">=", Value: *q.Ingested}}}
 	if err = s.startIngest(&scan, &pos, q.Cursor, uid, aad); err != nil {
 		return nil, err
 	}
 	var out mcpDoc
 	err = s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
 		list := s.newMCPList(tx, uid, budget)
-		window, e := budget.window(tx, &scan)
+		current := pos
+		page, e := list.page(scan, q, &current)
 		if e != nil {
 			return e
 		}
-		rows, e := list.visible(window, q)
-		if e != nil {
-			return e
+		out = page.result(q)
+		if len(page.pending) > 0 {
+			out["pending_ids"] = page.pending
 		}
-		selected, pending, more := ingestWindow(rows, &pos, q.Limit)
-		if !more && len(window) == scan.Limit {
-			pos.advance(window[len(window)-1])
-			more = true
+		if page.more {
+			current.advance(page.last)
 		}
-		cards, examined, e := list.render(selected, q)
-		if e != nil {
-			return e
-		}
-		out = mcpDoc{"conversations": cards, "effective_limit": q.Limit, "timezone": q.Zone}
-		if len(pending) > 0 {
-			out["pending_ids"] = pending
-		}
-		if examined < len(selected) {
-			more = true
-			pos.advance(selected[examined-1])
-			out["effective_limit"] = len(cards)
-		}
-		return s.finishIngest(out, pos, more, *q.Ingested, aad)
+		return s.finishIngest(out, current, page.more, *q.Ingested, aad)
 	})
 	return out, mcpListError(err)
 }
@@ -82,32 +68,28 @@ func (pos *ingestPosition) advance(row docstore.ScanRow) {
 	pos.Stamp = mcpValue[time.Time](row.Fields["arrival_at"])
 }
 
-func ingestWindow(rows []docstore.ScanRow, pos *ingestPosition, limit int) ([]docstore.ScanRow, []string, bool) {
-	selected := []docstore.ScanRow{}
-	pending := []string{}
-	for _, row := range rows {
-		arrival := mcpValue[time.Time](row.Fields["arrival_at"])
-		switch row.Fields["status"] {
-		case "completed":
-			if len(selected) == limit {
-				return selected, pending, true
-			}
-			selected = append(selected, row)
-		case "in_progress", "processing", "merging":
-			if pos.active(arrival, row.UpdateTime) {
-				if pos.Pin == nil || arrival.Before(*pos.Pin) {
-					pos.Pin = &arrival
-				}
-			} else {
-				if len(pending) == 20 {
-					return selected, pending, true
-				}
-				pending = append(pending, row.Path[strings.LastIndexByte(row.Path, '/')+1:])
-			}
-		}
-		pos.advance(row)
+func inFlight(row docstore.ScanRow) bool {
+	switch row.Fields["status"] {
+	case "in_progress", "processing", "merging":
+		return true
 	}
-	return selected, pending, false
+	return false
+}
+
+// A live write can still acquire lines or become visible before it
+// completes. Hold its arrival without publishing any of its fields.
+func (p *mcpPage) pin(row docstore.ScanRow) bool {
+	if p.ingest == nil || !inFlight(row) || truthy(row.Fields["deleted"]) || truthy(row.Fields["discarded"]) {
+		return false
+	}
+	arrival := mcpValue[time.Time](row.Fields["arrival_at"])
+	if !p.ingest.active(arrival, row.UpdateTime) {
+		return false
+	}
+	if p.ingest.Pin == nil || arrival.Before(*p.ingest.Pin) {
+		p.ingest.Pin = &arrival
+	}
+	return true
 }
 
 func (s *Store) finishIngest(out mcpDoc, pos ingestPosition, more bool, since time.Time, aad []byte) error {
