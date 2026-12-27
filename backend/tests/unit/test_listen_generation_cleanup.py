@@ -1,0 +1,285 @@
+"""A rejected create belongs to the call that made it, even after its socket leaves."""
+
+import asyncio
+import os
+from copy import deepcopy
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from fastapi import WebSocketException
+from google.cloud.firestore import Client
+
+from config import listen_producer_wait, listen_reconnect
+from database import conversations, listen_batch_reconnect, recording_sessions, server_batch_audio
+from routers.listen import conversations as listen
+from tests.unit.test_conversation_quiet_finalization import NOW, ROW, store  # noqa: F401
+from tests.unit.test_listen_batch_reconnect_grace import batch, claim  # noqa: F401
+from tests.unit.test_listen_generation_limit import setup_rotation
+from utils import executors
+from utils.conversations import lifecycle, typesense_index
+
+pytestmark = pytest.mark.asyncio
+
+
+async def finish_cleanup():
+    tasks = list(executors._finishing_tasks)
+    if tasks:
+        _, pending = await asyncio.wait(tasks, timeout=3)
+        assert not pending
+
+
+async def reject(monkeypatch):
+    rotation = await setup_rotation(monkeypatch)
+    monkeypatch.setattr(listen, 'server_batch_capture_compatible', lambda *_: False)
+    return rotation
+
+
+async def test_split_switches_without_waiting_for_either_rejected_row(monkeypatch):
+    controller, current, sealed, calls, written, harness = await setup_rotation(monkeypatch)
+    monkeypatch.setattr(listen, 'server_batch_capture_compatible', lambda *_: len(written) == 3)
+    release = asyncio.Event()
+    call = controller.host.persistence.call
+
+    async def delay(fn, *args, **kwargs):
+        if fn is lifecycle.delete_empty_recording_conversation:
+            await release.wait()
+        return await call(fn, *args, **kwargs)
+
+    controller.host.persistence.call = delay
+    try:
+        await asyncio.wait_for(controller._rotate_recording(current), timeout=2)
+        assert sealed == [current] and controller.host.state.current_conversation_id == written[2]['id']
+        assert not harness.deleted
+    finally:
+        release.set()
+        await finish_cleanup()
+    assert sorted(harness.deleted) == sorted(row['id'] for row in written[:2])
+    assert calls['close_server_batch_audio'] == 2
+    assert not set(harness.deleted).intersection(controller.host.recording_session_ids_by_conversation)
+
+
+@pytest.mark.parametrize('entry', ['end', 'rollover', 'connect', 'phone'])
+async def test_rejection_outside_split(monkeypatch, entry):
+    controller, current, _, calls, written, harness = await reject(monkeypatch)
+    host = controller.host
+    controller._continuation = AsyncMock(return_value=None)
+    if entry in ('connect', 'phone'):
+        host.state.current_conversation_id = None
+        host.client_conversation_id = 'phone-id' if entry == 'phone' else None
+        host.recording_session_id = host.client_conversation_id or 'new-session'
+        host._policy_resume_candidate = None
+        host.server_batch_only = False
+        monkeypatch.setattr(
+            conversations,
+            'create_conversation_if_absent_with_lifecycle',
+            lambda uid, data: conversations.upsert_conversation_with_lifecycle(uid, data) or True,
+        )
+        with pytest.raises(WebSocketException) as exc:
+            await controller.prepare()
+        assert exc.value.code == 1013
+    else:
+        with pytest.raises(RuntimeError, match='attempt limit'):
+            await controller.create_new_in_progress_conversation(
+                rollover=True, supersede=current if entry == 'end' else None
+            )
+    await finish_cleanup()
+    assert len(written) == 3
+    if entry == 'phone':
+        assert written[0]['id'] == 'phone-id' and 'phone-id' in harness.rows
+    expected = [row['id'] for row in written if row['id'] != 'phone-id']
+    assert sorted(harness.deleted) == sorted(expected)
+    assert calls['close_server_batch_audio'] == len(expected)
+
+
+@pytest.mark.parametrize('stage', ['create', 'delete'])
+async def test_cancelled_split_finishes_removal_even_for_late_commit(monkeypatch, stage):
+    controller, current, _, calls, written, harness = await reject(monkeypatch)
+    blocked, release = asyncio.Event(), asyncio.Event()
+    call = controller.host.persistence.call
+
+    async def delay(fn, *args, **kwargs):
+        if (stage == 'create' and fn is lifecycle.create_in_progress_conversation and len(written) == 1) or (
+            stage == 'delete' and fn is lifecycle.delete_empty_recording_conversation and len(harness.deleted) == 1
+        ):
+            blocked.set()
+            await release.wait()
+        return await call(fn, *args, **kwargs)
+
+    controller.host.persistence.call = delay
+    task = asyncio.create_task(controller._rotate_recording(current))
+    try:
+        await asyncio.wait_for(blocked.wait(), timeout=2)
+        task.cancel()
+        if stage == 'create' or not task.done():
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=1)
+    finally:
+        release.set()
+        await finish_cleanup()
+    assert len(written) == (2 if stage == 'create' else 3)
+    assert sorted(harness.deleted) == sorted(row['id'] for row in written)
+    assert calls['close_server_batch_audio'] == len(written)
+    assert harness.pointer == current
+
+
+@pytest.mark.parametrize('binding', ['existing', 'adopted', 'not_created'])
+async def test_binding_is_not_proof_this_call_created_the_row(monkeypatch, binding):
+    controller, current, _, calls, written, harness = await reject(monkeypatch)
+    call = controller.host.persistence.call
+
+    async def rebound(fn, *args, **kwargs):
+        if fn is lifecycle.open_live_recording_session and binding != 'not_created':
+            row = harness.row('other') if binding == 'existing' else None
+            return dict(
+                conversation_id='other',
+                requires_rollover=False,
+                conversation_snapshot_known=True,
+                conversation_snapshot=row,
+            )
+        if fn is lifecycle.create_in_progress_conversation and binding == 'not_created':
+            return False
+        return await call(fn, *args, **kwargs)
+
+    controller.host.persistence.call = rebound
+    await controller._rotate_recording(current)
+    await finish_cleanup()
+    assert not calls['close_server_batch_audio'] and not harness.deleted
+    assert harness.pointer == current
+
+
+@pytest.mark.parametrize('stall', ['create', 'delete'])
+async def test_returning_phone_gets_answer_during_failed_timeout_split(monkeypatch, batch, stall):  # noqa: F811
+    assert claim(batch, 'holder') == 'claimed'
+    controller, current, _, _, written, harness = await reject(monkeypatch)
+    host = controller.host
+    controller._batch_producer_tokens[current] = 'holder'
+    host.request.websocket.headers = {'user-agent': 'Dart/3.12'}
+    host.receiver = SimpleNamespace(silence=lambda: listen_producer_wait.SILENT_SECONDS)
+    monkeypatch.setenv('LISTEN_LIFECYCLE_EPOCH', 'off')
+    monkeypatch.setattr(listen, 'poll_calendar', AsyncMock())
+    controller.clock = lambda: NOW
+    release = asyncio.Event()
+    call = host.persistence.call
+    polls = []
+    asked = []
+
+    async def wait(seconds):
+        polls.append(seconds)
+        return len(polls) > 2
+
+    async def read(cid, site):
+        return deepcopy(batch.rows[ROW])
+
+    plan = controller._lifecycle_plan
+
+    async def first_split(cid, row):
+        if len(polls) == 1:
+            return listen._LifecyclePlan(listen.ConversationLifecycleAction.process_and_create_new, row)
+        return await plan(cid, row)
+
+    async def delay(fn, *args, **kwargs):
+        if fn is lifecycle.create_in_progress_conversation and len(written) == 1:
+            asked.append(asyncio.get_running_loop().time())
+            assert (
+                listen_batch_reconnect.claim(
+                    'synthetic',
+                    'old',
+                    'recording-old',
+                    token='returning',
+                    origin_id='origin',
+                    source='omi',
+                    device_id='phone',
+                    now=NOW,
+                    timeout=1800,
+                    waiter=listen_producer_wait.Waiter(NOW),
+                    firestore_client=batch,
+                )
+                == 'busy'
+            )
+            if stall == 'create':
+                await release.wait()
+        if fn is lifecycle.delete_empty_recording_conversation and stall == 'delete':
+            await release.wait()
+        if fn is listen_batch_reconnect.answer_handover:
+            return fn('synthetic', 'old', *args[2:], firestore_client=batch, **kwargs)
+        return await call(fn, *args, **kwargs)
+
+    host.wait = wait
+    controller._read_lifecycle_row = read
+    controller._lifecycle_plan = first_split
+    host.persistence.call = delay
+    try:
+        await asyncio.wait_for(controller.lifecycle_loop(), timeout=4)
+        elapsed = asyncio.get_running_loop().time() - asked[0] + sum(polls[1:])
+        assert elapsed < listen_producer_wait.WAIT_SECONDS
+        assert batch.rows[ROW][listen_reconnect.FIELD]['handover']['answer'] == 'closing'
+        assert not host.state.active and host.state.close_code == 1013
+    finally:
+        release.set()
+        await finish_cleanup()
+    assert len(written) >= 2 and len(harness.deleted) == len(written)
+
+
+@pytest.mark.parametrize('arrived', ['nothing', 'audio', 'words', 'photo', 'pending', 'registered'])
+async def test_rejected_batch_row_uses_transactional_content_checks(monkeypatch, arrived):
+    if os.environ.get('FIRESTORE_EMULATOR_HOST', '').rpartition(':')[0] not in ('127.0.0.1', 'localhost', '[::1]'):
+        pytest.skip('requires a loopback Firestore emulator')
+    delete = lifecycle.delete_empty_recording_conversation
+    controller, current, _, _, written, _ = await setup_rotation(monkeypatch)
+    monkeypatch.setattr(lifecycle, 'delete_empty_recording_conversation', delete)
+    monkeypatch.setattr(conversations, 'delete_conversation_photos', lambda *_: None)
+    monkeypatch.setattr(recording_sessions, 'invalidate_people_stats_cache', lambda *_: None)
+    monkeypatch.setattr(typesense_index, 'delete_conversation_index_doc', lambda *_: None)
+    monkeypatch.setattr(listen, 'server_batch_capture_compatible', lambda *_: len(written) > 1)
+    client = Client(project='demo-listen-' + uuid4().hex[:12])
+    user = client.collection('users').document('u')
+    call = controller.host.persistence.call
+    results = []
+
+    async def persist(fn, *args, **kwargs):
+        if fn is lifecycle.create_in_progress_conversation:
+            result = await call(fn, *args, **kwargs)
+            data = written[-1]
+            sid = data['external_data']['recording_session_id']
+            user.collection('recording_sessions').document(sid).set(
+                dict(uid='u', conversation_id=data['id'], recording_session_id=sid, lifecycle_phase='in_progress')
+            )
+            user.collection('conversations').document(data['id']).set(data)
+            return result
+        if fn is server_batch_audio.close_server_batch_audio:
+            return fn(*args, **kwargs, firestore_client=client)
+        if fn is delete:
+            uid, cid, sid = args
+            row = user.collection('conversations').document(cid)
+            if arrived == 'audio':
+                assert server_batch_audio.note_server_batch_audio_received(uid, cid, firestore_client=client)
+            if arrived == 'pending':
+                user.collection('recording_sessions').document(sid).update({'capture_end': {'pending_wals': True}})
+            if arrived == 'words':
+                row.update({'transcript_segments': [{'text': 'hello'}]})
+            if arrived == 'photo':
+                row.update({'photos': [{'id': 'photo'}]})
+            if arrived == 'registered':
+                row.update({'audio_files': [{'id': 'sound'}]})
+            results.append(fn(*args, **kwargs, firestore_client=client))
+            return results[-1]
+        return await call(fn, *args, **kwargs)
+
+    controller.host.persistence.call = persist
+    try:
+        await controller._rotate_recording(current)
+        await finish_cleanup()
+        assert len(written) == 2 and controller.host.state.current_conversation_id == written[1]['id']
+        data = written[0]
+        row = user.collection('conversations').document(data['id']).get()
+        session = user.collection('recording_sessions').document(data['external_data']['recording_session_id']).get()
+        assert results == [arrived == 'nothing']
+        if arrived == 'nothing':
+            assert not row.exists and session.get('lifecycle_phase') == 'discarded'
+        else:
+            assert row.exists and row.get('server_batch_audio_closed') is True
+            assert session.get('lifecycle_phase') == 'in_progress'
+    finally:
+        client.close()
