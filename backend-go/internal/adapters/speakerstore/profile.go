@@ -13,8 +13,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
-// Objects reads only metadata and issues signed GET URLs for one speech-profiles bucket.
+// Objects provides access to the configured speech-profiles bucket.
 type Objects interface {
+	Delete(context.Context, string) error
 	Exists(context.Context, string) (bool, error)
 	List(context.Context, string) ([]string, error)
 	SignGET(context.Context, string, time.Duration) (string, error)

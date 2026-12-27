@@ -217,12 +217,12 @@ func (a admitted) Tenant() string { return a.tenant }
 
 func (b *batch) configure(opts options) error {
 	for _, name := range opts.names {
-		// The read-only user-content selection serves just public shared recaps.
-		if name == "user-content" && opts.mode == ModeReadOnly {
+		// These read-only selections do not decode protected transcripts or profiles.
+		if opts.mode == ModeReadOnly && (name == "user-content" || name == "speakers") {
 			continue
 		}
 		switch name {
-		case synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames", "user-content":
+		case synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames", "user-content", "speakers", "speakerstail":
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err
@@ -357,7 +357,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
 	b.docs, b.primary = docs, primary
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "speakers") || receipts {
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "speakers") || slices.Contains(names, "speakerstail") || receipts {
 		cfg := edgestore.FlagsConfig{Redis: b.redis, VersionKey: edgestore.FlagsVersionKey}
 		fp := os.Getenv("OMI_FLAGS_FIRESTORE_PROJECT")
 		// receipt_long_poll is decided per account by the flag store; without one every account

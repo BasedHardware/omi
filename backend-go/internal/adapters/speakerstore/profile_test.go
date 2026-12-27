@@ -205,3 +205,8 @@ func TestSampleURLsSkipForeignPaths(t *testing.T) {
 		t.Fatalf("unexpected sample access: %v %v", objects.calls, err)
 	}
 }
+
+func (f *fakeObjects) Delete(_ context.Context, path string) error {
+	f.calls = append(f.calls, "delete "+path)
+	return nil
+}

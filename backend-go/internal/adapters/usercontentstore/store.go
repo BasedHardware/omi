@@ -37,6 +37,7 @@ type Store struct {
 	LegacyLearning      func(docstore.TenantReadTx, string, string, record) (record, bool)
 	PersonView          func(record, string) (record, error)
 	SampleURLs          func(context.Context, apix.Call, []string) ([]string, error)
+	ProjectLearning     func(*docstore.Tx, string, record) (record, error)
 }
 
 type record = usercontent.Record

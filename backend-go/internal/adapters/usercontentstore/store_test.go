@@ -45,6 +45,9 @@ func TestFencedWrites(t *testing.T) {
 	if err != nil || profile["profile_text"] != "example" || profile["source"] != "user_edit" {
 		t.Fatalf("partial patch lost existing profile: %v", err)
 	}
+	store.PersonView = func(row map[string]any, _ string) (map[string]any, error) {
+		return map[string]any{"id": row["id"]}, nil
+	}
 	person, err := store.CreatePerson(ctx, call, "Sample Person")
 	if err != nil {
 		t.Fatal(err)

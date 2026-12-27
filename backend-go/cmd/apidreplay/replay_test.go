@@ -65,11 +65,12 @@ type parityCase struct {
 }
 
 type outcome struct {
-	Status         int               `json:"status"`
-	Headers        map[string]string `json:"headers"`
-	Body           any               `json:"body"`
-	FirestoreAfter map[string]any    `json:"firestore_after"`
-	RedisChanged   map[string]any    `json:"redis_changed"`
+	Status             int               `json:"status"`
+	Headers            map[string]string `json:"headers"`
+	Body               any               `json:"body"`
+	SpeechObjectsAfter []string          `json:"speech_objects_after"`
+	FirestoreAfter     map[string]any    `json:"firestore_after"`
+	RedisChanged       map[string]any    `json:"redis_changed"`
 }
 
 // env is what a unit is built from: one emulator project and the test Redis, or an
@@ -141,7 +142,8 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	uid := redistest.Unique(t, caseUID+"-")
 	// Signed continuations and sealed transcripts are bound to the recorded owner.
 	if route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
-		id == "owner-people-people-encrypted-assignment" {
+		id == "owner-people-people-encrypted-assignment" || strings.HasPrefix(id, "speakers-settings-") ||
+		strings.HasPrefix(id, "speakers-matches-") || strings.HasPrefix(id, "speakers-picker-") || strings.Contains(id, "-job-sealed-") {
 		uid = caseUID
 	}
 	raw = renameOwner(raw, uid)
@@ -216,6 +218,16 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	taskConnectionID(t, c.ID, uid, after, want)
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
+	if want.SpeechObjectsAfter != nil {
+		names := []string{}
+		for key := range e.Objects {
+			names = append(names, strings.TrimPrefix(key, "speaker-fixture/"))
+		}
+		sort.Strings(names)
+		if !same(t, names, want.SpeechObjectsAfter) {
+			t.Errorf("speech objects %v, Python %v", names, want.SpeechObjectsAfter)
+		}
+	}
 	checkMemoryWire(t, c.ID, raw, got, want, in)
 	checkProductContent(t, c.ID, got.Body.String())
 	if got.Code != want.Status {
@@ -229,7 +241,13 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	if body := normal(t, in.mask(responseBody(got))); !same(t, body, normal(t, want.Body)) {
 		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
 	}
-	diffKeyed(t, "document", opaqueTokens(in.mask(changed(t, before, after))), opaqueTokens(normal(t, want.FirestoreAfter)), nil)
+	actual, wanted := opaqueTokens(in.mask(changed(t, before, after))), opaqueTokens(normal(t, want.FirestoreAfter))
+	if strings.HasPrefix(c.ID, "speakers-delete-") || strings.HasPrefix(c.ID, "speakers-restore-") ||
+		strings.HasPrefix(c.ID, "speakers-settings-") || strings.HasPrefix(c.ID, "speakers-shown-") || strings.HasPrefix(c.ID, "speakers-extra-") {
+		speakerDocuments(t, uid, actual)
+		speakerDocuments(t, caseUID, wanted)
+	}
+	diffKeyed(t, "document", actual, wanted, nil)
 	written := strings.ReplaceAll(compact(t, redisChanges(t, redisBefore, redisAfter)), project, projectMark)
 	diffKeyed(t, "redis key", in.mask(normal(t, json.RawMessage(written))), normal(t, want.RedisChanged), sameRedisEntry)
 	if t.Failed() {
@@ -250,7 +268,7 @@ func request(t *testing.T, c parityCase) *http.Request {
 	for _, pair := range c.When.Query {
 		q.Add(pair[0], pair[1])
 	}
-	target := c.When.Path
+	target := strings.ReplaceAll(c.When.Path, " ", "%20")
 	if len(q) > 0 {
 		target += "?" + q.Encode()
 	}

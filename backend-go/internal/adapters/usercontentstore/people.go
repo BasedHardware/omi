@@ -212,39 +212,11 @@ func (s *Store) signSamples(ctx context.Context, c apix.Call, person record) err
 	return nil
 }
 
-func personProjection(row record, id string, signSamples bool) record {
-	name, ok := row["name"].(string)
-	if !ok || row["is_dismissed"] == true {
-		return nil
-	}
-	if stored, ok := row["id"].(string); ok {
-		id = stored
-	}
-	result := record{"id": id, "name": name, "speech_samples": []string{}, "speech_samples_version": 3, "voice_readiness": "unknown", "voice_learning_state": "unknown", "pinned": false, "confidence": "unknown", "confidence_reasons": []record{}}
-	for key := range strings.FieldsSeq("speech_samples_version voice_readiness voice_learning_state pinned confidence confidence_reasons") {
-		if value, ok := row[key]; ok && value != nil {
-			result[key] = value
-		}
-	}
-	for key := range strings.FieldsSeq("created_at updated_at speech_sample_transcripts voice_speech_seconds voice_needed_seconds pinned_at labels_to_confirm last_labeled_at conversation_count last_heard_at talk_seconds auto_conversation_count") {
-		result[key] = row[key]
-	}
-	if samples, ok := row["speech_samples"].([]any); ok {
-		if len(samples) == 0 && result["voice_readiness"] == "unknown" {
-			result["voice_readiness"] = "not_learned"
-		}
-		if !signSamples {
-			result["speech_samples"] = samples
-		}
-	}
-	if result["voice_readiness"] == "ready" && result["voice_learning_state"] != "disabled" {
-		result["voice_learning_state"] = "learned"
-	}
-	return result
-}
-
 // CreatePerson reuses an active name match or creates a person and bumps the generation.
 func (s *Store) CreatePerson(ctx context.Context, c apix.Call, name string) (usercontent.Record, error) {
+	if s.PersonView == nil {
+		return nil, usercontent.ErrUnavailable
+	}
 	owner := c.Tenant()
 	parent, err := docstore.Doc("users", owner)
 	if err != nil {
@@ -259,51 +231,79 @@ func (s *Store) CreatePerson(ctx context.Context, c apix.Call, name string) (use
 	var result record
 	err = s.docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
 		scan := personScan()
+		scan.Fields = append(scan.Fields, "speaker_embedding", "label_evidence", "voice_learning_job", "conversation_count", "last_heard_at", "talk_seconds", "auto_conversation_count")
 		scan.Filters = []docstore.Filter{{Field: "name", Operator: "==", Value: name}}
 		match, lookupErr := findPerson(tx, parent, scan, func(string) bool { return true })
-		if lookupErr != nil && !errors.Is(lookupErr, usercontent.ErrMissing) {
+		if lookupErr != nil {
 			return lookupErr
 		}
 		if match == nil && normalizeAlias(name) != "" {
 			fold := cases.Fold()
 			wanted := fold.String(normalizeAlias(name))
-			match, lookupErr = findPerson(tx, parent, personScan(), func(stored string) bool { return fold.String(normalizeAlias(stored)) == wanted })
-			if lookupErr != nil && !errors.Is(lookupErr, usercontent.ErrMissing) {
+			scan.Filters = nil
+			match, lookupErr = findPerson(tx, parent, scan, func(stored string) bool { return fold.String(normalizeAlias(stored)) == wanted })
+			if lookupErr != nil {
 				return lookupErr
 			}
 		}
 		if match != nil {
-			result = match
-			return nil
+			result, lookupErr = s.projectNameHit(tx, owner, match)
+			return lookupErr
 		}
 		row := record{"id": id, "name": name, "created_at": now, "updated_at": now, "is_user_created": true, "revision": 1}
-		result = personProjection(row, id, false)
+		result = row
 		if writeErr := tx.Create(ref, row); writeErr != nil {
 			return writeErr
 		}
 		return bumpPeople(tx, owner)
 	})
-	return result, err
+	if err != nil {
+		return nil, err
+	}
+	view, err := s.PersonView(result, id)
+	if err != nil {
+		return nil, usercontent.ErrInvalidPerson
+	}
+	return view, nil
+}
+
+func (s *Store) projectNameHit(tx *docstore.Tx, owner string, row record) (record, error) {
+	if row["voice_learning_job"] == nil {
+		if row["voice_learning_state"] != "needs_more_speech" {
+			row["voice_needed_seconds"] = nil
+		}
+		return row, nil
+	}
+	if s.ProjectLearning == nil {
+		return nil, usercontent.ErrUnavailable
+	}
+	projected, err := s.ProjectLearning(tx, owner, row)
+	if err != nil {
+		return nil, usercontent.ErrInvalidPerson
+	}
+	return projected, nil
 }
 
 func findPerson(tx *docstore.Tx, parent docstore.Ref, scan docstore.GroupScan, matches func(string) bool) (record, error) {
 	for {
-		rows, err := tx.ScanChildren(parent, scan)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
+		var found record
+		count := 0
+		err := tx.ScanChildrenEach(parent, scan, func(row docstore.ScanRow) (bool, error) {
+			count++
+			scan.AfterPath = row.Path
 			name, ok := row.Fields["name"].(string)
-			if ok && matches(name) {
-				if person := personProjection(row.Fields, documentID(row.Path), false); person != nil {
-					return person, nil
-				}
+			if !ok || row.Fields["is_dismissed"] == true || !matches(name) {
+				return false, nil
 			}
+			found = row.Fields
+			if _, ok := found["id"]; !ok {
+				found["id"] = documentID(row.Path)
+			}
+			return true, nil
+		})
+		if err != nil || found != nil || count < scan.Limit {
+			return found, err
 		}
-		if len(rows) < scan.Limit {
-			return nil, usercontent.ErrMissing
-		}
-		scan.AfterPath = rows[len(rows)-1].Path
 	}
 }
 

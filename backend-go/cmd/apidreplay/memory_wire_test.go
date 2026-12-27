@@ -13,7 +13,7 @@ import (
 )
 
 func ownerCase(id string) bool {
-	return strings.HasPrefix(id, "speakers-") || strings.HasPrefix(id, "owner-recaps-") || strings.HasPrefix(id, "owner-people-")
+	return strings.HasPrefix(id, "owner-recap-writes-") || strings.HasPrefix(id, "speakers-") || strings.HasPrefix(id, "owner-recaps-") || strings.HasPrefix(id, "owner-people-")
 }
 
 func memoryCase(id string) bool {

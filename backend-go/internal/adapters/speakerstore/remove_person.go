@@ -1,0 +1,116 @@
+package speakerstore
+
+import (
+	"context"
+	"slices"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+)
+
+// DeletePerson revokes voice learning before removing the person.
+// Both commits advance the generation when the person exists.
+func (s *Store) DeletePerson(ctx context.Context, c apix.Call, id string) error {
+	uid := c.Tenant()
+	ref, err := docstore.Doc("users", uid, "people", id)
+	if err != nil {
+		return err
+	}
+	gen, err := docstore.Doc("users", uid, "people_meta", "generation")
+	if err != nil {
+		return err
+	}
+	err = s.docs.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
+		if gateErr := s.checkAccount(tx, uid); gateErr != nil {
+			return gateErr
+		}
+		var person fields
+		exists, readErr := tx.Get(ref, &person)
+		if readErr != nil {
+			return readErr
+		}
+		if revokeErr := s.revokeVoice(tx, uid, id); revokeErr != nil {
+			return revokeErr
+		}
+		if !exists {
+			return nil
+		}
+		patch := fields{"speaker_auto_enroll_pool": docstore.DeleteField, "speaker_auto_enroll_revoked": true, "updated_at": s.Clock.Now().UTC()}
+		if writeErr := tx.Update(ref, patch); writeErr != nil {
+			return writeErr
+		}
+		return tx.IncrementCounters(gen, fields{"generation": int64(1)})
+	})
+	if err != nil {
+		return err
+	}
+	return s.docs.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
+		if deleteErr := tx.Delete(ref); deleteErr != nil {
+			return deleteErr
+		}
+		return tx.IncrementCounters(gen, fields{"generation": int64(1)})
+	})
+}
+
+func (s *Store) checkAccount(tx *docstore.Tx, uid string) error {
+	gate, err := docstore.Doc("legal_hold_deletion_gates", uid)
+	if err != nil {
+		return err
+	}
+	var row fields
+	exists, err := tx.Get(gate, &row)
+	if err != nil || !exists {
+		return err
+	}
+	if s.CheckGate(row, uid, s.Clock.Now()) != nil {
+		return speakers.ErrAccountBusy
+	}
+	return nil
+}
+
+func (s *Store) revokeVoice(tx *docstore.Tx, uid, id string) error {
+	ref, err := docstore.Doc("users", uid)
+	if err != nil {
+		return err
+	}
+	var user fields
+	found, err := tx.Get(ref, &user)
+	if err != nil || !found {
+		return err
+	}
+	const authority = "speaker_auto_enroll_authority"
+	const people = "speaker_auto_enroll_people"
+	tokens := fieldMap(user[authority])
+	if tokens == nil {
+		if truthy(user[authority]) {
+			return speakers.ErrInvalidState
+		}
+		tokens = fields{}
+	}
+	delete(tokens, id)
+	if len(tokens) > 400 {
+		return speakers.ErrInvalidState
+	}
+	ids, ok := user[people].([]any)
+	if !ok && truthy(user[people]) {
+		return speakers.ErrInvalidState
+	}
+	patch := fields{authority: tokens, people: slices.DeleteFunc(append([]any{}, ids...), func(v any) bool { return v == id })}
+	if err = s.revokeRecurring(tx, uid, id, user, patch); err != nil {
+		return err
+	}
+	return tx.Update(ref, patch)
+}
+
+// DeleteDirectory enumerates and deletes the person's samples even on retry.
+func (p *Profile) DeleteDirectory(ctx context.Context, c apix.Call, id string) error {
+	if p.objects == nil || c.Err() != nil {
+		return c.Err()
+	}
+	paths, err := p.objects.List(ctx, c.Tenant()+"/people_profiles/"+id+"/")
+	if err != nil {
+		return err
+	}
+	return p.DeletePaths(ctx, c, id, paths)
+}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -11,15 +12,20 @@ import (
 	"google.golang.org/api/iamcredentials/v1"
 	"google.golang.org/api/storage/v1"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/apid/speakerpicker"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/historygate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowvisible"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/storedcodec"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/speakerstailstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speakerstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usercontentstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
+	"github.com/BasedHardware/omi/backend-go/internal/api/speakerstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -27,7 +33,9 @@ import (
 
 func (b *batch) speakers() (apix.Unit, error) {
 	clk := clock.System{}
-	store := speakerstore.New(b.docs, true)
+	store := b.speakerMetadata()
+	store.CheckGate = usercontentstore.CheckDestructiveGate
+	store.StageConversation = conversations.StageSyncBind
 	store.PrepareTitles = conversationviews.PrepareTitles
 	if b.flags != nil {
 		flags := b.flags
@@ -52,6 +60,7 @@ func (b *batch) bindPeople(s *usercontentstore.Store) {
 	s.PersonView = speakerstore.ReadPerson
 	s.RecapMaxDocuments = listMaxDocuments(os.Getenv("OMI_LIST_READ_MAX_DOCUMENTS"))
 	s.RecapReadBudget = requestListBudget(os.Getenv("OMI_LIST_READ_BUDGET_SECONDS"), os.Getenv("HTTP_GET_TIMEOUT"))
+	s.ProjectLearning = b.speakerMetadata().ProjectLearning
 	codec := crypt.New(b.secret)
 	s.DisableLearningRefs = usercontentstore.LearningRefsDisabled(os.Getenv("DAILY_RECAP_LEARNING_REFS_ENABLED"))
 	s.LegacyLearning = (&memorystore.Product{Codec: codec}).RecapLearning
@@ -105,4 +114,54 @@ func lazyProfile(open func() (*speakerstore.Profile, error)) func() (*speakersto
 		}
 		return profile, nil
 	}
+}
+
+func (b *batch) speakerTail() (apix.Unit, error) {
+	history := b.speakerMetadata()
+	history.CheckGate = usercontentstore.CheckDestructiveGate
+	history.StageConversation = conversations.StageSyncBind
+	history.Visible = func(row map[string]any, now time.Time) (bool, error) {
+		return rowvisible.Visible(row, readmodel.Visibility{Now: now})
+	}
+	history.EmbeddingBucket = os.Getenv("BUCKET_PRIVATE_CLOUD_SYNC")
+	history.EmbeddingStorage = sync.OnceValues(func() (*storage.Service, error) {
+		return storage.NewService(context.Background())
+	})
+	history.MatchThreshold = .5
+	if raw := os.Getenv("CONVERSATION_SPEAKER_VOICE_MATCH_THRESHOLD"); raw != "" {
+		v, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			return apix.Unit{}, err
+		}
+		history.MatchThreshold = v
+	}
+	store := &speakerstailstore.Store{
+		Docs: b.docs, Clock: history.Clock, Codec: history.Codec, Reveal: history.Reveal,
+		CheckGate: history.CheckGate, StageConversation: history.StageConversation,
+		History: history.VoiceMatches, Scrub: history.ScrubTranscript,
+	}
+	speakerpicker.Bind(store, os.Getenv)
+	if b.flags != nil {
+		gate := syncreceipts.Gate{Snapshot: b.flags.Snapshot}
+		store.HistoryRule = func(ctx context.Context, c apix.Call) string {
+			rule, on := gate.FreshPayload(ctx, c, historygate.Key, historygate.MaxFlagAge)
+			if !on {
+				return ""
+			}
+			return rule
+		}
+	}
+	return speakerstail.Mounted(store), nil
+}
+
+func (b *batch) speakerMetadata() *speakerstore.Store {
+	store := speakerstore.New(b.docs, true)
+	store.Clock = clock.System{}
+	store.Codec = crypt.New(b.secret)
+	store.Reveal = storedcodec.RevealJSON
+	switch strings.ToLower(os.Getenv("SPEAKER_AUTO_ENROLL_ENABLED")) {
+	case "false", "no", "off", "0":
+		store.DisableAutoEnroll = true
+	}
+	return store
 }
