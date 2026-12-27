@@ -59,6 +59,13 @@ INDEX_ONLY_REQUIREMENTS = (
         'COLLECTION',
         (_asc('recording'), _asc('client_device_id'), _desc('started_at'), _asc('__name__')),
     ),
+    # Go Batch's repeat check (sessionstore recordedAudio) reads the recordings with words around a phone file.
+    FirestoreIndexRequirement(
+        'go_batch_repeat_check_worded',
+        'conversations',
+        'COLLECTION',
+        (_asc('has_content'), _asc('started_at'), _asc('__name__')),
+    ),
     # Status-only Home count. The status/discarded prefix and any subset of
     # hidden flags merge over the same duplicate-link range and document ID.
     FirestoreIndexRequirement(
