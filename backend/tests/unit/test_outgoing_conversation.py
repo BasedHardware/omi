@@ -14,6 +14,7 @@ from database import conversations as conversations_db
 from database.conversation_markers import ConversationMarkersUnavailable, InvalidConversationReference
 from database.review_store import ReviewConflict
 from database.transcript_pointer import MultipartPointerReadExpired
+from models.conversation import AppResult
 from tests.unit.test_integration_deleted_pieces import _claim
 from tests.unit.test_recording_reader_visibility import UID, store  # noqa: F401
 from tests.unit.test_share_email_reader_rule import CUT, UNCUT, _said, cards, unreadable  # noqa: F401
@@ -124,6 +125,19 @@ def test_a_conversation_nothing_was_taken_from_keeps_the_form_of_its_sender(made
     assert made().arrival_at == at
     assert _delivery_payload(as_sent(UID, conversation)) == _delivery_payload(conversation)
     assert _delivery_payload(as_sent(UID, made())) == _delivery_payload(made())
+    row.update(updated_at=at, data_protection_level='standard')
+    assert _delivery_payload(as_sent(UID, conversation)) == _delivery_payload(conversation)
+
+
+def test_the_old_copy_of_the_app_results_has_only_what_is_stored_and_its_sender_holds(made, store):
+    results = [{'app_id': app, 'content': app} for app in ('kept', 'changed', 'later')]
+    store._rows['whole']['apps_results'] = results[:2]
+    conversation = made()
+    conversation.apps_results.append(AppResult(**results[2]))
+    store._rows['whole']['apps_results'] = [results[0], {**results[1], 'content': 'anew'}, results[2]]
+    sent = as_sent(UID, conversation)
+    assert [result.content for result in sent.apps_results] == ['kept', 'anew', 'later']
+    assert [result.content for result in sent.plugins_results] == ['kept']
 
 
 def test_words_that_were_taken_out_of_the_stored_card_itself_are_not_sent(made, store):

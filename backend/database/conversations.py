@@ -4593,6 +4593,7 @@ def get_conversations_by_id_without_photos(
     read_site: FirestoreReadSite = FirestoreReadSite.UNATTRIBUTED,
     include_recordings: bool = False,
     read_budget: Optional[ListReadBudget] = None,
+    markers_asked_later: bool = False,
 ):
     return _get_conversations_by_id(
         uid,
@@ -4601,6 +4602,7 @@ def get_conversations_by_id_without_photos(
         include_recordings=include_recordings,
         read_site=read_site,
         read_budget=read_budget,
+        markers_asked_later=markers_asked_later,
     )
 
 
@@ -4612,7 +4614,9 @@ def _get_conversations_by_id(
     read_site: FirestoreReadSite = FirestoreReadSite.UNATTRIBUTED,
     include_recordings: bool = False,
     read_budget: Optional[ListReadBudget] = None,
+    markers_asked_later: bool = False,
 ):
+    """``markers_asked_later``: the caller drops deleted conversations itself, so their markers are not read twice."""
     user_ref = db.collection('users').document(uid)
     conversations_ref = user_ref.collection(conversations_collection)
 
@@ -4640,7 +4644,8 @@ def _get_conversations_by_id(
     if misses:
         record_document_read(read_site, FirestoreReadOutcome.MISS, count=misses)
 
-    removed = conversation_markers.deleted_ids(uid, list(conversations_by_id), client=db, budget=read_budget)
+    asked = [] if markers_asked_later else list(conversations_by_id)
+    removed = conversation_markers.deleted_ids(uid, asked, client=db, budget=read_budget)
     return [
         conversations_by_id[str(conversation_id)]
         for conversation_id in conversation_ids

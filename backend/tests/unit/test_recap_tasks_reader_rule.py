@@ -26,7 +26,7 @@ def test_a_recap_lists_the_tasks_of_what_it_shows_whole(cards, store, monkeypatc
     monkeypatch.setattr(
         conversations_db,
         'get_conversations_by_id_without_photos',
-        lambda uid, ids, include_discarded, read_budget: cards(
+        lambda uid, ids, include_discarded, read_budget, markers_asked_later: cards(
             *(cid for cid in ids if cid in store._rows and (include_discarded or not store._rows[cid]['discarded']))
         ),
     )
@@ -51,7 +51,7 @@ def test_tasks_whose_conversations_cannot_be_read_stop_the_recap(monkeypatch, er
 def test_the_tasks_of_a_recap_share_one_limit_of_reads(cards, monkeypatch):
     budgets = []
 
-    def read(uid, ids, include_discarded, read_budget):
+    def read(uid, ids, include_discarded, read_budget, markers_asked_later):
         budgets.append(read_budget)
         return cards(*ids)
 
@@ -78,7 +78,7 @@ def test_the_conversations_and_the_tasks_of_a_recap_have_a_whole_limit_each(card
 
 
 def test_the_tasks_of_a_recap_need_no_more_reads_than_the_limit(cards, monkeypatch):
-    def read(uid, ids, include_discarded, read_budget):
+    def read(uid, ids, include_discarded, read_budget, markers_asked_later):
         read_budget.charge(len(ids))
         return cards(*ids)
 
