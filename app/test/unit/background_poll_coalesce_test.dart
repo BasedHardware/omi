@@ -282,6 +282,27 @@ void main() {
       await Future.wait([first, second]);
       expect(calls, 1);
     });
+
+    test('only an answered read that reaches back far enough speaks for a closed conversation', () async {
+      var ok = false;
+      final provider = ConversationProvider(
+        conversationListFetcher: () async => (items: <ServerConversation>[], ok: ok),
+        isSignedIn: () => true,
+      );
+      addTearDown(provider.dispose);
+      final opened = DateTime.utc(2026, 12, 5, 9);
+      final row = ServerConversation(id: 'closed', createdAt: opened, structured: Structured('', ''));
+      bool answered(DateTime closedAt) => provider.listAnsweredFor(row, since: closedAt);
+      final closedAt = DateTime.now();
+      await provider.refreshRecentConversations(opened.subtract(const Duration(minutes: 2)));
+      expect(answered(closedAt), isFalse, reason: 'the read failed');
+      ok = true;
+      await provider.refreshRecentConversations(opened.add(const Duration(minutes: 2)));
+      expect(answered(closedAt), isFalse, reason: 'the read started after the conversation');
+      await provider.refreshRecentConversations(opened.subtract(const Duration(minutes: 2)));
+      expect(answered(closedAt), isTrue);
+      expect(answered(DateTime.now().add(const Duration(seconds: 1))), isFalse, reason: 'it closed after the read');
+    });
   });
 
   group('analytics delivery', () {

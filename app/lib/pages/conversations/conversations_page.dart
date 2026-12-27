@@ -221,9 +221,12 @@ class _ConversationsPageState extends State<ConversationsPage>
   String? _v3LiveId;
   DateTime? _v3LiveCreatedAt;
 
-  /// The named conversation that just left the live slot, and whose account it is. Home lists it as
-  /// being written until the list read that brings its own row has answered.
+  /// The named conversation in the live slot, and whose account it is.
   (String, ServerConversation)? _lastLive;
+
+  /// Named conversations that left the live slot, by id: whose account, the row, and when it left. Home
+  /// lists each as being written until a list read sent after that time has answered for it.
+  final Map<String, (String, ServerConversation, DateTime)> _closing = {};
   DateTime? _v3EventRefreshAt;
 
   // Reliability experiment instant_live_text: while an End hides the live row, the phone's own
@@ -275,6 +278,7 @@ class _ConversationsPageState extends State<ConversationsPage>
         rowsPending: () =>
             mounted &&
             (_v3?.finishRow != null ||
+                _closing.isNotEmpty ||
                 ConversationsV3Provider.recentlyMidPipeline(
                   context.read<ConversationProvider>().conversations,
                   clock.now(),
@@ -325,6 +329,7 @@ class _ConversationsPageState extends State<ConversationsPage>
           if (_v3?.firstRecordingEndedAt case final at?) at.subtract(const Duration(minutes: 10)),
           for (final row in ConversationsV3Provider.recentlyMidPipeline(provider.conversations, now)) row.createdAt,
           for (final row in provider.processingConversations) row.createdAt,
+          for (final (_, row, _) in _closing.values) row.createdAt,
         ], now))
         .whenComplete(() => _quietReads--);
   }
@@ -384,12 +389,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     if (previousLive != null && previousLive != liveId && v3.finishRow == null) {
       // The closed conversation was created when it opened, possibly hours ago: start there
       // (at most a day back; a longer one is picked up by the next full read).
-      unawaited(
-          _refreshRecentV3Rows(touched: [if (previousLiveCreatedAt != null) previousLiveCreatedAt]).whenComplete(() {
-        if (mounted && _lastLive?.$2.id == previousLive && v3.live?.id != previousLive) {
-          setState(() => _lastLive = null);
-        }
-      }));
+      unawaited(_refreshRecentV3Rows(touched: [if (previousLiveCreatedAt != null) previousLiveCreatedAt]));
     }
   }
 
@@ -774,8 +774,12 @@ class _ConversationsPageState extends State<ConversationsPage>
   Widget build(BuildContext context) {
     super.build(context);
     // The page shell rebuilds only for its own state; list changes rebuild the list below it.
-    return Selector2<ConversationProvider, LocalRecordingsProvider, _HomeSnapshot>(
-      selector: (_, conversations, recordings) => _homeSnapshot(conversations, recordings),
+    // A list read can answer for a closed card without changing a row: the server dropped it as too short.
+    return Selector2<ConversationProvider, LocalRecordingsProvider, (_HomeSnapshot, int)>(
+      selector: (_, conversations, recordings) => (
+        _homeSnapshot(conversations, recordings),
+        _closing.values.where((closed) => conversations.listAnsweredFor(closed.$2, since: closed.$3)).length,
+      ),
       builder: (context, _, __) => _buildHome(context),
     );
   }
@@ -874,21 +878,26 @@ class _ConversationsPageState extends State<ConversationsPage>
       return verified != null && !capture.hasClosedServerRecording(verified) && !ids.contains(verified);
     });
     final uid = SharedPreferencesUtil().uid;
-    if (live != null) {
-      _lastLive = live.structured.title.trim().isEmpty ? null : (uid, live);
-    } else if (_lastLive?.$1 != uid || v3?.finishRow != null) {
-      _lastLive = null;
+    // Between leaving the live slot and its own row in the list, a closed card must not blink away.
+    if (_lastLive case (final owner, final row) when row.id != live?.id) {
+      _closing[row.id] = (owner, row, clock.now());
     }
+    _lastLive = live == null || live.structured.title.trim().isEmpty ? null : (uid, live);
+    _closing.removeWhere((id, closed) {
+      final (owner, row, at) = closed;
+      return owner != uid || id == live?.id || v3?.finishRow != null || convoProvider.listAnsweredFor(row, since: at);
+    });
     bool removed(ServerConversation row) =>
         row.discarded ||
         convoProvider.memoriesToDelete.containsKey(row.id) ||
         SharedPreferencesUtil().isConversationDeleteConfirmed(row.id);
     final liveRemoved = live != null && removed(live);
-    // Between the live slot emptying and the list catching up, the closed card must not blink away.
-    final closed = live == null ? _lastLive?.$2 : null;
-    final closing = !defaultView || closed == null || removed(closed)
-        ? null
-        : ServerConversation.fromJson({...closed.toJson(), 'status': 'processing', 'tile_state': 'writing'});
+    final closing = [
+      if (defaultView)
+        for (final (_, row, _) in _closing.values)
+          if (!removed(row))
+            ServerConversation.fromJson({...row.toJson(), 'status': 'processing', 'tile_state': 'writing'}),
+    ];
 
     // The finish row after End, until the server's own row for it is visible on Home or it settles.
     final manualFinish = v3?.finishRow;
@@ -934,7 +943,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     final now = clock.now();
     final model = buildHome(HomeInputs(
       now: now,
-      listed: [...listedNow, ...processing, if (closing != null) closing],
+      listed: [...listedNow, ...processing, ...closing],
       showFiltered: convoProvider.showDiscardedConversations,
       defaultView: defaultView,
       live: liveRemoved ? null : live,
@@ -1036,7 +1045,9 @@ class _ConversationsPageState extends State<ConversationsPage>
     var sampleRetired = HomeSampleConversation.retired(sampleUid);
     // A closing card does not count: the server may still drop it as too short.
     final hasConversationRow = model.rows.any((r) =>
-        (r is HomeConversationRow && r.conversation.id != closing?.id) || r is HomeLockedRow || r is HomeOlderNotesRow);
+        (r is HomeConversationRow && !_closing.containsKey(r.conversation.id)) ||
+        r is HomeLockedRow ||
+        r is HomeOlderNotesRow);
     _hasConversationRow = defaultView && !convoProvider.hasActiveHomeFilter ? hasConversationRow : null;
     if (!sampleRetired && hasConversationRow) {
       // A real conversation is on Home: the sample is gone for good on this account. The list alone does

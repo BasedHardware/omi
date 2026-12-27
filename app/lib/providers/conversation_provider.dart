@@ -8,6 +8,7 @@ import 'package:omi/services/conversation_merge_journal.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 
@@ -825,6 +826,16 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     await _fetchNewConversations(restoreMergeWatches: false, since: since);
   }
 
+  /// When the last applied list read was sent, and where it started (null: the newest page).
+  (DateTime, DateTime?)? _listRead;
+
+  /// Whether a list read sent after [since] has answered for [row], with or without it.
+  bool listAnsweredFor(ServerConversation row, {required DateTime since}) {
+    final read = _listRead;
+    if (read == null || read.$1.isBefore(since)) return false;
+    return read.$2 == null || !row.createdAt.isBefore(read.$2!);
+  }
+
   /// Identical in-flight list reads share one GET. A second caller used to bump
   /// [_conversationFetchRevision] and discard the first response after both had already
   /// woken the radio.
@@ -883,6 +894,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final pagingKey = _homePagingKey();
     setLoadingConversations(true);
     try {
+      final sentAt = clock.now();
       final result = await _getConversationsFromServer(since: since);
       if (generation != _sessionGeneration || fetchRevision != _conversationFetchRevision) {
         if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
@@ -1030,6 +1042,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       } else {
         _groupConversationsByDateWithoutNotify();
       }
+      _listRead = (sentAt, since);
       // Keep pagination blocked until lifecycle reconciliation and the final
       // list assignment are complete. [getMoreConversationsFromServer] uses
       // this loading state as its serialization guard.

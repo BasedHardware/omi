@@ -798,7 +798,18 @@ class _Conversations extends ConversationProvider {
   Future<void> refreshRecentConversations(DateTime since) async {
     listReads++;
     recentSince = since;
+    if (!listAnswers) return;
+    _answeredAt = clock.now();
+    notifyListeners();
   }
+
+  /// False while the list read is still under way, skipped or failing.
+  bool listAnswers = true;
+  DateTime? _answeredAt;
+
+  @override
+  bool listAnsweredFor(ServerConversation row, {required DateTime since}) =>
+      _answeredAt != null && !_answeredAt!.isBefore(since);
 }
 
 List<String> _rowIds(WidgetTester tester) =>
@@ -2449,6 +2460,38 @@ void main() {
       expect(find.descendant(of: closed, matching: find.text('Launch checklist')), findsOneWidget);
       expect(find.descendant(of: closed, matching: find.text('Writing summary…')), findsOneWidget);
       expect(tester.getTopLeft(closed).dy, greaterThanOrEqualTo(tester.getBottomLeft(_placeholder).dy));
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('a closed card stays until a list read has answered, also when a new recording has started',
+      (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true);
+      home.conversations.listAnswers = false;
+      final closed = find.byKey(const ValueKey('live-1'));
+      final writing = find.descendant(of: closed, matching: find.text('Writing summary…'));
+      home
+        ..liveId = 'live-2'
+        ..liveTitle = 'Garden plans';
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Garden plans'), findsOneWidget);
+      expect(writing, findsOneWidget, reason: 'the list read was skipped');
+
+      final reads = home.conversations.listReads;
+      home.conversationsV3.tick();
+      await tester.pump();
+      expect(home.conversations.listReads, greaterThan(reads), reason: 'the tick asks again');
+      expect(writing, findsOneWidget);
+
+      home.conversations.listAnswers = true;
+      home.conversationsV3.tick();
+      await tester.pump();
+      await tester.pump();
+      expect(closed, findsNothing);
+      expect(find.text('Garden plans'), findsOneWidget);
       await _dispose(tester, home);
     });
   });
