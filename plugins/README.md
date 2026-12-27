@@ -16,12 +16,14 @@ SDK installation differs by consumer:
   `requirements.txt` and installs the SDK by relative path (`../omi-plugin-sdk`)
   from within its own directory — not via `plugins/requirements.txt`.
 
-## 2. `omi-*-app/` — independently deployed plugin services (28)
+## 2. `omi-*-app/` — independently deployed plugin services (23)
 
-Each `omi-<name>-app/` directory (notion, github, slack, dropbox, whoop, ...)
+Each `omi-<name>-app/` directory (notion, slack, dropbox, clickup, ...)
 is a self-contained FastAPI service with its own `main.py`, dependency file,
 and deploy descriptor (Dockerfile / Procfile / railway.toml). They are
-deployed independently of each other and of the monolith.
+deployed independently of each other and of the monolith. The GitHub, Google
+Calendar, Hive, Linear, Whoop and X chat tools (twitter-chat-tools) apps were
+retired on 2026-12-27 along with their Railway deployments.
 
 ## 3. Legacy monolith — `main.py` + `Dockerfile`
 
