@@ -180,6 +180,7 @@ def render_day(rows: Sequence[Mapping[str, Any]]) -> str:
 def open_tasks_view(uid: str, today: date) -> List[Dict[str, Any]]:
     """The owner's open tasks with created/due dates and age, capped."""
     items = action_items_db.get_action_items(uid, completed=False) or []
+    items = [item for item in items if item.get('status', 'active') == 'active']
     view: List[Dict[str, Any]] = []
     for item in items[: store.OPEN_TASKS_PROMPT_CAP]:
         created = item.get('created_at')

@@ -748,3 +748,15 @@ def test_parse_model_output_tolerates_fences_and_rejects_prose():
     assert daily.parse_model_output('```json\n{"loops": []}\n```') == {'loops': []}
     assert daily.parse_model_output('sounds good!') is None
     assert daily.parse_model_output(SimpleNamespace(content='{"surface": []}')) == {'surface': []}
+
+
+def test_inactive_tasks_do_not_take_daily_prompt_slots(pass_env, monkeypatch):
+    pass_env.tasks[:0] = [
+        {'id': 'old', 'status': 'cancelled', 'completed': False},
+        {'id': 'replaced', 'status': 'superseded', 'completed': False},
+    ]
+    monkeypatch.setattr(store, 'OPEN_TASKS_PROMPT_CAP', 1)
+    llm = FakeLLM()
+    assert _run(pass_env, llm) == daily.RAN
+    payload = json.loads(llm.messages[1]['content'].split('INPUT (JSON):\n', 1)[1])
+    assert [task['task_id'] for task in payload['open_tasks']] == ['t1']
