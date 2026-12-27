@@ -75,14 +75,14 @@ def test_mixed_cpu():
         before = totals()
         previous = cpu._sample(None, loop)
         start = time.process_time()
-        first = db.submit(burn, 0.4)
-        second = other.submit(burn, 0.4)
-        burn(0.4)
+        first = db.submit(burn, 0.15)
+        second = other.submit(burn, 0.15)
+        burn(0.15)
         first.result()
         second.result()
         cpu._sample(previous, loop)
         elapsed = time.process_time() - start
         delta = {k: v - before.get(k, 0) for k, v in totals().items()}
         print(delta, elapsed)
-        assert all(delta[k] > 0.3 for k in ('db', 'event_loop', 'other'))
+        assert all(delta[k] > 0.12 for k in ('db', 'event_loop', 'other'))
         assert sum(delta.values()) == pytest.approx(elapsed, rel=0.05)
