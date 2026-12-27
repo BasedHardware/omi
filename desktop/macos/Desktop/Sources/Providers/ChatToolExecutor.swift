@@ -1265,11 +1265,6 @@ class ChatToolExecutor {
           expectedOwnerID: expectedOwnerID,
           timeZone: timeZone)
       } else if !readOnly && (isInsert || isUpdate || isDelete) {
-        if readsMemories(change: trimmed),
-          try await databaseQueue.read({ try !MemorySharing.withheldIDs($0).isEmpty })
-        {
-          return "Error: a change can't read saved memories. Read them first, then send the change."
-        }
         return try await executeWriteQuery(
           trimmed,
           parameters: parameters,
@@ -1420,11 +1415,12 @@ class ChatToolExecutor {
     let authorization = LocalMutationAuthorization {
       ownerIsCurrent(expectedOwnerID)
     }
-    let changes: Int
+    let changes: Int?
     do {
       changes = try await authorization.withCommitLeaseSuppressingSupersededResult {
-        try await dbQueue.write { db -> Int in
+        try await dbQueue.write { db -> Int? in
           try authorization.require()
+          if referencesMemoryTable(query), try !MemorySharing.withheldIDs(db).isEmpty { return nil }
           try db.execute(sql: query, arguments: StatementArguments(parameters))
           try authorization.require()
           return db.changesCount
@@ -1435,6 +1431,9 @@ class ChatToolExecutor {
     }
     guard ownerIsCurrent(expectedOwnerID) else { return authorizedOwnerChangedResult() }
 
+    guard let changes else {
+      return "Error: SQL changes to memories are unavailable while some memories are excluded."
+    }
     log("Tool execute_sql write: \(changes) row(s) affected")
 
     // If the query modified the action_items table, refresh TasksStore from local cache

@@ -57,6 +57,7 @@ final class RewindFrameLoaderTests: XCTestCase {
     let loader = loader(
       rows: [
         row(id: 1, appName: "1Password", ageSeconds: 5),
+        row(id: 3, appName: " 1PASSWORD ", ageSeconds: 8),
         row(id: 2, appName: "ChatGPT", ageSeconds: 20),
       ],
       excludedApps: ["1Password"]

@@ -456,7 +456,7 @@ class RewindSettings: ObservableObject {
 
   /// Check if an app is excluded from screen capture
   func isAppExcluded(_ appName: String) -> Bool {
-    allExcludedApps.contains(appName)
+    AppExclusions(apps: allExcludedApps).contains(appName)
   }
 
   func effectiveCaptureInterval(isOnBattery: Bool) -> Double {

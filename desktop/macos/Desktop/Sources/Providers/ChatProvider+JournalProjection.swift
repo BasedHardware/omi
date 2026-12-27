@@ -176,7 +176,7 @@ extension ChatProvider {
   /// model copied a category name instead of the numeric marker.
   func kindCitationLookupReferences() async -> [ChatCitationReference] {
     let formatter = ISO8601DateFormatter()
-    async let memories = (try? await MemoryStorage.shared.getLocalMemories(limit: 200)) ?? []
+    async let memories = (try? await MemoryStorage.shared.memoriesForModel(limit: 200)) ?? []
     async let conversations =
       (try? await TranscriptionStorage.shared.getLocalConversations(limit: 80)) ?? []
     async let tasks =
@@ -365,7 +365,7 @@ extension ChatProvider {
       guard item.kind == .memory else { continue }
       for query in [item.query, item.fallback] where !query.isEmpty {
         let found =
-          (try? await MemoryStorage.shared.searchLocalMemories(query: query, limit: 8)) ?? []
+          (try? await MemoryStorage.shared.memoriesForModel(containing: query, limit: 8)) ?? []
         for memory in found where seen.insert(memory.id).inserted {
           memories.append(memory)
         }

@@ -8,20 +8,21 @@ import Foundation
 
 /// The apps kept out of Omi right now.
 struct AppExclusions: Sendable {
+  private static let defaults = Set(RewindSettings.defaultExcludedApps.map(key))
   private let names: Set<String>
   /// The person excluded at least one app. The list Omi comes with doesn't count.
   let addedByPerson: Bool
 
   init(apps: Set<String>) {
     names = Set(apps.map(Self.key))
-    addedByPerson = !apps.subtracting(RewindSettings.defaultExcludedApps).isEmpty
+    addedByPerson = !names.isSubset(of: Self.defaults)
   }
 
   static var current: AppExclusions { AppExclusions(apps: RewindSettings.shared.allExcludedApps) }
 
   func contains(_ app: String) -> Bool { names.contains(Self.key(app)) }
 
-  private static func key(_ app: String) -> String {
+  static func key(_ app: String) -> String {
     app.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
   }
 }
@@ -79,7 +80,12 @@ enum MemorySharing {
 
   /// A memory joined from older ones is as old as the oldest of them.
   private static func firstSeen(_ memory: MemoryRecord, sources: [ServerMemoryEvidence]) -> Date {
-    sources.compactMap { $0.createdAt.flatMap(date) }.reduce(memory.createdAt, min)
+    var oldest = memory.createdAt
+    for source in sources {
+      guard let createdAt = source.createdAt.flatMap(date) else { return .distantPast }
+      oldest = min(oldest, createdAt)
+    }
+    return oldest
   }
 
   static func date(_ value: String) -> Date? {
@@ -153,18 +159,23 @@ extension MemoryStorage {
     }
   }
 
-  /// Which of these memories no model may see. One this Mac hasn't loaded yet doesn't name its app.
+  /// An exclusion from either the tool result or the local record is enough to withhold a memory.
   func withheldFromModel(
-    _ memories: [(id: String, createdAt: String?)], exclusions: AppExclusions = .current
+    _ memories: [(id: String, createdAt: String?, appName: String?)], exclusions: AppExclusions = .current
   ) async throws -> Set<String> {
     let db = try await ensureInitialized()
     return try await db.read { database in
       var withheld = Set<String>()
       for memory in memories {
+        if let app = memory.appName, exclusions.contains(app) {
+          withheld.insert(memory.id)
+          continue
+        }
         let record =
           try Self.stored(memory.id, in: database)
           ?? MemoryRecord(
-            content: "", category: "", createdAt: memory.createdAt.flatMap(MemorySharing.date) ?? .distantPast)
+            content: "", category: "", sourceApp: memory.appName,
+            createdAt: memory.createdAt.flatMap(MemorySharing.date) ?? .distantPast)
         if try !MemorySharing.allows(record, in: database, exclusions: exclusions) { withheld.insert(memory.id) }
       }
       return withheld

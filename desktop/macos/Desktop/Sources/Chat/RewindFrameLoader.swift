@@ -160,7 +160,7 @@ final class RewindFrameLoader {
   /// video chunk still being written.
   func isAttachable(_ screenshot: Screenshot, activeChunkPath: String?) -> Bool {
     guard !Self.omiAppNames.contains(screenshot.appName) else { return false }
-    guard !environment.excludedApps().contains(screenshot.appName) else { return false }
+    guard !AppExclusions(apps: environment.excludedApps()).contains(screenshot.appName) else { return false }
     if screenshot.usesVideoStorage, let chunk = screenshot.videoChunkPath, chunk == activeChunkPath {
       return false
     }

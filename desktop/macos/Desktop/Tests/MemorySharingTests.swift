@@ -97,6 +97,8 @@ final class MemorySharingTests: XCTestCase {
         "no app, joined with one from June", memory(from: ["api"], evidenceDay: "2026-06-10T00:00:00Z"), nil, false,
         false
       ),
+      ("joined without dates", memory(from: ["api", "screen"], evidenceDay: nil), nil, false, false),
+      ("joined with invalid dates", memory(from: ["api", "screen"], evidenceDay: "invalid"), nil, false, false),
       ("one name for two joined memories", memory(app: "Safari", from: ["api", "api"]), nil, false, true),
       ("one name for one of two sources", memory(app: "Safari", from: ["api", "conversation"]), nil, true, true),
       ("said", memory(conversation: "c"), nil, true, true),
@@ -162,6 +164,34 @@ final class MemorySharingTests: XCTestCase {
     }
   }
 
+  func testTheToolAndLocalAppAreBothChecked() async throws {
+    try await store()
+    RewindSettings.shared.excludedApps = RewindSettings.defaultExcludedApps
+    let ids = ["secret-remote", "fine-typed", "fine-said"]
+    for (tool, path) in [("get_memories", "/v1/tools/memories"), ("search_memories", "/v1/tools/memories/search")] {
+      MemoryServer.answers[path] = Self.toolAnswer(
+        tool, ids: ids, apps: ["secret-remote": " 1PASSWORD ", "fine-typed": "Passwords"])
+      let text = await answer(tool, ["query": "topic"])
+      XCTAssertFalse(text.contains("secret-remote"))
+      XCTAssertFalse(text.contains("fine-typed"))
+      XCTAssertTrue(text.contains("fine-said"))
+    }
+  }
+
+  func testNoSourceCannotForwardUnverifiedText() async {
+    let result = await ChatToolExecutor.shareableMemories(
+      toolName: "search_memories", resultText: "secret-unverified", sources: [])
+    XCTAssertFalse(result.resultText.contains("secret-unverified"))
+    XCTAssertTrue(result.sources.isEmpty)
+  }
+
+  func testKindCitationsOnlyBindAllowedMemories() async throws {
+    try await store()
+    let references = await ChatProvider().kindCitationLookupReferences()
+    XCTAssertEqual(
+      Set(references.filter { $0.kind == .memory }.map(\.sourceID)), ["fine-named", "fine-said", "fine-typed"])
+  }
+
   func testTheDailyRecapLeavesThemOut() async throws {
     try await store()
     check(await answer("get_daily_recap", ["days_ago": 0]), "recap")
@@ -184,6 +214,10 @@ final class MemorySharingTests: XCTestCase {
       "SELECT content FROM main.\u{FEFF}memories", "SELECT content FROM memories_fts",
       "SELECT '/*', content FROM main.memories --*/", "SELECT 'it''s --', content FROM main.memories",
       "SELECT content AS [a'b] FROM main.memories --'",
+      "UPDATE memories SET category = category WHERE backendId = 'secret-app'",
+      "DELETE FROM [MeMoRiEs] WHERE backendId = 'secret-unnamed'",
+      "UPDATE memories SET content = 'fine, from Paris' WHERE backendId = 'fine-typed'",
+      "DELETE FROM memories WHERE backendId = 'fine-typed'",
       "INSERT INTO action_items (description) SELECT content FROM memories",
       "UPDATE action_items SET description = (SELECT content FROM memories LIMIT 1) WHERE id = 1",
       "UPDATE action_items SET description = m.content FROM memories m WHERE action_items.id = 1",
@@ -194,13 +228,22 @@ final class MemorySharingTests: XCTestCase {
     }
     for query in [
       "SELECT COUNT(*) AS n FROM memories", "SELECT COUNT(*) AS n FROM action_items",
-      "UPDATE memories SET content = 'fine, from Paris' WHERE backendId = 'fine-typed'",
       "UPDATE action_items SET description = 'Sort my memories' WHERE id = 1",
-      "DELETE FROM memories WHERE backendId = 'fine-typed'",
     ] {
       let answered = await answer("execute_sql", ["query": query])
       XCTAssertFalse(answered.hasPrefix("Error"), "\(query): \(answered)")
     }
+  }
+
+  func testMemoryChangesWithoutExclusionsStillWork() async throws {
+    let database = await RewindDatabase.shared.getDatabaseQueue()
+    try await XCTUnwrap(database).write { db in
+      let record = MemoryRecord(backendId: "allowed", content: "test", manuallyAdded: true)
+      try record.insert(db)
+    }
+    let result = await answer(
+      "execute_sql", ["query": "UPDATE memories SET category = 'manual' WHERE backendId = 'allowed'"])
+    XCTAssertEqual(result, "OK: 1 row(s) affected")
   }
 
   func testSuggestionsLeaveThemOutAndStillFillTheirNumber() async throws {
@@ -265,6 +308,8 @@ final class MemorySharingTests: XCTestCase {
     MemoryAssistantSettings.shared.excludedApps = [Self.privateApp]
 
     XCTAssertTrue(settings.isAppExcluded(Self.privateApp), "no picture")
+    XCTAssertTrue(settings.isAppExcluded(" private APP "))
+    XCTAssertNil(RewindCaptureExclusionGeneration.snapshot(appName: " PRIVATE app "))
     XCTAssertNil(RewindCaptureExclusionGeneration.snapshot(appName: Self.privateApp))
     XCTAssertTrue(MemoryAssistantSettings.shared.isAppExcluded(Self.privateApp), "no memory made from it")
     XCTAssertTrue(settings.allExcludedApps.contains(Self.privateApp), "it is in the list the person sees")
@@ -302,7 +347,8 @@ final class MemorySharingTests: XCTestCase {
 
   private func memory(
     _ id: String? = nil, app: String? = nil, picture: Int64? = nil, tags: [String]? = nil,
-    conversation: String? = nil, from sources: [String]? = nil, evidenceDay: String? = nil, evidence: String? = nil,
+    conversation: String? = nil, from sources: [String]? = nil, evidenceDay: String? = "2026-08-01T00:00:00Z",
+    evidence: String? = nil,
     manual: Bool = false, created: Date = Date()
   ) -> MemoryRecord {
     let list = sources?.enumerated().map { index, source in
@@ -382,7 +428,9 @@ final class MemorySharingTests: XCTestCase {
       })
   }
 
-  private static func toolAnswer(_ tool: String, ids: [String], separator: String = "\n") -> String {
+  private static func toolAnswer(_ tool: String, ids: [String], separator: String = "\n", apps: [String: String] = [:])
+    -> String
+  {
     let text =
       ids.isEmpty
       ? "No memories found." : "User Memories:\(separator)" + ids.map { "- \($0) topic" }.joined(separator: separator)
@@ -392,7 +440,7 @@ final class MemorySharingTests: XCTestCase {
         "sources": ids.map {
           [
             "kind": "memory", "source_id": $0, "title": "Memory", "preview": "\($0) topic",
-            "created_at": "2026-12-01T12:00:00Z",
+            "created_at": "2026-12-01T12:00:00Z", "app_name": apps[$0] ?? "",
           ]
         },
       ] as [String: Any])
