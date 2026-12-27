@@ -15,6 +15,7 @@ from database import play_restore_counts
 from database.fsr_read_cache import fresh_reader
 from models.users import Subscription
 from utils import play_billing
+from utils.observability import trial_offers
 from utils.cloud_tasks import verify_configured_cloud_tasks_oidc
 from utils.other import endpoints as auth
 
@@ -25,6 +26,7 @@ router = APIRouter()
 class PlayPurchaseRequest(BaseModel):
     purchase_token: str = Field(..., min_length=1, max_length=4096)
     product_id: str = Field(..., min_length=1, max_length=255)
+    trial_offer: object = Field(None, repr=False, exclude=True)
 
 
 class PlayPurchaseResponse(BaseModel):
@@ -77,7 +79,8 @@ def verify_play_purchase(
 ):
     """Verify a Google Play purchase token, bind it to this account and grant Omi Pro once Google says it is paid."""
     try:
-        result = play_billing.verify_and_bind(uid, request.purchase_token, request.product_id)
+        offer = trial_offers.receive(request.trial_offer, uid) if request.trial_offer is not None else None
+        result = play_billing.verify_and_bind(uid, request.purchase_token, request.product_id, trial_offer=offer)
     except play_billing.PlayBillingError as error:
         return _error(error)
     return PlayPurchaseResponse(status=result.status, subscription=result.subscription)

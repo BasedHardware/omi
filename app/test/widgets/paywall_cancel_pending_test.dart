@@ -27,6 +27,7 @@ class _Usage extends UsageProvider {
       String? promotionCode,
       int? trialDays,
       String? currency,
+      Map<String, Object>? trialOffer,
       bool superwallPaywall = false}) async {
     sessions.add(priceId);
     if (sessionError != null) throw sessionError!;

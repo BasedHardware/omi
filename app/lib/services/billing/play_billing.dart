@@ -8,6 +8,7 @@ import 'package:in_app_purchase_platform_interface/in_app_purchase_platform_inte
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/play_billing_api.dart';
+import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/utils/logger.dart';
 
@@ -100,12 +101,15 @@ class _PrefsPendingTokenStore implements PlayPendingTokenStore {
       (await SharedPreferences.getInstance()).setString(_key, jsonEncode(tokens));
 }
 
-typedef PlayVerifier = Future<PlayVerifyResult> Function(String purchaseToken, String productId);
+typedef PlayVerifier = Future<PlayVerifyResult> Function(String purchaseToken, String productId,
+    {Map<String, Object>? trialOffer});
 
 class PlayBilling {
   PlayBilling({InAppPurchasePlatform Function()? platform, PlayVerifier? verify, PlayPendingTokenStore? store})
       : _platform = platform ?? androidPlayPlatform,
-        _verify = verify ?? ((token, product) => verifyPlayPurchase(purchaseToken: token, productId: product)),
+        _verify = verify ??
+            ((token, product, {trialOffer}) =>
+                verifyPlayPurchase(purchaseToken: token, productId: product, trialOffer: trialOffer)),
         _store = store ?? _PrefsPendingTokenStore();
 
   static PlayBilling instance = PlayBilling();
@@ -135,6 +139,7 @@ class PlayBilling {
 
   StreamSubscription<List<PurchaseDetails>>? _subscription;
   Completer<PlayPurchaseResult>? _purchase;
+  ({String product, Map<String, Object> offer})? _trialTap;
   final Set<Future<PlayPurchaseResult>> _deliveries = {};
   final Set<String> _delivering = {};
   String _accountId = '';
@@ -152,6 +157,7 @@ class PlayBilling {
   void _finish(PlayPurchaseResult result) {
     final active = _purchase;
     _purchase = null;
+    _trialTap = null;
     if (active != null && !active.isCompleted) active.complete(result);
   }
 
@@ -220,6 +226,7 @@ class PlayBilling {
   Future<PlayPurchaseResult> purchase({
     required PlayPlanOffer offer,
     required bool withTrial,
+    Map<String, Object>? trialOffer,
     required String obfuscatedAccountId,
     void Function()? onLaunched,
   }) async {
@@ -229,6 +236,12 @@ class PlayBilling {
     final details = withTrial && offer.trial != null ? offer.trial! : offer.base;
     final completer = Completer<PlayPurchaseResult>();
     _purchase = completer;
+    if (const bool.fromEnvironment('OMI_TRIAL_OFFER_RECORDS') &&
+        withTrial &&
+        offer.trial != null &&
+        trialOffer != null) {
+      _trialTap = (product: details.id, offer: trialOffer);
+    }
     try {
       final launched = await _platform().buyNonConsumable(
         purchaseParam: GooglePlayPurchaseParam(
@@ -240,6 +253,7 @@ class PlayBilling {
       if (!launched) {
         // Play refuses to launch when this Google account already owns the subscription.
         _purchase = null;
+        _trialTap = null;
         final restored = await restore(obfuscatedAccountId: obfuscatedAccountId);
         return restored.outcome == PlayPurchaseOutcome.purchased
             ? restored
@@ -298,6 +312,7 @@ class PlayBilling {
           if ((purchase.error?.message ?? '').contains('itemAlreadyOwned')) {
             final completer = _purchase;
             _purchase = null;
+            _trialTap = null;
             final restored = await restore(obfuscatedAccountId: _accountId);
             if (completer != null && !completer.isCompleted) completer.complete(restored);
           } else {
@@ -306,8 +321,12 @@ class PlayBilling {
         case PurchaseStatus.purchased:
         case PurchaseStatus.restored:
           // Every owned subscription goes to the server, which refuses (and logs) retired products.
+          final tap = _trialTap;
+          final trial =
+              purchase.status == PurchaseStatus.purchased && tap?.product == purchase.productID ? tap?.offer : null;
+          if (trial != null) _trialTap = null;
           Future<PlayPurchaseResult> deliver() =>
-              _deliver(purchase.verificationData.serverVerificationData, purchase.productID);
+              _deliver(purchase.verificationData.serverVerificationData, purchase.productID, trialOffer: trial);
           final delivery = previous == null ? deliver() : previous.then((_) => deliver());
           previous = delivery;
           _deliveries.add(delivery);
@@ -316,17 +335,25 @@ class PlayBilling {
     }
   }
 
-  Future<PlayPurchaseResult> _deliver(String token, String productId) async {
+  Future<PlayPurchaseResult> _deliver(String token, String productId, {Map<String, Object>? trialOffer}) async {
     if (token.isEmpty || !_delivering.add(token)) return const PlayPurchaseResult(PlayPurchaseOutcome.failed);
     try {
       final pending = await _store.read();
       if (!pending.any((t) => t['token'] == token)) {
-        await _store.write([
-          ...pending,
-          {'token': token, 'product': productId},
-        ]);
+        final entry = {'token': token, 'product': productId};
+        try {
+          if (trialOffer != null) entry['trial_offer'] = jsonEncode(trialOffer);
+          await _store.write([...pending, entry]);
+        } catch (_) {
+          if (trialOffer == null) rethrow;
+          // Keep the existing token-only recovery path even if the optional copy cannot be saved.
+          trialOffer = null;
+          entry.remove('trial_offer');
+          await _store.write([...pending, entry]);
+          recordFallback(const ApiFallbackEvent(reason: ApiFallbackReason.error, outcome: ApiFallbackOutcome.degraded));
+        }
       }
-      final result = await _verify(token, productId);
+      final result = await _verify(token, productId, trialOffer: trialOffer);
       if (!result.retryable) {
         try {
           await _store.write((await _store.read()).where((t) => t['token'] != token).toList());
@@ -357,7 +384,20 @@ class PlayBilling {
       final token = entry['token'];
       final product = entry['product'];
       if (token == null || product == null) continue;
-      if ((await _deliver(token, product)).outcome == PlayPurchaseOutcome.purchased) activated = true;
+      Map<String, Object>? trialOffer;
+      final raw = entry['trial_offer'];
+      if (const bool.fromEnvironment('OMI_TRIAL_OFFER_RECORDS') && raw != null) {
+        try {
+          trialOffer = Map<String, Object>.from(jsonDecode(raw) as Map);
+        } catch (_) {
+          // A damaged optional field must never strand a paid token.
+          recordFallback(
+              const ApiFallbackEvent(reason: ApiFallbackReason.partialDecode, outcome: ApiFallbackOutcome.degraded));
+        }
+      }
+      if ((await _deliver(token, product, trialOffer: trialOffer)).outcome == PlayPurchaseOutcome.purchased) {
+        activated = true;
+      }
     }
     return activated;
   }
@@ -367,6 +407,7 @@ class PlayBilling {
     await _subscription?.cancel();
     _subscription = null;
     _purchase = null;
+    _trialTap = null;
   }
 }
 

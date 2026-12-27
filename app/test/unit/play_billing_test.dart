@@ -101,7 +101,9 @@ void main() {
     final offers = (await billing.loadOffers(playConfig))!;
     server.answer = (_, __) => const PlayVerifyResult('error', retryable: true);
     platform.onLaunch = [playPurchase(PurchaseStatus.purchased)];
-    final result = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    const tap = {'device_reported_tap_at': '2026-01-02T03:04:05.000Z'};
+    final result =
+        await billing.purchase(offer: offers.monthly!, withTrial: true, obfuscatedAccountId: 'a', trialOffer: tap);
     expect(result.outcome, PlayPurchaseOutcome.failed);
     expect(store.tokens.single['token'], 'purchase-token');
 
@@ -109,7 +111,18 @@ void main() {
     server.answer = (_, __) => const PlayVerifyResult('active');
     expect(await relaunch.deliverPendingTokens(), isTrue);
     expect(store.tokens, isEmpty);
+    expect(server.offers, const bool.fromEnvironment('OMI_TRIAL_OFFER_RECORDS') ? [tap, tap] : [null, null]);
     expect(server.received, ['omi_pro:purchase-token', 'omi_pro:purchase-token']);
+  });
+
+  test('damaged optional data cannot strand a paid Play token', () async {
+    store.tokens = [
+      {'token': 'retry', 'product': 'omi_pro', 'trial_offer': '{bad json'}
+    ];
+    expect(await billing.deliverPendingTokens(), isTrue);
+    expect(server.received, ['omi_pro:retry']);
+    expect(server.offers, [null]);
+    expect(store.tokens, isEmpty);
   });
 
   test('a server refusal is final and reported with its code', () async {
@@ -125,9 +138,12 @@ void main() {
     final offers = (await billing.loadOffers(playConfig))!;
     platform.launchResult = false;
     platform.owned = [playPurchase(PurchaseStatus.restored, token: 'owned-token')];
-    final result = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    const tap = {'device_reported_tap_at': '2026-01-02T03:04:05.000Z'};
+    final result =
+        await billing.purchase(offer: offers.monthly!, withTrial: true, obfuscatedAccountId: 'a', trialOffer: tap);
     expect(result.outcome, PlayPurchaseOutcome.purchased);
     expect(server.received, ['omi_pro:owned-token']);
+    expect(server.offers, [null]);
   });
 
   test('restore sends every owned subscription; retired products are refused by the server, never granted', () async {

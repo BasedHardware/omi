@@ -22,13 +22,17 @@ Map<String, dynamic> checkoutSessionBody({
   String? promotionCode,
   int? trialDays,
   String? currency,
+  Map<String, Object>? trialOffer,
   bool superwallPaywall = false,
 }) {
   final body = <String, dynamic>{'price_id': priceId, 'superwall_paywall': superwallPaywall};
   if (promotionCode != null && promotionCode.trim().isNotEmpty) {
     body['promotion_code'] = promotionCode.trim();
   }
-  if (trialDays != null && trialDays > 0) body['trial_days'] = trialDays;
+  if (trialDays != null && trialDays > 0) {
+    body['trial_days'] = trialDays;
+    if (trialOffer != null) body['trial_offer'] = trialOffer;
+  }
   // The currency the reader was shown; the server refuses a checkout in any other.
   if (currency != null && currency.isNotEmpty) body['currency'] = currency.toLowerCase();
   return body;
@@ -39,6 +43,7 @@ Future<Map<String, dynamic>?> createCheckoutSession({
   String? promotionCode,
   int? trialDays,
   String? currency,
+  Map<String, Object>? trialOffer,
   bool superwallPaywall = false,
   ApiExecutionSeams? execution,
   void Function(CheckoutFailure)? onFailure,
@@ -57,6 +62,7 @@ Future<Map<String, dynamic>?> createCheckoutSession({
     promotionCode: promotionCode,
     trialDays: trialDays,
     currency: currency,
+    trialOffer: trialOffer,
     superwallPaywall: superwallPaywall,
   );
   final response = await makeApiCall(

@@ -25,6 +25,7 @@ class PlayVerifyResult {
 Future<PlayVerifyResult> verifyPlayPurchase({
   required String purchaseToken,
   required String productId,
+  Map<String, Object>? trialOffer,
   ApiSend? send,
 }) async {
   var entitled = false;
@@ -34,7 +35,11 @@ Future<PlayVerifyResult> verifyPlayPurchase({
     request: ApiRequest(
       url: '${Env.apiBaseUrl}v1/payments/play/purchases',
       method: 'POST',
-      body: jsonEncode({'purchase_token': purchaseToken, 'product_id': productId}),
+      body: jsonEncode({
+        'purchase_token': purchaseToken,
+        'product_id': productId,
+        if (trialOffer != null) 'trial_offer': trialOffer,
+      }),
     ),
     send: send,
     decode: (body) {

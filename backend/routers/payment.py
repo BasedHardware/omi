@@ -13,7 +13,7 @@ from database.fsr_read_cache import fresh_reader, fresh_reads
 import database.play_subscriptions as play_subscriptions_db
 from database import stripe_checkout
 from utils import new_owner_offer, play_stripe_guard
-from utils.observability import checkout as checkout_metrics
+from utils.observability import checkout as checkout_metrics, trial_offers
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
@@ -191,6 +191,8 @@ class CreateCheckoutRequest(BaseModel):
     currency: Optional[str] = Field(None, pattern=r'^[A-Za-z]{3}$')
     # True: the app started this checkout from a Superwall paywall. False: from its own. Absent: older build.
     superwall_paywall: Optional[bool] = None
+    # Deliberately parsed separately so an invalid observation can never reject payment.
+    trial_offer: object = Field(None, repr=False, exclude=True)
 
 
 class UpgradeSubscriptionRequest(BaseModel):
@@ -1108,6 +1110,7 @@ def create_checkout_session_endpoint(
     http_request: Request = None,
     x_storefront_region: Optional[str] = Header(None, alias=local_currency.REGION_HEADER),
 ):
+    offer = trial_offers.receive(request.trial_offer, uid) if request.trial_days else None
     # Retained currency prices are management-only; ordinary targets keep the
     # existing purchase and eligibility checks before promotion-code lookup.
     currency_binding = management_binding(request.price_id)
@@ -1213,6 +1216,8 @@ def create_checkout_session_endpoint(
             'promotion_code_id': resolved_checkout_promo_id,
             'trial_period_days': request.trial_days or None,
         }
+        if offer is not None:
+            checkout_options['trial_offer'] = offer
         if resolved_checkout_attribution is not None:
             checkout_options['promotion_attribution'] = resolved_checkout_attribution
         if new_owner_coupon_id is not None:
@@ -2048,6 +2053,8 @@ async def stripe_webhook(
     result = await dispatch_with_ledger(event, lambda: _handle_stripe_event(event, background_tasks), run_db)
     if background_tasks is not None:
         background_tasks.tasks.insert(0, BackgroundTask(observe_verified_event, event))
+        if trial_offers.wants(event):
+            background_tasks.add_task(trial_offers.verified_stripe_event, event)
     else:
         await observe_verified_event(event)
     # Last, after the response and every other background task: tells Superwall about a

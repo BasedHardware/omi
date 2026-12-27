@@ -1215,6 +1215,7 @@ class UsageProvider with ChangeNotifier {
     String? promotionCode,
     int? trialDays,
     String? currency,
+    Map<String, Object>? trialOffer,
     bool superwallPaywall = false,
   }) async {
     if (_isPaymentLoading) {
@@ -1232,6 +1233,7 @@ class UsageProvider with ChangeNotifier {
           promotionCode: promotionCode,
           trialDays: trialDays,
           currency: currency,
+          trialOffer: trialOffer,
           superwallPaywall: superwallPaywall);
       return sessionData;
     } catch (_) {

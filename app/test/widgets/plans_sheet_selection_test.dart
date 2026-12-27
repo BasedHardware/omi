@@ -38,6 +38,7 @@ class _Usage extends UsageProvider {
       String? promotionCode,
       int? trialDays,
       String? currency,
+      Map<String, Object>? trialOffer,
       bool superwallPaywall = false}) async {
     purchaseRequests++;
     return null;

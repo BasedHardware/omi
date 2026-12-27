@@ -38,6 +38,7 @@ class _RecordingUsage extends UsageProvider {
     String? promotionCode,
     int? trialDays,
     String? currency,
+    Map<String, Object>? trialOffer,
     bool superwallPaywall = false,
   }) async {
     checkouts.add((priceId, superwallPaywall));
