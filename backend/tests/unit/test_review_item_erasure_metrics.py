@@ -41,7 +41,22 @@ def test_every_critical_event_matches_the_log_metric(caplog):
         erasure._event(outcome)
         [record] = caplog.records
         assert record.levelname == 'CRITICAL'
-        assert any(sample.name == COUNTER for metric in erasure._EVENTS.collect() for sample in metric.samples)
+        assert any(
+            sample.name == COUNTER and sample.labels['outcome'] == outcome
+            for metric in erasure._EVENTS.collect()
+            for sample in metric.samples
+        )
         for pattern in expressions:
             assert re.search(pattern, record.getMessage())
             assert not re.search(pattern, 'event=review_item_erasure outcome=unreadable count=1')
+
+
+@pytest.mark.parametrize('value, expected', [('unreadable', 'unreadable'), ('private detail', 'unknown')])
+def test_warning_outcomes_are_closed_in_metrics_and_logs(value, expected, caplog):
+    counter = erasure._EVENTS.labels(outcome=expected)
+    before = counter._value.get()
+    erasure._event(value, 2)
+    assert counter._value.get() == before + 2
+    [record] = caplog.records
+    assert record.levelname == 'WARNING'
+    assert record.getMessage() == f'event=review_item_erasure outcome={expected} count=2'

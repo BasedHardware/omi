@@ -11,6 +11,7 @@ import logging
 import time
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
+from enum import StrEnum
 from typing import Any, Iterable, Iterator
 
 from google.api_core.exceptions import FailedPrecondition, InvalidArgument, NotFound
@@ -20,6 +21,7 @@ from prometheus_client import Counter
 
 from database import legal_holds, review_change_sources, review_erasure, review_store
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
+from database.reason_labels import ReasonFamily, reason_label
 from models.agent_refs import base_ref, canonical_ref
 
 logger = logging.getLogger(__name__)
@@ -112,13 +114,23 @@ def _paths(uid: str, row: dict[str, Any], *, created_tasks: bool = True) -> Iter
                     yield base_ref(path)
 
 
+class ErasureOutcome(StrEnum):
+    NOTICE_FAILED = 'notice_failed'
+    LOOKUP_FAILED = 'lookup_failed'
+    STATE_FAILED = 'state_failed'
+    BLOCKED = 'blocked'
+    UNREADABLE = 'unreadable'
+    UNKNOWN = 'unknown'
+
+
 def _event(outcome: str, count: int = 1) -> None:
     with suppress(Exception):
-        _EVENTS.labels(outcome=outcome).inc(count)
+        _EVENTS.labels(outcome=reason_label(ReasonFamily.REVIEW_ITEM_ERASURE, outcome, ErasureOutcome)).inc(count)
     if outcome in {'notice_failed', 'lookup_failed', 'blocked', 'state_failed'}:
         logger.critical('event=review_item_erasure outcome=%s count=%d', outcome, count)
     else:
-        logger.warning('event=review_item_erasure outcome=%s count=%d', outcome, count)
+        warning = 'unreadable' if outcome == 'unreadable' else 'unknown'
+        logger.warning('event=review_item_erasure outcome=%s count=%d', warning, count)
 
 
 def lookup_failed(count: int) -> None:
