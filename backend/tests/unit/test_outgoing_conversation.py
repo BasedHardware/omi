@@ -16,11 +16,13 @@ from database.conversation_markers import ConversationMarkersUnavailable, Invali
 from database.review_store import ReviewConflict
 from database.transcript_pointer import MultipartPointerReadExpired
 from models.conversation import AppResult
+from models.structured import ActionItem
 from tests.unit.test_integration_deleted_pieces import _claim
 from tests.unit.test_recording_reader_visibility import UID, store  # noqa: F401
 from tests.unit.test_share_email_reader_rule import CUT, UNCUT, _said, cards, unreadable  # noqa: F401
 from utils import app_integrations, webhooks
 from utils.agent_capabilities import transcripts
+from utils.conversations.action_item_extraction import keep_only
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations import outgoing
 from utils.app_integrations import _delivery_payload
@@ -141,51 +143,90 @@ def test_the_old_copy_of_the_app_results_has_only_what_is_stored_and_its_sender_
     assert [result.content for result in sent.plugins_results] == ['kept']
 
 
-def test_a_task_its_sender_left_out_stays_out_and_the_others_are_sent_as_they_are_now(made, store):
-    tasks = [{'description': said, 'completed': False} for said in ('kept', 'of somebody else', 'gone')]
-    structured = store._rows['whole']['structured']
-    structured['action_items'] = tasks
+ALEX = {
+    'description': 'Send agenda',
+    'owner_name': 'Alex',
+    'capture_owner': 'user',
+    'context': 'For the board.',
+    'source_segment_ids': ['one'],
+}
+ANOTHER = {
+    'description': 'Send minutes',
+    'owner_name': 'Sam',
+    'capture_owner': 'other',
+    'reminder_intent': {'kind': 'explicit_reminder'},
+    'context': 'For the team.',
+    'source_segment_ids': ['two'],
+}
+OTHERS = [{**ALEX, field: value} for field, value in ANOTHER.items()]
+SAM = {**ALEX, 'owner_name': 'Sam'}
+MOVED = {'context': 'Heard anew.', 'source_segment_ids': []}
+
+
+@pytest.fixture
+def tasks_sent(made, store):
+    """The tasks that are sent when they are stored as ``now``, after ``kept`` of ``first`` stayed in the notes."""
+
+    def tasks_sent(first, kept, now):
+        structured = store._rows['whole']['structured']
+        structured['action_items'] = first
+        conversation = made()
+        tasks = conversation.structured.action_items
+        keep_only(conversation, [tasks[number] for number in kept])
+        structured['action_items'] = now
+        return as_sent(UID, conversation).structured.action_items
+
+    return tasks_sent
+
+
+def _tasks(*rows):
+    return [ActionItem(**row) for row in rows]
+
+
+@pytest.mark.parametrize('other', OTHERS)
+def test_a_task_its_sender_left_out_stays_out(tasks_sent, other):
+    assert tasks_sent([ALEX, other], [0], [ALEX, other]) == _tasks(ALEX)
+    assert tasks_sent([ALEX, other], [1], [ALEX, other]) == _tasks(other)
+
+
+@pytest.mark.parametrize('now', [{'completed': True}, {'source_segment_ids': []}, MOVED])
+def test_a_task_is_sent_as_it_is_now_and_the_one_of_somebody_else_stays_out(tasks_sent, now):
+    assert tasks_sent([ALEX, SAM], [0], [{**ALEX, **now}, {**SAM, **now}]) == _tasks({**ALEX, **now})
+
+
+def test_a_task_that_can_be_the_one_that_was_left_out_is_sent_if_it_can_be_the_other(tasks_sent):
+    """A correction of their line takes away what told the two apart. Both belong to the same person."""
+    both = [{**ALEX, 'source_segment_ids': [], 'context': said} for said in ('First.', 'Second.')]
+    said = [{**task, 'source_segment_ids': [number]} for number, task in zip(('one', 'two'), both)]
+    assert tasks_sent(said, [0], said) == _tasks(said[0])
+    assert tasks_sent(said, [0], [{**task, 'context': None} for task in both]) == _tasks(
+        *({**task, 'context': None} for task in both)
+    )
+
+
+def test_notes_that_were_made_anew_are_sent_with_their_tasks(tasks_sent):
+    anew = {**ALEX, **MOVED, 'description': 'Send the agenda to the board'}
+    assert tasks_sent([ALEX, SAM], [0], [anew, {**SAM, **MOVED}]) == _tasks(anew)
+    assert tasks_sent([ALEX], [0], [anew, ANOTHER, ALEX]) == _tasks(ALEX, anew, ANOTHER)
+    assert tasks_sent([ALEX, SAM], [0], [SAM]) == []
+
+
+def test_what_was_left_out_twice_stays_out(made, store):
+    """A merge leaves out what a task says already, and then what is not the owner's."""
+    store._rows['whole']['structured']['action_items'] = [ANOTHER, SAM, ALEX]
     conversation = made()
-    del conversation.structured.action_items[1]
-    structured['action_items'] = [{**tasks[0], 'completed': True}, tasks[1], {**tasks[2], 'description': 'reworded'}]
-    sent = as_sent(UID, conversation).structured.action_items
-    assert [(task.description, task.completed) for task in sent] == [('kept', True)]
-
-
-ALEX = {'description': 'Send agenda', 'owner_name': 'Alex', 'source_segment_ids': ['one']}
-SAM = {**ALEX, 'owner_name': 'Sam', 'context': 'For the board.', 'source_segment_ids': ['two']}
-LATER = {**ALEX, 'due_at': '2026-01-02T00:00:00+00:00'}
-
-
-@pytest.mark.parametrize(
-    'stored,held,sent',
-    [
-        ([ALEX, SAM], [ALEX], ['Alex']),
-        ([ALEX, SAM], [SAM, ALEX], ['Sam', 'Alex']),
-        ([SAM], [ALEX], []),
-        ([SAM], [ALEX, SAM], ['Sam']),
-        ([ALEX, ALEX], [ALEX], ['Alex']),
-        ([ALEX, ALEX], [ALEX, ALEX], ['Alex', 'Alex']),
-        ([ALEX], [ALEX, ALEX], ['Alex']),
-        ([ALEX, LATER], [ALEX, LATER], ['Alex', 'Alex, later']),
-        ([ALEX, LATER], [ALEX], []),
-        ([{**ALEX, 'completed': True}, {**LATER, 'owner_name': 'Sam'}], [ALEX], ['Alex']),
-    ],
-)
-def test_a_task_is_never_sent_for_another_with_the_same_words(made, store, stored, held, sent):
-    structured = store._rows['whole']['structured']
-    structured['action_items'] = held
-    conversation = made()
-    structured['action_items'] = stored
-    tasks = as_sent(UID, conversation).structured.action_items
-    assert [f'{task.owner_name}, later' if task.due_at else task.owner_name for task in tasks] == sent
+    for _ in range(2):
+        keep_only(conversation, conversation.structured.action_items[1:])
+    assert as_sent(UID, conversation).structured.action_items == _tasks(ALEX)
 
 
 def test_a_reminder_that_its_sender_puts_first_stays_first(made, store):
+    first, second = ({**ALEX, 'source_segment_ids': [number]} for number in ('three', 'four'))
     reminder = {**ALEX, 'reminder_intent': {'kind': 'explicit_reminder'}}
-    store._rows['whole']['structured']['action_items'] = [ALEX, reminder]
+    store._rows['whole']['structured']['action_items'] = [first, SAM, second, reminder]
     conversation = made()
-    conversation.structured.action_items.reverse()
+    tasks = conversation.structured.action_items
+    keep_only(conversation, [tasks[3], *tasks[:3]])
     assert as_sent(UID, conversation) == conversation
 
 

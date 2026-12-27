@@ -1,6 +1,5 @@
 """What of a conversation is sent to an app or a webhook: no more than an app can read of it."""
 
-from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -16,6 +15,7 @@ from database.conversation_markers import ConversationMarkersUnavailable, delete
 from models.conversation import Conversation
 from models.conversation_photo import ConversationPhoto
 from models.structured import ActionItem
+from utils.conversations.action_item_extraction import tasks_left_out
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.media_disclosure import READ_ERRORS, visible_cards
 from utils.conversations.pre_pairing_quarantine import utc_datetime
@@ -66,22 +66,28 @@ def _as_held(stored: Any, held: Any) -> Any:
     return stored
 
 
-def _task_evidence(task: ActionItem) -> tuple[Any, ...]:
-    """What tells one task from another with the same words, and is not for its owner to change."""
-    said = task.description, task.context, tuple(task.source_segment_ids)
-    return *said, task.capture_owner, task.owner_name, task.reminder_intent is not None
+def _whose(task: ActionItem) -> tuple[Any, ...]:
+    """What says which task it is, and whose."""
+    return task.description, task.owner_name, task.capture_owner, task.reminder_intent is not None
 
 
-def _tasks_of_sender(stored: list[ActionItem], held: list[ActionItem]) -> list[ActionItem]:
-    """The stored tasks that the sender holds, in its order: it leaves out one that is stored but is not the owner's."""
-    wanted = Counter(map(_task_evidence, held))
-    found: dict[tuple[Any, ...], list[ActionItem]] = {}
-    for task in stored:
-        found.setdefault(_task_evidence(task), []).append(task)
-    for evidence, tasks in found.items():
-        if len(tasks) > wanted[evidence] and any(task != tasks[0] for task in tasks):
-            tasks.clear()  # Which of them the sender holds cannot be told.
-    return [found[evidence].pop(0) for evidence in map(_task_evidence, held) if found.get(evidence)]
+def _whose_and_where(task: ActionItem) -> tuple[Any, ...]:
+    """What else tells two such tasks apart, until the owner corrects the line that one of them comes from."""
+    return *_whose(task), task.context, tuple(task.source_segment_ids)
+
+
+def _tasks_of_sender(stored: list[ActionItem], conversation: Conversation) -> list[ActionItem]:
+    """The stored tasks in the order of the sender, without those that it left out. Later ones come last."""
+    held, left_out = conversation.structured.action_items, tasks_left_out(conversation)
+    kept = stored
+    for same in (_whose_and_where, _whose) if left_out else ():
+        theirs = set(map(same, left_out)) - set(map(same, held))
+        kept = [task for task in kept if same(task) not in theirs]
+    places: dict[tuple[Any, ...], list[int]] = {}
+    for place in reversed(range(len(held))):
+        places.setdefault(_whose(held[place]), []).append(place)
+    placed = [(places[_whose(task)].pop() if places.get(_whose(task)) else len(held), task) for task in kept]
+    return [task for _, task in sorted(placed, key=lambda pair: pair[0])]
 
 
 def _photos_of_sender(stored: list[ConversationPhoto], held: list[ConversationPhoto]) -> list[ConversationPhoto]:
@@ -168,6 +174,6 @@ def as_sent(
     # The old copy of the app results is made with the object, so its sender may hold it without the later ones.
     form['plugins_results'] = [result for result in sent.plugins_results if result in conversation.plugins_results]
     form['photos'] = _photos_of_sender(sent.photos, conversation.photos)
-    tasks = _tasks_of_sender(sent.structured.action_items, conversation.structured.action_items)
+    tasks = _tasks_of_sender(sent.structured.action_items, conversation)
     form['structured'] = sent.structured.model_copy(update={'action_items': tasks})
     return _as_held(sent.model_copy(update=form), conversation)

@@ -18,6 +18,7 @@ from models.conversation_photo import ConversationPhoto
 from models.structured import ActionItem, Event, Structured
 from models.transcript_segment import TranscriptSegment
 from utils.app_integrations import _delivery_payload
+from utils.conversations.action_item_extraction import keep_only
 from utils.conversations.outgoing import as_sent
 from utils.other import recap_window
 
@@ -51,7 +52,7 @@ def _made(at=AT, **fields):
             title='Planning the garden fence',
             overview='A plan for the fence.',
             action_items=[
-                ActionItem(description=said, due_at=at, owner_name=owner, source_segment_ids=[owner])
+                ActionItem(description=said, due_at=at, owner_name=owner, source_segment_ids=['line'])
                 for said, owner in (('Buy wood', 'Alex'), ('Buy wood', 'Sam'), ('Paint it', 'Alex'))
             ],
             events=[Event(title='Delivery', start=at)],
@@ -73,7 +74,7 @@ def test_a_stored_conversation_is_sent_in_the_form_its_sender_holds(user, level,
     conversation.photos = [ConversationPhoto(id=name, base64=name, created_at=at) for name in ('z', 'a')]
     conversations_db.store_conversation_photos(user.id, conversation.id, conversation.photos)
     # Its sender leaves out the task of somebody else after it was stored.
-    conversation.structured.action_items = [conversation.structured.action_items[n] for n in (2, 0)]
+    keep_only(conversation, [conversation.structured.action_items[n] for n in (2, 0)])
     held = copy.deepcopy(_delivery_payload(conversation))
     assert held['started_at'] == at.isoformat()
     stored = conversations_db.get_conversation(user.id, conversation.id)
@@ -81,6 +82,11 @@ def test_a_stored_conversation_is_sent_in_the_form_its_sender_holds(user, level,
     sent = _delivery_payload(as_sent(user.id, conversation))
     assert {name: sent[name] for name in sent if sent[name] != held[name]} == {}
     assert sent == held
+    # The owner corrects the line that both tasks of Alex, and the one that was left out, come from.
+    lines = conversations_db.summary_source_reference_invalidations(stored['structured'], 'line')
+    user.collection('conversations').document(conversation.id).update(lines)
+    tasks = _delivery_payload(as_sent(user.id, conversation))['structured']['action_items']
+    assert tasks == [{**task, 'source_segment_ids': []} for task in held['structured']['action_items']]
 
 
 def test_a_recap_of_as_many_tasks_as_it_can_list_is_made(user):
