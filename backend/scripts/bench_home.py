@@ -1,6 +1,6 @@
 """Linux, backend directory, Python 3.11 with openapi-requirements.txt, uvicorn and uvloop.
-python -m scripts.bench_home --pages 300 --segments 20  # repeat with --segments 1
-Open loop requires three CPUs. Replay seeded Poisson arrivals, 5% Home, alternating
+python -m scripts.bench_home --pages 450 --segments 20  # repeat with --segments 1 --rates 5
+Open loop requires three CPUs. Replay seeded Poisson arrivals, 20% Home, alternating
 one and two server CPUs. Latency includes dispatch lateness. CPU includes final drain.
 taskset -c 0 python -m scripts.bench_home --startup  # repeat with -c 0,1
 Without either option, run the original closed loop (--mixed adds health requests).
@@ -100,8 +100,26 @@ def pin(cpus):
             pass
 
 
-async def drive(port, pages, seed):
+def bootstrap(samples, seed):
+    # Circular blocks preserve nearby bursts. Reuse identical indices for the paired CPU ratio.
     rng = random.Random(seed)
+    size = len(samples)
+    estimates = {p: [] for p in (50, 95, 99)}
+    for _ in range(5000):
+        starts = rng.choices(range(size), k=math.ceil(size / 10))
+        draw = [samples[(j + k) % size] for j in starts for k in range(10)][:size]
+        draw.sort()
+        for p, values in estimates.items():
+            values.append(draw[math.ceil(size * p / 100) - 1])
+    return estimates
+
+
+def interval(values):
+    ordered = sorted(values)
+    return ordered[124], ordered[4874]
+
+
+async def drive(port, pages, seed, rates):
     async with httpx.AsyncClient(base_url=f'http://127.0.0.1:{port}', trust_env=False, timeout=60) as client:
 
         async def fetch(path, due):
@@ -118,47 +136,72 @@ async def drive(port, pages, seed):
             response.raise_for_status()
             return response.json()
 
-        # Estimate CPU outside the burn loop once. Freeze the same target across both affinities.
+        async def measure(n, burn, arrivals, lists):
+            await control('/begin', n=n, burn=burn)
+            start = time.monotonic()
+            pending = []
+            for j, offset in enumerate(arrivals):
+                due = start + offset
+                await asyncio.sleep(max(0, due - time.monotonic()))
+                pending.append(asyncio.create_task(fetch(HOME if j in lists else '/small', due)))
+            samples = [t for t in await asyncio.gather(*pending) if t is not None]
+            return samples, await control('/end')
+
+        # Measure the mixed baseline and correct once under load, then freeze both affinities.
         await fetch(HOME, 0)
         await fetch('/small', 0)
-        await control('/begin', n=2)
-        for path in [HOME] * 3 + ['/small'] * 57:
-            await fetch(path, 0)
-        baseline = (await control('/end'))['cpu'] / 60
-        burn = max(0, (0.093 - baseline) / 0.95)
-        print(f'baseline_ms={baseline*1000:.2f} small_added_ms={burn*1000:.2f}', flush=True)
-        print('rps cpus n_home realized_rps cpu_ms_per_req cpu_pct lag99_ms p50_ms p95_ms p99_ms >5_pct >10_pct')
-        for i, rate in enumerate((3, 4, 5, 6, 8)):
-            count = pages * 20
-            arrivals = list(accumulate(rng.expovariate(rate) for _ in range(count)))
-            lists = set(random.Random(seed + rate).sample(range(count), pages))
-            for n in ((2, 1) if i % 2 else (1, 2)):
-                await control('/begin', n=n, burn=burn)
-                start = time.monotonic()
-                pending = []
-                for j, offset in enumerate(arrivals):
-                    due = start + offset
-                    await asyncio.sleep(max(0, due - time.monotonic()))
-                    pending.append(asyncio.create_task(fetch(HOME if j in lists else '/small', due)))
-                samples = [t for t in await asyncio.gather(*pending) if t is not None]
-                stats = await control('/end')
-                print(
-                    rate,
-                    n,
-                    len(samples),
-                    round(count / stats['wall'], 2),
-                    round(1000 * stats['cpu'] / count, 2),
-                    round(100 * stats['cpu'] / stats['wall'] / n, 2),
-                    stats['lag'],
-                    *(percentile(samples, p) for p in (50, 95, 99)),
-                    *(round(100 * sum(t > cutoff for t in samples) / pages, 3) for cutoff in (5, 10)),
-                    flush=True,
-                )
+        burn = 0.0
+        for spacing in (0.05, 0.2):
+            _, pilot = await measure(2, burn, [i * spacing for i in range(100)], range(0, 100, 5))
+            mean = pilot['cpu'] / 100
+            burn = max(0, burn + (0.093 - mean) / 0.8)
+            print(f'pilot_ms={mean*1000:.2f} small_added_ms={burn*1000:.2f}', flush=True)
+        print(
+            'rps cpus n_home realized_rps cpu_ms_per_req cpu_pct lag99_ms peak_MiB p50_ms[95%] p95_ms[95%] p99_ms[95%] >5_pct >10_pct',
+            flush=True,
+        )
+        count = pages * 5
+        for rate in rates:
+            for attempt in range(3):
+                rng = random.Random(seed + rate + 1000 * attempt)
+                arrivals = list(accumulate(rng.expovariate(rate) for _ in range(count)))
+                lists = set(rng.sample(range(count), pages))
+                tails = {}
+                for n in ((2, 1) if rate == 5 else (1, 2)):
+                    samples, stats = await measure(n, burn, arrivals, lists)
+                    achieved = count / stats['wall']
+                    if abs(achieved / rate - 1) > 0.05:
+                        print('discard pair', rate, n, achieved, flush=True)
+                        break
+                    estimates = bootstrap(samples, seed + rate)
+                    tails[n] = estimates[99]
+                    print(
+                        rate,
+                        n,
+                        len(samples),
+                        round(achieved, 3),
+                        round(1000 * stats['cpu'] / count, 2),
+                        round(100 * stats['cpu'] / stats['wall'] / n, 2),
+                        stats['lag'],
+                        stats['peak'],
+                        *(
+                            f'{percentile(samples,p)}[{lo*1000:.1f},{hi*1000:.1f}]'
+                            for p, values in estimates.items()
+                            for lo, hi in [interval(values)]
+                        ),
+                        *(round(100 * sum(t > cutoff for t in samples) / pages, 3) for cutoff in (5, 10)),
+                        flush=True,
+                    )
+                else:
+                    print('paired p99 ratio 95%', interval([a / b for a, b in zip(tails[1], tails[2])]), flush=True)
+                    break
+            else:
+                raise RuntimeError(f'Unable to sustain {rate} requests/s')
 
 
-def generator(client_cpu, port, pages, seed):
+def generator(client_cpu, port, pages, seed, rates):
     pin([client_cpu])
-    asyncio.run(drive(port, pages, seed))
+    asyncio.run(drive(port, pages, seed, rates))
 
 
 async def serve():
@@ -182,14 +225,20 @@ async def serve():
         nonlocal start, cpu, budget
         pin(cores[:n])
         budget = burn
+        # Linux clear_refs mode 5 resets only this process's RSS high-water mark.
+        Path('/proc/self/clear_refs').write_text('5')
         lag.clear()
         start, cpu = time.monotonic(), time.process_time()
 
     @app.post('/end')
     async def end():
-        return dict(cpu=time.process_time() - cpu, wall=time.monotonic() - start, lag=percentile(lag, 99))
+        status = Path('/proc/self/status').read_text()
+        peak = int(status.split('VmHWM:')[1].split()[0]) / 1024
+        return dict(
+            cpu=time.process_time() - cpu, wall=time.monotonic() - start, lag=percentile(lag, 99), peak=round(peak, 1)
+        )
 
-    config = uvicorn.Config(app, host='127.0.0.1', port=0, access_log=False, log_config=None)
+    config = uvicorn.Config(app, host='127.0.0.1', port=0, timeout_keep_alive=60, access_log=False, log_config=None)
     server = uvicorn.Server(config)
     with config.bind_socket() as sock:
         task = asyncio.create_task(server.serve(sockets=[sock]))
@@ -199,7 +248,7 @@ async def serve():
                 raise RuntimeError('Server failed to start')
             await asyncio.sleep(0.01)
         child = multiprocessing.get_context('spawn').Process(
-            target=generator, args=(cores[2], sock.getsockname()[1], args.pages, args.seed)
+            target=generator, args=(cores[2], sock.getsockname()[1], args.pages, args.seed, args.rates)
         )
         child.start()
         try:
@@ -242,6 +291,7 @@ if __name__ == '__main__':
     modes.add_argument('--mixed', action='store_true')
     modes.add_argument('--pages', type=int)
     modes.add_argument('--startup', action='store_true')
+    parser.add_argument('--rates', type=int, nargs='+', choices=(3, 5, 7), default=(3, 5, 7))
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--seconds', type=float, default=5)
     parser.add_argument('--segments', type=int, default=20)
