@@ -4,6 +4,8 @@ No intent is manufactured here. A cursor advances even past blocked owners so
 repeated bounded pages eventually cover every pre-existing obligation.
 """
 
+from datetime import datetime
+from typing import Any
 import os
 
 from google.cloud import firestore
@@ -149,3 +151,34 @@ def fleet_snapshot(firestore_client=None, timeout: float | None = None) -> dict:
         'has_pending': has_pending,
         'backlog_items': int(_nonnegative(backlog['items'])),
     }
+
+
+def retained_page(
+    before: datetime, *, after: dict | None = None, limit: int = 800, firestore_client: Any = None
+) -> list[Any]:
+    """Only dated, terminal sources. The cursor survives erasure of its last row."""
+    client = firestore_client or get_firestore_client()
+    query = client.collection_group('stt_cap_holds').where(filter=firestore.FieldFilter('retained_at', '<=', before))
+    query = query.select(
+        [
+            'state',
+            'retained_at',
+            'retention_reason',
+            'retain_audio',
+            'cleanup_pending',
+            'failed_reconciliation',
+            'retained_conversation_ids',
+            'retained_segments',
+            'retained_links_complete',
+            'batch_job_id',
+            'whole_audio_job',
+            'whole_audio_segments',
+            'text_coverage',
+            'source_slice',
+            'audio_parts',
+        ]
+    )
+    query = query.order_by('retained_at').order_by('__name__')
+    if after:
+        query = query.start_after({'retained_at': after['at'], '__name__': client.document(after['path'])})
+    return list(query.limit(limit).stream(timeout=10))

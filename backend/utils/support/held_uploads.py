@@ -30,10 +30,10 @@ from config import sync_owner_cancel
 from database import legal_holds
 from database.support_actions import ActionContext, ActionRecord, digest
 from database.sync_cap_holds import PROTOCOL as HOLD_PROTOCOL
-from database.sync_ledger import sync_content_reference
+from database.sync_ledger import is_valid_completed_sync_content_result, sync_content_reference
 from utils.batch_pipeline import owner_cancel
 from utils.batch_pipeline.owner_cancel_erase import FirestoreEraser
-from utils.sync import cap_hold
+from utils.sync import cap_hold, cap_hold_erasure
 from utils.sync.owner_cancel_legacy import (
     FirestoreLegacyStore,
     LEDGER_STATUS as OWNER_CANCELLED_STATUS,
@@ -160,12 +160,55 @@ def _resumable_ledger_row(store: Any, uid: str, job_id: str) -> dict[str, Any] |
     return (snapshot.to_dict() or {}) if snapshot.exists else None
 
 
+def _completed_holds(row: dict, job_id: str) -> list[str]:
+    if (
+        row.get('job_id') != job_id
+        or row.get('dispatch_protocol') != HOLD_PROTOCOL
+        or row.get('status') != 'completed'
+        or row.get('pending_cap_hold_ids')
+        or not is_valid_completed_sync_content_result(row.get('result'))
+    ):
+        return []
+    ids = row.get('cap_hold_ids')
+    if not isinstance(ids, list) or not all(isinstance(i, str) and i and '/' not in i for i in ids):
+        return []
+    return sorted(set(ids))
+
+
+def _erase_completed(store: Any, uid: str, job_id: str) -> owner_cancel.CancelResult:
+    """Explicit job only. Keep the published result and any shared archive untouched."""
+    legal_holds.assert_destructive_gate_still_ours(uid, legal_holds.AUDIO_GATE_KIND)
+    row = _resumable_ledger_row(store, uid, job_id) or {}
+    ids = _completed_holds(row, job_id)
+    if not ids:
+        raise HeldUploadError('completed upload changed')
+    holds = store.client.collection('users').document(uid).collection(cap_hold.COLLECTION)
+    for key in ids:
+        snap = holds.document(key).get()
+        source = snap.to_dict() or {}
+        if not snap.exists or source.get('state') == 'purged':
+            continue
+        if not cap_hold.retained_after_processing(source) or (source.get('lease_until') or 0) > _now():
+            raise HeldUploadError('held source unavailable for erasure')
+        cap_hold_erasure.erase(uid, snap, source)
+    return owner_cancel.CancelResult(
+        owner_cancel.Outcome.ALREADY_PROCESSED, owner_cancel.conversation_ids(row['result']), erasure='complete'
+    )
+
+
 def _resumable_upload(store: Any, uid: str, job_id: str) -> dict[str, Any] | None:
     """An ``owner_cancelled`` legacy upload whose erasure failed partway through and can be resumed."""
 
     row = _resumable_ledger_row(store, uid, job_id)
     if not row:
         return None
+    ids = _completed_holds(row, job_id)
+    if ids:
+        sources = _hold_rows(store.client, uid, ids)
+        live = [s for s in sources if s and s.get('state') != 'purged']
+        if not live or not all(cap_hold.retained_after_processing(s) for s in live):
+            return None
+        return {'job_id': job_id, 'holds': len(live), 'held_seconds': 0, 'retained_only': True}
     if (
         row.get('dispatch_protocol') != HOLD_PROTOCOL
         or row.get('job_id') != job_id
@@ -222,8 +265,13 @@ def cancel(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
     store = _legacy_store()
     listing = held_uploads(args.uid)
     selected = _selected(args, listing, store=store)
-    plan = [
-        {'job_id': upload['job_id'], 'holds': upload['holds'], 'held_seconds': upload['held_seconds']}
+    plan: list[dict[str, Any]] = [
+        {
+            'job_id': upload['job_id'],
+            'holds': upload['holds'],
+            'held_seconds': upload['held_seconds'],
+            **({'retained_only': True} if upload.get('retained_only') else {}),
+        }
         for upload in selected
     ]
     record.before_digest = digest(plan)
@@ -244,9 +292,12 @@ def cancel(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
         args.uid, kind='audio_conversation_deletion', wait_seconds=GATE_WAIT_SECONDS
     ):
         for item in plan:
-            result = owner_cancel.cancel_owner_upload(
-                args.uid, item['job_id'], store=None, eraser=eraser, legacy=store, now=now
-            )
+            if item.get('retained_only'):
+                result = _erase_completed(store, args.uid, item['job_id'])
+            else:
+                result = owner_cancel.cancel_owner_upload(
+                    args.uid, item['job_id'], store=None, eraser=eraser, legacy=store, now=now
+                )
             results.append(
                 {
                     'job_id': item['job_id'],

@@ -65,6 +65,7 @@ firestore_collections:
   batch_privacy_late_sweeps: {"retention_class": "user_data", "owner": "code"}
   billing_renewal_observations: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   candidate_integration_sweep_state: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  audio_erasure_debt_windows: {"retention_class": "internal_ttl:30d", "owner": "none", "notes": "UTC aggregate counts only. Firestore expires_at is 30 days after the window ends. Expiry never clears a source obligation."}
   cap_hold_redrive: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   capture_wedge_state: {"retention_class": "user_data", "owner": "doc_id"}
   channel_capacity: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}

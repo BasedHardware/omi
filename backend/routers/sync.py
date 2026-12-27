@@ -2993,7 +2993,12 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
 @router.post('/v2/cap-hold-recovery/sweep', include_in_schema=False)
 @read_origin('job:cap_hold_recovery')
 async def sweep_cap_hold_recovery(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
-    return await cap_hold_redrive.sweep()
+    from utils.sync import retained_sources
+
+    result = await cap_hold_redrive.sweep()
+    if not result.get('disabled'):
+        await run_blocking(storage_executor, retained_sources.daily_page)
+    return result
 
 
 @router.post('/v2/batch-census/run', include_in_schema=False)

@@ -3112,6 +3112,9 @@ def _delete_conversation_under_gate(
         settle_interrupted_delete(uid, conversation_id, conversation_tombstones.DeleteScope.CONVERSATION)
 
     if record_event:
+        from utils.sync.retained_sources import recheck_owner
+
+        background_tasks.add_task(recheck_owner, uid, conversation_id)
         record_product_event('conversation_deleted', request=http_request)
     # 204, no body: released mobile clients gate delete success on exactly 204.
 
