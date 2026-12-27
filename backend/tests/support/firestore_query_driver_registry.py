@@ -1528,9 +1528,10 @@ _add(
         neutrals={'window': (timedelta(hours=1), 'shifts the created_at bound only; not shape-affecting')},
     )
 )
+_add(DriverEntry('database.button_agents._rows', base={'uid': UID, 'firestore_client': None}))
 _add(DriverEntry('database.button_agents.list_receivers', base={'uid': UID}))
 _add(DriverEntry('database.button_agents.find_receiver', base={'uid': UID, 'agent': 'chatgpt'}))
-_add(DriverEntry('database.button_agents.delete_agent', base={'uid': UID, 'agent': 'chatgpt'}))
+_add(DriverEntry('database.button_agents.disconnect_agent', base={'uid': UID, 'agent': 'chatgpt'}))
 _add(
     DriverEntry(
         'database.button_agents.save_subscription',
