@@ -20,6 +20,8 @@ from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_qu
 from utils.observability.reasons import RecordingTextReason
 
 CORRECTED = 'has_user_transcript_corrections'
+# Omi's own respellings set these as well.
+CORRECTION_FIELDS = ('has_transcript_corrections', 'transcript_correction_overlay')
 _FIELDS = [
     'id',
     'owner_uid',
@@ -39,8 +41,7 @@ _FIELDS = [
     'recorded_start',
     'finished_at',
     CORRECTED,
-    'has_transcript_corrections',
-    'transcript_correction_overlay',
+    *CORRECTION_FIELDS,
     *PAIRING_READ_FIELDS,
 ]
 _READ_AT_ONCE = 100
@@ -104,7 +105,7 @@ def _span(interval: Mapping[str, Any]) -> Span:
     return start, end
 
 
-def _corrected(client: Any, uid: str, key: str, row: Mapping[str, Any] | None, transaction: Any) -> bool:
+def corrected_by_owner(client: Any, uid: str, key: str, row: Mapping[str, Any] | None, transaction: Any = None) -> bool:
     """Whether the owner changed words here. A change they took back, or one Omi made alone, doesn't count."""
     if not row or row.get(CORRECTED):
         return bool(row)
@@ -222,11 +223,11 @@ def removed_speech(client: Any, uid: str, recording_id: str, transaction: Any = 
         gone = {
             cid
             for cid, (card, card_mark) in cards.items()
-            if _gone(cid, uid, card, card_mark) or _corrected(client, uid, cid, card, transaction)
+            if _gone(cid, uid, card, card_mark) or corrected_by_owner(client, uid, cid, card, transaction)
         }
         removed = [*_rows(row.get('deleted_spans')), *_rows(row.get(SEND_BLOCKED))]
         removed += [claim for claim in claims if claim['conversation_id'] in gone]
-        if _corrected(client, uid, recording_id, row, transaction):
+        if corrected_by_owner(client, uid, recording_id, row, transaction):
             removed.append({'start': start_of(row), 'end': row.get('finished_at')})
         spans += map(_span, removed)
         if not target:

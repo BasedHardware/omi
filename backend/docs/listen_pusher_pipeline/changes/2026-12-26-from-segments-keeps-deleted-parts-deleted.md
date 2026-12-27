@@ -36,24 +36,23 @@ touches it. Only a delete of this conversation, or of the whole recording, remov
 A row whose job never started isn't in the default list, but the phone asks for such rows and can edit them. A retry
 goes on with the stored row. It never removes or replaces it, and never compares it with the text it brings.
 
-- **Something was written to the row since it was stored**: a title, a word, a speaker, a folder, a star, a merge, a
-  job. It is its owner's and stays as it is. No list of fields decides this. The database keeps when a row was created
-  and last written. A row copied from another database has the time of the copy, so it counts as written to.
-- **Nothing was written to it.** Words that were removed from the recording since are taken out of it. The transaction
-  checks both things again. If either changed, the answer is the retryable 503 and the next attempt decides anew.
+- **A person did something to it**: a title, a word, a speaker, a folder, a star, a link, a task, an event, a meeting, a
+  note, a merge, or a part of it deleted. It is theirs and stays whole, also with words that they deleted in another
+  card. So does a row whose job started. `user_edited` in `missing_target_placement_guard.py` knows most of the marks.
+- **Nobody did.** Words that were removed from the recording since are taken out of it, and nothing else changes. A
+  write of our own, such as a new encryption level or a respelling, doesn't keep them. The transaction checks the row's
+  version and the removals again. If either changed, the answer is the retryable 503 and the next attempt decides anew.
 - **No word is left, or a legal hold covers the account.** No job starts, and the answer is 422.
-
-A row that lost words this way is marked `external_data.from_segments_trimmed`. That was a write as well, so if even more
-words are removed before its job starts, nothing tells whether its owner has used it. It stays as it is, with a 422.
 
 `deleted` now stands only for a delete by the owner. A merge leaves a marker too, and its words live on. An upload that
 a merge absorbed is answered `completed`, or 422 when passages were left out of it. A save that did not happen is no
 longer answered `completed`: the request asks for a retry.
 
-`omi_from_segments_text_checks_total` counts by outcome: `clear` for each text stored whole, and the answers `partial`,
-`refused` and `unclear`, the last one by reason. An app that asks again is counted again. The log lines
-`from_segments_text_partial`, `from_segments_text_refused` and `from_segments_text_unclear` carry a hash of the upload's
-id (`upload=`), so different hashes are different recordings.
+`omi_from_segments_text_checks_total` counts by outcome: `clear` for each text stored whole, the answers `partial`,
+`refused` and `unclear`, and `left_alone` for a stored row that stays whole because its list of corrected words can't be
+read. The last two have a reason. An app that asks again is counted again. The log lines `from_segments_text_partial`,
+`_refused`, `_unclear` and `_left_alone` carry a hash of the upload's id (`upload=`), so different hashes are different
+recordings.
 
 An upload whose recording is not on the server under that id is stored as before. No flag, no change for rows that
 already exist. The realtime webhook of an on-device recording is still sent when its text is stored, so a delete a

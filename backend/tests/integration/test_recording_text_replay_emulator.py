@@ -172,9 +172,11 @@ def by_hand(user, change):
         conversations_db.update_conversation_action_items(uid, 'upload', [{'description': 'Mine', 'completed': False}])
     elif change == 'event':
         conversations_db.update_conversation_events(uid, 'upload', [])
+    elif change == 'meeting':
+        conversations_db.update_conversation(uid, 'upload', {'calendar_event': {'event_id': 'x', 'title': 'Mine'}})
 
 
-CHANGES = ['title', 'word', 'speaker', 'folder', 'star', 'link', 'task', 'event']
+CHANGES = ['title', 'word', 'speaker', 'folder', 'star', 'link', 'task', 'event', 'meeting']
 
 
 @pytest.fixture
@@ -205,8 +207,7 @@ def test_a_text_nobody_used_yet_only_loses_the_words_removed_since(user, quiet, 
     assert left['transcript_segments'] == [row['transcript_segments'][1]]
     assert words(user) == ['ending']
     after = stored(user)
-    flags = {'from_segments_held_back': True, 'from_segments_trimmed': True}
-    assert after['external_data'] == {**before['external_data'], **flags}
+    assert after['external_data'] == {**before['external_data'], 'from_segments_held_back': True}
     changed = {key for key in {*before, *after} if before.get(key) != after.get(key)}
     derived = {'recorded_start', 'has_content', 'home_source_version'}
     assert changed == {'transcript_segments', 'external_data', *derived}
@@ -228,6 +229,66 @@ def test_a_text_its_owner_changed_stays_as_it_is(user, quiet, change):
 
     assert same is row and stored(user) == changed
     assert words(user) == ['opening', 'Mine' if change == 'word' else 'ending']
+
+
+@pytest.mark.parametrize('when', ['before', 'during_the_retry'])
+def test_a_change_of_the_encryption_never_keeps_words_that_were_deleted(user, quiet, monkeypatch, when):
+    """No person did that, so it doesn't make the conversation theirs."""
+    assert upload(user, status='in_progress')
+
+    def reencrypt():
+        user.update({'data_protection_level': 'enhanced'})
+        conversations_db.migrate_conversations_level_batch(user.id, ['upload'], 'enhanced')
+        assert isinstance(stored(user)['transcript_segments'], str)
+
+    delete_card(user)
+    if when == 'before':
+        reencrypt()
+    else:
+        with monkeypatch.context() as patched:
+            real = conversations_db.update_conversation_segments
+            patched.setattr(
+                conversations_db, 'update_conversation_segments', lambda *a, **k: (reencrypt(), real(*a, **k))[1]
+            )
+            with pytest.raises(HTTPException) as answer:
+                retry(user)
+            assert (answer.value.status_code, words(user)) == (503, ['opening', 'ending'])
+
+    retry(user)
+
+    assert words(user) == ['ending']
+    row = stored(user)
+    assert (row['data_protection_level'], type(row['transcript_segments'])) == ('enhanced', str)
+
+
+@pytest.mark.parametrize('status', ['in_progress', 'completed'])
+def test_a_part_its_owner_cut_out_of_this_very_conversation_stays_cut(user, quiet, status):
+    """The stored text is a recording itself. A card made from it was deleted, and then the Mac asks again."""
+    middle = START + timedelta(seconds=30)
+    claims = [
+        {'conversation_id': 'first', 'start': SPAN['start'], 'end': middle},
+        {'conversation_id': 'rest', 'start': middle, 'end': SPAN['end']},
+    ]
+    assert upload(user, status=status, recording=True, claims=claims)
+    card = {
+        'id': 'first',
+        'status': 'completed',
+        'v3_derived': True,
+        'v3_recording_ids': ['upload'],
+        'created_at': START,
+    }
+    user.collection('conversations').document('first').set(
+        {**card, 'started_at': SPAN['start'], 'finished_at': middle, 'data_protection_level': 'standard'}
+    )
+    conversation_tombstones.accept_deletion(user.id, 'first')
+    cut = stored(user)
+    [removed] = [*(cut.get('deleted_spans') or []), *(cut.get('send_blocked_spans') or [])]
+    assert (removed['start'], removed['end']) == (SPAN['start'], middle)
+    delete_card(user)
+
+    row, same = retry(user)
+
+    assert same is row and stored(user) == cut
 
 
 @pytest.mark.parametrize('change', CHANGES)
@@ -286,6 +347,7 @@ def test_a_change_during_the_write_is_never_lost(user, quiet, monkeypatch, chang
         'link': row.get('visibility') == 'shared',
         'task': bool((row.get('structured') or {}).get('action_items')),
         'event': (row.get('structured') or {}).get('events') == [],
+        'meeting': bool(row.get('calendar_event')),
     }
     assert kept_change[change]
 

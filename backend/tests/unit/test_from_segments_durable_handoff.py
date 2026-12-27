@@ -52,7 +52,7 @@ class Ref:
 
     document = collection
 
-    def get(self, *, field_paths, transaction):
+    def get(self, *, field_paths=None, transaction=None):
         return next(self.store.get_all([self], field_paths=field_paths, transaction=transaction))
 
 
@@ -68,8 +68,6 @@ class Store(Ref):
         self.unavailable = None
         self.unreadable = False
         self.before_create = lambda: None
-        self.as_stored = {}  # Any difference from it is a later write, which the database keeps the time of.
-        self.stored_at = datetime.now(timezone.utc)
         self.before_trim = lambda: None
         self.after_admit = lambda conversation_id: None
         self.on_read = lambda: None
@@ -84,13 +82,14 @@ class Store(Ref):
         for ref in refs:
             _users, _uid, collection, key = ref.path.split('/')
             rows = self.rows if collection == 'conversations' else self.tombstones
-            row = {k: v for k, v in rows[key].items() if k in field_paths} if key in rows else None
+            row = rows.get(key)
+            if row is not None and field_paths is not None:
+                row = {k: v for k, v in row.items() if k in field_paths}
             yield SimpleNamespace(
                 reference=ref,
                 exists=row is not None,
                 to_dict=lambda row=row: copy.deepcopy(row),
-                create_time=self.stored_at,
-                update_time=self.stored_at + timedelta(rows.get(key) != self.as_stored.get(key)),
+                update_time=repr(rows.get(key)),  # Another one after every write.
             )
 
     def create(self, uid, data, **_kwargs):
@@ -99,7 +98,6 @@ class Store(Ref):
         if data['id'] in self.rows:
             return False
         self.rows[data['id']] = copy.deepcopy(data)
-        self.as_stored[data['id']] = copy.deepcopy(data)
         return True
 
     def get(self, _uid, conversation_id, **_kwargs):
@@ -927,21 +925,25 @@ def test_a_text_whose_job_never_started_loses_the_words_removed_since(store, cli
     'change',
     [
         {'user_title': 'Mine'},
+        {'user_overview': 'My note'},
         {'has_user_transcript_corrections': True},
+        {'user_corrections': [{'from': 'a', 'to': 'b'}]},
         {'manual_speaker_assignments': {'one': {}}},
-        {'folder_id': 'work'},
+        {'folder_user_set': True},
         {'starred': True},
         {'visibility': 'shared'},
-        {'structured': {'title': '', 'overview': 'My note'}},
+        {'user_action_items_revision': 'r'},
+        {'user_events_revision': 'r'},
+        {'calendar_event': {'event_id': 'x', 'title': 'Mine', 'start_time': AT, 'end_time': AT}},
         {'sync_merged_from': ['other']},
+        {'has_transcript_corrections': True, 'transcript_correction_overlay': 'damaged'},
         {'processing_admitted_at': AT},
         {'finalization_job_id': 'job'},
-        {'something_new': 1},
     ],
     ids=lambda change: next(iter(change)),
 )
-def test_a_conversation_that_anything_was_written_to_is_its_owners(store, client, change, recording):
-    """The phone shows it before its job starts. No list of fields has to name what can be changed there."""
+def test_a_conversation_a_person_did_something_to_stays_whole(store, client, change, recording):
+    """The phone shows it before its job starts, and once that started it is in the list."""
     before = _stored_without_a_job(store, client)
     store.rows[before['id']].update(change)
     store.rows['session-1'] = copy.deepcopy(recording)
@@ -952,6 +954,79 @@ def test_a_conversation_that_anything_was_written_to_is_its_owners(store, client
     row = store.rows[before['id']]
     assert _words(row) == ['opening', 'ending']
     assert {key: row[key] for key in change} == change or 'finalization_job_id' in change
+
+
+@pytest.mark.parametrize('finished', [False, True], ids=['before_its_job', 'finished'])
+def test_a_part_its_owner_cut_out_of_this_very_conversation_stays_cut(store, client, finished):
+    upload = _stored_without_a_job(store, client)
+    if finished:
+        client.post(PATH, json=_both())
+        store.finish()
+    row = store.rows[upload['id']]
+    row['deleted_spans'] = copy.deepcopy(OPENING)
+    cut = copy.deepcopy(row)
+
+    client.post(PATH, json=_both())
+    answer = _finished(store, client)
+
+    assert answer.json() == {**answer.json(), 'id': upload['id'], 'status': 'completed'}
+    assert list(store.rows) == [upload['id']]
+    assert (row['deleted_spans'], _words(row)) == (OPENING, ['opening', 'ending'])
+    assert not finished or row == cut
+
+
+@pytest.mark.parametrize(
+    'write',
+    [
+        {'data_protection_level': 'enhanced'},
+        {'folder_id': 'chosen-by-omi'},
+        {'home_source_version': 7},
+        {'has_transcript_corrections': True, 'transcript_correction_overlay': {'source': [{'source': 'dream'}]}},
+        {'user_corrections': []},
+        {'something_new': 1},
+    ],
+    ids=['encryption_changed', 'filed_by_omi', 'reindexed', 'respelled_by_omi', 'no_corrections', 'unknown'],
+)
+@pytest.mark.parametrize('during_the_retry', [False, True])
+def test_a_write_of_our_own_never_keeps_words_that_a_person_deleted(
+    store, client, monkeypatch, write, during_the_retry
+):
+    """No person did anything to this conversation, so what they deleted elsewhere leaves it. The write stays."""
+    monkeypatch.setattr('database.review_store.require_doc', lambda _uid, overlay: overlay)
+    before = _stored_without_a_job(store, client)
+    store.rows['session-1'] = copy.deepcopy(CUT)
+
+    def write_it():
+        # Every write makes a new version, also one that changes nothing.
+        store.rows[before['id']].update(copy.deepcopy(write), version=2)
+        store.before_trim = lambda: None
+
+    if during_the_retry:
+        store.before_trim = write_it
+        assert client.post(PATH, json=_both()).status_code == 503
+        assert (_words(store.rows[before['id']]), store.jobs) == (['opening', 'ending'], [])
+    else:
+        write_it()
+
+    assert client.post(PATH, json=_both()).status_code == 503
+    assert _not_stored(_finished(store, client))
+    row = store.rows[before['id']]
+    assert (_words(row), len(store.jobs)) == (['ending'], 1)
+    assert {key: row[key] for key in write} == write
+
+
+def test_a_mark_that_cannot_be_read_keeps_the_conversation_whole_and_is_counted(store, client):
+    before = _stored_without_a_job(store, client)
+    store.rows[before['id']].update({'has_transcript_corrections': True, 'transcript_correction_overlay': 'damaged'})
+    store.rows['session-1'] = copy.deepcopy(CUT)
+    other_counts = lambda: [_checks('refused'), _checks('partial'), _checks('unclear', 'marks')]
+    others, counted = other_counts(), _checks('left_alone', 'marks')
+
+    client.post(PATH, json=_both())
+
+    assert (_checks('left_alone', 'marks'), other_counts()) == (counted + 1, others)
+    assert _finished(store, client).json()['status'] == 'completed'
+    assert _words(store.rows[before['id']]) == ['opening', 'ending']
 
 
 @pytest.mark.parametrize(
@@ -983,29 +1058,12 @@ def test_words_removed_during_the_retry_are_taken_out_by_the_next(store, client)
     assert (_words(store.rows[before['id']]), store.jobs) == ([], [])
 
 
-@pytest.mark.parametrize('stored_at', ['long_before', 'unknown'])
-def test_a_text_copied_from_another_database_counts_as_its_owners(store, client, stored_at):
-    """The copy is the first write its new database knows of, and nothing tells what was changed before."""
-    before = _stored_without_a_job(store, client)
-    store.rows['session-1'] = copy.deepcopy(CUT)
-    if stored_at == 'unknown':
-        for rows in (store.rows, store.as_stored):
-            del rows[before['id']]['external_data']['from_segments_claimed_at']
-    store.stored_at += timedelta(hours=1)
-
-    client.post(PATH, json=_both())
-    assert _finished(store, client).json()['status'] == 'completed'
-    assert _words(store.rows[before['id']]) == ['opening', 'ending']
-
-
 def test_a_conversation_whose_notes_were_cut_short_is_its_owners(store, client, monkeypatch):
     """It was in the list from the start, also when the request that wrote its notes died before any other write."""
     before = _stored_without_a_job(store, client)
     long_ago = datetime.now(timezone.utc) - timedelta(hours=1)
-    for rows in (store.rows, store.as_stored):
-        rows[before['id']].update(status='processing', processing_admitted_at=long_ago)
-        rows[before['id']]['external_data']['from_segments_claimed_at'] = long_ago
-    store.stored_at = long_ago
+    store.rows[before['id']].update(status='processing', processing_admitted_at=long_ago)
+    store.rows[before['id']]['external_data']['from_segments_claimed_at'] = long_ago
     store.rows['session-1'] = copy.deepcopy(CUT)
     monkeypatch.setattr(
         developer.lifecycle_service,
@@ -1051,25 +1109,16 @@ def test_what_a_retry_brings_never_replaces_the_stored_text(store, client, passa
     assert (_words(row), len(store.jobs)) == (left, 1)
 
 
-def test_words_removed_after_a_text_was_trimmed_never_come_into_the_list(store, client):
-    """The row was written to by then, and nothing tells whether by its owner as well."""
+def test_words_removed_twice_before_the_job_starts_are_both_taken_out(store, client):
     before = _stored_without_a_job(store, client)
-    store.rows['session-1'] = copy.deepcopy(CUT)
     store.unavailable = developer.lifecycle_service.FinalizationDispatchUnavailable('contended')
+    store.rows['session-1'] = copy.deepcopy(CUT)
     assert client.post(PATH, json=_both()).status_code == 503
-    store.unavailable = None
-    trimmed = copy.deepcopy(store.rows[before['id']])
-    assert _words(trimmed) == ['ending']
+    assert _words(store.rows[before['id']]) == ['ending']
 
-    store.rows['session-1'] = _recording(deleted=True)
+    store.rows['session-1']['deleted_spans'].append(_claim('later', 60, 120))
     assert _not_stored(client.post(PATH, json=_both()))
-    assert (store.rows[before['id']], store.jobs) == (trimmed, [])
-
-    # Once its job started it was in the list, and then it is its owner's like any other.
-    store.rows[before['id']]['processing_admitted_at'] = AT
-    client.post(PATH, json=_both())
-    assert _not_stored(_finished(store, client))
-    assert (_words(store.rows[before['id']]), len(store.jobs)) == (['ending'], 1)
+    assert (_words(store.rows[before['id']]), store.jobs) == ([], [])
 
 
 @pytest.mark.parametrize(

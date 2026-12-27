@@ -817,7 +817,11 @@
   },
   "backend/utils/conversations/deleted_upload.py:collection": {
     "policy": "storage",
-    "reason": "Erases one uploaded text of the owner by id, only while no job ever started for it; nothing is read for a product answer."
+    "reason": "One uploaded text of the owner by id: its edit marks and version, before words they deleted are taken out of it; nothing is read for a product answer."
+  },
+  "backend/utils/conversations/deleted_upload.py:get_conversation": {
+    "policy": "storage",
+    "reason": "The same row, decoded, to take deleted words out of it before its job starts; the upload is answered with its id and status only."
   },
   "backend/utils/conversations/media_disclosure.py:collection": {
     "policy": "both",
