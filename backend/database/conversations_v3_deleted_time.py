@@ -68,9 +68,9 @@ def _markers(client, uid, times):
     windows = []
     for start, end in times:
         if windows and start - LONGEST <= windows[-1][1]:
-            windows[-1][1] = max(windows[-1][1], end + CLOCKS)
+            windows[-1][1] = max(windows[-1][1], end)
         else:
-            windows.append([start - LONGEST, end + CLOCKS])
+            windows.append([start - LONGEST, end])
     markers = client.collection('users').document(uid).collection(COLLECTION)
     return {
         marker.id: marker.to_dict() or {}

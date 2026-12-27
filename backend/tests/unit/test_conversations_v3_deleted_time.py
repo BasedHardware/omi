@@ -10,6 +10,7 @@ from database import conversations_v3 as store
 from database import conversations_v3_deleted_time as deleted_time
 from database.conversation_disclosure import NO_SPEECH_TITLE
 from database.conversation_tombstones import deletion_metadata, deletion_of
+from database.conversations_v3_source_fence import source_fence
 from tests.unit.test_conversations_v3_head_set_aside import budget_group, frozen, switched_on  # noqa: F401 -- fixtures
 from tests.unit.test_conversations_v3_review import AT, MemoryQuery, source
 from tests.unit.test_conversations_v3_size_quarantine import C, LEASE, lease, owner  # noqa: F401 -- fixtures
@@ -148,7 +149,8 @@ async def test_the_words_of_a_copy_that_comes_after_the_deletion_are_not_shown_a
     # Its own row keeps its words, its sound and no mark, and it has left the queue once.
     kept = real.rows[C + 'a']
     assert kept['transcript_segments'] == stored['transcript_segments'] and not kept.get('claims')
-    assert not {'deleted', 'deleted_spans', 'v3_audio_purge_pending', *TRANSIENT} & kept.keys()
+    assert not any(kept.get(mark) for mark in ('deleted', 'deleted_spans', 'v3_audio_purge_pending'))
+    assert not TRANSIENT & kept.keys()
     assert (lines('inside'), lines('beside')) == (before[0] + 2, before[1])
 
 
@@ -449,3 +451,114 @@ def test_a_line_without_length_counts_where_it_stands():
     loaded = {'a': deepcopy(rows[C + 'a'])}
     deleted_time.leave_out(MemoryQuery(rows), 'u', loaded)
     assert [segment['text'] for segment in loaded['a']['transcript_segments']] == ['75']
+
+
+def left_out(rows):
+    """What one planning takes out of recording ``a``: its remaining lines, the seconds no card may claim, the count."""
+    loaded = {'a': deepcopy(rows[C + 'a'])}
+    deleted_time.leave_out(MemoryQuery(rows), 'u', loaded)
+    row = loaded['a']
+    spans = [tuple((edge - AT).total_seconds() for edge in span) for span in row.get(deleted_time.LEFT_OUT, ())]
+    return [segment['text'] for segment in row['transcript_segments']], spans, row.get(deleted_time.LINES)
+
+
+def said(rows, *times, begins=0, **updates):
+    """Recording ``a`` with one line for each (start, end) of ``times``. The line's text is its start."""
+    recording(rows, 'a', begins, [(0, KEPT)], **updates)
+    rows[C + 'a']['transcript_segments'] = [
+        {'id': str(n), 'text': str(start), 'start': start - begins, **({'end': end - begins} if end else {})}
+        for n, (start, end) in enumerate(times)
+    ]
+
+
+def test_only_a_line_that_lies_whole_in_a_card_stays_with_it():
+    rows = {}
+    deleted(rows)
+    said(rows, (0, 10), (20, 30), claims=[interval('card', 0, 25), {'conversation_id': 'card', 'start': at(40)}])
+    assert left_out(rows) == (['0'], [(25, 60)], {'inside': 1, 'beside': 0})
+
+
+def test_the_time_of_a_line_across_the_edge_goes_whole_and_another_line_keeps_its_own():
+    rows = {}
+    deleted(rows)
+    said(rows, (-20, 5), (55, 90), (75, 80), begins=-20)
+    assert left_out(rows) == (['75'], [(-20, 75), (80, 90)], {'inside': 2, 'beside': 0})
+
+
+def test_a_line_that_an_earlier_deletion_hides_is_not_taken_out_again():
+    rows = {}
+    deleted(rows)
+    said(rows, (0, 10), (20, 30), deleted_spans=[interval('other', 0, 10)])
+    assert left_out(rows) == (['0'], [(0, 60)], {'inside': 1, 'beside': 0})
+
+
+def test_the_mark_of_another_conversation_does_not_tell_when_this_one_ended():
+    rows = {}
+    deleted(rows, finished_at=None)
+    said(rows, (20, 30), deleted_spans=[interval('other', 40, 50)])
+    assert left_out(rows) == (['20'], [], None)
+
+
+def test_the_last_of_its_own_marks_tells_when_a_conversation_without_an_end_ended():
+    rows = {}
+    dead = deleted(rows, finished_at=None)
+    said(rows, (20, 30), (70, 80), deleted_spans=[interval(dead, 0, 20), interval(dead, 40, 60)])
+    assert left_out(rows) == (['70'], [(0, 60)], {'inside': 1, 'beside': 0})
+
+
+def test_a_line_inside_one_deleted_conversation_and_beside_another_counts_once():
+    rows = {}
+    deleted(rows)
+    deleted(rows, 66, 120)
+    said(rows, (20, 30), (56, 60), (80, 90))
+    assert left_out(rows) == ([], [(0, 60), (56, 120)], {'inside': 3, 'beside': 0})
+
+
+def test_a_line_without_an_end_counts_where_it_starts():
+    rows = {}
+    deleted(rows)
+    said(rows, (30, None), (75, None))
+    assert left_out(rows) == (['75'], [(0, 60)], {'inside': 1, 'beside': 0})
+
+
+def test_a_short_line_within_a_long_one_does_not_shorten_the_search():
+    rows = {}
+    deleted(rows, 300, 360)
+    said(rows, (0, 600), (10, 20))
+    assert left_out(rows) == (['10'], [(0, 10), (20, 600)], {'inside': 1, 'beside': 0})
+
+
+def test_the_search_ends_with_the_speech_and_takes_a_conversation_that_began_right_there():
+    rows = {}
+    found = deleted(rows, 10, 60)
+    deleted(rows, 11, 60)
+    deleted(rows, 86400, 86460)
+    assert set(deleted_time._markers(MemoryQuery(rows), 'u', [(at(0), at(10))])) == {found}
+
+
+async def test_a_pass_that_leaves_the_queue_alone_counts_nothing(real, monkeypatch):
+    deleted(real.rows)
+    before, commit = lines('inside'), service._commit
+    monkeypatch.setattr(service, '_commit', lambda *args, **kw: commit(*args, **{**kw, 'clear_pending': False}))
+    recording(real.rows, 'a', 0, [(0, DELETED), (400, KEPT)])
+    await real.run(1)
+    assert real.refusals == [] and 'a' in owed(real.rows) and lines('inside') == before
+
+
+async def test_a_recording_that_got_words_during_the_save_is_counted_by_the_pass_that_takes_them(real, monkeypatch):
+    deleted(real.rows)
+    before, commit = lines('inside'), service._commit
+    recording(real.rows, 'a', 0, [(0, DELETED), (400, KEPT)])
+
+    def late(uid, token, recordings, *args, **kw):
+        monkeypatch.setattr(service, '_commit', commit)
+        row = real.rows[C + 'a']
+        recordings['a'].update(_v3_fence=source_fence(row), _v3_revision=0)  # The row has had a write since.
+        row['transcript_segments'] = [*row['transcript_segments'], {'id': 'z', 'text': OTHER, 'start': 420, 'end': 430}]
+        return commit(uid, token, recordings, *args, **kw)
+
+    monkeypatch.setattr(service, '_commit', late)
+    await real.run(1)
+    assert real.refusals == [] and 'a' in owed(real.rows) and lines('inside') == before
+    await settled(real)
+    assert shown(real.rows, OTHER) and lines('inside') == before + 1
