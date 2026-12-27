@@ -5833,6 +5833,11 @@ for _entry in (
         neutrals={'edges': (None, 'remembered destinations affect resolution only after the same lookup')},
     ),
     DriverEntry(
+        'database.archive_links.waits_for',
+        base={'path': 'raw-mobile-batch/uid/audio.bin/abc.bin'},
+        patchers=(_stub('database.archive_links.collection_name', 'sync_archive_links'),),
+    ),
+    DriverEntry(
         'database.archive_links.end_of',
         base={'uid': UID, 'cid': 'conv-1'},
     ),

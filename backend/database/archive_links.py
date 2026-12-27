@@ -36,6 +36,12 @@ def pending(client, uid, content):
     return collection(client).document(key('upload', uid, content))
 
 
+def waits_for(client, path):
+    """Whether an upload with this original has no final result yet, or its links are not on the original yet."""
+    rows = collection(client).where(filter=firestore.FieldFilter('paths', 'array_contains', path)).select(['state'])
+    return bool(list(rows.limit(1).stream(timeout=5)))
+
+
 def register(uid, content, path, hint, *, firestore_client=None):
     if not enabled():
         return
