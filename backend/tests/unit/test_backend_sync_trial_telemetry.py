@@ -565,3 +565,12 @@ def test_conversation_list_metrics_are_scraped(profile):
         assert _kept('omi_mcp_tool_calls_total', rules)
         assert _kept('omi_mcp_get_conversations_results_total', rules)
         assert not _kept('omi_mcp_get_conversations_results_created', rules)
+
+
+def test_hosted_search_memory_outcomes_are_declared_and_scraped():
+    name = 'omi_mcp_search_memories_outcomes_total'
+    rules = _relabels(BACKEND / 'deploy/cloud_run_gmp_backend_integration.yaml')
+    assert _kept(name, rules)
+    assert not _kept('omi_mcp_search_memories_outcomes_created', rules)
+    inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text())
+    assert name in inventory['datasource_metrics']['gmp-cloud-run']['declared_metrics']

@@ -3,17 +3,24 @@
 Everything below the Firestore client and the keyword index is the real code.
 """
 
+import json
 import time
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from google.api_core.exceptions import DeadlineExceeded
 from prometheus_client import REGISTRY
 
 from database.conversation_markers import ConversationMarkersUnavailable
+from database.conversation_sources import visible_records
 from tests.unit.test_indexed_list_read_path import NOW, Db, _row
 from utils import memory_search_coverage as coverage_mod
+from utils.mcp_scopes import MCP_SUPPORTED_SCOPES
+from utils.mcp_server import tool_metrics, transport
+from utils.mcp_server.auth import MCPAuthContext
+from utils.mcp_server.handlers import memories
 from utils.memory import atom_keyword_index, canonical_memory_adapter, memory_service, recent_word_candidates
 from utils.memory import read_resilience
 from utils.memory_search_coverage import track_search_coverage
@@ -329,3 +336,88 @@ def test_canonical_search_returns_no_payload_on_unavailable_source_check():
     store.rows[0]['evidence'] = [_source('unknown')]
     with pytest.raises(ConversationMarkersUnavailable):
         _search(store, 'Seattle')
+
+
+@pytest.mark.parametrize(
+    'canonical, keyword, expected',
+    [
+        ('absent', 'absent', 'none_found'),
+        ('hidden', 'absent', 'all_hidden'),
+        ('absent', 'hidden', 'all_hidden'),
+        ('hidden', 'hidden', 'all_hidden'),
+        ('hidden', 'visible', 'found'),
+        ('visible', 'hidden', 'found'),
+        ('visible', 'incomplete', 'found'),
+        ('hidden', 'incomplete', 'partial'),
+        ('absent', 'incomplete', 'partial'),
+        ('unavailable', 'absent', 'error'),
+    ],
+)
+@pytest.mark.asyncio
+async def test_hosted_memory_search_counts_one_final_outcome(monkeypatch, canonical, keyword, expected):
+    store = _Sources(deleted=['removed'], unavailable=canonical == 'unavailable')
+    store.rows[0]['evidence'] = [_source('removed' if canonical == 'hidden' else 'current')]
+    ids = [] if canonical == 'absent' else ['m0000']
+    if not ids:
+        store.rows.clear()
+    monkeypatch.setattr(memories, 'db', store)
+    monkeypatch.setattr(
+        memories, 'authorize_memory_external_default_memory_read', lambda *a, **k: SimpleNamespace(allowed=True)
+    )
+    monkeypatch.setattr(
+        memory_service.vector_db, 'query_memory_vector_candidates', lambda *a, **k: SimpleNamespace(hits=[])
+    )
+    monkeypatch.setattr(atom_keyword_index, 'keyword_search_memory_ids', lambda *a, **k: ids)
+    monkeypatch.setattr(memory_service, 'visible_records', visible_records)
+    monkeypatch.delenv('MEMORY_HISTORICAL_SEARCH_ENABLED', raising=False)
+
+    def recent(*a, **k):
+        if keyword == 'incomplete':
+            raise DeadlineExceeded('synthetic')
+        return [] if keyword == 'absent' else [dict(id='older')]
+
+    history = SimpleNamespace(
+        id='older',
+        content='Seattle keyword',
+        category=SimpleNamespace(value='manual'),
+        source_conversation_id='removed' if keyword == 'hidden' else 'other',
+        model_dump=lambda: {},
+    )
+    monkeypatch.setattr(memory_service.memories_db, 'recent_search_memories', recent)
+    monkeypatch.setattr(
+        memory_service.HistoricalMemoryAdapter, 'searchable_record', lambda *a, **k: SimpleNamespace(memory=history)
+    )
+    monkeypatch.setattr(memory_service.MemoryService, '_canonical_statuses_by_query', lambda *a, **k: {})
+    monkeypatch.setattr(transport, 'enforce_daily_cap', lambda *_: None)
+    monkeypatch.setattr(transport, 'schedule_mcp_tool_call', lambda **_: None)
+    monkeypatch.setattr(transport, 'schedule_mcp_tool_use_succeeded', lambda **_: None)
+    auth = MCPAuthContext(
+        uid=UID, auth_type='oauth', scopes=list(MCP_SUPPORTED_SCOPES), memory_context=SimpleNamespace(uid=UID)
+    )
+    msg = {
+        'jsonrpc': '2.0',
+        'id': 1,
+        'method': 'tools/call',
+        'params': {'name': 'search_memories', 'arguments': {'query': 'Seattle'}},
+    }
+    counter = tool_metrics.MCP_MEMORY_SEARCH_OUTCOMES
+    outcomes = ('found', 'none_found', 'all_hidden', 'partial', 'error')
+    before = {name: counter.labels(name)._value.get() for name in outcomes}
+    monkeypatch.setattr(transport, 'authenticate_mcp_request', Mock(return_value=auth))
+    monkeypatch.setattr(transport, 'check_rate_limit_inline', Mock())
+    monkeypatch.setattr(transport, 'schedule_mcp_active', Mock())
+    request = SimpleNamespace(json=AsyncMock(return_value=msg), headers={})
+    http = await transport.handle_post_request(request, None, path_kind='canonical')
+    assert http.status_code == 200
+    response = json.loads(http.body)
+    assert {name: counter.labels(name)._value.get() - before[name] for name in outcomes} == {
+        name: int(name == expected) for name in outcomes
+    }
+    if expected == 'error':
+        assert response['result']['isError']
+    else:
+        body = response['result']['structuredContent']
+        assert bool(body['memories']) == (expected == 'found')
+        assert ("Couldn't look at everything" in body.get('message', '')) == (keyword == 'incomplete')
+        assert 'removed' not in repr(body)
+    assert coverage_mod.search_observations() is None

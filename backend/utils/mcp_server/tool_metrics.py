@@ -16,6 +16,7 @@ from prometheus_client import REGISTRY, Counter, Histogram
 
 from utils.mcp_analytics import mcp_client_family, mcp_tool_enum
 from utils.mcp_server import search_timing
+from utils.memory_search_coverage import SearchObservations, search_observations
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +127,38 @@ MCP_TOOL_TRUNCATED_TOTAL: Counter = _registered(
         ['tool'],
     ),
 )
+MCP_MEMORY_SEARCH_OUTCOMES: Counter = _registered(
+    'omi_mcp_search_memories_outcomes_total',
+    Counter,
+    ['outcome'],
+    lambda: Counter(
+        'omi_mcp_search_memories_outcomes',
+        'Hosted search_memories calls by final result after all search paths',
+        ['outcome'],
+    ),
+)
+for _outcome in ('found', 'none_found', 'all_hidden', 'partial', 'error'):
+    MCP_MEMORY_SEARCH_OUTCOMES.labels(_outcome)
+
+
+def _record_memory_search(observed: SearchObservations, count: Optional[int]) -> None:
+    """Only complete empty answers can establish that source checks hid all hits."""
+    if count is None:
+        outcome = 'error'
+    elif count:
+        outcome = 'found'
+    elif observed.incomplete:
+        outcome = 'partial'
+    elif observed.hidden:
+        outcome = 'all_hidden'
+    else:
+        outcome = 'none_found'
+    try:
+        MCP_MEMORY_SEARCH_OUTCOMES.labels(outcome).inc()
+    except Exception:  # Telemetry must not change a response or mask a search failure.
+        logger.warning('mcp memory search metric failed')
+
+
 MCP_CONVERSATION_RESULTS: Counter = _registered(
     'omi_mcp_get_conversations_results_total',
     Counter,
@@ -161,7 +194,10 @@ def record_tool_call(
     outcome: str,
     error_category: str,
     duration_ms: float,
+    result_count: int = 0,
 ) -> None:
+    if tool_name == 'search_memories' and (observed := search_observations()) is not None:
+        _record_memory_search(observed, result_count if outcome == 'success' else None)
     try:
         tool = mcp_tool_enum(tool_name)
         MCP_TOOL_CALLS_TOTAL.labels(

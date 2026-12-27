@@ -8,6 +8,7 @@ from typing import TypeVar
 from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined
+from utils.memory_search_coverage import search_observations
 
 T = TypeVar('T')
 
@@ -203,7 +204,10 @@ def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: 
     if not ids:
         return rows
     removed = deleted_ids(uid, ids, client=client, budget=budget)
-    return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
+    visible = [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
+    if len(visible) < len(rows) and (observed := search_observations()) is not None:
+        observed.hidden = True
+    return visible
 
 
 def removed_text_risk(uid: str, ids: set[str]) -> str | None:
