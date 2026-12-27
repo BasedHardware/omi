@@ -3,7 +3,6 @@ package chatsessionstore
 import (
 	"context"
 	"errors"
-	"math"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -25,7 +24,7 @@ func (s *Store) MobileMessages(ctx context.Context, call apix.Call, req chatsess
 			return err
 		}
 		scan := mobileScan(scope)
-		rows, _, _, err = scanHistory(tx, scan, req, false, math.MaxInt)
+		rows, _, _, err = scanHistory(tx, scan, req, false)
 		if err != nil {
 			return err
 		}

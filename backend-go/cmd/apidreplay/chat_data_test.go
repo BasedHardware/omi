@@ -67,3 +67,11 @@ func chatDirectory(t *testing.T, name string) *identitytoolkit.Service {
 	}
 	return service
 }
+
+func TestChatDesktopHistory(t *testing.T) {
+	records := pythonRecords(t)
+	replay(t, unpackCases(t, "chat-desktop"), func(_ *testing.T, e env) apix.Unit {
+		s := chatsessionstore.New(e.Docs, e.Clock, nil, nil)
+		return chatsessions.Unit(s, s)
+	}, func(deps *apitest.Deps) { deps.RecordsActivity = records })
+}

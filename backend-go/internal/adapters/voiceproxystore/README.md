@@ -9,3 +9,4 @@
 | Concurrent model requests share one fetch. A warm failure preserves the pick and timestamps. | `TestDailyModelPickSingleFlightAndStaleRecovery` |
 | Draft wire vectors run through the mounted HTTP shell on Firestore and Redis, with Artificial Analysis on loopback. | `TestSliceOneDraftCases` |
 | Lead agent selection uses an owner-filtered credential lookup after reading the user pointer. Unsupported app keys are distinguished from manually named keys. | `TestVoiceInbox` in cmd/apidreplay |
+| Hosted choices use the newest live receiver. The switch is checked on each request and leaves hosted status visible when off. | `TestVoiceInbox` in cmd/apidreplay, `TestLeadAgentSwitchIsReadPerRequest` |

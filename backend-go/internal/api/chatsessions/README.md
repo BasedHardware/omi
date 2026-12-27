@@ -7,6 +7,19 @@
 | Session scope takes priority. A reconcile cursor must be a single document ID. | `TestDecodeHistoryValidation`, adapter `TestHistoryOffsetReconcileAndCount` |
 | UTC timestamps use the Python wire precision. | `TestTimestampUsesPythonMicroseconds` |
 
+## Desktop history
+
+`TestChatDesktopHistory` in cmd/apidreplay compares the existing desktop
+GET against Python at offset 4,950 with a 100-message page. One case
+contains 5,050 visible messages. The other adds an automatic message and
+a reported message. Refresh `chat-desktop.tar.gz` with the
+`chat-data` recorder. The offset and limit count visible messages. Only
+reported rows consume the extra 1,000 rows of slack. At that ceiling
+Python can return a partial page. Desktop Go fails with 503 because
+this response has no continuation field and a short page signals EOF.
+`TestDesktopSlackExhaustionDoesNotSignalEndOfHistory` covers this case.
+Reconciliation keeps its separate cursor and scan budget.
+
 ## Mobile chat records
 
 The separately selectable `chat-data` unit serves history, shared links,
@@ -48,20 +61,10 @@ mechanism can accept it. Validation and outbox budgets cover the largest
 bounded models including escaped Unicode. Share IDs have no model limit.
 The Go share and save handlers cap bodies at 1 MiB.
 
-Three recordings need extra setup during refresh. Keep them separate from
-the ordinary recorder batch, then rebuild the combined manifest with
-`parity.port_goldens.snapshot.write_manifest`.
-
-- For `blocks-history-old` and `blocks-history-boundary`, seed the local
-  emulator project `demo-chat-history` before recording. Set
-  `omi_flags_meta/state` to version 1 and `omi_flags/free-history-30d`
-  to active with rollout_percentage 100 and payload from
-  `given.history_payload`. Both clocks use the case instant. The first
-  capture is 31 days old and the second is exactly 30 days old.
-- For `blocks-read-error`, run `parity.port_goldens.app.run_case` in an
-  isolated process with an emitter that raises Firestore PermissionDenied
-  on DocumentReference.get when the path ends with `given.refuse_read`.
-  The Go replay refuses that path at the emulator proxy.
+The recorder seeds the free-history flag in the case's emulator project
+for both 30-day boundary cases. For the read-error case it refuses the
+document lookup named by `given.refuse_read`. The Go replay refuses that
+path at the emulator proxy.
 
 A future rollout needs the session and message indexes on plugin_id and
 descending created_at,

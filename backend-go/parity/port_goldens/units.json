@@ -23,6 +23,7 @@
         "backend/utils/task_intelligence/chat_first_eligibility.py"
       ],
       "routes": [
+        "GET /v2/desktop/messages",
         "GET /v2/messages",
         "GET /v2/messages/shared/{token}",
         "POST /v1/chat-first/blocks/validate",
@@ -251,6 +252,10 @@
       "python_sources": [
         "backend/routers/voice_inbox.py",
         "backend/database/lead_agent.py",
+        "backend/database/button_agents.py",
+        "backend/database/mcp_oauth.py",
+        "backend/config/agent_handoff.py",
+        "backend/config/refactor_modes.py",
         "backend/config/mcp_agents.py",
         "backend/utils/voice_inbox_guide.py",
         "backend/utils/other/endpoints.py"

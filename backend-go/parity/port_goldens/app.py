@@ -603,7 +603,10 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
 
         install_firestore_meter()
         _count_query_shape(cost)
-        app, fake_redis = _hermetic_app(project, stub, blocked, unit, given.get('env'))
+        env = given.get('env')
+        if unit == 'chat-data' and given.get('history_payload'):
+            env = {**(env or {}), 'OMI_FLAGS_FIRESTORE_PROJECT': project}
+        app, fake_redis = _hermetic_app(project, stub, blocked, unit, env)
 
         if unit == 'memory-list' and ['Authorization', 'Bearer synthetic-owner'] in when['headers']:
             # Only the external token verifier is stubbed. Exercise the real owner check.
@@ -628,6 +631,15 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         seeded = time.time()
         emulator.clear()
         emulator.seed(given_documents(given))
+        if unit == 'chat-data' and given.get('history_payload'):
+            emulator.seed({
+                'omi_flags_meta/state': {'fields': {'version': {'integerValue': '1'}}},
+                'omi_flags/free-history-30d': {'fields': {
+                    'active': {'booleanValue': True},
+                    'rollout_percentage': {'integerValue': '100'},
+                    'payload': {'stringValue': given['history_payload']},
+                }},
+            })
         _seed_side_stores(given, fake_redis)
         before = emulator.dump()
         run = Run(case=case, project=project, app=app, fake_redis=fake_redis, emulator=emulator)
@@ -642,6 +654,18 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         baseline = set(threading.enumerate())
         started = time.time()
         with ExitStack() as stack:
+            if unit == 'chat-data' and given.get('refuse_read'):
+                from google.api_core.exceptions import PermissionDenied
+                from google.cloud.firestore_v1 import DocumentReference
+
+                get = DocumentReference.get
+
+                def guarded_get(ref, *args, **kwargs):
+                    if ref.path.endswith(given['refuse_read']):
+                        raise PermissionDenied('synthetic read refusal')
+                    return get(ref, *args, **kwargs)
+
+                stack.enter_context(patch.object(DocumentReference, 'get', guarded_get))
             if unit == 'messaging-proofs':
                 from database import messaging
 

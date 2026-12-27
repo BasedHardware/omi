@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -42,6 +43,10 @@ func historyScan(scope chatsessions.MessageScope) docstore.GroupScan {
 // Messages returns a page with offsets over visible rows.
 func (s *Store) Messages(ctx context.Context, call apix.Call, req chatsessions.MessageQuery) ([]chatsessions.Message, error) {
 	page, err := s.history(ctx, call, req, false)
+	if err == nil && page.HasMore {
+		// Desktop has no continuation field. Exhausted slack cannot establish EOF.
+		return nil, gatedHistory()
+	}
 	return page.Messages, err
 }
 
@@ -61,7 +66,7 @@ func (s *Store) history(ctx context.Context, call apix.Call, req chatsessions.Me
 			return cursorErr
 		}
 		var scanErr error
-		rows, page.NextCursor, page.HasMore, scanErr = scanHistory(tx, scan, req, reconcile, maxScanRows)
+		rows, page.NextCursor, page.HasMore, scanErr = scanHistory(tx, scan, req, reconcile)
 		return scanErr
 	})
 	if err != nil {
@@ -150,14 +155,16 @@ func (w *historyWindow) take(row docstore.ScanRow) bool {
 }
 
 func scanHistory(tx docstore.TenantReadTx, scan docstore.GroupScan, req chatsessions.MessageQuery,
-	reconcile bool, scanLimit int) ([]docstore.ScanRow, *string, bool, error) {
+	reconcile bool) ([]docstore.ScanRow, *string, bool, error) {
+	// Only reported rows spend the extra 1,000 reads. Saturate the sum for
+	// unbounded offsets without limiting the visible page or automatic prefix.
 	window := historyWindow{rows: make([]docstore.ScanRow, 0, req.Limit), limit: req.Limit, offset: req.Offset,
-		budget: min(req.Offset, scanLimit-req.Limit-1000) + req.Limit + 1000, reconcile: reconcile}
+		budget: min(req.Offset, math.MaxInt-req.Limit-1000) + req.Limit + 1000, reconcile: reconcile}
 	if reconcile {
 		window.budget = max(100, req.Limit*4)
 	}
-	for remaining := scanLimit; remaining > 0; remaining -= scan.Limit {
-		scan.Limit = min(remaining, window.batchLimit())
+	for {
+		scan.Limit = window.batchLimit()
 		rows, err := tx.ScanChildren(nil, scan)
 		if err != nil {
 			return nil, nil, false, err
@@ -166,7 +173,7 @@ func scanHistory(tx docstore.TenantReadTx, scan docstore.GroupScan, req chatsess
 			return window.rows, window.nextCursor, reconcile, nil
 		}
 		if window.budget == 0 {
-			return window.rows, window.nextCursor, reconcile, nil
+			return window.rows, window.nextCursor, true, nil
 		}
 		if len(rows) < scan.Limit {
 			return window.rows, window.nextCursor, false, nil
@@ -176,7 +183,6 @@ func scanHistory(tx docstore.TenantReadTx, scan docstore.GroupScan, req chatsess
 			return nil, nil, false, err
 		}
 	}
-	return nil, nil, false, gatedHistory()
 }
 
 func metadataObject(value any) map[string]any {

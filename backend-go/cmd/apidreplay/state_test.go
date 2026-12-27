@@ -147,7 +147,9 @@ func (e restEmulator) seed(t *testing.T, documents map[string]json.RawMessage) {
 		}
 		writes = append(writes, map[string]any{"update": map[string]any{"name": e.documents + "/" + path, "fields": doc.Fields}})
 	}
-	e.call(t, ":commit", map[string]any{"writes": writes})
+	for batch := range slices.Chunk(writes, 400) {
+		e.call(t, ":commit", map[string]any{"writes": batch})
+	}
 }
 
 // dump is every document, as the recorder's Emulator.dump: path to {"fields": ...}.
