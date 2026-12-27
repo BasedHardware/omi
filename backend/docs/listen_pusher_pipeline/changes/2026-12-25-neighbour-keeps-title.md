@@ -66,8 +66,14 @@ A merge by hand takes over the texts first and the recordings after that. It sto
 read. A deletion between the two leaves the source alone and looks for the merged conversation up to three times, three
 seconds apart, while it still knows the deleted words. After that the marker keeps it for the purge.
 
+A merge that is taken up again after its worker was lost gets its parts as they are stored, and decodes their lines to
+see whether one runs into deleted time. If a part's text is already erased or cannot be read, the part counts as two
+minutes longer than its end.
+
 A pass visits no conversation that already names the deletion, and it writes down what is left even when its time is up,
 so the next one goes on from there. It follows a conversation that was merged in between to where its lines are now. A
+merge by hand leaves no trace of that. Then the pass looks at every conversation around the deletion except those the
+marker lists as `compared`, which keep their title, summary and template results. A
 delete that is repeated keeps the unmarked lines of the first one: only its marker still knows them. If the first one
 could not read the words and the repeated one can, the exact lines take the place of the whole time (`exact`).
 
@@ -98,7 +104,7 @@ New fields, none of which holds readable text:
 | `v3_notes_void_before` | conversation | The content revision at which a deletion invalidated an earlier notes pass. A pass that read an older one stores nothing. |
 | `v3_rewrite_was_quiet` | conversation | These notes replace earlier ones. Holds the value `v3_quiet_repair` gets back when they are stored. |
 | `v3_beside_unmarked` | conversation | Deleted lines whose recording has no room for a mark, by id. The builder and the readers leave out exactly these lines; title and summary are withheld only while one of them is stored. An entry without ids is the whole time of a deleted conversation whose words nobody could read: readers cut it. |
-| `v3_beside_unchecked` | deletion marker | The recordings and the time whose conversations are still to be looked at, the lines without a mark, when the last line ended, later the ids of those left and of those nobody can compare any more. |
+| `v3_beside_unchecked` | deletion marker | The recordings and the time whose conversations are still to be looked at, the lines without a mark, when the last line ended, later the ids of those left, of those that were compared and of those nobody can compare any more. |
 | `v3_notes_beside` | deletion marker | The conversations to wake once the erasure is done. |
 | `v3_beside_deleted_spans` | recording | Deleted time on another recording of a neighbour. The outline skips it like `deleted_spans`. Sound and readers ignore it. |
 | `v3_deleted_lines` | recording | Deleted lines inside time a neighbour owns: id, time and a keyed hash. The outline skips them. |

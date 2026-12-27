@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from database import conversations as conversations_db
 from database import conversations_v3 as store
 from database import conversations_v3_beside_deletion as beside
 from database import conversations_v3_leases as leases
@@ -646,3 +647,154 @@ async def test_a_deleted_line_without_an_id_is_named_by_its_time(world, another)
     assert world.cards['kept'][UNMARKED] == [{'conversation_id': 'gone', 'start': at(12), 'end': at(20)}]
     marks = client.rows[path('conversations', 'live')].get(UNREAD_LINES) or []
     assert [mark['id'] for mark in marks] == (['live-25'] if another else [])
+
+
+def as_stored(row, level):
+    """The row as production keeps it: no list of lines, but packed text or bytes."""
+    row = {key: value for key, value in row.items() if key != 'claims_'}
+    stored = conversations_db.encode_conversation_for_write('u', {**row, 'data_protection_level': level}, level)
+    assert not isinstance(stored['transcript_segments'], list)
+    return stored
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+@pytest.mark.parametrize('side', ['source', 'target'])
+@pytest.mark.parametrize('last_line, clean', [(50, True), (62, False)])
+async def test_a_merge_taken_up_again_reads_the_lines_of_a_stored_row(
+    world, level, side, last_line, clean
+):  # noqa: F811
+    """Its worker was lost, so it gets the rows as they are stored. A line can run past the end of its conversation."""
+    compared = conversation('compared', 60, 95, [('live', 70, 95, OWN)], **{CLEAN_OF: ['gone', 'far']})
+    not_named = conversation('not named', 10, 55, [('live', 10, last_line, MORE)], **{CLEAN_OF: ['far']})
+    cut = {'conversation_id': 'gone', 'start': at(60), 'end': at(65)}
+    world.store([{**recording('live', (10, 95, OWN)), 'deleted_spans': [cut]}], [compared, not_named])
+    client = world.firestore()
+    rows = [as_stored(row, level) for row in (compared, not_named)]
+    client.rows.update({path('conversations', row['id']): deepcopy(row) for row in rows})
+    source, target = rows if side == 'target' else rows[::-1]
+    for _ in range(2):  # and again after another loss
+        store.transfer_claims('u', [source], {'id': target['id']}, resumed=True, firestore_client=client)
+        assert sorted(kept(client, target['id'])[CLEAN_OF]) == (['far', 'gone'] if clean else ['far'])
+    assert kept(client, source['id'])['v3_claims_transferred_to'] == target['id']
+
+
+@pytest.mark.parametrize('end, clean', [(55, False), (60, True)])
+async def test_a_source_whose_text_is_already_erased_counts_as_two_minutes_longer(world, end, clean):  # noqa: F811
+    compared = conversation('compared', 200, 230, [('live', 200, 230, OWN)], **{CLEAN_OF: ['gone']})
+    erased = conversation('erased', 10, end, [('live', 10, end, MORE)])
+    erased.update(transcript_segments=b'nothing to read', transcript_segments_compressed=True)
+    first = 174 if not clean else 180
+    cut = {'conversation_id': 'gone', 'start': at(first), 'end': at(190)}
+    world.store([{**recording('live', (10, 230, OWN)), 'deleted_spans': [cut]}], [compared, erased])
+    client = world.firestore()
+    store.transfer_claims('u', [erased], {'id': 'compared'}, resumed=True, firestore_client=client)
+    assert kept(client, 'compared')[CLEAN_OF] == (['gone'] if clean else [])
+
+
+async def test_a_transcript_outside_the_row_is_fetched_and_the_transfer_starts_again(world, monkeypatch):  # noqa: F811
+    from database import transcript_pointer
+
+    compared = conversation('compared', 70, 95, [('live', 70, 95, OWN)], **{CLEAN_OF: ['gone']})
+    far = conversation('far', 10, 55, [('live', 10, 62, MORE)])
+    cut = {'conversation_id': 'gone', 'start': at(60), 'end': at(65)}
+    world.store([{**recording('live', (10, 95, OWN)), 'deleted_spans': [cut]}], [compared, far])
+    client = world.firestore()
+    pointer, lines, fetched = {'blob': 'x'}, far['transcript_segments'], []
+    monkeypatch.setattr(transcript_pointer, '_ref', lambda uid, stored: 'x')
+    monkeypatch.setattr(transcript_pointer, '_memo_key', lambda uid, ref: ref)
+    monkeypatch.setattr(transcript_pointer, '_document_key', lambda uid, ref: ref)
+    monkeypatch.setattr(transcript_pointer, 'preload_pointer', lambda uid, stored: fetched.append(stored))
+
+    def decode(uid, stored, compressed):
+        if not fetched:
+            raise transcript_pointer.TranscriptPointerUnloaded(uid, stored)
+        return lines
+
+    monkeypatch.setattr(conversations_db, 'decode_transcript_segments_verified', decode)
+    source = {**far, 'transcript_segments': pointer}
+    store.transfer_claims('u', [source], {'id': 'compared'}, resumed=True, firestore_client=client)
+    assert fetched == [pointer] and kept(client, 'compared')[CLEAN_OF] == []
+
+
+# ---- a conversation that is left over, and nobody can tell where it went --------------------------------------
+
+
+def three_beside(world, **fields):
+    """On one recording: ``near`` three minutes before the deleted conversation, and ``other`` right after it."""
+    early, gone, late = (0, 30, 'boats are cheaper in spring'), (210, 260, GONE), (262, 300, MORE)
+    world.store(
+        [recording('live', early, gone, late)],
+        [
+            conversation('gone', 210, 260, [('live', *gone)]),
+            conversation('near', 0, 30, [('live', *early)], **fields),
+            conversation('other', 262, 300, [('live', *late)]),
+        ],
+    )
+    return world.firestore()
+
+
+@pytest.mark.parametrize('trace', ['none', 'a marker without a target'])
+@pytest.mark.parametrize('stops', [False, True], ids=['the look ends', 'the look breaks off'])
+async def test_a_card_that_was_compared_keeps_its_notes_when_another_is_lost(
+    world, monkeypatch, trace, stops
+):  # noqa: F811
+    """``other`` is being merged by hand during the deletion, so it stays on the marker. Then its row is gone."""
+    client = three_beside(world, apps_results=[{'app_id': 'template', 'content': 'made once'}])
+    kept(client, 'other').update(transcript_corrections_moved_to='joined', v3_process_pending=True)
+    monkeypatch.setattr(beside.time, 'sleep', lambda seconds: None)
+    before = deepcopy(kept(client, 'near'))
+
+    def broken_off(*_args):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        if stops:
+            patch.setattr(beside, '_clean', broken_off)
+            with pytest.raises(KeyboardInterrupt):
+                world.delete('gone', client=client)
+        else:
+            world.delete('gone', client=client)
+    owed = marker(client)[UNCHECKED]
+    assert owed['left'] == ['other'] and owed['compared'] == ['near'] and kept(client, 'near') == before
+    assert SECRET not in json.dumps(owed, default=str)
+    client.rows.pop(path('conversations', 'gone'), None)
+    later(client)
+    # ``joined`` has the lines by now, and ``other`` is still there. This look no longer knows the words.
+    row = {**deepcopy(kept(client, 'other')), 'id': 'joined'}
+    row.pop('transcript_corrections_moved_to')
+    client.rows[path('conversations', 'joined')] = row
+    assert finish(client) is False
+    assert marker(client)[UNCHECKED]['compared'] == ['near'] and kept(client, 'near') == before
+    client.rows.pop(path('conversations', 'other'))
+    kept(client, 'live')['claims'][-1]['conversation_id'] = 'joined'
+    if trace != 'none':
+        client.rows[path('deleted_conversations', 'other')] = {'kept_by_merge': True}
+    later(client)
+    assert finish(client) is True and kept(client, 'near') == before
+    assert not kept(client, 'joined')['structured'].get('title'), 'nobody compared this one'
+    assert UNCHECKED not in marker(client)
+
+
+async def test_a_card_nobody_compared_is_looked_at_when_another_is_lost(world, monkeypatch):  # noqa: F811
+    """The same, but the request ended before the comparison: the marker names none that was compared."""
+    two_devices(world, (51, 95, OWN), v3_process_pending=True)
+    client = world.firestore()
+    deleted_without_the_step(world, client)
+    marker(client)[UNCHECKED]['left'] = ['lost']
+    looked = []
+    real = beside._clean
+    monkeypatch.setattr(beside, '_clean', lambda tx, uid, ref, *a: looked.append(ref.id) or real(tx, uid, ref, *a))
+    finish(client)
+    assert looked == ['kept'] and 'compared' not in marker(client).get(UNCHECKED, {})
+
+
+async def test_more_conversations_than_are_read_stay_unchecked_when_none_shares_the_recording(
+    world, monkeypatch
+):  # noqa: F811
+    two_devices(world, (51, 95, OWN))
+    client = world.firestore()
+    deleted_without_the_step(world, client)
+    with monkeypatch.context() as full:
+        full.setattr(store, 'overlapping', lambda *a, **kw: None)
+        assert finish(client) is False
+    assert 'left' not in marker(client)[UNCHECKED]

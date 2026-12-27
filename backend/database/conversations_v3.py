@@ -4120,7 +4120,7 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
         parts = [{**row, **{key: stored_rows[row['id']].get(key) for key in MARKS_BESIDE}} for row in sources]
         markers = client.collection('users').document(uid).collection('deleted_conversations')
         merged = {**target_row, 'id': target['id']}
-        marks = merged_marks(tx, markers, merged, parts, {rid: snap.to_dict() or {} for rid, snap in records})
+        marks = merged_marks(tx, uid, markers, merged, parts, {rid: snap.to_dict() or {} for rid, snap in records})
         held = set()
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}
@@ -4147,7 +4147,8 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
             if snapshot.exists:
                 tx.update(coll.document(cid), {'v3_claims_transferred_to': target['id']})
 
-    transfer(client.transaction())
+    # A source is taken as it is stored when the merge is resumed: its transcript can lie outside the row.
+    transcript_pointer.run_preloaded_transactional(client, transfer)
 
 
 def outline_attempt(uid, token, fingerprint, source_ids=(), *, key='builder', preemptible=False, firestore_client=None):

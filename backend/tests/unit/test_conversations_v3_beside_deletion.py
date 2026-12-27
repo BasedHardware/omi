@@ -738,7 +738,7 @@ def test_a_merged_conversation_that_is_not_clean_itself_does_not_become_clean():
     live = {'live': {'deleted_spans': [{'conversation_id': 'gone', 'start': at(30), 'end': at(40)}]}}
     row = {'started_at': at(0), 'finished_at': at(50), 'v3_recording_ids': ['live']}
     source, mark = {**row, CLEAN_OF: ['gone']}, {'conversation_id': 'gone', 'ids': ['x'], 'start': at(1), 'end': at(2)}
-    merged = lambda target: beside.merged_marks(None, Markers(), target, [source], live)
+    merged = lambda target: beside.merged_marks(None, 'u', Markers(), target, [source], live)
     assert merged({**row, UNMARKED: [mark]}) == {}
     assert merged({**row, UNMARKED: [mark], CLEAN_OF: ['gone']}) == {}
     assert merged({**row, CLEAN_OF: ['other']}) == {}
@@ -768,7 +768,8 @@ def test_a_merge_does_not_vouch_for_a_part_that_was_never_compared(unchecked, cl
     joined = {'merge_metadata': {'source_conversation_ids': ['joined before']}}
     second = {'id': 'mac card', 'started_at': at(0), 'finished_at': at(50), 'v3_recording_ids': ['mac']}
     second['external_data'] = joined
-    marks = beside.merged_marks(None, Markers(gone=unchecked) if unchecked else Markers(), {}, [first, second], {})
+    markers = Markers(gone=unchecked) if unchecked else Markers()
+    marks = beside.merged_marks(None, 'u', markers, {}, [first, second], {})
     assert marks == ({CLEAN_OF: ['gone']} if clean else {})
 
 
@@ -1873,9 +1874,9 @@ def test_where_a_conversation_went_is_followed_to_the_end():
     where = lambda *cids: beside._now_in(
         user.collection('deleted_conversations'), user.collection('conversations'), cids, client=client
     )
-    assert where('here') == where('moved') == where('again', 'here') == where('joined') == {'here'}
-    assert where('loop') == where('deleted') == where('erased') == where() == set()
-    assert where('here', 'kept') is None and where('here', 'nobody') is None
+    assert where('here') == where('moved') == where('again', 'here') == where('joined') == ({'here'}, set())
+    assert where('loop') == where('deleted') == where('erased') == where() == (set(), set())
+    assert where('here', 'kept', 'nobody') == ({'here'}, {'kept', 'nobody'})
 
 
 @pytest.mark.parametrize('change', [{'deleted': True}, {'v3_claims_transferred_to': 'joined'}])

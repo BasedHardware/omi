@@ -14,7 +14,8 @@ from google.cloud import firestore
 import pytest
 
 from database import conversation_batch_purge_jobs as jobs
-from database.conversation_disclosure import UNCHECKED, UNREAD_LINES, WAITING_NOTES
+from database import conversations
+from database.conversation_disclosure import CLEAN_OF, UNCHECKED, UNREAD_LINES, WAITING_NOTES
 from database import conversation_tombstones as tombstones
 from database import conversations_v3 as v3
 from database import conversations_v3_beside_deletion as beside_deletion
@@ -353,6 +354,26 @@ def test_a_resumed_merge_moves_the_claim_of_a_source_deleted_meanwhile(monkeypat
     assert resume()
     row = _recording(cards).to_dict()
     assert _claim('merged', 0, 60) in row['claims'] and row[cuts.SEND_BLOCKED] == [] and 'deleted_spans' not in row
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+@pytest.mark.parametrize('last_line, clean', [(50, True), (64, False)])
+def test_a_resumed_merge_reads_the_lines_of_a_source_as_it_is_stored(monkeypatch, cards, level, last_line, clean):
+    """An earlier conversation was deleted right after this one, and a line can run past the end of its own."""
+    span = {'conversation_id': 'before', 'start': _at(62), 'end': _at(70)}
+    _rows(cards).document('rec').update({'deleted_spans': [span]})
+    resume = _sealed_merge(monkeypatch, cards, 'gone')
+    _rows(cards).document('merged').update({CLEAN_OF: ['before']})
+    line = {'id': 'a', 'text': 'the plan for monday', 'speaker': 'SPEAKER_00', 'is_user': False, 'start': 0.0}
+    source = {**_rows(cards).document('gone').get().to_dict(), 'data_protection_level': level}
+    source['transcript_segments'] = [{**line, 'end': float(last_line)}]
+    stored = conversations.encode_conversation_for_write(cards.uid, source, level)
+    assert not isinstance(stored['transcript_segments'], list)
+    _rows(cards).document('gone').set(stored)
+    assert resume()
+    assert _rows(cards).document('merged').get().to_dict().get(CLEAN_OF) == (['before'] if clean else [])
+    assert _claim('merged', 0, 60) in _recording(cards).to_dict()['claims']
+    assert not _rows(cards).document('gone').get().exists
 
 
 @pytest.mark.parametrize('old', [{'recording': True, 'deleted': True, 'claims': []}, None])

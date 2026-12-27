@@ -9,7 +9,8 @@ from typing import Any
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 
 from database import conversation_tombstones
-from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined, utc_datetime
+from utils.observability.fallback import record_fallback
 
 # The title of the row a Finish without speech leaves (utils/conversations/v3/silent_finish.py).
 NO_SPEECH_TITLE = 'No speech detected'
@@ -28,6 +29,35 @@ UNREAD_LINES = 'v3_deleted_lines'
 WAITING_NOTES = 'v3_notes_beside'
 # On a deletion marker: the conversations beside the deleted one still have to be looked at, all or those ``left``.
 UNCHECKED = 'v3_beside_unchecked'
+
+
+def unmarked_lines(row: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The entries of ``UNMARKED`` that say which lines they mean: by id, by a time, or both.
+
+    One that says neither hides nothing. The living words of the conversation must not go with it.
+    """
+    stored = row.get(UNMARKED)
+    if not stored:
+        return []
+    marks = stored if isinstance(stored, list) else [None]
+    found = []
+    for mark in marks:
+        if not isinstance(mark, dict):
+            continue
+        ids = mark['ids'] if isinstance(mark.get('ids'), list) else []
+        named = (
+            {'ids': known} if (known := [one for one in ids if isinstance(one, str) and one and '/' not in one]) else {}
+        )
+        whose = {'conversation_id': str(mark.get('conversation_id'))}
+        start, end = utc_datetime(mark.get('start')), utc_datetime(mark.get('end'))
+        if start is not None and end is not None and start < end:
+            said = {'text': mark['text']} if named and mark.get('text') else {}
+            found.append({**whose, **named, 'start': start, 'end': end, **said})
+        elif named:
+            found.append({**whose, **named})
+    if len(found) < len(marks):
+        record_fallback(component='other', from_mode='mark', to_mode='shown', reason='other', outcome='degraded')
+    return found
 
 
 @dataclass(frozen=True)

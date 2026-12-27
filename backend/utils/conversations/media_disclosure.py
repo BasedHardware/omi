@@ -12,11 +12,11 @@ from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
 from database.conversation_disclosure import (
     CLEAN_OF,
-    UNMARKED,
     disclose,
     project_intervals,
     recorded_no_speech,
     transcript_fits_card,
+    unmarked_lines,
 )
 from database.conversation_markers import (
     BATCH_READ_SECONDS,
@@ -189,14 +189,11 @@ def _unmarked(row: dict[str, Any]) -> tuple[set[str], list[_Window]]:
     """The deleted lines the card itself names: by id, or a whole time when their words could not be read."""
     ids: set[str] = set()
     times: list[_Window] = []
-    marks = row.get(UNMARKED)
-    if marks is not None and not isinstance(marks, list):
-        raise ValueError
-    for mark in marks or []:
-        if isinstance(mark, dict) and (named := _ids(mark.get('ids'))):
+    for mark in unmarked_lines(row):
+        if named := _ids(mark.get('ids')):
             ids |= named
         else:
-            times.append(_interval(mark))
+            times.append((mark['start'], mark['end']))
     return ids, times
 
 
