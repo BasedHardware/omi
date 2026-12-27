@@ -12,3 +12,4 @@ All reads and writes use the account deletion fence. Generation and data are che
 | Feedback commits its override before the Candidate effect and retries the effect on replay | `TestFeedbackReplaysCandidateEffectAfterCommit` |
 | Outcomes authorize Candidate, task, workstream and artifact links | `TestOutcomeFollowsCandidateTaskWorkstreamAndArtifact` |
 | Snapshots bind to the header device, reject older input and prune expired receipts | `TestSnapshotsStoreBoundDeviceAndRejectOldState` |
+| Redis state encodes the owner as Python does | `TestStateOwnerMatchesPythonJSON` |

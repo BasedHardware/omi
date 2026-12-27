@@ -258,6 +258,10 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
         else:
             os.environ.pop(name, None)
 
+    if unit == 'x-account' and env and 'X_OAUTH_SCOPES' in env:
+        # The X connector distinguishes an explicit empty scope from an unset one.
+        os.environ['X_OAUTH_SCOPES'] = env['X_OAUTH_SCOPES']
+
     import google.auth
     import google.auth.credentials
 
@@ -614,6 +618,12 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         baseline = set(threading.enumerate())
         started = time.time()
         with ExitStack() as stack:
+            if unit == 'x-account':
+                random = stack.enter_context(patch('utils.x_connector.secrets'))
+                random.token_bytes.side_effect = bytes
+                random.token_urlsafe.return_value = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+            if unit == 'task-oauth':
+                stack.enter_context(patch('secrets.token_urlsafe', return_value='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'))
             if unit == 'telemetry':
                 from database import csat
 

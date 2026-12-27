@@ -195,8 +195,12 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 	got := httptest.NewRecorder()
 	kit.Handler().ServeHTTP(got, request(t, c))
 	redisAfter := ownerKeys(ctx, t, rdb, uid)
+	if taskIntegrationCase(c.ID) {
+		oauthURLState(t, got, rdb, uid, c.ID, redisAfter)
+	}
 	finished := clock.System{}.Now()
 	after := emulator.dump(t)
+	taskConnectionID(t, c.ID, uid, after, want)
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
 	checkMemoryWire(t, c.ID, raw, got, want, in)

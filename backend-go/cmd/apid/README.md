@@ -126,6 +126,7 @@ allowlist before any client opens.
 | folders | 9 | 2 | 2 | 2 | 2 |
 | goals | 18 | 9 | 9 | 9 | 9 |
 | insights | 9 | 4 | 4 | 4 | 4 |
+| integration-writes | 3 | 0 | 0 | 0 | 0 |
 | integrations | 9 | 9 | 9 | 0 | 0 |
 | mcp-hosted | 9 | 9 | 3 | 9 | 3 |
 | mcp-metadata | 8 | 8 | 4 | 8 | 4 |
@@ -143,7 +144,9 @@ allowlist before any client opens.
 | synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |
 | synchttp-upload | 3 | 1 | 0 | 0 | 0 |
 | task-integrations-reads | 2 | 2 | 2 | 2 | 2 |
+| task-oauth | 1 | 0 | 0 | 0 | 0 |
 | task-presence | 1 | 1 | 0 | 1 | 0 |
+| task-settings | 3 | 0 | 0 | 0 | 0 |
 | telemetry | 22 | 7 | 7 | 7 | 7 |
 | updates | 12 | 12 | 12 | 12 | 12 |
 | usage-quota | 1 | 1 | 1 | 1 | 1 |
@@ -153,6 +156,7 @@ allowlist before any client opens.
 | users | 18 | 9 | 9 | 9 | 9 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |
+| x-account | 2 | 0 | 0 | 0 | 0 |
 
 The smoke script builds Dockerfile.apid and compares the host and container
 JSON byte for byte for both inventories and the read allowlist (every unit with a

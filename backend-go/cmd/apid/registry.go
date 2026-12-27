@@ -127,6 +127,14 @@ func (b *batch) accountReads() (apix.Unit, error) {
 
 func (b *batch) sttAvailability() (apix.Unit, error) { return transcribehttp.AvailabilityUnit() }
 
+func (b *batch) taskOAuth() (apix.Unit, error) {
+	return taskintegrations.OAuthUnit(taskintegrationsstore.OAuthStates{Redis: b.redis}, clock.System{}, os.Getenv), nil
+}
+
+func (b *batch) taskSettings() (apix.Unit, error) {
+	return taskintegrations.SettingsUnit(taskintegrationsstore.New(b.docs, nil, nil, nil), clock.System{}), nil
+}
+
 func (b *batch) taskIntegrationReads() (apix.Unit, error) {
 	return taskintegrations.ReadsUnit(taskintegrationsstore.New(b.docs, nil, nil, nil))
 }

@@ -69,6 +69,20 @@
       ],
       "routes": []
     },
+    "integration-writes": {
+      "python_sources": [
+        "backend/routers/integrations.py",
+        "backend/utils/integrations_registry.py",
+        "backend/database/users.py",
+        "backend/database/live_account_writes.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "DELETE /v1/integrations/{app_key}",
+        "PUT /v1/integrations/apple-health/sync",
+        "PUT /v1/integrations/{app_key}"
+      ]
+    },
     "memory-history": {
       "python_sources": [
         "backend/routers/memories.py",
@@ -137,6 +151,39 @@
       ],
       "routes": [
         "GET /memory/search"
+      ]
+    },
+    "task-oauth": {
+      "python_sources": [
+        "backend/routers/task_integrations.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/task-integrations/{app_key}/oauth-url"
+      ]
+    },
+    "task-settings": {
+      "python_sources": [
+        "backend/routers/task_integrations.py",
+        "backend/database/users.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "DELETE /v1/task-integrations/{app_key}",
+        "PUT /v1/task-integrations/default",
+        "PUT /v1/task-integrations/{app_key}"
+      ]
+    },
+    "x-account": {
+      "python_sources": [
+        "backend/routers/x_connector.py",
+        "backend/utils/x_connector.py",
+        "backend/database/users.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/x/oauth-url",
+        "POST /v1/x/disconnect"
       ]
     }
   },
