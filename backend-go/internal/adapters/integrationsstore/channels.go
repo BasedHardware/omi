@@ -20,7 +20,6 @@ func channelConfig(clk clock.Clock, lookup func(string) (string, bool)) (channel
 	if !ok {
 		stage = "local"
 	}
-	retire, _ := lookup("LADDER_V1_RETIRE_PRO_ALIAS_ENABLED")
 	cfg := ChannelConfig{Policies: make(map[string]integrations.ChannelPolicy), KillSwitchPath: path, stage: strings.ToLower(strings.TrimSpace(stage))}
 	if configured {
 		var rows map[string]json.RawMessage
@@ -39,7 +38,7 @@ func channelConfig(clk clock.Clock, lookup func(string) (string, bool)) (channel
 			cfg.Policies[name] = integrations.ChannelPolicy{Enabled: true, Owners: owners}
 		}
 	}
-	return channelPlans{clk, retire == "true"}, cfg
+	return channelPlans{clk}, cfg
 }
 
 func channelPolicy(name string, raw json.RawMessage) integrations.ChannelPolicy {
@@ -90,8 +89,7 @@ func stringList(raw json.RawMessage, dst *[]string) bool {
 }
 
 type channelPlans struct {
-	clock     clock.Clock
-	retirePro bool
+	clock clock.Clock
 }
 
 func (p channelPlans) Plan(_ context.Context, tx *docstore.Tx, owner string) (integrations.Plan, error) {
@@ -100,7 +98,8 @@ func (p channelPlans) Plan(_ context.Context, tx *docstore.Tx, owner string) (in
 		return integrations.Plan{}, err
 	}
 	now := p.clock.Now()
-	sub, err := rules.EffectiveSubscription(user, now, p.retirePro)
+	// The stored "pro" alias still counts: Python keeps it until the alias retirement ships.
+	sub, err := rules.EffectiveSubscription(user, now, false)
 	if err != nil {
 		return integrations.Plan{}, err
 	}
