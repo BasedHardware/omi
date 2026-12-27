@@ -34,7 +34,11 @@ func TestPreviewLimit(t *testing.T) {
 	if err != nil || day.Nil {
 		t.Fatalf("could not spend the allowance: %v", err)
 	}
-	t.Cleanup(func() { _, _ = redis.Do(context.Background(), "DEL", day.Str) })
+	t.Cleanup(func() {
+		if _, err := redis.Do(context.Background(), "DEL", day.Str); err != nil {
+			t.Error(err)
+		}
+	})
 	if s.allowPreview(ctx) {
 		t.Fatal("allowed a poll past the limit")
 	}
