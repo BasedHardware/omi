@@ -235,6 +235,18 @@ final class MemorySharingTests: XCTestCase {
     }
   }
 
+  func testWritesReferencingTheMemoryIndexAreRefused() async throws {
+    try await store()
+    for table in [
+      "memories_fts", "memories_fts_data", "main./* index */[Memories_FTS_Idx]",
+      "\"memories_fts_docsize\"", "`memories_fts_config`", "'memories_fts_content'",
+    ] {
+      let query = "INSERT INTO action_items (description) SELECT 'test' FROM \(table)"
+      let result = await answer("execute_sql", ["query": query])
+      XCTAssertEqual(result, "Error: SQL changes to memories are unavailable while some memories are excluded.", table)
+    }
+  }
+
   func testMemoryChangesWithoutExclusionsStillWork() async throws {
     let database = await RewindDatabase.shared.getDatabaseQueue()
     try await XCTUnwrap(database).write { db in

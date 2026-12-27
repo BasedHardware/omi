@@ -51,13 +51,14 @@ extension ChatToolExecutor {
   /// Match table names, including quoted identifiers, without treating a phrase in task text as a table.
   nonisolated static func referencesMemoryTable(_ query: String) -> Bool {
     guard query.range(of: "memories", options: .caseInsensitive) != nil else { return false }
-    let pattern = commentOutsideQuotes + #"|(\bmemories(?:_fts)?\b)"#
+    // FTS5 also stores the index in shadow tables with the same prefix.
+    let pattern = commentOutsideQuotes + #"|(\bmemories(?:\b|_fts))"#
     guard let scanner = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return true }
     return scanner.matches(in: query, range: NSRange(query.startIndex..., in: query)).contains { match in
       if match.range(at: 2).location != NSNotFound { return true }
       guard let quoted = Range(match.range(at: 1), in: query) else { return false }
       let identifier = query[quoted].dropFirst().dropLast().lowercased()
-      return identifier == "memories" || identifier == "memories_fts"
+      return identifier == "memories" || identifier.hasPrefix("memories_fts")
     }
   }
 
