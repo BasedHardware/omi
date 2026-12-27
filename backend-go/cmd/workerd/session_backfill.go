@@ -55,3 +55,24 @@ func validHold(w sessionAdmissionWire, m session.Metadata) bool {
 	_, err := time.Parse("2006-01", m.HoldPeriod)
 	return err == nil && m.HoldContent == w.ContentID && (m.HoldRelease == "" || m.HoldRelease == "trial" || m.HoldRelease == "conversion")
 }
+
+func (s sessionHTTP) closeBackfill(w http.ResponseWriter, r *http.Request, uid string) {
+	content, handle := r.PathValue("content"), r.PathValue("handle")
+	if !sessionstore.ValidBackfillAttempt(content, handle) {
+		batchComputeError(w, http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	var closed bool
+	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		var err error
+		closed, err = s.store.CloseBackfill(ctx, sc.Admitting(), content, handle)
+		return err
+	})
+	if err != nil {
+		batchComputeError(w, http.StatusServiceUnavailable)
+		return
+	}
+	writeBatchCompute(w, http.StatusOK, map[string]any{"schema": "backfill_close.v1", "content_id": content, "job_id": handle, "closed": closed})
+}

@@ -457,6 +457,8 @@ def _submit_admitted(uid, upload, total_files, lane, journal, byok=False, allowa
     try:
         return upload.submit(total_files, lane, send_by=admit_by, byok=byok, grant=grant, **journal)
     except go_session.AdmissionNotSent:
+        if getattr(upload, "parts_sent", False) is True:
+            raise
         batch_rollout.go_intake_deadline.inc()
         if external:
             batch_rollout.go_external_submit_deadline.inc()
@@ -769,6 +771,8 @@ async def admit_session_upload(
             logger.warning('event=go_session_submit outcome=error reason=%s', reason)
             raise
         if receipt is None:
+            if binding is not None:
+                await run_blocking(db_executor, binding.not_sent)
             return sync_unavailable_response('go_submit_not_sent')
         batch_rollout.go_intake_ok.inc()
         if repeats is not None and upload.covered:

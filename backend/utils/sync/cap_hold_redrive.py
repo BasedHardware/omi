@@ -270,6 +270,14 @@ async def _finish_rows(handoffs: list[Any], counts: dict, *, deadline: float | N
                 continue
             if await cap_hold_recovery.finish_handoff(uid, snap):
                 counts['handoffs_erased'] = counts.get('handoffs_erased', 0) + 1
+            # If admission won after a lost response, settle it first and
+            # resume the owner's request against any detached remainder.
+            if deadline is None:
+                row = snap.to_dict() or {}
+                if row.get('state') == 'batch_admitted' and row.get('cancel_job_id'):
+                    from utils.sync.owner_cancel_legacy import resume_cancel
+
+                    await run_blocking(storage_executor, resume_cancel, uid, row['cancel_job_id'])
         except Exception as error:
             logger.warning('event=cap_hold_redrive outcome=handoff_deferred exception_type=%s', type(error).__name__)
     return visited
@@ -287,7 +295,11 @@ async def recheck_opt_out(uid: str) -> None:
             if not rows or any(owner(snap, 'stt_cap_holds') != uid for snap in rows):
                 return
             # A partial decoder can set the marker before admission. Do not drive such a job here.
-            ready = [snap for snap in rows if (snap.to_dict() or {}).get('state') in {'awaiting_audio', 'retained'}]
+            ready = [
+                snap
+                for snap in rows
+                if (snap.to_dict() or {}).get('state') in {'awaiting_audio', 'awaiting_python', 'retained'}
+            ]
             visited = await _finish_rows(ready, {}, deadline=deadline)
             if visited < len(ready) or len(rows) < store.HANDOFF_PAGE:
                 return

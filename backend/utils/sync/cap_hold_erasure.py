@@ -118,13 +118,15 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
             or (row.get('partial_audio_blocked') and not prior.get('_requires_opt_out'))
         ):
             raise RuntimeError('audio handoff changed')
-    elif row.get('state') == 'retained' and (row.get('python_projected') is True or row.get('text_coverage') is True):
-        from utils.sync.cap_hold_reservations import private_cloud_sync_explicitly_disabled
+    elif row.get('state') in {'retained', 'awaiting_python'} and (
+        row.get('python_projected') is True or row.get('text_coverage') is True
+    ):
+        from utils.sync.cap_hold_reservations import python_release_allowed
 
         prior = row
         row = snapshot.reference.get(timeout=2, retry=None).to_dict() or {}
         if (
-            row.get('state') != 'retained'
+            row.get('state') != prior.get('state')
             or row.get('python_projected') != prior.get('python_projected')
             or row.get('text_coverage') != prior.get('text_coverage')
             or row.get('failed_reconciliation')
@@ -132,7 +134,8 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
             or row.get('batch_job_id') != prior.get('batch_job_id')
             or row.get('audio_path') != prior.get('audio_path')
             or row.get('audio_generation') != prior.get('audio_generation')
-            or (row.get('python_projected') and not private_cloud_sync_explicitly_disabled(uid))
+            or (row.get('python_conversation_ids') or []) != (prior.get('python_conversation_ids') or [])
+            or (row.get('python_projected') and not python_release_allowed(uid, row))
         ):
             raise RuntimeError('retained handoff or owner policy changed')
     elif row.get('cleanup_pending'):

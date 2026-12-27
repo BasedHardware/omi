@@ -484,7 +484,7 @@ async def test_hold_after_batch_projection_does_not_report_erasure_or_repeat_rec
     row, paths, objects, _, snapshot = artifacts
     row.update(state='batch_admitted', batch_job_id='bp_done')
     snapshot.id = 'synthetic'
-    monkeypatch.setattr(recovery.cap_hold_admission, 'handoff_projected', lambda *_: True)
+    monkeypatch.setattr(recovery.cap_hold_admission, 'projected_destinations', lambda *_: ())
 
     def retain(*args):
         row.update(state='retained', python_projected=True, settled=True)
@@ -779,3 +779,26 @@ async def test_opt_out_after_covered_retention_rechecks_owner_and_hold(artifacts
     await redrive.recheck_opt_out('synthetic')
     assert not objects
     snapshot.reference.delete.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_python_release_requires_every_linked_deletion_twice(monkeypatch, artifacts):
+    from database import conversation_sources
+
+    row, paths, objects, _, snapshot = artifacts
+    row.update(
+        state='awaiting_python',
+        settled=True,
+        python_projected=True,
+        batch_job_id='bp_job',
+        python_full_source=True,
+        python_conversation_ids=['a', 'b'],
+    )
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'private_cloud_sync_explicitly_disabled', lambda uid: False)
+    markers = Mock(side_effect=[{'a'}, {'a', 'b'}, {'b'}, {'a', 'b'}, {'a', 'b'}])
+    monkeypatch.setattr(conversation_sources, 'deletions_carried_out', markers)
+    for _ in range(2):
+        assert not await recovery.finish_handoff('synthetic', snapshot, row)
+        assert objects == paths
+    assert await recovery.finish_handoff('synthetic', snapshot, row)
+    assert not objects

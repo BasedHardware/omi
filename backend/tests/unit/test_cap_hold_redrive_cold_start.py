@@ -194,3 +194,30 @@ async def test_opt_out_targets_only_owner_after_fresh_check(monkeypatch, policy,
         page.assert_called_once_with('synthetic', None)
     else:
         page.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_sweep_resumes_python_after_retention_and_interrupted_owner_erase(monkeypatch):
+    from utils.sync import cap_hold_recovery as recovery
+    from unittest.mock import Mock
+
+    redrive = cap_hold_redrive
+    row = dict(
+        state='awaiting_python', settled=True, python_projected=True, batch_job_id='bp_done', audio_opt_out_pending=True
+    )
+    snap = SimpleNamespace(reference=SimpleNamespace(path='users/synthetic/stt_cap_holds/source'), to_dict=row.copy)
+    monkeypatch.setattr(
+        redrive.store,
+        'discover',
+        lambda kind, **kw: [snap] if kind == 'awaiting_audio' and row['state'] in redrive.store.KINDS[kind][1] else [],
+    )
+    monkeypatch.setattr(redrive, '_schedule_fleet_snapshot', lambda: None)
+    monkeypatch.setattr(redrive, 'enabled', lambda: True)
+    monkeypatch.setattr(redrive, 'execution_admission_configured', lambda: False)
+    monkeypatch.setattr(redrive, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'private_cloud_sync_explicitly_disabled', lambda uid: True)
+    erase = Mock(side_effect=[TimeoutError(), True])
+    monkeypatch.setattr(recovery, '_erase_after_processing', erase)
+    assert 'handoffs_erased' not in await redrive.sweep()
+    assert (await redrive.sweep())['handoffs_erased'] == 1
+    assert erase.call_count == 2 and 'awaiting_python' not in redrive.store.PENDING_STATES

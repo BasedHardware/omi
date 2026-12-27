@@ -420,7 +420,23 @@ def refresh_cut(uid: str, snapshot: Any, handle: str, receipt: dict) -> bool:
     return backfill_usage.publish(get_firestore_client(), uid, refresh)
 
 
-def retain_python(uid: str, snapshot: Any, handle: str) -> bool:
+def python_release_allowed(uid: str, row: dict) -> bool:
+    from database.conversation_sources import deletions_carried_out
+
+    if private_cloud_sync_explicitly_disabled(uid):
+        return True
+    ids = row.get('python_conversation_ids')
+    return (
+        row.get('python_full_source') is True
+        and not row.get('text_coverage')
+        and isinstance(ids, list)
+        and bool(ids)
+        and all(isinstance(cid, str) and cid for cid in ids)
+        and deletions_carried_out(uid, set(ids)) == set(ids)
+    )
+
+
+def retain_python(uid: str, snapshot: Any, handle: str, ids: tuple[str, ...]) -> bool:
     # Usage was delivered by projection. No Go audio receipt exists for this job.
     release_projected(uid, snapshot.id, handle)
 
@@ -431,9 +447,10 @@ def retain_python(uid: str, snapshot: Any, handle: str) -> bool:
         tx.update(
             snapshot.reference,
             {
-                'state': 'retained',
+                'state': 'awaiting_python',
                 'next_attempt_at': RETAINED_NEXT_ATTEMPT_AT,
                 'python_projected': True,
+                'python_conversation_ids': list(ids) if row.get('python_full_source') is True else [],
                 'audio_opt_out_pending': True,
                 'settled': True,
             },
