@@ -12,6 +12,8 @@ from utils.log_sanitizer import describe_error
 
 SAID = 'my sister is moving out on Friday'
 BACKEND = Path(__file__).resolve().parents[2]
+FOLDERS = ('database', 'routers', 'services', 'utils')
+PARTS = 10
 
 
 def _refused(model, **fields) -> ValidationError:
@@ -65,22 +67,28 @@ def _raw_error_logs(path: Path) -> list[int]:
     """Lines that log the caught error itself right after building a model from a stored record."""
     found = []
     source = path.read_text()
-    if not any(sign in source for sign in ('(**', 'model_validate', 'deserialize_conversation')):
+    if 'logger.' not in source or not any(
+        sign in source for sign in ('**', 'model_validate', 'deserialize_conversation')
+    ):
         return found
     for block in ast.walk(ast.parse(source)):
         if not isinstance(block, ast.Try) or not any(_builds_a_model(step) for step in block.body):
             continue
         for handler in block.handlers:
             for call in ast.walk(handler):
-                if isinstance(call, ast.Call) and ast.unparse(call.func).startswith('logger.'):
+                if isinstance(call, ast.Call) and _name(getattr(call.func, 'value', None)) == 'logger':
                     if any(_shows(argument, handler.name) for argument in call.args):
                         found.append(call.lineno)
     return found
 
 
+def _name(node: ast.AST | None) -> str:
+    return getattr(node, 'attr', None) or getattr(node, 'id', None) or ''
+
+
 def _builds_a_model(step: ast.stmt) -> bool:
     for call in (node for node in ast.walk(step) if isinstance(node, ast.Call)):
-        name = ast.unparse(call.func).rsplit('.', 1)[-1]
+        name = _name(call.func)
         if name in ('model_validate', 'deserialize_conversation'):
             return True
         if name[:1].isupper() and any(keyword.arg is None for keyword in call.keywords):
@@ -95,13 +103,10 @@ def _shows(node: ast.AST, name: str | None) -> bool:
     return isinstance(node, ast.JoinedStr) and any(_shows(part, name) for part in node.values)
 
 
-@pytest.mark.parametrize('folder', ['database', 'routers', 'services', 'utils'])
-def test_no_reader_logs_the_error_of_a_stored_record_as_it_is(folder):
-    raw = {
-        str(path.relative_to(BACKEND)): lines
-        for path in (BACKEND / folder).rglob('*.py')
-        if (lines := _raw_error_logs(path))
-    }
+@pytest.mark.parametrize('part', range(PARTS))
+def test_no_reader_logs_the_error_of_a_stored_record_as_it_is(part):
+    readers = sorted(path for folder in FOLDERS for path in (BACKEND / folder).rglob('*.py'))
+    raw = {str(path.relative_to(BACKEND)): lines for path in readers[part::PARTS] if (lines := _raw_error_logs(path))}
     assert raw == {}
 
 
