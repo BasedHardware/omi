@@ -323,7 +323,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _sortedSource = _allWals;
     _sortedViewRevision = sortRevision;
     _sortedInput = [for (final wal in _allWals) (wal, wal.timerStart)];
-    final list = List<Wal>.from(_allWals);
+    final list = _allWals.where((wal) => !wal.isRingMarker).toList();
     list.sort((a, b) => b.timerStart.compareTo(a.timerStart));
     _sortedCache = list;
     return list;

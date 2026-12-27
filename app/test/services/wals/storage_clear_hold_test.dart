@@ -296,7 +296,12 @@ void main() {
       final amounts = StorageAmounts.of(markers);
       expect(amounts.allCount, 2);
       expect(amounts.allSeconds, 0);
-      expect(amounts.unconfirmedCount, 0);
+      expect(amounts.unconfirmedCount, 2);
+      expect(amounts.unconfirmedSeconds, 0);
+      final raw = wal(WalStatus.synced)..filePath = 'custody_empty_${'a' * 64}.ring-empty';
+      final empty = wal(WalStatus.synced)..filePath = 'custody_empty_01234567-89ab-4cde-8abc-0123456789ab.ring-empty';
+      expect(StorageAmounts.of([empty]).unconfirmedCount, 0);
+      expect(StorageAmounts.of([raw]).unconfirmedCount, 1);
       expect(amounts.unuploadedCount, 0);
       expect(amounts.uploadedCount, 0);
       for (final scope in StorageClearScope.values) {

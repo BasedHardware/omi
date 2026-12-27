@@ -287,7 +287,6 @@ extension _WalJobCompletion on LocalWalSyncImpl {
               // clearing. Retire it to a terminal state instead, the way an
               // out-of-window rejection already does. The file stays on disk.
               final permanentInput = !admissionPaced && syncJobFailureIsPermanent(s);
-              final exhausted = <String?>[];
               for (final w in members) {
                 if (!_stillUploadedUnder(w, jobId)) continue;
                 changed = true;
@@ -306,7 +305,7 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                       unawaited(_uploadGate.deferFailedHold(w.filePath));
                     } else {
                       w.retryCount += 1;
-                      if (w.retryCount >= walMaxAutoRetries) exhausted.add(w.filePath);
+                      if (w.retryCount >= walMaxAutoRetries) w.deferAutomaticJobRetry(nowSecs);
                     }
                     w.lastRetryAt = nowSecs;
                   }
@@ -326,10 +325,6 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                   'failedHold': failedHold,
                   'retryCountBumped': !admissionPaced && !failedHold,
                 });
-              }
-              if (exhausted.isNotEmpty) {
-                await _uploadGate.deferExhaustedJob(exhausted);
-                if (!_isCurrent(generation)) return resp;
               }
             }
             break;

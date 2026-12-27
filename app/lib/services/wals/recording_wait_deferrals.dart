@@ -392,28 +392,6 @@ class RecordingWaitDeferrals {
     if (expired503 > 0) onExpired503?.call(expired503, parked: !retry503);
   }
 
-  /// Reconnecting cannot fix an exhausted processing job. Pace its files
-  /// independently of the network retry budget. This is neither a 503 nor
-  /// permission to displace an existing refusal, account hold or daily probe.
-  Future<void> deferExhaustedJob(Iterable<String?> files) async {
-    _loadOwner();
-    final now = _now().millisecondsSinceEpoch;
-    const delay = maxServerWaitSeconds;
-    var changed = false;
-    for (final file in files) {
-      final name = key(filePath: file);
-      if (name == null) continue;
-      final id = _storageKey(name);
-      final previous = _waits[id];
-      if (previous != null && (previous.deadlineMs == _parked || previous.deadlineMs >= now + delay * 1000)) continue;
-      _waits[id] = (deadlineMs: now + delay * 1000, baseSeconds: delay, firstMs: previous?.firstMs ?? now);
-      changed = true;
-    }
-    if (!changed) return;
-    _recomputeMaxDeadline();
-    await _save();
-  }
-
   bool failedHold(String? key) {
     if (key == null) return false;
     _loadOwner();

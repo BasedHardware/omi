@@ -281,6 +281,7 @@ class Wal implements CustodyIndexRow {
     // A row that returns to custody is no longer released by its transcript; the next release decides.
     if (value != WalStatus.synced && _audioEvidence == WalAudioEvidence.transcriptOnly) _audioEvidence = null;
     if (value != WalStatus.miss) {
+      _autoJobRetryAt = 0;
       _recordWaitCopy = false;
       _recordWaitLongAnswers = 0;
       _recordWaitUntil = 0;
@@ -801,6 +802,18 @@ class Wal implements CustodyIndexRow {
     _changed();
   }
 
+  // Only automatic retries wait after exhausted processing failures. Reopening
+  // the app or reconnecting resets the network budget, not this per-file clock.
+  int _autoJobRetryAt;
+  int get autoJobRetryAt => _autoJobRetryAt;
+  static const _jobPause = 30 * 60;
+  bool jobRetryPaused(int now) => _autoJobRetryAt > now && _autoJobRetryAt - now <= _jobPause;
+  void deferAutomaticJobRetry(int now) {
+    _changing();
+    _autoJobRetryAt = now + _jobPause;
+    _changed();
+  }
+
   /// Number of sync retry attempts for this WAL.
   int _retryCount;
   int get retryCount => _retryCount;
@@ -1259,6 +1272,11 @@ class Wal implements CustodyIndexRow {
 
   /// Fresh budget for transient failures. Refusals use their separate clock.
   void prepareManualRetry() {
+    if (_autoJobRetryAt != 0) {
+      _changing();
+      _autoJobRetryAt = 0;
+      _changed();
+    }
     retryCount = 0;
     lastRetryAt = 0;
   }
@@ -1315,6 +1333,7 @@ class Wal implements CustodyIndexRow {
     Geolocation? geolocation,
     int retryCount = 0,
     int lastRetryAt = 0,
+    int autoJobRetryAt = 0,
     String? lastDiagnosticReceipt,
     String? jobId,
     int uploadedAt = 0,
@@ -1385,6 +1404,7 @@ class Wal implements CustodyIndexRow {
         _geolocation = geolocation,
         _retryCount = retryCount,
         _lastRetryAt = lastRetryAt,
+        _autoJobRetryAt = autoJobRetryAt,
         _lastDiagnosticReceipt = lastDiagnosticReceipt,
         _jobId = jobId,
         _uploadedAt = uploadedAt,
@@ -1485,6 +1505,7 @@ class Wal implements CustodyIndexRow {
           : null,
       retryCount: json['retry_count'] ?? 0,
       lastRetryAt: json['last_retry_at'] ?? 0,
+      autoJobRetryAt: json['auto_job_retry_at'] ?? 0,
       lastDiagnosticReceipt: json['last_diagnostic_receipt'] as String?,
       jobId: json['job_id'] ?? json['syncJobId'],
       uploadedAt: json['uploaded_at'] ?? 0,
@@ -1580,6 +1601,7 @@ class Wal implements CustodyIndexRow {
       'geolocation': geolocation?.toJson(),
       'retry_count': retryCount,
       'last_retry_at': lastRetryAt,
+      if (autoJobRetryAt > 0) 'auto_job_retry_at': autoJobRetryAt,
       if (lastDiagnosticReceipt != null) 'last_diagnostic_receipt': lastDiagnosticReceipt,
       'job_id': jobId,
       'uploaded_at': uploadedAt,
@@ -1672,6 +1694,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, identityHashCode(geolocation));
     h = _mixFingerprint(h, retryCount);
     h = _mixFingerprint(h, lastRetryAt);
+    h = _mixFingerprint(h, autoJobRetryAt);
     h = _mixFingerprint(h, lastDiagnosticReceipt?.hashCode ?? 0);
     h = _mixFingerprint(h, jobId?.hashCode ?? 0);
     h = _mixFingerprint(h, uploadedAt);

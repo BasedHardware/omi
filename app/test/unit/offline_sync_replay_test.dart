@@ -4,6 +4,8 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:omi/providers/synced_history_pager.dart' show walDisplaySynced;
+import 'package:omi/services/wals/wal_history_summary.dart' show countColdHistory;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -385,6 +387,12 @@ void main() {
           5: Uint8List.fromList([1, 2, 3])
         });
     final stored = File('${dir.path}/${marker.filePath}');
+    final history = countColdHistory([marker]);
+    expect(history.syncedRows, 0);
+    expect(history.amounts.unconfirmedCount, 1);
+    expect(walDisplaySynced(marker), isFalse);
+    await ledger.deleteWal(marker);
+    expect(stored.existsSync(), isTrue);
     marker.status = WalStatus.miss;
     await ledger.deleteAllPendingWals();
     await ledger.deleteAllSyncedWals();

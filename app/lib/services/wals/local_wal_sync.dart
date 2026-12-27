@@ -3503,7 +3503,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
                       wal.filePath!.split('/').last),
         )
         .singleOrNull;
-    if (target == null) {
+    if (target == null || target.isRingMarker) {
       _notifyUpdated(generation);
       return null;
     }

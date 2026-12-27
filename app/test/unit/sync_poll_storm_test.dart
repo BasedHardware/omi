@@ -20,7 +20,6 @@ import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/sync_reconciler.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
-import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/wal_file_manager.dart';
@@ -91,21 +90,10 @@ void main() {
 
   test('partial failure paces exhausted files across network reset and restart without releasing audio', () async {
     SharedPreferencesUtil().uid = 'owner';
-    RecordingWaitDeferrals open() => RecordingWaitDeferrals(() => now, persist: true);
-    final waits = open();
-    await waits.defer({'wal:private.bin'}, null, park: true);
-    final gate = SyncUploadGate(
-      limiter: limiter,
-      clock: () => now,
-      uploader: uploadLocalFilesV2,
-      fairUseStatusLoader: () async => {'stage': 'none'},
-      recordingWaits: waits,
-    );
     final sync = LocalWalSyncImpl(
       _Listener(),
       now: () => now,
       persistWals: (_) async {},
-      uploadGate: gate,
       jobStatusFetcher: (_) async => SyncJobFetch(
           syncJobFetchOutcomeForStatusCode(200),
           SyncJobStatusResponse.fromJson({
@@ -124,12 +112,14 @@ void main() {
     expect(wal.status, WalStatus.miss);
     expect(sibling.status, WalStatus.miss);
     expect(await sync.resetExhaustedAutoRetries(), 1);
-    expect(open().isWaiting('wal:audio_1.bin'), isTrue);
-    expect(open().isWaiting('wal:audio_2.bin'), isFalse);
-    await waits.deferExhaustedJob(['private.bin']);
-    now = now.add(const Duration(minutes: 30));
-    expect(open().isWaiting('wal:audio_1.bin'), isFalse);
-    expect(open().isWaiting('wal:private.bin'), isTrue);
+    final restored = Wal.fromJson(wal.toJson());
+    final seconds = now.millisecondsSinceEpoch ~/ 1000;
+    expect(isAutoUploadEligible(restored, nowSeconds: seconds), isFalse);
+    expect(isAutoUploadEligible(sibling, nowSeconds: seconds), isTrue);
+    expect(isAutoUploadEligible(restored, nowSeconds: seconds + 1800), isTrue);
+    restored.prepareManualRetry();
+    expect(isAutoUploadEligible(restored, nowSeconds: seconds), isTrue);
+    expect(restored.status, WalStatus.miss);
   });
 
   test('reconnect wakes join one pass and completed passes are spaced, including transient retry', () async {

@@ -199,8 +199,6 @@ class SyncUploadGate {
   Future<void> settleFailedHold(String? filePath) =>
       _recordingWaits.settleFailedHold(RecordingWaitDeferrals.key(filePath: filePath));
 
-  Future<void> deferExhaustedJob(Iterable<String?> files) => _recordingWaits.deferExhaustedJob(files);
-
   bool get hasActiveRecordingWaits => _recordingWaits.hasActiveWaits;
 
   WalRefusalRecoveryDaily? takeRefusalRecovery() => _recordingWaits.takeRefusalRecovery();

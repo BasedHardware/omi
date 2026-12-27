@@ -130,7 +130,12 @@ class StorageAmounts {
       final seconds = _storageAudioSeconds(wal);
       allCount++;
       allSeconds += seconds;
-      if (wal.isRingMarker) continue;
+      if (wal.isRingMarker) {
+        // Only UUID receipts are known to contain no raw records. Content-addressed
+        // and unfamiliar legacy receipts may be the sole copy, with no known duration.
+        if (!_emptyReceipt.hasMatch(wal.fileBasename)) unconfirmedCount++;
+        continue;
+      }
       if (scope == StorageClearScope.uploaded) {
         uploadedCount++;
         uploadedSeconds += seconds;
@@ -230,6 +235,9 @@ class StorageAmounts {
   final int unconfirmedCount;
   final int unconfirmedSeconds;
 }
+
+final _emptyReceipt =
+    RegExp(r'^custody_empty_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.ring-empty$');
 
 // A receipt can carry the source interval even though it holds no playable audio.
 int _storageAudioSeconds(Wal wal) => !wal.isRingMarker && wal.seconds > 0 ? wal.seconds : 0;

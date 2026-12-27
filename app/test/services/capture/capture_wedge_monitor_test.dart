@@ -1043,15 +1043,12 @@ void main() {
       expect(monitor.visiblePrompt?.trigger, CaptureWedgeMonitor.triggerStorageAtRisk);
       expect(forEvent('Capture Wedge Detected'), hasLength(2));
       monitor.onUploadCompleted();
+      monitor.observeWalBacklog(pendingCount: 1, oldestPendingAt: now);
+      expect(monitor.uploadStall, isNull);
+      expect(monitor.visiblePrompt?.trigger, CaptureWedgeMonitor.triggerStorageAtRisk);
       monitor.observeWalBacklog(pendingCount: 0, oldestPendingAt: null);
-      expect(
-        forEvent('Capture Recovery Resolved').map((event) => event['trigger']),
-        containsAll([CaptureWedgeMonitor.triggerUploadSilence, CaptureWedgeMonitor.triggerStorageAtRisk]),
-      );
-      expect(forEvent('Capture Recovery Resolved'), hasLength(2));
-      // The episodes resolved, but upload progress proves nothing about the
-      // disk: the storage ROW — what Activity and the bell read — must survive
-      // while the retention risk keeps refusing recordings.
+      expect(forEvent('Capture Recovery Resolved').map((event) => event['trigger']),
+          [CaptureWedgeMonitor.triggerUploadSilence]);
       expect(monitor.storageAtRisk, isNotNull, reason: 'upload progress must not clear the storage row');
       expect(monitor.hasCaptureAttention, isTrue);
       expect(monitor.hasUnseenCaptureAttention.value, isTrue, reason: 'the bell keeps warning about the disk');

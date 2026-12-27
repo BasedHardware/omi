@@ -1138,7 +1138,8 @@ class CaptureWedgeMonitor extends ChangeNotifier {
       return;
     }
     if (state.episode == null && state.telemetryEpisode == null) return;
-    for (final episode in [state.episode, if (!bleIngressOnly) state.telemetryEpisode]) {
+    final keepStorage = deviceId == localWalDeviceId && state.episode?.trigger == triggerStorageAtRisk;
+    for (final episode in [if (!keepStorage) state.episode, if (!bleIngressOnly) state.telemetryEpisode]) {
       if (episode != null && _now().difference(episode.declaredAt) <= resolveWindow) {
         _safeTrack('Capture Recovery Resolved', {'source': episode.source, 'trigger': episode.trigger});
         final operationId = episode.telemetryOperationId;
@@ -1155,7 +1156,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
         }
       }
     }
-    state.episode = null;
+    if (!keepStorage) state.episode = null;
     if (bleIngressOnly) {
       state.zeroByteSessionEnds.clear();
       state.rapidDropEnds.clear();
