@@ -1,3 +1,4 @@
+import logging
 from unittest.mock import MagicMock, patch
 
 from database import firestore_cache as fc
@@ -149,3 +150,24 @@ def test_get_or_fetch_returns_payload_when_fetch_metric_raises(monkeypatch):
         fcm.FIRESTORE_CACHE_FETCH_SECONDS, 'labels', side_effect=RuntimeError('Prometheus registry broken')
     ):
         assert fc.get_or_fetch(policy, 'uid_1', lambda: {'value': 'from-firestore'}) == {'value': 'from-firestore'}
+
+
+def test_metric_failure_logs_once_per_exception_type(caplog):
+    # A broken registry must not emit a traceback per cache event: the first
+    # failure of each (operation, exception type) logs with exc_info, repeats
+    # of the same type are suppressed, a different type logs again. Callers
+    # never see the exception either way.
+    fcm._logged_metric_failures.clear()
+    try:
+        with caplog.at_level(logging.WARNING, logger='database.firestore_cache_metrics'):
+            with patch.object(fcm.FIRESTORE_CACHE_REQUESTS, 'labels', side_effect=RuntimeError('registry broken')):
+                fcm.record_request('user_profile', 'hit')
+                fcm.record_request('user_profile', 'hit')
+            with patch.object(fcm.FIRESTORE_CACHE_REQUESTS, 'labels', side_effect=ValueError('bad label')):
+                fcm.record_request('user_profile', 'hit')
+        records = [r for r in caplog.records if 'record_request failed' in r.getMessage()]
+        assert len(records) == 2
+        assert records[0].exc_info is not None and records[0].exc_info[0] is RuntimeError
+        assert records[1].exc_info is not None and records[1].exc_info[0] is ValueError
+    finally:
+        fcm._logged_metric_failures.clear()

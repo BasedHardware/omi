@@ -8,10 +8,27 @@ existing /metrics endpoint.
 
 import logging
 import math
+import threading
 
 from prometheus_client import Counter, Histogram
 
 logger = logging.getLogger(__name__)
+
+# (operation, exception type) pairs already logged with a traceback. A broken
+# Prometheus registry would otherwise emit one full traceback per cache event;
+# the first failure of each type stays visible, repeats are suppressed.
+_logged_metric_failures: set = set()
+_logged_metric_failures_lock = threading.Lock()
+
+
+def _log_metric_failure(operation: str, context: str, exc: Exception) -> None:
+    key = (operation, type(exc))
+    with _logged_metric_failures_lock:
+        if key in _logged_metric_failures:
+            return
+        _logged_metric_failures.add(key)
+    logger.warning('%s failed %s', operation, context, exc_info=(type(exc), exc, exc.__traceback__))
+
 
 FIRESTORE_CACHE_REQUESTS = Counter(
     'firestore_cache_requests_total',
@@ -43,8 +60,8 @@ def record_request(namespace: str, result: str) -> None:
         ns = str(namespace) if namespace is not None else 'unknown'
         res = str(result) if result is not None else 'unknown'
         FIRESTORE_CACHE_REQUESTS.labels(namespace=ns, result=res).inc()
-    except Exception:
-        logger.warning('record_request failed namespace=%s result=%s', namespace, result, exc_info=True)
+    except Exception as exc:
+        _log_metric_failure('record_request', f'namespace={namespace} result={result}', exc)
 
 
 def observe_fetch(namespace: str, seconds: float) -> None:
@@ -58,8 +75,8 @@ def observe_fetch(namespace: str, seconds: float) -> None:
         if math.isnan(sec) or math.isinf(sec) or sec < 0:
             return
         FIRESTORE_CACHE_FETCH_SECONDS.labels(namespace=ns).observe(sec)
-    except Exception:
-        logger.warning('observe_fetch failed namespace=%s seconds=%s', namespace, seconds, exc_info=True)
+    except Exception as exc:
+        _log_metric_failure('observe_fetch', f'namespace={namespace} seconds={seconds}', exc)
 
 
 def observe_payload(namespace: str, payload_bytes: int) -> None:
@@ -73,5 +90,5 @@ def observe_payload(namespace: str, payload_bytes: int) -> None:
         if p_bytes < 0:
             return
         FIRESTORE_CACHE_PAYLOAD_BYTES.labels(namespace=ns).observe(p_bytes)
-    except Exception:
-        logger.warning('observe_payload failed namespace=%s payload_bytes=%s', namespace, payload_bytes, exc_info=True)
+    except Exception as exc:
+        _log_metric_failure('observe_payload', f'namespace={namespace} payload_bytes={payload_bytes}', exc)
