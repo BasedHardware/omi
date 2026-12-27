@@ -21,6 +21,8 @@ LOGGER_LEVELS = {
     'httpcore': logging.WARNING,
     'urllib3': logging.WARNING,
     'google.resumable_media': logging.WARNING,
+    # Its INFO lines carry the request URL, which holds the code a person typed.
+    'stripe': logging.WARNING,
     'uvicorn': logging.INFO,
     'uvicorn.error': logging.INFO,
     'uvicorn.access': logging.INFO,
