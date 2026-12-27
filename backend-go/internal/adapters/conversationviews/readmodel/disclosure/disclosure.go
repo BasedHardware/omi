@@ -100,35 +100,33 @@ func (c *Cards) Allowed(fields map[string]any) (bool, error) {
 // cannot be verified, and ErrHidden when nothing is left. A reduced row is output only: nothing
 // stored about the whole card may be added to it.
 func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, err error) {
-	return c.project(row, true)
+	return c.project(row, true, nil)
 }
 
 // Shared requires reciprocal claims. A visitor cannot see the owner's fallback
 // text when a source is missing, or borrow time from another live card.
 func (c *Cards) Shared(row readmodel.Row) (readmodel.Row, error) {
-	card, _, err := c.project(row, false)
+	card, _, err := c.project(row, false, nil)
 	return card, err
 }
 
-func (c *Cards) project(row readmodel.Row, owner bool) (readmodel.Row, bool, error) {
+// ProjectListed asks for decoded lines only if the source intervals require a cut.
+// The caller loads them from the same snapshot as the masked card.
+func (c *Cards) ProjectListed(row readmodel.Row, load func() ([]any, error)) (readmodel.Row, error) {
+	card, _, err := c.project(row, true, load)
+	return card, err
+}
+
+func (c *Cards) project(row readmodel.Row, owner bool, load func() ([]any, error)) (readmodel.Row, bool, error) {
 	raw := row["v3_recording_ids"]
 	list, isList := raw.([]any)
 	if raw == nil || isList && len(list) == 0 {
 		return row, false, nil
 	}
 	cid, _ := validID(row["id"])
-	ids := make([]string, 0, len(list))
-	for _, item := range list {
-		id, ok := validID(item)
-		if !ok || id == cid {
-			return nil, false, ErrHidden
-		}
-		if !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
-	}
+	ids := recordingIDs(cid, list)
 	if len(ids) == 0 {
-		return nil, false, ErrHidden // not a list
+		return nil, false, ErrHidden
 	}
 	claims, err := c.gather(cid, ids, owner)
 	if err != nil {
@@ -144,7 +142,29 @@ func (c *Cards) project(row readmodel.Row, owner bool) (readmodel.Row, bool, err
 		card, err := claims.ownerText(row)
 		return card, true, err
 	}
+	if load != nil && len(claims.allowed) > 0 {
+		lines, loadErr := load()
+		if loadErr != nil {
+			return nil, false, loadErr
+		}
+		row = maps.Clone(row)
+		row["transcript_segments"] = lines
+	}
 	return claims.project(row)
+}
+
+func recordingIDs(cid string, list []any) []string {
+	ids := make([]string, 0, len(list))
+	for _, item := range list {
+		id, ok := validID(item)
+		if !ok || id == cid {
+			return nil
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // An owner page keeps the entire card if no unavailable time reaches it.

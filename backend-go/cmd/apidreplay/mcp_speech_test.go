@@ -69,10 +69,19 @@ func TestSpeechSearchPython(t *testing.T) {
 			emulator := restEmulator{base: "http://" + host, documents: "projects/" + project + "/databases/(default)/documents"}
 			emulator.seed(t, c.Given.Firestore)
 			views := conversationviews.New(docs, crypt.New(corpusKey)).WithMCPSearchCursor(corpusKey, time.Hour)
-			got, err := views.MCPLiteral(t.Context(), apitest.CallForTest(t, caseUID), q)
+			read := views.MCPLiteral
+			if rpc.Params.Name == "get_conversations" {
+				read = views.MCPList
+			}
+			got, err := read(t.Context(), apitest.CallForTest(t, caseUID), q)
 			want := asObject(asObject(c.Then.Body)["result"])["structuredContent"]
 			if detail := asObject(asObject(want)["error"]); len(detail) != 0 {
-				if e, ok := errors.AsType[*apix.Error](err); !ok || e.Status != 503 || detail["code"] != "unavailable" || e.Detail != detail["message"] || got != nil {
+				code, valid := detail["code"].(string)
+				if !valid {
+					t.Fatalf("missing Python error code: %v", detail)
+				}
+				status := map[string]int{"unavailable": 503, "not_found": 404}[code]
+				if e, ok := errors.AsType[*apix.Error](err); !ok || status == 0 || e.Status != status || e.Detail != detail["message"] || got != nil {
 					t.Fatalf("Go %v %v, Python %v", got, err, want)
 				}
 				return

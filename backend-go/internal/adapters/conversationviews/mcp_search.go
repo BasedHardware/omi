@@ -49,8 +49,8 @@ func (s *Store) MCPLiteral(ctx context.Context, c apix.Call, q mcpoauth.ReadQuer
 		}
 		return e
 	})
-	if errors.Is(err, ErrMissing) {
-		return nil, mcpoauth.ReadError(404, "Conversation not found.")
+	if errors.Is(err, ErrMissing) || errors.Is(err, disclosure.ErrPairingUnknown) {
+		return nil, mcpoauth.ReadError(404, "Conversation not found. Use the full id from get_conversations or search results.")
 	}
 	if errors.Is(err, ErrLocked) {
 		return nil, mcpoauth.ReadError(402, "A paid plan is required to access this conversation.")
@@ -234,7 +234,7 @@ func (scan *speechScan) projectBatch(prepared []speechCandidate, now time.Time) 
 		switch {
 		case errors.Is(err, docstore.ErrDeletionsUnread):
 			prepared[i] = speechCandidate{unreadable: true}
-		case errors.Is(err, disclosure.ErrHidden):
+		case errors.Is(err, disclosure.ErrHidden), errors.Is(err, disclosure.ErrPairingUnknown):
 			prepared[i] = speechCandidate{}
 		case err != nil:
 			return err

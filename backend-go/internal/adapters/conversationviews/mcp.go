@@ -18,9 +18,9 @@ import (
 
 type mcpDoc = map[string]any
 
-// Deliberately omit transcript, apps, photos and calendar context from the
-// list read. Only the public card fields below may cross the MCP boundary.
-const mcpCardMask = "id created_at started_at finished_at arrival_at clock status language discarded deleted dream_duplicate_of sync_merged_into pre_pairing_quarantined recording kind home_hidden home_hidden_reason summary_covers_through structured.title structured.overview structured.category structured.emoji is_locked data_protection_level user_title source is_call call_platform calendar_event_id sync_bridge_pending relevance_decision sync_relevance_user_kept has_photos starred folder_user_set"
+// The initial scan reads card fields and their visibility inputs. Only
+// mcpCard selects fields for the response. Lines are loaded separately.
+const mcpCardMask = "id created_at started_at finished_at arrival_at clock status language discarded deleted dream_duplicate_of sync_merged_into pre_pairing_quarantined recording kind home_hidden home_hidden_reason summary_covers_through structured.title structured.overview structured.category structured.emoji is_locked data_protection_level user_title source is_call call_platform calendar_event_id sync_bridge_pending relevance_decision sync_relevance_user_kept has_photos starred folder_user_set v3_recording_ids v3_derived v3_audio_erased v3_audio_purge_pending capture_time_trust manual_end early_recording_opened client_device_id device_key capture_device_key"
 
 func mcpScan(uid string, q mcpoauth.ReadQuery) (docstore.GroupScan, mcpDoc, error) {
 	scan := docstore.GroupScan{Collection: "conversations", Fields: strings.Fields(mcpCardMask),
@@ -86,16 +86,17 @@ func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) 
 	}
 	var result mcpDoc
 	err = s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
-		rows, resume, e := mcpPage(tx, scan, q)
+		list := s.newMCPList(tx, uid, budget)
+		rows, resume, e := list.page(scan, q)
 		if e != nil {
 			return e
 		}
-		cards, e := s.mcpCards(tx, uid, rows, q, budget)
+		cards, examined, e := list.render(rows, q)
 		if e != nil {
 			return e
 		}
-		if len(cards) < len(rows) {
-			resume = mcpPosition(rows[len(cards)-1])
+		if examined < len(rows) {
+			resume = mcpPosition(rows[examined-1])
 		}
 		result = mcpDoc{"conversations": cards, "has_more": resume != nil, "effective_limit": q.Limit, "timezone": q.Zone}
 		if resume != nil {
@@ -103,37 +104,41 @@ func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) 
 		}
 		return nil
 	})
-	return result, err
+	return result, mcpListError(err)
 }
 
-func mcpPage(tx docstore.TenantReadTx, scan docstore.GroupScan, q mcpoauth.ReadQuery) ([]docstore.ScanRow, mcpDoc, error) {
+func (l *mcpList) page(scan docstore.GroupScan, q mcpoauth.ReadQuery) ([]docstore.ScanRow, mcpDoc, error) {
 	var rows []docstore.ScanRow
+	var last docstore.ScanRow
 	skip := q.Offset
 	// Reserve one tombstone lookup per scanned candidate within the 500-read ceiling.
 	for left := 250; left > 0; {
 		scan.Limit = min(left, skip+q.Limit+1-len(rows))
-		window, err := tx.ScanChildren(nil, scan)
+		window, err := l.budget.window(l.tx, &scan)
 		if err != nil {
 			return nil, nil, err
 		}
-		visible, err := visibleMCPCards(tx, window, q)
+		visible, err := l.visible(window, q)
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, r := range visible {
-			if skip > 0 {
-				skip--
-				continue
+		drop := min(skip, len(visible))
+		skip -= drop
+		visible = visible[drop:]
+		need := q.Limit - len(rows)
+		if len(visible) > need {
+			// We ask for exactly one lookahead. It must be the final
+			// row, possibly alone after a hidden suffix.
+			if len(window) > 1 {
+				last = window[len(window)-2]
 			}
-			if len(rows) == q.Limit {
-				return rows, mcpPosition(rows[len(rows)-1]), nil
-			}
-			rows = append(rows, r)
+			return append(rows, visible[:need]...), mcpPosition(last), nil
 		}
+		rows = append(rows, visible...)
 		if len(window) < scan.Limit {
 			return rows, nil, nil
 		}
-		last := window[len(window)-1]
+		last = window[len(window)-1]
 		left -= len(window)
 		if left == 0 {
 			return rows, mcpPosition(last), nil
@@ -144,30 +149,6 @@ func mcpPage(tx docstore.TenantReadTx, scan docstore.GroupScan, q mcpoauth.ReadQ
 		}
 	}
 	return rows, nil, nil
-}
-
-// A live parent may survive an interrupted deletion. Read its tombstone
-// in the same snapshot and before counting it toward the visible offset.
-func visibleMCPCards(tx docstore.TenantReadTx, window []docstore.ScanRow, q mcpoauth.ReadQuery) ([]docstore.ScanRow, error) {
-	var ids []string
-	var candidates []docstore.ScanRow
-	for _, r := range window {
-		if listedMCP(r, q) {
-			ids = append(ids, r.Path[strings.LastIndexByte(r.Path, '/')+1:])
-			candidates = append(candidates, r)
-		}
-	}
-	markers, err := tx.GetMany("deleted_conversations", ids)
-	if err != nil {
-		return nil, err
-	}
-	out := candidates[:0]
-	for i, marker := range markers {
-		if !marker.Exists {
-			out = append(out, candidates[i])
-		}
-	}
-	return out, nil
 }
 
 func listedMCP(r docstore.ScanRow, q mcpoauth.ReadQuery) bool {

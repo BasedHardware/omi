@@ -66,13 +66,12 @@ func TestPageMarkerFailure(t *testing.T) {
 		}
 		return docstore.DeletedSet{"a": false}, docstore.ErrDeletionsUnread
 	}
-	if err := m.check(rows, b, fail); err != nil || b.Charged != 2 {
-		t.Fatalf("marker failure: %d %v", b.Charged, err)
+	if e, ok := errors.AsType[*apix.Error](m.check(rows, b, fail)); !ok || e.Status != 503 || e.Detail != "Conversation list temporarily unavailable" || b.Charged != 2 {
+		t.Fatalf("marker failure: %d %v", b.Charged, e)
 	}
-	for _, row := range rows {
-		if err := visibleCandidate(row, pageOptions{archive: true}, m); !errors.Is(err, ErrMissing) {
-			t.Fatalf("folder: %v", err)
-		}
+	partial := func([]string) (docstore.DeletedSet, error) { return docstore.DeletedSet{"a": true}, nil }
+	if e, ok := errors.AsType[*apix.Error](pageMarkers{}.check(rows[:1], b, partial)); !ok || e.Status != 503 {
+		t.Fatalf("incomplete marker response: %v", e)
 	}
 	var scan speechScan
 	scan.markers, scan.budget = m, b

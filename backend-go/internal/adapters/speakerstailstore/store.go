@@ -177,6 +177,9 @@ func conversation(tx *docstore.Tx, uid, id string) (docstore.Ref, row, error) {
 }
 
 func fence(err error) error {
+	if errors.Is(err, docstore.ErrDeletionsUnread) {
+		return &apix.Error{Status: 503, Reason: "speaker_refused", Detail: "Transcript unavailable", Header: map[string]string{"Retry-After": "2"}}
+	}
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
 		return api.ErrBusy
 	}

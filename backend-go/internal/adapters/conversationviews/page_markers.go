@@ -1,8 +1,6 @@
 package conversationviews
 
 import (
-	"errors"
-	"log/slog"
 	"path"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
@@ -33,8 +31,8 @@ func (m pageMarkers) load(ids []string, b *viewBudget, lookup func([]string) (do
 	}
 	gone, err := lookup(missing)
 	if err != nil {
-		// Even a partial answer leaves this batch unchecked. The caller
-		// counts the affected rows and can still serve other batches.
+		// Discard every result on failure. Lists require a complete check,
+		// while transcript search can count unreadable rows.
 		gone = nil
 	}
 	for _, id := range missing {
@@ -56,14 +54,11 @@ func (m pageMarkers) check(rows []docstore.ScanRow, b *viewBudget, lookup func([
 	if err := m.load(ids, b, lookup); err != nil {
 		return err
 	}
-	unread := 0
-	for _, row := range rows {
-		if errors.Is(m.visible(candidateIDs(row)), docstore.ErrDeletionsUnread) {
-			unread++
+	// Unlike transcript search, a folder page cannot report partial coverage.
+	for _, id := range ids {
+		if !m[id].checked {
+			return folderFallback()
 		}
-	}
-	if unread > 0 {
-		slog.Warn("folder conversations omitted", "count", unread)
 	}
 	return nil
 }

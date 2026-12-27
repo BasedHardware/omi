@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -19,7 +18,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
-const mcpDetailMask = mcpCardMask + " v3_recording_ids v3_derived v3_audio_erased v3_audio_purge_pending capture_time_trust manual_end early_recording_opened client_device_id device_key capture_device_key structured.sections transcript_segments transcript_segments_compressed manual_speaker_assignments manual_speaker_assignments_compressed has_transcript_corrections transcript_correction_overlay processing_deferred"
+const mcpDetailMask = mcpCardMask + " structured.sections transcript_segments transcript_segments_compressed manual_speaker_assignments manual_speaker_assignments_compressed has_transcript_corrections transcript_correction_overlay processing_deferred"
 
 // All detail-bearing views use the same owner snapshot, visibility and
 // transcript preparation. The caller checks the tombstone before entry.
@@ -110,78 +109,6 @@ func mcpSize(v any) int {
 		return 120001
 	}
 	return len(raw) + strings.Count(string(raw), "\"") + strings.Count(string(raw), "\\")
-}
-
-func (s *Store) mcpCards(tx docstore.TenantReadTx, uid string, rows []docstore.ScanRow, q mcpoauth.ReadQuery, budget *viewBudget) ([]mcpDoc, error) {
-	out := make([]mcpDoc, 0, len(rows))
-	remaining := 55000
-	for _, r := range rows {
-		card, err := mcpCard(r, q.Zone)
-		if err != nil {
-			return nil, err
-		}
-		card, err = selectMCPFields(card, q.Fields)
-		if err != nil {
-			return nil, err
-		}
-		if q.IncludeTranscript {
-			if err = s.listSpeech(tx, uid, q, r, card, budget); err != nil {
-				return nil, err
-			}
-		}
-		remaining -= mcpSize(card) + 2
-		if remaining < 0 {
-			if len(out) == 0 {
-				return nil, mcpoauth.ReadError(400, "Request fewer card fields.")
-			}
-			break
-		}
-		out = append(out, card)
-	}
-	return out, nil
-}
-
-func (s *Store) listSpeech(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, r docstore.ScanRow, card mcpDoc, budget *viewBudget) error {
-	selectedFields := q.Fields
-	q.Cursor, q.Offset, q.ID = "", 0, mcpValue[string](card["id"])
-	q.Fields, q.FieldSelection, q.Participants, q.Summary = nil, nil, true, false
-	if !q.ExplicitFormat {
-		q.Format = "lines"
-	}
-	var data mcpDoc
-	found, err := tx.Get([]string{"conversations", q.ID}, &data)
-	if err != nil {
-		return err
-	}
-	if !found {
-		return ErrMissing
-	}
-	r.Fields = data
-	row, projected, err := s.prepareMCPDetail(tx, uid, q, r, budget)
-	if errors.Is(err, ErrLocked) {
-		card["transcript_error"] = mcpDoc{"code": "paid_plan_required", "message": "A paid plan is required to access this conversation."}
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	selected, err := selectMCPFields(projected, selectedFields)
-	if err != nil {
-		return err
-	}
-	clear(card)
-	maps.Copy(card, selected)
-	page, err := s.mcpTranscript(uid, row, mcpDoc{}, q)
-	if err != nil {
-		return err
-	}
-	for _, key := range []string{"transcript", "transcript_segments", "transcript_range"} {
-		if v, ok := mcpValue[mcpDoc](page["conversation"])[key]; ok {
-			card[key] = v
-		}
-	}
-	card["total_segments"], card["transcript_truncated"], card["transcript_next_cursor"] = page["total_segments"], page["truncated"], page["next_cursor"]
-	return nil
 }
 
 func mcpOutline(row storedDetail, card mcpDoc, segments []mcpDoc, fields []string) (mcpDoc, error) {

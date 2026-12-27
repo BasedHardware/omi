@@ -34,17 +34,21 @@ func (s *Store) mcpIngest(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery
 	}
 	var out mcpDoc
 	err = s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
-		window, e := tx.ScanChildren(nil, scan)
+		list := s.newMCPList(tx, uid, budget)
+		window, e := budget.window(tx, &scan)
 		if e != nil {
 			return e
 		}
-		rows, e := visibleMCPCards(tx, window, q)
+		rows, e := list.visible(window, q)
 		if e != nil {
 			return e
 		}
 		selected, pending, more := ingestWindow(rows, &pos, q.Limit)
-		more = more || len(window) == scan.Limit
-		cards, e := s.mcpCards(tx, uid, selected, q, budget)
+		if !more && len(window) == scan.Limit {
+			pos.advance(window[len(window)-1])
+			more = true
+		}
+		cards, examined, e := list.render(selected, q)
 		if e != nil {
 			return e
 		}
@@ -52,17 +56,14 @@ func (s *Store) mcpIngest(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery
 		if len(pending) > 0 {
 			out["pending_ids"] = pending
 		}
-		if len(cards) < len(selected) {
+		if examined < len(selected) {
 			more = true
-			pos.advance(selected[len(cards)-1])
+			pos.advance(selected[examined-1])
 			out["effective_limit"] = len(cards)
-		}
-		if len(window) == scan.Limit && len(rows) == 0 {
-			pos.advance(window[len(window)-1])
 		}
 		return s.finishIngest(out, pos, more, *q.Ingested, aad)
 	})
-	return out, err
+	return out, mcpListError(err)
 }
 
 func ingestAudience(uid string, q mcpoauth.ReadQuery) ([]byte, error) {

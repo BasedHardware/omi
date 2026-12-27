@@ -55,3 +55,29 @@ func TestRecordingMarker(t *testing.T) {
 	b.put(t, root+"/deleted_conversations/c", row{})
 	b.request(t, 7, "", "", 404, "")
 }
+
+func TestSpeakerMarkerFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		route       int
+		body, query string
+	}{
+		{"clip", 4, "", clipQuery},
+		{"prompts", 2, "", "owner_excerpt=true"},
+		{"reject", 0, rejectBody, ""},
+		{"answer", 3, answerBody, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := open(t)
+			b.seed(t)
+			b.put(t, "users/"+b.uid+"/conversations/c", row{
+				"id": "bad/id", "created_at": b.store.Clock.Now(),
+				"transcript_segments": []row{{"id": "s", "speaker_id": 2, "text": "hello"}},
+			})
+			out := b.request(t, tc.route, tc.body, tc.query, 503, "Transcript unavailable")
+			if out.Header["Retry-After"] != "2" {
+				t.Fatalf("retry delay %q", out.Header["Retry-After"])
+			}
+		})
+	}
+}
