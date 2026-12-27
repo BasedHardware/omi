@@ -65,7 +65,12 @@ from models.client_processing import PROJECTION_FAMILY_FIELDS
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, current_handback
 from models.conversation_enums import ConversationStatus
-from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
+from models.pre_pairing_quarantine import (
+    PAIRING_READ_FIELDS,
+    QUARANTINE_FIELD,
+    QUARANTINE_HOLD_FIELD,
+    is_pre_pairing_quarantined,
+)
 from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows, project_card
 from models.conversation_photo import ConversationPhoto
 from models.capture_window_proof import CaptureWindowProof
@@ -992,6 +997,20 @@ def prepare_listed_conversation(data, uid, **options) -> Optional[Dict[str, Any]
         return None
 
 
+# These hide a card, or a part of it. The wire reads 0 and 'no' as false, and knows only some of these fields.
+HIDING_MARKS = (
+    'is_locked',
+    'discarded',
+    'deleted',
+    'recording',
+    'hidden',
+    'suppressed',
+    'home_hidden',
+    QUARANTINE_FIELD,
+    QUARANTINE_HOLD_FIELD,
+)
+
+
 def prepare_app_card(data, uid, **options) -> Optional[Dict[str, Any]]:
     """A card for the apps' list. The wire refuses their whole page for one value of the wrong type.
 
@@ -1005,11 +1024,14 @@ def prepare_app_card(data, uid, **options) -> Optional[Dict[str, Any]]:
     lines = card.get('transcript_segments', [])
     if isinstance(lines, list) and all(isinstance(line, dict) for line in lines):
         lines = []
+    # None is a mark that is not set. Where that is not allowed, the check below refuses it.
+    places = [(mark,) for mark in HIDING_MARKS if not isinstance(card.get(mark), (bool, type(None)))]
     try:
         Conversation.model_validate({**card, 'transcript_segments': lines})
-        return card
     except ValidationError as error:
-        places = [item['loc'][:2] for item in error.errors(include_url=False, include_context=False)]
+        places += [item['loc'][:2] for item in error.errors(include_url=False, include_context=False)]
+    if not places:
+        return card
     notes = all(len(place) == 2 and place[0] == 'structured' for place in places)
     # Names of our own fields only: a deeper place can be a key that came with the data.
     fields = sorted({'.'.join(map(str, place if notes else place[:1])) for place in places})
@@ -3344,11 +3366,8 @@ def get_conversations_without_photos(
                 'data_protection_level',
                 'user_title',
                 'user_corrections_compressed',
-                'deleted',
-                'recording',
-                'home_hidden',
+                *HIDING_MARKS,
                 'home_hidden_reason',
-                'pre_pairing_quarantined',
                 'dream_duplicate_of',
                 'sync_bridge_pending',
                 # held_for_notes evidence for the legacy Home list (show_held).

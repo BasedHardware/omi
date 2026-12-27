@@ -8,6 +8,8 @@ example a title that is a number, failed that check. The list then answered 500,
 - A wrong part of the notes (`structured`) is left out. The card stays with the rest of its notes.
 - For any other field, the card is left out and the page is filled up with the next one. Nobody can say what the
   absence of such a field would mean: a lock, a deletion, a recording.
+- A mark that hides a card or a part of it (`HIDING_MARKS`) has to be a boolean. The model would read `0` or `'no'` as
+  false, and drops the marks it doesn't declare. A card with such a mark is left out.
 
 The stored value stays as it is. Each case records `omi_fallback_total` with `conversation_field` to `field_omitted` or
 `row_omitted`. The log names our own fields, never their values.

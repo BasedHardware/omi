@@ -111,6 +111,48 @@ def test_a_card_whose_state_is_unknown_is_left_out_and_counted(stored, home, cap
     assert data == before
 
 
+HIDING_MARKS = [
+    'is_locked',
+    'discarded',
+    'deleted',
+    'recording',
+    'hidden',
+    'suppressed',
+    'home_hidden',
+    'pre_pairing_quarantined',
+    'pre_pairing_quarantine_hold',
+]
+
+
+@pytest.mark.parametrize('compact', [False, True])
+@pytest.mark.parametrize('mark', HIDING_MARKS)
+def test_a_mark_that_hides_is_a_boolean_or_the_card_is_left_out(stored, home, monkeypatch, caplog, mark, compact):
+    """The wire takes 0, 1, 'no' and 'yes' for a boolean, and drops the marks it does not know."""
+    data = stored({})
+    stamp_compact_rows(monkeypatch, data)
+    request = home_request('legacy', compact=compact)
+    for value in ('true', 'false', 'yes', 'no', '1', '0', 1, 0, 1.0, 0.0, '', [], {}, [True], {'a': True}):
+        stored({mark: value})
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert ids(home(request=request)[0]) == [data[0]['id'], data[2]['id']], repr(value)
+        # A mark that is set, though wrong, hid the card before it was looked at. The query itself asks for
+        # discarded == False.
+        if not value and (mark != 'discarded' or value == 0):
+            (counted,) = fallbacks(caplog)
+            assert 'row_omitted' in counted and f"['{mark}']" in caplog.text
+    stored({mark: False})
+    assert ids(home(request=request)[0]) == ids(data)
+    stored({mark: None})
+    assert (ids(home(request=request)[0]) == ids(data)) == (mark not in ('is_locked', 'discarded'))
+
+
+@pytest.mark.parametrize('mark', HIDING_MARKS)
+def test_a_wrong_mark_counts_for_more_than_wrong_notes(stored, home, mark):
+    data = stored({mark: 0, 'structured': {**NOTES, 'title': 1}})
+    assert ids(home()[0]) == [data[0]['id'], data[2]['id']]
+
+
 def test_lost_parts_of_the_notes_are_counted_once_without_their_text(stored, home, caplog):
     data = stored({'structured': {**NOTES, 'title': {MARK: 1}, 'action_items': [{MARK: MARK}], 'events': MARK}})
     before = copy.deepcopy(data)
