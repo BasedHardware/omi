@@ -25,14 +25,7 @@ def with_discounts(stripe_sub: dict) -> dict:
     return {**stripe_sub, 'discounts': live.get('discounts') or []}
 
 
-def grace_end(stripe_sub: dict, now: int, invoice: dict | None = None) -> int | None:
-    """Until when an immediately canceled subscription keeps its plan; None ends it now (``utils.cancel_grace``).
-
-    Stripe IO (call off the event loop): reads the latest invoice unless the caller has it, and a paid invoice's
-    charge for a refund of the time left (``utils.refunded_period``). A missing invoice counts as unpaid. Any
-    other Stripe read failure raises so the webhook is retried rather than granting or revoking on a guess.
-    """
-    latest = invoice if invoice is not None else stripe_sub.get('latest_invoice')
+def _read_invoice(latest):
     if isinstance(latest, str):
         try:
             latest = stripe.Invoice.retrieve(latest, expand=INVOICE_EXPAND)
@@ -40,4 +33,23 @@ def grace_end(stripe_sub: dict, now: int, invoice: dict | None = None) -> int | 
             if e.code != 'resource_missing':
                 raise
             latest = None
+    return latest
+
+
+def for_window(stripe_sub: dict, now: int) -> dict:
+    """Expand once before closing a canceled subscription's window if only its invoice could extend it."""
+    sub = with_discounts(stripe_sub)
+    if sub.get('status') == 'canceled' and cancel_grace.needs_invoice_for_window(sub, now):
+        return {**sub, 'latest_invoice': _read_invoice(sub['latest_invoice'])}
+    return sub
+
+
+def grace_end(stripe_sub: dict, now: int, invoice: dict | None = None) -> int | None:
+    """Until when an immediately canceled subscription keeps its plan; None ends it now (``utils.cancel_grace``).
+
+    Stripe IO (call off the event loop): reads the latest invoice unless the caller has it, and a paid invoice's
+    charge for a refund of the time left (``utils.refunded_period``). A missing invoice counts as unpaid. Any
+    other Stripe read failure raises so the webhook is retried rather than granting or revoking on a guess.
+    """
+    latest = invoice if invoice is not None else _read_invoice(stripe_sub.get('latest_invoice'))
     return cancel_grace.kept_until(stripe_sub, latest, now, lambda: refunded_period.period_refunded(stripe_sub, latest))

@@ -1919,6 +1919,32 @@ def test_bundle_coupon_named_only_on_an_invoice_line_keeps_the_paid_period(lane,
     assert lane.current.current_period_end == BUNDLE_YEAR_END
 
 
+@pytest.mark.parametrize('expanded', [False, True])
+def test_expired_period_checks_an_invoice_only_shop_quarter_once(lane, monkeypatch, expanded):
+    shop = {'coupon': {'id': 'omi_shopify_pro_3month_20261217'}, 'start': NOW - 40 * DAY}
+    invoice = {**ZERO_PAID, 'lines': {'data': [{'discounts': [shop]}]}}
+    reads = []
+
+    def retrieve(invoice_id, expand):
+        reads.append((invoice_id, expand))
+        return invoice
+
+    monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve)
+    sub = _canceled_now(
+        latest_invoice=invoice if expanded else invoice['id'],
+        metadata={} if expanded else {'redeemed_promotion_code_id': 'promo_1'},
+        start_date=NOW - 59 * DAY,
+        current_period_start=NOW - 28 * DAY,
+        current_period_end=NOW,
+        ended_at=NOW,
+    )
+    lane.event = _deleted(sub)
+    run(lane)
+    assert lane.current.plan == PlanType.unlimited_v2
+    assert lane.current.current_period_end == int(datetime(2030, 5, 17, 17, 46, 40, tzinfo=timezone.utc).timestamp())
+    assert reads == ([] if expanded else [('in-zero', ['discounts', 'lines.data.discounts'])])
+
+
 def test_code_year_grace_survives_a_refund_or_void_event(lane, monkeypatch):
     canceled = _canceled_now(latest_invoice='in-zero', discount=CODE_YEAR_DISCOUNT, trial_end=NOW + 100)
     monkeypatch.setattr(

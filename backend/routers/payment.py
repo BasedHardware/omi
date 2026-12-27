@@ -359,7 +359,7 @@ async def _schedule_cancel_grace(stripe_sub: dict) -> dict:
     """
     now = int(time.time())
     try:
-        graced = await run_blocking(stripe_executor, cancel_grace_reads.with_discounts, stripe_sub)
+        graced = await run_blocking(stripe_executor, cancel_grace_reads.for_window, stripe_sub, now)
         if not _cancel_grace_window_open(graced, now):
             return {}
         kept_until = await run_blocking(stripe_executor, cancel_grace_reads.grace_end, graced, now)
@@ -2075,7 +2075,7 @@ async def _restore_paid_cancel_grace(invoice: dict, subscription_obj: dict) -> N
     if not invoice_id or invoice.get('status', 'paid') != 'paid' or _latest_invoice_id(subscription_obj) != invoice_id:
         return
     subscription_obj = await run_blocking(stripe_executor, cancel_grace_reads.with_discounts, subscription_obj)
-    if not _cancel_grace_window_open(subscription_obj, now):
+    if not _cancel_grace_window_open({**subscription_obj, 'latest_invoice': invoice}, now):
         return
     uid = (subscription_obj.get('metadata') or {}).get('uid')
     if not uid:
@@ -2569,7 +2569,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                                 update={'cancel_at_period_end': confirmed}
                             )
             now = int(time.time())
-            graced = await run_blocking(stripe_executor, cancel_grace_reads.with_discounts, subscription_obj)
+            graced = await run_blocking(stripe_executor, cancel_grace_reads.for_window, subscription_obj, now)
             kept_until = (
                 await run_blocking(stripe_executor, cancel_grace_reads.grace_end, graced, now)
                 if _cancel_grace_window_open(graced, now)
