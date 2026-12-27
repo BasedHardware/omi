@@ -193,6 +193,9 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.live_sources._look': 'c4819fba77e6dc1b79af1b55f0ec455dbeaf78c8ae59d1366d8523648fb77d67',
+    'database.live_sources._look_or_unread': '36fa86f5ab45893df533dba9764135651186462fd956ab1ab1f3eceac5b5b9de',
+    'database.live_sources._merged_by_hand': '43fcf8bbc808b071e14f690f6080e7108837577a20f1d2d878beb983dd32942f',
     'database.ai_profile_current._outdated': '75bfd4ed82d16cdf572799c885ca7ace1bc696d0d1bc4a5c7dac03e2b4646630',
     'database.ai_profile_current.require_current': 'b68e60fe958012ec1e044ea6ce5a5ebea65b3b3af210d0222696dcee4bc2de69',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
@@ -1867,6 +1870,34 @@ _add(
         },
     )
 )
+_live_sources = {
+    'client': (None, 'defaults to the shared Firestore client'),
+    'budget': (None, 'timeout and accounting only'),
+    'transaction': (None, 'the same queries inside a transaction'),
+    'marked': (True, 'False only leaves out point reads of the markers'),
+}
+_add(
+    DriverEntry(
+        # No row is stored, so every id is looked for in a merged conversation.
+        'database.live_sources.read',
+        domains={'uid': [UID], 'ids': [['card-1'], [f'card-{i}' for i in range(31)]]},
+        neutrals=_live_sources,
+    )
+)
+for _function, _reason in (
+    ('database.live_sources._merged_by_hand', 'the three merge queries, for the ids that have no row'),
+    ('database.live_sources._look', 'calls _merged_by_hand after its point reads'),
+    ('database.live_sources._look_or_unread', 'calls _look, again for each id if a read fails'),
+):
+    _add(
+        CoveredByEntry(
+            _function,
+            ('database.live_sources.read',),
+            _reason,
+            expect_observed=_function.endswith('_merged_by_hand'),
+            body_digest=BODY_DIGEST[_function],
+        )
+    )
 _add(
     CoveredByEntry(
         'database.conversations._collect_visible_conversation_page',
