@@ -3,6 +3,7 @@ package usercontentstore
 import (
 	"context"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,11 +15,14 @@ import (
 )
 
 func TestLearningRefreshBounded(t *testing.T) {
-	var bounded atomic.Bool
+	refresh := make(chan context.Context, 1)
 	bench := docstoretest.OpenAccounted(t, docstore.Accounting{
 		Enabled: func(ctx context.Context) bool {
 			if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= 5*time.Second {
-				bounded.Store(true)
+				select {
+				case refresh <- ctx:
+				default:
+				}
 			}
 			return false
 		},
@@ -43,6 +47,15 @@ func TestLearningRefreshBounded(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
+	// The refresh has its own context. It ends a moment after its parent, so wait for it.
+	stopped := sync.OnceFunc(func() {
+		select {
+		case bounded := <-refresh:
+			<-bounded.Done()
+		default:
+			t.Error("refresh RPC missing five-second deadline")
+		}
+	})
 	s.LegacyLearning = func(_ docstore.TenantReadTx, _, _ string, _ record) (record, bool) {
 		n := active.Add(1)
 		defer active.Add(-1)
@@ -55,12 +68,10 @@ func TestLearningRefreshBounded(t *testing.T) {
 			cancel()
 		}
 		<-ctx.Done()
+		stopped()
 		return nil, true
 	}
 	s.refreshLearning(ctx, call, rows)
-	if !bounded.Load() {
-		t.Fatal("refresh RPC missing five-second deadline")
-	}
 	if peak.Load() != 4 || active.Load() != 0 {
 		t.Fatalf("peak=%d outstanding=%d", peak.Load(), active.Load())
 	}
