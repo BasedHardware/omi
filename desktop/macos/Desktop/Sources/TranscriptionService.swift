@@ -119,7 +119,7 @@ class TranscriptionService: @unchecked Sendable {
   private let channels = 1  // Always mono for Python backend streaming
   private let streamingMode: StreamingMode
   private let contextKeywords: [String]
-  private let clientConversationId: String?
+  let clientConversationId: String?
   private let conversationRole: MeetingConversationBoundaryPolicy.Role
 
   /// Python backend base URL for transcription endpoints.
@@ -405,8 +405,7 @@ class TranscriptionService: @unchecked Sendable {
     audioBufferLock.lock()
     defer { audioBufferLock.unlock() }
     guard !isConnected else { return }
-    RealtimeOmniService.appendBoundedAudio(
-      data, to: &pendingAudio, bytes: &pendingAudioBytes, maxBytes: Self.maxPendingAudioBytes)
+    deferAudioLocked(data)
   }
 
   /// Tell the live listen session why this recording is being closed before the
@@ -528,8 +527,14 @@ class TranscriptionService: @unchecked Sendable {
     audioBuffer = Data()
     for chunk in [partial, data] where !chunk.isEmpty {
       let expectedBytes = pendingAudioBytes + chunk.count
-      RealtimeOmniService.appendBoundedAudio(
-        chunk, to: &pendingAudio, bytes: &pendingAudioBytes, maxBytes: Self.maxPendingAudioBytes)
+      // A rotation flattens the entire outage into one Data. A mixer catching up
+      // after a stall can also deliver seconds at once. Evict in 100 ms units.
+      for start in stride(from: chunk.startIndex, to: chunk.endIndex, by: audioBufferSize) {
+        let end = min(start + audioBufferSize, chunk.endIndex)
+        let piece = chunk.count <= audioBufferSize ? chunk : chunk.subdata(in: start..<end)
+        RealtimeOmniService.appendBoundedAudio(
+          piece, to: &pendingAudio, bytes: &pendingAudioBytes, maxBytes: Self.maxPendingAudioBytes)
+      }
       let dropped = expectedBytes - pendingAudioBytes
       if dropped > 0 {
         if pendingAudioTruncatedBytes == 0 {

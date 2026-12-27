@@ -101,6 +101,8 @@ import os
       let drops = 2 * 60 * 60 / 90
       for drop in 1...drops {
         service.handleWebSocketOpen()
+        // Simulate a full interval on this socket, including its successful sends.
+        service.sendCompletionQueueForTesting.sync {}
         service.socketOpenedAt = .now - .seconds(90)
         service.handleDisconnection()
         service.sendAudio(chunk(drop))
@@ -343,6 +345,31 @@ import os
 
       XCTAssertEqual(unsent, Data())
       XCTAssertEqual(log.bytes, partial)
+    }
+
+    func testFullRotationPrefixLosesOnlyOldestChunkDuringReconnect() throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      let count = TranscriptionService.maxPendingAudioBytes / 3200
+      service.enqueueReplayPrefix(chunks(0..<count))
+      service.shouldReconnect = true
+      service.sendAudio(chunk(count))
+      service.handleWebSocketOpen()
+
+      XCTAssertEqual(log.bytes, chunks(1..<(count + 1)))
+    }
+
+    func testRotationPrefixReplaysInBoundedFrames() throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      let prefix = chunks(0..<25)
+      service.enqueueReplayPrefix(prefix)
+      service.shouldReconnect = true
+      service.sendAudio(chunks(25..<46))  // mixer catching up after a source stall
+      service.handleWebSocketOpen()
+
+      XCTAssertEqual(log.bytes, chunks(0..<46))
+      XCTAssertTrue(log.frames.allSatisfy { $0.count <= 32_000 })
     }
 
     func testEnqueueReplayPrefixIsSentFirstOnOpen() throws {
