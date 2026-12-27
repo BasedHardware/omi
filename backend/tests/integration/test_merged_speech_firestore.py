@@ -6,21 +6,29 @@ import json
 import pytest
 from fastapi import BackgroundTasks, HTTPException, Request, Response
 
-from database import conversation_tombstones, conversations
+from database import conversation_merge_jobs, conversation_tombstones, conversations
 from models.conversation import MergeConversationsRequest
 from routers import conversations as routes
 from services.users import data_export
 from tests.integration.test_merge_own_audio_firestore import world  # noqa: F401
+from utils.conversations import merge_conversations_job
 
 pytestmark = pytest.mark.integration
 
 
-def merge(world, *ids):
+def merge(world, *ids, go_source=None):
     tasks = BackgroundTasks()
     request = MergeConversationsRequest(conversation_ids=list(ids), reprocess=False)
     result = routes.merge_conversations(request, tasks, world.uid)
     asyncio.run(tasks())
-    assert all(not world.documents.document(cid).get().exists for cid in ids)
+    for cid in ids:
+        source = world.documents.document(cid).get()
+        if cid == go_source:
+            redirect = source.to_dict()
+            assert redirect['deleted'] and redirect['sync_batch_session_id'] == cid
+            assert redirect['sync_merged_into'] == result.merged_conversation_id
+        else:
+            assert not source.exists
     return result.merged_conversation_id
 
 
@@ -31,10 +39,13 @@ def seed(world):
     world.seed()
 
 
-def test_merged_speech(world, monkeypatch):
+@pytest.mark.parametrize('go_source', [None, 'prior'])
+def test_merged_speech(world, monkeypatch, go_source):
     seed(world)
     uid = world.uid
-    cid = merge(world, 'prior', 'later')
+    if go_source:
+        world.documents.document(go_source).update({'sync_batch_session_id': go_source})
+    cid = merge(world, 'prior', 'later', go_source=go_source)
     doc = world.documents.document(cid)
     notes = {'title': 'Both parts', 'overview': 'Both notes'}
     doc.update({'visibility': 'shared', 'structured': notes})
@@ -87,4 +98,14 @@ def test_rollback_restores_sources_without_granting_the_target(world, monkeypatc
     assert not world.documents.document(result.merged_conversation_id).get().exists
     for cid in request.conversation_ids:
         assert world.documents.document(cid).get().to_dict()['status'] == 'completed'
+    assert world.documents.document('rec').get().to_dict()['claims'][0]['conversation_id'] == 'later'
+
+
+def test_source_removed_between_admission_and_worker(world):
+    seed(world)
+    job = conversation_merge_jobs.admit(world.uid, ['prior', 'later'], False)
+    conversation_tombstones.record_deletion(world.uid, 'prior')
+    outcome = asyncio.run(merge_conversations_job.run(job['job_id'], job['dispatch_generation']))
+    assert outcome != 'completed'
+    assert not world.documents.document(job['merge_target_id']).get().exists
     assert world.documents.document('rec').get().to_dict()['claims'][0]['conversation_id'] == 'later'

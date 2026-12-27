@@ -251,11 +251,11 @@ def _is_pause(left: datetime, right: datetime, reach: list[_Window]) -> bool:
     )
 
 
-def _claimed(segments: object, origin: datetime, windows: list[_Window], tolerance: float = 0.01) -> bool:
+def _claimed(segments: object, origin: datetime, windows: list[_Window]) -> bool:
     """Every line sits inside one claimed window, allowing for float rounding of its offsets."""
     if not isinstance(segments, list):
         return False
-    bounds = [((a - origin).total_seconds() - tolerance, (b - origin).total_seconds() + tolerance) for a, b in windows]
+    bounds = [((a - origin).total_seconds() - 0.01, (b - origin).total_seconds() + 0.01) for a, b in windows]
     return all(any(a <= line['start'] and line['end'] <= b for a, b in bounds) for line in segments)
 
 
@@ -353,12 +353,16 @@ def _ordinary_windows(
     deleted: list[_Window],
     unavailable: list[_Window],
     reads: list[datetime | None],
+    neighbours: dict[str, list[dict[str, Any]]],
+    hold_client: Any,
 ) -> list[_Window]:
     """Only the merge writer can identify a recording-free leaf. Its source row normally no longer exists."""
     ids = _merged_from(row)
     details = merge.get('source_details')
     if not ids or not isinstance(details, list) or not details or not all(isinstance(d, dict) for d in details):
         HIDDEN_PARTS.labels('unknown_kind').inc()
+        return []
+    if all('speech' not in detail for detail in details):
         return []
     if len(details) != len(_ids(details, 'id')) or _ids(details, 'id') != set(merge['source_conversation_ids']):
         HIDDEN_PARTS.labels('unknown_kind').inc()
@@ -371,7 +375,6 @@ def _ordinary_windows(
     candidates: list[tuple[_Window, list[str]]] = []
     protected: list[_Window] = []
     recording_claims = sorted(claims)
-    latest_v3: datetime | None = None
     for detail in details:
         speech = detail.get('speech')
         leaves = speech if isinstance(speech, list) else [detail]
@@ -399,7 +402,6 @@ def _ordinary_windows(
                     protected.append((left, right))
                     HIDDEN_PARTS.labels('unknown_kind').inc()
                     continue
-                latest_v3 = max(latest_v3, left) if latest_v3 else left
                 # An overlap is safe only where this card already owns the recording time.
                 cursor = left
                 for a, b in recording_claims:
@@ -412,42 +414,51 @@ def _ordinary_windows(
                     protected.append((cursor, right))
                 continue
             via = part.get('via', [])
-            if not isinstance(via, list):
-                raise ValueError
-            chain: list[str] = []
-            for key in (part.get('id'), *via, detail['id']):
-                if not _valid_id(key) or key not in known:
-                    raise ValueError
-                if key not in chain:
-                    chain.append(key)
+            if not isinstance(via, list) or not all(_valid_id(key) and key in known for key in (part.get('id'), *via)):
+                HIDDEN_PARTS.labels('invalid_origin').inc()
+                continue
+            chain = [part['id'], *via, detail['id']]
             candidates.append(((left, right), chain))
     if not candidates:
         return []
     try:
-        hold = legal_holds.read_legal_hold(uid, firestore_client=client, timeout=BATCH_READ_SECONDS)
+        hold = legal_holds.read_legal_hold(uid, firestore_client=hold_client, timeout=BATCH_READ_SECONDS)
     except legal_holds.LegalHoldAuthorityUnavailable:
         hold = {'active': True}
     origins = _load(client, user, [key for _, chain in candidates for key in chain], reads=reads)
+    kept_in = {row['id'], *known}
     allowed = []
     for window, chain in candidates:
         left, right = window
-        if hold and hold['active']:
-            reason = 'legal_hold'
-            unavailable.append(window)
-        elif any(origins[key][1] for key in chain):
+        sources = [origins[key] for key in chain]
+        if any(marker and (not _valid_id(marker) or marker not in kept_in) for _, marker in sources):
             reason = 'source_deleted'
             deleted.append(window)
-        elif any(origins[key][0] is not None for key in chain):
-            reason = 'source_present'
+        elif hold and hold['active']:
+            reason = 'legal_hold'
             unavailable.append(window)
+        elif any(
+            source is not None
+            and (
+                _withdrawn(uid, source, client)
+                or source.get('deleted_spans')
+                or source.get('deleted')
+                and (not _valid_id(target := source.get('sync_merged_into')) or target not in kept_in)
+            )
+            for source, _ in sources
+        ):
+            reason = 'source_unavailable'
+            unavailable.append(window)
+        elif any(source is not None and not source.get('deleted') for source, _ in sources):
+            reason = 'source_present'
         elif any(a < right and b > left for a, b in deleted):
             reason = 'deleted_time'
         elif any(a < right and b > left for a, b in unavailable):
             reason = 'unavailable'
         elif any(a < right and b > left for a, b in protected):
             reason = 'v3_overlap'
-        elif latest_v3 is None or left >= latest_v3:
-            reason = 'not_earlier'
+        elif any(_touches(claim, left, right) for group in neighbours.values() for claim in group):
+            reason = 'neighbour_claim'
         else:
             allowed.append(window)
             continue
@@ -462,8 +473,6 @@ def _project(
     withheld: bool,
     reach: list[_Window],
     elsewhere: list[dict[str, Any]],
-    *,
-    merged: bool = False,
 ) -> dict[str, Any] | None:
     if not allowed:
         return None
@@ -500,7 +509,7 @@ def _project(
         and (
             recorded_no_speech(row)
             or transcript_fits_card(segments, (end - start).total_seconds())
-            and _claimed(segments, start, intervals, 0 if merged else 0.01)
+            and _claimed(segments, start, intervals)
         )
     ):
         return row
@@ -756,7 +765,7 @@ def read_card(
                     continue
                 for claim in others[ref.id]:
                     # A line can straddle two live conversations. That hides nothing from the person who owns both.
-                    if owner and not merge and claim.get('start') and claim.get('end'):
+                    if owner and claim.get('start') and claim.get('end'):
                         shared.append(_claim_window(claim))
                     else:
                         elsewhere.append(claim)
@@ -767,12 +776,15 @@ def read_card(
                 return CardRead(row)
         if listed and withheld and not allowed:
             return CardRead(None, holds_deleted=bool(deleted))
-        if merge and not uncertain:
-            if not isinstance(merge, dict):
-                raise ValueError
-            ordinary = _ordinary_windows(uid, row, merge, client, user, allowed, deleted, unavailable, reads)
-            allowed.extend(ordinary)
-            reach.extend(ordinary)
+        if isinstance(merge, dict) and merge:
+            ordinary = _ordinary_windows(
+                uid, row, merge, client, user, allowed, deleted, unavailable, reads, others, firestore_client
+            )
+            if uncertain and ordinary:
+                HIDDEN_PARTS.labels('uncertain_recording').inc(len(ordinary))
+            else:
+                allowed.extend(ordinary)
+                reach.extend(ordinary)
         removed = [*deleted, *unavailable]
         if listed and removed and 'transcript_segments' not in row:
             return CardRead(None, needs_lines=True)
@@ -783,9 +795,9 @@ def read_card(
         if page and owner and clear:
             return CardRead(row)
         if uncertain:
-            view = _owner_text(row) if owner and clear and not merge else None
+            view = _owner_text(row) if owner and clear else None
         else:
-            view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere, merged=bool(merge))
+            view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere)
         if view is not None and view is not row:
             if cuts and (owner or page is None):
                 # A cut must supersede the cached full card, including on the owner's list.
