@@ -954,6 +954,44 @@ describe('optimistic delete', () => {
 })
 
 describe('retryUnsynced', () => {
+  it('reuses the create key after a lost reply and restart, even for identical titles', async () => {
+    const { engine } = await freshEngine()
+    h.insertLocalActionItem.mockImplementationOnce((input) => ({ ...input, id: 7 }))
+    h.netFetch.mockRejectedValueOnce(new Error('reply lost'))
+    const row = engine.createTask({ description: 'same title' })
+    await flush()
+    expect(h.markSyncedActionItem).not.toHaveBeenCalled()
+
+    const restarted = await freshEngine()
+    h.getUnsyncedActionItems.mockReturnValueOnce([row, { ...row, id: 8 }])
+    await restarted.engine.retryUnsynced()
+
+    const keys = h.netFetch.mock.calls.map(([, init]) =>
+      new Headers(init.headers).get('Idempotency-Key')
+    )
+    expect(keys[0]).toBeTruthy()
+    expect(keys[1]).toBe(keys[0])
+    expect(keys[2]).toBeTruthy()
+    expect(keys[2]).not.toBe(keys[0])
+  })
+
+  it('does not reuse a row key across accounts or a fresh database', async () => {
+    const { engine, session } = await freshEngine()
+    const row = { id: 7, createdAt: 123, description: 'same title' } as ActionItemRecord
+    h.getUnsyncedActionItems.mockReturnValue([row])
+    await engine.retryUnsynced()
+    h.appMeta.values = {}
+    await engine.retryUnsynced()
+    const token = `x.${Buffer.from(JSON.stringify({ user_id: 'u2' })).toString('base64')}.y`
+    session.setBackendSession({ ...SESSION, token })
+    await engine.retryUnsynced()
+
+    const keys = h.netFetch.mock.calls.map(([, init]) =>
+      new Headers(init.headers).get('Idempotency-Key')
+    )
+    expect(new Set(keys).size).toBe(3)
+  })
+
   it('re-POSTs each unsynced create and marks it synced', async () => {
     h.getUnsyncedActionItems.mockReturnValue([
       {

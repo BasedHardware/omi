@@ -41,7 +41,7 @@
 // embedding service): `setTaskDeletionListener` wires a callback that every
 // hard-delete path (deleteTask + removeMissingTasks) calls with the storage-
 // returned deleted ids. App startup wires the embedding index's evictor to it.
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { BrowserWindow, net } from 'electron'
 import {
   answerEdit,
@@ -307,7 +307,8 @@ async function apiFetch(
   method: string,
   path: string,
   body: unknown,
-  external?: AbortSignal
+  external?: AbortSignal,
+  createKey?: string
 ): Promise<Response> {
   return fetchWithFreshToken(
     (session) =>
@@ -318,7 +319,8 @@ async function apiFetch(
             method,
             headers: {
               Authorization: `Bearer ${session.token}`,
-              'Content-Type': 'application/json'
+              'Content-Type': 'application/json',
+              ...(createKey ? { 'Idempotency-Key': createKey } : {})
             },
             body: body !== undefined ? JSON.stringify(body) : undefined,
             signal
@@ -873,26 +875,46 @@ export function createTask(fields: TaskCreateFields): ActionItemRecord {
     createdAt: now,
     updatedAt: now
   })
-  void pushCreate(rec.id, fields, getSessionEpoch())
+  void pushCreate(rec, getSessionEpoch()).then((changed) => {
+    if (changed) broadcastTasksChanged()
+  })
   broadcastTasksChanged()
   return rec
 }
 
-async function pushCreate(localId: number, fields: TaskCreateFields, epoch: number): Promise<void> {
+// A response can be lost after the server commits. The row id survives a
+// restart; a new database gets its own namespace even if ids start over.
+function taskCreateKey(row: ActionItemRecord, session: BackendSession): string {
+  const key = 'taskCreateNamespace'
+  let namespace = getAppMeta(key)
+  if (!namespace) {
+    namespace = randomUUID()
+    setAppMeta(key, namespace)
+  }
+  return createHash('sha256')
+    .update(JSON.stringify([namespace, uidFromToken(session.token), row.id, row.createdAt]))
+    .digest('hex')
+}
+
+async function pushCreate(row: ActionItemRecord, epoch: number): Promise<boolean> {
   const session = getBackendSession()
-  if (!session) return // stays unsynced — retryUnsynced picks it up later
-  const external = getAbortSignal()
+  if (!session) return false
   try {
-    const res = await apiFetch('POST', '/v1/action-items', createBody(fields), external)
+    const res = await apiFetch(
+      'POST',
+      '/v1/action-items',
+      createBody(row),
+      getAbortSignal(),
+      taskCreateKey(row, session)
+    )
     if (!res.ok) throw new HttpError(res.status)
     const created = (await res.json()) as BackendActionItem
-    if (getSessionEpoch() !== epoch) return
-    if (created?.id) {
-      markSyncedActionItem(localId, created.id, Date.now())
-      broadcastTasksChanged()
-    }
+    if (getSessionEpoch() !== epoch || !created?.id) return false
+    markSyncedActionItem(row.id, created.id, Date.now())
+    return true
   } catch (e) {
     console.warn('[tasks] create sync failed (kept local, will retry):', errName(e))
+    return false
   }
 }
 
@@ -1245,33 +1267,10 @@ export async function retryUnsynced(): Promise<void> {
   retrying = true
   try {
     const epoch = getSessionEpoch()
-    const external = getAbortSignal()
-    const rows = getUnsyncedActionItems()
     let changed = false
-    for (const row of rows) {
+    for (const row of getUnsyncedActionItems()) {
       if (getSessionEpoch() !== epoch) break
-      try {
-        const res = await apiFetch(
-          'POST',
-          '/v1/action-items',
-          createBody({
-            description: row.description,
-            completed: row.completed,
-            dueAt: row.dueAt,
-            conversationId: row.conversationId
-          }),
-          external
-        )
-        if (!res.ok) throw new HttpError(res.status)
-        const created = (await res.json()) as BackendActionItem
-        if (getSessionEpoch() !== epoch) break
-        if (created?.id) {
-          markSyncedActionItem(row.id, created.id, Date.now())
-          changed = true
-        }
-      } catch (e) {
-        console.warn('[tasks] retryUnsynced item failed (will retry later):', errName(e))
-      }
+      if (await pushCreate(row, epoch)) changed = true
     }
     if (changed) broadcastTasksChanged()
   } finally {
