@@ -26,6 +26,7 @@ from typing import Any, Dict, Iterator, List, Tuple
 import pytest
 import yaml
 
+from tests.unit.fixtures.work_contracts import assert_resume
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 
 # Imported for its side effect on import cost, not for its API: the job imports
@@ -37,7 +38,7 @@ import utils.memory.learned_today  # noqa: F401
 
 # Cases whose assertions are the legacy batch barrier's own timing or turn order.
 _LEGACY_ENGINE_ONLY = {
-    'test_job_budget_checkpoints_the_unfinished_tail',
+    'test_blocked_recipient_and_interrupted_page',
     'test_repeated_deadlines_preserve_turns_and_do_not_wrap_or_rewind',
 }
 
@@ -312,29 +313,41 @@ def _fixed_clock(notifications, now):
     return clock
 
 
-def test_job_budget_checkpoints_the_unfinished_tail() -> None:
-    with _loaded_job() as (notifications, db, _redis, fallbacks):
+@pytest.mark.parametrize('blocked, budget, cursor', [('uid-00', 20, 8), ('uid-01', 100, 16)])
+def test_blocked_recipient_and_interrupted_page(blocked, budget, cursor):
+    # The barrier fixes batch membership, but workers can finish in any order.
+    with _loaded_job() as (n, db, _redis, fallbacks):
+        _fixed_clock(n, datetime(2026, 10, 3, 22, 0, tzinfo=timezone.utc))
         clock = FakeClock()
-        notifications.monotonic = clock
-        notifications.DAILY_SUMMARY_JOB_BUDGET_SECONDS = 100.0
-        notifications._get_timezones_grouped_by_hour = lambda at: {22: ['UTC'], 23: ['Later']}
+        n.monotonic = clock
+        n.DAILY_SUMMARY_JOB_BUDGET_SECONDS = budget
+        n._get_timezones_grouped_by_hour = lambda at: {22: ['UTC'], 23: ['Later']}
         db.get_users_for_daily_summary_indexed = lambda zones, hour: _users(17) if hour == 22 else []
-        served = []
+        served, retries = [], []
 
         def worker(user):
-            served.append(user[0])
-            clock.advance(10.0)
-            if user[0] == 'uid-01':
-                raise notifications.DailySummaryDeliveryError('unavailable')
+            uid = user[0]
+            if user[5]:
+                retries.append(uid)
+                return
+            served.append(uid)
+            clock.advance(10)
+            if uid == blocked:
+                raise n.DailySummaryDeliveryError('unavailable')
 
-        notifications._send_summary_notification = worker
-        outcome = asyncio.run(notifications.send_daily_summary_notification())
-        assert not outcome.complete
-        assert len(served) == 16
-        parts = _schedule(notifications)['cohorts'][0]['parts']
-        assert [(p['hour'], p['uid']) for p in parts] == [(22, 'uid-16'), (23, '')]
-        assert parts[0]['retry_recipients'] == {'uid-01': True}
+        n._send_summary_notification = worker
+        assert not asyncio.run(n.send_daily_summary_notification()).complete
+        assert len(served) == cursor and not retries
+        parts = _schedule(n)['cohorts'][0]['parts']
+        assert [(p['hour'], p['uid']) for p in parts] == [(22, f'uid-{cursor:02d}'), (23, '')]
+        assert parts[0]['retry_recipients'] == {blocked: True}
         assert 'timeout' in fallbacks.reasons()
+
+        n.DAILY_SUMMARY_JOB_BUDGET_SECONDS = 300
+        assert asyncio.run(n.send_daily_summary_notification()).complete
+        assert_resume([row[0] for row in _users(17)], sorted(served[:cursor]), sorted(served[cursor:]))
+        assert len(served) == 17 and retries == [blocked]
+        assert _schedule(n)['cohorts'] == []
 
 
 def test_repeated_deadlines_preserve_turns_and_do_not_wrap_or_rewind():
