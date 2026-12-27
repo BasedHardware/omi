@@ -3860,18 +3860,19 @@ def _refuse_deleted_text(function):
     """With ``stored_row``, the row a conversation was read from: no text that was deleted reaches a model or a save."""
 
     @wraps(function)
-    def guarded(uid, language_code, conversation, *args, stored_row=None, before_persist=None, **kwargs):
-        if stored_row is None:
-            return function(uid, language_code, conversation, *args, before_persist=before_persist, **kwargs)
-        media_disclosure.refuse_deleted_row(uid, conversation.id, stored_row, stored_row)
-        still_whole = media_disclosure.refuse_deleted_text(uid, conversation.id, stored_row)
+    def guarded(uid, language_code, conversation, *args, stored_row=None, **kwargs):
+        if stored_row is not None:
+            media_disclosure.refuse_deleted_row(uid, conversation.id, stored_row, stored_row)
+            still_whole = media_disclosure.refuse_deleted_text(uid, conversation.id, stored_row)
+            before_persist = kwargs.get('before_persist')
 
-        def check(result):
-            still_whole(result)
-            if before_persist is not None:
-                before_persist(result)
+            def check(result):
+                still_whole(result)
+                if before_persist is not None:
+                    before_persist(result)
 
-        return function(uid, language_code, conversation, *args, before_persist=check, **kwargs)
+            kwargs['before_persist'] = check
+        return function(uid, language_code, conversation, *args, **kwargs)
 
     return guarded
 
