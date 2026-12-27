@@ -43,6 +43,28 @@ private final class TasksStoreOperationProbe {
 
 final class TasksStoreOwnerBoundaryTests: XCTestCase {
   @MainActor
+  func testEmptyTruncatedDonePageOffersRetry() async {
+    let store = TasksStore.shared
+    await prepareOwnerBoundaryTest(store: store)
+    var operations = TasksStore.OwnerBoundOperations(
+      fetchPage: { _, _, _, _ in .init(items: [], hasMore: true, truncated: true) },
+      syncPage: { _, _, _ in },
+      loadCompleted: { _ in [] }
+    )
+
+    await store.loadCompletedTasks(operations: operations)
+
+    XCTAssertNotNil(store.completedError)
+    XCTAssertFalse(store.hasLoadedCompletedTasks)
+
+    operations.fetchPage = { _, _, _, _ in .init(items: [], hasMore: false) }
+    await store.loadCompletedTasks(operations: operations)
+
+    XCTAssertNil(store.completedError)
+    XCTAssertTrue(store.hasLoadedCompletedTasks)
+  }
+
+  @MainActor
   func testToggleNeverPublishesAnIntervalWithoutTheCanonicalTask() async {
     let store = TasksStore.shared
     await prepareOwnerBoundaryTest(store: store)

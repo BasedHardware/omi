@@ -2042,6 +2042,9 @@ class TasksStore: ObservableObject {
         operations: operations
       )
       guard isCurrent(lease) else { return }
+      if completedTasks.isEmpty, response.items.isEmpty, response.truncated || response.hasMore {
+        throw APIError.invalidResponse
+      }
       hasLoadedCompleted = true
       log("TasksStore: Fetched \(response.items.count) completed tasks from API")
 
