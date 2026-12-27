@@ -419,9 +419,9 @@ class QuarantineRecovery:
                     may_send,
                 )
                 payload, outcome, word_count = recognizer_attempt(reply.result)
-                if may_send is not None and may_send.refusals:
+                if may_send is not None and may_send.refusals and not may_send.spent:
                     # 'refused' says that nothing was sent, so this recognizer can still be asked.
-                    payload, outcome, word_count = None, 'error' if may_send.spent else 'refused', None
+                    payload, outcome, word_count = None, 'refused', None
         except (BatchPrivacyBlocked, ProjectionBlocked):
             raise
         except Exception:

@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from config.batch_pipeline import HELD_DEAD_LETTER_SECONDS
+from config.policy import resolve_stage_policy
 from database import batch_provider_dispatch
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_quarantine_recovery import first_answer
@@ -25,6 +26,7 @@ from tests.unit.test_batch_recovery_dispatch_check import (  # noqa: F401 (fixtu
     recover,
 )
 from utils.batch_pipeline import merge, quarantine_recovery
+from utils.batch_pipeline.input_retention import STAGING_BUCKET
 from utils.batch_pipeline.recovery_second_wait import SECOND_WAITS
 
 FIRST, SECOND = ['velma-2-stt-batch'], ['files', 'transcriptions']
@@ -281,9 +283,11 @@ def test_an_answered_intent_is_no_unattempted_one(unit, silent):
     client, _, recovery, world = unit
     silent_after_the_first(silent, world, 60)
     assert recover(recovery) == 'held'
-    job, token = row(client), row(client)['recovery']['token']
-    assert not store.empty_asr_recovery_unattempted(job, world.clock.now)
-    assert not store.language_recovery_unattempted(job, world.clock.now)
+    staged = {'audio_uri': f'gs://{STAGING_BUCKET}/synthetic', 'enqueued_at': world.clock.now}
+    job, token = {**row(client), 'quarantine_reason': 'worker_failed', **staged}, row(client)['recovery']['token']
+    unasked = {**job, 'recovery': {key: value for key, value in job['recovery'].items() if key != 'first_answer'}}
+    kind = store.language_recovery_unattempted if world.guarded else store.empty_asr_recovery_unattempted
+    assert kind(unasked, world.clock.now) and not kind(job, world.clock.now)
     for refused in ({'local_silence': True}, {'operator_paid_attempt': True}, {'provider': 'legacy_sync'}):
         with pytest.raises(ValueError):
             recovery.protocol.start('bad', token, world.clock.now, **{'provider': 'modulate', **refused})
@@ -336,6 +340,9 @@ def test_a_wait_ends_as_the_same_attempt_without_one(unit, silent, first, second
 
 def test_a_wait_outlives_switches_turned_off_and_a_later_local_close(unit, silent, monkeypatch):
     client, _, recovery, world = unit
+    monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED', 'true')
+    policy = resolve_stage_policy(OWNER, 'recovery').to_dict()
+    row(client)['policy_parts'] = {'recovery': {**policy, 'speech_empty_multilingual': False}}
     silent_after_the_first(silent, world, 60)
     assert recover(recovery) == 'held'
     world.clock.now += 120
@@ -345,7 +352,7 @@ def test_a_wait_outlives_switches_turned_off_and_a_later_local_close(unit, silen
     assert recover(recovery) == 'recovered' and world.posts == FIRST + SECOND
 
 
-def test_a_second_that_may_be_paid_and_is_then_stopped_ends_the_attempt(unit):
+def test_a_second_that_failed_and_may_be_paid_ends_the_attempt(unit):
     client, _, recovery, world = unit
     world.on_create = lambda: world.card.update(MARKS['broken_link'][0]) or httpx.Response(503)
     assert recover(recovery) == 'failed_held'

@@ -738,7 +738,7 @@ class RecoveryStore(RecoveryFence):
                 or recovery.get('token') != token
             ):
                 return False
-            answer = first_answer(recovery) if started and spent else None
+            answer = first_answer(recovery) if spent else None
             if spent and not deleted and answer is None:
                 raise ValueError('a spent intent is never prepared again')
             if not spent:
