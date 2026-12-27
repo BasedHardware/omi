@@ -47,8 +47,8 @@ class ConversationCache:
             return data
         return self.data
 
-    def update_segments(self, segments: List[Dict[str, Any]]) -> None:
-        if self.data is not None:
+    def update_segments(self, conversation_id: str, segments: List[Dict[str, Any]]) -> None:
+        if self.data is not None and self.conversation_id == conversation_id:
             self.data['transcript_segments'] = segments
 
     def clear(self) -> None:
