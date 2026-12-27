@@ -23,6 +23,7 @@ type cancelStorm struct {
 
 	mu       sync.Mutex
 	outcomes map[sessionstore.CancelOutcome]int
+	last     error           // of a publication
 	taken    map[string]bool // uploads that the server accepted
 	deleted  map[string]bool // and those that it said are gone
 }
@@ -86,8 +87,9 @@ func (s *cancelStorm) transcribe() {
 			if granted, err := s.store.Authorize(s.t.Context(), a, held.Chunk.Key, held.Reservation()); err != nil || !granted {
 				continue
 			}
+			time.Sleep(time.Duration(rand.IntN(60)) * time.Millisecond)
 			if _, err := s.store.Settle(s.t.Context(), a, held.Chunk.Key, held.Reservation(),
-				session.Result{Payload: json.RawMessage(audioFixtureResult), SpeechSeconds: 1, Paid: true}); err != nil {
+				session.Result{Payload: json.RawMessage(cancelFixtureResult), SpeechSeconds: 3.5, Paid: true}); err != nil {
 				continue
 			}
 		}
@@ -105,6 +107,7 @@ func (s *cancelStorm) publish() (due, failed int) {
 		s.try(func(a queue.Admitting) error {
 			if err := s.store.Publish(s.t.Context(), a, target.ID, time.Now().Add(time.Hour), s.runtime.writer); err != nil {
 				failed++
+				s.last = err
 			}
 			return nil
 		})
@@ -148,14 +151,15 @@ func (s *cancelStorm) check() (cards int) {
 func (s *cancelStorm) answers() (kept int) {
 	for handle, taken := range s.taken {
 		want := sessionstore.CancelPublished
-		if s.deleted[handle] {
+		switch {
+		case s.deleted[handle]:
 			want = sessionstore.CancelStopped
 			if got := s.poll(handle); got.Reason != "owner_cancelled" || got.Result != nil && len(got.Result.New)+len(got.Result.Updated) > 0 {
 				s.t.Errorf("a deleted upload names a conversation: %+v", got)
 			}
-		} else if !taken {
+		case !taken:
 			continue
-		} else {
+		default:
 			kept++
 		}
 		if got := s.cancel(handle); got.Outcome != want {
@@ -177,7 +181,7 @@ func TestOwnerCancelBesideEverythingElse(t *testing.T) {
 	s.run(&wg, 1, func() { s.publish() })
 	s.run(&wg, 1, s.clean)
 	wg.Wait()
-	if s.outcomes[sessionstore.CancelStopped] == 0 || s.outcomes[sessionstore.CancelBusy] == 0 || s.outcomes[sessionstore.CancelAbsent] != 0 {
+	if s.outcomes[sessionstore.CancelStopped] == 0 || s.outcomes[sessionstore.CancelPublished] == 0 || s.outcomes[sessionstore.CancelAbsent] != 0 {
 		t.Fatalf("not every case was met: %v", s.outcomes)
 	}
 	for range 60 {
@@ -187,7 +191,7 @@ func TestOwnerCancelBesideEverythingElse(t *testing.T) {
 		}
 	}
 	if due, failed := s.publish(); due != 0 {
-		t.Errorf("%d sessions are still due, %d of them fail", due, failed)
+		t.Errorf("%d sessions are still due, %d of them fail, the last one with %v", due, failed, s.last)
 	}
 	if n := f.count(`SELECT count(*) FROM session_chunks WHERE metadata ? 'owner_cancelled'
 		AND (state NOT IN ('failed','silent') OR result IS NOT NULL OR object_uri IS NOT NULL AND staging_purge_at IS NULL)`); n != 0 {

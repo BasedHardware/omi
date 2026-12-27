@@ -169,12 +169,16 @@ func (f *recordFixture) take(authorize bool) sessionstore.Lease {
 	return leases[0]
 }
 
+// cancelFixtureResult is one line of a recording of six seconds.
+const cancelFixtureResult = `{"audio_seconds":6,"speech_seconds":3.5,"words":[{"word":"Batch words.","timestamp":[1.25,4.75]}],
+	"diarization":{"turns":[{"start":1,"end":5,"speaker":"SPEAKER_02"}]}}`
+
 // late is a worker's answer that arrives after the owner's request.
 func (f *recordFixture) late(held sessionstore.Lease) {
 	f.t.Helper()
 	f.scope(func(a queue.Admitting) error {
 		_, err := f.store.Settle(f.t.Context(), a, held.Chunk.Key, held.Reservation(),
-			session.Result{Payload: json.RawMessage(audioFixtureResult), SpeechSeconds: 1, Paid: true})
+			session.Result{Payload: json.RawMessage(cancelFixtureResult), SpeechSeconds: 3.5, Paid: true})
 		if err == nil {
 			f.t.Log("late result dropped")
 		}
@@ -383,6 +387,7 @@ func TestOwnerCancelKeepsHeldAudio(t *testing.T) {
 func TestOwnerCancelRetriesAFailedErasure(t *testing.T) {
 	f, _, handle := newUpload(t)
 	f.cancel(handle)
+	f.publishAll()
 	f.erase(noHold, sessionprivacy.ErrStorage)
 	if got := f.cancel(handle); f.staged() != 1 || !got.is(sessionstore.CancelStopped, false) {
 		t.Fatalf("%d staged: %+v", f.staged(), got)
