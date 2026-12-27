@@ -41,6 +41,8 @@ class InvalidConversationReference(ConversationMarkersUnavailable):
 class MarkerReadUnavailable(ConversationMarkersUnavailable):
     """A deletion-marker lookup failed, as distinct from an unreadable source."""
 
+    operation = 'unknown'
+
 
 class PartialMarkerCheck(MarkerReadUnavailable):
     """Only IDs in fully checked batches have a known deletion status."""
@@ -198,12 +200,18 @@ def deleted_ids(
                 if read_deadline is not None:
                     read_deadline.remaining()
                 if attempt or isinstance(exc, ListReadBudgetExhausted):
+                    operation = 'probe' if probe else 'query' if grouped else 'batch_get'
                     if start and budget is not None:
-                        raise PartialMarkerCheck(set(keys[:start]), deleted) from exc
-                    if isinstance(exc, ConversationMarkersUnavailable):
+                        failure = PartialMarkerCheck(set(keys[:start]), deleted)
+                    elif isinstance(exc, ConversationMarkersUnavailable):
                         # Preserve the probe's timeout cause for verified-prefix recovery.
+                        if isinstance(exc, MarkerReadUnavailable):
+                            exc.operation = operation
                         raise
-                    raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
+                    else:
+                        failure = MarkerReadUnavailable('Conversation visibility unavailable')
+                    failure.operation = operation
+                    raise failure from exc
                 timed_out = isinstance(exc, (DeadlineExceeded, TimeoutError)) or (
                     isinstance(exc, ConversationMarkersUnavailable) and exc.budget_or_timeout
                 )

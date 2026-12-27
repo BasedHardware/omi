@@ -419,6 +419,10 @@ def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _S
     return {rid: (row, marker is not None and (marker.get('sync_merged_into') or True)) for rid, row, marker in found}
 
 
+class SourceBatchReadUnavailable(ConversationMarkersUnavailable):
+    """The combined BatchGet of source recordings and their markers failed."""
+
+
 def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None) -> dict[str, _Source]:
     """A hundred ids at a time. Each batch has the time limit of a marker read and two attempts."""
     limits = dict(retry=None, timeout=BATCH_READ_SECONDS)
@@ -783,7 +787,10 @@ def visible_cards(
         # What was merged into a card or its recordings. The owner's view does not ask.
         wanted.update(*(_ids(_merged_from(row)) for row in rows if not owner))
         while wanted := wanted - sources.keys():
-            loaded = _load_page(client, user, [*wanted], budget)
+            try:
+                loaded = _load_page(client, user, [*wanted], budget)
+            except (*READ_ERRORS, KeyError) as exc:
+                raise SourceBatchReadUnavailable('Conversation visibility unavailable') from exc
             if owner:
                 # The plan is asked on the card. A locked recording under an open card takes nothing from its owner.
                 loaded = {

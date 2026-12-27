@@ -77,6 +77,7 @@ from utils.mcp_server.constants import (
     MCP_REST_CONVERSATION_MAX_SEGMENTS,
 )
 from utils.mcp_server.errors import ToolExecutionError
+from utils.mcp_server.list_diagnostics import record_conversation_list_failure
 from utils.mcp_server.handlers import action_items as mcp_action_item_handlers
 from utils.mcp_server.handlers import conversations as mcp_conversation_handlers
 from utils.mcp_server.handlers import memories as mcp_memory_handlers
@@ -96,12 +97,7 @@ _REST_RETRY_AFTER = "60"
 
 
 class _McpRoute(ExternalListCacheRoute):
-    """Ensure every 429 leaving this router carries a Retry-After hint.
-
-    The Redis-backed limiter sets its own windowed value; the in-process
-    fallback dependency raises a bare HTTPException(429) with no header, so
-    the route layer fills it in without touching an existing one.
-    """
+    """Record list 503s and supply Retry-After on 429s when the limiter omitted it."""
 
     def get_route_handler(self):
         original = super().get_route_handler()
@@ -110,6 +106,8 @@ class _McpRoute(ExternalListCacheRoute):
             try:
                 return await original(request)
             except HTTPException as exc:
+                if exc.status_code == 503 and self.path == '/v1/mcp/conversations':
+                    record_conversation_list_failure(request, exc)
                 if exc.status_code != 429:
                     raise
                 headers = dict(exc.headers or {})
@@ -646,10 +644,9 @@ async def get_conversations(
     include_transcript: bool = False,
     uid: str = Depends(get_uid_with_mcp_conversations_list_read),
 ):
-    logger.info(
-        f"get_conversations {uid} {limit} {offset} {start_date} {end_date} {categories} "
-        f"include_transcript={include_transcript}"
-    )
+    if request is not None:
+        request.state.mcp_list_entered = True
+    logger.info('get_conversations include_transcript=%s', include_transcript)
     if _parse_updated_since(updated_since) is not None:
         # Generic writes do not persist a queryable updated_at on conversations,
         # so a revision-ordered feed would silently drop updates — a permanent
@@ -708,11 +705,11 @@ async def get_conversations(
     try:
         payload, next_cursor = await _read_within_budget(read_page, budget)
     except ToolExecutionError as e:
-        raise _http_error_from_tool_error(e)
-    except (ConversationMarkersUnavailable, DeadlineExceeded):
+        raise _http_error_from_tool_error(e) from e
+    except (ConversationMarkersUnavailable, DeadlineExceeded) as exc:
         raise _http_error_from_tool_error(
             ToolExecutionError("Conversation list temporarily unavailable. Retry shortly.", code=-32009)
-        ) from None
+        ) from exc
     except ListReadBudgetExhausted:
         # No cards were admitted. Return a truncated 200 at the caller's position.
         payload = []
@@ -734,8 +731,8 @@ def _card_list_payload(page: List[Dict[str, Any]], zone: Any) -> List[SimpleConv
         card["apps_results"] = conv.get("apps_results") or []
         try:
             valid_conversations.append(SimpleConversation.model_validate(card))
-        except Exception as e:  # noqa: BLE001 - one bad record must not 500 the page
-            logger.warning(f"Skipping malformed conversation {conv.get('id', 'unknown')} in MCP list: {e}")
+        except Exception:  # noqa: BLE001 - one bad record must not 500 the page
+            logger.warning('Skipping malformed conversation in MCP list')
     return [
         SimpleConversation.model_validate(localize_timestamps(conv.model_dump(), zone)) for conv in valid_conversations
     ]
@@ -871,8 +868,8 @@ def _conversations_with_transcripts(
                 card["truncated"] = truncated
         try:
             model = ListedConversationWithTranscript.model_validate(card)
-        except Exception as e:  # noqa: BLE001 - one malformed record must not 500 the page
-            logger.warning(f"Skipping malformed conversation {conv.get('id', 'unknown')} in MCP list: {e}")
+        except Exception:  # noqa: BLE001 - one malformed record must not 500 the page
+            logger.warning('Skipping malformed conversation in MCP list with transcripts')
             continue
         # Same localize-then-revalidate step as the card list, then pydantic's JSON form,
         # so timestamps serialize exactly as they do without include_transcript.
