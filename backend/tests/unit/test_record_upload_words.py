@@ -318,6 +318,32 @@ def test_text_of_an_earlier_server_unit_never_stays(order):
     assert row['record_landed_units']['scopes'] == sorted([SERVER, OTHER, 'final:batch:last'])
 
 
+@pytest.mark.parametrize('again', [SERVER, 'final:batch:same-sound-under-a-new-id'])
+def test_unit_that_lands_again_leaves_nothing_of_its_first_text(again):
+    row = land(recording(), [line(SERVER, 40, 44, 'first reading')])
+    row = land(row, [line(again, 1, 4, 'second reading')])
+    assert text(row) == ['second reading']
+    assert text(land(row, [line(OTHER, 10, 12, 'go')])) == ['go']
+
+
+def _land_with_older_code(row, segments):
+    """Older code raises the revision and carries the list over untouched."""
+    result = land(row, segments)
+    result.pop('record_landed_units', None)
+    return {**result, **{key: row[key] for key in ('record_landed_units',) if key in row}}
+
+
+@pytest.mark.parametrize('before', [(), (SERVER,)])
+def test_server_text_landed_by_older_code_during_a_release_never_stays(before):
+    row = recording()
+    for scope in before:
+        row = land(row, [line(scope, 1, 4, 'landed by the new code')])
+    row = _land_with_older_code(row, [line(OTHER, 40, 44, 'landed by the older code')])
+    for last in ('final:batch:third', 'final:batch:fourth'):
+        row = land(row, [line(last, 10, 12, last)])
+        assert text(row) == [last]
+
+
 def test_phone_file_that_arrives_after_a_landing_stays_at_the_next_one():
     row = land(recording(), [line(SERVER, 1, 4, 'we both heard this')])
     late = line(PHONE, 40, 44, 'bring the blue folder')
