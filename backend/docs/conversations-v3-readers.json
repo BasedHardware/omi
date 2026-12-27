@@ -339,6 +339,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/recording_text_replay.py:collection": {
+    "policy": "both",
+    "reason": "Which passages of an uploaded text may be stored: reads only the delete, merge and correction marks and the times of the owner's recording and its conversations; never returned on product reads."
+  },
   "backend/database/recurring_voice_privacy.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
@@ -818,6 +822,14 @@
   "backend/utils/batch_pipeline/shadow_projection.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
+  },
+  "backend/utils/conversations/deleted_upload.py:collection": {
+    "policy": "storage",
+    "reason": "One uploaded text of the owner by id: its edit marks and version, before words they deleted are taken out of it; nothing is read for a product answer."
+  },
+  "backend/utils/conversations/deleted_upload.py:get_conversation": {
+    "policy": "storage",
+    "reason": "The same row, decoded, to take deleted words out of it before its job starts; the upload is answered with its id and status only."
   },
   "backend/utils/conversations/media_disclosure.py:collection": {
     "policy": "both",

@@ -33,6 +33,8 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError
 
 import database.folders as folders_db
 import database.conversations as conversations_db
+from database.conversation_sources import names_a_document
+from database.conversation_tombstones import HELD_BACK
 from database.conversation_markers import ConversationMarkersUnavailable, has_markers
 import database.action_items as action_items_db
 from utils.action_item_visibility import MARKER_RESERVE_SECONDS, visible_action_items
@@ -99,6 +101,7 @@ from utils.apps import update_personas_async
 from utils.log_sanitizer import sanitize
 from utils.other.endpoints import with_rate_limit, get_current_user_uid
 from utils.other.from_segments_503 import FromSegments503Route
+from utils.other.from_segments_uploader import get_uploader_uid, use_up_upload
 from utils.other.raise_site import serialized_detail_bytes
 from utils.llm.gateway_error_contract import (
     is_retryable_processing_http_exception,
@@ -124,7 +127,14 @@ from utils.developer_item_reads import project_structured_defaults, read_convers
 from utils.batch_pipeline.realtime_webhooks import dispatch_uploaded_transcript
 from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.conversations.cloud_sync import setting_at_creation
-from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
+from utils.conversations.deleted_upload import (
+    confirm_stored,
+    deleted_or_merged,
+    remove_deleted_upload_or_retry,
+    store_text,
+    untouched_passages,
+    without_removed_words,
+)
 from config.conversations_v3 import released_audio_purge_paused
 from config.home import home_transcription_presentation_gate_enabled
 from utils.mcp_server.handlers.conversations import conversation_cards_page_core
@@ -2171,7 +2181,9 @@ def _create_conversation_from_segments(
     prepared = _prepare_conversation_from_segments(uid, request, **kwargs)
     if isinstance(prepared, ConversationResponse):
         return prepared
-    return _process_from_segments_inline(uid, prepared, client_kind='unknown', app_build='unknown')
+    return _confirmed(
+        prepared, _process_from_segments_inline(uid, prepared, client_kind='unknown', app_build='unknown')
+    )
 
 
 def _prepare_conversation_from_segments(
@@ -2181,14 +2193,28 @@ def _prepare_conversation_from_segments(
         return _ingest_conversation_from_segments(uid, request, **kwargs)
 
     conversation_id = _from_segments_conversation_id(uid, request.client_session_id)
-    if conversation_tombstones.is_deleted(uid, conversation_id) or conversation_tombstones.is_deleted(
-        uid, request.client_session_id
-    ):
-        return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
+    gone = _answer_if_gone(uid, conversation_id, request.client_session_id)
+    if gone is not None and gone.status == 'deleted':
+        return gone
     # Chunked continuation uploads are retired and no released client sends them. This is
     # the refusal the server gave while the continuation mode was off, so a client never
     # treats a first chunk as the whole recording.
     raise HTTPException(status_code=409, detail='Continuation uploads are not enabled')
+
+
+def _confirmed(upload: _FromSegmentsUpload, answer: ConversationResponse) -> ConversationResponse:
+    if answer.status != 'deleted' and upload.conversation_id and upload.conversation is not None:
+        confirm_stored(upload.conversation_id, upload.conversation.external_data)
+    return answer
+
+
+def _answer_if_gone(uid: str, conversation_id: str, recording_id: str) -> Optional[ConversationResponse]:
+    fate = deleted_or_merged(uid, conversation_id, recording_id)
+    if fate is None:
+        return None
+    # An upload that a merge absorbed was saved, and its words live on in the other conversation.
+    status, discarded = ('deleted', True) if fate == 'deleted' else ('completed', False)
+    return ConversationResponse(id=conversation_id, status=status, discarded=discarded)
 
 
 def _ingest_conversation_from_segments(
@@ -2272,18 +2298,18 @@ def _ingest_conversation_from_segments(
     resumable_conversation = None
     stale_claim = None
     if request.client_session_id:
+        if not names_a_document(request.client_session_id):
+            raise HTTPException(status_code=422, detail='client_session_id cannot be used as an identifier')
         conversation_id = _from_segments_conversation_id(uid, request.client_session_id)
         # One point read suppresses retries even when a prior delete failed during cleanup.
         # Residual race: a create already past this read can overlap a delete commit;
         # this guard deliberately does not transact across the two collections.
         # A live conversation deleted elsewhere is tombstoned under its raw
         # client session id (the ws doc id), not this derived uuid5 — check both.
-        row_deleted = conversation_tombstones.is_deleted(uid, conversation_id)
-        if row_deleted or conversation_tombstones.is_deleted(uid, request.client_session_id):
+        gone = _answer_if_gone(uid, conversation_id, request.client_session_id)
+        if gone is not None:
             logger.info('from_segments_tombstoned_reject')
-            if not row_deleted:
-                remove_deleted_upload_or_retry(uid, conversation_id)
-            return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
+            return gone
         existing_conversation = read_product_conversation(
             conversations_db.get_conversation,
             uid,
@@ -2305,6 +2331,7 @@ def _ingest_conversation_from_segments(
                 existing_conversation.get('status') == ConversationStatus.in_progress
                 and metadata.get('from_segments_client_session_id') == request.client_session_id
             ) or (stale_claim is not None and resumable):
+                existing_conversation = without_removed_words(uid, existing_conversation, request.client_session_id)
                 # The persisted projection is display data. Strip it before
                 # model validation so it cannot block or drive transcript reuse.
                 resumable_conversation = OmiConversation.model_validate(
@@ -2314,6 +2341,12 @@ def _ingest_conversation_from_segments(
                 if resumable and existing_conversation.get('status') == ConversationStatus.processing:
                     return _FromSegmentsUpload(request, conversation_id)
                 return _replay_from_segments(uid, existing_conversation, request)
+
+    held_back = False
+    if conversation_id and resumable_conversation is None:
+        kept = untouched_passages(uid, conversation_id, request.client_session_id, transcript_segments)
+        held_back = len(kept) < len(transcript_segments)
+        transcript_segments = kept
 
     resolved_client_device_id = client_device_id or request.client_device_id
     resolved_client_platform = client_platform or request.client_platform
@@ -2327,7 +2360,7 @@ def _ingest_conversation_from_segments(
     # validated metadata payload enters the existing conversation write.
     capture_evidence = None
     evidence_status = 'missing'
-    if request.capture_evidence is not None:
+    if request.capture_evidence is not None and not held_back:
         candidate = request.capture_evidence.model_dump()
         if (
             candidate['capture_root'] != request.client_session_id
@@ -2381,6 +2414,7 @@ def _ingest_conversation_from_segments(
                 'from_segments_client_session_id': request.client_session_id,
                 'from_segments_claimed_at': datetime.now(timezone.utc),
                 'conversation_role': request.conversation_role,
+                **({HELD_BACK: True} if held_back else {}),
                 **({'capture_evidence': capture_evidence} if capture_evidence is not None else {}),
                 **(
                     {'calendar_meeting_context': calendar_context.model_dump(mode='json')}
@@ -2448,6 +2482,7 @@ def _replay_from_segments(
     receipt = record_finalized_meeting_receipt(uid, existing_conversation)
     if receipt is not None:
         existing_conversation['meeting_treatment_eligible'] = bool(receipt.get('meeting_treatment_eligible'))
+    confirm_stored(existing_conversation['id'], existing_conversation.get('external_data'))
     return _conversation_response_from_data(existing_conversation)
 
 
@@ -2480,7 +2515,7 @@ def _process_from_segments_inline(
         else:
             if stale_claim is not None:
                 conversations_db.delete_conversation(uid, conversation_id)
-            if not lifecycle_service.create_processing_conversation(uid, create_payload, idempotent=True):
+            if not store_text(lifecycle_service.create_processing_conversation, uid, create_payload, idempotent=True):
                 existing_conversation = read_product_conversation(
                     conversations_db.get_conversation, uid, conversation_id
                 )
@@ -2543,19 +2578,18 @@ def _process_from_segments_inline(
         # and a hit also purges the processing/processing-completed row this
         # call may have created or completed, so the retired identity is not
         # published by our own response path.
-        suppress_id = None
-        if conversation_tombstones.is_deleted(uid, conversation.id):
-            suppress_id = conversation.id
-        elif conversation_tombstones.is_deleted(uid, request.client_session_id):
-            suppress_id = request.client_session_id
-        if suppress_id is not None:
+        gone = _answer_if_gone(uid, conversation.id, request.client_session_id)
+        if gone is not None:
             logger.info('from_segments_tombstoned_suppress')
-            remove_deleted_upload_or_retry(uid, conversation.id)
-            return ConversationResponse(id=conversation.id, status='deleted', discarded=True)
+            if gone.status == 'deleted':
+                remove_deleted_upload_or_retry(uid, conversation.id)
+            return gone
 
-        lifecycle_service.persist_processed_conversation(
+        if not lifecycle_service.persist_processed_conversation(
             uid, omit_null_processing_state(strip_client_processing(conversation.model_dump()))
-        )
+        ):
+            # A delete or a newer writer got in between. The next attempt reads what became of the row.
+            raise retryable_processing_response('from_segments_processing_in_flight')
 
     if request.folder_id is not None:
         # A preset folder skips AI folder assignment, and with it the count refresh that assignment does.
@@ -2599,7 +2633,10 @@ def _hand_off_from_segments(uid: str, upload: _FromSegmentsUpload, *, client_kin
         return
     if upload.create_payload is not None:
         payload = {**upload.create_payload, 'status': ConversationStatus.in_progress}
-        if lifecycle_service.create_unadmitted_conversation(uid, payload) and upload.request.folder_id is not None:
+        if (
+            store_text(lifecycle_service.create_unadmitted_conversation, uid, payload)
+            and upload.request.folder_id is not None
+        ):
             try:
                 folders_db.update_folder_conversation_count(uid, upload.request.folder_id)
             except Exception:
@@ -2649,16 +2686,12 @@ async def _await_from_segments(
         expired = time.monotonic() >= deadline
         if conversation is None or conversation.get('deleted') or finished or expired:
             # A delete can be committed while the row is still there, under either identity.
-            deleted = (conversation or {}).get('deleted') or await run_blocking(
-                db_executor, conversation_tombstones.is_deleted, uid, conversation_id
-            )
-            if not deleted and await run_blocking(
-                db_executor, conversation_tombstones.is_deleted, uid, request.client_session_id
-            ):
-                await run_blocking(db_executor, remove_deleted_upload_or_retry, uid, conversation_id)
-                deleted = True
-            if deleted:
-                return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
+            gone = await run_blocking(db_executor, _answer_if_gone, uid, conversation_id, request.client_session_id)
+            if gone is not None:
+                return gone
+            if conversation and conversation.get('deleted') and not conversation.get('sync_merged_into'):
+                # Without its owner's marker nobody knows of a delete, and ``deleted`` makes a client erase its copy.
+                raise retryable_processing_response('from_segments_processing_in_flight')
             if finished:
                 return await run_blocking(db_executor, _replay_from_segments, uid, conversation, request)
         if expired:
@@ -2670,7 +2703,7 @@ async def _await_from_segments(
 async def create_conversation_from_segments_user(
     request: CreateConversationFromTranscriptRequest,
     http_request: Request,
-    uid: str = Depends(with_rate_limit(get_current_user_uid, "conversations:from-segments")),
+    uid: str = Depends(get_uploader_uid),
 ):
     """Create a conversation from already-transcribed segments (Firebase-authed).
 
@@ -2712,6 +2745,7 @@ async def create_conversation_from_segments_user(
     )
     if isinstance(upload, ConversationResponse):
         return upload
+    use_up_upload(http_request)
     if durable:
         await run_blocking(
             db_executor,
@@ -2732,7 +2766,7 @@ async def create_conversation_from_segments_user(
         done, _ = await asyncio.wait({worker}, timeout=wait_seconds)
         if not done:
             raise retryable_processing_response('from_segments_processing_in_flight')
-        return worker.result()
+        return _confirmed(upload, worker.result())
     return await _await_from_segments(uid, upload.request, upload.conversation_id, wait_seconds)
 
 

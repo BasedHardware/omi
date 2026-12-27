@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from enum import Enum
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
-from typing import Any, Iterator, List, Optional, Tuple
+from typing import Any, Iterator, List, Mapping, Optional, Tuple
 from uuid import uuid4
 
 from google.api_core.exceptions import Aborted, FailedPrecondition, InvalidArgument, NotFound
@@ -28,6 +28,8 @@ from database import recording_cuts
 from database.privacy_negative_cache import decide
 
 COLLECTION = 'deleted_conversations'
+# On an upload and on its marker: passages of its recording were not stored with it.
+HELD_BACK = 'from_segments_held_back'
 # True only if a person started the delete. Without it the voice samples taught from the conversation stay. False says
 # that a delete left them, so a later tap can still take them. The marker of a merged source says nothing.
 ERASES_VOICE_SAMPLES = 'erases_voice_samples'
@@ -104,6 +106,19 @@ def is_deleted(uid: str, conversation_id: str) -> bool:
         checked,
         serve_allowed=live_privacy_lease.tombstones_serve(),
     )
+
+
+def read_mark(uid: str, conversation_id: str) -> dict | None:
+    mark = db.collection('users').document(uid).collection(COLLECTION).document(conversation_id).get()
+    return (mark.to_dict() or {}) if mark.exists else None
+
+
+def deleted_by_owner(mark: Mapping[str, Any] | None) -> bool:
+    """A merge marks the conversation it absorbed too, and its words live on."""
+    if mark is None:
+        return False
+    target = mark.get('sync_merged_into')
+    return mark.get('kept_by_merge') is not True and not (isinstance(target, str) and target)
 
 
 def erases_voice_samples(uid: str, *marker_ids: str) -> Optional[bool]:
@@ -194,6 +209,7 @@ def _tombstone_payload(
         **deletion_metadata(conversation_id, row, datetime.now(timezone.utc)),
         **({'kept_by_merge': True} if kept_by_merge else {}),
         'client_session_id': external.get('from_segments_client_session_id'),
+        **({HELD_BACK: True} if external.get(HELD_BACK) else {}),
         **({} if voice_samples_too is None else {ERASES_VOICE_SAMPLES: voice_samples_too}),
     }
     try:
@@ -365,17 +381,15 @@ def clear_legal_hold_deferral(uid: str, conversation_id: str, *, firestore_clien
 
 def marked_by_merge(uid: str, conversation_id: str) -> bool:
     """A merge removed this card with the one that had absorbed it. The owner did not delete it."""
-    mark = db.collection('users').document(uid).collection(COLLECTION).document(conversation_id).get()
-    return bool((mark.to_dict() or {}).get('sync_merged_into'))
+    return bool((read_mark(uid, conversation_id) or {}).get('sync_merged_into'))
 
 
 def deletion_of(client: Any, uid: str, conversation_id: str, *, transaction: Any = None) -> dict | None:
     """The mark of the owner's delete, read live. None without one, or if a merge removed the card."""
     ref = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
     snapshot = ref.get(transaction=transaction)
-    mark = snapshot.to_dict() or {}
-    by_merge = mark.get('sync_merged_into') or mark.get('kept_by_merge')
-    return mark if snapshot.exists and not by_merge else None
+    mark = (snapshot.to_dict() or {}) if snapshot.exists else None
+    return mark if deleted_by_owner(mark) else None
 
 
 def defer_audio_erasure(uid: str, conversation_id: str, *, source_ids: List[str]) -> None:

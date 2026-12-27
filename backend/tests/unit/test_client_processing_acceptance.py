@@ -37,7 +37,7 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 
 import pytest
@@ -295,9 +295,15 @@ def _add_developer_fakes(fakes: dict[str, ModuleType]) -> None:
     add('utils.batch_pipeline.realtime_webhooks', AutoMockModule('utils.batch_pipeline.realtime_webhooks'))
     endpoints = add('utils.other.endpoints', AutoMockModule('utils.other.endpoints'))
     endpoints.with_rate_limit = lambda dependency, _policy: dependency
+    endpoints.reserve_rate_limit = AsyncMock(return_value=None)
     search = add('utils.conversations.search', AutoMockModule('utils.conversations.search'))
     search.ConversationSearchUnavailableError = type('ConversationSearchUnavailableError', (Exception,), {})
     add('utils.conversations.mcp_transcript_search', AutoMockModule('utils.conversations.mcp_transcript_search'))
+    deleted_upload = add('utils.conversations.deleted_upload', AutoMockModule('utils.conversations.deleted_upload'))
+    deleted_upload.deleted_or_merged = lambda *_, **__: None
+    deleted_upload.without_removed_words = lambda _uid, conversation, _recording_id: conversation
+    deleted_upload.untouched_passages = lambda _uid, _conversation_id, _recording_id, passages: passages
+    deleted_upload.store_text = lambda create, uid, payload, **options: create(uid, payload, **options)
     add('utils.conversations.meeting_receipt', AutoMockModule('utils.conversations.meeting_receipt'))
     add('utils.conversations.render', AutoMockModule('utils.conversations.render'))
     add('utils.conversations.location', AutoMockModule('utils.conversations.location'))
