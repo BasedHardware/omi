@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
-from typing import Any, Iterator, List, Optional, Tuple
+from typing import Any, Iterator, List, Mapping, Optional, Tuple
 from uuid import uuid4
 
 from google.api_core.exceptions import Aborted, AlreadyExists, FailedPrecondition, InvalidArgument, NotFound
@@ -27,6 +27,10 @@ from database import recording_cuts
 from database.privacy_negative_cache import decide
 
 COLLECTION = 'deleted_conversations'
+# On an upload and on its marker: passages of its recording were not stored with it.
+HELD_BACK = 'from_segments_held_back'
+# The recording in which the server opened this conversation, as the client names it.
+RECORDING_ORIGIN = 'recording_origin_id'
 # True only if a person started the delete. Without it the voice samples taught from the conversation stay. False says
 # that a delete left them, so a later tap can still take them. The marker of a merged source says nothing.
 ERASES_VOICE_SAMPLES = 'erases_voice_samples'
@@ -83,6 +87,19 @@ def is_deleted(uid: str, conversation_id: str) -> bool:
     )
 
 
+def read_mark(uid: str, conversation_id: str) -> dict | None:
+    mark = db.collection('users').document(uid).collection(COLLECTION).document(conversation_id).get()
+    return (mark.to_dict() or {}) if mark.exists else None
+
+
+def deleted_by_owner(mark: Mapping[str, Any] | None) -> bool:
+    """A merge marks the conversation it absorbed too, and its words live on."""
+    if mark is None:
+        return False
+    target = mark.get('sync_merged_into')
+    return mark.get('kept_by_merge') is not True and not (isinstance(target, str) and target)
+
+
 def erases_voice_samples(uid: str, *marker_ids: str) -> Optional[bool]:
     """What these markers say: True if one takes the voice samples, False if one left them, None if none says.
 
@@ -128,6 +145,8 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     external = row.get('external_data')
     if row.get('sync_merged_from') or (isinstance(external, dict) and external.get('merge_metadata')):
         marker['has_merged_sources'] = True
+    if isinstance(external, dict) and external.get(RECORDING_ORIGIN):
+        marker[RECORDING_ORIGIN] = external[RECORDING_ORIGIN]
     # Proves to the rollback of that merge that its own card was deleted, and not another recording with the ID.
     if row.get(TARGET_JOB):
         marker[TARGET_JOB] = row[TARGET_JOB]
@@ -171,6 +190,7 @@ def _tombstone_payload(
         **deletion_metadata(conversation_id, row, datetime.now(timezone.utc)),
         **({'kept_by_merge': True} if kept_by_merge else {}),
         'client_session_id': external.get('from_segments_client_session_id'),
+        **({HELD_BACK: True} if external.get(HELD_BACK) else {}),
         **({} if voice_samples_too is None else {ERASES_VOICE_SAMPLES: voice_samples_too}),
     }
     try:
@@ -324,17 +344,15 @@ def clear_legal_hold_deferral(uid: str, conversation_id: str, *, firestore_clien
 
 def marked_by_merge(uid: str, conversation_id: str) -> bool:
     """A merge removed this card with the one that had absorbed it. The owner did not delete it."""
-    mark = db.collection('users').document(uid).collection(COLLECTION).document(conversation_id).get()
-    return bool((mark.to_dict() or {}).get('sync_merged_into'))
+    return bool((read_mark(uid, conversation_id) or {}).get('sync_merged_into'))
 
 
 def deletion_of(client: Any, uid: str, conversation_id: str, *, transaction: Any = None) -> dict | None:
     """The mark of the owner's delete, read live. None without one, or if a merge removed the card."""
     ref = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
     snapshot = ref.get(transaction=transaction)
-    mark = snapshot.to_dict() or {}
-    by_merge = mark.get('sync_merged_into') or mark.get('kept_by_merge')
-    return mark if snapshot.exists and not by_merge else None
+    mark = (snapshot.to_dict() or {}) if snapshot.exists else None
+    return mark if deleted_by_owner(mark) else None
 
 
 def defer_audio_erasure(uid: str, conversation_id: str, *, source_ids: List[str]) -> None:

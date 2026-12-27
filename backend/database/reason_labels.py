@@ -78,6 +78,7 @@ class ReasonFamily(StrEnum):
     SPEAKER_LABEL_RERUN = 'speaker_label_rerun'
     CHAT_BUDGET_SYNTHESIS = 'chat_budget_synthesis'
     CHAT_TRANSCRIPT_RECALL = 'chat_transcript_recall'
+    RECORDING_TEXT = 'recording_text'
 
 
 REASON_UNKNOWN_TOTAL = Counter(

@@ -1324,7 +1324,8 @@ local key = KEYS[1]
 if ARGV[1] then
     local ttl = redis.call('PTTL', key)
     local now = redis.call('TIME')
-    if ttl < 0 or now[1] * 1000 + math.floor(now[2] / 1000) + ttl ~= tonumber(ARGV[1]) then
+    -- Redis may read its clock twice in one script, so the same bucket can look a few milliseconds off.
+    if ttl < 0 or math.abs(now[1] * 1000 + math.floor(now[2] / 1000) + ttl - tonumber(ARGV[1])) > 1000 then
         return 0
     end
 end

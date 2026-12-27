@@ -851,6 +851,22 @@ def check_api_key_rate_limit(
     _enforce_rate_limit(key, policy_name, fail_closed=True)
 
 
+async def _rate_limit_within_deadline(uid: str, policy_name: str, **options: bool) -> int | None:
+    try:
+        return await await_within_request_deadline(
+            lambda: run_blocking(critical_executor, _enforce_rate_limit, uid, policy_name, **options)
+        )
+    except ExecutorSaturatedError as error:
+        raise _executor_saturated_http_exception(error) from error
+    except RequestDeadlineExceeded as error:
+        raise _auth_deadline_exceeded_exception() from error
+
+
+async def reserve_rate_limit(uid: str, policy_name: str) -> int | None:
+    """``reserve_rate_limit_inline`` for a dependency."""
+    return await _rate_limit_within_deadline(uid, policy_name, refundable=True)
+
+
 def with_rate_limit(
     auth_dependency: Callable[..., Any], policy_name: str, *, fail_closed: bool = False
 ) -> Callable[..., Any]:
@@ -868,14 +884,7 @@ def with_rate_limit(
         raise ValueError(f"Unknown rate limit policy: {policy_name}")
 
     async def dependency(uid: str = Depends(auth_dependency)) -> str:
-        try:
-            await await_within_request_deadline(
-                lambda: run_blocking(critical_executor, _enforce_rate_limit, uid, policy_name, fail_closed=fail_closed)
-            )
-        except ExecutorSaturatedError as error:
-            raise _executor_saturated_http_exception(error) from error
-        except RequestDeadlineExceeded as error:
-            raise _auth_deadline_exceeded_exception() from error
+        await _rate_limit_within_deadline(uid, policy_name, fail_closed=fail_closed)
         return uid
 
     return dependency

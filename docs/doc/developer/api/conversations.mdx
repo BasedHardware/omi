@@ -361,6 +361,11 @@ content. Clients should resolve the upload and purge its local transcript rather
 or fetching the deleted conversation. Requests without a client session ID create a fresh random
 identity and cannot be linked to an earlier deleted upload.
 
+When the client session ID names a recording that Omi has, and words of it were deleted or corrected
+since, Omi stores only the passages outside those words. If any passage was left out, the request
+returns HTTP 422 with `code: "recording_text_not_stored"` in `detail`. The conversation is not
+deleted, so clients should keep their local transcript.
+
 Deletion intent is retained as content-free metadata under the account and is removed by account
 deletion. It commits before derived-data cleanup; a failed delete remains retryable while this
 intent prevents backlog recreation. No automatic tombstone expiry is currently configured.

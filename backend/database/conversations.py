@@ -104,6 +104,7 @@ from utils.conversations.home_titles import (
 )
 from utils.conversations import home_step, transcribing_hold
 from database.mcp_read_queries import MCP_CONVERSATION_CARD_FIELD_PATHS, MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS
+from database.recording_text_replay import require_untouched
 from database.quiet_check_retirement import restore_quiet_check_in_transaction, stop_quiet_check_for_conversation
 from database import firestore_write_equality
 from database import conversation_headroom, transcript_multipart, transcript_part_retirement, transcript_pointer
@@ -2699,6 +2700,12 @@ def create_conversation_if_absent_with_lifecycle(uid: str, conversation_data: di
     terminal_settled.stamp({}, conversation_data, now=datetime.now(timezone.utc), enabled=terminal_settled.serving(uid))
 
     def stage_create(transaction, data):
+        def passages():
+            return decode_transcript_segments_verified(
+                uid, data.get('transcript_segments') or [], bool(data.get('transcript_segments_compressed'))
+            )
+
+        require_untouched(db, uid, data, passages, transaction)
         stage_conversation_flow(transaction, {}, data)
         if '_notes_identity' in data:
             _stage_notes_identity(transaction, user_ref, data, {})
@@ -5813,6 +5820,7 @@ def update_conversation_segments(
     owner_recognition_diagnostics: Optional[dict] = None,
     require_row: Optional[Callable[[dict], bool]] = None,
     guard: Optional[Callable[[Any], None]] = None,
+    row_updates: Optional[dict] = None,
     on_end_tail: Optional[Callable[[str], None]] = None,
 ):
     """Merge live speech transactionally against the current receipt and pinned timeline.
@@ -5821,6 +5829,7 @@ def update_conversation_segments(
     writes nothing and returns False, so a caller's earlier read cannot go stale.
     ``guard`` is called with the transaction after that check and before any write, so its
     reads join this transaction's conflict set; an exception from it writes nothing and propagates.
+    ``row_updates`` are other fields to commit with the segments.
 
     Field-only writes preserve stored text/spans. Live writes return the durable
     merge and clear any hash-bound client projection that the new transcript
@@ -5996,6 +6005,7 @@ def update_conversation_segments(
             update_payload[owner_diagnostics.FIELD] = owner_recognition_diagnostics
         if capture_evidence is not None:
             update_payload['capture_evidence'] = capture_evidence
+        update_payload.update(row_updates or {})
         if remap:
             update_payload['manual_speaker_assignments'] = receipt
             update_payload['live_transcript_replay_receipt'] = _protect_json_value(

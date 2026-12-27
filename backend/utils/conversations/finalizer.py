@@ -43,7 +43,7 @@ from database.redis_db import get_cached_user_geolocation
 from models.conversation_enums import ConversationStatus
 from models.geolocation import Geolocation
 from utils.app_integrations import trigger_external_integrations
-from utils.conversations.deleted_upload import remove_deleted_upload
+from utils.conversations.deleted_upload import owner_deleted, remove_deleted_upload
 from utils.conversations import speaker_budget
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.duplicate_capture import link_duplicate_captures
@@ -228,7 +228,7 @@ async def _upload_was_deleted(uid: str, conversation_id: str, conversation_data:
     def delete_wins() -> bool:
         if conversation_tombstones.is_deleted(uid, conversation_id):
             return True
-        if not conversation_tombstones.is_deleted(uid, session_id):
+        if not owner_deleted(uid, session_id):
             return False
         remove_deleted_upload(uid, conversation_id)
         return True
