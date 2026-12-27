@@ -8,6 +8,8 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/delete_account.dart';
 import 'package:omi/pages/settings/restore_account.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/ui/ui.dart';
 
 Widget deletionTestHost(Widget child) => MaterialApp(
@@ -22,8 +24,9 @@ Widget deletionTestHost(Widget child) => MaterialApp(
       home: child,
     );
 
-Future<void> confirmStep(WidgetTester tester, DeletionPendingData data) async {
-  await tester.pumpWidget(deletionTestHost(DeleteAccount(loadPendingData: () async => data)));
+Future<void> confirmStep(WidgetTester tester, DeletionPendingData data,
+    [Widget Function(Widget child) host = deletionTestHost]) async {
+  await tester.pumpWidget(host(DeleteAccount(loadPendingData: () async => data)));
   await tester.tap(find.text('Privacy concerns'));
   await tester.pump();
   await tester.tap(find.text('Continue'));
@@ -32,8 +35,16 @@ Future<void> confirmStep(WidgetTester tester, DeletionPendingData data) async {
   await tester.pumpAndSettle();
 }
 
+class _Session extends Fake implements AuthTokenGateway {
+  @override
+  AuthUserSnapshot? get currentUser => const AuthUserSnapshot(uid: 'owner');
+}
+
 void main() {
-  setUp(() => OmiColors.active = OmiColors.forBrightness(Brightness.light));
+  setUp(() {
+    OmiColors.active = OmiColors.forBrightness(Brightness.light);
+    AuthService.installLocalHarnessTokenGateway(_Session());
+  });
 
   testWidgets('grace keeps server recordings and delays erasure; only phone audio warns of loss', (tester) async {
     await confirmStep(tester, const DeletionPendingData(processingCount: 14, notUploadedCount: 3, gracePeriodDays: 14));

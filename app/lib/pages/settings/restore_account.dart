@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/auth/finish_account_deletion.dart';
+import 'package:omi/utils/auth/deletion_answer.dart';
 
 class RestoreAccount extends StatefulWidget {
   const RestoreAccount({
@@ -38,6 +41,8 @@ class _RestoreAccountState extends State<RestoreAccount> {
       _restoring = restoring;
     });
     try {
+      final uid = accountToDelete();
+      final token = SharedPreferencesUtil().authToken;
       final result = restoring
           ? await (widget.restore ?? const AccountDeletionApi().restore)()
           : await (widget.finish ?? const AccountDeletionApi().finishDeleting)();
@@ -46,7 +51,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
         if (restoring) {
           widget.onRestored();
         } else {
-          await clearFinishedDeletion(context);
+          await clearFinishedDeletion(context, uid, token: token);
           if (mounted) widget.onFinished();
         }
       } else {
@@ -187,6 +192,9 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
         builder: (context, snapshot) {
           final result = snapshot.data;
           if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
+            if (confirmsPutOffDeletion(data)) {
+              return FinishPutOffDeletion(checkAgain: _retry, onFinished: widget.onFinished);
+            }
             if (!data.pendingDeletion) return widget.productBuilder(context);
             return RestoreAccount(
               status: data,
@@ -201,10 +209,13 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
             backgroundColor: OmiColors.surface0,
             body: snapshot.connectionState != ConnectionState.done
                 ? const OmiLoadingState()
-                : OmiErrorState(
-                    key: const Key('deletion_status_retry'),
-                    message: context.l10n.somethingWentWrong,
-                    onRetry: _retry,
+                : AskAboutPutOffDeletion(
+                    ask: _retry,
+                    child: OmiErrorState(
+                      key: const Key('deletion_status_retry'),
+                      message: context.l10n.somethingWentWrong,
+                      onRetry: _retry,
+                    ),
                   ),
           );
         },

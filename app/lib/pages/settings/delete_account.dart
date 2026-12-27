@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/core/app_shell.dart';
 import 'package:omi/pages/settings/data_export.dart';
 import 'package:omi/pages/settings/widgets/leave_flow_widgets.dart';
@@ -327,7 +328,10 @@ class _DeleteConfirmStepState extends State<_DeleteConfirmStep> {
     final details = _flow.detailsText;
 
     try {
-      final ok = await deleteAccount(reason: _flow.reason, reasonDetails: details);
+      final uid = accountToDelete();
+      final token = SharedPreferencesUtil().authToken;
+      DateTime? wipeAt;
+      final ok = await deleteAccount(reason: _flow.reason, reasonDetails: details, onAccepted: (date) => wipeAt = date);
       if (!mounted) return;
       if (!ok) {
         OmiFeedback.error(context, context.l10n.deleteAccountFailed);
@@ -339,11 +343,12 @@ class _DeleteConfirmStepState extends State<_DeleteConfirmStep> {
         reason: _flow.reason ?? 'unspecified',
         details: details,
       );
-      PlatformManager.instance.analytics.deleteUser();
       _flow.exit.finished = true;
-      await clearFinishedDeletion(context);
+      await clearFinishedDeletion(context, uid,
+          token: token, wipeAt: wipeAt, onConfirmed: PlatformManager.instance.analytics.deleteUser);
       if (!mounted) return;
-      routeToPage(context, const AppShell(), replace: true);
+      // Nothing stays open below: a deletion that was put off starts the app again with the account signed in.
+      Navigator.of(context).pushAndRemoveUntil(omiPageRoute<void>(builder: (_) => const AppShell()), (_) => false);
     } catch (_) {
       if (!mounted) return;
       OmiFeedback.error(context, context.l10n.deleteAccountFailed);

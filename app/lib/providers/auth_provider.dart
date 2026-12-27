@@ -21,6 +21,7 @@ import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
@@ -50,7 +51,10 @@ Future<ProviderLinkResult?> completeProviderLinkAndMigrate({
 }
 
 class AuthenticationProvider extends BaseProvider {
-  FirebaseAuth get _auth => FirebaseAuth.instance;
+  FirebaseAuth get _auth => firebaseAuth;
+
+  @visibleForTesting
+  FirebaseAuth get firebaseAuth => FirebaseAuth.instance;
 
   User? user;
   String? authToken;
@@ -104,6 +108,9 @@ class AuthenticationProvider extends BaseProvider {
       final pending = prefs.getStringList(_pendingDeletionUidsKey).toSet();
       final changed = data.pendingDeletion ? pending.add(uid) : pending.remove(uid);
       if (changed) await prefs.saveStringList(_pendingDeletionUidsKey, pending.toList());
+      if (data.standing != AccountStanding.deleting && data.standing != AccountStanding.unknown) {
+        await dropPutOffDeletion(uid);
+      }
     }
     return result;
   }
