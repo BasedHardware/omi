@@ -828,12 +828,16 @@ async def _get_users_for_daily_summary(
 
 
 def _get_timezones_grouped_by_hour(at: Optional[datetime] = None) -> Dict[int, List[str]]:
-    """Group all timezones by their current local hour."""
+    """Also admit a skipped local hour on the first quarter after a forward jump."""
     now = at if at is not None else datetime.now(pytz.utc)
     timezones_by_hour: Dict[int, List[str]] = {}
+    previous = now - timedelta(minutes=15)
     for tz_name in pytz.all_timezones:
         tz = pytz.timezone(tz_name)
         current_hour = now.astimezone(tz).hour
+        previous_hour = previous.astimezone(tz).hour
+        if (current_hour - previous_hour) % 24 == 2:
+            timezones_by_hour.setdefault((previous_hour + 1) % 24, []).append(tz_name)
         if current_hour not in timezones_by_hour:
             timezones_by_hour[current_hour] = []
         timezones_by_hour[current_hour].append(tz_name)
