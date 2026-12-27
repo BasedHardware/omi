@@ -113,6 +113,10 @@
 {"method":"GET","path":"/v2/desktop/prompts"}
 {"method":"GET","path":"/v2/sync-local-files/bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
 {"method":"GET","path":"/v2/sync-local-files/held-audio"}
+{"method":"GET","path":"/v1/speaker-tag-prompts/ignored-voices"}
+{"method":"GET","path":"/v1/users/voice-profile-settings"}
+{"method":"GET","path":"/v3/speech-profile"}
+{"method":"GET","path":"/v3/speech-profile/status"}
 {"method":"GET","path":"/v3/speech-profile/stt-availability"}
 {"method":"GET","path":"/v1/task-integrations"}
 {"method":"GET","path":"/v1/task-integrations/default"}

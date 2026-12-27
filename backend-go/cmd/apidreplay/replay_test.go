@@ -45,14 +45,21 @@ const (
 type parityCase struct {
 	ID    string `json:"id"`
 	Given struct {
-		Variables      map[string]string          `json:"env"`
-		Clock          time.Time                  `json:"clock"`
-		Firestore      map[string]json.RawMessage `json:"firestore"`
-		Redis          map[string]string          `json:"redis"`
-		RedisDown      bool                       `json:"redis_down"`
-		RefuseRead     string                     `json:"refuse_read"`
-		HistoryPayload string                     `json:"history_payload"`
-		FirebaseName   string                     `json:"firebase_name"`
+		RefuseRead            string                     `json:"refuse_read"`
+		HistoryPayload        string                     `json:"history_payload"`
+		FirebaseName          string                     `json:"firebase_name"`
+		Variables             map[string]string          `json:"env"`
+		HistoryRule           string                     `json:"history_rule"`
+		Clock                 time.Time                  `json:"clock"`
+		Firestore             map[string]json.RawMessage `json:"firestore"`
+		Redis                 map[string]string          `json:"redis"`
+		RedisSets             map[string][]string        `json:"redis_sets"`
+		RedisDown             bool                       `json:"redis_down"`
+		RedisZSets            map[string]map[string]int  `json:"redis_zsets"`
+		IDSeed                int                        `json:"id_seed"`
+		Objects               map[string]any             `json:"objects"`
+		DeletionAtExpiryCheck map[string]json.RawMessage `json:"deletion_at_expiry_check"`
+		Disconnect            string                     `json:"disconnect"`
 	} `json:"given"`
 	When struct {
 		Method  string          `json:"method"`
@@ -66,7 +73,18 @@ type parityCase struct {
 	ExpectGo *outcome `json:"expect_go"`
 }
 
+func (c parityCase) expected() *outcome {
+	if c.ExpectGo != nil {
+		return c.ExpectGo
+	}
+	return c.Then
+}
+
 type outcome struct {
+	Cost struct {
+		Reads  int `json:"firestore_reads"`
+		Writes int `json:"firestore_writes"`
+	} `json:"cost"`
 	Status         int               `json:"status"`
 	Headers        map[string]string `json:"headers"`
 	Body           any               `json:"body"`
@@ -79,11 +97,15 @@ type outcome struct {
 type env struct {
 	historyPayload string
 	firebaseName   string
+	HistoryRule    string
 	Variables      map[string]string
 	Docs           *docstore.Store
 	Redis          *redisx.Client
 	Clock          clock.Clock
 	Log            *slog.Logger
+	IDSeed         int
+	Objects        map[string]any
+	ProviderCall   func(int)
 }
 
 type build func(t *testing.T, e env) apix.Unit
@@ -139,27 +161,20 @@ func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route, id string, mount build, options []mountOption) {
 	t.Helper()
 	ctx := t.Context()
-	uid := redistest.Unique(t, caseUID+"-")
-	// Chat IDs, signed continuations and sealed transcripts are bound to the recorded owner.
-	if strings.HasPrefix(id, "chat-data-") || route == "/v1/folders/fixture/conversations" || route == "/v3/memories" ||
-		route == "/v3/memories/ledger-history" {
-		uid = caseUID
-	}
-	raw = renameOwner(raw, uid)
+	uid, raw, firebaseRead := replayOwner(t, route, id, raw)
 	var c parityCase
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
-	want := c.Then
-	if c.ExpectGo != nil {
-		want = c.ExpectGo
-	}
+	want := c.expected()
 	project := "demo-w1-" + strings.ToLower(rand.Text()[:10])
 	endpoint := host
 	if c.Given.RefuseRead != "" {
 		endpoint = docstoretest.RefusingEndpoint(t, host, codes.PermissionDenied, c.Given.RefuseRead)
 	}
-	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: endpoint}, memoryCosts(t, c.ID, raw)...)
+	costs := memoryCosts(t, c)
+	onCall, serve := taskDisconnect(t, c.Given.Disconnect, costs)
+	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: endpoint}, costs...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,36 +183,24 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 			t.Error(closeErr)
 		}
 	})
-	// Python's Redis is down for the request: every component the request reaches gets a
-	// client for a closed port. Seeding and reading the test Redis still use rdb.
-	served := rdb
-	if c.Given.RedisDown {
-		if served, err = redisx.New(redisx.Config{Addr: "127.0.0.1:1"}); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			if closeErr := served.Close(); closeErr != nil {
-				t.Log(closeErr)
-			}
-		})
-	}
+	served := replayRedis(t, rdb, c)
 	// As cmd/apid's openDocs: a fenced commit that rotates a batch privacy token
 	// invalidates Python's batch privacy decision cache in Redis.
 	docs.OnPrivacyCommits(privacywindow.New(served, clock.System{}, project, "").Invalidate)
 	emulator := restEmulator{base: "http://" + host, documents: "projects/" + project + "/databases/(default)/documents"}
 	emulator.seed(t, c.Given.Firestore)
-	t.Cleanup(func() { deleteOwnerKeys(t, rdb, uid) })
-	if strings.HasPrefix(id, "chat-data-save-") {
-		reserveChatMarker(t, rdb, c)
-	}
-	for key, value := range c.Given.Redis {
-		if _, setErr := rdb.Do(ctx, "SET", key, value); setErr != nil {
-			t.Fatal(setErr)
-		}
-	}
+	seedReplayRedis(t, rdb, uid, c)
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{historyPayload: c.Given.HistoryPayload, firebaseName: c.Given.FirebaseName, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
+	e := env{historyPayload: c.Given.HistoryPayload, firebaseName: c.Given.FirebaseName, HistoryRule: c.Given.HistoryRule, IDSeed: c.Given.IDSeed, Objects: c.Given.Objects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), ProviderCall: onCall}
+	configureProviders(t, e, c, uid, raw)
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
+	if firebaseRead {
+		deps.Auth = make(apix.Authenticators)
+		deps.Auth[apix.AuthFirebaseUser] = memoryIdentity{}
+	}
+	if marker := c.Given.DeletionAtExpiryCheck; len(marker) != 0 {
+		e.Clock, e.ProviderCall = taskDeletionAtExpiry(t, fixed, func() { emulator.seed(t, marker) })
+	}
 	for _, option := range options {
 		option(&deps)
 	}
@@ -206,36 +209,42 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		t.Fatal(err)
 	}
 	before, redisBefore := emulator.dump(t), ownerKeys(ctx, t, rdb, uid)
-
+	seedPublicMemories(t, rdb, uid, c, redisBefore)
 	started := clock.System{}.Now()
 	got := httptest.NewRecorder()
-	kit.Handler().ServeHTTP(got, request(t, c))
+	serve(kit.Handler(), got, request(t, c))
 	redisAfter := ownerKeys(ctx, t, rdb, uid)
+	if taskIntegrationCase(c.ID) {
+		oauthURLState(t, got, rdb, uid, c.ID, redisAfter)
+	}
 	finished := clock.System{}.Now()
 	after := emulator.dump(t)
+	taskConnectionID(t, c.ID, uid, after, want)
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
 	checkMemoryWire(t, c.ID, raw, got, want, in)
 	checkProductContent(t, c.ID, got.Body.String())
-	if got.Code != want.Status {
-		t.Errorf("status %d, Python %d", got.Code, want.Status)
-	}
-	for name, value := range want.Headers {
-		if g := got.Header().Get(name); g != value {
-			t.Errorf("header %s: %q, Python %q", name, g, value)
-		}
-	}
-	if body := normal(t, in.mask(responseBody(got))); !same(t, body, normal(t, want.Body)) {
-		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
-	}
+	checkReplayResponse(t, got, want, in)
 	changes := changed(t, before, after)
 	if strings.HasPrefix(id, "chat-data-save-") {
 		openSavedText(t, asObject(changes))
 		openSavedText(t, want.FirestoreAfter)
 	}
-	diffKeyed(t, "document", opaqueTokens(in.mask(changes)), opaqueTokens(normal(t, want.FirestoreAfter)), nil)
+	actualDocs, wantDocs := in.mask(changes), normal(t, want.FirestoreAfter)
+	if taskCase(id) {
+		taskSourceVersions(actualDocs)
+		taskSourceVersions(wantDocs)
+	}
+	diffKeyed(t, "document", opaqueTokens(actionTokens(t, c.ID, actualDocs)), opaqueTokens(actionTokens(t, c.ID, wantDocs)), nil)
+	if strings.HasPrefix(c.ID, "convwrite-") {
+		checkSignals(t, ctx, rdb, uid, redisAfter, want.RedisChanged)
+	}
 	written := strings.ReplaceAll(compact(t, redisChanges(t, redisBefore, redisAfter)), project, projectMark)
-	diffKeyed(t, "redis key", in.mask(normal(t, json.RawMessage(written))), normal(t, want.RedisChanged), sameRedisEntry)
+	actual, expected := in.mask(normal(t, json.RawMessage(written))), normal(t, want.RedisChanged)
+	if taskCase(id) {
+		actual, expected = taskVersions(t, actual), taskVersions(t, expected)
+	}
+	diffKeyed(t, "redis key", actual, expected, sameRedisEntry)
 	if t.Failed() {
 		t.Logf("shell log:\n%s", kit.Logs())
 	}

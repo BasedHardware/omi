@@ -311,9 +311,15 @@ func recapStats(row mcpRow, count int, zone *time.Location) {
 
 func localizeRecap(row mcpRow, zone *time.Location) {
 	for key, value := range row {
+		// Python localize_timestamps only converts timestamp-named fields.
+		// Labels, window bounds and prose keep their stored representation.
+		if strings.HasSuffix(key, "_at") {
+			if stamp, ok := usercontentstore.RecapTime(value); ok {
+				row[key] = mcpoauth.ISOTime(stamp.In(zone))
+			}
+			continue
+		}
 		switch v := value.(type) {
-		case time.Time:
-			row[key] = v.In(zone)
 		case []mcpRow:
 			for _, item := range v {
 				localizeRecap(item, zone)

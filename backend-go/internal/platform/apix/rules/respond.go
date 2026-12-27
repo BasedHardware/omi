@@ -254,6 +254,24 @@ func Bearer(header string) (string, BearerProblem) {
 	return parts[1], BearerOK
 }
 
+// FirebaseKeyMismatch mirrors wrong_key_family_detail for app endpoints.
+// Only the public family name is included in the refusal.
+func FirebaseKeyMismatch(header string) (Response, bool) {
+	token, _ := Bearer(header)
+	var usage string
+	switch {
+	case strings.HasPrefix(token, "omi_dev_"):
+		usage = "Developer API keys (omi_dev_...) only authenticate the Developer API under /v1/dev/ " +
+			"(for example GET /v1/dev/user/memories)"
+	case strings.HasPrefix(token, "omi_mcp_"):
+		usage = "MCP API keys (omi_mcp_...) only authenticate the MCP endpoints under /v1/mcp/ " +
+			"(for example GET /v1/mcp/memories, GET /v1/mcp/conversations) and the MCP server at /v1/mcp/sse"
+	default:
+		return Response{}, false
+	}
+	return detail(401, ReasonUnauthenticated, usage+". This endpoint requires a Firebase ID token from a signed-in Omi app."), true
+}
+
 // ClientAddress picks the client address the way the limiter keys it. With no trusted
 // proxy it is the connection's remote host. With n trusted proxy hops it is the entry n
 // from the right of X-Forwarded-For; when the header is shorter than that, or the entry is

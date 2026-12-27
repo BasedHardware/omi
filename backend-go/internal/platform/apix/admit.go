@@ -87,7 +87,15 @@ func (x *exchange) verify(ctx context.Context, class AuthClass, in Input, body [
 	case AuthSignedToken:
 		in.Body = body
 		return x.m.route.Verify(in, x.start)
-	case AuthFirebaseUser, AuthAdminKeyUID, AuthDevAPIKey, AuthMCPKey, AuthMCPOAuth, AuthAdminKey,
+	case AuthFirebaseUser:
+		principal, refused := x.s.auth[class].Authenticate(ctx, class, in)
+		if refused != nil && refused.Status == http.StatusUnauthorized {
+			if mismatch, ok := rules.FirebaseKeyMismatch(in.Header("Authorization")); ok {
+				return Principal{}, errorFrom(mismatch)
+			}
+		}
+		return principal, refused
+	case AuthAdminKeyUID, AuthDevAPIKey, AuthMCPKey, AuthMCPOAuth, AuthAdminKey,
 		AuthInternalOIDC, AuthSupportCaller:
 		return x.s.auth[class].Authenticate(ctx, class, in)
 	}
