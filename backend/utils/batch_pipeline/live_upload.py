@@ -78,7 +78,7 @@ from utils.capture.batch_coverage import covered_response
 from utils.batch_pipeline import go_record_wal, go_session, go_session_intake, late_rollover
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
-from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, record_wal_rollover_shadow, refused_speech
+from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, refused_speech
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
@@ -1186,25 +1186,6 @@ async def _registered_record_response(
                     return accepted
             record_wal_metrics.observe_phone_clock(measurement_clock)
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
-            probe = await record_wal_rollover_shadow.observe(
-                *proof_args,
-                first=(binding or {}).get('conversation_id'),
-                paths=paths,
-                artifacts=lambda: artifacts_for(store),
-                covered=_covered_units,
-                excluded=bool(
-                    prior
-                    or coalesced
-                    or positioned
-                    or coverage_recovery_handle
-                    or recovery_file_ids
-                    or claims
-                    or not jobs
-                    or len(jobs) > 4
-                ),
-            )
-            if probe:
-                setattr(response, 'rollover_probe', probe)
             if proof is not None and outcome == 'not_attested':
                 setattr(response, 's1_proof', proof.reason)
             upload_response_attribution.mark_rollover(

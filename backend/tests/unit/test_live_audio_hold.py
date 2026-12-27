@@ -5,6 +5,7 @@ the production fences. Only the Firestore and GCS clients are fakes.
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -874,7 +875,7 @@ async def test_warning_is_once_per_closed_queue_and_does_not_release_audio(world
 
 
 @pytest.mark.asyncio
-async def test_no_write_starts_after_the_deadline(world, quick):
+async def test_no_write_starts_after_the_deadline(world, quick, caplog):
     """After the one retry at session end, the next pause is longer than the time that is left."""
     quick(HOLD_SECONDS=0.1, RETRY_FIRST_SECONDS=1.0, RETRY_MAX_SECONDS=1.0)
     account, archive, attempts = Account(), LiveAudioArchive(host()), []
@@ -891,12 +892,14 @@ async def test_no_write_starts_after_the_deadline(world, quick):
     await asyncio.sleep(0.05)
     assert not hold._closing
     assert len(attempts) == 2 and stored(world) == [] and archive.host.events == []
+    assert attempts[0] == attempts[1] and attempts[0] not in caplog.text
+    assert f'route_hash={expiry_route_hash(attempts[0])} receipt_observed=0 receipt_hash=unknown' in caplog.text
     assert account.delta() == {'received': 5, 'hold_expired_client_copy': 5}
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('by', ['deadline', 'drain'])
-async def test_giving_up_on_a_running_write_is_final(world, quick, stalled, by):
+async def test_giving_up_on_a_running_write_is_final(world, quick, stalled, by, caplog):
     """The write returns after the session gave up: no receipt, and the counts stay as reported."""
     before = hold._held_bytes
     quick(SETTLE_WAIT_SECONDS=0.05)
@@ -920,6 +923,8 @@ async def test_giving_up_on_a_running_write_is_final(world, quick, stalled, by):
     await asyncio.sleep(0.05)
     assert h.events == [] and archive.audio.committed == 0
     assert account.delta() == reported and hold._held_bytes == before
+    # The worker was stopped before it had a destination. A late success cannot rewrite this observation.
+    assert caplog.text.count('route_hash=unknown receipt_observed=0 receipt_hash=unknown') == 1
 
 
 @pytest.mark.asyncio
@@ -1047,6 +1052,18 @@ async def test_expiry_log_feeds_the_alert_that_survives_a_stopped_scrape(world, 
     assert [re.search(label, line).group(1) for line in lines] == ['hold_expired_client_copy']
     # The scrape that would have carried the seconds is gone too, so the line names the length.
     assert [re.search(r' lost_seconds=(\S+)', line).group(1) for line in lines] == ['5.0']
+    details = [r.getMessage() for r in caplog.records if 'outcome=pack_expired ' in r.getMessage()]
+    assert len(details) == 1
+    assert re.fullmatch(
+        r'event=live_audio_hold outcome=pack_expired route_hash=[0-9a-f]{64} receipt_observed=0 receipt_hash=unknown '
+        r'channel=0 first_sequence=0 last_sequence=4 frame_count=5',
+        details[0],
+    )
+
+
+def expiry_route_hash(path):
+    key = hashlib.sha256(path.removesuffix('.enc').encode()).hexdigest()
+    return hashlib.sha256(key.encode()).hexdigest()
 
 
 @pytest.mark.asyncio
@@ -1082,6 +1099,62 @@ async def test_post_commit_failure_stage_without_logging_identity(world, quick, 
     assert any(f'outcome=waiting reason=other type=RuntimeError stage={stage}' in line for line in lines)
     assert any(f'outcome=closing stage={stage}' in line for line in lines)
     assert not any('private-' in line or archive.capture_session_id in line or 'uid=' in line for line in lines)
+    # Exact allowlist: no paths, identities, raw digests, exception details or frame payloads.
+    expected = []
+    for blob in world.bucket.list_blobs(f'audio-outbox/{h.request.uid}/'):
+        manifest = json.loads(blob.data)
+        media, frames = manifest['media'], manifest['frames']
+        route = expiry_route_hash(media['path'])
+        receipt = hashlib.sha256(f"{route}:{media['generation']}:{blob.generation}".encode()).hexdigest()
+        expected.append(
+            f'event=live_audio_hold outcome=pack_expired route_hash={route} receipt_observed=1 receipt_hash={receipt} '
+            f"channel=0 first_sequence={frames[0]['sequence']} last_sequence={frames[-1]['sequence']} frame_count={len(frames)}"
+        )
+        for value in (
+            media['path'],
+            media['bucket'],
+            blob.name,
+            media['sha256'],
+            blob.metadata['sha256'],
+            frames[0]['sha256'],
+        ):
+            assert value not in caplog.text
+    assert len(expected) == 2
+    assert sorted(line for line in lines if 'outcome=pack_expired ' in line) == sorted(expected)
+    assert not archive.uncommitted and not archive._windows
+
+
+@pytest.mark.asyncio
+async def test_expiry_log_failure_does_not_retain_packs(world, quick, monkeypatch):
+    quick(HOLD_SECONDS=0.15)
+    before = hold._held_bytes
+    account, archive = Account(), LiveAudioArchive(host())
+    gate_up(world, 'owner')
+    await speak(archive, 0, 61)
+    await until(lambda: archive.failed)
+    error = MagicMock(side_effect=OSError('log unavailable'))
+    warning = MagicMock(side_effect=OSError('log unavailable'))
+    monkeypatch.setattr(live_audio_archive.logger, 'error', error)
+    monkeypatch.setattr(live_audio_archive.logger, 'warning', warning)
+    await archive.leave()
+    await settled(archive)
+    assert error.call_count == 1 and warning.call_count == 2
+    assert account.delta() == {'received': 61, 'hold_expired_client_copy': 61}
+    assert not archive.uncommitted and not archive._windows and not archive.frames
+    assert hold._held_bytes == before
+
+
+@pytest.mark.asyncio
+async def test_expiry_diagnostics_cannot_block_storage_or_ack(world, quick, monkeypatch):
+    broken = MagicMock(side_effect=ValueError('unavailable'))
+    monkeypatch.setattr(live_audio_archive.LiveAudioWindow, 'expect_path', broken)
+    monkeypatch.setattr(live_audio_archive.LiveAudioWindow, 'observe_receipt', broken)
+    archive = LiveAudioArchive(host())
+    await speak(archive, 0, 3)
+    await archive.leave()
+    await settled(archive)
+    assert broken.call_count == 2
+    assert stored(world) == acknowledged(archive.host) == [0, 1, 2]
     assert not archive.uncommitted and not archive._windows
 
 

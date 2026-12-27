@@ -587,6 +587,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "A stub that only returns {'deleted_count': 0} (imports.py:421). Nothing is written.",
     ),
+    'backend/routers/listen/transcripts.py::_stage_tail_rewrite': _writer(
+        NOT_LIVE,
+        'Deletes only a settled outbox repair marker. The source patch clears a pending timestamp on a completed conversation.',
+    ),
     'backend/routers/payment.py::_change_plan': _writer(
         NOT_LIVE,
         "The 'status' dicts are Stripe data and responses. Its only conversation write is unlock_all_conversations, which sets is_locked=False (database/conversations.py:5697). It never sets a closed flag or status.",

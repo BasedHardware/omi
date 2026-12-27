@@ -21,7 +21,11 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
-const startupTimeout = 30 * time.Second
+const (
+	startupTimeout = 30 * time.Second
+	// migrationTimeout stays under the migration Job's 120 s deadline.
+	migrationTimeout = 90 * time.Second
+)
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
@@ -57,7 +61,11 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	registry := prometheus.NewRegistry()
 	metrics := newQueueMetrics(registry, kinds, cfg.policy.GateAbandoned)
 
-	startup, endStartup := context.WithTimeout(ctx, startupTimeout)
+	limit := startupTimeout
+	if migrate {
+		limit = migrationTimeout
+	}
+	startup, endStartup := context.WithTimeout(ctx, limit)
 	// Session vendors pin a Tenant connection across storage and HTTP.
 	// The concurrency limit is zero when the session runtime is disabled.
 	cfg.policy.ExtraConns = cfg.session.vendorConcurrency

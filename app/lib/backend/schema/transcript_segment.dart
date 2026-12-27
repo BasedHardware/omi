@@ -1,6 +1,7 @@
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/ui/format/omi_duration.dart';
 import 'package:omi/ui/format/speaker_names.dart';
 import 'package:omi/backend/schema/gen/conversation_wire.g.dart' as wire;
 
@@ -87,8 +88,8 @@ class TranscriptSegment {
   }
 
   String getTimestampString() {
-    var start = Duration(seconds: this.start.toInt());
-    var end = Duration(seconds: this.end.toInt());
+    final start = Duration(seconds: OmiDuration.offsetSeconds(this.start).floor());
+    final end = Duration(seconds: OmiDuration.offsetSeconds(this.end).floor());
     return '${start.inHours.toString().padLeft(2, '0')}:${(start.inMinutes % 60).toString().padLeft(2, '0')}:${(start.inSeconds % 60).toString().padLeft(2, '0')} - ${end.inHours.toString().padLeft(2, '0')}:${(end.inMinutes % 60).toString().padLeft(2, '0')}:${(end.inSeconds % 60).toString().padLeft(2, '0')}';
   }
 

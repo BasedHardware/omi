@@ -98,7 +98,7 @@ def _drive_create_route(conv: Any, monkeypatch: pytest.MonkeyPatch, *, dispositi
     integrations = AsyncMock(return_value=list(_FANOUT_MESSAGES))
     monkeypatch.setattr(conv, 'retrieve_in_progress_conversation', lambda uid: {'id': in_progress.id})
     monkeypatch.setattr(conv, 'deserialize_conversation', lambda data: in_progress)
-    monkeypatch.setattr(conv.lifecycle_service, 'admit_processing', lambda uid, cid: True)
+    monkeypatch.setattr(conv.lifecycle_service, 'admit_processing', lambda uid, cid, **kwargs: True)
     monkeypatch.setattr(conv.lifecycle_service, 'processing_admission_guard', _noop_guard)
     monkeypatch.setattr(conv.redis_db, 'get_cached_user_geolocation', lambda uid: None)
     monkeypatch.setattr(conv.redis_db, 'get_in_progress_conversation_id', lambda uid: in_progress.id)
