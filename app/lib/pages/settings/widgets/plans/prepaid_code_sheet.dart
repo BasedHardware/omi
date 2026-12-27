@@ -188,6 +188,7 @@ class _PrepaidCodeSheetState extends State<PrepaidCodeSheet> {
       'invalid_code' || 'invalid_token' || 'grant_revoked' => 'invalid',
       'code_used' || 'already_claimed' => 'used',
       'code_expired' => 'expired',
+      'monthly_only' => 'monthlyOnly',
       'has_plan' => 'hasPlan',
       'not_prepaid' => 'notPrepaid',
       'not_eligible' => 'notEligible',
@@ -292,11 +293,12 @@ class _PrepaidCodeSheetState extends State<PrepaidCodeSheet> {
             focusedBorder: border(OmiColors.accent),
             errorBorder: border(OmiColors.danger),
             focusedErrorBorder: border(OmiColors.danger),
-            errorText: _errorReason == null
-                ? null
-                : widget.prepaidOnly && _errorReason == 'notPrepaid'
-                    ? l10n.prepaidCodeOnlyDiscountError
-                    : l10n.prepaidCodeResult(_errorReason!),
+            errorText: switch (_errorReason) {
+              null => null,
+              'monthlyOnly' => l10n.monthlyProCodeOnly,
+              'notPrepaid' when widget.prepaidOnly => l10n.prepaidCodeOnlyDiscountError,
+              final reason => l10n.prepaidCodeResult(reason),
+            },
             errorMaxLines: 4,
             contentPadding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: 14),
           ),

@@ -17115,6 +17115,12 @@ abstract class AppLocalizations {
   /// **'Apply to Current Plan'**
   String get applyCodeToCurrentPlan;
 
+  /// A code for monthly Omi Pro was entered on another plan. The code is still unused.
+  ///
+  /// In en, this message translates to:
+  /// **'This code is for the monthly Omi Pro plan.'**
+  String get monthlyProCodeOnly;
+
   /// Existing-subscription code application result; never promises payment or entitlement. result: applied, refused, conflict, rateLimited, other.
   ///
   /// In en, this message translates to:
