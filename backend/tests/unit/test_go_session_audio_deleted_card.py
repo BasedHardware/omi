@@ -15,6 +15,7 @@ from database import session_audio_purge_jobs
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.legal_holds import DestructiveOperationInProgress
 from tests.unit.test_go_session_audio import CID, KEYS, START, UID, _segment, save, world  # noqa: F401
+from tests.unit.test_go_session_audio_redirects import SURVIVOR, _merge
 from utils.batch_pipeline import go_session_audio, piece_audio
 from utils.batch_pipeline.go_transport import AudioListUnavailable, GoAdmissionUnavailable
 from utils.other import audio_opus, storage
@@ -36,7 +37,17 @@ DELETED = [{'conversation_id': 'card', 'start': _at(0), 'end': _at(6)}]
 
 def _tone(first, last):
     """Every second has a value of its own, so stored sound says which seconds it holds."""
-    return array.array('h', [int(first + i / RATE) + 1 for i in range(int((last - first) * RATE))]).tobytes()
+    return _steps(first, int((last - first) * RATE)).tobytes()
+
+
+def _steps(first, length):
+    """The sound of _tone from any time on, a second at once: an hour has 57 million samples."""
+    samples = array.array('h')
+    for second in count(int(first)):
+        if len(samples) >= length:
+            return samples
+        end = min(length, math.ceil((second + 1 - first) * RATE - 1e-3))
+        samples.extend(array.array('h', [second + 1]) * (end - len(samples)))
 
 
 def _wav(sound):
@@ -72,10 +83,10 @@ def _seconds(world):
         samples = array.array('h', world.bucket.payloads[name].removeprefix(b'opus5'))
         # Beside an object of the same start a save writes some milliseconds further on.
         assert any(
-            all(value == int(at + i / RATE + 1e-9) + 1 for i, value in enumerate(samples))
+            samples == _steps(at, len(samples))
             for at in (round(first - beside / 1000, 3) for beside in range(piece_audio.BESIDE + 1))
         )
-        found |= {value - 1 for value in samples}
+        found |= set(range(samples[0] - 1, samples[-1]))
     return found
 
 
@@ -93,7 +104,8 @@ def _delete(world, *times):
 
 
 def _dies(world, call=2, error=ServiceUnavailable):
-    """The save ends at this call to workerd: the first asks before anything is written, the second records it."""
+    """The save ends at this call to workerd: the first asks before anything is written, the second records it. Beside a
+    deleted card every piece asks for itself before that."""
     calls = iter(range(1, call + 1))
 
     def settle():
@@ -496,11 +508,60 @@ def test_someone_put_on_the_leave_out_list_meanwhile_keeps_what_was_there_and_ge
     assert set(range(6, 24)) <= _seconds(world)
 
 
+def _left_out(world, cid):
+    world.listed.add(cid)
+
+
+def _sync_off(world, _cid):
+    world.user['private_cloud_sync_enabled'] = False
+
+
+@pytest.mark.parametrize('stops, outcome', [(_left_out, 'left_out'), (_sync_off, 'sync_off')])
+@pytest.mark.parametrize('merged', [False, True])
+@pytest.mark.parametrize('stored', ['in the card', 'and beside it', 'and no words are left beside it'])
+@pytest.mark.parametrize('when', ['before the save', 'while the piece before is stored', 'while this piece is read'])
+def test_who_is_left_out_or_has_sync_off_has_nothing_listed_or_erased(world, stops, outcome, merged, stored, when):
+    beside = {'in the card': (36, []), 'and beside it': (42, [(37, 41)]), 'and no words are left beside it': (42, [])}
+    cid, card = CID, (30, beside[stored][0], [(31, 35), *beside[stored][1]])
+    if merged:
+        _merge(world)
+        cid = SURVIVOR
+    row = world.client.rows[('users', UID, 'conversations', cid)]
+    _pieces(world, card)
+    row['transcript_segments'] = world.row['transcript_segments']
+    _dies(world, call=3 if merged else 2)  # The piece is stored, and workerd recorded none of it.
+    earlier, listings = set(world.bucket.names), go_session_audio.LISTINGS._value.get()
+    assert earlier
+    world.chunks.append({**world.chunks[0], 'key': KEYS[1], 'audio_uri': f'gs://staging/{world.name(KEYS[1])}#7'})
+    world.chunks[1].update(capture_start=START, capture_end=START + 12, segments=1)
+    world.stage(KEYS[1], 0, wav=_wav(_tone(0, 12)))
+    earlier_piece = f'chunks/{UID}/{cid}/1790000000.000.opus'
+    row['transcript_segments'].append(_segment(KEYS[1], 'before', 1, 11))
+    row['deleted_spans'] = [{'conversation_id': 'card', 'start': _at(30), 'end': _at(36)}]
+    if when == 'before the save':
+        stops(world, cid)
+    elif when == 'while the piece before is stored':
+        world.bucket.after = lambda *_args: stops(world, cid)
+    else:
+        world.on_fetch = lambda: len(world.fetches) == 3 and stops(world, cid)
+    world.relisted.clear()
+    counts = save()
+    if when != 'while this piece is read' or stored != 'in the card':  # What lies in the card is not read.
+        assert counts[outcome] == 1 and world.projected == []
+        # Sound that was stored and looked at while sync was still on stays, as without a deleted card.
+        assert world.bucket.names - earlier <= ({earlier_piece} if stops is _sync_off else set())
+        assert earlier <= world.bucket.names
+    if when != 'while this piece is read':
+        assert go_session_audio.LISTINGS._value.get() == listings
+    if when == 'before the save':
+        assert world.relisted == []
+
+
 @pytest.mark.parametrize('found', ['present', 'staged_missing', 'no_words'])
 def test_a_card_deleted_during_a_save_that_writes_nothing_is_not_recorded_with_its_sound(world, monkeypatch, found):
     _pieces(world, (0, 24, FOUR), (30, 36, [(31, 32)]))
     _delete(world, (0, 6), (33, 36))
-    _dies(world)  # Everything is stored, and workerd recorded none of it.
+    _dies(world, call=3)  # Everything is stored, and workerd recorded none of it.
     if found == 'staged_missing':
         world.staged.pop(world.name(world.chunks[0]['key']))
     if found == 'no_words':

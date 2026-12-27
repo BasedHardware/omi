@@ -1,5 +1,6 @@
 """How long one Go Batch playable-audio save may run, and what it does when the owner's settings change meanwhile."""
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from google.api_core.exceptions import PreconditionFailed, ServiceUnavailable
@@ -8,6 +9,12 @@ import pytest
 from database import legal_holds
 from tests.unit.test_go_session_audio import CID, KEYS, START, UID, _add_piece, save, world  # noqa: F401
 from utils.batch_pipeline import go_session_audio, piece_audio
+
+SYNC_OFF = ('private_cloud_sync_enabled', False)
+
+
+def _at(seconds):
+    return datetime.fromtimestamp(START + seconds, timezone.utc)
 
 
 @pytest.fixture
@@ -87,6 +94,57 @@ def test_an_unsupported_protection_level_set_during_a_save_stops_it(world):
     assert save() == {'stored': 1, 'unsupported_protection': 1}
     assert world.stored == {'1790000000.000': (10.0, 'standard')}  # The piece saved before the change stays.
     assert world.states == {KEYS[0]: 'saved', KEYS[1]: 'unsupported_protection'} and world.finished == 1
+
+
+@pytest.mark.parametrize('when', ['before the second piece', 'after the last one'])
+@pytest.mark.parametrize(
+    'setting, refusal', [(('data_protection_level', 'e2ee'), 'unsupported_protection'), (SYNC_OFF, 'sync_off')]
+)
+def test_what_a_refused_save_stored_goes_when_the_owner_is_on_the_leave_out_list_by_then(world, setting, refusal, when):
+    def change(*_args):
+        world.user.update([setting])
+        world.listed.add(CID)
+
+    if when == 'before the second piece':
+        world.on_fetch = lambda: change() if len(world.fetches) == 2 else None
+    else:
+        world.bucket.after = lambda _cid, at: change() if at == START + 10 else None
+    assert save() == {'stored': 0, 'left_out': 1}
+    assert world.stored == {} and world.states == {} and world.finished == 0 and world.projected == []
+    world.listed.clear()  # Without the list the owner's setting has the last word.
+    assert save() == {refusal: 1} and world.states == dict.fromkeys(KEYS, refusal)
+
+
+@pytest.mark.parametrize('first', ['held back', 'unreadable'])
+def test_the_erasure_stays_owed_while_a_piece_is_not_final(world, first):
+    world.staged[world.name(KEYS[0])] = b'no sound'
+    if first == 'held back':
+        world.stage(KEYS[0], 10.0)
+        taken = f'chunks/{UID}/{CID}/{START:.3f}.opus'
+        world.row['deleted_spans'] = [{'conversation_id': 'card', 'start': _at(0), 'end': _at(0.5)}]
+        world.client.rows[('legal_holds', UID)] = {'schema_version': 'legal_hold.v1', 'issuer': 'admin', 'active': True}
+        world.bucket.names.add(taken)
+        world.bucket.generations[taken] = 7
+        world.bucket.metadata[taken] = {
+            **{'rendition': 'sync-pcm-reencode', 'pcm_sha256': 'x', 'v2_start': repr(START)},
+            **{'v2_samples': '8000', 'v2_sample_rate': '16000'},
+        }
+    assert save()['blocked' if first == 'held back' else 'failed'] == 1
+    assert world.states == {KEYS[1]: 'saved'} and world.finished == 0
+    assert [path for path in world.client.rows if path[0] == 'session_audio_purge_jobs']
+
+
+def test_a_card_deleted_during_a_long_save_stops_it_before_its_next_part_is_recorded(world, monkeypatch):
+    monkeypatch.setattr(go_session_audio, 'BATCH', 1)
+    _add_piece(world, 3)
+
+    def delete():
+        if len(world.fetches) == 2:
+            world.row['deleted_spans'] = [{'conversation_id': 'card', 'start': _at(0), 'end': _at(5)}]
+
+    world.on_fetch = delete
+    assert save()['target_changed'] == 1
+    assert world.states == {} and world.stored == {} and world.finished == 0
 
 
 def test_a_stricter_level_set_during_a_save_protects_the_next_piece(world):

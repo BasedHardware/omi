@@ -339,8 +339,13 @@ def _save_piece(save: 'Save', piece: dict) -> str:
     if gone:
         parts = piece_audio.without([(0.0, end - start)] if parts is None else parts, gone)
         lines = piece_audio.without([(line['start'], line['end']) for line in lines], gone)
-    # A save that broke off can have stored more of it than its owner has left now.
-    earlier = save.saved_near(start, end) if gone and not save.dry_run else []
+    earlier: list[Any] = []
+    if gone and not save.dry_run:
+        # Before the folder is listed, and before anything in it is erased.
+        if stopped := save.stopped():
+            return stopped
+        # A save that broke off can have stored more of it than its owner has left now.
+        earlier = save.saved_near(start, end)
     # What lies in the deleted cards as a whole is known by its time alone, also when its staged copy is gone.
     cards = [(max(a, start), min(b, end)) for a, b in save.cards if a < end and b > start]
     whole = [blob for blob in earlier if piece_audio.lies_in(blob, cards)]
@@ -374,7 +379,12 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         replaced = [(place, blob) for place, blob in own if piece_audio.reaches(place, gone)]
         if good:
             parts = piece_audio.without(parts or [], good)
-        if not lines or (own and not parts):
+        nothing_new = not lines or (own and not parts)
+        # Read after the fetch: the owner may have turned sync off (SCA-9622) or changed the protection level since.
+        if replaced or not nothing_new:
+            if stopped := save.stopped(ask=bool(replaced) or (save.obligation is None and not gone)):
+                return stopped
+        if nothing_new:
             if not save.take_back(key, [blob for _, blob in replaced]):
                 return 'held'
             return 'present' if lines else 'no_retained_text'
@@ -382,13 +392,6 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         if replaced:
             again, parts = piece_audio.divided(parts or [], [place for place, _ in replaced])
         cuts = piece_audio.slices(pcm, start, parts)
-        # Read after the fetch: the owner may have turned sync off (SCA-9622) or changed the protection level since.
-        refusal, level = save.check_owner()
-        if refusal:
-            return refusal
-        save.level = level
-        if save.obligation is None and not save.settle({}):
-            return 'left_out'
         if replaced and save.on_hold():
             return 'held'
         save.owe()
@@ -491,6 +494,15 @@ class Save:
             self.erase(self.unchecked)
         self.unchecked = []
         return refusal, level
+
+    def stopped(self, *, ask: bool = True) -> str | None:
+        """Why this save may not touch the conversation's sound any more, else None. ``ask`` workerd too: the person, or
+        the conversation a merge moved the session to, can be on the leave-out list by now."""
+        refusal, level = self.check_owner()
+        if refusal:
+            return refusal
+        self.level = level
+        return 'left_out' if ask and not self.settle({}) else None
 
     def settle(self, states: dict[str, str]) -> bool:
         """Have workerd record these states. When it takes no more, what it never recorded of this save is erased."""
@@ -595,12 +607,16 @@ class Save:
         Out of time, it ends early, but never before a piece is final. Pieces that are only looked at again come
         back in the next save, so ending on those alone could repeat the same save for ever.
         """
+        # workerd hands out no session of a listed person or conversation, but it doesn't know where a merge moved one. Asked
+        # before the first piece: the staged copies expire, and each save would fetch them all and count them as missing.
+        if self.target != self.origin and not self.dry_run and not self.settle({}):
+            return self._moved() or 'left_out'
         advanced = False
         # The shorter of two pieces with one start goes first: the longer then adds only the rest, if it is the same sound.
         for piece in sorted(pieces, key=lambda p: (p['capture_start'], p['capture_end'])):
             result = _save_piece(self, piece)
             if result in REFUSED or result == 'left_out':
-                return self._moved() or result
+                return self._moved() or self._refused(result)
             self.counts[result] += 1
             if result not in ('failed', 'held'):
                 self.states[piece['key']] = STATE.get(result, result)
@@ -623,19 +639,29 @@ class Save:
         if moved := self._moved():
             return moved
         if refusal:
-            return refusal
-        # Before anything is listed, also when this save wrote nothing: the person, or the conversation a merge moved the
-        # session to, may be on the leave-out list by now.
-        unsettled = {key for key, _ in self.unsettled} | self.again
-        written = {key: state for key, state in self.states.items() if key in unsettled}
-        if not self.settle(written):
+            return self._refused(refusal)
+        # Before anything is listed, also when this save wrote nothing.
+        if not self._record():
             return 'left_out'
-        self.states = {key: state for key, state in self.states.items() if key not in written}
         owed = 'failed' if self.counts['failed'] else 'blocked' if self.counts['held'] else None
         if self.obligation is not None and owed is None:
             session_audio_purge_jobs.retire(self.obligation)
         published = self._publish()
         return published if owed is None or published == 'handed_back' else owed
+
+    def _record(self) -> bool:
+        """Have workerd record what this save wrote. False, and it is erased, when the person, or the conversation a merge
+        moved the session to, is on the leave-out list by now."""
+        unsettled = {key for key, _ in self.unsettled} | self.again
+        written = {key: state for key, state in self.states.items() if key in unsettled}
+        if not self.settle(written):
+            return False
+        self.states = {key: state for key, state in self.states.items() if key not in written}
+        return True
+
+    def _refused(self, reason: str) -> str:
+        """The owner's settings end the save. What it stored before is recorded, or erased for the leave-out list."""
+        return 'left_out' if self.unsettled and not self._record() else reason
 
     def _publish(self) -> str:
         """``saved``, or ``unlisted`` when the playback list stays unwritten: the audio is stored, and the recording
@@ -665,6 +691,8 @@ def _correct(client, uid, session, origin, target, row, pieces, dry_run) -> tupl
         return 'merged', {}
     if not default_on(CORRECT_ENV):
         return 'disabled', {}
+    if not dry_run and not go_session.settle_audio(uid, session, {}, finished=False):
+        return 'left_out', {}
     keys = {piece['key'] for piece in pieces}
     if _kept_off(uid, session, target, row, keys) == 'other_speech':
         # The list holds unsaved pieces only, so ask workerd whether the other lines are from the session's settled ones.
@@ -684,6 +712,7 @@ class Attempt:
     states: dict[str, str]  # The piece states that are still to be recorded.
     kept: str | None  # Why the row's own off stayed.
     corrected: dict[str, int]
+    into: str | None = None  # The conversation a merge moved the session to.
 
 
 def attempt(
@@ -718,7 +747,7 @@ def attempt(
                 if row.get('private_cloud_sync_enabled') is False:
                     kept, corrected = _correct(client, uid, session, origin, target, row, pieces, dry_run)
                     row = {**row, 'private_cloud_sync_enabled': True}
-                if kept == 'target_changed':
+                if kept in ('target_changed', 'left_out'):
                     outcome, kept = kept, None  # Asked for again: the next save sees the new state.
                 elif kept:
                     outcome = 'row_sync_off'
@@ -734,7 +763,7 @@ def attempt(
                 outcome = 'blocked'  # A migration, a purge or a deletion grace period can still end.
     else:
         outcome = 'redirect_unresolved' if state == 'unresolved' else state
-    return Attempt(outcome, counts, states, kept, corrected)
+    return Attempt(outcome, counts, states, kept, corrected, None if target == origin else target)
 
 
 def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = False) -> dict[str, int]:
@@ -755,15 +784,15 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
         return {**counts, **notes, outcome: 1}
     if outcome in REFUSED:
         states = {**{piece['key']: outcome for piece in pieces}, **states}
+    for name, count in counts.items():
+        PIECES.labels(name).inc(count)
+    if outcome not in OWED or states:
+        taken = go_session.settle_audio(uid, session, states, finished=outcome not in OWED, into=tried.into)
+        if not taken:
+            outcome, kept = 'left_out', None
     # Speech without a player: the unsaved-share alert counts it, unless it is hidden.
     if outcome == 'row_sync_off' and kept != 'before_pairing':
         PIECES.labels(outcome).inc(sum(1 for piece in pieces if piece['segments']))
-    for name, count in counts.items():
-        PIECES.labels(name).inc(count)
-    if outcome not in OWED:
-        go_session.settle_audio(uid, session, states, finished=True)
-    elif states:
-        go_session.settle_audio(uid, session, states, finished=False)
     if outcome == 'handed_back':
         go_session.hand_back_audio(uid, session)
     SESSIONS.labels(f'row_sync_off_{kept}' if kept else outcome).inc()

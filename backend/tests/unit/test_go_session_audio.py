@@ -472,6 +472,7 @@ def test_a_conversation_left_out_is_never_written(world):
     world.listed = {CID}
     assert save() == {'left_out': 1}
     assert world.stored == {} and world.states == {} and world.projected == [] and world.finished == 0
+    assert len(world.fetches) == len(world.checked) == 1  # The first refusal ends it.
 
 
 def test_a_person_left_out_during_the_save_keeps_nothing_of_it(world):
@@ -506,6 +507,19 @@ def test_sound_found_in_place_is_not_erased_when_left_out(world):
     world.listed = {CID}
     assert save() == {'left_out': 1}
     assert world.stored == stored
+
+
+def test_a_refusal_ends_a_save_that_found_sound_in_place(world):
+    save()
+    stored = dict(world.stored)
+    world.states.clear()
+    _add_piece(world, 3)
+    before, asked = len(world.checked), iter([None, lambda: world.listed.add(CID)])
+    world.on_settle = lambda: (next(asked, None) or (lambda: None))()
+    counts = save()
+    assert counts['left_out'] == 1 and counts['present'] == 2
+    assert world.stored == stored and world.states == {} and world.finished == 1  # The first save's.
+    assert len(world.checked) == before + 2  # The states of what it found are not sent after the refusal.
 
 
 def test_sync_turned_off_before_the_write_stores_nothing(world):

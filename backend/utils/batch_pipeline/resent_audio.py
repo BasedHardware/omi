@@ -260,6 +260,11 @@ class _ResentSave(go_session_audio.Save):
                 return refusal, ''
         return refusal, level
 
+    def _refused(self, reason: str) -> str:
+        """Nothing is recorded: the recording may have changed, and then its next save looks at what is stored. For the
+        leave-out list it is erased all the same."""
+        return 'left_out' if self.unsettled and not self.settle({}) else reason
+
     def _recording_changed(self) -> str | None:
         """Whether the owner deleted, hid, merged or cut the recording since this save read it, and what then becomes of
         the sound just written. ``gone`` leaves it to the erasure this save owes: a merge may be copying it, and a hold

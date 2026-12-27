@@ -13,7 +13,9 @@ settlement, in every mode, as long as the file is mounted. The saver's key works
 
 A save asks workerd before its first upload and before anything is listed for playback. When the person was put on
 the list meanwhile, or the conversation was merged into a listed one, it takes back what it wrote and ends as `left_out`.
-It asks, and reads the conversation again, also when it found nothing to write.
+It asks, and reads the conversation again, also when it found nothing to write, and before it lists or erases anything beside
+a deleted card. A save that the owner's settings end asks too, and names the conversation a merge moved the session to. For a
+moved session it asks before the first piece.
 The same when workerd says it has no valid list just as the sound is to be recorded. After any other failed answer nothing is
 erased, because workerd may have recorded it. The session stays owed. Release workerd before the Python services. [Refresh tests](../../../../backend-go/cmd/workerd/session_audio_list_test.go) cover a changed
 list between claim and save and a damaged replacement.

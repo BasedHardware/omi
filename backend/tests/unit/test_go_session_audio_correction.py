@@ -58,6 +58,16 @@ def test_a_default_off_on_a_row_go_created_is_corrected_and_its_audio_listed(cre
     assert save() == {'present': 2, 'saved': 1}
 
 
+def test_the_off_of_a_conversation_left_out_stays_and_its_audio_waits(created):
+    created.listed, before = {SESSION}, deepcopy(created.client.rows)
+    asked = len(created.checked)
+    assert save(dry_run=True)['corrected_rows'] == 1 and len(created.checked) == asked  # It asks workerd nothing.
+    assert save() == {'left_out': 1}
+    assert created.client.rows == before and created.states == {} and created.finished == 0
+    created.listed = set()
+    assert save()['corrected_rows'] == 1 and created.row['private_cloud_sync_enabled'] is True
+
+
 def test_a_dry_run_says_how_many_corrected_rows_belong_to_owners_who_save_other_voices(created):
     created.user['save_other_voice_profiles'] = False
     assert save(dry_run=True) == {'stored': 2, 'corrected_rows': 1, 'saved': 1}

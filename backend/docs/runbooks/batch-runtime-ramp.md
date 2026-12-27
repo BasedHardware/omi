@@ -198,7 +198,9 @@ no lease and no such task is left. With the name set, saving can only be `off` o
 A recording is left out when its owner, its session, its conversation or the conversation a merge moved it to is
 listed. The save asks before its first upload and again before anything is listed for playback. If someone was put on the
 list meanwhile, it erases what it wrote and `workerd` had not recorded yet, and reports `left_out`. Under a legal hold
-nothing is erased. What an earlier save had recorded stays. A save that finds nothing to write asks too.
+nothing is erased. What an earlier save had recorded stays. A save that finds nothing to write asks too. So does one that
+the owner's settings end: what it stored before is recorded, or erased for the list. For a session that a merge moved, a
+save asks once more before its first piece, so one whose conversation is listed costs a question and fetches nothing.
 
 Two kinds of sessions stay owed on purpose: one that a merge moved into a listed conversation (the claim knows only the
 session's own conversation) and one whose sound a legal hold keeps (`held`). Each is claimed again after its 15-minute
@@ -340,11 +342,12 @@ millisecond is saved whole, 1 to 5 ms further on. Neither counts.
 `omi_go_session_audio_sessions_total{outcome="gate_busy"}` counts saves refused by a busy deletion gate.
 They retry without acknowledging the save.
 
-`omi_go_session_audio_chunks_total{outcome="erased"}` counts pieces a save erased because the owner turned cloud
-sync off during their upload. If another save had just listed one, that recording does not play until its next save
-rebuilds the list. A list repair is requested too, but on 2026-12-24 nothing drained
-`record_projection_rebuild_jobs` in production. Expect 0. If it is ever above 0, check whether that recording plays,
-and rebuild its list by hand once the owner's sync is on again.
+`omi_go_session_audio_chunks_total{outcome="erased"}` counts pieces of which a save erased an object: sync went off during
+its upload, a card was deleted, or the person was put on the leave-out list. Deletions make it move in normal use. If
+another save had just listed such an object, that recording does not play until its next save rebuilds the list. A list
+repair is requested too, but on 2026-12-24 nothing drained `record_projection_rebuild_jobs` in production. After a deletion
+the next save of the session writes the list again. Compare the count with `left_out` and `sync_off` in
+`omi_go_session_audio_sessions_total`: for those, check that the recording plays once the owner's sync is on again.
 
 `omi_go_session_audio_sessions_total{outcome="unlisted"}` counts saves that stored the audio but could not write the
 playback list, in ten tries or because it is over its size limit. The recording plays once its next save lists it.

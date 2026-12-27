@@ -619,6 +619,19 @@ def test_a_recording_that_changes_during_a_write_gets_nothing_more(phone, why, w
     assert [path for path in phone.world.client.rows if path[0] == 'session_audio_purge_jobs']
 
 
+@pytest.mark.parametrize('listed', [False, True])
+def test_what_a_stopped_upload_stored_goes_when_the_owner_is_on_the_leave_out_list_by_then(phone, listed):
+    def after(*_args):
+        if len(phone.world.bucket.metadata) == 2:
+            CHANGES['cloud sync off'][0](phone)
+            phone.world.listed = {CID} if listed else set()
+
+    phone.world.bucket.after = after
+    assert phone.send() == 'later' and len(phone.world.bucket.metadata) == 2
+    assert len(phone.world.stored) == (0 if listed else 1)
+    assert phone.world.projected == [] and set(phone.world.states.values()) == {'staged_missing'}
+
+
 def test_only_what_this_upload_wrote_is_taken_back(phone):
     phone.send(FILES[:2])
     assert set(phone.world.stored) == {'1790000000.000'}  # Stored by an earlier upload.
