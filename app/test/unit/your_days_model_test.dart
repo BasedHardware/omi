@@ -29,7 +29,7 @@ DailySummary _recap(String date) => DailySummary(
     );
 
 void main() {
-  test('a slow first count cannot undo a newer pull to refresh', () async {
+  Future<void> overlappingCounts({required bool refreshOk}) async {
     final day = DateTime(2026, 12, 4);
     final range = DayRange.single(day);
     final started = Completer<void>();
@@ -44,7 +44,7 @@ void main() {
           await release.future;
           return (items: <ServerConversation>[], ok: true, truncated: false);
         }
-        return (items: [_c('new', day)], ok: true, truncated: false);
+        return (items: [_c('new', day)], ok: refreshOk, truncated: false);
       },
     );
     final first = source.refresh(range, today: day);
@@ -52,9 +52,12 @@ void main() {
     await source.refresh(range, today: day, fresh: true);
     release.complete();
     await first;
-    expect(source.snapshot(range, today: day).counts[day], 1);
-    expect(YourDaysSource(store: store).snapshot(range, today: day).counts[day], 1);
-  });
+    expect(source.snapshot(range, today: day).counts[day], refreshOk ? 1 : 0);
+    expect(YourDaysSource(store: store).snapshot(range, today: day).counts[day], refreshOk ? 1 : 0);
+  }
+
+  test('a slow first count cannot undo a newer pull to refresh', () => overlappingCounts(refreshOk: true));
+  test('a slow first count survives a failed pull to refresh', () => overlappingCounts(refreshOk: false));
 
   for (final replacing in [false, true]) {
     test('an older recap page cannot undo a ${replacing ? "rewrite" : "new recap"}', () async {

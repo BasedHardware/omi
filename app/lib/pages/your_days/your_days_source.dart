@@ -180,6 +180,9 @@ class YourDaysSource {
 
   /// Days counted by listing their conversations.
   final Map<DateTime, ListedCount> _listed = {};
+  // Only a newer success supersedes a count. A failed refresh leaves older reads eligible.
+  int _listSequence = 0;
+  final _lastSuccessfulList = <DateTime, int>{};
   final Map<DateTime, Future<({bool ok, bool truncated})>> _listing = {};
 
   /// The page walk in flight: walks run one after another, because each reads and advances the
@@ -320,13 +323,14 @@ class YourDaysSource {
   Future<({bool ok, bool truncated})> _listDay(DateTime day, {required bool urgent, required bool fresh}) {
     final running = _listing[day];
     if (running != null && !fresh) return running;
-    late final Future<({bool ok, bool truncated})> read;
-    read = () async {
+    final sequence = ++_listSequence;
+    final read = () async {
       await _gate.acquire(urgent: urgent);
       try {
         final range = DayRange.single(day);
         final result = await _loadConversations(range.start, range.endInclusive);
-        if (result.ok && identical(_listing[day], read)) {
+        if (result.ok && sequence > (_lastSuccessfulList[day] ?? 0)) {
+          _lastSuccessfulList[day] = sequence;
           _listed[day] =
               ListedCount(countConversations(result.items), readAt: clock.now(), truncated: result.truncated);
         }
