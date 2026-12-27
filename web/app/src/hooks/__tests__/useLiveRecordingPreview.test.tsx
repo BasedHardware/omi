@@ -23,17 +23,17 @@ const other: Conversation = {
   ...open,
   id: 'other',
   status: 'completed',
-  started_at: '2026-12-27T00:00:00Z',
+  started_at: '2026-12-26T23:30:00Z',
 };
+const newer: Conversation = { ...other, id: 'newer', started_at: '2026-12-27T00:00:30Z' };
 const refresh = vi.fn(async () => {});
 function mount() {
   return renderHook(
     ({ owner, enabled, rows }) => {
-      const { row, pinnedId } = useLiveRecordingPreview(owner, enabled, refresh, rows);
+      const { row } = useLiveRecordingPreview(owner, enabled, refresh, rows);
       return buildTimelineDayGroups({
         conversations: row ? [row, ...rows] : rows,
         recaps: [],
-        pinnedId,
       }).flatMap((group) => group.items);
     },
     { initialProps: { owner: 'a', enabled: true, rows: [other] as Conversation[] } },
@@ -91,6 +91,16 @@ describe('Live recording preview', () => {
     });
     expect(result.current[0]).toMatchObject({ conversation: { status: 'completed' } });
     expect(result.current).toHaveLength(2);
+  });
+
+  it('keeps newer rows above the open and the finished recording', async () => {
+    const { result, rerender } = mount();
+    await tick();
+    rerender({ owner: 'a', enabled: true, rows: [newer, other] });
+    expect(result.current.map((item) => item.id)).toEqual(['newer', 'window', 'other']);
+    const finished = { ...open, status: 'completed' as const };
+    rerender({ owner: 'a', enabled: true, rows: [newer, finished, other] });
+    expect(result.current.map((item) => item.id)).toEqual(['newer', 'window', 'other']);
   });
 
   it('prefers a list row and never restores its preview after deletion', async () => {

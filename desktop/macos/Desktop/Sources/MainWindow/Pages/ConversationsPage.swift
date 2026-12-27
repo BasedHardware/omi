@@ -867,8 +867,7 @@ struct ConversationsPage: View {
               }
             },
             embedded: true,
-            appState: appState,
-            pinnedID: showsPreview ? liveRecording.pin : nil
+            appState: appState
           )
         }
       }

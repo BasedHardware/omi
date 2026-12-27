@@ -9,7 +9,7 @@ import type { Conversation } from '@/types/conversation';
 interface Slot {
   owner: string;
   current: () => boolean;
-  pinnedId: string;
+  openId: string;
   finished: boolean;
 }
 
@@ -25,8 +25,7 @@ export function useLiveRecordingPreview(
   // Keep just the ID while hidden so a finish in another tab gets a list refresh.
   const slot = useRef<Slot | null>(null);
   const active = preview?.owner === owner && preview?.current() ? preview : undefined;
-  const replaced =
-    active?.pinnedId && conversations.some((c) => c.id === active.pinnedId);
+  const replaced = active?.openId && conversations.some((c) => c.id === active.openId);
 
   useEffect(() => {
     if (!owner || !enabled || owner !== getCacheOwner()) {
@@ -54,12 +53,12 @@ export function useLiveRecordingPreview(
         // until the list has had a chance to show the processing/finished row.
         const last = slot.current;
         const previous = last?.owner === owner && last.current() ? last : null;
-        if (previous && !previous.finished && previous.pinnedId !== row?.id)
+        if (previous && !previous.finished && previous.openId !== row?.id)
           await refresh();
         if (!valid()) return;
-        if (row && previous?.finished && previous.pinnedId === row.id) return;
+        if (row && previous?.finished && previous.openId === row.id) return;
         slot.current = row
-          ? { owner, current, pinnedId: row.id, finished: false }
+          ? { owner, current, openId: row.id, finished: false }
           : previous && { ...previous, finished: true };
         setPreview(slot.current ? { ...slot.current, row } : undefined);
       } catch {
@@ -87,13 +86,11 @@ export function useLiveRecordingPreview(
   // A late response must not bring the preview back after the real row was deleted.
   useEffect(() => {
     if (replaced && active?.row) {
-      const { owner, current, pinnedId } = active;
-      slot.current = { owner, current, pinnedId, finished: true };
+      const { owner, current, openId } = active;
+      slot.current = { owner, current, openId, finished: true };
       setPreview({ ...slot.current, row: null });
     }
   }, [active, replaced]);
 
-  return enabled
-    ? { row: replaced ? null : active?.row, pinnedId: active?.pinnedId }
-    : {};
+  return enabled ? { row: replaced ? null : active?.row, openId: active?.openId } : {};
 }

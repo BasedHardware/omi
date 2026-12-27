@@ -416,9 +416,8 @@ export function ConversationSplitView() {
           ? [live.row, ...visibleConversations]
           : visibleConversations,
         recaps: visibleRecaps,
-        pinnedId: live.pinnedId,
       }),
-    [visibleConversations, visibleRecaps, live.row, live.pinnedId],
+    [visibleConversations, visibleRecaps, live.row],
   );
 
   const isLoading = isSearching ? searchLoading : listLoading || folderSwitching;
@@ -438,10 +437,7 @@ export function ConversationSplitView() {
           item.kind !== 'conversation' || item.conversation.status !== 'in_progress',
       );
     // Completing the only preview must not open the detail over the gallery.
-    if (
-      !firstItem ||
-      (firstItem.kind === 'conversation' && firstItem.id === live.pinnedId)
-    )
+    if (!firstItem || (firstItem.kind === 'conversation' && firstItem.id === live.openId))
       return;
 
     if (firstItem.kind === 'recap') {
@@ -452,7 +448,7 @@ export function ConversationSplitView() {
     }
   }, [
     dayGroups,
-    live.pinnedId,
+    live.openId,
     filterDate,
     isSearching,
     listLoading,

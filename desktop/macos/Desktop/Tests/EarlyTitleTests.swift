@@ -9,6 +9,7 @@ import XCTest
 final class EarlyTitleTests: XCTestCase {
   private let authority = RuntimeOwnerAuthorityTestFixture()
   private let preview = LiveRecordingPreview()
+  private let anHourAgo = Date().addingTimeInterval(-3600)
 
   override func tearDown() async throws {
     await authority.restore()
@@ -24,7 +25,8 @@ final class EarlyTitleTests: XCTestCase {
     let start = Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double(16 * 60 + 12 - earlier) * 60)
     let duration = Double(minutes * 60 + seconds)
     return ServerConversation(
-      id: id, createdAt: start, startedAt: start, finishedAt: start.addingTimeInterval(duration),
+      // Never in the future, whatever the hour: a row created in the last minute says "New".
+      id: id, createdAt: min(start, anHourAgo), startedAt: start, finishedAt: start.addingTimeInterval(duration),
       arrivalAt: status == .processing ? Date() : nil,
       structured: Structured(
         title: title, overview: overview, emoji: emoji, category: "personal",
@@ -139,10 +141,18 @@ final class EarlyTitleTests: XCTestCase {
     }
     XCTAssertTrue(refreshed)
     for row in [writing, finished] {
-      XCTAssertEqual(rows(neighbours + [row]).map(\.id), ids)
-      XCTAssertEqual(rows(neighbours + [row]).first, row)
+      XCTAssertEqual(rows([row] + neighbours).map(\.id), ids)
+      XCTAssertEqual(rows([row] + neighbours).first, row)
     }
     XCTAssertEqual(rows(neighbours), neighbours)
+  }
+
+  func testNewerRowsStayAboveTheOpenAndTheFinishedRecording() async throws {
+    await authority.establish(authOwnerID: "preview-a")
+    let newer = recording("newer", "Call with Ben", "", minutes: 5, earlier: -30)
+    try await receive(ended)
+    XCTAssertEqual(rows([newer] + neighbours).map(\.id), ["newer", "party"] + neighbours.map(\.id))
+    XCTAssertEqual(rows([newer, finished] + neighbours), [newer, finished] + neighbours)
   }
 
   func testListWinsEvenAfterDeletionAndALatePreview() async throws {

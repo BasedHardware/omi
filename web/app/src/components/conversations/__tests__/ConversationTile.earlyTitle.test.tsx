@@ -86,7 +86,6 @@ describe('A titled device recording in the gallery', () => {
           groups={buildTimelineDayGroups({
             conversations: [row(status)],
             recaps: [],
-            pinnedId: 'party',
           })}
           selectedId={null}
           onConversationClick={onOpen}

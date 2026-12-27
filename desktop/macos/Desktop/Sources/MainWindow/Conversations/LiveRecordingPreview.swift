@@ -38,11 +38,11 @@ struct LiveRecordingResponse: Decodable {
 final class LiveRecordingPreview: ObservableObject {
   private var owner: RuntimeOwnerAuthorizationSnapshot?
   @Published private var card: LiveRecordingResponse.Card?
-  @Published private var pinnedID: String?
+  @Published private var openID: String?
   private var awaitingList = false
 
   func observe(_ rows: [ServerConversation]) {
-    guard awaitingList, rows.contains(where: { $0.id == pinnedID && $0.status != .inProgress }) else { return }
+    guard awaitingList, rows.contains(where: { $0.id == openID && $0.status != .inProgress }) else { return }
     awaitingList = false
     card = nil
   }
@@ -50,7 +50,7 @@ final class LiveRecordingPreview: ObservableObject {
   func reset() {
     owner = nil
     card = nil
-    pinnedID = nil
+    openID = nil
     awaitingList = false
   }
 
@@ -69,7 +69,7 @@ final class LiveRecordingPreview: ObservableObject {
       guard !Task.isCancelled, RuntimeOwnerIdentity.isAuthorizationCurrent(session) else { return }
       let next = response.v3 ? response.conversation : nil
       // Keep the old slot until the ordinary list can replace it, including on a device switch.
-      if awaitingList, pinnedID != next?.row.id {
+      if awaitingList, openID != next?.row.id {
         await refreshList()
         guard !Task.isCancelled, RuntimeOwnerIdentity.isAuthorizationCurrent(session) else { return }
         awaitingList = false
@@ -79,9 +79,9 @@ final class LiveRecordingPreview: ObservableObject {
         return
       }
       // A list publish can win the race with this read. A retired window cannot reopen.
-      guard pinnedID != next.row.id || awaitingList else { return }
+      guard openID != next.row.id || awaitingList else { return }
       awaitingList = true
-      pinnedID = next.row.id
+      openID = next.row.id
       card = next
     } catch {
       guard !Task.isCancelled, RuntimeOwnerIdentity.isAuthorizationCurrent(session) else { return }
@@ -89,27 +89,21 @@ final class LiveRecordingPreview: ObservableObject {
     }
   }
 
-  var pin: String? {
-    guard let owner, RuntimeOwnerIdentity.isAuthorizationCurrent(owner) else { return nil }
-    return pinnedID
-  }
-
   func rows(
     over ordinary: [ServerConversation], capturing: Bool, localIDs: [String], finalizing: Bool
   ) -> [ServerConversation] {
-    guard let owner, RuntimeOwnerIdentity.isAuthorizationCurrent(owner), let pinnedID else { return ordinary }
-    if let index = ordinary.firstIndex(where: { $0.id == pinnedID }) {
-      var rows = ordinary
-      rows.insert(rows.remove(at: index), at: 0)
-      return rows
-    }
-    guard let card, !finalizing else { return ordinary }
+    guard let owner, RuntimeOwnerIdentity.isAuthorizationCurrent(owner), let openID else { return ordinary }
+    guard let card, !finalizing, !ordinary.contains(where: { $0.id == openID }) else { return ordinary }
     // Until the listen handshake supplies an ID we cannot rule out a duplicate.
     if capturing
-      && (localIDs.isEmpty || localIDs.contains(pinnedID) || !Set(localIDs).isDisjoint(with: card.recordingIDs))
+      && (localIDs.isEmpty || localIDs.contains(openID) || !Set(localIDs).isDisjoint(with: card.recordingIDs))
     {
       return ordinary
     }
-    return [card.row] + ordinary
+    // Its ordinary place by start time, where the finished row will be too.
+    let start = card.row.startedAt ?? card.row.createdAt
+    var rows = ordinary
+    rows.insert(card.row, at: rows.firstIndex { ($0.startedAt ?? $0.createdAt) < start } ?? rows.endIndex)
+    return rows
   }
 }
