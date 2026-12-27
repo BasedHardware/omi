@@ -12,6 +12,7 @@ import pytest
 import yaml
 from prometheus_client import REGISTRY
 
+from scripts.check_prometheus_gmp_keep import effective_rules, keep_branches, keep_pattern
 from database.batch_pipeline_upload_metrics import FULL_COMPLETIONS, observe_full_completion
 from utils.batch_pipeline import live_upload
 from utils.conversations.v3 import metrics as v3_metrics
@@ -25,7 +26,9 @@ TRACE = '0af7651916cd43dd8448eb211c80319c'
 
 
 def _relabels(profile):
-    return yaml.safe_load(profile.read_text(encoding='utf-8'))['spec']['endpoints'][0]['metricRelabeling']
+    return effective_rules(
+        yaml.safe_load(profile.read_text(encoding='utf-8'))['spec']['endpoints'][0]['metricRelabeling']
+    )
 
 
 def _kept(name, relabels, component=''):
@@ -56,7 +59,7 @@ def test_go_finalization_signals_are_scraped_with_the_receiving_revision(profile
     assert 'revision' in spec['targetLabels']['metadata']
     endpoint = spec['endpoints'][0]
     assert (endpoint['port'], endpoint['path'], endpoint['interval']) == (9090, '/metrics', '120s')
-    relabels = endpoint['metricRelabeling']
+    relabels = effective_rules(endpoint['metricRelabeling'])
     assert _kept('omi_conversation_finalization_dead_letter_total', relabels)
     for suffix in ('bucket', 'count', 'sum'):
         assert _kept(f'omi_closed_to_summary_seconds_{suffix}', relabels)
@@ -106,30 +109,25 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
     # Only backend-sync consumes C1 telemetry. Conversation counts, wake and age histograms,
     # and three finish events plus seconds per arm/class add 2 + 2*23 + 4*24 + 4*4 = 160 samples.
     # The shared Sync profile also keeps long Finish telemetry as a fallback.
-    trial_regex = trial['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
-    sync_regex = sync['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
-    assert (
-        trial_regex
-        == '(process_resident_memory_bytes|list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
-        + sync_regex.replace('|pending_age_seconds|', '|pending_age_seconds|live_pending_age_seconds|', 1)
-        .replace(
+    trial_patterns = set(keep_branches(keep_pattern(trial)))
+    sync_patterns = set(keep_branches(keep_pattern(sync)))
+    sync_patterns.remove(
+        'omi_conversations_v3_fast_finish_(scrape_ready|provider_audio_seconds_total|provider_requests_total)'
+    )
+    expected = {
+        pattern.replace('|pending_age_seconds|', '|pending_age_seconds|live_pending_age_seconds|').replace(
             '|late_follow_up_presence)_total|',
             '|late_follow_up_presence|c1_conversations|c1_finish_events|c1_finish_delay_seconds)_total|'
             'c1_(wake|finish)_seconds_(bucket|sum|count)|',
-            1,
         )
-        .replace('|batch_pipeline_.*|', '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|', 1)
-        .replace(
-            'conversations_v3_fast_finish_(scrape_ready|provider_audio_seconds_total|provider_requests_total)|', '', 1
-        )
-        # The audio resend paths run only on backend-sync.
-        .replace(
-            'omi_(batch_orphaned_receipts_total|',
-            'omi_(batch_orphaned_receipts_total|audio_resend_(pieces|windows)_total|',
-            1,
-        )
-        + ')'
-    )
+        for pattern in sync_patterns
+    }
+    assert trial_patterns == expected | {
+        'process_resident_memory_bytes',
+        'list_read_(requests_total|documents_total|seconds_(bucket|sum|count))',
+        'omi_audio_resend_(pieces|windows)_total',
+        'omi_batch_realtime_webhook_dispatch_total',
+    }
 
 
 @pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])

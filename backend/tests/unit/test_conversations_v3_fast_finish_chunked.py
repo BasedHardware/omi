@@ -19,6 +19,7 @@ import fakeredis
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import conversations as conversations_db
 from database import conversations_v3
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -2231,7 +2232,7 @@ def test_cloud_run_scrapes_the_chunk_metrics(monkeypatch, filename):
     monkeypatch.setenv('K_REVISION', 'backend-integration-test')
     fast_finish.register_metrics()
     profile = Path(__file__).resolve().parents[2] / 'deploy' / filename
-    rules = yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling'])
     (rule,) = [r for r in rules if r['action'] == 'keep' and r['sourceLabels'] == ['__name__']]
     for metric in (
         fast_finish.OUTCOMES,

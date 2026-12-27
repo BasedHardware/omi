@@ -9,6 +9,7 @@ import threading
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database.outbox import Outcome
 from utils.observability import enrichment_route as meter
 from utils.observability.reasons import ConsumerReason
@@ -128,7 +129,7 @@ def test_route_metrics_pass_the_serving_scrape():
     )
     patterns = [
         rule['regex']
-        for rule in config['spec']['endpoints'][0]['metricRelabeling']
+        for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
         if rule['action'] == 'keep' and rule['sourceLabels'] == ['__name__']
     ]
     for metric in (meter._CALLS, meter._CPU, meter._WALL):

@@ -9,6 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config import record_partial, record_seal_repair as config
 from config.record_audio import record_identity
 from database.record_pending_repair import cancel_deleted, cancel_missing
@@ -520,7 +521,7 @@ def test_blocker_log_metric_has_closed_labels_and_cloud_run_keep_coverage():
     for private in ['private@example.invalid', 'users/private/conversations/private', 'A' * 28]:
         assert re.search(pattern, json.dumps({'blocker': private})) is None
     gmp = yaml.safe_load((backend / 'deploy/cloud_run_gmp_sidecar.yaml').read_text())
-    keep = gmp['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
+    keep = effective_rules(gmp['spec']['endpoints'][0]['metricRelabeling'])[0]['regex']
     assert re.fullmatch(keep, counter['name'])
 
 

@@ -13,6 +13,7 @@ import yaml
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.cloud import firestore
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config.conversations_v3 import skip_unchanged_writes_enabled
 from database import conversations_v3_write_equality as equality
 from database import firestore_write_equality
@@ -125,7 +126,7 @@ def test_compact_list_evidence_skips_when_only_the_ciphertext_changes():
 
 def test_sync_scrape_keeps_projection_histograms():
     config = yaml.safe_load((Path(__file__).parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
-    relabeling = config['spec']['endpoints'][0]['metricRelabeling']
+    relabeling = effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
     for metric in ('omi_conversations_v3_projection_rows', 'omi_conversations_v3_reconcile_billed_writes'):
         for suffix in ('bucket', 'count', 'sum'):
             assert any(

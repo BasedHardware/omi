@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from scripts.check_prometheus_gmp_keep import effective_rules
 from utils.observability import delivery
 
 
@@ -203,7 +204,7 @@ def test_both_gmp_keep_lists_retain_delivery_and_cost_grade_metrics():
     )
     for name in ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'):
         config = yaml.safe_load((root / 'deploy' / name).read_text())
-        rules = config['spec']['endpoints'][0]['metricRelabeling']
+        rules = effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
         keep = [row['regex'] for row in rules if row['action'] == 'keep' and row['sourceLabels'] == ['__name__']]
         assert keep
         assert all(any(re.fullmatch(pattern, metric) for pattern in keep) for metric in required)

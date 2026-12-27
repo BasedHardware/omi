@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config import reliability_experiments
 from utils.batch_pipeline import capture_latency
 
@@ -141,7 +142,7 @@ def test_it_is_observed_once_after_a_committed_speech_write_only():
 @pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml'])
 def test_the_series_leave_the_services_that_project(profile):
     config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
-    rules = config['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
     keep = next(rule for rule in rules if rule['action'] == 'keep')
     for suffix in ('bucket', 'count', 'sum'):
         assert re.fullmatch(keep['regex'], f'omi_batch_pipeline_capture_to_text_seconds_{suffix}')

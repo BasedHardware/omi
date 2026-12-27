@@ -14,6 +14,7 @@ import pytest
 import yaml
 from prometheus_client import REGISTRY
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import conversation_quiet_checks as checks  # noqa: F401  (registers the counters)
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -23,7 +24,7 @@ QUIET_CHECK_FAMILIES = {'listen_quiet_check_arm_total', 'listen_quiet_check_empt
 
 def _keep_regex(profile):
     config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text(encoding='utf-8'))
-    relabels = config['spec']['endpoints'][0]['metricRelabeling']
+    relabels = effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
     keep = [rule for rule in relabels if rule['action'] == 'keep']
     assert len(keep) == 1, profile
     return keep[0]['regex']

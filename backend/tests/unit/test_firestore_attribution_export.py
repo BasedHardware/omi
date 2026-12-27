@@ -15,6 +15,7 @@ from prometheus_client.parser import text_string_to_metric_families
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import firestore_document_probe as probe
 from database import firestore_tier_context as tiers
 from utils import read_cache_shadow
@@ -177,7 +178,9 @@ def test_billed_counters_agree_after_real_exposition_and_keep_filter(tier, profi
         registry.register(counter)
     config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
     keep = next(
-        rule['regex'] for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep'
+        rule['regex']
+        for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
+        if rule['action'] == 'keep'
     )
 
     def exported():

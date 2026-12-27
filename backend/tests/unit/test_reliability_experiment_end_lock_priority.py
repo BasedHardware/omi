@@ -18,6 +18,7 @@ import pytest
 import yaml
 from starlette.requests import Request
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config import reliability_experiments
 from database import conversations_v3 as store
 from database import conversations_v3_leases as leases
@@ -623,7 +624,11 @@ async def test_the_route_acknowledges_a_background_task_that_stepped_aside(monke
 @pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml'])
 def test_the_new_series_survive_the_sync_scrape_allow_lists(profile):
     config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
-    rules = [rule['regex'] for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep']
+    rules = [
+        rule['regex']
+        for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
+        if rule['action'] == 'keep'
+    ]
     names = [f'omi_conversations_v3_end_lock_wait_seconds_{suffix}' for suffix in ('bucket', 'count', 'sum')]
     for name in [*names, 'omi_conversations_v3_end_lock_yields_total', 'omi_conversations_v3_reconciles_total']:
         assert any(re.fullmatch(rule, name) for rule in rules), name

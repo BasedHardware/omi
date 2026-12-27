@@ -16,6 +16,7 @@ import pytest
 from requests import Response
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from utils.other import gcs_read_reuse as reuse
 from utils.other import raw_audio_read, storage
 from utils.other.playback_identity import PlaybackSourceChanged, source_fingerprint
@@ -304,7 +305,7 @@ def test_wave1_counters_pass_gmp_keep_rules(profile):
     config = yaml.safe_load((deploy / profile).read_text())
     filters = [
         rule['regex']
-        for rule in config['spec']['endpoints'][0]['metricRelabeling']
+        for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
         if rule['action'] == 'keep' and rule['sourceLabels'] == ['__name__']
     ]
     for name in (

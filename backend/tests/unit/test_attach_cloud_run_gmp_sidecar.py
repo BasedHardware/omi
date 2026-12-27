@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules, keep_branches, keep_pattern
+
 # test-fidelity: allow these read the deployment YAML that is copied to production as it stands
 SCRIPT = Path(__file__).resolve().parents[2] / 'scripts' / 'attach_cloud_run_gmp_sidecar.py'
 
@@ -1392,7 +1394,7 @@ def test_patch_service_cpu_throttling_flag_enables_request_based_cpu():
 @pytest.mark.parametrize('profile', ['backend_integration', 'backend_sync', 'sync', 'sidecar'])
 def test_gmp_retains_allowance_rollover_decisions_and_excludes_only_diagnostic_series(profile):
     config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
-    rules = config['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
 
     def kept(name):
         labels = {'__name__': name}
@@ -1417,7 +1419,7 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     config = yaml.safe_load((root / 'backend/deploy/cloud_run_gmp_sync.yaml').read_text())
     endpoint = config['spec']['endpoints'][0]
     assert endpoint['interval'] == '120s'
-    rules = endpoint['metricRelabeling']
+    rules = effective_rules(endpoint['metricRelabeling'])
 
     def kept(name, component=''):
         labels = {'__name__': name, 'component': component}
@@ -1440,7 +1442,7 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     assert not kept('omi_batch_projection_native_audio_prefetch_unreviewed_total')
     for name in ('sync', 'backend_sync'):
         collector = yaml.safe_load((root / f'backend/deploy/cloud_run_gmp_{name}.yaml').read_text())
-        rules = collector['spec']['endpoints'][0]['metricRelabeling']
+        rules = effective_rules(collector['spec']['endpoints'][0]['metricRelabeling'])
         for counter in ('tool_calls', 'tool_truncated_results', 'memory_window_end', 'transcript_pages'):
             assert kept(f'omi_mcp_{counter}_total'), (name, counter)
         for histogram in ('tool_duration_seconds', 'tool_response_chars', 'request_duration_seconds'):
@@ -1448,7 +1450,7 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
                 assert kept(f'omi_mcp_{histogram}_{sample}'), (name, histogram, sample)
         assert not kept('omi_mcp_tool_calls_created')
         assert not kept('omi_mcp_unreviewed_total')
-    rules = endpoint['metricRelabeling']
+    rules = effective_rules(endpoint['metricRelabeling'])
     # Pre-unit holds and strict election must survive every later drop rule.
     for name in (
         'omi_batch_upload_coalescing_total',
@@ -1601,12 +1603,14 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     # RunMonitoring name becomes native GMP job; direct shadow mappings pin it.
     assert config['metadata']['name'] == shared['metadata']['name']
     assert shared['spec']['endpoints'][0]['interval'] == '120s'
-    assert shared['spec']['endpoints'][0]['metricRelabeling'][0]['regex'] == (
-        'omi_.*|list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
-        'omi_listen_server_batch_suppression_total|listen_quiet_check_.*|conversation_llm_input_dedupe_.*'
-        '|privacy_(checks|check_calls|check_reads|decision_mismatch|decision_comparison|owner_comparison|owner_shadow_error|shadow_checks|memo_requests|memo_ineligible|ttl_cache|ttl_cache_switch_reads|negative_lookup)_total|privacy_ttl_cache_disabled'
-        '|bpp_(check|full_walk_reads)_total|bpp_full_walk_docs_(bucket|count|sum)'
-        '|bpp_cert_(decision|fallback|hit|mint|global_epoch_fetch|precall_observed|precall_dispatch)_total|bpp_cert_(global_epoch_state|mode|inflight)|bpp_global_epoch_seen'
+    assert sorted(keep_branches(keep_pattern(shared))) == sorted(
+        keep_branches(
+            'omi_.*|list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
+            'omi_listen_server_batch_suppression_total|listen_quiet_check_.*|conversation_llm_input_dedupe_.*'
+            '|privacy_(checks|check_calls|check_reads|decision_mismatch|decision_comparison|owner_comparison|owner_shadow_error|shadow_checks|memo_requests|memo_ineligible|ttl_cache|ttl_cache_switch_reads|negative_lookup)_total|privacy_ttl_cache_disabled'
+            '|bpp_(check|full_walk_reads)_total|bpp_full_walk_docs_(bucket|count|sum)'
+            '|bpp_cert_(decision|fallback|hit|mint|global_epoch_fetch|precall_observed|precall_dispatch)_total|bpp_cert_(global_epoch_state|mode|inflight)|bpp_global_epoch_seen'
+        )
     )
     # The privacy shadow kill switch reads these from Cloud Run (cl2-infracost 2026-11-04).
     for name in (
@@ -1620,11 +1624,9 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         'privacy_ttl_cache_total',
         'privacy_negative_lookup_total',
     ):
-        assert re.fullmatch(shared['spec']['endpoints'][0]['metricRelabeling'][0]['regex'], name)
+        assert re.fullmatch(keep_pattern(shared), name)
         assert kept(name), name
-    assert re.fullmatch(
-        shared['spec']['endpoints'][0]['metricRelabeling'][0]['regex'], 'omi_listen_preview_batch_custody_total'
-    )
+    assert re.fullmatch(keep_pattern(shared), 'omi_listen_preview_batch_custody_total')
 
 
 def test_legacy_config_preparation_does_not_log_secret_metadata(monkeypatch, tmp_path, capsys):
@@ -1707,7 +1709,7 @@ def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profil
 
     samples = counters + [f'{family}_{suffix}' for family in histograms for suffix in ('bucket', 'count', 'sum')]
     for sample in samples:
-        for rule in endpoint['metricRelabeling']:
+        for rule in effective_rules(endpoint['metricRelabeling']):
             value = ';'.join(sample if label == '__name__' else '' for label in rule['sourceLabels'])
             matched = re.fullmatch(rule['regex'], value) is not None
             assert matched == (rule['action'] == 'keep'), (profile, sample, rule['action'])
@@ -1716,7 +1718,7 @@ def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profil
 @pytest.mark.parametrize('profile', ['sync', 'backend_sync', 'backend_integration'])
 def test_recovery_outcomes_and_visibility_survive_relabeling(profile):
     config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
-    rules = config['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
     keep = [rule['regex'] for rule in rules if rule['action'] == 'keep' and rule['sourceLabels'] == ['__name__']]
     for name in (
         'omi_recovery_attempted_total',

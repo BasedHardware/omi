@@ -28,6 +28,7 @@ from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from google.api_core.exceptions import NotFound, ServiceUnavailable  # noqa: E402
 from google.protobuf.timestamp_pb2 import Timestamp  # noqa: E402
 
+from scripts.check_prometheus_gmp_keep import keep_pattern
 from config import reliability_experiments, sync_reprocess  # noqa: E402
 from database import conversations_v3 as store, conversations_v3_leases as leases  # noqa: E402
 from database import conversations_v3_processing as writers  # noqa: E402
@@ -838,19 +839,9 @@ def test_the_stage_counters_survive_the_scrape_allow_lists(metric, profile):
     """backend-sync runs the stage tasks and its sidecar keeps named metrics only: a counter missing from the
     list reads as "no series", which looks like nothing handed off and nothing dropped."""
 
-    def keep_rules(node):
-        if isinstance(node, dict):
-            if node.get('action') == 'keep' and isinstance(node.get('regex'), str):
-                yield node['regex']
-            for value in node.values():
-                yield from keep_rules(value)
-        elif isinstance(node, list):
-            for value in node:
-                yield from keep_rules(value)
-
     assert f"'{metric}'" in (BACKEND / 'utils/conversations/v3/metrics.py').read_text()
     documents = list(yaml.safe_load_all((BACKEND / 'deploy' / profile).read_text()))
-    rules = [rule for document in documents for rule in keep_rules(document) if 'omi_' in rule]
+    rules = [keep_pattern(document) for document in documents]
     assert any(re.fullmatch(rule, metric) for rule in rules)
 
 

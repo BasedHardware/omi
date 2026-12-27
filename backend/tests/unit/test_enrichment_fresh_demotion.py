@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from tests.unit.test_enrichment_route import KEY, client, rows, split_binding  # noqa: F401
 from tests.unit.test_sync_reprocess_coalesce import state, sweep_query  # noqa: F401
 from utils.enrichment import fresh_demotion
@@ -140,6 +141,6 @@ def test_demoted_counter_passes_the_gmp_sync_allowlist():
     import yaml
 
     config = yaml.safe_load((Path(__file__).parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml').read_text())
-    rules = config['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
     keep = [row['regex'] for row in rules if row['action'] == 'keep' and row['sourceLabels'] == ['__name__']]
     assert any(re.fullmatch(pattern, 'omi_enrichment_fresh_demoted_total') for pattern in keep)

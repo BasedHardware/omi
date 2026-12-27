@@ -10,6 +10,7 @@ import yaml
 from google.cloud.firestore_v1.document import DocumentSnapshot
 from prometheus_client import REGISTRY
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import batch_custody_lane as lane_module
 from database import firestore_document_probe as probe
 from database.batch_custody_lane import (
@@ -221,7 +222,7 @@ def test_new_families_are_registered_on_the_scraped_registry():
 
 
 def _kept(name, profile):
-    relabels = yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling']
+    relabels = effective_rules(yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling'])
     for rule in relabels:
         if rule['sourceLabels'] != ['__name__']:
             continue

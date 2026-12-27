@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config import reliability_experiments
 from routers import batch_pipeline as routes
 from utils.batch_pipeline import commit_wake
@@ -945,7 +946,9 @@ def test_the_new_series_pass_every_cloud_run_metrics_profile(profile):
     import yaml
 
     config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
-    keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
+    keep = next(
+        rule for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling']) if rule['action'] == 'keep'
+    )
     names = ['omi_batch_pipeline_commit_wake_total']
     for histogram in ('commit_wake_start', 'commit_to_text', 'ready_to_text'):
         names += [f'omi_batch_pipeline_{histogram}_seconds_{suffix}' for suffix in ('bucket', 'count', 'sum')]

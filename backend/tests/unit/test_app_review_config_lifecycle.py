@@ -17,6 +17,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from routers import app_review_config_sweep as router
 from services import app_review_config_lifecycle as lifecycle
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -415,7 +416,7 @@ def test_app_review_alert_metrics_are_scraped_and_use_the_unmuted_paging_receive
     assert app_review_metrics <= set(inventory['declared_metrics'])
     for profile in ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'):
         scrape_config = yaml.safe_load((BACKEND_ROOT / 'deploy' / profile).read_text())
-        relabels = scrape_config['spec']['endpoints'][0]['metricRelabeling']
+        relabels = effective_rules(scrape_config['spec']['endpoints'][0]['metricRelabeling'])
         for metric in app_review_metrics:
             labels = {'__name__': metric}
             for relabel in relabels:

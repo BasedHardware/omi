@@ -13,6 +13,7 @@ import yaml
 from database import conversation_batch_purge_jobs as purge_jobs
 from database import conversation_tombstones
 from database.privacy_check_metrics import ERASURE_OVERDUE, observe_erasures_overdue
+from scripts.check_prometheus_gmp_keep import effective_rules
 from tests.unit.test_conversation_delete_accept import UID, gate_client, plane  # noqa: F401 - fixtures
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -174,7 +175,9 @@ def test_the_alert_reads_what_every_possible_dispatcher_exports():
 @pytest.mark.parametrize('service', ['backend_integration', 'backend_sync', 'sync'])
 def test_the_cloud_run_scrape_keeps_the_metric(service, metric):
     profile = yaml.safe_load((BACKEND / 'deploy' / f'cloud_run_gmp_{service}.yaml').read_text())
-    rules = [rule for endpoint in profile['spec']['endpoints'] for rule in endpoint.get('metricRelabeling', [])]
+    rules = [
+        rule for endpoint in profile['spec']['endpoints'] for rule in effective_rules(endpoint['metricRelabeling'])
+    ]
     named = [rule for rule in rules if rule.get('sourceLabels') == ['__name__']]
     matches = {rule['action'] for rule in named if re.fullmatch(rule['regex'], metric)}
     assert 'keep' in matches and 'drop' not in matches

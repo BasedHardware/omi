@@ -1,5 +1,6 @@
 """Hermetic cache boundaries: encrypted bytes, isolation, age, outages, middleware."""
 
+import yaml
 from concurrent.futures import Future
 from threading import BoundedSemaphore
 from pathlib import Path
@@ -8,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.testclient import TestClient
+from scripts.check_prometheus_gmp_keep import keep_branches, keep_pattern
 from routers import metrics
 from utils import external_list_reads as cache
 from utils.metrics import metrics_response
@@ -262,7 +264,8 @@ def test_real_metrics_endpoint_and_cloud_run_export_filter(monkeypatch):
     assert 'omi_external_list_http_requests_total{' in response.text
     assert EXTERNAL_LIST_HTTP_TOTAL._labelnames == ('route', 'outcome')
     config = (Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sidecar.yaml').read_text()
-    assert 'port: 9090' in config and 'path: /metrics' in config and 'regex: omi_.*' in config
+    assert 'port: 9090' in config and 'path: /metrics' in config
+    assert 'omi_.*' in keep_branches(keep_pattern(yaml.safe_load(config)))
 
 
 def test_http_metrics_observe_timeout_response_outside_timeout_middleware(monkeypatch):

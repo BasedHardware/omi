@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
+
 BACKEND = Path(__file__).resolve().parents[2]
 MONITORING = BACKEND / 'charts/monitoring'
 ALERTS = MONITORING / 'batch-projection' / 'alerts.yaml'
@@ -55,7 +57,7 @@ def alert_expression():
 
 def keep_rule():
     config = yaml.safe_load((BACKEND / 'deploy/cloud_run_gmp_sync.yaml').read_text())
-    rules = config['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
     keep = next(rule for rule in rules if rule['action'] == 'keep')
     assert keep['sourceLabels'] == ['__name__']
     return rules, keep

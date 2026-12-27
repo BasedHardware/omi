@@ -4,6 +4,7 @@ import re
 
 import pytest
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config.queue_flow import EVENTS, HOLDS, QUEUES
 from scripts.queue_flow_rules import flow_alerts, recording_rules
 from utils.observability import queue_flow as flow
@@ -85,7 +86,7 @@ def test_hold_ruling_and_runtime_date_gauge_agree_with_alert_export():
     sidecar = yaml.safe_load((backend / 'deploy/cloud_run_gmp_sync.yaml').read_text())
     assert any(
         r.get('action') == 'keep' and re.fullmatch(r['regex'], flow.REVIEW_BY._name)
-        for r in sidecar['spec']['endpoints'][0]['metricRelabeling']
+        for r in effective_rules(sidecar['spec']['endpoints'][0]['metricRelabeling'])
     )
 
 

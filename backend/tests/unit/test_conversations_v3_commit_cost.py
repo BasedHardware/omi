@@ -14,6 +14,7 @@ import pytest
 import yaml
 from google.api_core.exceptions import Aborted
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import conversations_v3 as store, conversations_v3_commit_cost as commit_cost
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from utils.conversations.v3 import Conflict
@@ -145,7 +146,9 @@ def test_only_the_live_builder_goes_through_the_meter():
 
 def test_the_counters_leave_backend_sync_where_the_builder_runs():
     config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
-    keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
+    keep = next(
+        rule for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling']) if rule['action'] == 'keep'
+    )
     for name in (
         'omi_conversations_v3_builder_commit_total',
         'omi_conversations_v3_builder_commit_extra_attempts_total',

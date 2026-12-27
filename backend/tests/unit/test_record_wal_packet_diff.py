@@ -18,6 +18,7 @@ import prometheus_client
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config import record_wal_packet_diff as packet_diff_config
 from config.batch_pipeline import Priority
 from config.policy import BatchUnitPolicy
@@ -1266,9 +1267,11 @@ async def test_shadow_counts_matched_partial_unmatched_separately_and_exports_sc
     backend_dir = Path(__file__).resolve().parents[2]
     exported = prometheus_client.generate_latest().decode()
     for profile_name in ('cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml'):
-        rules = yaml.safe_load((backend_dir / 'deploy' / profile_name).read_text())['spec']['endpoints'][0][
-            'metricRelabeling'
-        ]
+        rules = effective_rules(
+            yaml.safe_load((backend_dir / 'deploy' / profile_name).read_text())['spec']['endpoints'][0][
+                'metricRelabeling'
+            ]
+        )
         matched_names = set()
         for line in exported.splitlines():
             if not line.startswith('omi_record_wal_handoff_packet_diff_') or line.startswith('#'):

@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 import pytest
 from google.api_core.exceptions import Aborted, FailedPrecondition, InvalidArgument
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import _client as firestore_client
 from database import firestore_transaction_retry
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable
@@ -2087,7 +2088,7 @@ def test_enrichment_early_abort_and_streak_metrics_pass_the_gmp_sync_allowlist()
     import yaml
 
     config = yaml.safe_load((Path(__file__).parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml').read_text())
-    rules = config['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
     keep = [row['regex'] for row in rules if row['action'] == 'keep' and row['sourceLabels'] == ['__name__']]
     for name in (
         'omi_enrichment_early_abort_total',

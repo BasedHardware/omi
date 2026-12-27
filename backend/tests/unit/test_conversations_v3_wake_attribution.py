@@ -21,6 +21,7 @@ import yaml
 from fastapi import Request
 from google.cloud.firestore_v1.types import Write
 
+from scripts.check_prometheus_gmp_keep import keep_pattern
 from config import reliability_experiments
 from database import conversations_v3_leases as leases
 from database import firestore_write_probe as probe
@@ -610,17 +611,6 @@ async def test_route_counts_busy_and_errors_without_changing_the_answer(monkeypa
 # ---- the series reach the scrape -----------------------------------------------------------------
 
 
-def _keep_rules(node):
-    if isinstance(node, dict):
-        if node.get('action') == 'keep' and isinstance(node.get('regex'), str):
-            yield node['regex']
-        for value in node.values():
-            yield from _keep_rules(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from _keep_rules(value)
-
-
 @pytest.mark.parametrize(
     'metric',
     [
@@ -640,7 +630,7 @@ def test_the_counters_are_registered_and_survive_the_scrape_allow_lists(metric, 
     wake_attribution.presence('no_entry')
     assert metric in generate_latest(REGISTRY).decode()
     documents = list(yaml.safe_load_all((BACKEND / 'deploy' / profile).read_text()))
-    rules = [rule for document in documents for rule in _keep_rules(document) if 'omi_' in rule]
+    rules = [keep_pattern(document) for document in documents]
     assert any(re.fullmatch(rule, metric) for rule in rules)
 
 
@@ -743,7 +733,7 @@ def test_finish_delay_uses_scheduled_second_even_for_old_speech(tasks, monkeypat
 
 def test_backend_sync_scrapes_guard_inputs():
     docs = yaml.safe_load_all((BACKEND / 'deploy/cloud_run_gmp_backend_sync.yaml').read_text())
-    rules = [rule for doc in docs for rule in _keep_rules(doc)]
+    rules = [keep_pattern(doc) for doc in docs]
     for counter in (
         wake_attribution.C1_CONVERSATIONS,
         wake_attribution.C1_FINISH_EVENTS,

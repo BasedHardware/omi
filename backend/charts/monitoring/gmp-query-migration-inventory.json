@@ -7927,10 +7927,6 @@
       "scope": "normalized-omi-consumer-source-review"
     }
   ],
-  "counts": {
-    "explicit_bridge": 10,
-    "query_consumers": 515
-  },
   "schema_version": 1,
   "source": "repository, not live Grafana export"
 }

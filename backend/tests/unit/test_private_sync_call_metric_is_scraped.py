@@ -11,23 +11,14 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import keep_pattern
+
 BACKEND = Path(__file__).resolve().parents[2]
 PROFILES = (
     'cloud_run_gmp_sync.yaml',
     'cloud_run_gmp_backend_sync.yaml',
     'cloud_run_gmp_backend_integration.yaml',
 )
-
-
-def _keep_regexes(node):
-    if isinstance(node, dict):
-        if node.get('action') == 'keep' and isinstance(node.get('regex'), str):
-            yield node['regex']
-        for value in node.values():
-            yield from _keep_regexes(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from _keep_regexes(value)
 
 
 def test_counter_is_registered_with_the_expected_name():
@@ -38,7 +29,7 @@ def test_counter_is_registered_with_the_expected_name():
 @pytest.mark.parametrize('profile', PROFILES)
 def test_profile_keeps_the_caller_counter_wherever_it_keeps_the_get_counter(profile):
     docs = list(yaml.safe_load_all((BACKEND / 'deploy' / profile).read_text()))
-    regexes = [regex for doc in docs for regex in _keep_regexes(doc) if 'omi_' in regex]
+    regexes = [keep_pattern(doc) for doc in docs]
     keeping_gets = [r for r in regexes if re.fullmatch(r, 'omi_private_sync_object_get_total')]
     assert keeping_gets, f'{profile} no longer keeps the GET counter; update this test'
     for regex in keeping_gets:

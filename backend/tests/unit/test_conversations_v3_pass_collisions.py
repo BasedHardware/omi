@@ -17,6 +17,7 @@ import pytest
 import yaml
 from google.api_core.exceptions import Aborted, InvalidArgument
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import conversations_v3 as store, conversations_v3_collisions as collisions
 from database import conversations_v3_leases as leases
 from database.firestore_transaction_retry import FirestoreContentionExhausted
@@ -440,7 +441,9 @@ def test_a_mark_the_sdk_ran_again_or_that_failed_on_a_lock_is_counted_and_logged
 
 def test_the_counter_leaves_backend_sync_where_the_pass_runs():
     config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
-    keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
+    keep = next(
+        rule for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling']) if rule['action'] == 'keep'
+    )
     for name in (
         'omi_conversations_v3_pass_collision_total',
         'omi_conversations_v3_mark_pending_total',

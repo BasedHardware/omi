@@ -6,6 +6,8 @@ import pytest
 
 from testing.owner_lab.final_pass_repro import write_fence, WriteBlocked
 
+from scripts.check_prometheus_gmp_keep import effective_rules
+
 
 @pytest.mark.parametrize('method', ['set', 'update', 'delete', 'create'])
 def test_firestore_document_batch_and_transaction_writes_fenced(method):
@@ -89,7 +91,7 @@ def test_sync_scrape_keeps_batch_final_pass_terminal_metric(metric):
     import yaml
 
     config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
-    rules = config['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(config['spec']['endpoints'][0]['metricRelabeling'])
     for rule in rules:
         values = [metric if label == '__name__' else '' for label in rule['sourceLabels']]
         matches = re.fullmatch(rule['regex'], ';'.join(values)) is not None

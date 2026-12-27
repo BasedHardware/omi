@@ -15,6 +15,7 @@ import re
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config import reliability_experiments
 from database import conversations_v3 as store
 from tests.unit.test_conversations_v3_review import AT, builder, source
@@ -257,7 +258,9 @@ async def test_a_backfill_pass_never_keeps_unvisited_rows(builder, monkeypatch):
 @pytest.mark.parametrize('target', ['sync', 'backend_sync', 'backend_integration'])
 def test_outline_counters_survive_gmp_relabeling(target):
     config = yaml.safe_load((Path(__file__).resolve().parents[2] / f'deploy/cloud_run_gmp_{target}.yaml').read_text())
-    keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
+    keep = next(
+        rule for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling']) if rule['action'] == 'keep'
+    )
     for counter in (
         service.metrics.OUTLINE_REUSE,
         service.metrics.OUTLINE_REPLAY,

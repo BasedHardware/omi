@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from utils.batch_pipeline import archive_followup as follow, serving
 
 
@@ -61,7 +62,7 @@ async def test_losing_lease_or_disabling_revokes_published_counts(monkeypatch, e
 @pytest.mark.parametrize('profile', ['sync', 'backend_sync', 'backend_integration'])
 def test_archive_metrics_survive_scrape_rules(profile):
     config = Path(__file__).resolve().parents[2] / 'deploy' / f'cloud_run_gmp_{profile}.yaml'
-    rules = yaml.safe_load(config.read_text())['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(yaml.safe_load(config.read_text())['spec']['endpoints'][0]['metricRelabeling'])
     assert any(rule['action'] == 'keep' for rule in rules)
     for suffix in ('waiting_rows', 'oldest_seconds', 'overdue_rows', 'deleted_total'):
         name = f'omi_sync_archive_{suffix}'

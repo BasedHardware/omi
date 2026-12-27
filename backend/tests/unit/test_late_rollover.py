@@ -21,6 +21,7 @@ from google.api_core.exceptions import NotFound, ServiceUnavailable
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database import audio_purge, redis_db, sync_record_wait_cache
 from database.late_rollover_reads import DELETION_PAGE
 from database.legal_holds import (
@@ -1583,6 +1584,6 @@ def test_the_metrics_are_collected():
         names = [counter._name + '_total' for counter in (late_rollover.uploads, late_rollover.seconds)]
         names += [record_wal_metrics.phone_clock_seconds._name + part for part in ('_bucket', '_count', '_sum')]
         for name in names:
-            for rule in config['spec']['endpoints'][0]['metricRelabeling']:
+            for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling']):
                 if rule['sourceLabels'] == ['__name__']:
                     assert bool(re.fullmatch(rule['regex'], name)) == (rule['action'] == 'keep')

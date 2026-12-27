@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config.policy import sweep_age
 from config.batch_pipeline_retention import LIFECYCLE_DAYS, LIFECYCLE_SECONDS
 from tests.unit.test_sync_reprocess_coalesce import state, sweep_query  # noqa: F401
@@ -109,7 +110,7 @@ def test_skip_counter_passes_existing_gmp_keep_lists(config):
 
     path = Path(__file__).resolve().parents[2] / 'deploy' / config
     monitoring = yaml.safe_load(path.read_text())
-    rules = monitoring['spec']['endpoints'][0]['metricRelabeling']
+    rules = effective_rules(monitoring['spec']['endpoints'][0]['metricRelabeling'])
     metric = 'omi_batch_pipeline_sweep_skipped_total'
     for rule in rules:
         if rule.get('sourceLabels') == ['__name__']:

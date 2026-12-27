@@ -17,6 +17,7 @@ import pytest
 import yaml
 from prometheus_client import REGISTRY, generate_latest
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from database.outbox import Claim, OutboxKind, Outcome
 from utils.enrichment.consumer import EnrichmentConsumer
 from utils.observability.reasons import ConsumerReason
@@ -31,7 +32,7 @@ FAMILIES = ('omi_consumer_results_total', 'omi_consumer_unexpected_total')
 def _kept(name: str, profile: str) -> bool:
     config = yaml.safe_load((DEPLOY / profile).read_text(encoding='utf-8'))
     labels = {'__name__': name, 'component': ''}
-    for rule in config['spec']['endpoints'][0]['metricRelabeling']:
+    for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling']):
         value = ';'.join(labels.get(key, '') for key in rule['sourceLabels'])
         matched = re.fullmatch(rule['regex'], value)
         if rule['action'] == 'keep' and not matched:

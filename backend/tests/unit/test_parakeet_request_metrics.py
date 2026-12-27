@@ -1,5 +1,6 @@
 """Parakeet request time is attributed to the caller that bought it (cost lever G1)."""
 
+import yaml
 import asyncio
 import os
 import re
@@ -16,6 +17,7 @@ os.environ.setdefault('DEEPGRAM_API_KEY', 'x')
 os.environ.setdefault('HOSTED_PARAKEET_API_URL', 'http://fake-parakeet:8080')
 
 import utils.stt.pre_recorded as pr  # noqa: E402
+from scripts.check_prometheus_gmp_keep import keep_pattern
 from utils.observability.sync_phases import current_sync_lane, sync_attempt  # noqa: E402
 from utils.stt.parakeet_request_metrics import (  # noqa: E402
     current_parakeet_caller,
@@ -123,6 +125,6 @@ def test_prerecorded_inside_sync_attempt_is_labelled_by_lane():
 @pytest.mark.parametrize('config_name', ['cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'])
 def test_metric_survives_both_cloud_run_scrape_keep_rules(config_name):
     config = (BACKEND / 'deploy' / config_name).read_text(encoding='utf-8')
-    keep = re.search(r'action: keep.*?regex: (\S+)', config, re.S).group(1).strip("'")
+    keep = keep_pattern(yaml.safe_load(config))
     for suffix in ('_bucket', '_sum', '_count'):
         assert re.fullmatch(keep, 'omi_parakeet_request_seconds' + suffix), (config_name, keep)

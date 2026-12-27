@@ -10,19 +10,10 @@ from pathlib import Path
 
 import yaml
 
+from scripts.check_prometheus_gmp_keep import keep_pattern
+
 BACKEND = Path(__file__).resolve().parents[2]
 FAMILY = 'omi_batch_compute_admission_stage_seconds'
-
-
-def _keep_regexes(node):
-    if isinstance(node, dict):
-        if node.get('action') == 'keep' and isinstance(node.get('regex'), str):
-            yield node['regex']
-        for value in node.values():
-            yield from _keep_regexes(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from _keep_regexes(value)
 
 
 def test_histogram_is_registered_with_the_expected_name():
@@ -32,7 +23,7 @@ def test_histogram_is_registered_with_the_expected_name():
 
 def test_integration_profile_keeps_every_histogram_series():
     docs = list(yaml.safe_load_all((BACKEND / 'deploy/cloud_run_gmp_backend_integration.yaml').read_text()))
-    regexes = [regex for doc in docs for regex in _keep_regexes(doc) if 'omi_' in regex]
+    regexes = [keep_pattern(doc) for doc in docs]
     for suffix in ('bucket', 'count', 'sum'):
         assert any(re.fullmatch(regex, f'{FAMILY}_{suffix}') for regex in regexes), suffix
     assert not any(re.fullmatch(regex, f'{FAMILY}_created') for regex in regexes)

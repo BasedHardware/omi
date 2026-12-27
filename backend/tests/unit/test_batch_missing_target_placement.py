@@ -21,6 +21,7 @@ from prometheus_client import REGISTRY
 import pytest
 import yaml
 
+from scripts.check_prometheus_gmp_keep import effective_rules
 from config.batch_pipeline import PLACEMENT_RUN_FIELD as RUN_FIELD
 from config.policy import ProjectionPolicy
 from database import conversations, missing_target_placement_reads as reads
@@ -744,7 +745,7 @@ def test_placement_counter_survives_every_cloud_run_scrape_filter(service):
     config = yaml.safe_load((BACKEND / f'deploy/cloud_run_gmp_{service}.yaml').read_text())
     for outcome in missing_target_placement.OUTCOMES:
         labels = {'__name__': 'omi_batch_pipeline_missing_target_placement_total', 'outcome': outcome}
-        for rule in config['spec']['endpoints'][0]['metricRelabeling']:
+        for rule in effective_rules(config['spec']['endpoints'][0]['metricRelabeling']):
             value = ';'.join(labels.get(label, '') for label in rule['sourceLabels'])
             matched = re.fullmatch(rule['regex'], value) is not None
             assert matched if rule['action'] == 'keep' else not matched, f'{service} drops the placement counter'
