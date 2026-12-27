@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/account_deletion.dart';
@@ -259,29 +261,72 @@ class AccountDeletionGate extends StatefulWidget {
 }
 
 class _AccountDeletionGateState extends State<AccountDeletionGate> {
-  late Future<ApiResult<AccountDeletionStatus>> _status = widget.check();
+  late Future<ApiResult<AccountDeletionStatus>> _status;
+  Future<ApiResult<AccountDeletionStatus>>? _following;
   final _restorePage = GlobalKey<_RestoreAccountState>();
+
+  /// The last check on this screen kept the product closed, so the shell behind it never finished starting.
+  bool _blocked = false;
 
   /// Whether the person is doing something on the restore page. An answer that comes meanwhile must not replace it:
   /// it would finish the deletion while the account is being restored.
   bool get _restorePageInUse => !(_restorePage.currentState?._idle() ?? true);
 
+  @override
+  void initState() {
+    super.initState();
+    _show(widget.check());
+  }
+
+  @override
+  void didUpdateWidget(AccountDeletionGate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    unawaited(_followLatest());
+  }
+
+  void _show(Future<ApiResult<AccountDeletionStatus>> status) {
+    _status = status;
+    _following = null;
+    unawaited(status.then((result) {
+      if (identical(status, _status)) _blocked = !_admits(result);
+    }));
+  }
+
+  static bool _admits(ApiResult<AccountDeletionStatus> result) =>
+      result is ApiSuccess<AccountDeletionStatus> && opensAccount(result.data);
+
+  /// This account may have been checked again while the screen was open. The later answer replaces the one
+  /// shown; a later check without an answer changes nothing.
+  Future<void> _followLatest() async {
+    final latest = widget.check();
+    if (identical(latest, _status) || identical(latest, _following)) return;
+    _following = latest;
+    final result = await latest;
+    if (!mounted || !identical(latest, _following)) return;
+    if (result is! ApiSuccess<AccountDeletionStatus> || _restorePageInUse) {
+      _following = null;
+      return;
+    }
+    final restart = _blocked && _admits(result);
+    // A page opened over the product would cover the restore screen.
+    if (!_admits(result) && !_blocked) Navigator.of(context).popUntil((route) => route.isFirst);
+    setState(() => _show(latest));
+    if (restart) widget.onRestored();
+  }
+
   /// Unlike [_retry] it leaves the page as it is when there is no answer.
   Future<void> _askAgain(bool Function() idle) async {
     final next = widget.check(refresh: true);
     final result = await next;
-    if (!mounted || !idle() || result is! ApiSuccess<AccountDeletionStatus>) return;
-    setState(() {
-      _status = next;
-    });
-    if (opensAccount(result.data)) widget.onRestored();
+    // [_followLatest] can have shown this answer already.
+    if (!mounted || identical(next, _status) || !idle() || result is! ApiSuccess<AccountDeletionStatus>) return;
+    setState(() => _show(next));
+    if (_admits(result)) widget.onRestored();
   }
 
   Future<void> _retry() async {
     final next = widget.check(refresh: true);
-    setState(() {
-      _status = next;
-    });
+    setState(() => _show(next));
     final result = await next;
     if (!mounted) return;
     // Restart shell initialization too: its first attempt may have stopped
@@ -306,7 +351,7 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
               key: _restorePage,
               status: data,
               onRestored: () {
-                _status = widget.check(refresh: true);
+                _show(widget.check(refresh: true));
                 widget.onRestored();
               },
               onFinished: widget.onFinished,
