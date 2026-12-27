@@ -97,7 +97,7 @@ drain windows and hold review dates are defined in `backend/config/queue_flow.py
 | `memory_outbox` | `pending`, `processing`, `retryable_failure`, `dead_letter` (count + `-1`, no acceptance clock) |
 | `enrichment_outbox` | `pending`, `parked`, `sync_hold` (`sync_reprocess_outbox`) |
 | `speaker_outbox` | `open`, `terminal_pending` (`batch_pipeline_prod_speaker_final_pass_outbox`, count + `-1`) |
-| `cap_hold` | over-cap holds: `held`, `staging`, `sealing`, `retained`, `batch_admitted` (`stt_cap_holds`) |
+| `cap_hold` | over-cap holds: `held`, `staging`, `sealing`, `retained`, `batch_admitted`, `awaiting_audio`, `awaiting_python`, `cancel_pending`, `owner_cancelled` (`stt_cap_holds`) |
 | `pipeline_ledger` | live admission and later stages: `capturing`, `sealed`, `transcribed`, `noted` |
 
 `batch:ready` counts every row in the state, including parked holds, because a
@@ -116,6 +116,15 @@ populations and overlapping predicates for diagnosis. Both `batch:committed_hidd
 and `batch:allowance_refused` overlap other stocks and are excluded from the
 total. Enrichment pending counts explicit `dormant == false` records.
 The census omits closed provider receipts and delivered memory events.
+
+`omi-cap-cancel-deadline` signals a fresh census sample with a cancellation
+pending for over an hour. In `cancel_pending`, indexed `listed_at` is the
+first cancellation timestamp. A committed handoff restores the original
+capture clock. Check `omi_held_content_handoff_unconfirmed_total` by outcome
+(`attempt_unconfirmed` for recovery and `cancel_unconfirmed` for cancellation).
+These count checks, including retries. Verify the worker version and sweep
+progress. Disabling new cancellations does not interrupt accepted requests.
+Never clear a binding manually.
 
 Queue alerts check admissions, completions, visits without progress, and
 telemetry silence. Staged transcript loss and account erasure have separate
@@ -216,8 +225,8 @@ of each scans every row in eight hex-ID ranges at one read time, about 11 s
 and 7,000 reads per range. A fleet-wide Redis reservation
 (`batch-census:exact-count:<hour>`) admits that count on the first ten-minute
 pass of each UTC hour, so they cost about 111,000 reads per hour or
-2.7 million per day. The pass that claims the hour issues 82 counts including the cap audio wait. Other
-passes issue 66. Those passes republish the stored exact count
+2.7 million per day. The pass that claims the hour issues 84 counts including the audio and cancellation waits. Other
+passes issue 68. Those passes republish the stored exact count
 (`batch-census:exact-count-value:<key>`, logged as `count_age_s`) with a fresh
 oldest-row age. If a terminal stock has no valid count for the current UTC
 hour, the first later scheduler pass at least ten minutes after the hourly
@@ -242,11 +251,11 @@ different UTC hour, it withholds both terminal readings. Compare `timeout_ms` wi
 `elapsed_ms` in `batch_census_range` to check for earlier service deadlines.
 Reverting the SCA-10846 change restores the individual 20-second caps.
 
-The normal hourly allocation includes 82 count RPCs on the claiming pass and 66
+The normal hourly allocation includes 84 count RPCs on the claiming pass and 68
 on each ordinary pass. A recovery pass can add up to eight RPCs per failed
 terminal stock, so the two stocks can add at most 16 RPCs in an hour. The
-six-pass hourly ceiling is therefore 428 RPCs (82 initial + four ordinary
-passes at 66 + one 66-RPC pass with up to 16 recovery RPCs). Each terminal
+six-pass hourly ceiling is therefore 440 RPCs (84 initial + four ordinary
+passes at 68 + one 68-RPC pass with up to 16 recovery RPCs). Each terminal
 stock can issue at most 16 range requests per UTC hour: eight for the initial
 attempt and eight for its one retry. Conservatively treating a failed full
 attempt as if all its ranges were billed, the terminal pair costs at most

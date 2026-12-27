@@ -1277,6 +1277,15 @@ def test_phone_wake_matcher_cannot_route_the_five_rules_or_snapshot_blindness():
         parse_events(blind_payload, now, publisher=QUEUE_PUBLISHER)
 
 
+def test_pending_cancellation_alert_uses_a_fresh_one_hour_clock():
+    pending = BY_KEY['cap_hold:cancel_pending']
+    assert pending.clock == 'listed_at' and pending.age_alarm_seconds == 3600
+    assert BY_KEY['cap_hold:awaiting_python'].age_alarm_seconds is None
+    rule = next(item for item in _rendered_rules().rules() if item['uid'] == 'omi-cap-cancel-deadline')
+    expr = rule['data'][0]['model']['expr']
+    assert 'state="cancel_pending"' in expr and '> 3600' in expr and 'time() - 1800' in expr
+
+
 def test_erasure_deadline_reads_age_and_freshness_from_the_same_newest_source():
     rules = {rule['uid']: rule for rule in _rendered_rules().rules()}
     expr = rules['omi-erasure-account-deadline']['data'][0]['model']['expr']
@@ -1328,9 +1337,9 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
     }
     count_requests = len(ENTRIES) - len(partition_counts_by_key) + sum(partition_counts_by_key.values())
     # The once-per-hour exact pass; the other five passes skip both hourly stocks' ranges.
-    assert count_requests == 82
+    assert count_requests == 84
     hourly_ranges = sum(partition_counts_by_key[key] for key in batch_census_export.HOURLY_COUNT_STOCKS)
-    assert count_requests - hourly_ranges == 66
+    assert count_requests - hourly_ranges == 68
 
     def stock_bound_seconds(entry):
         partition_count = partition_counts_by_key.get(entry.key)
@@ -1352,13 +1361,13 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
     schedule_bound = (
         worker_seconds / sweep.SNAPSHOT_CONCURRENCY + (1 - 1 / sweep.SNAPSHOT_CONCURRENCY) * max_stock_seconds
     )
-    assert worker_seconds == 6_970
+    assert worker_seconds == 7_210
     assert partitioned_stock_bound == 170
-    assert schedule_bound == pytest.approx(1_353.3333333333)
+    assert schedule_bound == pytest.approx(1_393.3333333333)
     assert sweep.SNAPSHOT_CONCURRENCY == 6
     assert sweep.CONCURRENCY == 4  # hourly age reads retain their existing worker limit
     assert schedule_bound < endpoint_timeout
-    assert endpoint_timeout - schedule_bound == pytest.approx(146.6666666667)
+    assert endpoint_timeout - schedule_bound == pytest.approx(106.6666666667)
     assert int(census['attempt_deadline'][:-1]) - endpoint_timeout == 300
     assert schedule_bound < int(census['attempt_deadline'][:-1])
 

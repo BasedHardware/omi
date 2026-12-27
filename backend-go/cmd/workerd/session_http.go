@@ -113,6 +113,7 @@ func (s sessionHTTP) mount(mux interface{ Handle(string, http.Handler) }) {
 	mux.Handle("POST "+sessionAdmissionPath, s.authFunded(s.admit))
 	mux.Handle("POST /internal/batch/session-receipt", s.auth(s.receipt))
 	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
+	mux.Handle("POST /internal/batch/session-backfill/{content}/close/{handle}", s.auth(s.closeBackfill))
 	mux.Handle("GET /internal/batch/session-backfill/{content}", s.auth(s.backfill))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
 	mux.Handle("POST "+summaryDeliveryPath, s.auth(s.summaryDelivery))

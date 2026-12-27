@@ -80,7 +80,7 @@ func TestBackfillPurgedReceiptWaitsForSurvivors(t *testing.T) {
 		}
 		for range 2 {
 			row := read()
-			if !row.RemainingAudioSaved || !row.PurgeTerminal || !row.Projected || row.Failed || !row.Terminal || row.Seconds != 3.25 {
+			if row.PurgedCount != 2 || len(row.AudioParts) != 0 || !row.RemainingAudioSaved || !row.PurgeTerminal || !row.Projected || row.Failed || !row.Terminal || row.Seconds != 3.25 {
 				t.Fatalf("projected %+v", row)
 			}
 		}
@@ -136,6 +136,23 @@ func TestBackfillRemainingAudioFollowsManifest(t *testing.T) {
 				return err
 			}
 			check(false)
+		}
+		// The projection of the surviving part does not prove audio custody.
+		for _, state := range []string{"silent", "no_words", "staged_missing", "conflict", "sync_off", "row_sync_off"} {
+			if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET session_id=CASE WHEN $1='silent' THEN NULL ELSE 'sid' END,
+            state=CASE WHEN $1='silent' THEN 'silent' ELSE 'complete' END,
+            result=CASE WHEN $1='silent' THEN NULL ELSE '{}'::jsonb END,
+            result_revision=CASE WHEN $1='silent' THEN NULL ELSE 1 END,
+            audio_state=CASE WHEN $1='silent' THEN NULL ELSE $1 END WHERE uid='owner' AND chunk_key='two'`, state); err != nil {
+				return err
+			}
+			row, err := s.Backfill(ctx, sc.Admitting(), strings.Repeat("a", 64))
+			if state == "silent" {
+				state = "silence"
+			}
+			if err != nil || row.RemainingAudioSaved || row.AudioParts["two"] != state || row.AudioParts["one"] != "saved" {
+				t.Fatalf("outcomes %v: %v", row.AudioParts, err)
+			}
 		}
 		// A user purge can commit before the remaining piece gets its save.
 		if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET audio_state=NULL WHERE uid='owner' AND chunk_key='one'`); err != nil {

@@ -23,6 +23,7 @@ from utils.stt_cap_dispatch import funded_allowance
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
+from prometheus_client import Counter
 from google.api_core.exceptions import AlreadyExists, PreconditionFailed
 from database import redis_db
 from database.fsr_read_cache import forget_request_reads, memo
@@ -33,6 +34,12 @@ from database._client import get_data_plane_firestore_client as get_firestore_cl
 from database.legal_holds import external_write_fence
 from utils.encryption import encrypt, decrypt, encrypt_audio_chunk, decrypt_audio_chunk
 from utils.other.storage import get_private_cloud_sync_bucket, owner_storage_write_gate
+
+HANDOFF_UNCONFIRMED = Counter(
+    'omi_held_content_handoff_unconfirmed_total',
+    'Unconfirmed backfill closure checks by operation, including repeat visits.',
+    ['outcome'],
+)
 
 logger = logging.getLogger(__name__)
 COLLECTION = 'stt_cap_holds'
@@ -45,6 +52,8 @@ UNCLAIMABLE_STATES = frozenset(
     {
         'batch_admitted',
         'awaiting_audio',
+        'awaiting_python',
+        'cancel_pending',
         'completed',
         'retained',
         'purged',
@@ -226,7 +235,7 @@ def remaining_seconds(row: dict) -> float:
     Failed reconciliation remains waiting and retained. Successful/silent pieces
     cease contributing as soon as their transcribed receipt is fenced in.
     """
-    if row.get('failed_reconciliation') or row.get('state') == 'held':
+    if row.get('failed_reconciliation') or row.get('state') in {'held', 'cancel_pending'}:
         plan = row.get('piece_plan')
         if plan is None:
             return max(0.0, float(row.get('seconds') or 0))
@@ -429,7 +438,7 @@ async def _hold_capture(uid: str, path: str, metadata: dict, reason: str, receip
     _finish(identity, seconds, reason, receipt, created)
 
 
-def claim(uid: str, ref: Any, now: float) -> dict[str, Any] | None:
+def claim(uid: str, ref: Any, now: float, *, resume_committed: bool = False) -> dict[str, Any] | None:
     client = get_firestore_client()
 
     @firestore.transactional
@@ -438,9 +447,12 @@ def claim(uid: str, ref: Any, now: float) -> dict[str, Any] | None:
         row = snapshot.to_dict() if snapshot.exists else None
         if (
             not row
-            or row.get('state') in UNCLAIMABLE_STATES
             or row.get('lease_until', 0) > now
-            or row.get('next_attempt_at', 0) > now
+            or (
+                (row.get('state') != 'cancel_pending' or row.get('cancel_committed') is not True)
+                if resume_committed
+                else (row.get('state') in UNCLAIMABLE_STATES or row.get('next_attempt_at', 0) > now)
+            )
         ):
             return None
         token = uuid4().hex
@@ -457,9 +469,21 @@ def _read_single_audio(uid: str, row: dict[str, Any], path: str) -> None:
     if not row['audio_path'].startswith(expected):
         raise ValueError('hold audio owner mismatch')
     blob = get_private_cloud_sync_bucket().blob(row['audio_path'])
+    if row.get('_measure_source'):
+        if row.get('audio_generation'):
+            blob = get_private_cloud_sync_bucket().blob(row['audio_path'], generation=int(row['audio_generation']))
+        else:
+            blob.reload(timeout=10)
+        row['_measured_generation'] = int(blob.generation)
     blob.chunk_size = 8 * AUDIO_CHUNK_BYTES
     with TemporaryFile(dir=Path(path).parent) as encrypted:
         blob.download_to_file(encrypted)
+        if row.get('_measure_source'):
+            encrypted.seek(0)
+            digest = hashlib.sha256()
+            while block := encrypted.read(AUDIO_CHUNK_BYTES):
+                digest.update(block)
+            row['_measured_sha256'] = digest.hexdigest()
         encrypted.seek(0)
         try:
             with open(path, 'wb') as output:
@@ -481,6 +505,8 @@ def _read_single_audio(uid: str, row: dict[str, Any], path: str) -> None:
 
 @object_get_reader(Reader.SYNC_RECOVERY)
 def read_audio(uid: str, row: dict[str, Any], path: str) -> None:
+    if row.get('source_cut') or row.get('state') in {'awaiting_audio', 'awaiting_python', 'cancel_pending'}:
+        raise ValueError('settled hold cannot be replayed')
     if row.get('source_slice'):
         return _read_source_slice(uid, row, path)
     if row.get('audio_codec') == 'ogg_opus':
@@ -664,7 +690,7 @@ def checkpoint(uid: str, ref: Any, token: str, updates: dict) -> bool:
         delta = after - before
         count_delta = int(after > 0) - int(before > 0)
         summary_snapshot = summary_ref(uid).get(transaction=tx) if delta or count_delta else None
-        if row.get('state') == 'held' and updated.get('state') in {'completed', 'batch_admitted'}:
+        if row.get('state') in {'held', 'cancel_pending'} and updated.get('state') in {'completed', 'batch_admitted'}:
             # Staged live uploads retained their staging creation time through compose.
             accepted_at = None if row.get('stage_parts') else row.get('created_at')
             stage_queue_rows(tx, 'cap_hold', 'released', accepted_at=accepted_at, disposition='released')

@@ -15,6 +15,7 @@ This module imports nothing from ``utils.sync.legacy_segment_core`` (C11 keeps t
 """
 
 from dataclasses import dataclass
+from functools import partial
 import hashlib
 import logging
 from pathlib import Path
@@ -22,6 +23,7 @@ from typing import Any, Literal, Mapping
 
 from utils.batch_pipeline.audio import RATE, audio_unit
 from utils.batch_pipeline.capture_decode import UNIT_FRAMES, canonical_pcm
+from utils.sync.cap_source_cut import SourceBinding
 from utils.sync.capture_receipt_telemetry import MARKER_ATTR
 from utils.sync.legacy_dark import LegacySyncMode
 
@@ -31,7 +33,9 @@ HeldOutcome = Literal['admitted', 'already_admitted', 'covered', 'privacy_blocke
 # Sealing/staging live sources are not immutable yet; the recovery worker returns early for them too.
 _UNSEALED = frozenset({'staging', 'sealing'})
 # Terminal or legacy-owned states: never (re-)admitted.
-_DONE = frozenset({'batch_admitted', 'awaiting_audio', 'completed', 'retained', 'purged'})
+_DONE = frozenset(
+    {'batch_admitted', 'awaiting_audio', 'awaiting_python', 'cancel_pending', 'completed', 'retained', 'purged'}
+)
 # Account-level or transient privacy fences apply to every hold for the owner; keep the owner parked
 # rather than skipping through their entire backlog choice.
 _OWNER_OR_TRANSIENT_PRIVACY_BRANCHES = frozenset(
@@ -52,6 +56,7 @@ class HeldAdmission:
     outcome: HeldOutcome
     batch_job_id: str | None = None
     retry_owner: bool = False
+    full_source: bool = False
 
 
 def held_content_id(uid: str, hold_id: str) -> str:
@@ -59,33 +64,45 @@ def held_content_id(uid: str, hold_id: str) -> str:
     return hashlib.sha256(f'cap_hold_v1\0{uid}\0{hold_id}'.encode()).hexdigest()
 
 
-def handoff_projected(uid: str, batch_job_id: str, *, store: Any = None) -> bool:
-    """True once the hand-off's batch content is durably completed (every unit projected).
+def projected_destinations(uid: str, content: str, job: str, *, store: Any = None) -> tuple[str, ...] | None:
+    """None is unfinished. Empty means projected without a complete deletion proof.
 
-    Until then the hold keeps its audio: before projection the staged batch object is the only
-    other copy, and the batch bucket may expire objects by age. A partial ledger (held units)
-    is not completion. Read-only: never redrives, unlike ``intake.durable_status``.
+    A purge can remove the intake first. The owner-scoped completed ledger
+    survives that purge. Never infer ownership from an absent intake.
     """
+    from database import archive_links
     from database.batch_pipeline_store import FirestoreStore
     from database.sync_ledger import is_valid_completed_sync_content_result
     from utils.sync.stage import current_stage
 
     store = store or FirestoreStore(f'batch_pipeline_{current_stage()}')
-
-    def read(tx) -> bool:
-        intake = tx.get('intakes', batch_job_id)
-        if not intake or intake.get('owner_id') != uid:
-            return False
-        ledger = tx.get('content', f"{uid}/{intake['content_id']}") or {}
-        return ledger.get('status') == 'completed' and is_valid_completed_sync_content_result(ledger.get('result'))
-
-    return bool(store.run(read))
+    ledger = store.run(lambda tx: tx.get('content', f'{uid}/{content}')) or {}
+    result = ledger.get('result')
+    if (
+        ledger.get('job_id') != job
+        or ledger.get('dispatch_protocol') != 'batch_v1'
+        or ledger.get('status') != 'completed'
+        or not isinstance(result, dict)
+        or not is_valid_completed_sync_content_result(result)
+    ):
+        return None
+    if (
+        ledger.get('archive_cut') is not False
+        or ledger.get('coalescing')
+        or result['total_segments'] != 1
+        or archive_links.suppressed(result)
+        or result.get('no_recoverable_speech_segments')
+        or result.get('speech_detected_no_text')
+    ):
+        return ()
+    return tuple(archive_links.destinations(result))
 
 
 def eligible(row: Mapping[str, Any]) -> bool:
     """No legacy spend has started on this hold and its source is sealed."""
     return (
-        not row.get('piece_receipts')
+        not row.get('source_cut')
+        and not row.get('piece_receipts')
         and not row.get('processed_paths')
         and row.get('state') not in _UNSEALED
         and row.get('state') not in _DONE
@@ -101,7 +118,7 @@ def enabled_for(row: Mapping[str, Any], mode: LegacySyncMode | None = None, *, u
     return mode is not LegacySyncMode.ON and eligible(row)
 
 
-def wav_units(path: str, capture_at: float, max_seconds: float):
+def wav_units(path: str, capture_at: float, max_seconds: float, *, binding=None):
     """One held WAV as bounded capture units, on the capture clock (as ``decode_units`` packs WAL)."""
     unit_frames = min(UNIT_FRAMES, int(max_seconds * RATE))
     if unit_frames < 1 or max_seconds > 7200:
@@ -109,6 +126,8 @@ def wav_units(path: str, capture_at: float, max_seconds: float):
     pcm = canonical_pcm(path)
     if not pcm:
         raise ValueError('empty held audio')
+    if binding is not None:
+        binding.total = len(pcm) // 2
     step = unit_frames * 2
     for offset in range(0, len(pcm), step):
         yield audio_unit(capture_at + offset / (2 * RATE), pcm[offset : offset + step])
@@ -152,18 +171,24 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     if not eligible(row):
         raise ValueError('hold already has legacy spend or an unsealed source')
     hold_id = snapshot.id
-    content_id = held_content_id(uid, hold_id)
+    content_id = row.get('attempt_content') or held_content_id(uid, hold_id)
     meta = await run_blocking(storage_executor, cap_hold.metadata, uid, dict(row))
     directory = await run_blocking(storage_executor, cap_hold.recovery_directory, uid)
     try:
         path = str(Path(directory.name) / 'held.wav')
-        await run_blocking(storage_executor, cap_hold.read_audio, uid, dict(row), path)
+        source = dict(row, _measure_source=True)
+        await run_blocking(storage_executor, cap_hold.read_audio, uid, source, path)
+        binding = SourceBinding(uid, snapshot, source)
         capture_at = float(meta['timestamp'])
-        decoder = HeldDecoder(uid, path, capture_at, meta, legacy=wav_units)
+        decoder = HeldDecoder(uid, path, capture_at, meta, legacy=partial(wav_units, binding=binding))
         period = funded_processing.period_id()
         response = await intake.accept_upload(
             backfill=Backfill(
-                content_id, period, backlog_release.source.get() or '', accepted_at=row.get('created_at')
+                content_id,
+                period,
+                backlog_release.source.get() or '',
+                accepted_at=row.get('created_at'),
+                binding=binding,
             ),
             uid=uid,
             job_id=content_id[:32],
@@ -200,7 +225,7 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
             return HeldAdmission('admitted', actual)
         if actual != job_id:
             return HeldAdmission('retry')
-        return HeldAdmission('admitted', job_id)
+        return HeldAdmission('admitted', job_id, full_source=binding.total is not None)
     if code == 'sync_content_in_progress' and _body(response).get('job_id') == job_id:
         # Our own derived content, admitted by an earlier sweep whose status read was ambiguous.
         return HeldAdmission('already_admitted', job_id)

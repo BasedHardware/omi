@@ -101,6 +101,7 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
     if row.get('state') == 'awaiting_audio':
         # Settlement or the receipt lookup may have raced a user purge. Only erase this handoff.
         handle = row['batch_job_id']
+        prior = row
         if row.get('_requires_opt_out'):
             from utils.sync.cap_hold_reservations import private_cloud_sync_explicitly_disabled
 
@@ -112,8 +113,27 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
             or row.get('batch_job_id') != handle
             or row.get('go_usage_job') != handle
             or row.get('go_retain_audio')
+            or row.get('audio_path') != prior.get('audio_path')
+            or row.get('audio_generation') != prior.get('audio_generation')
+            or (row.get('partial_audio_blocked') and not prior.get('_requires_opt_out'))
         ):
             raise RuntimeError('audio handoff changed')
+    elif row.get('state') in {'retained', 'awaiting_python'} and row.get('python_projected') is True:
+        from utils.sync.cap_hold_reservations import python_release_allowed
+
+        prior = row
+        row = snapshot.reference.get(timeout=2, retry=None).to_dict() or {}
+        if (
+            row.get('state') not in {'retained', 'awaiting_python'}
+            or row.get('python_projected') is not True
+            or row.get('settled') is not True
+            or row.get('batch_job_id') != prior.get('batch_job_id')
+            or row.get('audio_path') != prior.get('audio_path')
+            or row.get('audio_generation') != prior.get('audio_generation')
+            or (row.get('python_conversation_ids') or []) != (prior.get('python_conversation_ids') or [])
+            or not python_release_allowed(uid, row)
+        ):
+            raise RuntimeError('retained handoff or owner policy changed')
     elif row.get('cleanup_pending'):
         # A rotating sweep can hold a stale snapshot. Never act on a replaced or retained manifest.
         row = snapshot.reference.get().to_dict() or {}

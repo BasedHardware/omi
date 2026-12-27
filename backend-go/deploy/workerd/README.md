@@ -217,6 +217,23 @@ approved `migrate-only:<rendered_sha256>` dispatch. Add the exact filename to
 `manualOnly` in `cmd/workerd/install_schema.go` for a reviewed exception to the Go lint.
 That entry always blocks automatic application while pending.
 
+For `029_backfill_closures.sql`, verify the number before merge and require
+approval for the exact revision and quiet window. It must be the only pending
+migration. The foreign key on the empty table and the receipt trigger take
+`SHARE ROW EXCLUSIVE` on `queue_tenants` and `session_external_receipts`
+respectively until commit. Readers can continue. Writers can queue even while
+the DDL is waiting. Each lock wait is capped at 400 ms. After a lock timeout,
+confirm rollback and recheck load before retrying in a fresh transaction.
+Allow at most three manual attempts, waiting 30 s then 60 s outside the
+transaction. Stop and report on the third timeout or any other error. No
+automatic retries.
+
+Keep 029 installed on worker rollback. The trigger rejects late inserts and
+multipart commits even from older images. Pending owner cancellations wait
+for a compatible close acknowledgement. Restore the updated worker across
+all replicas and drain older handlers before releasing the backend. Keep a
+backend that understands the pending states until those requests have settled.
+
 For manual rendering, run from the repository root with `PROD_GKE_CONTEXT` set to the verified prod context.
 Render and run only the migration Job before installing or updating the Deployment.
 

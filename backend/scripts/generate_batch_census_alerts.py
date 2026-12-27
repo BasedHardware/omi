@@ -233,6 +233,15 @@ def rules() -> list[dict]:
                 owner=hold.owner,
             )
         )
+    cancel_age = _stock('cap_hold', 'cap_hold:cancel_pending', 'omi_batch_pipeline_census_state_oldest_age_seconds')
+    rendered.append(
+        _flow_rule(
+            'omi-cap-cancel-deadline',
+            'Upload cancellation pending for over one hour',
+            f'({cancel_age}) > 3600',
+            'Check handoff acknowledgements and worker compatibility before retrying cleanup.',
+        )
+    )
     account_age = _stock(
         'privacy_late_erasure',
         'privacy_late_erasure:account_deleted',

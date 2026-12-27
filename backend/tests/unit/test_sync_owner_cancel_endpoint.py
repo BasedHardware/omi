@@ -104,6 +104,11 @@ def test_not_cancellable_upload_is_a_terminal_conflict(api):
     store.rows['intakes', JOB]['coalesce_group'] = 'group'
     response = client.delete(f'/v2/sync-local-files/{JOB}')
     assert response.status_code == 409 and response.json()['code'] == 'sync_job_not_cancellable'
+    assert response.json()['detail'] == 'sync_job_not_cancellable'
+    assert (
+        response.json()['message']
+        == 'The upload could not be fully cancelled. If a conversation appears, you can delete it.'
+    )
 
 
 def test_kill_switch_off_pauses_without_touching_the_gate_or_store(api, monkeypatch):

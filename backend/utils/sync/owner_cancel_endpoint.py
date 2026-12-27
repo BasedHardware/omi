@@ -97,7 +97,7 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
     if result.outcome is owner_cancel.Outcome.IN_PROGRESS:
         return _refusal(409, 'sync_job_processing', 'The recording is being processed; retry later', 300)
     if result.outcome is owner_cancel.Outcome.NOT_CANCELLABLE:
-        message = 'This upload will be processed; delete its conversation afterwards'
+        message = 'The upload could not be fully cancelled. If a conversation appears, you can delete it.'
         return _refusal(409, 'sync_job_not_cancellable', message)
     return {
         'job_id': job_id,

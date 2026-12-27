@@ -23,7 +23,7 @@ from utils.stt_cap_dispatch import sync_allowed
 from utils.fair_use import get_hard_restriction_status, is_daily_audio_ceiling_exceeded
 from utils.stt.pre_recorded import get_prerecorded_service
 from utils import funded_processing
-from utils.batch_pipeline import cap_hold_admission, go_backfill
+from utils.batch_pipeline import cap_hold_admission, go_backfill, go_session
 from utils.sync import cap_hold, cap_hold_reservations, cap_recovery_plan, cap_work_budget
 from utils.sync.cap_hold_erasure import cleanup_due, erase as _erase
 from utils.observability.held_content import record_recovery, record_pacing, record_deferred_erasure
@@ -539,6 +539,27 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
     """
 
     current: dict[str, Any] = row if row is not None else (snapshot.to_dict() or {})
+    if current.get('state') in {'cancel_pending', 'owner_cancelled'}:
+        from utils.sync.owner_cancel_legacy import resume_cancel
+
+        if current.get('state') == 'cancel_pending' and current.get('cancel_committed') is True:
+            # Lost response, admission won. Settle this exact manifest even if
+            # the owner's routing, credits or coverage have changed meanwhile.
+            claimed = await run_blocking(
+                db_executor, partial(cap_hold.claim, uid, snapshot.reference, time.time(), resume_committed=True)
+            )
+            if claimed:
+                try:
+                    await _adopt(uid, snapshot, claimed, claimed['batch_job_id'])
+                finally:
+                    await run_blocking(db_executor, cap_hold.release, uid, snapshot.reference, claimed['lease_token'])
+        elif current.get('cancel_job_id'):
+            await run_blocking(storage_executor, resume_cancel, uid, current['cancel_job_id'], snapshot.id)
+        return False
+    if current.get('state') in {'retained', 'awaiting_python'} and current.get('python_projected') is True:
+        if not await run_blocking(db_executor, cap_hold_reservations.python_release_allowed, uid, current):
+            return False
+        return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
     if cleanup_due(current):
         return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
     job_id = current.get('batch_job_id')
@@ -549,13 +570,14 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
         not job_id.startswith('bp_go_') or current.get('go_usage_job') != job_id or current.get('go_retain_audio')
     ):
         return False
+    ids: tuple[str, ...] = ()
     try:
         if job_id.startswith('bp_go_'):
             if current.get('go_retain_audio') and current.get('go_usage_job') == job_id:
                 # Delivery survives expiry of the original terminal receipt.
                 receipt = {'seconds': current['go_usage_seconds'], 'projected': False}
             else:
-                content = cap_hold_admission.held_content_id(uid, snapshot.id)
+                content = current.get('attempt_content') or cap_hold_admission.held_content_id(uid, snapshot.id)
                 receipt = await run_blocking(storage_executor, go_backfill.terminal_hold, uid, content, job_id)
             if not receipt:
                 return False
@@ -571,6 +593,15 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
             saved = receipt.get('remaining_audio_saved', False)
             if type(saved) is not bool:
                 return False
+            if 'purged_count' in receipt or (receipt.get('cancelled') and not saved):
+                fields = cap_hold_reservations.cut_fields(current, receipt)
+                blocked = fields['partial_audio_blocked']
+                if waiting and any(current.get(k) != v for k, v in fields.items()):
+                    blocked = not await run_blocking(
+                        db_executor, cap_hold_reservations.refresh_cut, uid, snapshot, job_id, receipt
+                    )
+                if blocked:
+                    saved = False
             if not saved and not await run_blocking(
                 db_executor, cap_hold_reservations.private_cloud_sync_explicitly_disabled, uid
             ):
@@ -579,14 +610,73 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
             if not saved:
                 current['_requires_opt_out'] = True
         else:
-            if not await run_blocking(db_executor, cap_hold_admission.handoff_projected, uid, job_id):
+            content = current.get('attempt_content') or cap_hold_admission.held_content_id(uid, snapshot.id)
+            destinations = await run_blocking(
+                db_executor, cap_hold_admission.projected_destinations, uid, content, job_id
+            )
+            if destinations is None:
                 return False
+            ids = destinations
     except Exception as error:
         logger.warning('event=cap_hold_handoff outcome=status_deferred exception_type=%s', type(error).__name__)
         return False
     if not job_id.startswith('bp_go_'):
-        await run_blocking(db_executor, cap_hold_reservations.release_projected, uid, snapshot.id, job_id)
+        if not await run_blocking(db_executor, cap_hold_reservations.retain_python, uid, snapshot, job_id, ids):
+            return False
+        current = {
+            **current,
+            'state': 'awaiting_python',
+            'python_projected': True,
+            'settled': True,
+            'python_conversation_ids': list(ids) if current.get('python_full_source') is True else [],
+        }
+        if not await run_blocking(db_executor, cap_hold_reservations.python_release_allowed, uid, current):
+            return False
     return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
+
+
+async def _resume_attempt(uid: str, snapshot: Any, row: dict) -> bool | None:
+    """Resolve the old manifest before checking route, coverage or unit size."""
+    import hashlib
+
+    handle = row['batch_job_id']
+    content = row.get('attempt_content') or cap_hold_admission.held_content_id(uid, snapshot.id)
+    try:
+        closed = await run_blocking(sync_executor, go_session.close_backfill, uid, content, handle)
+    except Exception:
+        cap_hold.HANDOFF_UNCONFIRMED.labels('attempt_unconfirmed').inc()
+        logger.warning('event=cap_hold_handoff outcome=attempt_unconfirmed')
+        return False
+    if not closed:
+        return await _adopt(uid, snapshot, row, handle)
+    # Even identical audio can retry under a new content identity. The old
+    # content/handle remains fenced through epoch changes and cleanup.
+    next_content = hashlib.sha256(('hold-retry:' + content).encode()).hexdigest()
+    if not await _save(
+        uid, snapshot, row, {'attempt_content': next_content, 'batch_job_id': None, 'source_binding': None}
+    ):
+        return False
+    return None
+
+
+async def _adopt(uid: str, snapshot: Any, row: dict, handle: str, full_source: bool = False) -> bool:
+    await run_blocking(
+        db_executor,
+        partial(
+            cap_hold_reservations.reserve,
+            uid,
+            snapshot.id,
+            units=cap_hold.remaining_seconds(row) * float(recording_units_per_hour('batch')) / 3600,
+            period=funded_processing.period_id(),
+            batch_job_id=handle,
+        ),
+    )
+    update: dict[str, Any] = {'state': 'batch_admitted', 'batch_job_id': handle}
+    if row.get('state') == 'cancel_pending' and 'pre_cancel_listed_at' in row:
+        update['listed_at'] = row['pre_cancel_listed_at']
+    if full_source:
+        update['python_full_source'] = True
+    return await _save(uid, snapshot, row, update)
 
 
 async def recover_selected(uid: str, snapshot: Any) -> bool:
@@ -598,7 +688,7 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
     if row.get('state') == 'completed':
         await run_blocking(storage_executor, _settle_and_erase, uid, snapshot, row)
         return True
-    if row.get('state') in {'batch_admitted', 'awaiting_audio'}:
+    if row.get('state') in {'batch_admitted', 'awaiting_audio', 'awaiting_python', 'cancel_pending'}:
         # Only finish the existing handoff. Never claim or re-admit it.
         await finish_handoff(uid, snapshot, row)
         return True
@@ -606,6 +696,10 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
     if row is None:
         return False
     try:
+        if row.get('state') == 'held' and row.get('batch_job_id'):
+            resumed = await _resume_attempt(uid, snapshot, row)
+            if resumed is not None:
+                return resumed
         if await run_blocking(db_executor, cap_hold_admission.enabled_for, row, uid=uid):
             # The batch hand-off re-admits through intake with lane='backfill', so
             # the backfill day cap is evaluated there; this pre-check keeps the
@@ -629,21 +723,7 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
                 raise HeldAdmissionDeferred(admitted.outcome)
             if admitted.outcome not in ('admitted', 'already_admitted'):
                 return False
-            await run_blocking(
-                db_executor,
-                partial(
-                    cap_hold_reservations.reserve,
-                    uid,
-                    snapshot.id,
-                    units=cap_hold.remaining_seconds(row) * float(recording_units_per_hour('batch')) / 3600,
-                    period=funded_processing.period_id(),
-                    batch_job_id=admitted.batch_job_id or '',
-                ),
-            )
-            if not await _save(uid, snapshot, row, {'state': 'batch_admitted', 'batch_job_id': admitted.batch_job_id}):
-                return False
-            # Only finish_handoff may clean up after batch admission.
-            return True
+            return await _adopt(uid, snapshot, row, admitted.batch_job_id or '', admitted.full_source)
         from utils import backlog_release
 
         if backlog_release.source.get() is not None:

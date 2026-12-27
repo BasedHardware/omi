@@ -256,7 +256,7 @@ async def _settle_fleet_snapshot(task: asyncio.Task[Any] | None) -> None:
         logger.warning('event=cap_hold_redrive outcome=fleet_snapshot_slow')
 
 
-async def _finish_rows(handoffs, counts: dict, *, deadline: float | None = None) -> int:
+async def _finish_rows(handoffs: list[Any], counts: dict, *, deadline: float | None = None) -> int:
     visited = 0
     for snap in handoffs:
         if visited and deadline is not None and time.monotonic() >= deadline:
@@ -270,6 +270,14 @@ async def _finish_rows(handoffs, counts: dict, *, deadline: float | None = None)
                 continue
             if await cap_hold_recovery.finish_handoff(uid, snap):
                 counts['handoffs_erased'] = counts.get('handoffs_erased', 0) + 1
+            # If admission won after a lost response, settle it first and
+            # resume the owner's request against any detached remainder.
+            if deadline is None:
+                row = snap.to_dict() or {}
+                if row.get('state') == 'batch_admitted' and row.get('cancel_job_id'):
+                    from utils.sync.owner_cancel_legacy import resume_cancel
+
+                    await run_blocking(storage_executor, resume_cancel, uid, row['cancel_job_id'], snap.id)
         except Exception as error:
             logger.warning('event=cap_hold_redrive outcome=handoff_deferred exception_type=%s', type(error).__name__)
     return visited
@@ -330,12 +338,19 @@ async def sweep() -> dict:
         waiting = await run_blocking(db_executor, store.discover, 'awaiting_audio', limit=limit)
         page_started = time.monotonic()
         visited = await _finish_rows(waiting, counts, deadline=page_started + 30)
+        elapsed = time.monotonic() - page_started
         budget_exit = visited < len(waiting)
+        # Count flags on visited snapshots, without reading the rows again.
+        observed = [snap.to_dict() or {} for snap in waiting[:visited]]
         logger.info(
-            'event=cap_hold_redrive outcome=audio_page fetched=%d visited=%d duration_seconds=%.3f budget_exit=%s',
+            'event=cap_hold_redrive outcome=audio_page fetched=%d visited=%d duration_seconds=%.3f '
+            'partial_audio_blocked=%d partial_audio_unsaved=%d awaiting_python=%d budget_exit=%d',
             len(waiting),
             visited,
-            time.monotonic() - page_started,
+            elapsed,
+            sum(row.get('partial_audio_blocked') is True for row in observed),
+            sum(row.get('partial_audio_unsaved') is True for row in observed),
+            sum(row.get('state') == 'awaiting_python' for row in observed),
             int(budget_exit),
         )
         if budget_exit:

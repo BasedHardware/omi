@@ -38,6 +38,7 @@ from utils.batch_pipeline.cap_hold_admission import held_content_id
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.sync.cap_hold import RETAINED_NEXT_ATTEMPT_AT
 from utils.sync.stage import current_stage
+from utils.sync.cap_source_cut import source_cut
 
 COLLECTION = 'stt_cap_hold_reservations'
 DOCUMENT = 'current'
@@ -366,7 +367,15 @@ def settle_go(uid: str, snapshot: Any, handle: str, receipt: dict[str, Any]) -> 
             or row.get('go_retain_audio')
         ):
             return False
-        tx.update(snapshot.reference, {'state': 'awaiting_audio', 'next_attempt_at': RETAINED_NEXT_ATTEMPT_AT})
+        tx.update(
+            snapshot.reference,
+            {
+                'state': 'awaiting_audio',
+                'audio_opt_out_pending': True,
+                'next_attempt_at': RETAINED_NEXT_ATTEMPT_AT,
+                **cut_fields(row, receipt),
+            },
+        )
         return True
 
     parked = backfill_usage.publish(client, uid, park)
@@ -374,3 +383,84 @@ def settle_go(uid: str, snapshot: Any, handle: str, receipt: dict[str, Any]) -> 
         # Outside the transaction so a Firestore retry cannot emit the same transition twice.
         logger.info('event=cap_hold_redrive outcome=awaiting_audio')
     return parked
+
+
+def cut_fields(row: dict, receipt: dict) -> dict:
+    cut = source_cut(row, receipt)
+    purged = receipt.get('purged_count')
+    partial = type(purged) is int and 0 < purged < receipt.get('segments', 0)
+    unknown = receipt.get('cancelled') is True and purged is None
+    count = purged if type(purged) is int and purged >= 0 else row.get('source_purged_count', 0)
+    previous = row.get('source_purged_count', 0)
+    if count < previous:
+        raise ValueError('stale hold purge receipt')
+    if count > previous and cut == row.get('source_cut'):
+        cut = {**cut, 'complete': False, 'revision': cut['revision'] + 1}
+    return {
+        'source_purged_count': count,
+        'source_cut': cut,
+        'partial_audio_blocked': (partial or unknown) and not cut['complete'],
+        'partial_audio_unsaved': partial and receipt.get('remaining_audio_saved') is not True,
+    }
+
+
+def refresh_cut(uid: str, snapshot: Any, handle: str, receipt: dict) -> bool:
+    def refresh(tx: Any) -> bool:
+        row = snapshot.reference.get(transaction=tx).to_dict() or {}
+        if (
+            row.get('state') != 'awaiting_audio'
+            or row.get('batch_job_id') != handle
+            or row.get('go_usage_job') != handle
+            or row.get('go_retain_audio')
+        ):
+            return False
+        fields = cut_fields(row, receipt)
+        if fields['source_cut']['revision'] < (row.get('source_cut') or {}).get('revision', 0):
+            return False
+        if any(row.get(k) != v for k, v in fields.items()):
+            tx.update(snapshot.reference, fields)
+        return not fields['partial_audio_blocked']
+
+    return backfill_usage.publish(get_firestore_client(), uid, refresh)
+
+
+def python_release_allowed(uid: str, row: dict) -> bool:
+    from database.conversation_sources import deletions_carried_out
+
+    if private_cloud_sync_explicitly_disabled(uid):
+        return True
+    ids = row.get('python_conversation_ids')
+    return (
+        row.get('python_full_source') is True
+        and not row.get('text_coverage')
+        and isinstance(ids, list)
+        and bool(ids)
+        and all(isinstance(cid, str) and cid for cid in ids)
+        and deletions_carried_out(uid, set(ids)) == set(ids)
+    )
+
+
+def retain_python(uid: str, snapshot: Any, handle: str, ids: tuple[str, ...]) -> bool:
+    # Usage was delivered by projection. No Go audio receipt exists for this job.
+    release_projected(uid, snapshot.id, handle)
+
+    def finish(tx: Any) -> bool:
+        row = snapshot.reference.get(transaction=tx).to_dict() or {}
+        if row.get('state') != 'batch_admitted' or row.get('batch_job_id') != handle:
+            return False
+        tx.update(
+            snapshot.reference,
+            {
+                'state': 'awaiting_python',
+                'next_attempt_at': RETAINED_NEXT_ATTEMPT_AT,
+                'python_projected': True,
+                'python_conversation_ids': list(ids) if row.get('python_full_source') is True else [],
+                'audio_opt_out_pending': True,
+                'settled': True,
+            },
+        )
+        return True
+
+    client = get_firestore_client()
+    with external_write_fence(uid, firestore_client=client):
+        return firestore.transactional(finish)(client.transaction())
