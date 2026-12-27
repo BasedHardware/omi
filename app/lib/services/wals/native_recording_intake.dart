@@ -519,6 +519,30 @@ class NativeRecordingIntake {
   }
 }
 
+/// Android publishes the receipt first and removes the source only after
+/// the complete audio is in place. A crash can leave just the empty hold.
+/// Account-switch holds in capture directories must never be released here.
+Future<bool> finishInterruptedPublication(File file) async {
+  if ((!Platform.isAndroid && !Platform.isLinux) ||
+      file.parent.path != (await getApplicationDocumentsDirectory()).path ||
+      !file.path.endsWith('.bin')) return false;
+  final hold = File('${file.path}.hold');
+  Future<bool> ready() async =>
+      !recordingPublicationActive(file.path) &&
+      await FileSystemEntity.type(hold.path, followLinks: false) == FileSystemEntityType.file &&
+      await hold.length() == 0 &&
+      await FileSystemEntity.type('${file.path}.part', followLinks: false) == FileSystemEntityType.notFound &&
+      await FileSystemEntity.type(file.path, followLinks: false) == FileSystemEntityType.file;
+  if (!await ready()) return false;
+  final before = await file.stat();
+  final prefix = await _readFraming(file.path);
+  if (prefix.frames == 0 || prefix.bytes != before.size || !await ready()) return false;
+  final after = await file.stat();
+  if (before.modified != after.modified || before.changed != after.changed || before.size != after.size) return false;
+  await hold.delete();
+  return true;
+}
+
 /// Counts complete length-prefixed frames (`[4-byte LE length][payload]`) in a
 /// batch `.bin` file. Reads in fixed 64 KB chunks so a long recording is never
 /// loaded whole into memory, and only counts a frame once its full payload is

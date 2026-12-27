@@ -220,7 +220,7 @@ void main() {
     }
   });
 
-  test('count audio once across repeat scans with both hold and account metadata', () async {
+  test('a crash after rename admits each complete file once on restart', () async {
     final overflow = await path(name('omibatchoverflow')).writeAsBytes(frame);
     for (final audio in [file, overflow]) {
       await File('${audio.path}.owner.json').writeAsString('{"uid":"owner"}');
@@ -230,11 +230,35 @@ void main() {
     for (var i = 0; i < 2; i++) {
       await NativeRecordingIntake(ledger).scan();
       await intakeOnDeviceOverflow(ledger, force: true);
-      expect(NativeWithheldCounts.unlinked.value, 2);
-      expect(await ledger.getAllWals(), isEmpty);
+      expect(NativeWithheldCounts.unlinked.value, 0);
+      final rows = await ledger.getAllWals();
+      expect(rows.map((row) => row.filePath), unorderedEquals([name(), name('omibatchoverflow')]));
+      expect(rows.map((row) => row.ownerUid), everyElement('owner'));
+      expect(await path('${name()}.hold').exists(), isFalse);
       expect(await file.readAsBytes(), frame);
       expect(await overflow.readAsBytes(), frame);
     }
+  });
+
+  test('a torn final, a retained part and an unrelated hold cannot complete publication', () async {
+    final ledger = await custodyLedger();
+    final hold = await path('${name()}.hold').create();
+    await nativeReceipt(file);
+    Future<void> held() async {
+      await NativeRecordingIntake(ledger).scan();
+      expect(await ledger.getAllWals(), isEmpty);
+      expect(await hold.exists(), isTrue);
+      expect(NativeWithheldCounts.unlinked.value, 1);
+    }
+
+    await file.writeAsBytes([...frame, 1]);
+    await held();
+    await file.writeAsBytes(frame);
+    final part = await path('${name()}.part').writeAsBytes(frame);
+    await held();
+    await part.delete();
+    await hold.writeAsBytes([1]);
+    await held();
   });
 
   test('on restart a verified receipt still owns the moved file after ctime changes', () async {

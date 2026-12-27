@@ -140,12 +140,22 @@ Future<void> collectNativeRecordings(Directory documents, String uid, {LegacyRec
     if (entry is! File) continue;
     final name = path.basename(entry.path);
     if (!name.startsWith('audio_omibatch') || name.startsWith('audio_omibatchpark')) continue;
+    if (name.endsWith('.bin.part')) {
+      final sealed = File(entry.path.substring(0, entry.path.length - 5));
+      if (await _held(sealed)) owners?.withheld.add(path.basename(sealed.path), NativeWithheldReason.unknownOwner);
+      continue;
+    }
+    if (!name.endsWith('.bin')) continue;
+    if (await _held(entry)) {
+      owners?.withheld.add(name, NativeWithheldReason.unknownOwner);
+      continue;
+    }
     final info = BatchRecordingInfo.fromFileName(name);
-    if (name.startsWith('audio_omibatchlimitless_') && name.endsWith('.bin') && info == null) {
+    if (name.startsWith('audio_omibatchlimitless_') && (info == null || info.timerStart <= 0)) {
       owners?.withheld.add(name, NativeWithheldReason.clock);
       continue;
     }
-    if (info == null || await _held(entry)) continue;
+    if (info == null) continue;
     try {
       if (info.isWatch) {
         // The Watch owns the exact name and its separate receipt.

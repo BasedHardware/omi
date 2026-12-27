@@ -35,6 +35,13 @@ Future<bool> androidRecordingHistory(Directory dir, String uid) async {
       ? <String>{}
       : await offUiIsolate(input.check, size: 1, threshold: 0, debugName: 'recording_history');
   if (ids == null || !SharedPreferencesUtil().recordingHistoryMatches(uid, ids)) return false;
+  return await recordingFolderMatches(dir, uid) && await WalFileManager.hasOnlyRecordingOwner(uid);
+}
+
+/// A clock correction can put another account's files after this sign-in.
+/// Check the receipts before inferring ownership from timestamps on either platform.
+Future<bool> recordingFolderMatches(Directory dir, String uid) async {
+  final digest = sha256.convert(utf8.encode(uid)).toString();
   final inbox = '.capture-$digest';
   Future<bool> sameOwner(File file) async {
     if (await FileSystemEntity.type(file.path, followLinks: false) != FileSystemEntityType.file ||
@@ -61,7 +68,7 @@ Future<bool> androidRecordingHistory(Directory dir, String uid) async {
       if (!matches) return false;
     }
   }
-  return WalFileManager.hasOnlyRecordingOwner(uid);
+  return true;
 }
 
 Future<int?> androidFirstInstallMs() async => (await PackageInfo.fromPlatform()).installTime?.millisecondsSinceEpoch;

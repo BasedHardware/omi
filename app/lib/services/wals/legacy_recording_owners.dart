@@ -9,6 +9,7 @@ import 'package:omi/utils/off_ui_isolate.dart';
 
 import 'android_recording_publication.dart';
 import 'native_custody_diagnostics.dart';
+import 'native_recording_intake.dart' show finishInterruptedPublication;
 import 'native_recording_sign_in.dart';
 
 // A plain File.rename can replace another scan's winner.
@@ -78,9 +79,9 @@ class LegacyRecordingOwners {
     final stamped = stamps[name];
     final receipt = File('${file.path}.owner.json');
     try {
-      if (await FileSystemEntity.type('${file.path}.hold', followLinks: false) != FileSystemEntityType.notFound) {
-        return hold(NativeWithheldReason.unknownOwner);
-      }
+      final held =
+          await FileSystemEntity.type('${file.path}.hold', followLinks: false) != FileSystemEntityType.notFound;
+      if (held && (indexed || recordingPublicationActive(file.path))) return hold(NativeWithheldReason.unknownOwner);
       final kind = await FileSystemEntity.type(receipt.path, followLinks: false);
       if (kind != FileSystemEntityType.notFound) {
         if (kind != FileSystemEntityType.file || await receipt.length() > 4096) {
@@ -89,8 +90,13 @@ class LegacyRecordingOwners {
         final data = jsonDecode(await receipt.readAsString());
         if (data is! Map || data['uid'] is! String) return hold(NativeWithheldReason.corruptMarker);
         if (stamped != null && data['uid'] != stamped) return hold(NativeWithheldReason.corruptMarker);
-        return data['uid'] == uid && uid.isNotEmpty && uid != 'legacy' ? uid : hold(NativeWithheldReason.otherOwner);
+        if (data['uid'] != uid || uid.isEmpty || uid == 'legacy') return hold(NativeWithheldReason.otherOwner);
+        if (held && (!await finishInterruptedPublication(file) || !_signIn.current(uid))) {
+          return hold(NativeWithheldReason.unknownOwner);
+        }
+        return uid;
       }
+      if (held) return hold(NativeWithheldReason.unknownOwner);
       if (stamped != null) {
         return stamped.trim().isEmpty || stamped == 'legacy' ? hold(NativeWithheldReason.unknownOwner) : stamped;
       }

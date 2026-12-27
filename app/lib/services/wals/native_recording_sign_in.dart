@@ -54,6 +54,7 @@ class NativeRecordingSignIn {
   final AndroidRecordingTimes? Function(File) metadata;
   bool Function(String)? queueMatches;
   Future<bool>? _history;
+  Future<bool>? _folderMatches;
   Future<int?>? _installed;
 
   final bool _ios;
@@ -129,6 +130,17 @@ class NativeRecordingSignIn {
       if (phoneStart > birth + 300) return NativeWithheldReason.clock;
       if (phoneStart < login.auth) return NativeWithheldReason.beforeSignIn;
       if (phoneStart <= login.auth + 600) return NativeWithheldReason.withinTenMinutes;
+    }
+    if (!pendantInbox) {
+      try {
+        if (!await (_folderMatches ??= recordingFolderMatches(file.parent, uid))) {
+          return NativeWithheldReason.unknownOwner;
+        }
+      } on FileSystemException {
+        return NativeWithheldReason.unverifiedDevice;
+      } on FormatException {
+        return NativeWithheldReason.corruptMarker;
+      }
     }
     if (!login.current() || !current(uid)) return NativeWithheldReason.missingAuthTime;
     return null;

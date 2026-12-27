@@ -126,6 +126,19 @@ void main() {
     expect(await decide(beforeScan(auth: start - 601)), 'owner');
   });
 
+  for (final ios in [false, true]) {
+    test('a previous account receipt overrides a birth time an hour ahead (ios: $ios)', () async {
+      final older = File('${dir.path}/earlier.bin');
+      await nativeReceipt(older, owner: 'other');
+      // Recorded at start - 3600 on an advanced clock, sign-in after the correction.
+      expect(await decide(beforeScan(ios: ios, auth: start - 1200)), isNull);
+      expect(await receipt.exists(), isFalse);
+      expect(await file.readAsBytes(), [1, 0, 0, 0, 11]);
+      await nativeReceipt(older);
+      expect(await decide(beforeScan(ios: ios, auth: start - 1200)), 'owner');
+    });
+  }
+
   test('clock moves, unknown birth and an unrelated directory cannot establish ownership', () async {
     expect(await decide(beforeScan(phone: now + 301)), isNull);
     expect(await decide(beforeScan(issued: now + 301)), isNull);
@@ -238,10 +251,18 @@ void main() {
     final pending = await File('${inbox.path}/$name.part').writeAsBytes([1, 0, 0, 0, 44]);
     SharedPreferencesUtil().uid = 'other';
     await configureNativeRecordingDirectory();
-    final closed = await pending.rename('${inbox.path}/$name');
     SharedPreferencesUtil().uid = 'owner';
     await configureNativeRecordingDirectory();
-    await nativeRecordingDirectory();
+    await file.delete();
+    final ledger = await custodyLedger();
+    await ledger.intakeNativeRecordings();
+    expect(NativeWithheldCounts.unlinked.value, 1);
+    final closed = await pending.rename('${inbox.path}/$name');
+    for (var i = 0; i < 2; i++) {
+      await ledger.intakeNativeRecordings();
+      expect(NativeWithheldCounts.unlinked.value, 1);
+      expect(await ledger.getAllWals(), isEmpty);
+    }
     expect(await closed.readAsBytes(), [1, 0, 0, 0, 44]);
   });
 
