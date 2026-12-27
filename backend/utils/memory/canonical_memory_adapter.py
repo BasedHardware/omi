@@ -23,7 +23,7 @@ from config import firestore_read_levers
 from config.llm_spend import pinecone_enabled
 from database._client import db as default_db_client
 from database import knowledge_graph as kg_db
-from database import rpc_deadline
+from database import review_item_erasure, rpc_deadline
 from database.firestore_transaction_retry import equal_jitter_delay, is_transaction_retry_failure
 from database.released_memory_projection import projected_stream_list
 from database.firestore_index_registry import (
@@ -3738,6 +3738,10 @@ def _tombstone_memory_items_under_gate(
             last_conflict = exc
             planned_items = None
             continue
+        # This commit identifies every newly deleted version, including concurrent additions
+        # caught by a delete-all rescan. Rejecting a suggestion is a separate review decision.
+        if review_resolution is None:
+            review_item_erasure.schedule(uid, 'memory', selected_ids, db_client)
         return result.memory_items
     raise RuntimeError("canonical privacy tombstone conflicted repeatedly") from last_conflict
 

@@ -159,7 +159,10 @@ def test_global_write_pause_blocks_intake_but_not_reads_or_privacy_delete(servic
     with pytest.raises(service_mod.HTTPException) as exc_info:
         service.write("uid-test", {"content": "blocked"})
     assert exc_info.value.status_code == 503
+    notice = MagicMock()
+    monkeypatch.setattr(service_mod.review_item_erasure, "schedule", notice)
     service.delete("uid-test", "memory-1")
+    notice.assert_called_once_with("uid-test", "memory", ["memory-1"], service.db_client)
     service._canonical.write.assert_not_called()
     service._canonical.delete.assert_not_called()
     service._write_historical_override.assert_called_once_with(
@@ -2300,7 +2303,10 @@ def test_delete_batch_tombstones_historical_without_materializing_then_cleans(se
         MagicMock(side_effect=lambda _uid, memory_id, **_kwargs: events.append(("cleanup", memory_id))),
     )
 
+    notice = MagicMock()
+    monkeypatch.setattr(service_mod.review_item_erasure, "schedule", notice)
     service.delete_batch("uid-test", ["canonical", "legacy", "legacy"])
+    notice.assert_called_once_with("uid-test", "memory", ["legacy"], db)
 
     assert events == [
         ("override", ["canonical", "legacy"], service_mod.MemoryItemStatus.tombstoned),
@@ -2338,7 +2344,10 @@ def test_delete_batch_retries_already_tombstoned_historical_identity(service_mod
     monkeypatch.setattr(service_mod, "purge_stale_review_conflicts_for_memories", review_cleanup)
     service._canonical.delete_batch = MagicMock()
 
+    notice = MagicMock()
+    monkeypatch.setattr(service_mod.review_item_erasure, "schedule", notice)
     service.delete_batch("uid-test", ["legacy"])
+    notice.assert_not_called()
 
     service._canonical.delete_batch.assert_not_called()
     overrides.assert_called_once_with("uid-test", ["legacy"], service_mod.MemoryItemStatus.tombstoned)
@@ -2432,7 +2441,10 @@ def test_single_delete_retries_cleanup_after_canonical_tombstone(service_mod, mo
     service._canonical.delete = MagicMock()
     service._write_historical_override = MagicMock()
 
+    notice = MagicMock()
+    monkeypatch.setattr(service_mod.review_item_erasure, "schedule", notice)
     service.delete("uid-test", "legacy")
+    notice.assert_not_called()
 
     service._canonical.delete.assert_not_called()
     review_cleanup.assert_called_once_with(

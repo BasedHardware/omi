@@ -34,7 +34,7 @@ from google.cloud.firestore_v1 import FieldFilter, transactional
 from pydantic import ValidationError
 
 import database.memories as memories_db
-from database import memory_source_index, rpc_deadline
+from database import memory_source_index, review_item_erasure, rpc_deadline
 from database.conversation_markers import ConversationMarkersUnavailable, has_markers
 from database.conversation_sources import (
     deletions_carried_out,
@@ -4381,6 +4381,7 @@ class MemoryService:
             canonical_item = read_canonical_memory_item(uid, memory_id, db_client=self.db_client)
         except Exception as exc:
             raise HTTPException(status_code=503, detail="Canonical memory unavailable") from exc
+        historical_only = False
         if canonical_item is not None:
             if getattr(canonical_item, "status", None) == MemoryItemStatus.tombstoned:
                 try:
@@ -4450,6 +4451,7 @@ class MemoryService:
                         status_code=402,
                         detail="A paid plan is required to access this memory.",
                     )
+                historical_only = True
                 # A historical-only deletion does not need to manufacture an
                 # active canonical item.  The durable canonical suppression record
                 # is the authoritative privacy tombstone.
@@ -4479,6 +4481,8 @@ class MemoryService:
                 required=True,
             )
         _delete_historical_privacy_overrides(uid, lineage_ids, db_client=self.db_client)
+        if historical_only:
+            review_item_erasure.schedule(uid, 'memory', lineage_ids, self.db_client)
         self._invalidate_prompt_cache(uid)
 
     @_legal_hold_gated_deletion
@@ -4496,6 +4500,7 @@ class MemoryService:
 
         canonical_ids: List[str] = []
         historical_ids: List[str] = []
+        newly_deleted_history: List[str] = []
         # Validation is intentionally a complete read-only pass.  In particular,
         # do not materialize the first historical ID before checking later IDs.
         for memory_id in requested:
@@ -4546,6 +4551,7 @@ class MemoryService:
                     detail="A paid plan is required to access this memory.",
                 )
             historical_ids.append(memory_id)
+            newly_deleted_history.append(memory_id)
 
         # Suppression is committed before the canonical tombstone and cleanup so
         # a partial attempt cannot resurrect a historical row. Canonical rows
@@ -4604,7 +4610,8 @@ class MemoryService:
             HistoricalMemoryAdapter.cleanup(uid, memory_id, db_client=self.db_client, required=True)
 
         _delete_historical_privacy_overrides(uid, cleanup_ids, db_client=self.db_client)
-
+        if newly_deleted_history:
+            review_item_erasure.schedule(uid, 'memory', newly_deleted_history, self.db_client)
         self._invalidate_prompt_cache(uid)
 
     @_legal_hold_gated_deletion
@@ -4642,6 +4649,7 @@ class MemoryService:
             list(dict.fromkeys(canonical_ids + historical_ids)),
             db_client=self.db_client,
         )
+        review_item_erasure.schedule(uid, 'memory', historical_ids, self.db_client)
         self._invalidate_prompt_cache(uid)
 
     @_legal_hold_gated_deletion
@@ -4681,6 +4689,7 @@ class MemoryService:
             list(dict.fromkeys(canonical_ids + historical_ids)),
             db_client=self.db_client,
         )
+        review_item_erasure.schedule(uid, 'memory', historical_ids, self.db_client)
         self._invalidate_prompt_cache(uid)
 
     def _keep_person_history(
@@ -4893,6 +4902,8 @@ class MemoryService:
             if historical_ids and cascade_sources:
                 self._invalidate_prompt_cache(uid)
         _delete_historical_privacy_overrides(uid, all_ids, db_client=self.db_client)
+        if cascade_sources:
+            review_item_erasure.schedule(uid, 'memory', all_ids, self.db_client)
         if retracted_ids:
             try:
                 purge_source_replacement_receipts_for_memories(

@@ -590,6 +590,13 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.review_item_erasure.reconcile',
+        neutrals={'limit': _LIMIT, 'budget_seconds': (20, 'stops the pass between notices')},
+        patchers=(lambda client: unittest.mock.patch('database.review_store.client', return_value=client),),
+    )
+)
+_add(
+    DriverEntry(
         'database.go_conversation_purge.reconcile',
         neutrals={'limit': _LIMIT, 'budget_seconds': (20, 'stops the pass between rows; the query is the same')},
         patchers=(

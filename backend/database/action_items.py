@@ -33,7 +33,7 @@ from datetime import datetime, timezone
 import logging
 import os
 from typing import Any, Dict, Iterable, List, Optional, Protocol, Tuple, cast, overload
-from database import chat_edits
+from database import chat_edits, review_item_erasure
 from database.dream_dirty import after_write
 from google.api_core.exceptions import (
     DeadlineExceeded as FirestoreDeadlineExceeded,
@@ -1131,7 +1131,13 @@ def delete_action_item(uid: str, action_item_id: str) -> bool:
 def delete_action_items_batch(uid: str, action_item_ids: List[str]) -> List[str]:
     """Missing ids are successful no-ops, including for downstream vector and reminder cleanup."""
     if not action_item_refresh_preserve_enabled():
-        return FirestoreActionItems(uid, firestore_client=db).delete_documents(action_item_ids)
+        store = FirestoreActionItems(uid, firestore_client=db)
+        for start in range(0, len(action_item_ids), 499):
+            chunk = action_item_ids[start : start + 499]
+            existing = review_item_erasure.existing_tasks(uid, chunk, db)
+            store.delete_documents(chunk)
+            review_item_erasure.schedule(uid, 'task', existing, db)
+        return action_item_ids
     # Leave room for both task deletes and conversation receipts in a 500-write commit.
     for start in range(0, len(action_item_ids), 250):
         _remove(uid, action_item_ids[start : start + 250])
@@ -1143,13 +1149,12 @@ def _remove(uid: str, ids: list[str]) -> int:
     user = db.collection('users').document(uid)
     refs = [user.collection('action_items').document(i) for i in ids]
 
-    count = 0
+    removed_ids: set[str] = set()
 
     def write(tx):
-        nonlocal count
         rows = {snap.id: typed_doc(snap) for snap in db.get_all(refs, transaction=tx) if snap.exists}
         # A commit whose reply was lost can leave a retry with no rows.
-        count = max(count, len(rows))
+        removed_ids.update(rows)
         grouped: dict[str, dict] = {}
         for task_id, row in rows.items():
             if cid := row.get('conversation_id'):
@@ -1199,12 +1204,14 @@ def _remove(uid: str, ids: list[str]) -> int:
             outcome='degraded',
         )
         FirestoreActionItems(uid, firestore_client=db).delete_documents(ids)
-        return count
+        review_item_erasure.schedule(uid, 'task', removed_ids, db)
+        return len(removed_ids)
+    review_item_erasure.schedule(uid, 'task', removed_ids, db)
     for i in ids:
         _purge_proactivity_source(uid, i)
-    if count:
+    if removed_ids:
         bump_action_items_list_version(uid)
-    return count
+    return len(removed_ids)
 
 
 def delete_action_items_for_conversation(uid: str, conversation_id: str) -> int:
@@ -1710,6 +1717,7 @@ class FirestoreActionItems:
             self._post_commit(lambda: _purge_proactivity_source(uid, action_item_id))
             return False
         self._document_write(action_item_ref, 'delete')
+        self._post_commit(lambda: review_item_erasure.schedule(uid, 'task', [action_item_id], self.client))
         self._post_commit(lambda: _purge_proactivity_source(uid, action_item_id))
         self._post_commit(lambda: bump_action_items_list_version(uid))
         return True

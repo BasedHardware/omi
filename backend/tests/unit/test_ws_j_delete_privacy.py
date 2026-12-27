@@ -1284,7 +1284,10 @@ def test_delete_canonical_survivor_tombstones_active_alias_lineage(monkeypatch, 
     before = read_canonical_memories(uid, db_client=canonical_db, now=observed_at)
     assert [memory.id for memory in before] == [survivor_id]
 
+    notice = MagicMock()
+    monkeypatch.setattr('database.review_item_erasure.schedule', notice)
     delete_canonical_memory(uid, survivor_id, db_client=canonical_db)
+    assert set(notice.call_args.args[2]) == {survivor_id, alias_id}
 
     _assert_opaque_deletion_finalized(canonical_db, uid, [survivor_id, alias_id])
     assert read_canonical_memories(uid, db_client=canonical_db, now=observed_at) == []
@@ -1748,7 +1751,10 @@ def test_delete_default_canonical_memories_leaves_archive_untouched(monkeypatch,
     archive_id = write_canonical_extraction_memory(uid, archive_payload, db_client=canonical_db)
     canonical_db.docs[f"users/{uid}/memory_items/{archive_id}"]["tier"] = MemoryTier.archive.value
 
+    notice = MagicMock()
+    monkeypatch.setattr('database.review_item_erasure.schedule', notice)
     delete_default_canonical_memories(uid, db_client=canonical_db)
+    notice.assert_called_once_with(uid, 'memory', [default_id], canonical_db)
 
     _assert_opaque_deletion_finalized(canonical_db, uid, [default_id])
     assert canonical_db.docs[f"users/{uid}/memory_items/{archive_id}"]["status"] == MemoryItemStatus.active.value

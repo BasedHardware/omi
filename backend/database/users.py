@@ -1,3 +1,4 @@
+from database import review_item_erasure
 from database.people_generation import bump_people_generation, write_person
 from database.person_speech_samples import add_sample_transaction
 from database.people_projection import project_people
@@ -1462,9 +1463,11 @@ def dismiss_person(uid: str, person_id: str) -> bool:
 
 
 def delete_person(uid: str, person_id: str):
-    auto_enroll_db.revoke_person(uid, person_id, firestore_client=db)
+    existed = auto_enroll_db.revoke_person(uid, person_id, firestore_client=db)
     person_ref = db.collection('users').document(uid).collection('people').document(person_id)
     write_person(db, person_ref, 'delete')
+    if existed:
+        review_item_erasure.schedule(uid, 'person', [person_id], db)
 
 
 def add_person_speech_sample(
