@@ -47,6 +47,9 @@ const (
 	// crowdedReads bounds the full look that only the overdue pass takes, for an account whose
 	// thousands of empty rows fill recordedReads before the lookup reaches its file.
 	crowdedReads = 5000
+	// lateSound is how far past its stored sound an open recording may already reach. Live sound is
+	// stored within minutes. Many quiet recordings never close, and must not hold later files.
+	lateSound = 3600.0
 	// longestRecording is how long before a chunk a conversation that reaches it may start.
 	longestRecording = 12 * 3600.0
 	// A chunk is a repeat when more than a tenth of it, or two seconds, is there already.
@@ -200,35 +203,44 @@ func recordedBy(row docstore.ScanRow) capture {
 }
 
 // waitingAudio is where a recording that received sound can still get words. A row that never
-// received any, as a failed split leaves, waits for nothing. An open recording has no end yet.
+// received any, as a failed split leaves, waits for nothing. An open recording may have sound that
+// is not stored yet, so it reaches lateSound past what is.
 func waitingAudio(row docstore.ScanRow) (span, bool) {
 	f := row.Fields
 	_, retained := f["retained_without_transcription_at"]
-	if f["deleted"] == true || f["discarded"] == true || f["record_upload_failed"] == true || f["record_transcription_empty"] != nil || retained {
-		return span{}, false
-	}
-	if f["server_batch_audio_received"] != true && len(as[[]any](f["audio_files"])) == 0 && len(as[map[string]any](f["record_upload_sessions"])) == 0 {
+	if f["deleted"] == true || f["discarded"] == true || f["record_upload_failed"] == true || f["record_transcription_empty"] != nil || retained || !hasSound(f) {
 		return span{}, false
 	}
 	sealed, _ := epoch(f["record_sealed_at"])
 	landed, _ := epoch(f["record_units_landed_seal_at"])
 	batch := strings.HasPrefix(as[string](f["record_lane_owner"]), "batch_")
+	// Late sound reopens a sealed recording and leaves its seals as they were.
+	open := f["record_audio_closed"] == false || (f["record_audio_closed"] != true && f["status"] != "completed")
 	switch {
-	case sealed > 0 && landed == sealed && f["record_audio_partial"] != true && len(as[map[string]any](f["record_upload_sessions"])) == 0:
-		return span{}, false
 	case !batch && f["status"] == "completed":
 		return span{}, false // Live words are in the row by the time it completes.
+	case !open && sealed > 0 && landed == sealed && len(as[map[string]any](f["record_upload_sessions"])) == 0:
+		return span{}, false
 	}
 	start, ok := epoch(f["started_at"])
 	if !ok {
 		return span{}, false
 	}
-	if f["record_audio_closed"] != true && f["status"] != "completed" {
-		return span{start, math.Inf(1)}, true
-	}
 	finished, _ := epoch(f["finished_at"])
 	last, _ := epoch(f["server_batch_audio_end"])
-	return span{start, max(start, finished, last)}, true
+	at := span{start, max(start, finished, last)}
+	if open {
+		at.end += lateSound
+	}
+	return at, true
+}
+
+// hasSound goes by the live flag. A recording made from uploads has none, so there a seal, a stored
+// file or an open upload shows it.
+func hasSound(f map[string]any) bool {
+	received, flagged := f["server_batch_audio_received"].(bool)
+	sealed, _ := epoch(f["record_sealed_at"])
+	return received || (!flagged && sealed > 0) || len(as[[]any](f["audio_files"])) > 0 || len(as[map[string]any](f["record_upload_sessions"])) > 0
 }
 
 func overlaps(at span, spans []span) bool {
