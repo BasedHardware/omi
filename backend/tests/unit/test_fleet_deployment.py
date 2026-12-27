@@ -153,6 +153,9 @@ def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_co
         '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|batch_compute_admission_stage_seconds_(bucket|count|sum)|',
         1,
     )
+    keep['regex'] = keep['regex'].replace(
+        '|conversation_rows_changed_total|', '|conversation_rows_changed_total|unclear_merge_markers_total|', 1
+    )
     assert integration == shared
 
 
