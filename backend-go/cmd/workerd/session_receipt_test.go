@@ -251,3 +251,21 @@ func TestReplayKeepsSurvivingSession(t *testing.T) {
 	wire.Chunks = all[:1]
 	post(503, "")
 }
+
+func TestBackfillCloseProofBindsAttempt(t *testing.T) {
+	store, _, _, q := openSessionHTTPTestStores(t)
+	edge := sessionHTTP{queue: q, store: store}
+	const uid = "owner"
+	key := session.Key(uid, 100, sha256.Sum256([]byte("one")))
+	content := string(session.Key(uid, 101, sha256.Sum256([]byte("other"))))
+	handle := key.UploadID()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+	req.SetPathValue("content", content)
+	req.SetPathValue("handle", handle)
+	rec := httptest.NewRecorder()
+	edge.closeBackfill(rec, req, uid)
+	var reply map[string]any
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &reply) != nil || reply["schema"] != "backfill_close.v1" || reply["content_id"] != content || reply["job_id"] != handle || reply["closed"] != true {
+		t.Fatalf("closure not confirmed: %d", rec.Code)
+	}
+}

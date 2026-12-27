@@ -55,8 +55,8 @@ class SourceBinding:
         ):
             raise ValueError('missing hold source identity')
         handle = upload.handle()
-        if source.get('source_binding') and source['source_binding'] != binding:
-            raise ValueError('hold binding changed')
+        if source.get('batch_job_id') or source.get('source_binding'):
+            raise RuntimeError('unresolved prior hold attempt')
         if not cap_hold.checkpoint(
             self.uid,
             self.snapshot.reference,
@@ -64,6 +64,17 @@ class SourceBinding:
             {'source_binding': binding, 'batch_job_id': handle},
         ):
             raise RuntimeError('hold lease changed before admission')
+
+    def not_sent(self) -> None:
+        # Only the same live lease can clear a pre-send refusal. A lost reply
+        # instead leaves the binding durable for the coordinator to reconcile.
+        if not cap_hold.checkpoint(
+            self.uid,
+            self.snapshot.reference,
+            self.source['lease_token'],
+            {'source_binding': None, 'batch_job_id': None},
+        ):
+            raise RuntimeError('hold lease changed before refusal')
 
 
 def source_cut(row: dict, receipt: dict) -> dict:

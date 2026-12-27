@@ -270,6 +270,14 @@ async def _finish_rows(handoffs: list[Any], counts: dict, *, deadline: float | N
                 continue
             if await cap_hold_recovery.finish_handoff(uid, snap):
                 counts['handoffs_erased'] = counts.get('handoffs_erased', 0) + 1
+            # If admission won after a lost response, settle it first and
+            # resume the owner's request against any detached remainder.
+            if deadline is None:
+                row = snap.to_dict() or {}
+                if row.get('state') == 'batch_admitted' and row.get('cancel_job_id'):
+                    from utils.sync.owner_cancel_legacy import resume_cancel
+
+                    await run_blocking(storage_executor, resume_cancel, uid, row['cancel_job_id'])
         except Exception as error:
             logger.warning('event=cap_hold_redrive outcome=handoff_deferred exception_type=%s', type(error).__name__)
     return visited

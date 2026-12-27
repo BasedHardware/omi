@@ -516,7 +516,8 @@ def test_detached_batch_handle_cannot_race_a_late_publisher():
     eraser = FakeLegacyEraser(store)
     before = deepcopy(store.rows)
     assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
-    assert store.rows == before and not eraser.erased
+    assert not eraser.erased and store.rows != before
+    assert store.rows['hold', OWNER, 'h1']['state'] == 'cancel_pending'
     row = store.rows['hold', OWNER, 'h1']
     row.update(state='batch_admitted')
     assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
@@ -566,3 +567,113 @@ def test_owner_can_remove_retained_python_handoff_without_cancelled_claim():
     for _ in range(2):
         assert cancel(store, eraser).outcome is Outcome.ALREADY_PROCESSED
         assert len(eraser.erased) == 1 and not eraser.archives
+
+
+def test_refused_before_send_releases_binding_and_owner_can_cancel(monkeypatch):
+    from types import SimpleNamespace
+    from utils.sync.cap_source_cut import SourceBinding
+
+    store = MemoryLegacyStore()
+    held_upload(store, {'h1': hold(30, lease_token='same', _measured_generation=1, _measured_sha256='a' * 64)})
+    row = store.rows['hold', OWNER, 'h1']
+    binding = SourceBinding(OWNER, SimpleNamespace(reference='ref'), dict(row))
+
+    def checkpoint(uid, ref, token, changes):
+        assert token == row['lease_token']
+        row.update(changes)
+        return True
+
+    monkeypatch.setattr(owner_cancel_legacy.cap_hold, 'checkpoint', checkpoint)
+    binding.bind(SimpleNamespace(keys=lambda: [], handle=lambda: 'bp_go_' + 'a' * 64))
+    assert row['batch_job_id']
+    binding.not_sent()
+    assert not row['source_binding'] and not row['batch_job_id']
+    eraser = FakeLegacyEraser(store)
+    assert cancel(store, eraser).outcome is Outcome.CANCELLED
+    assert len(eraser.erased) == 1
+
+
+@pytest.mark.parametrize('closed', [False, True])
+def test_lost_submit_reply_is_reconciled_by_durable_cancel(monkeypatch, closed):
+    from utils.batch_pipeline import go_session
+
+    store = MemoryLegacyStore()
+    handle = 'bp_go_' + 'a' * 64
+    held_upload(store, {'h1': hold(30, batch_job_id=handle)})
+    eraser = FakeLegacyEraser(store)
+    content = owner_cancel_legacy.held_content_id(OWNER, 'h1')
+    reply = {'found': False, 'content_id': content}
+    monkeypatch.setattr(go_session, '_call', lambda *a, **kw: reply)
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    assert store.rows['hold', OWNER, 'h1']['state'] == 'cancel_pending'
+    assert not recovery_claim(store, 'h1', NOW + 3600)
+    reply.update(schema='backfill_close.v1', job_id=handle, closed=closed)
+    result = cancel(store, eraser)
+    if closed:
+        assert result.outcome is Outcome.NOT_CANCELLABLE and len(eraser.erased) == 1
+        assert store.rows['ledger', OWNER, CONTENT]['expires_at']
+    else:
+        assert result.outcome is Outcome.IN_PROGRESS and not eraser.erased
+        assert store.rows['hold', OWNER, 'h1']['cancel_committed']
+    assert not eraser.archives
+
+
+@pytest.mark.asyncio
+async def test_worker_rollback_then_upgrade_resumes_without_a_second_owner_request(monkeypatch):
+    from contextlib import closing, contextmanager, nullcontext
+    import httpx
+    from types import SimpleNamespace
+    from database import legal_holds
+    from utils.batch_pipeline import go_session, owner_cancel_erase
+    from utils.sync import cap_hold_recovery
+
+    store = MemoryLegacyStore()
+    upload = go_session.Upload(OWNER)
+    upload.add(b'synthetic', 100, 'gpu', {})
+    handle = upload.handle()
+    held_upload(store, {'h1': hold(30, batch_job_id=handle), 'h2': hold(15)})
+    eraser = FakeLegacyEraser(store, fail_holds=1)
+    content = owner_cancel_legacy.held_content_id(OWNER, 'h1')
+    replies = Mock(
+        side_effect=[
+            TimeoutError(),
+            {},
+            dict(schema='backfill_close.v1', content_id=content, job_id=handle, closed=True),
+        ]
+    )
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    requests = []
+
+    @contextmanager
+    def stream(method, url, **kwargs):
+        assert method == 'POST'
+        requests.append(url)
+        if url.endswith(go_session.ADMISSION_PATH):
+            yield httpx.Response(503)
+        else:
+            assert url.endswith(f'/{content}/close/{handle}')
+            reply = replies()
+            yield httpx.Response(200 if reply else 404, json=reply)
+
+    monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://worker.invalid', 'test'))
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'x' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda *a: 'synthetic')
+    monkeypatch.setattr(go_session.httpx, 'stream', stream)
+    monkeypatch.setattr(owner_cancel_legacy, 'FirestoreLegacyStore', lambda: store)
+    monkeypatch.setattr(owner_cancel_erase, 'FirestoreEraser', lambda _: eraser)
+    monkeypatch.setattr(legal_holds, 'destructive_operation_gate', lambda *a, **kw: nullcontext())
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    # The close committed but its reply was lost. A delayed POST encounters
+    # the database fence under the old worker. Only the close may be retried.
+    with closing(upload), pytest.raises(go_session.GoAdmissionUnavailable):
+        upload.submit(1, 'backfill', content_id=content)
+    for key in ('h1', 'h2'):
+        assert not recovery_claim(store, key, NOW + 4000)
+    for state in ('cancel_pending', 'cancel_pending', 'owner_cancelled'):
+        row = store.rows['hold', OWNER, 'h1']
+        assert row['state'] == state
+        await cap_hold_recovery.finish_handoff(OWNER, SimpleNamespace(id='h1'), row)
+    assert len(eraser.erased) == 2 and not eraser.archives
+    assert replies.call_count == 3
+    assert len(requests) == 4 and sum(url.endswith(go_session.ADMISSION_PATH) for url in requests) == 1
+    assert store.rows['ledger', OWNER, CONTENT]['expires_at']

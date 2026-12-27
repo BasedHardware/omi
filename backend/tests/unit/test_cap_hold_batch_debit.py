@@ -237,7 +237,7 @@ async def test_projected_handoff_frees_a_slot_in_a_full_ledger(full_reservation_
     original = deepcopy(entries(db))
     released = reservations.CAP_HOLD_RESERVATIONS_RELEASED.labels(outcome='projected')
     before = released._value.get()
-    monkeypatch.setattr(adapter, 'handoff_projected', lambda uid, job_id: False)
+    monkeypatch.setattr(adapter, 'projected_destinations', lambda *_: None)
     monkeypatch.setattr(cap_hold_recovery, '_erase', lambda *args: pytest.fail('pending hand-off erased'))
     assert not await cap_hold_recovery.finish_handoff(UID, snapshot)
     reservations.release_projected(UID, snapshot.id, 'different-job')
@@ -248,7 +248,7 @@ async def test_projected_handoff_frees_a_slot_in_a_full_ledger(full_reservation_
     def unavailable(*args, **kwargs):
         raise RuntimeError('reservation store unavailable')
 
-    monkeypatch.setattr(adapter, 'handoff_projected', lambda uid, job_id: True)
+    monkeypatch.setattr(adapter, 'projected_destinations', lambda *_: ())
     with monkeypatch.context() as patch:
         patch.setattr(reservations, 'external_write_fence', unavailable)
         with pytest.raises(RuntimeError, match='reservation store unavailable'):
@@ -256,7 +256,7 @@ async def test_projected_handoff_frees_a_slot_in_a_full_ledger(full_reservation_
     assert entries(db) == original
 
     assert not await cap_hold_recovery.finish_handoff(UID, snapshot)
-    assert entries(db) == expected and db.rows[ref.path]['state'] == 'retained'
+    assert entries(db) == expected and db.rows[ref.path]['state'] == 'awaiting_python'
     assert db.rows[ref.path]['python_projected'] is True
     assert not await cap_hold_recovery.finish_handoff(UID, snapshot)  # stale sweep
     assert not await cap_hold_recovery.finish_handoff(UID, ref.get())

@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 LEDGER_STATUS = 'owner_cancelled'
 FENCED_HOLD_STATE = cap_hold.OWNER_CANCELLED_STATE
 # Detached from recovery once no lease is live: waiting on credits, or terminal-retained audio.
-DETACHED_HOLD_STATES = frozenset({'held', 'retained'})
+DETACHED_HOLD_STATES = frozenset({'held', 'retained', 'awaiting_python', 'cancel_pending'})
 # Audio already gone: a v4 tombstone. A missing row is gone too.
 ERASED_HOLD_STATES = frozenset({'purged'})
 
@@ -97,6 +97,37 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
     # Every read precedes every write (Firestore transaction rule).
     holds = {hold_id: tx.get('hold', uid, hold_id) for hold_id in hold_ids}
 
+    # Freeze detached attempts before the RPC. The rotating sweep can resume a
+    # lost HTTP response. An old worker, timeout or missing receipt cannot clear it.
+    closing = []
+    for key, row in holds.items():
+        if row.get('state') not in {'held', 'cancel_pending'} or not row.get('batch_job_id'):
+            continue
+        if float(row.get('lease_until') or 0) > now:
+            return CancelResult(Outcome.IN_PROGRESS), ()
+        if not row.get('cancel_closed'):
+            closing.append(key)
+    if closing:
+        # Do not let recovery start another detached sibling while this one
+        # is being reconciled. An active lease is never preempted.
+        for key, row in holds.items():
+            if row.get('state') == 'held' and _detached(row, now):
+                tx.put(
+                    'hold',
+                    uid,
+                    key,
+                    {
+                        **row,
+                        'state': 'cancel_pending',
+                        'cancel_job_id': job_id,
+                        'cancel_closed': not bool(row.get('batch_job_id')),
+                        'lease_token': '',
+                        'lease_until': 0,
+                        'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT,
+                    },
+                )
+        return CancelResult(Outcome.IN_PROGRESS), tuple(closing)
+
     # Only a complete, pending set of untouched holds proves whole-upload cancellation.
     # A Go projection can already have cleared its source without settling this ledger.
     result = ledger.get('result') or {}
@@ -121,7 +152,7 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
         state = row.get('state')
         # Neither a stale lease nor a status lookup proves an external publisher
         # cannot commit later. Require the terminal transition on the hold itself.
-        if float(row.get('lease_until') or 0) > now or (state == 'held' and row.get('batch_job_id')):
+        if float(row.get('lease_until') or 0) > now or (state == 'cancel_pending' and not row.get('cancel_closed')):
             return CancelResult(Outcome.IN_PROGRESS), ()
         receipts = (row.get('piece_receipts') or {}).values()
         processed = bool(
@@ -129,7 +160,7 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
             or row.get('text_coverage')
             or any(r.get('has_content') or r.get('coverage_committed') or r.get('coverage_delegated') for r in receipts)
         )
-        if state == 'awaiting_audio' or (state == 'retained' and processed):
+        if state == 'awaiting_audio' or (state in {'retained', 'awaiting_python'} and processed):
             projected = True
             continue
         if not _detached(row, now):
@@ -184,6 +215,7 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
                 'lease_until': 0,
                 'lease_token': '',
                 'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT,
+                'cancel_job_id': job_id,
                 'owner_cancelled_at': now,
                 'owner_cancelled_from': row.get('state'),
             },
@@ -196,6 +228,7 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
         # Every live producer above vetoes the entire transaction. Only finished
         # or fenced parts remain, so close the pending set without inventing success.
         ledger.pop('expires_at', None)
+        ledger.pop('owner_cancel_erased_at', None)
         tx.put(
             'ledger',
             uid,
@@ -229,13 +262,34 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
 
 def _mark_erased(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> None:
     ledger = tx.get('ledger', uid, content_id)
-    if ledger.get('job_id') != job_id or ledger.get('status') != LEDGER_STATUS:
+    if ledger.get('job_id') != job_id or (ledger.get('status') != LEDGER_STATUS and not ledger.get('partial_outcome')):
         raise RuntimeError('legacy owner cancellation fence missing')
     if ledger.get('owner_cancel_erased_at') is not None:
         return
     expires = datetime.fromtimestamp(now, timezone.utc) + timedelta(days=LEDGER_RETENTION_DAYS)
-    ledger.pop('raw_capture_paths', None)
+    if not ledger.get('partial_outcome'):
+        ledger.pop('raw_capture_paths', None)
     tx.put('ledger', uid, content_id, {**ledger, 'owner_cancel_erased_at': now, 'expires_at': expires})
+
+
+def _close_attempt(store: LegacyStore, uid: str, job_id: str, key: str) -> bool:
+    from utils.batch_pipeline import go_session
+
+    row = store.run(lambda tx: tx.get('hold', uid, key))
+    if row.get('state') != 'cancel_pending' or row.get('cancel_job_id') != job_id or row.get('cancel_committed'):
+        return False
+    handle = row['batch_job_id']
+    content = row.get('attempt_content') or held_content_id(uid, key)
+    closed = go_session.close_backfill(uid, content, handle)
+
+    def record(tx: Any) -> bool:
+        current = tx.get('hold', uid, key)
+        if current != row:
+            return False
+        tx.put('hold', uid, key, {**current, 'cancel_closed': closed, 'cancel_committed': not closed})
+        return closed
+
+    return store.run(record)
 
 
 def cancel_legacy_upload(
@@ -245,10 +299,19 @@ def cancel_legacy_upload(
     if content_id is None:
         return CancelResult(Outcome.NOT_FOUND)
     result, hold_ids = store.run(lambda tx: _fence(tx, uid, job_id, content_id, now))
+    if result.outcome is Outcome.IN_PROGRESS and hold_ids:
+        try:
+            if not _close_attempt(store, uid, job_id, hold_ids[0]):
+                return result
+            result, hold_ids = store.run(lambda tx: _fence(tx, uid, job_id, content_id, now))
+        except Exception:
+            logger.warning('event=cap_hold_handoff outcome=cancel_unconfirmed')
+            return CancelResult(Outcome.IN_PROGRESS)
     if result.outcome in {Outcome.ALREADY_PROCESSED, Outcome.NOT_CANCELLABLE} and hold_ids:
         try:
             for hold_id in hold_ids:
                 eraser.erase_hold(uid, hold_id)
+            store.run(lambda tx: _mark_erased(tx, uid, job_id, content_id, now))
         except Exception:
             return CancelResult(Outcome.IN_PROGRESS)
         return result
@@ -268,6 +331,25 @@ def cancel_legacy_upload(
         return CancelResult(Outcome.CANCELLED, erasure='pending')
     logger.info('event=sync_owner_cancel lane=legacy outcome=cancelled erasure=complete holds=%d', len(hold_ids))
     return CancelResult(Outcome.CANCELLED, erasure='complete')
+
+
+def resume_cancel(uid: str, job_id: str) -> None:
+    from config import sync_owner_cancel
+    from database.legal_holds import destructive_operation_gate
+    from utils.batch_pipeline.owner_cancel_erase import FirestoreEraser
+    from utils.sync.stage import current_stage
+    import time
+
+    if not sync_owner_cancel.enabled() or not is_legacy_handle(job_id):
+        return
+    with destructive_operation_gate(uid, kind='audio_conversation_deletion', wait_seconds=0):
+        cancel_legacy_upload(
+            uid,
+            job_id,
+            store=FirestoreLegacyStore(),
+            eraser=FirestoreEraser(f'batch_pipeline_{current_stage()}'),
+            now=time.time(),
+        )
 
 
 # --- production adapters ------------------------------------------------------
