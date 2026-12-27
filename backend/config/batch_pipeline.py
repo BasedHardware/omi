@@ -13,7 +13,7 @@ import secrets
 import threading
 
 from config.rollout_cohorts import rollout_cohort_members
-from typing import Callable, TypeVar
+from typing import Any, Callable, Mapping, TypeVar
 from config.stt_provider_policy import (
     MODULATE_SUPPORTED_LANGUAGES,
     PARAKEET_MODEL_BY_SURFACE,
@@ -242,6 +242,17 @@ def live_record_enabled_for(owner_id: str) -> bool:
     return resolve_batch_policy(owner_id).live_record_enabled
 
 
+def made_from_uploaded_words(row: Mapping[str, Any]) -> bool:
+    """A conversation created by ``from-segments``: the client sent words, so no recording follows them."""
+    external = row.get('external_data')
+    if not isinstance(external, Mapping):
+        return False
+    evidence = external.get('capture_evidence')
+    return bool(external.get('from_segments_client_session_id')) or (
+        isinstance(evidence, Mapping) and evidence.get('origin') == 'from_segments'
+    )
+
+
 def record_capture_eligible(owner_id: str, capture: dict, *, policy=None) -> bool:
     from config.policy import resolve_batch_policy
 
@@ -250,6 +261,7 @@ def record_capture_eligible(owner_id: str, capture: dict, *, policy=None) -> boo
         policy.live_record_enabled
         and capture.get('private_cloud_sync_enabled')
         and not capture.get('uses_custom_stt')
+        and not made_from_uploaded_words(capture)
         and not capture.get('deleted')
         and not capture.get('discarded')
         and capture.get('data_protection_level', 'enhanced') in {'standard', 'enhanced'}

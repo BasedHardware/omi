@@ -69,6 +69,8 @@ class PeopleProvider extends BaseProvider {
     _sessionGeneration++;
     _samplePositionsUnknown = false;
     _pinOperations.clear();
+    _pendingPins.clear();
+    _refreshPins = null;
     loading = false;
     loadFailed = false;
     _confidenceLoaded = false;
@@ -87,21 +89,28 @@ class PeopleProvider extends BaseProvider {
   Future<void> setPeople() async {
     _confidenceLoaded = false;
     notifyListeners();
-    final generation = _sessionGeneration;
-    final value = await _loadPeople();
-    if (generation != _sessionGeneration) return;
+    // Only the latest read can update the list. An older one may predate a sample deletion.
+    final savedPins = _refreshPins = <String, DateTime?>{};
+    final PeopleListResponse? value;
+    try {
+      value = await _loadPeople();
+      if (!identical(_refreshPins, savedPins)) return;
+    } finally {
+      if (identical(_refreshPins, savedPins)) _refreshPins = null;
+    }
     loading = false;
     loadFailed = value == null;
     if (value != null) {
       _confidenceLoaded = true;
-      final server = value.statsTruncated
+      final fetched = value.statsTruncated
           ? preserveCachedPeopleStats(
               value.people,
               SharedPreferencesUtil().cachedPeople,
             )
           : value.people;
+      final server = savedPins.isEmpty ? fetched : _withPins(fetched, savedPins).toList();
       people = [
-        ...server,
+        ...server.map(_withPendingPin),
         ...people.where((person) => person.id.startsWith('optimistic-person:')),
       ];
       SharedPreferencesUtil().cachedPeople = server;
@@ -181,8 +190,7 @@ class PeopleProvider extends BaseProvider {
 
     people.add(newPerson);
     people.sort((a, b) => a.name.compareTo(b.name));
-    SharedPreferencesUtil().cachedPeople =
-        people.where((person) => !person.id.startsWith('optimistic-person:')).toList();
+    _cachePeople();
 
     loading = false;
     notifyListeners();
@@ -195,7 +203,7 @@ class PeopleProvider extends BaseProvider {
     final index = people.indexWhere((p) => p.id == fresh.id);
     if (index == -1) return;
     people[index] = people[index].withVoiceOf(fresh);
-    SharedPreferencesUtil().replaceCachedPerson(people[index]);
+    SharedPreferencesUtil().replaceCachedPerson(_confirmedPerson(people[index]));
     notifyListeners();
   }
 
@@ -220,9 +228,9 @@ class PeopleProvider extends BaseProvider {
     if (generation != _sessionGeneration) return false;
     final index = people.indexWhere((p) => p.id == person.id);
     if (updated && index != -1) {
-      people[index] = person.copyWith(name: name, updatedAt: DateTime.now());
+      people[index] = people[index].copyWith(name: name, updatedAt: DateTime.now());
       people.sort((a, b) => a.name.compareTo(b.name));
-      SharedPreferencesUtil().cachedPeople = people;
+      _cachePeople();
     }
 
     loading = false;
@@ -266,14 +274,17 @@ class PeopleProvider extends BaseProvider {
       final personIdx = personIndex();
       final sampleIdx = sampleIndex(personIdx);
       if (sampleIdx < 0) return;
-      people[personIdx].speechSamples!.removeAt(sampleIdx);
-      if (people[personIdx].speechSamples!.isEmpty) {
-        people[personIdx] = Person.fromJson({
-          ...people[personIdx].toJson(),
-          'voice_readiness': 'not_learned',
-        });
-      }
-      SharedPreferencesUtil().replaceCachedPerson(people[personIdx]);
+      final person = people[personIdx];
+      final samples = [...person.speechSamples!]..removeAt(sampleIdx);
+      final transcripts = person.speechSampleTranscripts;
+      people[personIdx] = Person.fromJson({
+        ...person.toJson(),
+        'speech_samples': samples,
+        if (transcripts != null && sampleIdx < transcripts.length)
+          'speech_sample_transcripts': [...transcripts]..removeAt(sampleIdx),
+        if (samples.isEmpty) 'voice_readiness': 'not_learned',
+      });
+      SharedPreferencesUtil().replaceCachedPerson(_confirmedPerson(people[personIdx]));
       await setPeople();
       notifyListeners();
     } else {
@@ -285,14 +296,14 @@ class PeopleProvider extends BaseProvider {
   /// Until this succeeds no other sample is deleted: its position could name the wrong one.
   Future<bool> _reloadSamplePositions(int generation) async {
     await setPeople();
-    if (generation != _sessionGeneration || loadFailed) return false;
+    if (generation != _sessionGeneration || _refreshPins != null || loadFailed) return false;
     _samplePositionsUnknown = false;
     return true;
   }
 
   Future<void> deletePersonProvider(Person person) async {
     people.remove(person);
-    SharedPreferencesUtil().cachedPeople = people;
+    _cachePeople();
     notifyListeners();
 
     final generation = _sessionGeneration;
@@ -305,16 +316,44 @@ class PeopleProvider extends BaseProvider {
     if (!people.any((p) => p.id == person.id)) {
       people.add(person);
       people.sort((a, b) => a.name.compareTo(b.name));
-      SharedPreferencesUtil().cachedPeople = people;
+      _cachePeople();
       notifyListeners();
     }
   }
 
   // ---- Pinning and clean-up ----
 
-  /// Pins or unpins at once and rolls back when the server refuses. Returns true when stored.
   final Map<String, Future<bool>> _pinOperations = {};
+  // A null timestamp means unpin. Pending changes are shown but not cached.
+  final _pendingPins = <String, ({DateTime? at, Person confirmed})>{};
+  Map<String, DateTime?>? _refreshPins;
 
+  Person _withPendingPin(Person fresh) {
+    final pending = _pendingPins[fresh.id];
+    if (pending == null) return fresh;
+    _pendingPins[fresh.id] = (at: pending.at, confirmed: fresh);
+    return fresh.copyWith(pinned: pending.at != null, pinnedAt: () => pending.at);
+  }
+
+  // Another edit can persist the whole list while a pin request is still in flight.
+  Person _confirmedPerson(Person person) {
+    final confirmed = _pendingPins[person.id]?.confirmed;
+    if (confirmed == null) return person;
+    return person.copyWith(pinned: confirmed.pinned, pinnedAt: () => confirmed.pinnedAt);
+  }
+
+  void _cachePeople() {
+    SharedPreferencesUtil().cachedPeople =
+        people.where((person) => !person.id.startsWith('optimistic-person:')).map(_confirmedPerson).toList();
+  }
+
+  Iterable<Person> _withPins(List<Person> rows, Map<String, DateTime?> pins) => rows.map((person) {
+        if (!pins.containsKey(person.id)) return person;
+        final at = pins[person.id];
+        return person.copyWith(pinned: at != null, pinnedAt: () => at);
+      });
+
+  /// Pins or unpins at once and rolls back when the server refuses. Returns true when stored.
   Future<bool> setPinned(String personId, bool pinned) {
     final previous = _pinOperations[personId];
     final generation = _sessionGeneration;
@@ -336,10 +375,9 @@ class PeopleProvider extends BaseProvider {
     if (index == -1) return false;
     final before = people[index];
     if (before.pinned == pinned) return true;
-    people[index] = before.copyWith(
-      pinned: pinned,
-      pinnedAt: () => pinned ? DateTime.now() : null,
-    );
+    final at = pinned ? DateTime.now() : null;
+    _pendingPins[personId] = (at: at, confirmed: before);
+    people[index] = before.copyWith(pinned: pinned, pinnedAt: () => at);
     selectedIds.remove(personId);
     notifyListeners();
     final generation = _sessionGeneration;
@@ -351,14 +389,22 @@ class PeopleProvider extends BaseProvider {
       ok = false;
     }
     if (generation != _sessionGeneration) return false;
-    final current = people.indexWhere((p) => p.id == personId);
-    if (!ok && current != -1) {
-      people[current] = before;
-      notifyListeners();
-    } else if (ok) {
-      SharedPreferencesUtil().cachedPeople =
-          people.where((person) => !person.id.startsWith('optimistic-person:')).toList();
+    if (ok) {
+      _refreshPins?[personId] = at;
+      final cached = SharedPreferencesUtil().cachedPeople;
+      final saved = cached.indexWhere((p) => p.id == personId);
+      if (saved != -1) {
+        cached[saved] = cached[saved].copyWith(pinned: pinned, pinnedAt: () => at);
+        SharedPreferencesUtil().cachedPeople = cached;
+      }
+    } else {
+      final current = people.indexWhere((p) => p.id == personId);
+      if (current != -1) {
+        people[current] = _confirmedPerson(people[current]);
+      }
     }
+    _pendingPins.remove(personId);
+    if (!ok) notifyListeners();
     return ok;
   }
 
@@ -447,8 +493,7 @@ class PeopleProvider extends BaseProvider {
     people.removeWhere((person) => deleted.contains(person.id));
     selectedIds.removeAll(deleted);
     if (selectedIds.isEmpty) selecting = false;
-    SharedPreferencesUtil().cachedPeople =
-        people.where((person) => !person.id.startsWith('optimistic-person:')).toList();
+    _cachePeople();
     notifyListeners();
     return deleted.length;
   }

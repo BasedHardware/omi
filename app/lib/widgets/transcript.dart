@@ -1472,8 +1472,8 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
         ? null
         : startedAt == null
             ? OmiDuration.offset(data.start)
-            : OmiDateFormat.of(context).time(startedAt.add(Duration(milliseconds: (data.start * 1000).round())));
-
+            : OmiDateFormat.of(context)
+                .time(startedAt.add(Duration(milliseconds: (OmiDuration.offsetSeconds(data.start) * 1000).round())));
     final who = !startsTurn
         ? isTagging
             ? const Row(children: [OmiSpinner(size: OmiSpinnerSize.small)])
