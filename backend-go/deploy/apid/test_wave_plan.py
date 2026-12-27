@@ -420,6 +420,8 @@ def contract_waves_read_a_matching_backend(monkeypatch):
             apid_manifest = installed_manifest(w["env"])
         return real_install(w, apid_manifest)
     monkeypatch.setattr(wave_plan, "apid_install_drift", install)
+    # Its own tests below read the installed release; the others plan routes whose readers are still to come.
+    monkeypatch.setattr(wave_plan, "check_deletion_marks", lambda *_: None)
 
 
 def snapshot(*rules, default=canary.INCUMBENT):
@@ -1458,3 +1460,32 @@ def test_a_wave_without_graduated_routes_keeps_its_inverse():
     assert not wave_plan.graduated(w)
     live = snapshot(wave_plan.rule(w, 100))
     assert wave_plan.current_weight(apply(live, wave_plan.plan(live, "2D", 100, 0)), "2D") == 0
+
+
+CHECK_MARKS = wave_plan.check_deletion_marks  # The fixture above switches it off for the other tests.
+
+
+def test_what_the_pod_says_about_deleted_lines_is_what_the_readers_do():
+    manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
+    CHECK_MARKS(manifest, {"GET /v1/conversations/{conversation_id}", "GET /v1/review/changes", "GET /v1/goals"})
+    for unread in ("POST /v1/mcp", "POST /v1/mcp/sse", "GET /v1/dev/user/conversations"):
+        with pytest.raises(ValueError, match="port the reader"):
+            CHECK_MARKS(manifest, {unread})
+    CHECK_MARKS(None, {"GET /v1/goals"})
+    go, python = HERE.parents[1] / "internal/adapters", HERE.parents[2] / "backend/database/conversation_disclosure.py"
+    for reader in ("conversationviews/readmodel/disclosure/disclosure.go", "reviewstore/beside_deletion.go"):
+        assert '"v3_beside_unmarked"' in (go / reader).read_text()
+    assert "UNMARKED = 'v3_beside_unmarked'" in python.read_text()
+
+
+def test_every_route_of_a_unit_that_reads_conversations_is_known():
+    """A new route of these units has to be called one or the other."""
+    units = {"conversations", "developer-cards", "mcp-hosted", "review"}
+    without_words = {
+        "GET /v1/conversations",  # The capture poll: recordings, never a V3 card (rowvisible.go CaptureOnly).
+        "GET /v1/entities",  # Names of projects and people.
+        "GET /v1/mcp/chat/wait",
+        *(f"{method} {path}" for method in ("GET", "HEAD", "DELETE") for path in ("/v1/mcp", "/v1/mcp/sse")),
+    }
+    found = {wave_plan.route_key(r) for n in NAMES for r in wave_plan.wave(n)["routes"] if r["unit"] in units}
+    assert found == wave_plan.CARD_ROUTES | without_words

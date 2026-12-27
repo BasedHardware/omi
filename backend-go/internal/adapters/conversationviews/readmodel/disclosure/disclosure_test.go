@@ -175,6 +175,32 @@ func TestPythonAnswers(t *testing.T) {
 	}
 }
 
+// TestPauseBetweenRecordings: the silence between two recordings joins them, unless another conversation claims a part of
+// them that nobody can place.
+func TestPauseBetweenRecordings(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	claim := func(id string, start, end int) map[string]any {
+		return map[string]any{"conversation_id": id, "start": at.Add(time.Duration(start) * time.Second), "end": at.Add(time.Duration(end) * time.Second)}
+	}
+	card := readmodel.Row{"id": "c", "started_at": at, "finished_at": at.Add(time.Minute), "v3_recording_ids": []any{"r0", "r1"},
+		"structured": map[string]any{"title": "Synthetic title"}, "transcript_segments": []any{map[string]any{"id": "s", "start": 1.0, "end": 9.0, "text": "Synthetic."}}}
+	for elsewhere, whole := range map[bool]bool{false: true, true: false} {
+		claims := []any{claim("c", 40, 60)}
+		if elsewhere {
+			claims = append(claims, map[string]any{"conversation_id": "n"})
+		}
+		docs := map[string]map[string]any{
+			"conversations/r0": {"id": "r0", "recording": true, "claims": []any{claim("c", 0, 10)}},
+			"conversations/r1": {"id": "r1", "recording": true, "claims": claims},
+			"":                 {"created_at": at.Add(-time.Hour)},
+		}
+		_, reduced, err := New(&memory{docs: docs}, owner).Project(card)
+		if err != nil || reduced == whole {
+			t.Errorf("claimed elsewhere %v: reduced = %v, %v", elsewhere, reduced, err)
+		}
+	}
+}
+
 // TestUnreadIsNeverShown fails each read a card needs, one at a time: the answer is always
 // ErrUnread, never the card and never Python's 404, which a phone takes as a deleted conversation.
 func TestUnreadIsNeverShown(t *testing.T) {

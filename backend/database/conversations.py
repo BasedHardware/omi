@@ -39,6 +39,7 @@ from datetime import datetime, timedelta, timezone
 from time import perf_counter_ns, time
 from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
 from database import chat_edits
+from database.conversation_disclosure import MARKS_BESIDE
 from database import folders as folders_db
 from database import users as users_db
 from database.dream_dirty import after_write
@@ -2970,6 +2971,7 @@ def get_public_shared_conversation_bounded(
                 'is_locked',
                 *PAIRING_FIELDS,
                 'v3_recording_ids',
+                *MARKS_BESIDE,
                 'transcript_segments_compressed',
                 'transcript_segments',
                 'has_transcript_corrections',

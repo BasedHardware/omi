@@ -10,7 +10,14 @@ from google.api_core.exceptions import GoogleAPICallError, RetryError
 from database import conversation_tombstones
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
-from database.conversation_disclosure import disclose, project_intervals, recorded_no_speech, transcript_fits_card
+from database.conversation_disclosure import (
+    CLEAN_OF,
+    disclose,
+    project_intervals,
+    recorded_no_speech,
+    transcript_fits_card,
+    unmarked_lines,
+)
 from database.conversation_markers import (
     BATCH_READ_SECONDS,
     ConversationMarkersUnavailable,
@@ -147,6 +154,8 @@ PIECE_DELETED = 'conversation_piece_deleted'
 # Where the card is in the pipeline, never what was said: without it a client shows a recording
 # that is still going as finished, and stops asking for news.
 STATE_FIELDS = ('tile_state', 'home_step', 'v3_derived')
+# What the notes of a card say, without the tasks, events and claims that other readers act on.
+_NOTES = ('title', 'overview', 'sections', 'emoji', 'category')
 
 
 class IntervalView(dict[str, Any]):
@@ -176,6 +185,18 @@ class CardRead:
     needs_lines: bool = False
 
 
+def _unmarked(row: dict[str, Any]) -> tuple[set[str], list[_Window]]:
+    """The deleted lines the card itself names: by id, or a whole time when their words could not be read."""
+    ids: set[str] = set()
+    times: list[_Window] = []
+    for mark in unmarked_lines(row):
+        if named := _ids(mark.get('ids')):
+            ids |= named
+        else:
+            times.append((mark['start'], mark['end']))
+    return ids, times
+
+
 def _windows(
     source: dict[str, Any],
     cid: str,
@@ -183,12 +204,17 @@ def _windows(
     allowed: list[_Window],
     removed: list[_Window],
     reach: list[_Window],
+    clean_of: object,
+    clean: list[_Window],
 ) -> bool:
     claims = source.get('claims', [])
     deleted = source.get('deleted_spans', [])
     if not isinstance(claims, list) or not isinstance(deleted, list):
         raise ValueError
-    removed.extend(_interval(span) for span in deleted)
+    for span in deleted:
+        removed.append(_interval(span))
+        if isinstance(clean_of, list) and span.get('conversation_id') in clean_of:
+            clean.append(removed[-1])
     mine: list[_Window] = []
     for claim in claims:
         if not isinstance(claim, dict) or not _valid_id(claim.get('conversation_id')):
@@ -255,6 +281,21 @@ def _claimed(segments: object, origin: datetime, windows: list[_Window]) -> bool
         return False
     bounds = [((a - origin).total_seconds() - 0.01, (b - origin).total_seconds() + 0.01) for a, b in windows]
     return all(any(a <= line['start'] and line['end'] <= b for a, b in bounds) for line in segments)
+
+
+def _merged(windows: list[_Window], start: datetime, end: datetime) -> list[_Window]:
+    """Ownership is continuous across touching windows; what is left between two is a boundary."""
+    intervals: list[_Window] = []
+    for left, right in sorted(windows):
+        if left >= end or right <= start:
+            continue
+        left, right = max(left, start), min(right, end)
+        if intervals and left <= intervals[-1][1]:
+            previous, last = intervals[-1]
+            intervals[-1] = (previous, max(last, right))
+        else:
+            intervals.append((left, right))
+    return intervals
 
 
 def _nothing_removed(row: dict[str, Any], removed: list[_Window], others: dict[str, list[dict[str, Any]]]) -> bool:
@@ -343,7 +384,10 @@ def _project(
     withheld: bool,
     reach: list[_Window],
     elsewhere: list[dict[str, Any]],
+    clean: list[_Window],
+    named: set[str],
 ) -> dict[str, Any] | None:
+    """``named``: the ids of deleted lines among those of the card."""
     if not allowed:
         return None
     start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
@@ -353,29 +397,29 @@ def _project(
     def spans(windows: list[_Window]) -> list[dict[str, Any]]:
         return [dict(start=a, end=b) for a, b in windows]
 
-    # Ownership is continuous across touching claims. A gap is a boundary even if no
-    # stored word happens to cross it, unless it is only the pause between two recordings.
-    intervals: list[_Window] = []
-    for left, right in sorted(allowed):
-        if left >= end or right <= start:
-            continue
-        left, right = max(left, start), min(right, end)
-        if intervals and left <= intervals[-1][1]:
-            previous, last = intervals[-1]
-            intervals[-1] = (previous, max(last, right))
-        else:
-            intervals.append((left, right))
+    # A gap is a boundary even if no stored word happens to cross it, unless it is only the
+    # pause between two recordings.
+    intervals = _merged(allowed, start, end)
     if not intervals:
         return None
+
+    def whole(owned: list[_Window]) -> bool:
+        return (
+            owned[0][0] == start
+            and owned[-1][1] == end
+            and all(_is_pause(a[1], b[0], reach) for a, b in zip(owned, owned[1:]))
+            # Joining across a pause needs a card no other conversation claims any part of.
+            and (len(owned) == 1 or not any(_touches(claim, start, end) for claim in elsewhere))
+            and not withheld
+        )
+
     segments = row.get('transcript_segments')
+    if named and isinstance(segments, list):
+        row = {**row, 'transcript_segments': [line for line in segments if line.get('id') not in named]}
     if (
-        intervals[0][0] == start
-        and intervals[-1][1] == end
-        and all(_is_pause(a[1], b[0], reach) for a, b in zip(intervals, intervals[1:]))
-        # Joining across a pause needs a card no other conversation claims any part of.
-        and (len(intervals) == 1 or not any(_touches(claim, start, end) for claim in elsewhere))
-        and not withheld
+        whole(intervals)
         and not cuts
+        and not named
         and (
             recorded_no_speech(row)
             or transcript_fits_card(segments, (end - start).total_seconds())
@@ -388,6 +432,14 @@ def _project(
         return None
     view = IntervalView(result.row, structured={'title': '', 'overview': ''})
     view.update({k: row[k] for k in ('visibility', 'source', 'discarded', *STATE_FIELDS) if k in row})
+    # The title and summary were written again without the deleted words, and every stored line is shown.
+    if (
+        all(cuts.count(cut) == clean.count(cut) for cut in cuts)
+        and isinstance(segments, list)
+        and len(result.row['transcript_segments']) == len(segments)
+        and whole(_merged([*allowed, *clean], start, end))
+    ):
+        view['structured'].update({k: v for k, v in (row.get('structured') or {}).items() if k in _NOTES})
     return view
 
 
@@ -589,6 +641,7 @@ def read_card(
         reach: list[_Window] = []
         shared: list[_Window] = []
         elsewhere: list[dict[str, Any]] = []
+        clean: list[_Window] = []
         redirects: dict[str, str] = {}
         reads: list[datetime | None] = []
         withheld = uncertain = missing = withdrawn = False
@@ -605,14 +658,19 @@ def read_card(
                 marker = sources.get(str(source.get('id')), (None, True))[1]
                 if page and not owner and _only_locked(uid, source, marker, client, anchors):
                     # Its words are withheld, but what the owner deleted from it still counts.
-                    _windows(source, cid, others, [], deleted, [])
+                    _windows(source, cid, others, [], deleted, [], None, [])
                 else:
                     withdrawn = True
-            elif not _windows(source, cid, others, allowed, deleted, reach):
+            elif not _windows(source, cid, others, allowed, deleted, reach, row.get(CLEAN_OF), clean):
                 uncertain = True
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
             reads.append(source['updated_at'])
+        ids_out, times_out = _unmarked(row)
+        stored = row.get('transcript_segments')
+        # Lines that were not read, or not decoded, could still hold a named one.
+        named = {line.get('id') for line in stored}.intersection(ids_out) if isinstance(stored, list) else ids_out
+        deleted.extend(times_out)
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
             refs = [markers.document(other) for other in others]
@@ -634,25 +692,25 @@ def read_card(
         if page and not owner:
             if withdrawn or missing:
                 return CardRead(None)
-            if not withheld and _nothing_removed(row, deleted, others):
+            if not withheld and not named and _nothing_removed(row, deleted, others):
                 return CardRead(row)
         if listed and withheld and not allowed:
             return CardRead(None, holds_deleted=bool(deleted))
         removed = [*deleted, *unavailable]
-        if listed and removed and 'transcript_segments' not in row:
+        if listed and (removed or ids_out) and 'transcript_segments' not in row:
             return CardRead(None, needs_lines=True)
         cuts, _ = _reaching(row, removed)
         _, holds_deleted = _reaching(row, deleted)
         # A deletion elsewhere in the same recording says nothing about this card.
-        clear = not withheld and not cuts
+        clear = not withheld and not cuts and not named
         if page and owner and clear:
             return CardRead(row)
         if uncertain:
             view = _owner_text(row) if owner and clear else None
         else:
-            view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere)
+            view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere, clean, named)
         if view is not None and view is not row:
-            if cuts and (owner or page is None):
+            if (cuts or named) and (owner or page is None):
                 # A cut must supersede the cached full card, including on the owner's list.
                 _stamp(view, row, reads)
             elif page is None and owner and not uncertain:
@@ -660,7 +718,7 @@ def read_card(
                 _stamp(view, row, [])
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
-        return CardRead(view, bool(cuts), holds_deleted, releasing)
+        return CardRead(view, bool(cuts or named), bool(holds_deleted or named), releasing)
     except (*READ_ERRORS, KeyError) as error:
         raise CardUnreadable from error
     except (ValueError, OverflowError):
@@ -825,10 +883,11 @@ def visible_cards(
 
 
 def uncut(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The cards that still have their title. Raises ConversationMarkersUnavailable if that cannot be told now."""
+    """The cards that have their title, or one written again. Raises ConversationMarkersUnavailable if that cannot be
+    told now."""
     if any(isinstance(card, UnreadView) for card in cards):
         raise ConversationMarkersUnavailable('Conversation lines unavailable')
-    return [card for card in cards if not isinstance(card, IntervalView)]
+    return [card for card in cards if not isinstance(card, IntervalView) or (card.get('structured') or {}).get('title')]
 
 
 def audio_allowed(uid: str, cid: str, row: dict[str, Any], *, trim_source: bool = False) -> bool:

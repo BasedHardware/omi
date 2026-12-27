@@ -19,6 +19,7 @@ import random
 import sys
 from datetime import datetime, timedelta, timezone
 
+from database.conversation_disclosure import CLEAN_OF, UNMARKED
 from utils.conversations import media_disclosure
 
 UID = 'synthetic-uid-1'
@@ -215,6 +216,65 @@ def scenario(rng):
     return store, card
 
 
+def beside(rng):
+    """A card next to a deletion on its own recording, written again without the deleted words or not yet."""
+    store, removed = {('users', UID): {'created_at': at(-3600)}}, []
+    ids = ['r0', 'r1'] if rng.random() < 0.3 else ['r0']
+    for rid in ids:
+        a, b = rng.choice([(40, LENGTH), (0, 10), (20, 30), (20, 40), (10, 20)])
+        spans = [{'conversation_id': 'gone', 'start': stamp(rng, a), 'end': stamp(rng, b)}]
+        removed.append((a, b))
+        if rng.random() < 0.3:
+            a2, b2 = rng.choice([(a, b), (50, 55)])
+            spans.append({'conversation_id': rng.choice(['gone', 'later', None]), 'start': at(a2), 'end': at(b2)})
+            removed.append((a2, b2))
+        claims = [claim(rng, 'c', w) for w in ((0, a), (b, LENGTH)) if w[0] < w[1] and rng.random() < 0.96]
+        if rng.random() < 0.15:
+            claims.append(claim(rng, rng.choice(['n1', 'n2']), edges(rng, inside=False)))
+        store[('users', UID, 'conversations', rid)] = {
+            'id': rid, 'recording': True, 'started_at': at(0), 'finished_at': at(LENGTH), 'claims': claims,
+            'deleted_spans': spans, **({'is_locked': True} if rng.random() < 0.04 else {}),
+        }  # fmt: skip
+    if rng.random() < 0.3:
+        store[('users', UID, 'deleted_conversations', 'n1')] = {'deleted_at': T0}
+    # Mostly the lines the deletion left, now and then one it should have taken.
+    kept = [
+        line for line in lines(rng)
+        if rng.random() < 0.03 or not any(line['start'] < b and line['start'] + 10 > a for a, b in removed)
+    ]  # fmt: skip
+    notes = {
+        'title': 'Synthetic title', 'overview': 'Synthetic overview.', 'emoji': 'x', 'category': 'work',
+        'sections': [{'title': 'Synthetic', 'content': 'Synthetic.'}], 'action_items': [{'description': 'Synthetic.'}],
+        'events': [], 'key_claims': ['Synthetic.'],
+    }  # fmt: skip
+    card = {
+        'id': 'c', 'created_at': at(1), 'started_at': at(0), 'finished_at': at(LENGTH), 'status': 'completed',
+        'source': 'omi', 'discarded': False, 'v3_derived': True, 'v3_recording_ids': ids, 'transcript_segments': kept,
+        'structured': rng.choice([notes, notes, notes, {'title': 'Synthetic title'}, {}, None]), 'tile_state': 'done',
+        CLEAN_OF: rng.choice([['gone'], ['gone'], ['gone', 'later'], ['gone', 'later'], ['later'], [], None, 'gone']),
+    }  # fmt: skip
+    if rng.random() < 0.2:
+        a, b = rng.choice([(0, 5), (25, 35), (70, 80)])
+        card[UNMARKED] = [{'conversation_id': 'gone', 'start': stamp(rng, a), 'end': stamp(rng, b)}]
+    if rng.random() < 0.3:
+        # Lines the card names by their ids, stored or not, now and then in no readable form.
+        ids = rng.choice(
+            [['s1'], ['s2', 's5'], ['gone-line'], ['s0', 's1', 's2', 's3', 's4', 's5'], [], [7], 's1', None]
+        )
+        a, b = rng.choice([(10, 20), (40, 45)])
+        named = {'conversation_id': 'gone', 'ids': ids, 'start': stamp(rng, a), 'end': stamp(rng, b)}
+        card[UNMARKED] = [*(card.get(UNMARKED) or []), named]
+    if rng.random() < 0.06:
+        card[UNMARKED] = rng.choice(['s1', '', 7, 0, True, {}, {'ids': ['s1']}, [], [None], ['s1'], None])
+    if rng.random() < 0.06:
+        card['transcript_segments'] = rng.choice([None, 'not decoded', {'parts': 2}, {}])
+    if rng.random() < 0.06:
+        for rid in card['v3_recording_ids']:  # no recording names it: an older card, or one the claims have not reached
+            source = store[('users', UID, 'conversations', rid)]
+            source['claims'] = [claim for claim in source['claims'] if claim.get('conversation_id') != 'c']
+    return store, card
+
+
 def encode(value):
     if isinstance(value, datetime):
         return {'$t': value.isoformat()}
@@ -243,8 +303,9 @@ def answer(store, card):
 def main(count=200, seed=9191, out=None):
     rng = random.Random(int(seed))
     cases = []
-    for _ in range(int(count)):
-        store, card = scenario(rng)
+    makers = [scenario] * int(count) + [beside] * int(count)
+    for make in makers:
+        store, card = make(rng)
         given = {'/'.join(path[2:]): encode(doc) for path, doc in store.items()}
         cases.append({'store': given, 'card': encode(card), **answer(store, card)})
     path = out or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'oracle.json')
@@ -256,7 +317,13 @@ def main(count=200, seed=9191, out=None):
     for case in cases:
         kind = 'hidden' if case['then'] is None else next(iter(case['then']))
         if kind == 'card':
-            kind = 'cut' if case['then']['card']['structured'] == {'title': '', 'overview': ''} else 'text only'
+            card = case['then']['card']
+            blank, named = {'title': '', 'overview': ''}, (card.get('structured') or {}).get('title')
+            kind = (
+                'cut'
+                if card['structured'] == blank
+                else 'cut, retold' if named and CLEAN_OF in case['card'] else 'text only'
+            )
         kinds[kind] = kinds.get(kind, 0) + 1
     print(kinds, 'not allowed', sum(not case['allowed'] for case in cases))
 

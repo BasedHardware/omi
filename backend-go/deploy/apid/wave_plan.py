@@ -525,6 +525,7 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
         problems += apid_install_drift(w, apid_manifest)
         if name in ('sync-upload', 'developer-cards'):
             check_upload_install(apid_manifest, cards=name == 'developer-cards')
+        check_deletion_marks(apid_manifest, {route_key(r) for r in w['routes']})
         if problems:
             raise ValueError(f'wave {name}: the serving backend differs from what Go assumes:\n  ' + '\n  '.join(problems))
     boosted = sorted({r['boostedRateLimit'] for r in w['routes'] if 'boostedRateLimit' in r})
@@ -596,7 +597,33 @@ def guard(snapshot: dict, allowlist: list[str], manifest: str | None = None) -> 
         raise ValueError(f'the release would drop routed units {missing}; plan their routes to 0 first')
     if {'synchttp-upload', 'developer-cards'} & routed:
         check_upload_install(manifest, cards='developer-cards' in routed)
+    # A graduated route has no other backend, so it cannot hold a rollback up.
+    check_deletion_marks(manifest, {route_key(r) for n, w in WAVES.items() if current_weight(snapshot, n)
+                                    for r in w['routes'] if not r.get('graduated')})
     return {'routed': sorted(routed), 'allowlist': allowlist}
+
+
+# The routes that answer with the words of a stored conversation. A deletion marks lines on the conversation beside it
+# (`v3_beside_unmarked`, backend/database/conversation_disclosure.py), and a reader that does not know the field shows them.
+CARD_ROUTES = frozenset({
+    'GET /v1/conversations/{conversation_id}', 'GET /v1/dev/user/conversations', 'GET /v1/review/changes',
+    'POST /v1/mcp', 'POST /v1/mcp/sse',
+})
+
+
+def check_deletion_marks(manifest: str | None, routes: set[str]) -> None:
+    """No route sends an owner's deleted lines: its reader in the installed apid must leave them out."""
+    import yaml
+
+    if not (served := CARD_ROUTES & routes):
+        return
+    if not manifest:
+        raise ValueError(f'{sorted(served)} answer with conversations: pass --apid-manifest with the installed release')
+    pods = [d['spec']['template']['metadata'] for d in yaml.safe_load_all(manifest) if d and d.get('kind') == 'Deployment']
+    known = [set(((pod.get('annotations') or {}).get('omi.ai/deletion-marks') or '').split(', ')) for pod in pods]
+    if unread := sorted(served.difference(*known[:1]) if len(known) == 1 else served):
+        raise ValueError(f'the installed apid does not leave deleted lines out of {unread}: port the reader, name the '
+                         'route in templates/apid.yaml and install that release first')
 
 
 def check_upload_install(manifest: str | None, *, cards: bool = False) -> None:

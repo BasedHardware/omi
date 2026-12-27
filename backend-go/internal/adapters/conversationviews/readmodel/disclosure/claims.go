@@ -1,6 +1,7 @@
 package disclosure
 
 import (
+	"maps"
 	"slices"
 	"time"
 
@@ -38,6 +39,9 @@ type claims struct {
 	latest    time.Time                   // resolved recording and neighbouring deletion marker revisions
 	allowed   []window                    // the card's own time, and its owner's live neighbours'
 	removed   []window                    // deleted time
+	cleanOf   []any                       // the deletions the card's text was written again without
+	clean     []window                    // their part of removed
+	named     map[string]bool             // ids of deleted lines the card itself names
 	reach     []window                    // per recording, from its first claim of the card to its last
 	others    map[string][]map[string]any // other cards' claims, by card
 	elsewhere []map[string]any            // other live cards' claims without readable bounds
@@ -72,6 +76,9 @@ func (c *claims) add(cid string, src map[string]any, blocked bool) error {
 	for _, item := range deleted {
 		if err := c.remove(item); err != nil {
 			return err
+		}
+		if id, ok := item.(map[string]any)["conversation_id"].(string); ok && slices.Contains(c.cleanOf, any(id)) {
+			c.clean = append(c.clean, c.removed[len(c.removed)-1])
 		}
 	}
 	var mine []window
@@ -113,6 +120,41 @@ func (c *claims) remove(item any) error {
 	return err
 }
 
+// leaveOut is _unmarked: the deleted lines the card itself names, by id, or a whole time when their
+// words could not be read. A mark that says neither hides nothing: the living words must not go with it.
+func (c *claims) leaveOut(field any) {
+	c.named = map[string]bool{}
+	for _, item := range as[[]any](field) {
+		mark, known := as[map[string]any](item), false
+		for _, one := range as[[]any](mark["ids"]) {
+			if id, ok := validID(one); ok {
+				c.named[id], known = true, true
+			}
+		}
+		if cut, err := interval(mark["start"], mark["end"]); !known && err == nil {
+			c.removed = append(c.removed, cut)
+		}
+	}
+}
+
+// without is the card without the lines it names, and whether it stores one of them. Lines that were
+// not read, or not decoded, could still hold a named one.
+func (c *claims) without(row readmodel.Row) (readmodel.Row, bool) {
+	stored, ok := row["transcript_segments"].([]any)
+	if !ok {
+		return row, len(c.named) > 0
+	}
+	kept := slices.DeleteFunc(slices.Clone(stored), func(line any) bool {
+		return c.named[as[string](as[map[string]any](line)["id"])]
+	})
+	if len(kept) == len(stored) {
+		return row, false
+	}
+	row = maps.Clone(row)
+	row["transcript_segments"] = kept
+	return row, true
+}
+
 // neighbour applies another card's claims. A deletion marker can precede the removal of its
 // claims, so a marked card's time is deleted time. A line can straddle two live cards, which
 // hides nothing from the person who owns both.
@@ -140,6 +182,9 @@ func (c *claims) neighbour(held []map[string]any, deleted bool) error {
 // ownerText is _owner_text: a legacy card whose recordings do not name it keeps its text when
 // nothing known was deleted from its time, and nothing else.
 func (c *claims) ownerText(row readmodel.Row) (readmodel.Row, error) {
+	if _, named := c.without(row); named {
+		return nil, ErrHidden
+	}
 	if len(c.removed) > 0 {
 		card, ok := bounds(row)
 		if c.withheld || !ok || slices.ContainsFunc(c.removed, func(w window) bool { return reaches(row, card, w) }) {
@@ -170,19 +215,23 @@ func (c *claims) project(row readmodel.Row) (readmodel.Row, bool, error) {
 			cuts = append(cuts, cut)
 		}
 	}
-	owned := c.owned(card)
+	owned := joined(c.allowed, card)
 	if len(owned) == 0 {
 		return nil, false, ErrHidden
 	}
-	if len(cuts) == 0 && c.whole(row, card, owned) {
+	rest, named := c.without(row)
+	if len(cuts) == 0 && !named && c.whole(row, card, owned) {
 		return row, false, nil
 	}
-	reduced, err := cut(row, cuts, owned)
+	reduced, err := cut(rest, cuts, owned)
 	if err == nil {
+		if c.retold(row, reduced, card, cuts) {
+			reduced["structured"] = notes(row)
+		}
 		// A transient claim boundary must not outrank the complete card when the claim
 		// catches up. A deletion must replace an already cached copy of the full card.
 		if at, ok := instant(row["updated_at"]); ok {
-			if len(cuts) > 0 && c.latest.After(at) {
+			if (named || len(cuts) > 0) && c.latest.After(at) {
 				at = c.latest
 			}
 			reduced["updated_at"] = at
@@ -191,10 +240,34 @@ func (c *claims) project(row readmodel.Row) (readmodel.Row, bool, error) {
 	return reduced, true, err
 }
 
-// owned joins the allowed windows inside the card. Ownership is continuous across touching
-// claims; a gap is a boundary even when no stored word crosses it.
-func (c *claims) owned(card window) []window {
-	sorted := slices.Clone(c.allowed)
+// retold reports a card whose title and summary were written again without the words of every cut
+// that reaches it, with each stored line still shown.
+func (c *claims) retold(row, reduced readmodel.Row, card window, cuts []window) bool {
+	count := func(windows []window, w window) (n int) {
+		for _, other := range windows {
+			if other.start.Equal(w.start) && other.end.Equal(w.end) {
+				n++
+			}
+		}
+		return n
+	}
+	stored, ok := row["transcript_segments"].([]any)
+	if !ok {
+		return false
+	}
+	for _, w := range cuts {
+		if count(cuts, w) != count(c.clean, w) {
+			return false
+		}
+	}
+	return len(as[[]any](reduced["transcript_segments"])) == len(stored) &&
+		c.covers(card, joined(slices.Concat(c.allowed, c.clean), card))
+}
+
+// joined is _merged: the windows inside the card, as one where they touch. Ownership is continuous
+// across touching claims; a gap is a boundary even when no stored word crosses it.
+func joined(windows []window, card window) []window {
+	sorted := slices.Clone(windows)
 	slices.SortFunc(sorted, func(a, b window) int {
 		if order := a.start.Compare(b.start); order != 0 {
 			return order
@@ -226,6 +299,11 @@ func (c *claims) owned(card window) []window {
 // whole reports a card its recordings cover from end to end with nothing withheld: only then may
 // its title, summary and other stored derivatives be shown.
 func (c *claims) whole(row readmodel.Row, card window, owned []window) bool {
+	return c.covers(card, owned) && (noSpeech(row) || vouched(row["transcript_segments"], card, owned))
+}
+
+// covers reports windows that hold the card from end to end, with no recording withheld.
+func (c *claims) covers(card window, owned []window) bool {
 	if c.withheld || !owned[0].start.Equal(card.start) || !owned[len(owned)-1].end.Equal(card.end) {
 		return false
 	}
@@ -235,10 +313,7 @@ func (c *claims) whole(row readmodel.Row, card window, owned []window) bool {
 		}
 	}
 	// Joining across a pause needs a card no other conversation claims any part of.
-	if len(owned) > 1 && slices.ContainsFunc(c.elsewhere, func(claim map[string]any) bool { return touches(claim, card) }) {
-		return false
-	}
-	return noSpeech(row) || vouched(row["transcript_segments"], card, owned)
+	return len(owned) == 1 || !slices.ContainsFunc(c.elsewhere, func(claim map[string]any) bool { return touches(claim, card) })
 }
 
 // pause is _is_pause: each recording claims from its first line to its last, so the silence

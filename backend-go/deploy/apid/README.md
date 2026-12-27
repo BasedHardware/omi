@@ -89,6 +89,13 @@ unit that a live URL-map rule routes to apid. update-policy needs `updates`, and
 100 needs its route units. It also refuses an apid rule that matches no reviewed stage, since
 the units that rule needs are unknown. To drop a routed unit, first plan its routes to 0.
 
+It also refuses, as `plan` does, a release whose readers would show an owner's deleted lines. A
+deletion marks lines on the conversation beside it (`v3_beside_unmarked`), and only a reader that
+knows the field leaves them out. `CARD_ROUTES` names the routes that answer with a conversation's
+words; the pod annotation `omi.ai/deletion-marks` names the ones whose reader is ported. Add a route
+there together with its reader. MCP and the Developer list are not ported, so they stay at 0. A
+backend that writes the marks needs this apid first; on the way back the writer goes first.
+
 Install and rollback hold `prod-train`; the image publish does not.
 
 Firestore access is read-only. The canary route reads
