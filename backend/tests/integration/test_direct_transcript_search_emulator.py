@@ -328,6 +328,25 @@ def test_chat_resumes_before_a_row_whose_checks_do_not_fit(owner, monkeypatch, p
     assert seen == [f'c{i}' for i in range(25) if f'c{i}' not in lost]
 
 
+def test_chat_keeps_the_rows_read_before_time_runs_out(owner, monkeypatch):
+    client, uid, _ = owner
+    for index in range(3):
+        seed_transcript(owner, index, 0)
+    now = [100.0]
+    budget = ListReadBudget(deadline_monotonic=104, max_documents=50, clock=lambda: now[0], started_monotonic=100)
+    prepare = store.prepare_conversation_for_read
+
+    def slow(row, *args, **kwargs):
+        if row['id'] == 'c1':
+            now[0] = 103.5
+        return prepare(row, *args, **kwargs)
+
+    monkeypatch.setattr(store, 'prepare_conversation_for_read', slow)
+    page = store.read_transcript_search_page(uid, 'lastcanary', budget=budget, firestore_client=client)
+    assert [row.conversation['id'] for row in page.rows] == ['c0']
+    assert not page.exhausted and not page.unreadable and budget.truncated
+
+
 def test_exact_chat_search_can_reach_the_inline_tail(owner):
     _, uid, _ = owner
     seed_transcript(owner, 0, 57)
