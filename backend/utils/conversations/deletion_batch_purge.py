@@ -31,6 +31,7 @@ redrive delay and every waiting obligation was queued again).
 """
 
 import logging
+import os
 import statistics
 import time
 from contextlib import contextmanager
@@ -114,6 +115,36 @@ def settle_interrupted_delete(uid: str, conversation_id: str, scope: conversatio
         conversation_tombstones.settle_partial_erasure(uid, conversation_id, scope=scope)
     except Exception as error:  # noqa: BLE001 - the delete is done, only its obligation is left
         logger.warning('event=conversation_delete action=settle outcome=error exc=%s', type(error).__name__)
+
+
+def run_session_audio(job: str, generation: int) -> str:
+    from database import session_audio_purge_jobs
+    from utils.batch_pipeline.go_session_audio import erase_saved_audio
+    from utils.other.storage import sweep_originals
+
+    return session_audio_purge_jobs.run(job, generation, erase=erase_saved_audio, sweep_originals=sweep_originals)
+
+
+def run_source(job: str, generation: int) -> str:
+    return purge_jobs.run_source(job, generation, erase=_erase_owed_source)
+
+
+def _erase_owed_source(uid: str, parent: str, source: str) -> None:
+    """Resume just the claimed donor, leaving the former parent's other sources alone."""
+    from database import conversations_v3_backfill_runs
+    from utils.conversations.merge_conversations import erase_claimed_source
+    from utils.other import lake_wipe
+    from utils.other.storage import audio_packs, get_canonical_audio_bucket
+    from utils.speech_profile_deletion import delete_voice_samples_taught_from
+
+    lake_wipe.purge_conversation_lake_objects(uid, source)
+    if os.getenv('BUCKET_CANONICAL_AUDIO'):
+        audio_packs.delete_conversation(get_canonical_audio_bucket(), uid, source)
+    conversations_v3_backfill_runs.purge_conversation_priors(uid, [source], 'deleted')
+    voices = conversation_tombstones.erases_voice_samples(uid, parent)
+    erase_claimed_source(uid, source, voices)
+    if voices:
+        delete_voice_samples_taught_from(uid, [source])
 
 
 def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:

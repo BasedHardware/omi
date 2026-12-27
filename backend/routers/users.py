@@ -103,6 +103,7 @@ from utils.marketplace_reviewers import is_marketplace_reviewer
 from database.users import *
 from models.conversation import Conversation
 from models.geolocation import Geolocation, GeolocationInput, validated_geolocation_or_none
+from utils.conversations import deletion_batch_purge
 from utils.conversations.factory import deserialize_conversation, deserialize_conversations
 from models.other import Person, CreatePerson
 from typing import Optional
@@ -170,7 +171,6 @@ from utils.cloud_tasks import (
 from database import (
     batch_pipeline_conversation_purge_scans,
     conversation_batch_purge_jobs,
-    session_audio_purge_jobs,
     speaker_evidence_verification as evidence_verification,
 )
 from database.speaker_auto_enroll import NewerPrivacyChoiceSaved
@@ -210,7 +210,6 @@ from utils.other.storage import (
     get_speech_sample_signed_urls,
     delete_user_person_speech_samples,
     delete_user_person_speech_sample,
-    sweep_originals,
 )
 from utils.people_stats import apply_people_stats, collect_people_stats
 from utils.webhooks import button_event_webhook, webhook_first_time_setup
@@ -489,13 +488,9 @@ async def run_conversation_batch_purge(
             collection=conversation_batch_purge_jobs.PARTIAL_ERASURE_COLLECTION,
         )
     elif kind == 'session_audio':
-        from utils.batch_pipeline.go_session_audio import erase_saved_audio
-
-        run = functools.partial(session_audio_purge_jobs.run, erase=erase_saved_audio, sweep_originals=sweep_originals)
+        run = deletion_batch_purge.run_session_audio
     elif job_id.startswith(conversation_batch_purge_jobs.SOURCE_PREFIX):
-        from utils.conversations.merge_conversations import erase_owed_source
-
-        run = functools.partial(conversation_batch_purge_jobs.run_source, erase=erase_owed_source)
+        run = deletion_batch_purge.run_source
     else:
         run = batch_pipeline_conversation_purge_scans.run_job
     try:
