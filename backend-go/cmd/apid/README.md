@@ -116,11 +116,13 @@ allowlist before any client opens.
 | action-items | 18 | 8 | 8 | 1 | 1 |
 | app-installs | 2 | 0 | 0 | 0 | 0 |
 | app-keys | 3 | 1 | 1 | 0 | 0 |
+| app-notification | 1 | 0 | 0 | 0 | 0 |
 | app-oauth | 1 | 1 | 1 | 1 | 1 |
 | app-personas | 2 | 2 | 2 | 0 | 0 |
 | app-reauthorize | 1 | 0 | 0 | 0 | 0 |
 | app-removal | 1 | 0 | 0 | 0 | 0 |
 | app-summary | 3 | 1 | 1 | 1 | 1 |
+| app-tasks | 1 | 1 | 1 | 1 | 1 |
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |

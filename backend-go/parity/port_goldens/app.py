@@ -392,7 +392,13 @@ def _redis_changed(run: Run):
     before = _redis_state(run.fake_redis)
 
     def finish():
-        written = redis_changes(before, _redis_state(run.fake_redis))
+        after = _redis_state(run.fake_redis)
+        written = redis_changes(before, after)
+        if run.case.get('unit') == 'app-notification':
+            # A full persistent bucket only acquires an expiry on refusal.
+            for key, old in before.items():
+                if old['ttl'] == -1 and key in after and after[key]['ttl'] >= 0:
+                    written[key] = after[key]
         return json.loads(json.dumps(written).replace(run.project, PROJECT)) if written else None
 
     return finish
@@ -596,6 +602,19 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
             os.environ['LOCAL_DEVELOPMENT'] = 'false'
             auth.verify_id_token = Mock(side_effect=auth.InvalidIdTokenError('synthetic rejection'))
 
+        if unit == 'app-tasks':
+            # The SDK meter omits aggregation queries. Use the product billing ledger.
+            from database import action_items
+
+            original_count = action_items._count_query
+
+            def metered_count(*args, **kwargs):
+                count, billed = original_count(*args, **kwargs)
+                cost.add_firestore_operations(document_reads=billed)
+                return count, billed
+
+            action_items._count_query = metered_count
+
         if unit == 'app-keys' and when['method'] == 'POST':
             # Freeze only the route's two entropy sources. Python builds the label,
             # digest, response and stored document itself.
@@ -631,6 +650,27 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
 
             app_routes.safe_request_targets = targets
             app_routes.get_pinned_delivery_client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(setup))
+
+        if unit == 'app-notification':
+            from types import SimpleNamespace
+            from models import notification_message
+            from utils import notifications
+
+            notification_message.uuid = SimpleNamespace(uuid4=lambda: '00000000-0000-4000-8000-000000000007')
+
+            def send_each(messages):
+                responses = []
+                for message in messages:
+                    stub.calls.append({'lane': 'fcm', 'message': json.loads(str(message))})
+                    if message.token == 'gone':
+                        responses.append(SimpleNamespace(success=False, exception=SimpleNamespace(code='NOT_FOUND')))
+                    else:
+                        responses.append(SimpleNamespace(success=True))
+                if messages[0].notification.body == 'fail':
+                    raise RuntimeError('synthetic outage')
+                return SimpleNamespace(responses=responses)
+
+            notifications.messaging.send_each = send_each
 
         if unit == 'app-oauth':
             import base64

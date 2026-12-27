@@ -48,7 +48,12 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 	return []docstore.Accounting{{
 		Enabled: func(context.Context) bool { return true },
 		Read:    func(_, _, _ string, n int) { reads.Add(int64(n)) },
-		Write:   func(_, _, _ string) {},
+		ReadEstimate: func(_ string, n int) {
+			if strings.HasPrefix(id, "app-tasks-") {
+				reads.Add(int64(n))
+			}
+		},
+		Write: func(_, _, _ string) {},
 	}}
 }
 
@@ -88,7 +93,7 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 }
 
 func appCase(id string) bool {
-	for _, prefix := range []string{"app-installs-", "app-keys-", "app-oauth-", "app-personas-", "app-reauthorize-", "app-removal-"} {
+	for _, prefix := range []string{"app-installs-", "app-keys-", "app-notification-", "app-oauth-", "app-personas-", "app-reauthorize-", "app-removal-", "app-tasks-"} {
 		if strings.HasPrefix(id, prefix) {
 			return true
 		}

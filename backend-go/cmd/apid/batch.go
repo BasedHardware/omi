@@ -173,14 +173,14 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 			return nil, err
 		}
 	}
-	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: mcpScope(meter.Scope), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: appScope(mcpScope(meter.Scope)), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: make([]byte, 32), QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}
 	// crypto/rand.Read always fills its buffer or terminates the process.
 	_, _ = rand.Read(cfg.LogSalt)
 	if err = b.configureProxies(&cfg, opt); err != nil {
 		return nil, err
 	}
-	server, err := apix.New(cfg, auth, b, b, b.metrics, clock.System{}, slog.Default())
+	server, err := apix.New(cfg, auth, appsstore.AppGate{Gate: b}, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
 	}
@@ -389,7 +389,7 @@ func (b *batch) configureRegistryAuth(auth apix.Authenticators, names []string, 
 			return err
 		}
 	}
-	b.configureMCPAuth(auth, names)
+	b.configureRouteAuth(auth, names)
 	return b.configureAuth(auth, project)
 }
 

@@ -32,6 +32,24 @@
         "POST /v1/apps/{app_id}/keys"
       ]
     },
+    "app-notification": {
+      "python_sources": [
+        "backend/routers/integration.py",
+        "backend/models/app.py",
+        "backend/models/notification_message.py",
+        "backend/utils/apps.py",
+        "backend/utils/app_account_access.py",
+        "backend/database/apps.py",
+        "backend/database/redis_db.py",
+        "backend/database/account_deletion_marker.py",
+        "backend/utils/notification_dispatch.py",
+        "backend/utils/notifications.py",
+        "backend/database/notifications.py"
+      ],
+      "routes": [
+        "POST /v2/integrations/{app_id}/notification"
+      ]
+    },
     "app-oauth": {
       "python_sources": [
         "backend/routers/oauth.py",
@@ -99,6 +117,23 @@
         "DELETE /v1/summary-app-ids/{app_id}",
         "GET /v1/summary-app-ids",
         "POST /v1/summary-app-ids/{app_id}"
+      ]
+    },
+    "app-tasks": {
+      "python_sources": [
+        "backend/routers/integration.py",
+        "backend/models/integrations.py",
+        "backend/utils/action_item_visibility.py",
+        "backend/utils/apps.py",
+        "backend/database/apps.py",
+        "backend/database/action_items.py",
+        "backend/database/redis_db.py",
+        "backend/database/conversation_markers.py",
+        "backend/utils/app_account_access.py",
+        "backend/database/account_deletion_marker.py"
+      ],
+      "routes": [
+        "GET /v2/integrations/{app_id}/tasks"
       ]
     },
     "conversations-read": {

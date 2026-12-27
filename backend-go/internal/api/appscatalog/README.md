@@ -135,11 +135,54 @@ FIREBASE_PROJECT_ID to match Python. Keep signed plugin setups on Python.
 The install unit refuses OMI_PLUGIN_TRANSPORT_JSON when nonempty. Check
 the 1 MiB provider response limits and app_enabled metrics before rollout.
 
+### Integration tasks and notifications
+
+Both units are opt-in and absent from deployment lists. App authentication
+applies only to their exact method and path. All other developer requests
+keep the existing authenticator. Check the app key, cached creator when
+present, current registration, eligibility and installation. Only a successful
+viewer fence can satisfy the gate for that request and owner.
+
+For app-tasks, read the page in the viewer transaction after checking
+read_tasks. Preserve Firestore stream order on ties, with open items before
+legacy items. Follow Python's two aggregation probes for unfiltered legacy
+rows. Apply source tombstones after paging, so pages may be short. A locked
+numeric description can raise a 500 before Python's per-row validation.
+The Go projection includes only TaskItem fields.
+
+For app-notification, validate the registration before checking installation.
+Consume the successful viewer write fence once after admission. Keep Redis
+outside Firestore retries and check the recipient again on device lookup.
+Reserve up to ten sends per app and viewer per UTC hour. Repair a missing
+bucket expiry even on a 429. Keep the reservation
+on dispatch failure. Check sequential FCM delivery latency before rollout
+(ten seconds per request, at most 500 tokens). Replay uses a local server
+and compares the platform envelopes and refused-token cleanup.
+
+Use the archive commands above with app-tasks or app-notification, then run
+
+```bash
+./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh go test -count=1 -v ./cmd/apidreplay -run 'TestApp(Notification|Tasks)Python$'
+```
+
+Replay fails if any request exceeds Python's measured Firestore reads.
+The 71 task cases used 505 Go reads and 624 Python reads, including the
+aggregation estimates. The 37 notification cases used 215 and 287.
+A cold request with one task used 8 and 10, and one device used 7 and 10.
+A stale creator plus refused token used 13 in both implementations.
+
+Grant Firestore reads for registrations, hashed api_keys, creator and
+viewer markers, testers, drafts, action_items, conversations and tombstones.
+Check action_items indexes for completed and conversation_id equality
+with due_at ascending or created_at descending. Notifications also require
+user and fcm_tokens reads, token lookup and refused device deletion,
+FIRESTORE_PROJECT, ADC with cloudmessaging.messages.create and outbound
+FCM access. Redis needs GET and SISMEMBER plus EVAL, TTL, INCR and EXPIRE
+for the notification counter. Neither route uses Postgres.
+
 ### Routes retained by Python
 
-The task list needs an admission fence decision to meet the read budget.
 Thumbnail multipart errors require parsing before account admission. Token
-exchange already spends the available reads before a second account check.
-The pending queue model accepts undeclared fields. Review writes need a
-compatible cold-cache rebuild and reply delivery. Integration notifications
-need dispatch reservations and the hourly limiter's response headers.
+exchange would exceed the read budget with the current install fence and
+deletion detail lookup. The pending queue model accepts undeclared fields.
+Review writes await agreement on reply lifecycle semantics.

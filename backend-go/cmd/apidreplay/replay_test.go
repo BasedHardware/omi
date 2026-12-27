@@ -66,12 +66,14 @@ type outcome struct {
 	Headers        map[string]string `json:"headers"`
 	Body           any               `json:"body"`
 	FirestoreAfter map[string]any    `json:"firestore_after"`
+	Effects        []any             `json:"effects"`
 	RedisChanged   map[string]any    `json:"redis_changed"`
 }
 
 // env is what a unit is built from: one emulator project and the test Redis, or an
 // unreachable one when the case has given.redis_down.
 type env struct {
+	Effects   []any
 	Variables map[string]string
 	Docs      *docstore.Store
 	Redis     *redisx.Client
@@ -133,8 +135,8 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 	t.Helper()
 	ctx := t.Context()
 	uid := redistest.Unique(t, caseUID+"-")
-	// Signed continuations are bound to the recorded owner.
-	if route == "/v3/memories" || route == "/v3/memories/ledger-history" {
+	// Signed continuations and push collapse tags are bound to the recorded owner.
+	if route == "/v3/memories" || route == "/v3/memories/ledger-history" || route == "/v2/integrations/consumer/notification" {
 		uid = caseUID
 	}
 	raw = renameOwner(raw, uid)
@@ -181,6 +183,8 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 		globalKeys = []string{seedAppSummary(t, rdb, c)}
 	case strings.HasPrefix(c.ID, "app-removal-"):
 		globalKeys = reserveCatalogKeys(t, rdb)
+	case strings.HasPrefix(c.ID, "app-notification-") || strings.HasPrefix(c.ID, "app-tasks-"):
+		globalKeys = reserveAppKeys(t, rdb, []string{"apps:projection:v2:consumer"})
 	case strings.HasPrefix(c.ID, "app-reauthorize-"):
 		globalKeys = reserveAppKeys(t, rdb, []string{"mcp_oauth_state:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"})
 	}
@@ -197,7 +201,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 		}
 	}
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
+	e := env{Effects: c.Then.Effects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
 	for _, option := range options {
 		option(&deps)
@@ -210,7 +214,11 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 
 	started := clock.System{}.Now()
 	got := httptest.NewRecorder()
-	kit.Handler().ServeHTTP(got, request(t, c))
+	req := request(t, c)
+	if strings.HasPrefix(c.ID, "app-notification-") || strings.HasPrefix(c.ID, "app-tasks-") {
+		req = integrationRequest(req)
+	}
+	kit.Handler().ServeHTTP(got, req)
 	redisAfter := ownerKeys(ctx, t, rdb, uid, globalKeys...)
 	finished := clock.System{}.Now()
 	after := emulator.dump(t)
@@ -232,7 +240,17 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
 	}
 	diffKeyed(t, "document", opaqueTokens(in.mask(changed(t, before, after))), opaqueTokens(normal(t, want.FirestoreAfter)), nil)
-	written := strings.ReplaceAll(compact(t, redisChanges(t, redisBefore, redisAfter)), project, projectMark)
+	delta := redisChanges(t, redisBefore, redisAfter)
+	if strings.HasPrefix(c.ID, "app-notification-") {
+		for key, entry := range redisAfter {
+			old, persistent := asObject(redisBefore[key])["ttl"].(int64)
+			now, expiring := asObject(entry)["ttl"].(int64)
+			if persistent && old == -1 && expiring && now >= 0 {
+				delta[key] = entry
+			}
+		}
+	}
+	written := strings.ReplaceAll(compact(t, delta), project, projectMark)
 	diffKeyed(t, "redis key", in.mask(normal(t, json.RawMessage(written))), normal(t, want.RedisChanged), sameRedisEntry)
 	if t.Failed() {
 		t.Logf("shell log:\n%s", kit.Logs())
