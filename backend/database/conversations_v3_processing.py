@@ -1305,7 +1305,7 @@ def park_backfill_processing(uid, cid, token, prior, *, firestore_client=None):
     run_preloaded_transaction_with_contention_retry(client, park)
 
 
-def settle_backfill_processing(uid, cid, *, token, failed, max_attempts, firestore_client=None):
+def settle_backfill_processing(uid, cid, *, token, revision, failed, max_attempts, firestore_client=None):
     """Clear the backfill notes marker once the live processing writer settled the row.
 
     A raised attempt parks the row (never left on the live sweep's v3_process_pending) and retries
@@ -1322,6 +1322,11 @@ def settle_backfill_processing(uid, cid, *, token, failed, max_attempts, firesto
             return 'absent'
         lease = leases.lease_ref(client, uid, 'summary-' + cid).get(transaction=tx).to_dict() or {}
         if lease.get('token') != token or not lease.get('until') or lease['until'] <= datetime.now(timezone.utc):
+            return 'busy'
+        # Grouping can replace the transcript between processing and this acknowledgement.
+        if row.get('sync_content_revision') != revision:
+            if row.get('v3_process_pending'):
+                tx.update(ref, {'v3_process_pending': False})
             return 'busy'
         if not failed and not row.get('v3_process_pending'):
             tx.update(ref, {'v3_backfill_process_pending': False})

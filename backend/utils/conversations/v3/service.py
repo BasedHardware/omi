@@ -3362,6 +3362,7 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
                 uid,
                 row['id'],
                 token=token,
+                revision=row.get('sync_content_revision'),
                 failed=failed,
                 max_attempts=BACKFILL_NOTES_ATTEMPTS,
             )
