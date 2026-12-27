@@ -224,8 +224,6 @@ def dedupe_and_merge_segments(existing: list[Any], incoming: list[dict[str, Any]
     merged = [dict(line) for line in existing if isinstance(line, dict)]
     seen = {_segment_dedupe_key(line) for line in merged}
     for raw in incoming:
-        if not isinstance(raw, dict):
-            continue
         text = str(raw.get('text') or '').strip()
         if not text:
             continue
