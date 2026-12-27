@@ -22,8 +22,6 @@ from services import app_review_config_lifecycle as lifecycle
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.other import endpoints as endpoint_utils
 
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
-
 NOW = datetime(2026, 11, 12, 12, 0, tzinfo=timezone.utc)
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 APP_ROOT = BACKEND_ROOT.parent / 'app' / 'scripts'
@@ -416,7 +414,7 @@ def test_app_review_alert_metrics_are_scraped_and_use_the_unmuted_paging_receive
     inventory = json.loads((BACKEND_ROOT / 'charts/monitoring/metric-inventory.prod.json').read_text())
     assert app_review_metrics <= set(inventory['declared_metrics'])
     for profile in ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'):
-        scrape_config = load_cloud_run_gmp(BACKEND_ROOT / 'deploy' / profile)
+        scrape_config = yaml.safe_load((BACKEND_ROOT / 'deploy' / profile).read_text())
         relabels = scrape_config['spec']['endpoints'][0]['metricRelabeling']
         for metric in app_review_metrics:
             labels = {'__name__': metric}

@@ -1351,7 +1351,12 @@ def count_retained_raw_conversation_objects(uid: str, conversation_id: str) -> i
 
 
 def delete_conversation_audio_files(
-    uid: str, conversation_id: str, *, merged_into: str | None = None, keep_shared_originals: bool = False
+    uid: str,
+    conversation_id: str,
+    *,
+    merged_into: str | None = None,
+    keep_shared_originals: bool = False,
+    owner_delete: bool = False,
 ) -> None:
     """Purge canonical and derived conversation objects, including old generations."""
     if os.getenv('BUCKET_CANONICAL_AUDIO') and merged_into:
@@ -1362,7 +1367,7 @@ def delete_conversation_audio_files(
     bucket_names = {private_cloud_sync_bucket, os.getenv('BUCKET_AUDIO_DERIVED', '').strip()}
     blocked: dict[tuple[str, str, int], str] = {}
     unverified = 0
-    unanswered = None
+    originals: str | Exception = ''
     for bucket_name in filter(None, bucket_names):
         bucket = _get_storage_client().bucket(bucket_name)
         for prefix in ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox'):
@@ -1380,12 +1385,13 @@ def delete_conversation_audio_files(
                 tolerate_object_races=False,
             )
         if bucket_name == private_cloud_sync_bucket:
-            unanswered = audio_purge.delete_linked_originals(
+            originals = audio_purge.delete_linked_originals(
                 bucket,
                 uid,
                 conversation_id,
                 real_gcs=uses_real_gcs_bucket(bucket),
                 keep_shared=keep_shared_originals,
+                owner_delete=owner_delete,
             )
         invalidate_pack_index(bucket, uid, conversation_id)
     if blocked:
@@ -1404,8 +1410,8 @@ def delete_conversation_audio_files(
 
         delete_conversation_routes(uid, conversation_id)
         invalidate_pack_index(get_private_cloud_sync_bucket(), uid, conversation_id)
-    if unanswered is not None:
-        raise unanswered
+    if isinstance(originals, Exception):
+        raise originals
 
 
 def delete_conversation_chunks(uid: str, conversation_id: str) -> None:
@@ -3250,8 +3256,21 @@ def audio_purge_gate(uid: str):
     )
 
 
+def sweep_originals(uid, cid, allowed):
+    with audio_purge_gate(uid):
+        if not allowed():
+            return 'unowned'
+        bucket = get_private_cloud_sync_bucket()
+        return audio_purge.delete_linked_originals(bucket, uid, cid, real_gcs=uses_real_gcs_bucket(bucket), replay=True)
+
+
 def delete_privacy_conversation_audio(
-    uid: str, conversation_id: str, *, source_ids: List[str] | None = None, keep_shared_originals: bool = False
+    uid: str,
+    conversation_id: str,
+    *,
+    source_ids: List[str] | None = None,
+    keep_shared_originals: bool = False,
+    owner_delete: bool = False,
 ) -> None:
     """Keep the account fenced across pack rewrites and replayable prefix deletes."""
     with audio_purge_gate(uid):
@@ -3260,4 +3279,6 @@ def delete_privacy_conversation_audio(
             for cid in {conversation_id, *(source_ids or [])}:
                 audio_packs.delete_conversation(canonical, uid, cid)
         with delegated_audio_prefixes(uid) if not os.getenv('OMI_LOCAL_STORAGE_ROOT') else nullcontext():
-            delete_conversation_audio_files(uid, conversation_id, keep_shared_originals=keep_shared_originals)
+            delete_conversation_audio_files(
+                uid, conversation_id, keep_shared_originals=keep_shared_originals, owner_delete=owner_delete
+            )

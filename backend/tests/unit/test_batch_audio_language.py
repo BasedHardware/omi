@@ -13,8 +13,6 @@ from utils.batch_pipeline import intake_support
 from utils.stt import batch_language as lid
 from utils.stt import pre_recorded as stt
 
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
-
 SHORT_FALSE_PERMISSIONS = json.loads(Path(__file__).with_name('fixtures').joinpath('batch_short_lid.json').read_text())[
     'cases'
 ]
@@ -411,10 +409,11 @@ def test_old_primary_language_hint_cannot_impersonate_audio_detection():
 def test_language_metrics_survive_the_actual_sync_export_allowlist():
     import re
     from pathlib import Path
+    import yaml
     from utils.batch_pipeline.language_metrics import ROUTES, SAMPLE_WINDOWS
 
     source = Path(__file__).parents[3] / 'backend/deploy/cloud_run_gmp_sync.yaml'
-    relabeling = load_cloud_run_gmp(source)['spec']['endpoints'][0]['metricRelabeling']
+    relabeling = yaml.safe_load(source.read_text())['spec']['endpoints'][0]['metricRelabeling']
     keep = next(rule['regex'] for rule in relabeling if rule['action'] == 'keep')
     for collector in (ROUTES, SAMPLE_WINDOWS, lid.DETECTIONS, lid.PROBE_SECONDS):
         assert re.fullmatch(keep, collector._name + '_total')
@@ -425,10 +424,11 @@ def test_language_metrics_survive_the_actual_sync_export_allowlist():
 
 def test_language_gate_and_vendor_guard_metrics_survive_the_sync_export_allowlist():
     import re
+    import yaml
     from utils.stt import language_gate, vendor_guard
 
     source = Path(__file__).parents[3] / 'backend/deploy/cloud_run_gmp_sync.yaml'
-    relabeling = load_cloud_run_gmp(source)['spec']['endpoints'][0]['metricRelabeling']
+    relabeling = yaml.safe_load(source.read_text())['spec']['endpoints'][0]['metricRelabeling']
     keep = next(rule['regex'] for rule in relabeling if rule['action'] == 'keep')
     for counter in (
         language_gate.SELF_REQUESTS,

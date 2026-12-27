@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from google.api_core.exceptions import ServiceUnavailable
 
 from database import archive_links, audio_purge, conversation_batch_purge_jobs as purge_jobs
+from database import session_audio_purge_jobs as jobs
 from routers import conversations
 from tests.unit.test_conversation_delete_accept import (  # noqa: F401 -- cascade, gate_client and plane are fixtures
     GATE_PATH,
@@ -28,10 +29,11 @@ from utils.other import storage
 ORIGINAL = f'raw-mobile-batch/{UID}/original'
 
 
-@pytest.fixture
-def stored(plane, cascade, monkeypatch):  # noqa: F811
+@pytest.fixture(params=[True, False], ids=['link cleanup on', 'link cleanup off'])
+def stored(request, plane, cascade, monkeypatch):  # noqa: F811
     """The originals in the bucket. ``c1`` took in ``merged``, as an automatic merge does it."""
-    items, regional, by_hand = {}, [], {}
+    monkeypatch.setenv('AUDIO_LINK_CLEANUP_ENABLED', str(request.param).lower())
+    items, regional, by_hand, owed = {}, [], {}, []
     buckets = {name: MagicMock() for name in ('private', 'regional')}
     buckets['private'].list_blobs.side_effect = lambda *, prefix, **_: [
         item for name, item in items.items() if prefix in name
@@ -43,8 +45,9 @@ def stored(plane, cascade, monkeypatch):  # noqa: F811
     monkeypatch.setattr(storage, '_get_storage_client', lambda: MagicMock(bucket=buckets.get))
     monkeypatch.setattr(storage, 'canonical_regional_bucket', lambda: 'regional')
     monkeypatch.setattr('database.raw_live_route_writes.delete_conversation_routes', MagicMock())
-    monkeypatch.setattr(storage, 'invalidate_pack_index', lambda *_: None)
     monkeypatch.setattr(audio_purge, 'get_firestore_client', lambda: plane)
+    monkeypatch.setattr(archive_links, 'open_paths', lambda uid: set())
+    monkeypatch.setattr(jobs, 'owe_originals', lambda uid, cid, outcome: owed.append((cid, outcome)))
     monkeypatch.setattr(archive_links, 'manual_target', lambda client, uid, cid, tx: by_hand.get(cid))
     monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', storage.delete_privacy_conversation_audio)
     for name in (
@@ -57,15 +60,13 @@ def stored(plane, cascade, monkeypatch):  # noqa: F811
         'retraction_can_be_skipped',
     ):
         monkeypatch.setattr(merge_conversations, name, MagicMock())
-    rows = merge_conversations.conversations_db
-    for name in ('delete_conversation_photos', 'delete_pipeline_ledger_row'):
-        monkeypatch.setattr(rows, name, MagicMock())
-    monkeypatch.setattr(
-        rows, 'delete_conversation', lambda uid, cid, **_: plane.docs.pop(_conversation_path(cid), None)
-    )
-    monkeypatch.setattr(
-        rows, 'get_conversation_raw_snapshot', lambda uid, cid, **_: plane.docs.get(_conversation_path(cid))
-    )
+    for name, fake in {
+        'delete_conversation_photos': MagicMock(),
+        'delete_pipeline_ledger_row': MagicMock(),
+        'delete_conversation': lambda uid, cid, **_: plane.docs.pop(_conversation_path(cid), None),
+        'get_conversation_raw_snapshot': lambda uid, cid, **_: plane.docs.get(_conversation_path(cid)),
+    }.items():
+        monkeypatch.setattr(merge_conversations.conversations_db, name, fake)
     monkeypatch.setattr(
         conversations,
         'delete_conversation_and_frame_evidence',
@@ -84,7 +85,7 @@ def stored(plane, cascade, monkeypatch):  # noqa: F811
         items[ORIGINAL] = item
         return items
 
-    put.regional, put.by_hand = regional, by_hand
+    put.regional, put.by_hand, put.owed, put.link_cleanup = regional, by_hand, owed, request.param
     return put
 
 
@@ -103,8 +104,12 @@ def stored(plane, cascade, monkeypatch):  # noqa: F811
 def test_a_delete_takes_the_original_unless_another_conversation_has_words_of_it(
     stored, plane, cascade, road, sent_to, final, kept  # noqa: F811
 ):
-    """A merged conversation is gone, and so is the row that said where it went, when the purge asks."""
+    """A merged conversation is gone, and so is the row that said where it went, when the purge asks.
+
+    With the link cleanup on, the owner's own delete keeps whatever another final link names, and says so in its row.
+    """
     items = stored(sent_to, final)
+    owners_own = stored.link_cleanup and sent_to == 'c1'
     if road == 'behind another delete':
         plane.docs[GATE_PATH] = _gate_doc()
     query = '' if road == 'without cascade' else '?cascade=true'
@@ -115,8 +120,9 @@ def test_a_delete_takes_the_original_unless_another_conversation_has_words_of_it
     _drain_erasures(plane, cascade, passes=2)
 
     assert not {_conversation_path('c1'), _conversation_path('merged')} & set(plane.docs)
-    assert _erasure(plane, 'c1') is None, 'nothing is owed any more'
-    assert (ORIGINAL in items) is kept
+    assert _erasure(plane, 'c1') is None, 'nothing else is owed any more'
+    assert (ORIGINAL in items) is (kept or owners_own)
+    assert set(stored.owed) == ({('c1', 'shared')} if owners_own else set())
 
 
 @pytest.fixture

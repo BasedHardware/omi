@@ -959,10 +959,12 @@ Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive
 - `paused` counts a run that skipped `audio_purges` because `CONVERSATIONS_V3_AUDIO_PURGE_PAUSED`
   is on, its default. `v3_audio_purge_pending` stays set, holds are untouched and
   `omi_conversations_v3_audio_purges_total{outcome="erased"}` stops growing. The same switch makes
-  a conversation delete leave an upload original that names other conversations in its
-  `conversation_ids` or `final_conversation_ids`; these lists and the deletion tombstone say what is
-  owed. A final link to a conversation that was merged with the deleted one, or that its owner deleted
-  too, does not count. Account erasure and operator erasures ignore the switch. To resume, set it to
+  the cleanup of a merge, and a conversation delete while `AUDIO_LINK_CLEANUP_ENABLED` is off, leave an
+  upload original that names other conversations in its `conversation_ids` or `final_conversation_ids`;
+  these lists and the deletion tombstone say what is owed. A final link to a conversation that was
+  merged with this one, or that its owner deleted too, does not count. An owner's delete with that
+  switch on follows the [archive link cleanup](../listen_pusher_pipeline/sync-and-recovery.md#archive-link-cleanup).
+  Account erasure and operator erasures ignore the pause. To resume, set it to
   `false` on backend, backend-sync and backend-integration. The next sweep runs every owed purge.
   Shared originals do not resume by themselves.
 

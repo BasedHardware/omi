@@ -177,6 +177,7 @@ def test_live_sweep_renews_across_every_prefix(db, monkeypatch):
 @pytest.mark.parametrize('kept', [True, False])
 def test_a_delete_can_leave_an_original_that_other_conversations_are_linked_to(db, monkeypatch, kept):
     """Without the option, as account erasure and operator erasures call it, every linked original goes."""
+    monkeypatch.setenv('AUDIO_LINK_CLEANUP_ENABLED', 'false')
     links = {
         'chunks/owner/c/pack': None,
         'chunks/owner/other/pack': None,
@@ -254,6 +255,7 @@ def test_an_original_is_only_left_when_another_conversation_may_need_it(metadata
         ('["c", "merged elsewhere"]', True),
         ('["c", "round"]', True),
         ('["c", "deleted too"]', False),
+        ('["c", "merged, then deleted"]', False),
         ('["c", "deleted too", "other"]', True),
         ('["c", "removed by a merge"]', True),
         ('["c", "unknown"]', True),
@@ -265,6 +267,7 @@ def test_an_original_is_only_left_when_another_conversation_may_need_it(metadata
 def test_the_conversations_that_got_words_of_an_original_count(db, monkeypatch, final, kept):
     """It was sent to this one, and its words can have gone to another one too."""
     into = {'merged': 'c', 'merged twice': 'merged', 'merged elsewhere': 'other', 'round': 'round'}
+    into['merged, then deleted'] = 'deleted too'
     db.rows.update({('users', UID, 'conversations', cid): {'sync_merged_into': end} for cid, end in into.items()})
     db.rows['users', UID, 'conversations', 'other'] = {'status': 'completed'}
     db.rows['users', UID, 'conversations', 'c'] = {'deleted': True}
