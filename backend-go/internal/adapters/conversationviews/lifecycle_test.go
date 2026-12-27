@@ -17,14 +17,14 @@ func TestLifecycleFolderKeep(t *testing.T) {
 	s := New(b.Store, crypt.New(""))
 	call := apitest.CallForTest(t, ownerID)
 	for _, verdict := range []string{"keep", "discard"} {
-		seedDetail(t, b, verdict, map[string]any{"status": "completed", "folder_id": "work", "discarded": false,
+		seedDetail(t, b, verdict, map[string]any{"started_at": nil, "finished_at": nil, "status": "completed", "folder_id": "work", "discarded": false,
 			"relevance_decision": map[string]any{"verdict": verdict, "decided_by": "rule", "reason": "mic_check"}})
 	}
 	views, err := s.InFolder(t.Context(), call, "work", folders.Page{Limit: 5})
 	if err != nil || len(views) != 1 {
 		t.Fatalf("folder: %+v %v", views, err)
 	}
-	if body, ok := views[0].Body.(map[string]any); !ok || body["id"] != "keep" {
+	if folderObject(t, views[0])["id"] != "keep" {
 		t.Fatalf("folder: %+v %v", views, err)
 	}
 }

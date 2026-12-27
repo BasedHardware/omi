@@ -447,6 +447,7 @@ def tombstone_and_delete_empty_conversation(
                                 'lifecycle_phase': 'discarded',
                                 'lifecycle_sequence': int(session.get('lifecycle_sequence') or 0) + 1,
                                 'updated_at': updated_at,
+                                'empty_row_removed_at': updated_at,
                             },
                         )
         if deleted_conversation is not None:

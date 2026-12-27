@@ -196,3 +196,11 @@ async def test_unrelated_speech_after_a_published_card_gets_its_own_outline(
     first, second = derived(strict)
     assert first['structured']['title'] == 'Kitchen' and second['v3_recording_ids'] == ['b']
     assert (second['structured']['title'], second['structured']['overview']) == (title, overview)
+
+
+def test_matching_topic_titles_do_not_share_overviews_or_people():
+    first = entry(title='Planning', line='First agenda.', people=['A'])
+    last = entry(21, title='Planning', line='Second agenda.', people=['A', 'B'])
+    before, _, after = fragments(first, last)
+    assert after == ('Planning', 'Second agenda.', ['A', 'B'])
+    assert before == ('Planning', 'First agenda.', ['A'])

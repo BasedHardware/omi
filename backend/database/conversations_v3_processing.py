@@ -1149,6 +1149,12 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
         if conversation_tombstoned(tx, client, uid, row['id']):
             tx.update(ref, {'v3_process_pending': False, 'tile_state': 'done', 'summary_retryable': False})
             return 'terminal'
+        # The backfill page is scanned before taking this conversation's lease.
+        if row.get('v3_backfill_process_pending') and (
+            not current.get('v3_backfill_process_pending')
+            or current.get('sync_content_revision') != row.get('sync_content_revision')
+        ):
+            return False
         # A queued worker may have read before repair or before a user explicitly retried.
         if bool(current.get('v3_quiet_repair')) != bool(row.get('v3_quiet_repair')):
             return False
@@ -1172,6 +1178,9 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             else 0
         )
         if attempts >= 2:
+            # Exhaustion belongs to the revision scanned by this worker.
+            if current.get('sync_content_revision') != row.get('sync_content_revision'):
+                return False
             exhausted = failure_patch(retryable=bool(row.get('transcript_segments')), reason='attempts_exhausted')
             tx.update(ref, exhausted)
             failed_row.update({'id': row['id'], 'backfilled': current.get('backfilled'), **exhausted})
@@ -1296,7 +1305,7 @@ def park_backfill_processing(uid, cid, token, prior, *, firestore_client=None):
     run_preloaded_transaction_with_contention_retry(client, park)
 
 
-def settle_backfill_processing(uid, cid, *, failed, max_attempts, firestore_client=None):
+def settle_backfill_processing(uid, cid, *, token, revision, failed, max_attempts, firestore_client=None):
     """Clear the backfill notes marker once the live processing writer settled the row.
 
     A raised attempt parks the row (never left on the live sweep's v3_process_pending) and retries
@@ -1311,6 +1320,14 @@ def settle_backfill_processing(uid, cid, *, failed, max_attempts, firestore_clie
         row = snapshot.to_dict() or {}
         if not snapshot.exists or not python_owns_finalization(row) or not row.get('v3_backfill_process_pending'):
             return 'absent'
+        lease = leases.lease_ref(client, uid, 'summary-' + cid).get(transaction=tx).to_dict() or {}
+        if lease.get('token') != token or not lease.get('until') or lease['until'] <= datetime.now(timezone.utc):
+            return 'busy'
+        # Grouping can replace the transcript between processing and this acknowledgement.
+        if row.get('sync_content_revision') != revision:
+            if row.get('v3_process_pending'):
+                tx.update(ref, {'v3_process_pending': False})
+            return 'busy'
         if not failed and not row.get('v3_process_pending'):
             tx.update(ref, {'v3_backfill_process_pending': False})
             # The live writers settled it: notes written, or a terminal failure (attempts exhausted).

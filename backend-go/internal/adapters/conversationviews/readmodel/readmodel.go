@@ -48,7 +48,7 @@ type TranscriptForm string // "absent" | "inline" ([]any) | "compressed" ([]byte
 // TranscriptOutcome is what Python's read path does with that form.
 type TranscriptOutcome string // "ok" | "empty" (Python writes []) | "dropped" (Python pops the key)
 //                              | "row_absent" (TranscriptBlobAbsent: the row reads as None)
-//                              | "unavailable" (Python raises; Go answers 500)
+//                              | "unavailable" (pointer failure or a non-list left for validation)
 //                              | "unprovable" (Go cannot reproduce Python's decode; ErrUnprovable, a counted 503)
 
 // Transcript is a decoded transcript_segments value and what the read path does with it.
@@ -56,6 +56,9 @@ type Transcript struct {
 	Form     TranscriptForm
 	Outcome  TranscriptOutcome
 	Segments []any
+	// NonList is the non-list value Python retains until redaction and validation.
+	// Only a non-pointer "unavailable" result sets it.
+	NonList any
 	// PartEnds is Python's MultipartSegments.part_ends: the cumulative, exclusive end index
 	// in Segments of each stored part, in manifest order. Only the multipart form sets it;
 	// speaker_grouping_storage.reveal_segments applies its sidecar limits per part.

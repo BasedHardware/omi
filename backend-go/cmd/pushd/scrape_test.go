@@ -39,13 +39,6 @@ func TestPythonMetricsRoute(t *testing.T) {
 		s.routes(t.Context()).ServeHTTP(rec, req)
 		response := rec.Result()
 		closeBody(t, response)
-		// Go services allow the chart scraper when no secret is configured.
-		if tc.Secret == "" {
-			if rec.Code != http.StatusOK {
-				t.Errorf("case %d: unauthenticated scrape returned %d", i, rec.Code)
-			}
-			continue
-		}
 		if rec.Code != tc.Status || response.Header.Get("Content-Type") != tc.Media {
 			t.Errorf("case %d: status %d, media %q", i, rec.Code, rec.Header().Get("Content-Type"))
 			continue
@@ -60,8 +53,8 @@ func TestPythonMetricsRoute(t *testing.T) {
 	}
 }
 
-func TestMetricsWithoutSecret(t *testing.T) {
-	for _, mode := range []string{modeShadow, "mirror", modeServe} {
+func TestShadowMetricsWithoutSecret(t *testing.T) {
+	for _, mode := range []string{modeShadow, "mirror"} {
 		cfg := testConfig()
 		cfg.mode = mode
 		if mode == "mirror" {

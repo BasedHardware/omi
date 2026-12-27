@@ -18,11 +18,13 @@ def documents(*options):
 def test_opt_in_and_rollback():
     assert all(NAME not in name for _, name in documents())
     assert render(*ENABLE, '--set', 'audioSaver.serviceAccountName=batch-pipeline-worker').returncode != 0
-    for replicas in (0, 1):
+    assert render(*ENABLE, '--set', 'audioSaver.replicas=7').returncode != 0
+    assert render(*ENABLE, '--set', 'audioSaver.parallel=9').returncode != 0
+    for replicas in (0, 1, 6):
         docs = documents(*ENABLE, '--set', f'audioSaver.replicas={replicas}')
         spec = docs['Deployment', NAME]['spec']
         env = {entry['name']: entry.get('value') for entry in spec['template']['spec']['containers'][0]['env']}
-        # The daily limit is split by this number, and never while old and new pods run together.
+        assert env['GO_BATCH_AUDIO_SAVER_PARALLEL'] == '1'
         assert (spec['replicas'], env['GO_BATCH_AUDIO_SAVER_REPLICAS']) == (replicas, str(replicas))
         assert spec['strategy'] == {'type': 'Recreate'} and 'GO_BATCH_AUDIO_SAVER_STOP_USD' not in env
 

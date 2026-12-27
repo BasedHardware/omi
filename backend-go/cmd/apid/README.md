@@ -130,6 +130,9 @@ allowlist before any client opens.
 | mcp-hosted | 9 | 9 | 3 | 9 | 3 |
 | mcp-metadata | 8 | 8 | 4 | 8 | 4 |
 | memories | 1 | 1 | 1 | 1 | 1 |
+| memory-history | 1 | 1 | 1 | 0 | 0 |
+| memory-list | 1 | 1 | 1 | 0 | 0 |
+| memory-search | 1 | 1 | 1 | 0 | 0 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
 | review | 4 | 4 | 4 | 4 | 4 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |

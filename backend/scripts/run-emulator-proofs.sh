@@ -166,6 +166,10 @@ run_proof() {
 all_proofs() {
 # These require real transaction retries and the lifecycle network guard;
 # ordinary unit shards intentionally do not stand up emulator services.
+run_proof "v3 backfill notes" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_conversations_v3_backfill.py
+run_proof "Listen rollover cache and finalization" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_listen_rollover_delivery.py
 run_proof "v3 Finish (bounded source query and concurrent window fence)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_finish_emulator.py
 run_proof "v3 multipart transcripts (atomic claims, bounded parts, and erasure)" \
@@ -211,6 +215,10 @@ run_proof "destructive gate contention (same-kind block / stale takeover fence)"
 # Purge fixtures deliberately refuse cloud fallback. Make a wrong proof host a
 # failure here, rather than recording a successful invocation of skipped tests.
 if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" == localhost:* ]]; then
+  run_proof "held replay clocks and retry receipts" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_held_replay_clock.py tests/unit/test_sync_collision_receipt.py
+  run_proof "Go usage delivery and fair-use acknowledgements" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_go_usage_delivery.py
   # Three accounts in one database, one admitted to end_lock_priority: a user's End arrives while a background
   # builder pass holds the account's lock in a row of outline model calls (a stand-in model, one second a call).
   # The baseline is answered busy and retried on the queue's backoff; the experiment's End waits, the background
