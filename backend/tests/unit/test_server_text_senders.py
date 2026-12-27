@@ -256,6 +256,10 @@ CHAT_SOUND = {
     'sound beside a text': {'type': 'text', 'text': 'hello', 'input_audio': {'data': 'AAAA', 'format': 'wav'}},
     'sound beside a picture': _picture('data:image/png;base64,AAAA') | {'audio': {'data': 'AAAA'}},
     'sound in a picture': {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA', 'audio': 'AAAA'}},
+    'sound as the detail of a picture': {
+        'type': 'image_url',
+        'image_url': {'url': 'data:image/png;base64,AAAA', 'detail': {'data': 'AAAA'}},
+    },
     'part of no type': {'text': 'hello'},
     'text without a text': {'type': 'text'},
 }
@@ -307,6 +311,11 @@ async def test_a_chat_with_sound_is_refused_for_a_listed_owner(listing, monkeypa
         {'role': 'user', 'content': CHAT_SOUND['sound']},
         {'role': 'assistant', 'content': 'hello', 'audio': {'id': 'audio-1'}},
         {'role': 'user', 'content': 'hello', 'attachments': [{'data': 'AAAA'}]},
+        *(
+            {'role': 'assistant', 'content': 'hello', key: value}
+            for key in ('role', 'name', 'refusal', 'tool_call_id', 'reasoning', 'reasoning_content', 'reasoning_text')
+            for value in ({'type': 'input_audio', 'input_audio': {'data': 'AAAA'}}, ['AAAA'])
+        ),
     ],
 )
 @pytest.mark.parametrize('owner', [LISTED, 'other'])
