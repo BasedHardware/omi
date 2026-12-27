@@ -420,11 +420,13 @@ struct ConversationDetailView: View {
           guard isCurrentDetailRequest(requestGeneration), let appState = AppState.current else { return nil }
           let readOnly = polling || detailOpenAdmission.isReadOnly(for: requestedConversation.id)
           let fetched = await appState.loadConversationDetail(
-            requestedConversation, polling: readOnly, userOpen: userOpen && !readOnly
-          ) { cached in
-            guard isCurrentDetailRequest(requestGeneration) else { return }
-            applyLoadedConversation(cached)
-          }
+            requestedConversation, polling: readOnly, userOpen: userOpen && !readOnly,
+            onCached: { cached in
+              guard isCurrentDetailRequest(requestGeneration) else { return }
+              applyLoadedConversation(cached)
+            },
+            onUnavailable: { closeUnavailable(requestGeneration) }
+          )
           return isCurrentDetailRequest(requestGeneration) ? fetched : nil
         },
         onResponse: { fetched, isProcessing in
@@ -710,7 +712,7 @@ struct ConversationDetailView: View {
       defer { isRefreshingTranscript = false }
       var raw = displayConversation
       if let appState = AppState.current {
-        raw = await appState.loadConversationDetail(raw) { _ in }
+        raw = await appState.loadConversationDetail(raw, onUnavailable: { closeUnavailable(requestGeneration) })
         guard isCurrentDetailRequest(requestGeneration) else { return }
       }
       applyLoadedConversation(raw)
@@ -731,6 +733,14 @@ struct ConversationDetailView: View {
       transcriptOnMediaClock = true
       capturePlayback.setTranscriptOnMediaClock(true)
     }
+  }
+
+  /// The server doesn't find this conversation, so what it said must not stay open here.
+  private func closeUnavailable(_ requestGeneration: Int) {
+    guard isCurrentDetailRequest(requestGeneration) else { return }
+    OmiToastCenter.shared.notice(
+      "This conversation isn't available right now", systemImage: "exclamationmark.triangle")
+    onBack()
   }
 
   private func toggleStar() {
@@ -1046,7 +1056,7 @@ struct ConversationDetailView: View {
       } else if displayConversation.transcriptSegments.isEmpty && !isLoadingConversation && !isEnrichingDeferred {
         GlassEmptyState(
           systemImage: "text.quote", title: "No transcript",
-          message: "Nothing was transcribed for this conversation.")
+          message: "This conversation doesn't have a transcript.")
       } else if displayConversation.transcriptSegments.isEmpty {
         VStack(spacing: OmiSpacing.md) {
           ProgressView()
