@@ -925,6 +925,12 @@ def build(
             spans = list(_unowned_spans(left, right, blocked_claims))
             if left == right and not any(a <= left < b for a, b in blocked_claims):
                 spans = [(left, right)]
+        if cid == recording.get('_v3_recovery_owner') and held:
+            # Rebuild replaced audio from the old start, without filling an unclaimed gap.
+            touches = left <= held[0][1] and held[0][0] <= right
+            left, right = min(left, held[0][0]), max(right, held[0][1])
+            if touches and not (allocated or {}).get(rid):
+                spans = [(left, right)]
         claims[rid] = [{'start': a, 'end': b} for a, b in spans]
         audio, aliases = recording_audio(rid, recording, left, right, spans, occupied)
         pieces.extend(audio)
@@ -1347,13 +1353,9 @@ class Ownership:
         self.released: set[str] = set()  # open rows past a hard limit: no stored extent or outline protection
         self._keys = {r['id']: _segment_keys(r) for r in self.rows}
         self._claims: dict[str, Any] = {}
-        self._notices = {}
         for rid, recording in (recordings or {}).items():
             if recording.get('claims') is None:
                 continue
-            notice = (existing or {}).get(recording.get('_v3_recovery_owner'))
-            if notice and notice.get('v3_transcript_unavailable'):
-                self._notices[rid] = (notice, recording['finished_at'])
             by_row = self._claims.setdefault(rid, {})
             for claim in recording['claims']:
                 by_row.setdefault(claim['conversation_id'], []).append((claim['start'], claim['end']))
@@ -1413,11 +1415,6 @@ class Ownership:
             (r for r in self.rows if _contains_line(r, line, None if claims is None else claims.get(r['id'], ()))),
             None,
         )
-        # Keep a turn crossing the old seal with the sole reciprocal notice before splitting windows.
-        if owner is None and rid in self._notices:
-            notice, end = self._notices[rid]
-            if notice['started_at'] <= line['start'] < line['end'] <= end:
-                return notice
         if owner is None and self._reach:
             # The stretch an End closed: before that End, from the row's floor. Unclaimed speech only: no
             # other conversation's stored claim of its recording overlaps the line. The row's own claim
@@ -1584,6 +1581,22 @@ def preserve_finished_windows(
             # line; one an open row owns stays in the planned window that row continues.
             owner = ownership.owner_of(line)
             owners.append(owner if owner is not None and owner['id'] in protected else None)
+        # Only the first planned window can extend a notice. Assigning the entire
+        # recording before planning would override pauses, manual Ends and the cap.
+        rid = window['lines'][0]['conversation_id']
+        source = (recordings or {}).get(rid, {})
+        cid = source.get('_v3_recovery_owner')
+        if (
+            cid in protected
+            and cid not in retained
+            and all(owner is None or owner['id'] == cid for owner in owners)
+            and all(
+                line['conversation_id'] == rid
+                and source['started_at'] <= line['start'] <= line['end'] <= source['finished_at']
+                for line in window['lines']
+            )
+        ):
+            owners = [existing[cid]] * len(owners)
         absorbed = set()
         if absorb and any(owners):
             filled = _absorb_unowned(owners, now, window['lines'], recordings)

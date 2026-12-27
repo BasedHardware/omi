@@ -338,3 +338,130 @@ async def test_new_seal_or_late_audio_reuses_the_only_notice(strict, monkeypatch
             assert unavailable_card(card, strict.rows[path('r')])
             if change == 'audio':
                 assert card['recording_pieces'][0]['audio_file_id'] == 'saved'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['straddling', 'after', 'earlier', 'new_file'])
+async def test_notice_recovery_at_rounded_capture_edge(strict, monkeypatch, case):
+    source = _source(strict)
+    source.update(
+        finished_at=T0 + timedelta(seconds=6),
+        audio_files=[dict(id='original', started_at=T0, duration=6, chunk_timestamps=[T0.timestamp()])],
+    )
+    assert await reconcile_at(strict, monkeypatch, T0 + timedelta(days=1)) == 'committed'
+    (prior,) = derived(strict)
+    source = strict.rows[path('r')]
+    source.pop('v3_transcript_unavailable')
+    source.pop('v3_transcript_unavailable_revision')
+    earlier = case == 'earlier'
+    offset = 5 if earlier else 0
+    start = 2 if earlier else 7 if case == 'after' else 4
+    source.update(
+        started_at=T0 - timedelta(seconds=offset),
+        finished_at=T0 + timedelta(seconds=9),
+        audio_files=[
+            dict(
+                id='new' if case == 'new_file' else 'original',
+                started_at=T0,
+                duration=9,
+                chunk_timestamps=[T0.timestamp()],
+            )
+        ],
+        transcript_segments=[dict(speech(1)[0], start=start, end=9.000001 + offset)],
+        has_content=True,
+    )
+    for i in range(2):
+        strict.rows[path('r')]['v3_pending'] = True
+        assert await reconcile_at(strict, monkeypatch, T0 + timedelta(days=2 + i)) == 'committed'
+        (card,) = derived(strict)
+        assert card['id'] == prior['id'] and not card.get('v3_transcript_unavailable')
+        assert card['finished_at'] == T0 + timedelta(seconds=9)
+        assert card['started_at'] == T0 - timedelta(seconds=3 if earlier else 0)
+        (line,) = card['transcript_segments']
+        assert card['started_at'] + timedelta(seconds=line['end']) == card['finished_at']
+        pieces = sorted((p['start'], p['end']) for p in card['recording_pieces'])
+        assert pieces[0][0] == 0 and pieces[-1][1] == 9
+        assert sum(b - a for a, b in pieces) == pytest.approx(8 if case == 'after' else 9)
+        if case == 'after':
+            assert pieces == [(0, 6), (7, 9)]  # The pause belongs to neither claim.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['gap', 'end', 'cap'])
+async def test_recovery_respects_planned_breaks_on_replay(strict, monkeypatch, case):
+    source = _source(strict)
+    source['finished_at'] = T0 + timedelta(seconds=6)
+    assert await reconcile_at(strict, monkeypatch, T0 + timedelta(days=1)) == 'committed'
+    (prior,) = derived(strict)
+    source = strict.rows[path('r')]
+    source.pop('v3_transcript_unavailable')
+    source.pop('v3_transcript_unavailable_revision')
+    if case == 'end':
+        monkeypatch.setattr(service.manual_cuts, 'enabled', lambda uid: True)
+        monkeypatch.setattr(service.manual_cuts, 'load', lambda uid, eligible: [T0 + timedelta(seconds=300)])
+    if case == 'cap':
+        words = speech(180, step=60)
+    else:
+        second = 400 if case == 'end' else 2700
+        words = [dict(speech(2)[0], start=4, end=5), dict(speech(2)[1], start=second, end=second + 10)]
+    source.update(finished_at=T0 + timedelta(seconds=words[-1]['end']), transcript_segments=words, has_content=True)
+    for i in range(2):
+        strict.rows[path('r')]['v3_pending'] = True
+        assert await reconcile_at(strict, monkeypatch, T0 + timedelta(days=2 + i)) == 'committed'
+        first, second_card = derived(strict)
+        assert first['id'] == prior['id'] and second_card['id'] != prior['id']
+        assert first['finished_at'] <= second_card['started_at']
+        assert all(c['finished_at'] - c['started_at'] <= timedelta(hours=2) for c in (first, second_card))
+        assert sum(len(c['transcript_segments']) for c in (first, second_card)) == len(words)
+        if case != 'cap':
+            assert first['finished_at'] == T0 + timedelta(seconds=6)
+            assert second_card['started_at'] == T0 + timedelta(seconds=second)
+
+
+@pytest.mark.asyncio
+async def test_deleted_notice_rejects_late_words_crossing_the_cut(strict, monkeypatch):
+    from tests.unit.fixtures.card_cut import cut_card
+
+    source = _source(strict)
+    source['finished_at'] = T0 + timedelta(seconds=6)
+    assert await reconcile_at(strict, monkeypatch, T0 + timedelta(days=1)) == 'committed'
+    (prior,) = derived(strict)
+    cut_card(UID, prior, firestore_client=strict)
+    prior['deleted'] = True
+    strict.rows['users', UID, 'deleted_conversations', prior['id']] = {'deleted': True}
+    source = strict.rows[path('r')]
+    assert source['deleted_spans'] and not source['claims']
+    source.pop('v3_transcript_unavailable')
+    source.pop('v3_transcript_unavailable_revision')
+    source.update(
+        finished_at=T0 + timedelta(seconds=9),
+        transcript_segments=[dict(speech(1)[0], start=4, end=9)],
+        has_content=True,
+        v3_pending=True,
+    )
+    await reconcile_at(strict, monkeypatch, T0 + timedelta(days=2))
+    assert not derived(strict)
+    assert not strict.rows[path('r')]['claims']
+
+
+@pytest.mark.asyncio
+async def test_second_overlapping_extension_keeps_the_recovered_card(strict, monkeypatch):
+    source = _source(strict)
+    source['finished_at'] = T0 + timedelta(seconds=6)
+    assert await reconcile_at(strict, monkeypatch, T0 + timedelta(days=1)) == 'committed'
+    (prior,) = derived(strict)
+    source = strict.rows[path('r')]
+    source.pop('v3_transcript_unavailable')
+    source.pop('v3_transcript_unavailable_revision')
+    words = [dict(speech(2)[0], start=4, end=9), dict(speech(2)[1], start=8, end=12, text='These are further words.')]
+    for i, end in enumerate((9, 12, 12)):
+        strict.rows[path('r')].update(
+            finished_at=T0 + timedelta(seconds=end),
+            transcript_segments=words[: i + 1],
+            has_content=True,
+            v3_pending=True,
+        )
+        assert await reconcile_at(strict, monkeypatch, T0 + timedelta(days=2 + i)) == 'committed'
+        (shown,) = derived(strict)
+        assert shown['id'] == prior['id'] and shown['finished_at'] == T0 + timedelta(seconds=end)
+        assert [s['id'] for s in shown['transcript_segments']] == [s['id'] for s in words[: i + 1]]

@@ -132,7 +132,7 @@ def mark_recovered_sources(recordings, existing):
         ):
             source['_v3_recovering_text'] = True
             source['_v3_exact_capture_input'] = True
-            notice = _claimed_notice(rid, source, existing)
+            notice = _claimed_notice(rid, source, existing, recovering=True)
             if notice:
                 source['_v3_recovery_owner'] = notice['id']
 
@@ -142,7 +142,7 @@ def recovered_text(lines, recordings):
     return recordings[rid].get('_v3_recovering_text') and all(line['conversation_id'] == rid for line in lines)
 
 
-def _claimed_notice(rid, source, existing):
+def _claimed_notice(rid, source, existing, *, recovering=False):
     """Only the sole reciprocal claim identifies the old placeholder."""
     claims = source.get('claims') or ()
     if len(claims) != 1 or source.get('deleted_spans') or source.get('sync_merged_from'):
@@ -150,21 +150,24 @@ def _claimed_notice(rid, source, existing):
     claim = claims[0]
     cid = claim.get('conversation_id')
     prior = existing.get(cid)
+    if not prior:
+        return None
+    recovered = recovering and prior.get('v3_recovered_transcript') is True and prior.get('transcript_segments')
     if (
-        not prior
-        or prior.get('id') != cid
+        prior.get('id') != cid
         or prior.get('v3_derived') is not True
         or source.get('sync_merged_into')
-        or prior.get('v3_transcript_unavailable') is not True
+        or not (recovered or (prior.get('v3_transcript_unavailable') is True and not prior.get('transcript_segments')))
         or prior.get('v3_recording_ids') != [rid]
         or not prior.get('terminal_no_derived_effects')
-        or any(
-            prior.get(k)
-            for k in ('deleted', 'discarded', 'is_locked', 'v3_manual_cut_at', '_v3_protected', 'transcript_segments')
-        )
+        or any(prior.get(k) for k in ('deleted', 'discarded', 'is_locked', 'v3_manual_cut_at', '_v3_protected'))
         or not source.get('finished_at')
         or not claim.get('end')
-        or not claim.get('start') == prior.get('started_at') == source.get('started_at')
+        or not claim.get('start')
+        or not source.get('started_at')
+        or claim['start'] != prior.get('started_at')
+        or source['started_at'] > claim['start']
+        or (not recovering and source['started_at'] != claim['start'])
         or claim['end'] != prior.get('finished_at')
         or claim['end'] > source['finished_at']
         or any(

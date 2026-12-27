@@ -563,6 +563,10 @@ def stretches(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
                     )
                 continue
+            # Native capture timestamps and relative offsets are rounded separately.
+            finish = utc(row.get('finished_at')) if row.get('_v3_recovering_text') else None
+            if finish and start <= finish < end <= finish + timedelta(milliseconds=1):
+                end = finish
             speaker = (
                 'ME'
                 if segment.get('is_user')
