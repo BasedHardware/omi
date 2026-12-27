@@ -30,9 +30,11 @@ _DELETE_TIMEOUT = 10
 # time, so one delete's retries always end before recovery may claim it.
 _RETRY_SECONDS = 30
 # Since then the mark of a delete says who started it, and the mark of a source that a merge took over does not.
-_MARKS_SAY_WHO = datetime(2026, 12, 25, 12, 46, tzinfo=timezone.utc)
+_MARKS_SAY_WHO = datetime(2026, 12, 27, 3, 0, tzinfo=timezone.utc)
 # One look at a conversation. No retry: the account is held, and the delete stays owed when a look fails.
 _LOOKUP = {'timeout': 2, 'retry': None}
+# How long one delete looks at what earlier deletes had to leave. The next delete looks at the rest.
+_EARLIER_SECONDS = 10
 _PREFIXES = frozenset(
     ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox', 'record-wal', 'raw-sync', 'raw-mobile-batch')
 )
@@ -48,9 +50,11 @@ def _shared(metadata, conversation_id):
     raw, owner = metadata.get('conversation_ids'), metadata.get('conversation_id')
     try:
         links = [] if raw is None else json.loads(raw)
+        final = archive_links.final_ids(metadata)
     except (TypeError, ValueError):
         return True
-    return not isinstance(links, list) or any(link != conversation_id for link in [*links, owner or conversation_id])
+    named = [*links, *final, owner or conversation_id] if isinstance(links, list) else [None]
+    return any(name != conversation_id for name in named)
 
 
 def _names(metadata):
@@ -72,30 +76,29 @@ def _is_needed_by(uid, deleting, name):
     """Whether the words of this conversation are still somewhere, or nobody can say. A merged one is where they went.
 
     The mark of a delete is no proof by itself. A merge can have had the words by then: such a mark does not say who
-    started the delete, has no times, or says that a merge wrote it. For ``deleting``, the one of this very delete, a
-    card that was gone already is no reason to keep the original, and neither is a mark from before marks said that."""
+    started the delete, has no times because the card was gone already, or says that a merge wrote it. A mark from
+    before marks said who is trusted only for ``deleting``, the one of this very delete, and after the merges."""
     client = get_firestore_client()
     marks = client.collection('users').document(uid).collection(conversation_tombstones.COLLECTION)
-    for _ in range(8):
-        try:
+    try:
+        for _ in range(8):
             name, state = archive_links.resolve(client, uid, name, **_LOOKUP)
-        except archive_links.UnresolvedRedirect:
-            return True
-        own = name == deleting
-        mark = (marks.document(name).get(**_LOOKUP).to_dict() or {}) if state == 'deleted' else {}
-        if not mark:
-            return not own
-        target = mark.get('sync_merged_into') or mark.get(conversation_tombstones.ERASED_WITH)
-        if not target:
-            older = own and (mark.get('deleted_at') or _MARKS_SAY_WHO) <= _MARKS_SAY_WHO
-            says = conversation_tombstones.ERASES_VOICE_SAMPLES in mark or older
-            by_owner = says and not mark.get('kept_by_merge')
-            if by_owner and (mark.get('created_at') or mark.get('started_at')):
-                return False
-            target = archive_links.manual_target(client, uid, name, None, **_LOOKUP)
+            if state != 'deleted':
+                return True
+            mark = marks.document(name).get(**_LOOKUP).to_dict() or {}
+            target = mark.get('sync_merged_into') or mark.get(conversation_tombstones.ERASED_WITH)
             if not target:
-                return not (by_owner and own)
-        name = target
+                had_card = not mark.get('kept_by_merge') and (mark.get('created_at') or mark.get('started_at'))
+                if had_card and conversation_tombstones.ERASES_VOICE_SAMPLES in mark:
+                    return False
+                target = archive_links.manual_target(client, uid, name, None, sure=True, **_LOOKUP)
+                if not target:
+                    since = mark.get('deleted_at')
+                    older = isinstance(since, datetime) and since <= _MARKS_SAY_WHO
+                    return not (had_card and older and name == deleting)
+            name = target
+    except archive_links.UnresolvedRedirect:
+        pass
     return True
 
 
@@ -103,15 +106,18 @@ class _Needs:
     """Asks once for each conversation, and no more after a failure: the account is held meanwhile."""
 
     def __init__(self, ask):
-        self.ask, self.known, self.failed = ask, {}, None
+        self.ask, self.known, self.failed, self.until = ask, {}, None, None
 
-    def any(self, names):
+    def any(self, names, own=True):
         if any(self.known.get(name) for name in names):
             return True
         for name in names:
             if name not in self.known:
                 if self.failed is not None:
                     raise self.failed
+                self.until = self.until or time.monotonic() + _EARLIER_SECONDS
+                if not own and time.monotonic() > self.until:
+                    return True
                 try:
                     self.known[name] = self.ask(name)
                 except Exception as error:
@@ -172,12 +178,14 @@ def delete_linked_originals(
                 if not checked:
                     paths = _open_paths(uid)
                     checked = True
+                held = paths is None or blob.name in paths
                 try:
-                    wait = paths is None or blob.name in paths
-                    needed = wait or names is None or needs.any(names)
+                    needed = names is None or held and own or needs.any(names, own)
+                    # What another conversation needs as well is not owed by this delete.
+                    wait = held and (own or not needed)
                 except Exception:
                     wait = needed = True
-                if needed:
+                if needed or held:
                     pending |= wait
                     shared |= own and not wait
                     kept |= names or set()

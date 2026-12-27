@@ -5841,6 +5841,7 @@ for _entry in (
     DriverEntry(
         'database.archive_links.manual_target',
         base={'uid': UID, 'cid': 'conv-1', 'tx': ref_transaction()},
+        neutrals={'sure': (True, 'what an unclear answer means, after the same lookup')},
     ),
     DriverEntry(
         'database.conversation_merge_jobs.merged_away',

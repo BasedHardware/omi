@@ -59,7 +59,14 @@ def due(ref):
     ref.update({'original_due': jobs._now() - timedelta(seconds=1)})
 
 
+def mark_of(plane, cid):
+    return plane.client.document(f'users/{plane.uid}/deleted_conversations/{cid}')
+
+
 def sweep(plane, cid='c'):
+    if not mark_of(plane, cid).get().exists:  # The route has written it by now, from the card.
+        now = jobs._now()
+        mark_of(plane, cid).set({'deleted_at': now, 'created_at': now, 'erases_voice_samples': True})
     storage.delete_privacy_conversation_audio(plane.uid, cid, owner_delete=True, keep_shared_originals=True)
 
 
@@ -67,7 +74,6 @@ def sweep(plane, cid='c'):
 def test_link_settlement(plane, bucket, sent, target, monkeypatch):
     blob = original(plane, bucket)
     ref = register(plane, blob)
-    plane.client.document(f'users/{plane.uid}/deleted_conversations/c').set({'deleted': True})
     plane.client.document(f'users/{plane.uid}/conversations/n').set({'deleted': False})
     sweep(plane)
     (job,) = records(plane)
@@ -249,7 +255,8 @@ def test_wipe_and_chunk_scope(plane, bucket, sent):
 
 @pytest.mark.parametrize('order', [('c', 'n'), ('n', 'c')])
 def test_shared_ownership(plane, bucket, sent, order):
-    blob = original(plane, bucket, conversation_ids='["c","n"]', final_conversation_ids='["c"]')
+    card(plane, 'x')
+    blob = original(plane, bucket, conversation_ids='["c","n"]', final_conversation_ids='["c","x"]')
     for cid in order:
         sweep(plane, cid)
     assert len(records(plane)) == 2 and blob.exists() and not _pass(sent)
@@ -324,6 +331,7 @@ def test_shared_inventory_includes_large_link_sets(plane, bucket, sent):
 
 @pytest.mark.parametrize('before', [True, False])
 def test_interrupted_owner_sweep(plane, bucket, sent, monkeypatch, before):
+    card(plane, 'c')
     blob = original(plane, bucket)
     link = register(plane, blob)
     with deferred_batch_purges(plane.uid):
@@ -399,6 +407,7 @@ def test_replay_preserves_live_and_redirected_targets(plane, bucket, sent):
     sweep(plane)
     (job,) = records(plane)
     link.delete()
+    mark_of(plane, 'c').delete()
     target = plane.client.document(f'users/{plane.uid}/conversations/c')
     for row in [{'deleted': False}, {'deleted': True, 'sync_merged_into': 'survivor'}]:
         target.set(row)
@@ -728,3 +737,147 @@ def test_a_stalled_look_does_not_hold_the_account(plane, bucket, sent, monkeypat
         assert time.monotonic() - start < 6
     assert all(blob.exists() for blob in blobs)
     assert [row.get().get('last_outcome') for row in records(plane)] == ['open']
+
+
+@pytest.mark.parametrize(
+    'state',
+    [
+        'its card lives',
+        {'conversation_id': 'c'},
+        {'deleted_at': None},
+        {'deleted_at': 'yesterday'},
+        {'deleted_at': 1},
+    ],
+    ids=['lives', 'no time', 'empty time', 'words for a time', 'a number for a time'],
+)
+def test_the_deleted_conversation_itself_must_be_deleted_for_sure(plane, bucket, state):
+    """A living card, or a mark that says neither who deleted it nor when, keeps the file."""
+    if isinstance(state, dict):
+        mark_of(plane, 'c').set({'created_at': jobs._now(), **state})
+    else:
+        card(plane, 'c')
+    blob = original(plane, bucket)
+    storage.delete_privacy_conversation_audio(plane.uid, 'c', owner_delete=True, keep_shared_originals=True)
+    assert blob.exists() and [row.get().get('last_outcome') for row in records(plane)] == ['shared']
+
+
+@pytest.mark.parametrize('jobs_known', [2, 11], ids=['two targets', 'more than can be read'])
+@pytest.mark.parametrize('own', [True, False])
+def test_merges_that_disagree_keep_only_their_own_file(plane, bucket, jobs_known, own):
+    """Nobody can say where the words of ``m`` went. That is no failed look: every other file is still decided."""
+    job = dict(uid=plane.uid, kind='conversation_merge', status='completed', phase='done', conversation_ids=['m'])
+    for index in range(jobs_known):
+        target = f'n{index}' if jobs_known == 2 else 'n'
+        plane.client.document(f'conversation_finalization_jobs/merge{index}').set({**job, 'merge_target_id': target})
+    if not own:
+        card(plane, 'c')
+    kept = original(plane, bucket, cid='m', name='a', final_conversation_ids='["c"]')
+    alone = original(plane, bucket, name='b')
+    owner_deletes(plane, 'm' if own else 'c')
+    assert kept.exists() and alone.exists() == own
+    assert [row.get().get('last_outcome') for row in records(plane)] == ['shared']
+
+
+@pytest.mark.parametrize('known', [True, False], ids=['its job is known', 'its job is gone'])
+@pytest.mark.parametrize('order', ['cs', 'sc'])
+@pytest.mark.parametrize('how', [{}, {'query': ''}], ids=['tapped', 'without cascade'])
+def test_a_source_that_a_merge_removed_is_no_deleted_one(plane, bucket, tap, monkeypatch, known, order, how):
+    """An old list still shows ``s``. Its card is gone, so the mark of its delete has no times."""
+    whole(plane, 'c', 's')
+    blob = original(plane, bucket, cid='multiple', conversation_ids='["c","s"]')
+    assert merge_takes(plane, monkeypatch, 's', known=known)()
+    assert not plane.client.document(f'users/{plane.uid}/conversations/s').get().exists
+    for cid in order:
+        tap(cid, **how)
+        assert blob.exists()
+    tap('merged')
+    assert blob.exists() != known  # Without its job nobody knows where the words of ``s`` went.
+
+
+@pytest.mark.parametrize('hours', [39, 1, -1])
+@pytest.mark.parametrize('merged', [True, False])
+def test_an_older_delete_that_is_still_owed(plane, bucket, sent, hours, merged):
+    """Marks did not say then who deleted. A known merge comes first, and otherwise the owed delete takes the file."""
+    when = storage.audio_purge._MARKS_SAY_WHO - timedelta(hours=hours)
+    mark_of(plane, 'c').set({'deleted_at': when, 'created_at': when, 'started_at': when})
+    if merged:
+        card(plane, 'n')
+        job = dict(uid=plane.uid, kind='conversation_merge', status='leased', phase='source_cleanup')
+        job.update(merge_target_id='n', conversation_ids=['c'])
+        plane.client.document('conversation_finalization_jobs/merge').set(job)
+    blob = original(plane, bucket)
+    jobs.owe_originals(plane.uid, 'c', 'open')
+    (row,) = records(plane)
+    due(row)
+    kept = merged or hours < 0
+    assert ('"shared"' if kept else '"erased"') in _pass(sent)[0][1] and blob.exists() == kept
+
+
+def test_the_link_of_another_file_is_not_waited_for(plane, bucket, sent):
+    """``z`` has nothing to do with the file of ``c`` and ``n``. Only the last of those two waits for its link."""
+    for cid in 'cnz':
+        card(plane, cid)
+    blob = original(plane, bucket, final_conversation_ids='["c","n"]')
+    owner_deletes(plane, 'c')
+    link = register(plane, blob)
+    owner_deletes(plane, 'z')
+    assert [row.get().get('original_id') for row in records(plane)] == ['c']
+    owner_deletes(plane, 'n')
+    outcomes = {row.get().get('original_id'): row.get().get('last_outcome') for row in records(plane)}
+    assert outcomes == {'c': 'shared', 'n': 'open'} and blob.exists()
+    link.delete()
+    for row in records(plane):
+        if row.get().get('last_outcome') == 'open':
+            due(row)
+    assert '"erased"' in _pass(sent)[0][1] and not blob.exists() and not records(plane)
+
+
+def test_a_link_that_alone_holds_an_earlier_original_is_waited_for(plane, bucket, sent):
+    """``m`` went into ``n``. The file names only ``c`` and ``m``, so the delete of ``n`` finds it by the row of ``c``."""
+    for cid in 'cn':
+        card(plane, cid)
+    card(plane, 'm', deleted=True, sync_merged_into='n')
+    blob = original(plane, bucket, final_conversation_ids='["c","m"]')
+    owner_deletes(plane, 'c')
+    link = register(plane, blob)
+    owner_deletes(plane, 'n')
+    outcomes = {row.get().get('original_id'): row.get().get('last_outcome') for row in records(plane)}
+    assert outcomes == {'c': 'shared', 'n': 'open'} and blob.exists()
+    link.delete()
+    (row,) = [row for row in records(plane) if row.get().get('last_outcome') == 'open']
+    due(row)
+    assert '"erased"' in _pass(sent)[0][1] and not blob.exists() and not records(plane)
+
+
+def test_looking_at_earlier_originals_has_an_end(plane, bucket, sent, monkeypatch):
+    for cid in ['c', 'n', 'z', 'y']:
+        card(plane, cid)
+    card(plane, 'm', deleted=True, sync_merged_into='z')
+    earlier = original(plane, bucket, name='a', final_conversation_ids='["c","m"]')
+    own = original(plane, bucket, cid='z', name='b', final_conversation_ids='["n"]')
+    owner_deletes(plane, 'c')
+    owner_deletes(plane, 'n')
+    monkeypatch.setattr(storage.audio_purge, '_EARLIER_SECONDS', -1)
+    owner_deletes(plane, 'z')  # Its own file is still decided. The one that an earlier delete left stays as it was.
+    assert earlier.exists() and not own.exists()
+    assert [row.get().get('original_id') for row in records(plane)] == ['c']
+    monkeypatch.setattr(storage.audio_purge, '_EARLIER_SECONDS', 10)
+    owner_deletes(plane, 'y')
+    assert not earlier.exists() and not records(plane)
+
+
+@pytest.mark.parametrize('final', ['["c","d"]', '["c"]', '["d"]', 'unreadable'])
+@pytest.mark.parametrize('how', [{}, {'query': ''}], ids=['tapped', 'without cascade'])
+@pytest.mark.parametrize('order', ['nc', 'cn'])
+def test_a_merged_source_does_not_take_what_its_words_left_to_another(plane, bucket, tap, final, how, order):
+    """``d`` went into ``n``. Some words of its file are in ``c``, and only the final links say so."""
+    whole(plane, 'c')
+    whole(plane, 'n', sync_merged_from=['d'])
+    whole(plane, 'd', sync_merged_into='n', deleted=True)
+    blob = original(plane, bucket, cid='d', final_conversation_ids=final)
+    for index, cid in enumerate(order):
+        tap(cid, **how)
+        if final == '["d"]':
+            assert blob.exists() == (order == 'cn' and not index)
+        else:
+            assert blob.exists() == (not index or final == 'unreadable')

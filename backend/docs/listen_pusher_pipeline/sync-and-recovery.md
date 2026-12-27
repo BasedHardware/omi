@@ -1098,10 +1098,11 @@ delete stays owed, asks again at most a day later and runs once the links are se
 `CONVERSATIONS_V3_AUDIO_PURGE_PAUSED` is on it asks again but erases nothing. Shared work stays outside
 dispatch and overdue scans.
 An original stays while a conversation that it names lives. A merged conversation counts as the one it
-went into, also when its owner deleted it after the merge, and an unknown one as living. The last of the
-owner's deletes takes the file, in any order: each delete looks at the account's `shared` records again
-and retires those with nothing left. Records are never swept on their own, so a file whose conversations
-are all gone waits for the next delete.
+went into, also when its owner deleted it after the merge, and an unknown one as living. So does one
+whose card was gone before its delete: a merge can have had its words. The last of the owner's deletes
+takes the file, in any order: each delete looks at the account's `shared` records again, for ten seconds
+at most, and retires those with nothing left. Records are never swept on their own, so a file whose
+conversations are all gone waits for the next delete.
 Turning the switch off restores inline cleanup and registration while existing queue records continue.
 
 Use daily increases of `omi_sync_original_cleanup_total` by outcome and the latest

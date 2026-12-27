@@ -315,9 +315,10 @@ def transition(row, state):
     return change
 
 
-def manual_target(client, uid, cid, tx, **limits):
+def manual_target(client, uid, cid, tx, *, sure=False, **limits):
     # Same indexed lookup as conversation_merge_jobs.merged_away. Bound the
     # negative proof too: never select a convenient target from a truncated set.
+    # ``sure``: raise then, so that None means that no such merge is known.
     query = (
         client.collection('conversation_finalization_jobs')
         .where(filter=firestore.FieldFilter('conversation_ids', 'array_contains', cid))
@@ -333,7 +334,11 @@ def manual_target(client, uid, cid, tx, **limits):
         and job.get('phase') != 'rolled_back'
         and (job.get('status') == 'completed' or job.get('phase') == 'source_cleanup')
     }
-    return targets.pop() if len(rows) <= 10 and len(targets) == 1 else None
+    if len(rows) <= 10 and len(targets) == 1:
+        return targets.pop()
+    if sure and (len(rows) > 10 or targets):
+        raise UnresolvedRedirect('unresolved manual merge')
+    return None
 
 
 class UnresolvedRedirect(ValueError):
