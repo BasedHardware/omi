@@ -216,10 +216,16 @@ def test_no_answer_has_a_title_from_a_deleted_line(retry, stale):
 
 @pytest.mark.parametrize('stale', [False, True])
 @pytest.mark.parametrize(
-    'cleaned, replaced',
-    [(COMMIT_REVISION + timedelta(minutes=1), True), (COMMIT_REVISION - timedelta(minutes=1), False), (None, True)],
+    'clean_of, cleaned, known, replaced',
+    [
+        (['gone'], COMMIT_REVISION + timedelta(minutes=1), True, True),
+        (['gone'], COMMIT_REVISION - timedelta(minutes=1), True, False),
+        (['gone'], COMMIT_REVISION - timedelta(minutes=1), False, True),
+        (['gone'], None, True, True),
+        (None, None, True, False),
+    ],
 )
-def test_a_retry_from_before_the_conversation_was_cleaned_has_its_new_title(cleaned, replaced, stale):
+def test_a_retry_from_before_the_conversation_was_cleaned_has_its_new_title(clean_of, cleaned, known, replaced, stale):
     """The answer that was kept can retell the line that is now gone. All else in it stays as it was sent."""
     database = _Firestore(_conversation())
     base = BASE_REVISION - timedelta(seconds=1) if stale else BASE_REVISION
@@ -232,9 +238,16 @@ def test_a_retry_from_before_the_conversation_was_cleaned_has_its_new_title(clea
 
     first = answer()
     row = database.rows[database.conversation_path]
-    row.update(v3_clean_of_deletions=['gone'], structured={'title': 'Written again'}, starred=False)
+    row.update(v3_clean_of_deletions=clean_of, structured={'title': 'Written again'}, starred=False)
     if cleaned:
         row['v3_cleaned_at'] = cleaned
+    if not known:  # When the answer was kept.
+        (receipt,) = (path for path in database.rows if path[-2] == 'mutation_receipts')
+        database.update_times[receipt] = None
+        if not stale:
+            with pytest.raises(mutations_db.ConversationMutationReceiptUnavailableError):
+                answer()
+            return
     title = 'Written again' if replaced else 'Generated title'
     assert answer() == {**first, 'conversation': {**first['conversation'], 'title': title}}
 

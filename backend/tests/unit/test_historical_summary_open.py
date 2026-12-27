@@ -316,10 +316,11 @@ def test_a_line_deleted_while_the_model_reads_stops_the_save(monkeypatch):
     ]
     monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: client)
 
-    def generate(*_args, before_persist, persistence_observer, **_kwargs):
+    def generate(*_args, persistence_observer, before_persist=lambda _: None, **_kwargs):
         stored.update(_MARKS)
         before_persist(None)
         persistence_observer(True)
+        return MagicMock()
 
     gates.process.side_effect = generate
     error = _refusal()
