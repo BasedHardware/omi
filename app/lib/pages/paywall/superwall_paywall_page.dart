@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:superwallkit_flutter/superwallkit_flutter.dart' as sw;
 
+import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/paywall/held_account_button.dart';
+import 'package:omi/pages/paywall/code_check_page.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
@@ -42,6 +44,7 @@ class SuperwallPaywallPage extends StatefulWidget {
     this.paywall,
     this.prepare,
     this.decline,
+    this.markPaid,
     this.hold,
     this.onSignOut,
     this.loadTimeout = const Duration(seconds: 8),
@@ -99,6 +102,9 @@ class SuperwallPaywallPage extends StatefulWidget {
   /// Test seam: replaces [showDecline] for the yearly checkout the reader left.
   final Future<bool> Function(BuildContext context, String source)? decline;
 
+  /// Test seam: replaces [SuperwallService.setPaid] after a redeemed code.
+  final Future<void> Function(bool paid)? markPaid;
+
   /// How long the paywall may load before the opener's own paywall replaces it.
   final Duration loadTimeout;
 
@@ -145,11 +151,15 @@ enum SuperwallPaywallFinish { purchased, restored, declined }
 /// What the embedded paywall reports back to the page.
 class SuperwallPaywallCallbacks {
   const SuperwallPaywallCallbacks({
+    required this.params,
     required this.onPresent,
     required this.onFinished,
     required this.onSkip,
     required this.onError,
   });
+
+  /// What the placement is registered with ([SuperwallPaywallPage.placementParams]).
+  final Map<String, Object> params;
 
   /// The paywall is on screen; the ids of Superwall's experiment and variant, 0 when none.
   final void Function(int experimentId, int variantId) onPresent;
@@ -173,15 +183,36 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
   Timer? _loadTimer;
   Timer? _boughtTimer;
 
+  /// The account whose code from this offer worked, and the one whose answer was lost: there only the plan can tell.
+  int? _redeemedSession;
+  int? _unansweredSession;
+  Future<void>? _paidWrite;
+  AppLifecycleListener? _codeLifecycle;
+  bool _checkingCode = false;
+
   String get _placement => widget.placement ?? SuperwallService.placementFor(widget.source);
 
   /// The paywall was registered hard: its own close control is hidden for this presentation.
   bool _openedHard = false;
 
+  /// The plan offer during setup is the only paywall with a code entry.
   /// Read once, when the paywall is registered: its params must not change while it is shown.
-  late final bool _codeEntry = context.read<UsageProvider>().canRedeemPrepaidCode;
+  late final bool _codeEntry =
+      _placement == SuperwallService.onboardingPlacement && context.read<UsageProvider>().canRedeemPrepaidCode;
 
   bool get _held => widget.hold?.value == true;
+
+  /// A code sent from this offer made its account Pro: nothing more is sold here and the offer closes.
+  bool _proByCode(UsageProvider usage) {
+    final session = usage.accountSessionGeneration;
+    if (session == _redeemedSession) return true;
+    final subscription = usage.subscription?.subscription;
+    return session == _unansweredSession &&
+        subscription?.plan.isPaid == true &&
+        subscription?.status == SubscriptionStatus.active;
+  }
+
+  bool get _locked => _busy || _checkingCode || (mounted && _proByCode(context.read<UsageProvider>()));
 
   void _holdChanged() {
     if (mounted) setState(() {});
@@ -244,6 +275,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     _launchLifecycle?.dispose();
     _loadTimer?.cancel();
     _boughtTimer?.cancel();
+    _codeLifecycle?.dispose();
     widget.hold?.removeListener(_holdChanged);
     SuperwallPurchases.detach(this);
     SuperwallPaywallActions.detach(_onCustomAction);
@@ -301,6 +333,8 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
   }
 
   void _onFinished(SuperwallPaywallFinish finish) {
+    // Told that the account is Pro, Superwall can close its paywall itself; [_finishCode] closes the page.
+    if (_boughtTimer == null && !_busy && _locked) return;
     if (finish != SuperwallPaywallFinish.declined) return _pop(true);
     if (_busy) return;
     _emitAction(SuperwallPaywallActionAction.close, SuperwallPaywallActionOutcome.none);
@@ -313,19 +347,69 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
       : _onBuyAction(action == SuperwallPaywallActions.buyYearly);
 
   /// The paywall's "Have a code?": the same sheet as today's paywall. A redeemed code is Pro, so the
-  /// page closes as it does after a purchase.
+  /// page closes as it does after a purchase ([_finishCode]), however late the answer comes.
   Future<void> _redeemCode() async {
-    if (_busy || _closed || !_presented || !context.read<UsageProvider>().canRedeemPrepaidCode) return;
+    final usage = context.read<UsageProvider>();
+    if (_locked || _closed || !_presented || !_codeEntry || !usage.canRedeemPrepaidCode) return;
+    final session = usage.accountSessionGeneration;
     setState(() => _busy = true);
-    var redeemed = false;
+    _paidWrite = null; // An earlier account's write says nothing about this one.
+    // From here on the plan is read now and each time the app comes back, also under the open sheet.
+    void unanswered() {
+      if (!mounted) return;
+      _unansweredSession = session;
+      _codeLifecycle ??= AppLifecycleListener(onResume: _rereadPlan);
+      _rereadPlan();
+    }
+
+    var unknown = false;
     try {
-      redeemed = await showPrepaidCodeSheet(context);
+      unknown = await showPrepaidCodeSheet(context, onUnanswered: unanswered, onRedeemed: () {
+        if (!mounted) return;
+        setState(() => _redeemedSession = session);
+      });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    if (!redeemed) return;
-    await SuperwallService.setPaid(true);
-    _pop(true);
+    if (unknown) unanswered();
+  }
+
+  /// The answer to a sent code is lost or late: the plan says whether it worked.
+  void _rereadPlan() {
+    final usage = context.read<UsageProvider>();
+    if (_closed || usage.accountSessionGeneration != _unansweredSession) return;
+    unawaited(usage.fetchSubscription(fresh: true));
+  }
+
+  /// A sent code without an answer: "Checking…" covers the offer. Left without one, the offer closes as declined.
+  Future<void> _checkCode() async {
+    final usage = context.read<UsageProvider>();
+    if (!mounted || _checkingCode || _closed || _locked || !usage.codePending) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    _checkingCode = true;
+    final session = usage.accountSessionGeneration;
+    final result = await CodeCheckPage.open(context, usage, overSuperwall: true);
+    _checkingCode = false;
+    if (!mounted || _closed) return;
+    if (session == usage.accountSessionGeneration) {
+      if (result == CodeCheckResult.pro) _redeemedSession = session;
+      if (result == CodeCheckResult.left) return _onFinished(SuperwallPaywallFinish.declined);
+    }
+    setState(() {});
+  }
+
+  /// Closes this page and never the one on top of it. [_page] asks again when this page is back on top.
+  Future<void> _finishCode() async {
+    // The account can change between the frame that asked and now: only the one whose code worked is marked Pro.
+    if (!mounted || _closed || !_proByCode(context.read<UsageProvider>())) return;
+    // A status write that never returns must not hold a reader who is Pro.
+    final write = _paidWrite ??=
+        (widget.markPaid ?? SuperwallService.setPaid)(true).timeout(const Duration(seconds: 10), onTimeout: () {});
+    await write;
+    // An earlier account's write, or its time limit, finishes nothing for the next one.
+    if (!mounted || _closed || write != _paidWrite) return;
+    if (!_proByCode(context.read<UsageProvider>())) return setState(() {}); // Another account signed in meanwhile.
+    if (ModalRoute.of(context)?.isCurrent == true) _pop(true);
   }
 
   /// An Android paywall's custom buy action ([SuperwallPaywallActions]): the same checkout, and
@@ -341,7 +425,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
   @override
   Future<SuperwallPurchaseOutcome> buy({required bool yearly}) async {
     final offer = _offer;
-    if (_busy || _closed || !_presented || offer == null) return SuperwallPurchaseOutcome.failed;
+    if (_locked || _closed || !_presented || offer == null) return SuperwallPurchaseOutcome.failed;
     final price = yearly ? offer.yearly : offer.monthly;
     final action = yearly ? SuperwallPaywallActionAction.buyYearly : SuperwallPaywallActionAction.buyMonthly;
     if (price == null) {
@@ -403,7 +487,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
 
   /// The decline paywall is offered once per visit, like today's paywall offers monthly once.
   Future<void> _offerDecline() async {
-    if (_declineOffered || !mounted || _closed) return;
+    if (_declineOffered || !mounted || _closed || _locked) return;
     _declineOffered = true;
     final bought = await (widget.decline ?? SuperwallPaywallPage.showDecline)(context, widget.source);
     if (bought) _pop(true);
@@ -411,7 +495,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
 
   @override
   Future<SuperwallRestoreOutcome> restore() async {
-    if (_busy || _closed || !_presented) return SuperwallRestoreOutcome.failed;
+    if (_locked || _closed || !_presented) return SuperwallRestoreOutcome.failed;
     setState(() => _busy = true);
     RestoreOutcome outcome;
     try {
@@ -437,7 +521,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
 
   /// Busy meanwhile: no purchase starts on an account that is leaving.
   Future<void> _signOut() async {
-    if (_busy || _closed || !mounted) return;
+    if (_locked || _closed || !mounted) return;
     setState(() => _busy = true);
     try {
       await widget.onSignOut!();
@@ -451,8 +535,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     if (custom != null) return custom(callbacks);
     return sw.PaywallView(
       placement: _placement,
-      params: SuperwallPaywallPage.placementParams(
-          source: widget.source, placement: _placement, hard: _openedHard, codeEntry: _codeEntry, offer: _offer!),
+      params: callbacks.params,
       onPresent: (info) => unawaited(() async {
         final experimentId = info.experiment?.id ?? '';
         var variantId = '';
@@ -483,7 +566,22 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
       OmiEdgeToEdge(background: const ColoredBox(color: Colors.white), child: _page(context));
 
   Widget _page(BuildContext context) {
+    final offer = _offer;
+    final proByCode = context.select<UsageProvider, bool>(_proByCode);
+    final locked = _busy || proByCode;
+    // Rebuilt when this page is on top again, so a page that covered it (a call) stays where it is.
+    if (ModalRoute.of(context)?.isCurrent == true && proByCode && !_busy && _boughtTimer == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _finishCode());
+    }
+    final codePending = context.select<UsageProvider, bool>((usage) => usage.codePending);
+    if (ModalRoute.of(context)?.isCurrent == true && codePending && _presented && !locked) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _checkCode());
+    }
     final callbacks = SuperwallPaywallCallbacks(
+      params: offer == null
+          ? const {}
+          : SuperwallPaywallPage.placementParams(
+              source: widget.source, placement: _placement, hard: _openedHard, codeEntry: _codeEntry, offer: offer),
       onPresent: _onPresent,
       onFinished: _onFinished,
       onSkip: () => _notShown(SuperwallPaywallFallbackReason.skipped),
@@ -491,7 +589,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     );
     return PopScope(
       // Before the paywall is on screen there is nothing to hold the reader on.
-      canPop: !_busy && !(_held && _presented),
+      canPop: !locked && !(_held && _presented),
       child: Scaffold(
         backgroundColor: Colors.white,
         body: Stack(
@@ -500,7 +598,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
             if (_offer != null) _embedded(callbacks),
             // Released while open: the paywall was registered without a close control.
             // The paywall mirrors its header in right-to-left languages, with Restore across from this corner.
-            if (_presented && _openedHard && !_held && !_busy)
+            if (_presented && _openedHard && !_held && !locked)
               PositionedDirectional(
                 top: MediaQuery.paddingOf(context).top + 8,
                 end: 12,
@@ -518,7 +616,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
                 ),
               ),
             // A paywall that opened soft keeps its own close control in this corner, even if the hold comes back.
-            if (_presented && _openedHard && _held && !_busy && widget.onSignOut != null)
+            if (_presented && _openedHard && _held && !locked && widget.onSignOut != null)
               PositionedDirectional(
                 top: MediaQuery.paddingOf(context).top + 8,
                 end: 12,
@@ -531,7 +629,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
                   ),
                 ),
               ),
-            if (!_presented || _busy) const AbsorbPointer(child: Center(child: OmiSpinner())),
+            if (!_presented || locked) const AbsorbPointer(child: Center(child: OmiSpinner())),
           ],
         ),
       ),

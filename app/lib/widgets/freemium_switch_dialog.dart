@@ -60,7 +60,7 @@ class FreemiumSwitchHandler {
   bool _eligible(BuildContext context, CaptureProvider captureProvider) {
     if (!context.mounted) return false;
     final usage = context.read<UsageProvider>();
-    if (!usage.showSubscriptionUI) return false;
+    if (!usage.showSubscriptionUI || usage.codePending) return false;
     final plan = usage.subscription?.subscription.plan;
     if (plan == PlanType.basic && OnDeviceTranscriptionController.instance.storefrontActive && usage.isOutOfCredits) {
       return true;

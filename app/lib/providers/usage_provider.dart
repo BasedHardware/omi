@@ -244,6 +244,44 @@ class UsageProvider with ChangeNotifier {
 
   int get accountSessionGeneration => _sessionGeneration;
 
+  /// Codes this account sent whose answer has not come. The server may still be applying one, so nothing is offered
+  /// ([codePending]) until the plan is Pro, the server refuses the code or the app starts again: they are not stored.
+  final _pendingCodes = <String>{};
+
+  List<String> get pendingCodes => List.of(_pendingCodes);
+
+  bool get codePending => _pendingCodes.isNotEmpty && !hasActivePlan;
+
+  bool get hasActivePlan {
+    final plan = subscription?.subscription;
+    return plan != null && plan.plan.isPaid && plan.status == SubscriptionStatus.active;
+  }
+
+  /// False when an earlier try of [code] is still without an answer.
+  bool addPendingCode(String code) {
+    final added = _pendingCodes.add(code);
+    if (added) notifyListeners();
+    return added;
+  }
+
+  void removePendingCode(String code) {
+    if (_pendingCodes.remove(code)) notifyListeners();
+  }
+
+  /// The server said yes to one of them; the plan may show it a little later.
+  bool get codeAccepted => _codeAccepted;
+  bool _codeAccepted = false;
+
+  void markCodeAccepted() {
+    _codeAccepted = true;
+    notifyListeners();
+  }
+
+  void _forgetCodes() {
+    _pendingCodes.clear();
+    _codeAccepted = false;
+  }
+
   /// A cancelled choice ends its retry identity. An in-flight request owns its
   /// identity until it answers, even if another surface is postponed.
   void cancelBacklogDecision() {
@@ -586,6 +624,7 @@ class UsageProvider with ChangeNotifier {
   /// The reader may be offered the new-owner price on this build at all.
   bool get mayOfferNewOwnerPrice =>
       showSubscriptionUI &&
+      !codePending &&
       !playBilledPurchaser &&
       !buysThroughPlay &&
       !billingProviderUnknown &&
@@ -709,6 +748,7 @@ class UsageProvider with ChangeNotifier {
     _subscriptionReadAt = null;
     _subscriptionAge = null;
     _sessionGeneration++;
+    _forgetCodes();
     _cloudHeldKeys.clear();
     _cloudHeldInFlight.clear();
     _isSubscriptionLoading = false;
@@ -849,6 +889,7 @@ class UsageProvider with ChangeNotifier {
         return;
       }
       _subscription = subscription;
+      if (hasActivePlan) _forgetCodes();
       if (subscription.subscription.plan.isPaid && subscription.subscription.billedByPlay) {
         PlayRestoreFlow.instance.restored();
       }

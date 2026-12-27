@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/payment.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/pages/paywall/code_check_page.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -28,9 +29,78 @@ Future<ApiResult<PrepaidCodeRedemption>> redeemOrClaimCode(
 @visibleForTesting
 PrepaidCodeRedeem prepaidCodeRedeemer = redeemOrClaimCode;
 
+const _lostAnswer = ApiFailure<PrepaidCodeRedemption>(ApiProblem(ApiProblemKind.transport));
+
+/// The server may have taken the code; only the plan or the same code sent again can tell.
+bool _answerLost(ApiProblem problem) =>
+    const {ApiProblemKind.transport, ApiProblemKind.server, ApiProblemKind.decode}.contains(problem.kind);
+
+/// The code was not looked at, which says nothing about an earlier try of it.
+bool _notLookedAt(ApiProblem problem) => const {
+      ApiProblemKind.rateLimited,
+      ApiProblemKind.authTransient,
+      ApiProblemKind.authTerminal
+    }.contains(problem.kind);
+
+/// Requests on their way, by account session and code.
+final _sending = <(UsageProvider, int, String), Future<ApiResult<PrepaidCodeRedemption>>>{};
+
+/// Sends [code] once however often it is asked for meanwhile. Until the server answers it is one of
+/// [UsageProvider.pendingCodes].
+Future<ApiResult<PrepaidCodeRedemption>> sendPrepaidCode(UsageProvider usage, String code) {
+  final key = (usage, usage.accountSessionGeneration, code);
+  return _sending[key] ??= _send(usage, code).whenComplete(() {
+    _sending.remove(key);
+  });
+}
+
+Future<ApiResult<PrepaidCodeRedemption>> _send(UsageProvider usage, String code) async {
+  final session = usage.accountSessionGeneration;
+  final firstTry = usage.addPendingCode(code);
+  ApiResult<PrepaidCodeRedemption> result;
+  try {
+    result = await prepaidCodeRedeemer(code);
+  } catch (_) {
+    result = _lostAnswer;
+  }
+  if (session != usage.accountSessionGeneration) return result;
+  switch (result) {
+    case ApiSuccess<PrepaidCodeRedemption>():
+      usage.markCodeAccepted();
+    case ApiFailure<PrepaidCodeRedemption>(:final problem):
+      if (!_answerLost(problem) && (firstTry || !_notLookedAt(problem))) usage.removePendingCode(code);
+  }
+  return result;
+}
+
+/// How long one question may take before the reader can ask again.
+const _recheckWait = Duration(seconds: 15);
+
+/// Asks again about the codes without an answer: the plan first, then the code itself. To the account that sent a code
+/// the server repeats its first answer, it never adds a second plan. Returns the last refusal.
+Future<ApiProblem?> recheckPendingCodes(UsageProvider usage) async {
+  final session = usage.accountSessionGeneration;
+  Future<void> readPlan() => usage.fetchSubscription(fresh: true).timeout(_recheckWait, onTimeout: () {});
+  ApiProblem? refusal;
+  await readPlan();
+  for (final code in usage.pendingCodes) {
+    if (session != usage.accountSessionGeneration || !usage.codePending) break;
+    final result = await sendPrepaidCode(usage, code).timeout(_recheckWait, onTimeout: () => _lostAnswer);
+    if (session != usage.accountSessionGeneration) break;
+    switch (result) {
+      case ApiSuccess<PrepaidCodeRedemption>():
+        await readPlan();
+        return null;
+      case ApiFailure<PrepaidCodeRedemption>(:final problem):
+        if (!_answerLost(problem)) refusal = problem;
+    }
+  }
+  return refusal;
+}
+
 /// The entry row. [style] lets a page with its own type (the trial paywall) keep its look.
-/// [onRedeemed] runs after the sheet closes on a redeemed code; [onDiscountCode] takes a valid code that is a
-/// discount rather than prepaid, for the caller's existing promo-code field.
+/// [onRedeemed] runs after the sheet closes on a redeemed code, once this page is on top; [onDiscountCode] takes a
+/// valid code that is a discount rather than prepaid, for the caller's existing promo-code field.
 class PrepaidCodeEntry extends StatelessWidget {
   const PrepaidCodeEntry({
     super.key,
@@ -51,6 +121,32 @@ class PrepaidCodeEntry extends StatelessWidget {
   /// Scope the copy to prepaid redemption when the caller has no discount checkout.
   final bool prepaidOnly;
 
+  /// [done] usually pops the page, so it waits while another page (a call) covers it, and never runs once the page has
+  /// left or another account signed in. The entry itself may be gone: it hides as soon as the plan is Pro.
+  static VoidCallback _whenOnTop(BuildContext context, VoidCallback done) {
+    final usage = context.read<UsageProvider>();
+    final session = usage.accountSessionGeneration;
+    final page = ModalRoute.of(context);
+    return () async {
+      while (session == usage.accountSessionGeneration && page != null && page.isActive && !page.isCurrent) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+      if (page?.isActive != false && session == usage.accountSessionGeneration) done();
+    };
+  }
+
+  /// "Checking…" over the page of the entry, which is an offer: left without an answer, the page closes too.
+  static VoidCallback _checkCode(BuildContext context, VoidCallback? redeemed) {
+    final usage = context.read<UsageProvider>();
+    final navigator = Navigator.of(context);
+    final page = ModalRoute.of(context);
+    return _whenOnTop(context, () async {
+      final result = await CodeCheckPage.open(navigator.context, usage);
+      if (result == CodeCheckResult.pro) redeemed?.call();
+      if (result == CodeCheckResult.left && navigator.mounted && page?.isCurrent == true) navigator.pop();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final textStyle = style ?? OmiType.subhead.copyWith(color: OmiColors.textSecondary);
@@ -58,15 +154,23 @@ class PrepaidCodeEntry extends StatelessWidget {
       button: true,
       child: InkWell(
         key: const ValueKey('prepaid_code_entry'),
-        onTap: () async {
+        onTap: () {
           final guardedRedeem = redeem;
-          final redeemed = await showPrepaidCodeSheet(
-            context,
-            onDiscountCode: onDiscountCode,
-            prepaidOnly: prepaidOnly,
-            redeem: guardedRedeem == null ? null : (code) => guardedRedeem(code, prepaidCodeRedeemer),
-          );
-          if (redeemed) onRedeemed?.call();
+          final done = onRedeemed;
+          final usage = context.read<UsageProvider>();
+          final redeemed = done == null ? null : _whenOnTop(context, done);
+          final check = _checkCode(context, redeemed);
+          unawaited(() async {
+            final unknown = await showPrepaidCodeSheet(
+              context,
+              onRedeemed: redeemed,
+              onDiscountCode: onDiscountCode,
+              prepaidOnly: prepaidOnly,
+              redeem:
+                  guardedRedeem == null ? null : (code) => guardedRedeem(code, (code) => sendPrepaidCode(usage, code)),
+            );
+            if (unknown) check();
+          }());
         },
         borderRadius: OmiRadius.smAll,
         child: ConstrainedBox(
@@ -89,40 +193,59 @@ class PrepaidCodeEntry extends StatelessWidget {
   }
 }
 
-/// True when a code was redeemed before the sheet closed.
+/// Opens the code sheet. [onRedeemed] runs once, after the sheet has closed, when a code sent from it was accepted,
+/// however late, and only while the account that sent it is signed in. The opener may be covered or gone by then.
+/// [onUnanswered] runs each time the answer to a sent code is lost while the sheet is still open.
+///
+/// Returns when the sheet is closed. True: a code was sent and it is not known whether it worked (no answer yet, or the
+/// connection was lost), so the opener shows [CodeCheckPage].
 Future<bool> showPrepaidCodeSheet(
   BuildContext context, {
+  VoidCallback? onRedeemed,
+  VoidCallback? onUnanswered,
   ValueChanged<String>? onDiscountCode,
   PrepaidCodeRedeem? redeem,
   bool prepaidOnly = false,
 }) async {
   final usage = context.read<UsageProvider>();
   final session = usage.accountSessionGeneration;
+  var closed = false;
   var redeemed = false;
   String? discountCode;
+
+  void tell() {
+    if (closed && redeemed && session == usage.accountSessionGeneration) onRedeemed?.call();
+  }
+
+  Future<ApiResult<PrepaidCodeRedemption>> send(String code) async {
+    if (session != usage.accountSessionGeneration) {
+      return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
+    }
+    final result = await (redeem == null ? sendPrepaidCode(usage, code) : redeem(code));
+    if (session != usage.accountSessionGeneration) {
+      return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
+    }
+    switch (result) {
+      case ApiSuccess<PrepaidCodeRedemption>():
+        redeemed = true;
+        // The payment webhook can finish after the sheet closes.
+        unawaited(usage.fetchSubscription(fresh: true));
+        Future.delayed(const Duration(seconds: 4), () {
+          if (session == usage.accountSessionGeneration) unawaited(usage.fetchSubscription(fresh: true));
+        });
+        tell();
+      case ApiFailure<PrepaidCodeRedemption>(:final problem):
+        if (_answerLost(problem) && !closed) onUnanswered?.call();
+    }
+    return result;
+  }
+
   await showOmiSheet<void>(
     context: context,
     title: prepaidOnly ? context.l10n.prepaidCodeOnlyEntry : context.l10n.prepaidCodeTitle,
     builder: (sheetContext) => PrepaidCodeSheet(
       prepaidOnly: prepaidOnly,
-      redeem: (code) async {
-        if (session != usage.accountSessionGeneration) {
-          return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
-        }
-        final result = await (redeem ?? prepaidCodeRedeemer)(code);
-        if (session != usage.accountSessionGeneration) {
-          return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
-        }
-        if (result is ApiSuccess<PrepaidCodeRedemption>) {
-          redeemed = true;
-          // The payment webhook can finish after the sheet closes.
-          unawaited(usage.fetchSubscription(fresh: true));
-          Future.delayed(const Duration(seconds: 4), () {
-            if (session == usage.accountSessionGeneration) unawaited(usage.fetchSubscription(fresh: true));
-          });
-        }
-        return result;
-      },
+      redeem: send,
       onDiscountCode: onDiscountCode == null
           ? null
           : (code) {
@@ -131,9 +254,26 @@ Future<bool> showPrepaidCodeSheet(
             },
     ),
   );
+  closed = true;
+  tell();
+  if (session != usage.accountSessionGeneration) return false; // The code and its answer belong to another account.
   final handOff = discountCode;
   if (handOff != null) onDiscountCode?.call(handOff);
-  return redeemed;
+  return !redeemed && usage.codePending;
+}
+
+/// The refusal's text in `prepaidCodeResult`.
+String prepaidCodeReason(ApiProblem problem) {
+  if (problem.statusCode == 429) return 'rateLimited';
+  return switch (problem.detail) {
+    'invalid_code' || 'invalid_token' || 'grant_revoked' => 'invalid',
+    'code_used' || 'already_claimed' => 'used',
+    'code_expired' => 'expired',
+    'has_plan' => 'hasPlan',
+    'not_prepaid' => 'notPrepaid',
+    'not_eligible' => 'notEligible',
+    _ => 'other',
+  };
 }
 
 class PrepaidCodeSheet extends StatefulWidget {
@@ -182,19 +322,6 @@ class _PrepaidCodeSheetState extends State<PrepaidCodeSheet> {
     super.dispose();
   }
 
-  static String _reason(ApiProblem problem) {
-    if (problem.statusCode == 429) return 'rateLimited';
-    return switch (problem.detail) {
-      'invalid_code' || 'invalid_token' || 'grant_revoked' => 'invalid',
-      'code_used' || 'already_claimed' => 'used',
-      'code_expired' => 'expired',
-      'has_plan' => 'hasPlan',
-      'not_prepaid' => 'notPrepaid',
-      'not_eligible' => 'notEligible',
-      _ => 'other',
-    };
-  }
-
   Future<void> _submit() async {
     final code = _controller.text.trim();
     if (_busy || code.isEmpty) return;
@@ -218,7 +345,7 @@ class _PrepaidCodeSheetState extends State<PrepaidCodeSheet> {
         });
         widget.onRedeemed?.call();
       case ApiFailure<PrepaidCodeRedemption>(:final problem):
-        final reason = _reason(problem);
+        final reason = prepaidCodeReason(problem);
         final handOff = widget.onDiscountCode;
         if (reason == 'notPrepaid' && handOff != null) {
           handOff(code);
