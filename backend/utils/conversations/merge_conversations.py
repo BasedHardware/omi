@@ -18,6 +18,7 @@ from config.record_wal_storage import canonical_regional_bucket
 import copy
 import functools
 import json
+import os
 import random
 import time
 import uuid
@@ -1329,22 +1330,7 @@ def delete_conversation_with_sync_sources(
     voice_samples_too = None if merged_into else conversation_tombstones.erases_voice_samples(uid, conversation_id)
     for source_id in row.get('sync_merged_from', []):
         if source_id != conversation_id:
-            # Erasure must invalidate the donor's custody fence before any
-            # prefix is removed. Leave the cascade retryable on write failure.
-            # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
-            if not (merged_into and _go_bound(uid, source_id)):
-                conversation_tombstones.record_deletion(
-                    uid,
-                    source_id,
-                    voice_samples_too=voice_samples_too,
-                    **({'kept_by_merge': True} if merged_into else {}),
-                )
-            _delete_conversation_and_related_data(
-                uid,
-                source_id,
-                purge_sync_sources=False,
-                merged_into=merged_into,
-            )
+            _erase_claimed_source(uid, source_id, voice_samples_too, merged_into)
     if voice_samples_too:
         joined_ids = row.get('sync_merged_from') or []
         delete_voice_samples_taught_from(uid, [conversation_id, *joined_ids], **_merged_by_hand(row))
@@ -1362,6 +1348,40 @@ def delete_conversation_with_sync_sources(
             update_folder_conversation_count(uid, str(folder_id))
         except Exception as e:
             logger.error(f"Error refreshing folder {folder_id} count after deleting {conversation_id}: {e}")
+
+
+def _erase_claimed_source(uid, source_id, voice_samples_too, merged_into=None):
+    # Erasure must invalidate the donor's custody fence before any
+    # prefix is removed. Leave the cascade retryable on write failure.
+    # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
+    if not (merged_into and _go_bound(uid, source_id)):
+        conversation_tombstones.record_deletion(
+            uid,
+            source_id,
+            voice_samples_too=voice_samples_too,
+            **({'kept_by_merge': True} if merged_into else {}),
+        )
+    _delete_conversation_and_related_data(
+        uid,
+        source_id,
+        purge_sync_sources=False,
+        merged_into=merged_into,
+    )
+
+
+def erase_owed_source(uid: str, parent: str, source: str) -> None:
+    """Resume just the claimed donor, leaving the former parent's other sources alone."""
+    from utils.other import lake_wipe
+    from utils.other.storage import audio_packs, get_canonical_audio_bucket
+
+    lake_wipe.purge_conversation_lake_objects(uid, source)
+    if os.getenv('BUCKET_CANONICAL_AUDIO'):
+        audio_packs.delete_conversation(get_canonical_audio_bucket(), uid, source)
+    _purge_rederive_priors(uid, [source])
+    voices = conversation_tombstones.erases_voice_samples(uid, parent)
+    _erase_claimed_source(uid, source, voices)
+    if voices:
+        delete_voice_samples_taught_from(uid, [source])
 
 
 def _delete_conversation_and_related_data(

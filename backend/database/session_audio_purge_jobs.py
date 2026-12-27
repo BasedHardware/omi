@@ -71,6 +71,16 @@ def _delete_ref(client: Any, uid: str, conversation_id: str) -> Any:
     return _ref(client, hashlib.sha256(f'delete\x00{uid}\x00{conversation_id}'.encode()).hexdigest()[:40])
 
 
+def guard_source_passes(tx, client, uid, owner, source):
+    """Move an existing parent pass onto the source clock in the same commit as its obligation."""
+    ref = _delete_ref(client, uid, owner)
+    row = ref.get(transaction=tx).to_dict() or {}
+    if 'due_at' in row and source in row.get('conversation_ids', ()) and 'source_due' not in row:
+        tx.update(
+            ref, {'source_due': row['due_at'], 'due_at': firestore.DELETE_FIELD, 'generation': firestore.DELETE_FIELD}
+        )
+
+
 def covered_by_delete(transaction: Any, client: Any, uid: str, conversation_id: str) -> list[str]:
     """The ids the row of this conversation's delete still covers."""
     row = _delete_ref(client, uid, conversation_id).get(transaction=transaction).to_dict() or {}
@@ -137,6 +147,8 @@ def schedule(
     conversation_id: str,
     covered: list[str],
     cards: Iterable[str] = (),
+    *,
+    guarded: bool = False,
 ) -> None:
     """Owe the later erasures of a deleted conversation and its merged sources, in the delete's own commit.
 
@@ -150,7 +162,10 @@ def schedule(
     ids = [*(cid for cid in dict.fromkeys([*covered, *named]) if cid != conversation_id), conversation_id]
     ref = _delete_ref(client, uid, conversation_id)
     if not covered:
-        writer.set(ref, _row(uid, ids, PASSES[0]))
+        row = _row(uid, ids, PASSES[0])
+        if guarded:
+            row['source_due'] = row.pop('due_at')
+        writer.set(ref, row)
     elif ids != covered:
         writer.update(ref, {'conversation_ids': ids})
     for card in cards:
@@ -181,32 +196,40 @@ def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> b
     """
     user = client.collection('users').document(uid)
 
-    def read(cid: str) -> dict[str, Any]:
-        fields = ['deleted', 'sync_merged_into', 'v3_audio_erased', 'claims', 'v3_pending', 'v3_backfill_run']
-        snapshot = user.collection('conversations').document(cid).get(field_paths=[*fields, MERGE_TARGET_FIELD])
-        # A live row can lack them all, and must not read as a missing one.
-        return {'deleted': False, **(snapshot.to_dict() or {})} if snapshot.exists else {}
+    @firestore.transactional
+    def check(tx):
+        def read(cid: str) -> dict[str, Any]:
+            fields = ['deleted', 'sync_merged_into', 'v3_audio_erased', 'claims', 'v3_pending', 'v3_backfill_run']
+            snapshot = (
+                user.collection('conversations')
+                .document(cid)
+                .get(field_paths=[*fields, MERGE_TARGET_FIELD], transaction=tx)
+            )
+            # A live row can lack them all, and must not read as a missing one.
+            return {'deleted': False, **(snapshot.to_dict() or {})} if snapshot.exists else {}
 
-    row, mark = read(conversation_id), user.collection(TOMBSTONES).document(conversation_id).get()
-    owner = (mark.to_dict() or {}).get(ERASED_WITH) or deleted_id
-    if owner != conversation_id:
-        from database.merged_sources import listed_by_a_living
+        row, mark = read(conversation_id), user.collection(TOMBSTONES).document(conversation_id).get(transaction=tx)
+        owner = (mark.to_dict() or {}).get(ERASED_WITH) or deleted_id
+        if owner != conversation_id:
+            from database.merged_sources import listed_by_a_living
 
-        if listed_by_a_living(client, uid, conversation_id, owner):
-            return None
-    if row.get('claims') or row.get('v3_pending') or row.get('v3_backfill_run'):
-        return False
-    if row.get(MERGE_TARGET_FIELD) not in (None, deleted_id):
-        return False
-    if row.get('sync_merged_into') and row.get('v3_audio_erased') is not True:
-        return False
-    redirect = row if row else moved_by_its_mark(mark)
-    if redirect.get('sync_merged_into'):
-        if merge_end(conversation_id, redirect, read) is not None:
+            if listed_by_a_living(client, uid, conversation_id, owner, tx):
+                return None
+        if row.get('claims') or row.get('v3_pending') or row.get('v3_backfill_run'):
             return False
-    elif row and not mark.exists:
-        return False
-    return True
+        if row.get(MERGE_TARGET_FIELD) not in (None, deleted_id):
+            return False
+        if row.get('sync_merged_into') and row.get('v3_audio_erased') is not True:
+            return False
+        redirect = row if row else moved_by_its_mark(mark)
+        if redirect.get('sync_merged_into'):
+            if merge_end(conversation_id, redirect, read) is not None:
+                return False
+        elif row and not mark.exists:
+            return False
+        return True
+
+    return run_transactional(client, check, transient=True)
 
 
 def _original_schedule(at):
@@ -317,12 +340,16 @@ def run(
         def commit(transaction):
             current = ref.get(transaction=transaction).to_dict() or {}
             # A repeated delete added ids that this pass did not erase. The redrive of its dispatch does.
-            if int(current.get('generation') or 0) != generation or current.get('conversation_ids') != conversation_ids:
+            if dispatch_generation(current) != generation or current.get('conversation_ids') != conversation_ids:
                 return 'superseded'
             if fields is None:
                 transaction.delete(ref)
             else:
-                transaction.update(ref, {**fields, 'attempts': 0, 'last_outcome': outcome})
+                patch = {**fields, 'attempts': 0, 'last_outcome': outcome}
+                if 'source_due' in current or 'waiting_ids' in fields:
+                    patch['source_due'] = patch.pop('due_at')
+                    patch.update(due_at=firestore.DELETE_FIELD, generation=firestore.DELETE_FIELD)
+                transaction.update(ref, patch)
             return outcome
 
         return run_transactional(client, commit, transient=True)
@@ -330,19 +357,21 @@ def run(
     from database.conversation_tombstones import MergeDepthExceeded
 
     erasable = []
-    listed = False
-    for cid in conversation_ids:
+    waiting = []
+    # After the last pass, only revisit the pending subset. A delete that extends the list gets a full pass.
+    remaining = row.get('waiting_ids') if row.get('checked_count') == len(conversation_ids) else None
+    for cid in remaining or conversation_ids:
         try:
             decision = _erasable(client, uid, cid, conversation_ids[-1])
             if decision is None:
-                listed = True
+                waiting.append(cid)
             elif decision:
                 erasable.append(cid)
         except MergeDepthExceeded:
             from database.merged_sources import SOURCES
 
             SOURCES.labels('kept', 'hop_limit').inc()
-            listed = True
+            waiting.append(cid)
     try:
         if erasable:
             erase(uid, erasable)
@@ -353,6 +382,8 @@ def run(
             raise
         return finish('busy', {'due_at': _now() + timedelta(seconds=BUSY_RETRY_SECONDS)})
     later = [armed_at + after for after in PASSES if armed_at + after > started]
-    if listed and not later:
-        return finish('kept', _due(_now() + timedelta(seconds=HOLD_RECHECK_SECONDS)))
+    if waiting and not later:
+        return finish(
+            'kept', {**_due(_now() + PASSES[-1]), 'waiting_ids': waiting, 'checked_count': len(conversation_ids)}
+        )
     return finish('erased' if erasable else 'kept', _due(later[0]) if later else None)

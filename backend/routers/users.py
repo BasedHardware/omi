@@ -492,6 +492,10 @@ async def run_conversation_batch_purge(
         from utils.batch_pipeline.go_session_audio import erase_saved_audio
 
         run = functools.partial(session_audio_purge_jobs.run, erase=erase_saved_audio, sweep_originals=sweep_originals)
+    elif job_id.startswith(conversation_batch_purge_jobs.SOURCE_PREFIX):
+        from utils.conversations.merge_conversations import erase_owed_source
+
+        run = functools.partial(conversation_batch_purge_jobs.run_source, erase=erase_owed_source)
     else:
         run = batch_pipeline_conversation_purge_scans.run_job
     try:

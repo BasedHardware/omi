@@ -138,7 +138,24 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
     listed = [cid for cid in dict.fromkeys(tombstones.source_list(list(source_ids))) if cid != conversation_id]
     if not listed:
         return []
-    client = _client.db
+    claimed = []
+    for source in listed:
+        outcome, _ = _claim_one(_client.db, uid, conversation_id, source, merging=merging)
+        if outcome == 'erased':
+            claimed.append(source)
+    return claimed
+
+
+def recheck(debt: Any) -> str:
+    """Retry the original decision only while this dispatch still owns its obligation."""
+    row = debt.to_dict()
+    outcome, reason = _claim_one(
+        _client.get_firestore_client(), row['source_owner'], row['source_parent'], row['owed_source'], debt=debt
+    )
+    return reason if outcome == 'kept' else outcome
+
+
+def _claim_one(client, uid, conversation_id, source, *, merging=False, debt=None):
     user = client.collection('users').document(uid)
     check_reason: Optional[str] = None
 
@@ -146,9 +163,14 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
     def decide(tx: Any, source: str) -> tuple[str, str] | None:
         nonlocal check_reason
         check_reason = None
+        if debt is not None and debt.reference.get(transaction=tx).update_time != debt.update_time:
+            raise tombstones.SourcesUndecided('source obligation changed')
 
         def read(cid: str) -> dict[str, Any]:
-            found = user.collection('conversations').document(cid).get(field_paths=list(FIELDS), transaction=tx)
+            fields = list(FIELDS)
+            if debt is not None:
+                fields.extend([UNRESOLVED_SOURCES, 'claims', 'v3_pending', 'v3_backfill_run'])
+            found = user.collection('conversations').document(cid).get(field_paths=fields, transaction=tx)
             return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
 
         ref = user.collection(TOMBSTONES).document(source)
@@ -156,14 +178,25 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
         with_this = (own.to_dict() or {}).get(ERASED_WITH) == conversation_id
         row = row or moved_by_its_mark(own)
         try:
-            end, reason = follow_merge(source, row, read, stop=conversation_id)
+            end, reason = follow_merge(source, row, read, stop=None if debt is not None else conversation_id)
         except tombstones.MergeDepthExceeded:
             if merging:
                 return 'passed_on', 'hop_limit'
             raise
+        if debt is not None and end == conversation_id:
+            raise tombstones.SourcesUndecided('the original owner is still live')
         if end not in (None, conversation_id):
+            if debt is not None:
+                if _open_merge(client, uid, source, tx):
+                    raise tombstones.SourcesUndecided('source merge pending')
+                if end == source:
+                    return 'kept', 'living'
+                if source not in named_by(read(end)):
+                    raise tombstones.SourcesUndecided('waiting for the new owner to name the source')
             return 'kept', 'moved'
-        if reason is not None and not with_this:
+        if debt is not None and (row.get('claims') or row.get('v3_pending') or row.get('v3_backfill_run')):
+            raise tombstones.SourcesUndecided('recording in use')
+        if debt is not None or (reason is not None and not with_this):
             if merging:
                 return 'passed_on', reason
             if tombstones._held(tx, client, uid):  # pyright: ignore[reportPrivateUsage]  # the delete's own check
@@ -171,16 +204,21 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
 
                 raise LegalHoldActive('a hold keeps the source')
         check_reason = reason or 'linked'
-        if listed_by_a_living(client, uid, source, conversation_id, tx):
+        if listed_by_a_living(client, uid, source, source if debt is not None else conversation_id, tx):
+            if not merging and debt is None:
+                from database.conversation_batch_purge_jobs import owe_source
+
+                owe_source(tx, client, uid, conversation_id, source)
             return 'listed', check_reason
-        if with_this or (merging and row.get(GO_SESSION_BINDING)):
+        if (with_this and debt is None) or (merging and row.get(GO_SESSION_BINDING)):
             return None
         covered = None
-        if reason is not None:
+        if reason is not None or debt is not None:
             from database.session_audio_purge_jobs import covered_by_delete
 
             covered = covered_by_delete(tx, client, uid, source)
-        fields = {ERASED_WITH: conversation_id, **({UNLISTED: True} if reason else {})}
+        # Earlier audio workers recheck listings only on marks with this field.
+        fields = {ERASED_WITH: conversation_id, UNLISTED: True}
         if own.exists:
             tx.update(ref, fields)
         else:
@@ -192,35 +230,31 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
         arm(tx, client, uid, source, row, owner_deleted=not merging)
         if covered is None:
             return None
-        if _later_erasures_run():
+        if debt is not None or _later_erasures_run():
             from database.session_audio_purge_jobs import schedule
 
             # Its own later erasures, counted from this decision. The conversation's own do not cover it.
-            schedule(tx, client, uid, [], source, covered)
+            schedule(tx, client, uid, [], source, covered, guarded=debt is not None)
         return 'erased', check_reason or ''
 
-    claimed: list[str] = []
-    for source in listed:
-        try:
-            answer = _client.run_transactional(client, decide, source, transient=True)
-        except (tombstones.SourcesUndecided, GoogleAPICallError, RetryError) as error:
-            if isinstance(error, tombstones.MergeDepthExceeded):
-                check_reason = 'hop_limit'
-            if check_reason is None:
-                raise
-            if isinstance(error, tombstones.HeldMerge):
-                check_reason = 'held_merge'
-            SOURCES.labels('waiting', check_reason).inc()
-            logger.info('event=conversation_merge_source outcome=waiting reason=%s', check_reason)
-            if isinstance(error, (tombstones.HeldMerge, tombstones.MergeDepthExceeded)):
-                raise
-            raise tombstones.SourcesUndecided(conversation_id) from error
-        if answer is not None:
-            SOURCES.labels(*answer).inc()
-            logger.info('event=conversation_merge_source outcome=%s reason=%s', *answer)
-        if answer is None or answer[0] == 'erased':
-            claimed.append(source)
-    return claimed
+    try:
+        answer = _client.run_transactional(client, decide, source, transient=True)
+    except (tombstones.SourcesUndecided, GoogleAPICallError, RetryError) as error:
+        if isinstance(error, tombstones.MergeDepthExceeded):
+            check_reason = 'hop_limit'
+        if check_reason is None:
+            raise
+        if isinstance(error, tombstones.HeldMerge):
+            check_reason = 'held_merge'
+        SOURCES.labels('waiting', check_reason).inc()
+        logger.info('event=conversation_merge_source outcome=waiting reason=%s', check_reason)
+        if isinstance(error, (tombstones.HeldMerge, tombstones.MergeDepthExceeded)):
+            raise
+        raise tombstones.SourcesUndecided(conversation_id) from error
+    if answer is not None:
+        SOURCES.labels(*answer).inc()
+        logger.info('event=conversation_merge_source outcome=%s reason=%s', *answer)
+    return answer or ('erased', 'linked')
 
 
 def _later_erasures_run() -> bool:
