@@ -573,6 +573,10 @@ other passages are stored. Unless the whole text is stored the answer is 422
 `recording_text_not_stored`, and the client keeps its text. `deleted` stands only for a delete by
 the owner. See the [change note](changes/2026-12-26-from-segments-keeps-deleted-parts-deleted.md).
 
+The live socket can have gone on with the recording in conversations of its own. They and their deletion marks name it in
+`recording_origin_id`, and anything removed there refuses the whole text. See the
+[change note](changes/2026-12-27-kept-text-of-a-recording-that-went-on.md).
+
 ### Historical sync queue retirement
 
 Redis sync jobs retain their 24-hour TTL by default. Two write-time settings accept integer seconds from 3600 through 86400; unset, invalid,

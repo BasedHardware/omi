@@ -18,7 +18,7 @@ from redis.exceptions import RedisError
 
 import database.conversations as conversations_db
 from database import conversation_tombstones, legal_holds, redis_db
-from database.recording_text_replay import require_untouched
+from database.recording_text_replay import RemovedSpeech, require_untouched
 import routers.developer as developer
 from models.conversation_enums import ConversationStatus
 from utils.batch_pipeline import realtime_webhooks
@@ -52,8 +52,35 @@ class Ref:
 
     document = collection
 
-    def get(self, *, field_paths=None, transaction=None):
+    def get(self, *, field_paths=None, transaction=None, timeout=None):
         return next(self.store.get_all([self], field_paths=field_paths, transaction=transaction))
+
+    def where(self, *, filter):
+        return Query(self, filter)
+
+
+class Query:
+    """One equality, as Firestore answers it: only documents that have the field."""
+
+    def __init__(self, collection, condition):
+        self.collection, self.condition, self.most = collection, condition, None
+
+    def select(self, fields):
+        assert not fields, 'the ids are enough'
+        return self
+
+    def limit(self, most):
+        self.most = most
+        return self
+
+    def stream(self, *, transaction, timeout):
+        def value(row):
+            for name in self.condition.field_path.split('.'):
+                row = (row or {}).get(name)
+            return row
+
+        rows = self.collection.store.table(self.collection.path)
+        return [SimpleNamespace(id=key) for key in rows if value(rows[key]) == self.condition.value][: self.most]
 
 
 class Store(Ref):
@@ -64,6 +91,7 @@ class Store(Ref):
         self.rows = {}
         self.jobs = []
         self.tombstones = {}
+        self.sessions = {}
         self.tapped = True  # A person started the delete that wrote the markers.
         self.unavailable = None
         self.unreadable = False
@@ -75,13 +103,16 @@ class Store(Ref):
         self.persisted = []
         self.byok_keys = {}
 
+    def table(self, path):
+        tables = {'conversations': self.rows, conversation_tombstones.COLLECTION: self.tombstones}
+        return {**tables, 'recording_sessions': self.sessions}[path.split('/')[2]]
+
     def get_all(self, refs, *, field_paths, transaction, timeout=None):
         if self.unreadable:
             raise ServiceUnavailable('down')
         assert len(refs) <= 100
         for ref in refs:
-            _users, _uid, collection, key = ref.path.split('/')
-            rows = self.rows if collection == 'conversations' else self.tombstones
+            rows, key = self.table(ref.path), ref.path.split('/')[-1]
             row = rows.get(key)
             if row is not None and field_paths is not None:
                 row = {k: v for k, v in row.items() if k in field_paths}
@@ -505,6 +536,105 @@ def test_words_nobody_removed_are_stored_and_the_client_is_never_told_that_all_w
     assert store.jobs == ([] if inline else [upload['id']])
     assert (_checks('partial'), _checks('clear')) == (partial + 2 + inline, clear)
     assert caplog.text.count('from_segments_text_partial') == 2 + inline
+
+
+def _continued(**fields):
+    """The conversation in which the server went on with the recording. The client doesn't know its id."""
+    return _recording(external_data={'recording_origin_id': 'session-1'}, **fields)
+
+
+GONE_ON = {'deleted_at': AT, 'recording_origin_id': 'session-1'}
+POINTER = {'live_continuation': {'conversation_id': 'later-1', 'recording_session_id': 'generated'}}
+
+
+@pytest.mark.parametrize('inline', [True, False], ids=['inline', 'durable'])
+@pytest.mark.parametrize(
+    ('row', 'mark', 'session'),
+    [
+        (_continued(deleted_spans=OPENING), None, {}),
+        (_continued(**CORRECTED), None, {}),
+        (_continued(deleted=True), None, {}),
+        (None, GONE_ON, {}),
+        (None, {'deleted_at': AT}, POINTER),
+    ],
+    ids=['one_part_deleted', 'corrected', 'hidden', 'deleted', 'deleted_before_marks_named_the_recording'],
+)
+def test_words_removed_where_the_server_went_on_with_the_recording_never_return(
+    store, client, request, inline, row, mark, session
+):
+    if inline:
+        request.getfixturevalue('byok')
+    store.rows = {'later-1': row} if row else {}
+    store.tombstones = {'later-1': mark} if mark else {}
+    store.sessions = {'session-1': session}
+
+    assert all(_not_stored(client.post(PATH, json=_both())) for _ in range(2))
+    assert _uploads(store) == []
+
+
+@pytest.mark.parametrize('when', ['between', 'before_the_retry'])
+def test_a_part_deleted_there_while_the_text_is_being_sent_is_not_missed(store, client, when):
+    def cut():
+        store.rows['later-1'] = _continued(deleted_spans=OPENING)
+
+    if when == 'between':
+        store.before_create = cut
+    else:
+        store.unavailable = developer.lifecycle_service.FinalizationDispatchUnavailable('contended')
+    assert client.post(PATH, json=_both()).status_code == 503
+    assert len(_uploads(store)) == (when == 'before_the_retry')
+
+    store.unavailable = None
+    cut()
+    assert _not_stored(client.post(PATH, json=_both()))
+    stored = [(row['status'], row['transcript_segments']) for row in _uploads(store)]
+    assert stored == ([('in_progress', [])] if when == 'before_the_retry' else [])
+
+
+def test_a_recording_that_went_on_untouched_is_stored_whole(store, client):
+    """Neither the server's own cleanup of an empty conversation nor another recording's delete says anything."""
+    store.rows = {'later-1': _continued(), 'other': _recording(external_data={'recording_origin_id': 'session-2'})}
+    store.tombstones = {'elsewhere': {'recording_origin_id': 'session-2'}, 'unnamed': {}}
+    store.sessions = {'session-1': {'live_continuation': {'conversation_id': 'was-empty'}}}
+    store.after_admit = lambda _conversation_id: store.finish()
+
+    assert client.post(PATH, json=_both()).json()['status'] == 'completed'
+    assert [_words(row) for row in _uploads(store)] == [['opening', 'ending']]
+
+
+def test_a_recording_that_names_itself_as_the_last_one_is_judged_by_its_own_times(store, client):
+    store.rows = {'session-1': _recording(deleted_spans=OPENING)}
+    store.sessions = {'session-1': {'live_continuation': {'conversation_id': 'session-1'}}}
+
+    client.post(PATH, json=_both())
+    assert [_words(row) for row in _uploads(store)] == [['ending']]
+
+
+def test_too_many_continuations_to_look_at_store_nothing(store, client):
+    store.rows = {f'later-{n}': _continued() for n in range(101)}
+    unclear = _checks('unclear', 'marks')
+
+    assert _not_stored(client.post(PATH, json=_both()))
+    assert _checks('unclear', 'marks') == unclear + 1
+    del store.rows['later-0']
+    client.post(PATH, json=_both())
+    assert len(_uploads(store)) == 1
+
+
+def test_a_delete_marks_which_recording_the_conversation_belonged_to():
+    def mark(external):
+        return conversation_tombstones.deletion_metadata('later-1', {'external_data': external}, AT)
+
+    assert mark({'recording_origin_id': 'session-1', 'other': 'x'})['recording_origin_id'] == 'session-1'
+    assert 'recording_origin_id' not in {**mark({}), **mark(None)}
+
+
+@pytest.mark.parametrize('times', [(70.0, 65.0), (float('nan'), 70.0), (65.0, float('inf'))])
+def test_a_passage_without_usable_times_is_never_taken_for_an_untouched_one(times):
+    removed = RemovedSpeech(AT, ((AT, AT + timedelta(seconds=60)),))
+
+    assert removed.spares(_passage('ending', 65.0, 70.0))
+    assert not removed.spares(_passage('ending', *times))
 
 
 @pytest.mark.parametrize('inline', [True, False], ids=['inline', 'durable'])

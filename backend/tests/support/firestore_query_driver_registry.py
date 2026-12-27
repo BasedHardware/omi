@@ -509,6 +509,33 @@ _add(
     )
 )
 
+# The ids under which the server went on with a recording: one equality in each collection, no order.
+_add(
+    DriverEntry(
+        'database.recording_text_replay.removed_speech',
+        base={'uid': UID, 'recording_id': 'recording-1'},
+        neutrals={'transaction': (ref_transaction(), 'the same reads with and without one')},
+    )
+)
+_add(
+    DriverEntry(
+        'database.recording_text_replay.require_untouched',
+        base={
+            'uid': UID,
+            'upload': {'id': 'conv-1', 'external_data': {'from_segments_client_session_id': 'recording-1'}},
+            'passages': list,
+        },
+        neutrals={'transaction': (ref_transaction(), 'the same reads with and without one')},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.recording_text_replay._continuations',
+        ('database.recording_text_replay.removed_speech',),
+        'The lookup that both of them make.',
+    )
+)
+
 _add(DriverEntry('database.audio_purge.reconcile', base={'storage_client': None, 'buckets': []}))
 _add(
     CoveredByEntry(

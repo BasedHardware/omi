@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from fastapi import HTTPException
+from google.cloud import firestore
 import pytest
 
 from database import _client, conversation_tombstones, folders, legal_holds, review_store, review_transcript_changes
@@ -50,7 +51,7 @@ OPENING = {'id': 'one', 'text': 'opening', 'start': 0.0, 'end': 5.0, 'is_user': 
 ENDING = {'id': 'two', 'text': 'ending', 'start': 70.0, 'end': 75.0, 'is_user': False}
 
 
-def upload(user, *passages, status='processing', **fields):
+def upload(user, *passages, status='processing', sent_as='recording', **fields):
     return conversations_db.create_conversation_if_absent_with_lifecycle(
         user.id,
         {
@@ -62,7 +63,7 @@ def upload(user, *passages, status='processing', **fields):
             'data_protection_level': 'standard',
             'transcript_segments': [dict(passage) for passage in passages or (OPENING, ENDING)],
             'external_data': {
-                'from_segments_client_session_id': 'recording',
+                'from_segments_client_session_id': sent_as,
                 'from_segments_claimed_at': datetime.now(timezone.utc),
             },
             **fields,
@@ -74,6 +75,12 @@ def publish(user):
     return conversations_db.persist_processing_result_with_lifecycle(
         user.id, {'id': 'upload', 'status': 'completed', 'structured': {'title': 'Synthetic', 'overview': ''}}
     )
+
+
+def continue_recording(user, key='recording'):
+    """The server went on with the client's ``session`` in this conversation."""
+    external = {'external_data.recording_origin_id': 'session', 'external_data.recording_session_id': 'generated'}
+    user.collection('conversations').document(key).update(external)
 
 
 def delete_card(user):
@@ -124,8 +131,10 @@ def test_deleting_one_card_never_touches_the_other_card_of_the_same_sound(user):
     assert deleted_upload.without_removed_words(user.id, row, 'recording') is row
 
 
-def test_a_delete_between_the_check_and_the_write_is_never_missed(user, monkeypatch):
+@pytest.mark.parametrize('sent_as', ['recording', 'session'], ids=['same_id', 'continued'])
+def test_a_delete_between_the_check_and_the_write_is_never_missed(user, monkeypatch, sent_as):
     """The delete starts once the upload has read the recording, and either waits for it or makes it start over."""
+    continue_recording(user)
     real, deletes = conversations_db.require_untouched, []
 
     def checked(*args):
@@ -137,7 +146,7 @@ def test_a_delete_between_the_check_and_the_write_is_never_missed(user, monkeypa
 
     monkeypatch.setattr(conversations_db, 'require_untouched', checked)
     try:
-        written = upload(user)
+        written = upload(user, sent_as=sent_as)
     except RecordingTextRefused:
         written = False
     deletes[0].join(60)
@@ -185,6 +194,31 @@ def quiet(monkeypatch):
         monkeypatch.setattr(review_transcript_changes, name, lambda *_, **__: None)
     monkeypatch.setattr(conversations_db, '_sync_conversation_search_index', lambda *_: None)
     monkeypatch.setattr(conversations_db, 'invalidate_people_stats_cache', lambda *_: None)
+
+
+@pytest.mark.parametrize('deleted', ['part', 'whole', 'whole_before_marks_named_the_recording'])
+def test_words_deleted_where_the_server_went_on_are_not_stored_again(user, deleted):
+    continue_recording(user)
+    assert upload(user, sent_as='session')
+    user.collection('conversations').document('upload').delete()
+
+    if deleted == 'part':
+        delete_card(user)
+    else:
+        continue_recording(user, 'card')
+        delete_card(user)
+        user.collection('conversations').document('card').delete()
+        user.collection('conversations').document('recording').delete()
+        mark = user.collection('deleted_conversations').document('card')
+        assert mark.get().get('recording_origin_id') == 'session'
+        if deleted != 'whole':
+            mark.update({'recording_origin_id': firestore.DELETE_FIELD})
+            pointer = {'conversation_id': 'card', 'recording_session_id': 'generated'}
+            user.collection('recording_sessions').document('session').set({'live_continuation': pointer})
+
+    with pytest.raises(RecordingTextRefused):
+        upload(user, sent_as='session')
+    assert upload(user, sent_as='another-session')
 
 
 def retry(user):

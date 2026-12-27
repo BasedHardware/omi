@@ -29,6 +29,8 @@ from database.privacy_negative_cache import decide
 COLLECTION = 'deleted_conversations'
 # On an upload and on its marker: passages of its recording were not stored with it.
 HELD_BACK = 'from_segments_held_back'
+# The recording in which the server opened this conversation, as the client names it.
+RECORDING_ORIGIN = 'recording_origin_id'
 # True only if a person started the delete. Without it the voice samples taught from the conversation stay. False says
 # that a delete left them, so a later tap can still take them. The marker of a merged source says nothing.
 ERASES_VOICE_SAMPLES = 'erases_voice_samples'
@@ -143,6 +145,8 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     external = row.get('external_data')
     if row.get('sync_merged_from') or (isinstance(external, dict) and external.get('merge_metadata')):
         marker['has_merged_sources'] = True
+    if isinstance(external, dict) and external.get(RECORDING_ORIGIN):
+        marker[RECORDING_ORIGIN] = external[RECORDING_ORIGIN]
     # Proves to the rollback of that merge that its own card was deleted, and not another recording with the ID.
     if row.get(TARGET_JOB):
         marker[TARGET_JOB] = row[TARGET_JOB]
