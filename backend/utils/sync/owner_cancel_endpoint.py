@@ -12,9 +12,10 @@ from database.batch_pipeline_shadow_hook import shadow_from_env
 from database.batch_pipeline_store import FirestoreStore
 from database.legal_holds import destructive_operation_gate
 from models.sync_job_status import SyncJobCancelResponse
-from utils.batch_pipeline import owner_cancel
-from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX
+from utils.batch_pipeline import go_session, owner_cancel
+from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
 from utils.metrics import OMI_SYNC_OWNER_CANCEL_TOTAL
+from utils.observability.reasons import ReasonFamily, SyncOwnerCancelOutcome, reason_label
 from utils.sync.admission_responses import privacy_blocked_response
 from utils.other import endpoints as auth
 from utils.sync.poll_limit import SYNC_POLL_WINDOW_SECONDS, admit_sync_job_poll
@@ -60,6 +61,15 @@ def _processing() -> JSONResponse:
     return _refusal(409, 'sync_job_processing', 'The recording is being processed; retry later', 300)
 
 
+def _count(job_id: str, outcome: str) -> None:
+    queue = 'batch' if job_id.startswith(owner_cancel.JOB_PREFIX) else 'legacy'
+    if go_session.is_handle(job_id):
+        queue = 'go'
+    OMI_SYNC_OWNER_CANCEL_TOTAL.labels(
+        queue=queue, outcome=reason_label(ReasonFamily.SYNC_OWNER_CANCEL, outcome, SyncOwnerCancelOutcome)
+    ).inc()
+
+
 @router.delete('/v2/sync-local-files/{job_id}', response_model=SyncJobCancelResponse, response_model_exclude_none=True)
 def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Owner deletes an uploaded recording that has not been transcribed; its server copy is erased.
@@ -77,12 +87,8 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
             headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)},
         )
     if not sync_owner_cancel.enabled():
+        _count(job_id, 'disabled')
         return _disabled()
-    if job_id.startswith(GO_STATUS_PREFIX):
-        # Workerd's queue holds these uploads. There is no lookup here, so the answer tells nothing about the
-        # handle. The phone keeps the request and repeats it.
-        OMI_SYNC_OWNER_CANCEL_TOTAL.labels(queue='go', outcome='in_progress').inc()
-        return _processing()
     namespace = f'batch_pipeline_{current_stage()}'
     try:
         with destructive_operation_gate(
@@ -96,15 +102,23 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
                 legacy=FirestoreLegacyStore(),
             )
     except owner_cancel.CancelDisabled:
+        _count(job_id, 'disabled')
         return _disabled()
+    except GoAdmissionUnavailable:
+        # Workerd gave no answer about an upload in its queue. The phone keeps the request.
+        _count(job_id, 'unavailable')
+        return _refusal(503, 'sync_job_cancel_unavailable', 'The recording could not be deleted yet; retry later', 60)
     except BatchPrivacyBlocked as error:
+        _count(job_id, 'privacy_blocked')
         return privacy_blocked_response(error)
     except RuntimeError as error:
         if type(error).__name__ not in _GATE_ERRORS:
             raise
         from utils.other.account_gate_http import account_gate_busy_http_exception
 
+        _count(job_id, 'gate_busy')
         raise account_gate_busy_http_exception() from error
+    _count(job_id, 'erasure_pending' if result.erasure == 'pending' else result.outcome.value)
     if result.outcome is owner_cancel.Outcome.IN_PROGRESS:
         return _processing()
     if result.outcome is owner_cancel.Outcome.NOT_CANCELLABLE:

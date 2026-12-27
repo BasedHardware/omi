@@ -197,6 +197,11 @@ func (s *Store) attemptInitialization(ctx context.Context, a queue.Admitting, ro
 		if readErr != nil || !current.DeletedAt.IsZero() || current.Empty || current.ConversationID != "" {
 			return readErr
 		}
+		// Its owner deleted the upload after the caller read the session. An earlier attempt
+		// may still have made a placeholder, so that one is recovered first.
+		if !attempted && current.DrainedEmpty {
+			return skipInitialization(ctx, tx, current, keep)
+		}
 		current.Metadata, current.DeviceTarget, current.DeviceUnsavedSince = row.Metadata, row.DeviceTarget, row.DeviceUnsavedSince
 		row = current
 	}
@@ -480,20 +485,4 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 		return err
 	}
 	return tx.Commit(ctx)
-}
-
-func markSessionDeleted(ctx context.Context, tx pgx.Tx, uid, id string) error {
-	if _, err := tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
-		WHERE uid=$1 AND session_id=$2`, uid, id); err != nil {
-		return err
-	}
-	// Compute claims skip deleted sessions, so unclaimable pending chunks and
-	// expired unauthorized reservations must settle here instead of blocking SealEpoch.
-	// Active or authorized reservations stay open until their worker settles or expires.
-	_, err := tx.Exec(ctx, `UPDATE session_chunks
-		SET state='failed',lease_until=NULL,settled_at=clock_timestamp()
-		WHERE uid=$1 AND session_id=$2
-		  AND (state='pending' OR (state='reserved' AND authorized_at IS NULL AND lease_until<=statement_timestamp()))`,
-		uid, id)
-	return err
 }

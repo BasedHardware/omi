@@ -1466,9 +1466,13 @@ OMI_SYNC_INTAKE_TOTAL = Counter(
     ['outcome', 'projected_size_bucket'],
 )
 
-# DELETE /v2/sync-local-files/{job_id}: uploads in workerd's queue (queue=go) whose request must be repeated.
+# Owner deletions of uploads (DELETE /v2/sync-local-files/{job_id}), one per answer. The phone repeats
+# erasure_pending, in_progress, gate_busy, unavailable and disabled until it gets a final answer.
 OMI_SYNC_OWNER_CANCEL_TOTAL = Counter(
-    'omi_sync_owner_cancel_total', 'Owner deletions of uploaded recordings', ['queue', 'outcome']
+    'omi_sync_owner_cancel_total',
+    'Owner deletions of uploaded recordings. queue: go|batch|legacy. outcome: cancelled|erasure_pending|'
+    'already_processed|not_found|in_progress|not_cancellable|gate_busy|privacy_blocked|unavailable|disabled',
+    ['queue', 'outcome'],
 )
 
 # One decision per safety-WAL upload that carries a recording id and audio

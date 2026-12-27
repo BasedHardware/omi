@@ -115,6 +115,7 @@ func (s sessionHTTP) mount(mux interface{ Handle(string, http.Handler) }) {
 	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
 	mux.Handle("GET /internal/batch/session-backfill/{content}", s.auth(s.backfill))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
+	mux.Handle("POST "+sessionCancelPath, s.auth(s.cancel))
 	mux.Handle("POST "+summaryDeliveryPath, s.auth(s.summaryDelivery))
 	mux.Handle("POST "+sessionPaidRelease, s.authFunded(s.paidRelease))
 	mux.Handle("POST "+sessionAudioPath, s.auth(s.audio))
@@ -403,8 +404,7 @@ func inspectSessionWAV(raw []byte) (duration float64, silent bool, err error) {
 
 func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) {
 	handle := r.PathValue("handle")
-	key, ok := strings.CutPrefix(handle, "bp_go_")
-	if !ok || !sessionstore.ValidKey(session.IdempotencyKey(key)) {
+	if !validUploadHandle(handle) {
 		batchComputeError(w, http.StatusNotFound)
 		return
 	}

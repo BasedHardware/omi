@@ -44,7 +44,7 @@ type UploadResult struct {
 const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,kind,result,metadata,result_revision,
 			upload_details,ready_at,allowance_deadline,settled_at,authorized_at,object_uri,
 			staging_purge_at,staging_purge_if_refused_at,speech_seconds FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
-		SELECT CASE WHEN c.state='complete' AND c.metadata ? 'phone_retry'
+		SELECT CASE WHEN ` + stoppedBy + ` THEN 'failed' WHEN c.state='complete' AND c.metadata ? 'phone_retry'
 		 AND (c.metadata ? 'phone_retry_blocked' OR c.result IS NULL OR COALESCE(c.result_revision,0)<=0 OR s.session_id IS NULL)
 		 THEN 'failed' ELSE c.state END,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
@@ -52,7 +52,7 @@ const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
 		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh'),
 		` + heldChunk + `, ` + setAside + `, COALESCE(c.speech_seconds,0), ` + byokChunk + `,
-		COALESCE(` + expiredHold + ` AND ` + reopenScope + `,false)
+		COALESCE(` + expiredHold + ` AND ` + reopenScope + `,false), ` + stoppedBy + `
 		FROM c JOIN queue_tenants t ON t.uid=$1 LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
 		WHERE c.uid=$1`
 
@@ -75,21 +75,25 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	}
 	defer rows.Close()
 	result := &UploadResult{New: []string{}, Updated: []string{}, Errors: []string{}}
-	parked, expired := 0, 0
+	parked, expired, stopped := 0, 0, 0
 	speechSeconds := 0.0
 	for rows.Next() {
 		var state session.State
-		var deleted, dirty, hasResult, noText, creates, held, aside, byok, lapsed bool
+		var deleted, dirty, hasResult, noText, creates, held, aside, byok, lapsed, ended bool
 		var cid string
 		var chunkSpeech float64
-		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held, &aside, &chunkSpeech, &byok, &lapsed); err != nil {
+		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held, &aside, &chunkSpeech, &byok, &lapsed, &ended); err != nil {
 			return UploadStatus{}, err
+		}
+		if ended {
+			held, aside, lapsed = false, false, false // Its owner deleted it, so nothing makes it wait.
 		}
 		if noText && !deleted && state == session.Complete {
 			result.SpeechDetectedNoText = true
 		}
 		parked += count(held && !deleted)
 		expired += count(lapsed && !deleted)
+		stopped += count(ended)
 		if !deleted && !byok && state == session.Complete && (!hasResult || !dirty && cid != "") && chunkSpeech > 0 {
 			speechSeconds += chunkSpeech
 		}
@@ -102,11 +106,21 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		return UploadStatus{}, session.ErrAbsent
 	}
 	status.finalize(result, speechSeconds, parked, status.waiting())
-	// Only an upload whose every chunk lapsed unfunded may be sent again as new.
-	if status.Status == "failed" && expired == status.Total {
+	status.explain(expired, stopped)
+	return status, nil
+}
+
+// explain gives the reason of an upload whose chunks all failed the same way.
+func (status *UploadStatus) explain(expired, stopped int) {
+	if status.Status != "failed" {
+		return
+	}
+	switch status.Total {
+	case stopped:
+		status.Reason = "owner_cancelled"
+	case expired: // Only an upload whose every chunk lapsed unfunded may be sent again as new.
 		status.Reason = "allowance_expired"
 	}
-	return status, nil
 }
 
 func (status *UploadStatus) finalize(result *UploadResult, speechSeconds float64, parked, aside int) {

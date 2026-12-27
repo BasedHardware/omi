@@ -99,3 +99,19 @@ func endLost(ctx context.Context, tx pgx.Tx, row session.Session, lost error) er
 		WHERE uid=$1 AND session_id=$2`, row.UID, row.ID)
 	return err
 }
+
+func markSessionDeleted(ctx context.Context, tx pgx.Tx, uid, id string) error {
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
+		WHERE uid=$1 AND session_id=$2`, uid, id); err != nil {
+		return err
+	}
+	// Compute claims skip deleted sessions, so unclaimable pending chunks and
+	// expired unauthorized reservations must settle here instead of blocking SealEpoch.
+	// Active or authorized reservations stay open until their worker settles or expires.
+	_, err := tx.Exec(ctx, `UPDATE session_chunks
+		SET state='failed',lease_until=NULL,settled_at=clock_timestamp()
+		WHERE uid=$1 AND session_id=$2
+		  AND (state='pending' OR (state='reserved' AND authorized_at IS NULL AND lease_until<=statement_timestamp()))`,
+		uid, id)
+	return err
+}

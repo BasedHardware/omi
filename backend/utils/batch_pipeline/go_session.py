@@ -725,6 +725,28 @@ def status(uid, handle, *, replay=False):
     return reply
 
 
+CANCEL_PATH = '/internal/batch/session-cancel'
+CANCEL_OUTCOMES = frozenset({'cancelled', 'already_processed', 'not_found', 'in_progress'})
+
+
+def cancel_upload(uid, handle):
+    """The owner deletes an upload: ``(outcome, erased, conversation ids)``. Raises when workerd gives no answer.
+
+    A workerd without the route is no answer either, never ``not_found``.
+    """
+    reply = _session_call(CANCEL_PATH, uid, {'handle': handle})
+    outcome, erased, conversations = (reply.get(key) for key in ('outcome', 'erased', 'conversation_ids'))
+    if (
+        outcome not in CANCEL_OUTCOMES
+        or type(erased) is not bool
+        or not isinstance(conversations, list)
+        or not all(isinstance(value, str) and value for value in conversations)
+        or (outcome == 'already_processed') is not bool(conversations)
+    ):
+        raise GoAdmissionUnavailable('invalid session cancel answer')
+    return outcome, erased, tuple(conversations)
+
+
 class GoEpochDraining(GoAdmissionUnavailable):
     """Workerd acknowledged the seal but still has work in this epoch."""
 

@@ -82,17 +82,51 @@ func survivingChunks(uid string, sent []sessionAudioWire, manifest, keys []sessi
 	return kept, nil
 }
 
+// uploadKeys names every chunk of an upload. A request without a manifest holds all of them.
+func uploadKeys(uid string, wire sessionAdmissionWire) []session.IdempotencyKey {
+	keys := slices.Clone(wire.Keys)
+	if len(keys) == 0 {
+		for _, chunk := range wire.Chunks {
+			keys = append(keys, session.Key(uid, chunk.Capture, sha256.Sum256(chunk.Bytes)))
+		}
+	}
+	return keys
+}
+
+// ownerDeleted reports whether the owner deleted this upload. Its audio must not be staged again.
+// Audio that another deleted upload shared is refused until that upload's copies are erased.
+func (s sessionHTTP) ownerDeleted(ctx context.Context, uid string, kind session.Kind, handle string, keys []session.IdempotencyKey) (deleted bool, err error) {
+	if kind != session.ExternalUpload {
+		return false, nil
+	}
+	var erasing bool
+	err = s.queue.Tenant(ctx, uid, func(sc *queue.Scope) (e error) {
+		deleted, erasing, e = s.store.UploadFence(ctx, sc.Admitting(), handle, keys)
+		return e
+	})
+	if err == nil && erasing && !deleted {
+		err = session.ErrPrivacyPending
+	}
+	return deleted, err
+}
+
 // Keep the original manifest and proof. Only existing live chunks may
 // be restaged after partial purge, under the usual capture privacy lock.
 func (s sessionHTTP) admitReplay(ctx context.Context, uid string, wire sessionAdmissionWire, proof sessionOwnerProof, details session.UploadDetails, input []session.Audio, spans []sessionprivacy.Capture) (session.UploadReceipt, bool, error) {
 	var receipt session.UploadReceipt
-	var narrowed bool
+	var narrowed, cancelled bool
 	prepare := func() ([]sessionprivacy.Capture, error) {
+		var err error
+		all := uploadKeys(uid, wire)
+		receipt.Handle = session.UploadHandle(all)
+		if cancelled, err = s.ownerDeleted(ctx, uid, details.Kind, receipt.Handle, all); err != nil || cancelled {
+			return nil, err
+		}
 		if details.ContentID == "" || len(details.Keys) < 2 {
 			return spans, nil
 		}
 		var keys []session.IdempotencyKey
-		err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		err = s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 			var e error
 			keys, e = s.store.ReplayKeys(ctx, sc.Admitting(), details)
 			return e
@@ -113,6 +147,9 @@ func (s sessionHTTP) admitReplay(ctx context.Context, uid string, wire sessionAd
 		return spans, nil
 	}
 	upload := func() error {
+		if cancelled {
+			return nil // Its status says that the owner deleted it.
+		}
 		// An upload that only repeats held audio (SCA-10803) also sends nothing, and still needs its receipt.
 		if narrowed && len(input) == 0 {
 			receipt.Handle = session.UploadHandle(details.Keys)
@@ -123,7 +160,7 @@ func (s sessionHTTP) admitReplay(ctx context.Context, uid string, wire sessionAd
 		return err
 	}
 	err := s.admitUpload(ctx, uid, prepare, session.CaptureGap.Seconds(), upload)
-	return receipt, narrowed && len(input) == 0, err
+	return receipt, cancelled || narrowed && len(input) == 0, err
 }
 
 // A page containing only purged keys can be the final page. Acknowledge
