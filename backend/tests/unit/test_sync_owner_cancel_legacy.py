@@ -566,3 +566,12 @@ def test_owner_can_remove_retained_python_handoff_without_cancelled_claim():
     for _ in range(2):
         assert cancel(store, eraser).outcome is Outcome.ALREADY_PROCESSED
         assert len(eraser.erased) == 1 and not eraser.archives
+
+
+def test_retained_covered_handoff_keeps_shared_archive():
+    store = MemoryLegacyStore()
+    held_upload(store, {'h1': hold(30, state='retained', batch_job_id='bp_go_job', text_coverage=True, settled=True)})
+    before = deepcopy(store.rows)
+    eraser = FakeLegacyEraser(store)
+    assert cancel(store, eraser).outcome is Outcome.ALREADY_PROCESSED
+    assert store.rows == before and not eraser.archives and not eraser.erased

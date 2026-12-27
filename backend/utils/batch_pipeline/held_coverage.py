@@ -14,9 +14,10 @@ from utils.sync.held_coverage import proof, observe
 
 
 class HeldDecoder:
-    def __init__(self, uid, path, capture_at, meta, *, legacy):
+    def __init__(self, uid, path, capture_at, meta, *, legacy, before_partial=None):
         self.uid, self.path, self.capture_at, self.meta = uid, path, capture_at, meta
         self.legacy = legacy
+        self.before_partial = before_partial
         self.all_covered = False
 
     def __call__(self, max_seconds):
@@ -41,6 +42,8 @@ class HeldDecoder:
             observe(decision, 'batch', 'skipped')
             self.all_covered = True
             return
+        if decision.state == 'partial' and self.before_partial is not None:
+            self.before_partial()
         unit_samples = min(UNIT_FRAMES, int(max_seconds * RATE))
         if unit_samples < 1 or max_seconds > 7200:
             raise ValueError('invalid dedicated capture-unit ceiling')

@@ -177,7 +177,9 @@ async def test_new_handoffs_settle_before_a_large_audio_recheck_backlog(monkeypa
 async def test_opt_out_targets_only_owner_after_fresh_check(monkeypatch, policy, owner, expected):
     from unittest.mock import AsyncMock, Mock
 
-    row = SimpleNamespace(reference=SimpleNamespace(path=f'users/{owner}/stt_cap_holds/held'))
+    row = SimpleNamespace(
+        reference=SimpleNamespace(path=f'users/{owner}/stt_cap_holds/held'), to_dict=lambda: {'state': 'awaiting_audio'}
+    )
     page = Mock(return_value=[row])
     finish = AsyncMock(return_value=True)
     monkeypatch.setattr(cap_hold_redrive.store, 'owner_audio_page', page)

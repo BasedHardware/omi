@@ -166,7 +166,15 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         await run_blocking(storage_executor, cap_hold.read_audio, uid, source, path)
         binding = SourceBinding(uid, snapshot, source)
         capture_at = float(meta['timestamp'])
-        decoder = HeldDecoder(uid, path, capture_at, meta, legacy=partial(wav_units, binding=binding))
+
+        def mark_partial():
+            # Persist before yielding even one gap. A retry can find a job without decoding again.
+            if not cap_hold.checkpoint(uid, snapshot.reference, row['lease_token'], {'text_coverage': True}):
+                raise RuntimeError('held coverage lease changed')
+
+        decoder = HeldDecoder(
+            uid, path, capture_at, meta, legacy=partial(wav_units, binding=binding), before_partial=mark_partial
+        )
         period = funded_processing.period_id()
         response = await intake.accept_upload(
             backfill=Backfill(

@@ -109,7 +109,13 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
     if meta.get('content_id'):
         status = await run_blocking(db_executor, sync_cap_holds.recovery_status, uid, meta['content_id'], snapshot.id)
         if status in {'completed', 'settled'}:
-            return await _save(uid, snapshot, row, {'finalized': True, 'ledger_already_settled': True})
+            updates = {'finalized': True, 'ledger_already_settled': True}
+            if row.get('text_coverage') or any(
+                r.get('coverage_committed') or r.get('coverage_delegated')
+                for r in (row.get('piece_receipts') or {}).values()
+            ):
+                updates.update(text_coverage=True, retain_audio=True)
+            return await _save(uid, snapshot, row, updates)
         if status != 'ready':
             return False
     if not row.get('piece_receipts') and not await run_blocking(
@@ -414,11 +420,17 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
             return False
         failed = any(r.get('state') == 'failed_reconciliation' for r in receipts.values())
         retained = failed or any(r.get('reconciled_ingested') or r.get('playback_unsaved') for r in receipts.values())
+        covered = row.get('text_coverage') or any(
+            r.get('coverage_committed') or r.get('coverage_delegated') for r in receipts.values()
+        )
+        if covered:
+            retained = retained or await run_blocking(db_executor, cap_hold.keep_covered_audio, uid)
         saved = await _save(
             uid,
             snapshot,
             row,
             {
+                **({'text_coverage': True} if covered else {}),
                 'finalized': True,
                 'recovery_response': _stored(_response(receipts)),
                 'failed_reconciliation': failed,
@@ -458,6 +470,9 @@ def _settle_and_erase(uid: str, snapshot: Any, row: dict) -> None:
                 len(row.get('piece_receipts') or {}),
             ):
                 raise RuntimeError('hold content ledger ownership changed')
+        if row.get('text_coverage') and row.get('retain_audio'):
+            cap_hold.retain_covered(uid, snapshot.reference)
+            return
         # Commit the cleanup obligation with settlement, before the first erase attempt.
         snapshot.reference.update({'settled': True, 'cleanup_pending': not row.get('retain_audio')})
     if row.get('retain_audio'):
@@ -539,11 +554,18 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
     """
 
     current: dict[str, Any] = row if row is not None else (snapshot.to_dict() or {})
+    if current.get('state') == 'retained' and current.get('text_coverage') is True:
+        if not current.get('settled') or await run_blocking(db_executor, cap_hold.keep_covered_audio, uid):
+            return False
+        return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
     if current.get('state') == 'retained' and current.get('python_projected') is True:
         if not await run_blocking(db_executor, cap_hold_reservations.private_cloud_sync_explicitly_disabled, uid):
             return False
         return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
     if cleanup_due(current):
+        if current.get('text_coverage') and await run_blocking(db_executor, cap_hold.keep_covered_audio, uid):
+            await run_blocking(db_executor, cap_hold.retain_covered, uid, snapshot.reference)
+            return False
         return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
     job_id = current.get('batch_job_id')
     waiting = current.get('state') == 'awaiting_audio'
@@ -603,12 +625,18 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
         if not await run_blocking(db_executor, cap_hold_reservations.private_cloud_sync_explicitly_disabled, uid):
             return False
         current = {**current, 'state': 'retained', 'python_projected': True, 'settled': True}
+    if current.get('text_coverage') and await run_blocking(db_executor, cap_hold.keep_covered_audio, uid):
+        # A receipt for the gaps says nothing about the skipped intervals.
+        await run_blocking(db_executor, cap_hold.retain_covered, uid, snapshot.reference, job_id)
+        return False
     return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
 
 
 async def recover_selected(uid: str, snapshot: Any) -> bool:
     """One explicitly selected manifest, retaining existing claim/receipt fences."""
     row = snapshot.to_dict() or {}
+    if row.get('state') == 'retained':
+        return False
     lane = await _selected_lane(uid, row)
     if lane is None:
         return False
@@ -634,7 +662,16 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
             admitted = await cap_hold_admission.admit_held(uid, snapshot, row)
             if admitted.outcome == 'covered':
                 if not await _save(
-                    uid, snapshot, row, {'state': 'completed', 'finalized': True, 'recovery_response': {}}
+                    uid,
+                    snapshot,
+                    row,
+                    {
+                        'state': 'completed',
+                        'finalized': True,
+                        'recovery_response': {},
+                        'text_coverage': True,
+                        'retain_audio': await run_blocking(db_executor, cap_hold.keep_covered_audio, uid),
+                    },
                 ):
                     return False
                 await run_blocking(storage_executor, _settle_and_erase, uid, snapshot, row)

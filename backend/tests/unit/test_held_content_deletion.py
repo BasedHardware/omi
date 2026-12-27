@@ -750,3 +750,32 @@ async def test_pre_binding_partial_purge_blocks_whole_source_but_not_full_owner_
     receipt.update(purged_count=2, audio_parts={}, remaining_audio_saved=True)
     assert await recovery.finish_handoff('synthetic', ref.get())
     erase.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_opt_out_after_covered_retention_rechecks_owner_and_hold(artifacts, authority, monkeypatch):
+    from utils.sync import cap_hold_redrive as redrive
+
+    row, paths, objects, _, snapshot = artifacts
+    row.update(state='retained', text_coverage=True, settled=True, retain_audio=True)
+    snapshot.reference.path = 'users/synthetic/stt_cap_holds/source'
+    snapshot.to_dict = lambda: dict(row)
+    monkeypatch.setattr(recovery.cap_hold, 'get_firestore_client', lambda: authority)
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'get_firestore_client', lambda: authority)
+    monkeypatch.setattr(redrive, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(redrive.store, 'owner_audio_page', lambda uid, after: [snapshot])
+    monkeypatch.setattr(
+        recovery.cap_hold_reservations, 'settle_go', Mock(side_effect=AssertionError('second settlement'))
+    )
+    authority.rows['users', 'synthetic'] = {'private_cloud_sync_enabled': False}
+    authority.rows['legal_holds', 'synthetic'] = dict(ACTIVE_HOLD)
+    await redrive.recheck_opt_out('synthetic')
+    assert objects == paths
+    del authority.rows['legal_holds', 'synthetic']
+    with monkeypatch.context() as patch:
+        patch.setattr(recovery.cap_hold, 'keep_covered_audio', Mock(side_effect=[False, True]))
+        await redrive.recheck_opt_out('synthetic')
+        assert objects == paths
+    await redrive.recheck_opt_out('synthetic')
+    assert not objects
+    snapshot.reference.delete.assert_called_once()

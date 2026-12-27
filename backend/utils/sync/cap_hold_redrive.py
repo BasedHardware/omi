@@ -286,8 +286,10 @@ async def recheck_opt_out(uid: str) -> None:
             rows = await run_blocking(db_executor, store.owner_audio_page, uid, after)
             if not rows or any(owner(snap, 'stt_cap_holds') != uid for snap in rows):
                 return
-            visited = await _finish_rows(rows, {}, deadline=deadline)
-            if visited < len(rows) or len(rows) < store.HANDOFF_PAGE:
+            # A partial decoder can set the marker before admission. Do not drive such a job here.
+            ready = [snap for snap in rows if (snap.to_dict() or {}).get('state') in {'awaiting_audio', 'retained'}]
+            visited = await _finish_rows(ready, {}, deadline=deadline)
+            if visited < len(ready) or len(rows) < store.HANDOFF_PAGE:
                 return
             after = rows[-1]
     except Exception as error:
