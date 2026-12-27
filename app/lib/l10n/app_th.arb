@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "เสียงของคุณเก็บไว้ในโทรศัพท์เครื่องนี้แล้ว",
     "unableToDetermineFirmwareVersion": "ไม่สามารถระบุเวอร์ชันเฟิร์มแวร์ปัจจุบันได้",
     "applyCodeToCurrentPlan": "ใช้กับแผนปัจจุบัน",
+    "monthlyProCodeOnly": "รหัสนี้ใช้สำหรับแพ็กเกจ Omi Pro รายเดือน",
     "subscriptionCodeResult": "{result, select, applied{ใช้รหัสกับแผนปัจจุบันของคุณแล้ว} refused{ไม่สามารถใช้รหัสนี้ได้ ตรวจสอบรหัสและแผนที่กำหนด} conflict{ใช้รหัสนี้แล้ว หรือแผนของคุณมีส่วนลดอยู่แล้ว} rateLimited{พยายามมากเกินไป โปรดรอแล้วลองใหม่ภายหลัง} other{ไม่สามารถใช้รหัสได้ โปรดลองอีกครั้ง}}",
     "promoCode": "รหัสโปรโมชัน",
     "enterPromoCode": "กรอกรหัสโปรโมชัน",

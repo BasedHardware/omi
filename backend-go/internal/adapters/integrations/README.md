@@ -18,12 +18,23 @@ transient result that needs no receipt write, a marker-only transaction gates th
 send. An already settled batch uses one transaction. The queue guard serializes the
 canonical job with its takeovers and queue-level account erasure.
 
+After DNS resolution the sender reads the account marker, then batches the claimed
+conversation and its deletion record in the same read-only snapshot. This adds three
+document reads per destination attempt, including retries. A lookup error retries
+without dispatch. A missing conversation, either deletion flag or a deletion record
+stops the batch. Each unsettled destination gets a terminal `suppressed: true`,
+`delivered: false` receipt without a pending attempt. Replay honors these receipts
+before dispatch and finishes interrupted suppression writes. Earlier actual attempts
+retain their bookkeeping. The worker counts newly suppressed destinations in
+`omi_go_conversation_webhook_suppressed_total` without labels.
+
 The adapter treats a 2xx as acceptance even if the response body is unreadable. It skips the
 request after a terminal receipt is committed. If the response or receipt is lost after the
 receiver acts, the retry depends on the receiver honoring the same outbound key.
 
 | Delivery rule | Test |
 | --- | --- |
+| Suppression is terminal, has no health or usage effects and leaves existing claim eligibility intact. Failed reads retry. | `TestWorkerClosesDeletedFanoutWithoutBookkeeping`, `TestConversationSendKeepsClaimSelection`, `TestConversationRereadFailureRetriesWithoutReceipt` |
 | Destinations are deduplicated. Settled receivers are skipped on retry. A Python app delivery and Go replay use the same persisted key for that revision. | `TestFanoutRetriesOnlyUnsettledReceiversAndIsRevisionScoped` |
 | Apps retry 408, 425, 429 and 5xx. Developer webhooks retry redirects at the original destination, 408, 429 and 5xx. Other 4xx responses are terminal. Transient responses honor Retry-After. | `TestSenderClassifiesReceiverStatusAndHonorsRetryAfter`, `TestFanoutUsesRetryAfterFromReceiver` |
 | A transient delivery gets a terminal dropped receipt on the job's final attempt. | `TestFanoutDropsTransientDeliveryOnFinalAttempt` |

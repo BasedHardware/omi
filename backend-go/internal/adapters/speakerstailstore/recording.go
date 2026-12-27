@@ -197,30 +197,6 @@ func markerIDs(id string, m row) []string {
 	return []string{id}
 }
 
-// Transcript projects recording members in chronological order.
-func (s *Store) Transcript(ctx context.Context, c apix.Call, id string) (api.Transcript, error) {
-	rec, err := s.members(ctx, c, id)
-	if err != nil {
-		return api.Transcript{}, err
-	}
-	slices.SortFunc(rec.rows, func(a, b row) int {
-		if n := started(a).Compare(started(b)); n != 0 {
-			return n
-		}
-		return strings.Compare(str(a["id"]), str(b["id"]))
-	})
-	v := api.Transcript{Coverage: rec.coverage}
-	var origin time.Time
-	for _, m := range rec.rows {
-		t := started(m)
-		if origin.IsZero() {
-			origin = t
-		}
-		v.Conversations = append(v.Conversations, api.Member{ID: str(m["id"]), RecordingOffsetSeconds: t.Sub(origin).Seconds(), TranscriptSegments: segments(m)})
-	}
-	return v, nil
-}
-
 type targets map[string]map[string]voiceKey
 
 func (t targets) add(cid, id string, key voiceKey) {
@@ -338,7 +314,7 @@ func (t targets) expand(byID map[string]map[string]row, expand map[voiceKey]bool
 
 // Legacy rows can share an origin even when the scope index was added late.
 // Treat every unindexed sibling as proof of partial coverage.
-func lineage(tx *docstore.Tx, root docstore.Ref, anchor row, scopes []string) ([]docstore.ScanRow, bool, error) {
+func lineageFilters(anchor row, scopes []string) []docstore.Filter {
 	filters := []docstore.Filter{{Field: "recording_speaker_scopes", Operator: "array-contains-any", Value: scopes}}
 	external := object(anchor["external_data"])
 	origin := str(external["recording_origin_id"])
@@ -350,6 +326,10 @@ func lineage(tx *docstore.Tx, root docstore.Ref, anchor row, scopes []string) ([
 			filters = append(filters, docstore.Filter{Field: "external_data." + field, Operator: "==", Value: origin})
 		}
 	}
+	return filters
+}
+func lineage(tx *docstore.Tx, root docstore.Ref, anchor row, scopes []string) ([]docstore.ScanRow, bool, error) {
+	filters := lineageFilters(anchor, scopes)
 	var rows []docstore.ScanRow
 	seen := map[string]bool{}
 	indexed := true

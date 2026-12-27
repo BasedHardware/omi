@@ -9217,6 +9217,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Taikyti dabartiniam planui';
 
   @override
+  String get monthlyProCodeOnly => 'Šis kodas skirtas mėnesiniam „Omi Pro“ planui.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,

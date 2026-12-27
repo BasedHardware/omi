@@ -126,30 +126,36 @@ func pythonFloat(value *float64) any {
 func (s *Store) ListCheckpoints(ctx context.Context, call apix.Call, id string) ([]workstreams.Checkpoint, error) {
 	var checkpoints []workstreams.Checkpoint
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
-		checkpoints = []workstreams.Checkpoint{}
-		scan := docstore.GroupScan{
-			Collection: checkpointCollection, Limit: 500,
-			// Projecting known fields would hide extras forbidden by ContinuationCheckpoint.
-			FullDocument: true,
-		}
-		for {
-			rows, scanErr := tx.ScanChildren([]string{workstreamCollection, id}, scan)
-			if scanErr != nil {
-				return scanErr
-			}
-			for _, row := range rows {
-				checkpoint, ok := decodeCheckpointRow(row.Fields)
-				if ok {
-					checkpoints = append(checkpoints, checkpoint)
-				}
-			}
-			if len(rows) < scan.Limit {
-				return nil
-			}
-			scan.AfterPath = rows[len(rows)-1].Path
-		}
+		var err error
+		checkpoints, err = listCheckpoints(tx, id)
+		return err
 	})
 	return checkpoints, err
+}
+
+func listCheckpoints(tx docstore.TenantReadTx, id string) ([]workstreams.Checkpoint, error) {
+	var checkpoints = []workstreams.Checkpoint{}
+	scan := docstore.GroupScan{
+		Collection: checkpointCollection, Limit: 500,
+		// Projecting known fields would hide extras forbidden by ContinuationCheckpoint.
+		FullDocument: true,
+	}
+	for {
+		rows, scanErr := tx.ScanChildren([]string{workstreamCollection, id}, scan)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		for _, row := range rows {
+			checkpoint, ok := decodeCheckpointRow(row.Fields)
+			if ok {
+				checkpoints = append(checkpoints, checkpoint)
+			}
+		}
+		if len(rows) < scan.Limit {
+			return checkpoints, nil
+		}
+		scan.AfterPath = rows[len(rows)-1].Path
+	}
 }
 
 func decodeCheckpointRow(fields map[string]any) (workstreams.Checkpoint, bool) {

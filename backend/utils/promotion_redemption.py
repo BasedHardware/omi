@@ -23,6 +23,7 @@ from utils import stripe as stripe_utils
 from utils import subscription_schedule_discounts as schedule_discounts
 from utils.log_sanitizer import sanitize
 from utils.observability.fallback import record_fallback
+from utils.promotion_lookup import typed_code_lookup
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +46,8 @@ def _invalid() -> RedemptionError:
 
 
 def _find_promotion_code(code: str) -> dict:
-    promos = stripe.PromotionCode.list(code=code, active=True, limit=1, expand=['data.coupon']).data
+    with typed_code_lookup():
+        promos = stripe.PromotionCode.list(code=code, active=True, limit=1, expand=['data.coupon']).data
     if not promos:
         raise _invalid()
     promo = promos[0].to_dict()

@@ -10,6 +10,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -52,7 +53,11 @@ func (s *Store) recordSet(ctx context.Context, call apix.Call, now time.Time) (b
 			return readErr
 		}
 		first = !truthy(state["first_shown_at"])
-		update := fields{"last_shown_at": now, "shown_sets": counter(state["shown_sets"]) + 1}
+		n, countErr := increment(state["shown_sets"])
+		if countErr != nil {
+			return countErr
+		}
+		update := fields{"last_shown_at": now, "shown_sets": n}
 		if first {
 			update["first_shown_at"] = now
 		}
@@ -86,15 +91,16 @@ func (s *Store) Dismiss(ctx context.Context, call apix.Call, now time.Time) erro
 }
 
 type issuedBinding struct {
+	id   string
 	ref  docstore.Ref
 	card fields
 }
 
 func (s *Store) recentBindings(ctx context.Context, call apix.Call, now time.Time, ids []string) ([]issuedBinding, error) {
 	owner := call.Tenant()
-	scan := docstore.GroupScan{
-		Collection: conversations, Limit: 30, DocumentIDDescending: true,
-		Fields: strings.Fields(visibilityFields + " " + confirmationField),
+	scan := docstore.Stream{
+		Collection: conversations,
+		Fields:     strings.Fields(visibilityFields + " " + confirmationField),
 		Filters: []docstore.Filter{
 			{Field: "discarded", Operator: "==", Value: false},
 			{Field: "created_at", Operator: ">=", Value: now.Add(-48 * time.Hour)},
@@ -104,30 +110,37 @@ func (s *Store) recentBindings(ctx context.Context, call apix.Call, now time.Tim
 	}
 	var bindings []issuedBinding
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
-		rows, readErr := tx.ScanChildren(nil, scan)
-		if readErr != nil {
-			return readErr
-		}
-		bindings = make([]issuedBinding, 0, len(rows))
-		for _, row := range rows {
-			card := field[fields](row.Fields, confirmationField)
-			id, hasID := card["prompt_id"].(string)
-			if !hasID || !slices.Contains(ids, id) || !s.visible(row.Fields, now) {
-				continue
+		bindings = nil
+		// Python's internal conversation page stops at 30 visible rows
+		// or the unbudgeted hidden-row skip cap, whichever comes first.
+		const pageSize, skipCap = 30, 64
+		visibleCount, hidden := 0, 0
+		return tx.StreamChildren(scan, func(row docstore.ScanRow) (bool, error) {
+			visible, err := s.Visible(row.Fields, now)
+			if err != nil {
+				return true, speakers.ErrInvalidState
 			}
-			ref, refErr := docstore.Doc("users", owner, conversations, row.Path[strings.LastIndexByte(row.Path, '/')+1:])
-			if refErr != nil {
-				return refErr
+			if !visible {
+				hidden++
+				return hidden == skipCap, nil
 			}
-			bindings = append(bindings, issuedBinding{ref: ref, card: card})
-		}
-		return nil
+			visibleCount++
+			issued, err := matchingBinding(owner, row, ids)
+			if err != nil {
+				return true, err
+			}
+			if issued.id != "" {
+				bindings = append(bindings, issued)
+			}
+			return visibleCount == pageSize, nil
+		})
 	})
 	return bindings, err
 }
 
 func (s *Store) recordBinding(ctx context.Context, call apix.Call, issued issuedBinding) error {
-	return s.docs.Fenced(ctx, call, call.Tenant(), func(tx *docstore.Tx) error {
+	owner := call.Tenant()
+	return s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		var raw fields
 		if _, err := tx.Get(issued.ref, &raw); err != nil {
 			return err
@@ -136,7 +149,7 @@ func (s *Store) recordBinding(ctx context.Context, call apix.Call, issued issued
 		if !rules.ShouldStampShown(stored, issued.card, truthy(stored["shown"])) {
 			return nil
 		}
-		return tx.Update(issued.ref, fields{confirmationField + ".shown": true})
+		return s.StageConversation(tx, finalization.Ref{Owner: owner, ID: issued.id}, issued.ref, fields{confirmationField + ".shown": true}, time.Time{})
 	})
 }
 
@@ -180,21 +193,19 @@ func increment(value any) (int64, error) {
 	return n + 1, nil
 }
 
-func counter(value any) int64 {
-	switch v := value.(type) {
-	case int64:
-		return v
-	case float64:
-		return int64(v)
-	case bool:
-		if v {
-			return 1
-		}
-	case string:
-		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-		if err == nil {
-			return n
-		}
+func matchingBinding(owner string, row docstore.ScanRow, ids []string) (issuedBinding, error) {
+	card := field[fields](row.Fields, confirmationField)
+	if card == nil && truthy(row.Fields[confirmationField]) {
+		return issuedBinding{}, speakers.ErrInvalidState
 	}
-	return 0
+	id, ok := card["prompt_id"].(string)
+	if !ok || !slices.Contains(ids, id) {
+		return issuedBinding{}, nil
+	}
+	cid := row.Path[strings.LastIndexByte(row.Path, '/')+1:]
+	ref, err := docstore.Doc("users", owner, conversations, cid)
+	if err != nil {
+		return issuedBinding{}, err
+	}
+	return issuedBinding{ref: ref, id: cid, card: card}, nil
 }

@@ -10282,6 +10282,7 @@
     "syncCardPausedOnPhone": "Naka-save sa phone na ito ang audio mo.",
     "unableToDetermineFirmwareVersion": "Hindi matukoy ang kasalukuyang bersyon ng firmware",
     "applyCodeToCurrentPlan": "Ilapat sa Kasalukuyang Plan",
+    "monthlyProCodeOnly": "Para sa buwanang plan ng Omi Pro ang code na ito.",
     "subscriptionCodeResult": "{result, select, applied{Nailapat ang code sa kasalukuyan mong plan.} refused{Hindi mailapat ang code na ito. Suriin ang code at kinakailangang plan.} conflict{Nagamit na ang code o may diskuwento na ang plan mo.} rateLimited{Masyadong maraming pagsubok. Maghintay at subukan ulit mamaya.} other{Hindi mailapat ang code. Pakisubukang muli.}}",
     "promoCode": "Promo code",
     "enterPromoCode": "Ilagay ang promo code",

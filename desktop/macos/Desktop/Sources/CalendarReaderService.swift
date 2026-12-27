@@ -31,14 +31,17 @@ struct CalendarEvent: Identifiable {
     if let startDate {
       return OmiDateFormat.timestamp(startDate, now: now, calendar: calendar, locale: locale)
     }
-    let day = startTime.prefix(10).split(separator: "-").compactMap { Int($0) }
-    guard isAllDay, day.count == 3 else { return startTime }
-    var gregorian = Calendar(identifier: .gregorian)
-    gregorian.timeZone = calendar.timeZone
-    guard let date = gregorian.date(from: DateComponents(year: day[0], month: day[1], day: day[2])) else {
-      return startTime
-    }
+    guard let date = allDayStart(in: calendar.timeZone) else { return startTime }
     return OmiDateFormat.dayHeader(date, now: now, calendar: calendar, locale: locale)
+  }
+
+  fileprivate func allDayStart(in timeZone: TimeZone) -> Date? {
+    guard isAllDay else { return nil }
+    let day = startTime.prefix(10).split(separator: "-").compactMap { Int($0) }
+    guard day.count == 3 else { return nil }
+    var gregorian = Calendar(identifier: .gregorian)
+    gregorian.timeZone = timeZone
+    return gregorian.date(from: DateComponents(year: day[0], month: day[1], day: day[2]))
   }
 }
 
@@ -301,7 +304,7 @@ actor CalendarReaderService {
       let result = try await legacyRead(
         .normalized(daysBack: daysBack, daysForward: daysForward, maxResults: maxResults), userInitiated)
       guard RuntimeOwnerIdentity.isAuthorizationCurrent(owner) else { throw APIError.unauthorized }
-      return result.sorted { $0.startTime > $1.startTime }
+      return Self.newestFirst(result)
     }
     if userInitiated {
       BrowserKeychainCache.shared.beginUserInitiatedOperation()
@@ -340,6 +343,15 @@ actor CalendarReaderService {
     }
   }
 
+  static func newestFirst(_ events: [CalendarEvent], timeZone: TimeZone = .current) -> [CalendarEvent] {
+    // Compare local midnight and timed starts in UTC without changing the imported text.
+    let utc = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    return events.map { event in
+      let start = event.startDate ?? event.allDayStart(in: timeZone)
+      return (event, start?.formatted(utc) ?? event.startTime)
+    }.sorted { $0.1 > $1.1 }.map(\.0)
+  }
+
   /// The newest `maxResults` events of the window, newest first.
   ///
   /// Google lists events oldest first and stops at the limit, so a full answer has lost
@@ -355,7 +367,7 @@ actor CalendarReaderService {
     let events = try await read(
       CalendarFetchParameters(daysBack: window.daysBack, daysForward: window.daysForward, maxResults: limit))
     let days = window.daysBack + window.daysForward
-    guard events.count >= limit, days > 7 else { return events.sorted { $0.startTime > $1.startTime } }
+    guard events.count >= limit, days > 7 else { return newestFirst(events) }
 
     // `daysBack` is negative for a half that lies wholly in the future, and the reverse.
     let middle = window.daysForward - days / 2

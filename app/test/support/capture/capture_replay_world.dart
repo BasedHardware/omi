@@ -42,7 +42,7 @@ import 'virtual_capture_time.dart';
 
 /// Fake transport under the REAL [TranscriptSegmentSocketService]. Connects
 /// and closes only when the scenario says so; records every payload sent.
-class ScriptedPureSocket implements IPureSocket {
+class ScriptedPureSocket implements ListenProgress {
   IPureSocketListener? _listener;
   PureSocketStatus _status = PureSocketStatus.notConnected;
 
@@ -146,7 +146,14 @@ class ScriptedPureSocket implements IPureSocket {
   }
 
   /// Server pushes a transcript/message event through the real decode path.
-  void emitServerMessage(String json) => _listener?.onMessage(json);
+  void emitServerMessage(String json) {
+    if (listenFrames != null) listenFrames = listenFrames! + 1;
+    _listener?.onMessage(json);
+  }
+
+  @override
+  int? listenFrames;
+  void emitHeartbeat() => listenFrames = (listenFrames ?? 0) + 1;
 }
 
 /// One recorded upload attempt against the upload boundary.

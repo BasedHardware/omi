@@ -1,19 +1,34 @@
 import type { ActionItem } from '@/types/conversation';
 
+function deadline(task: ActionItem): string {
+  if (task.due?.kind === 'date') return task.due.date || '';
+  if (!task.due_at) return '';
+  return new Date(task.due_at).toLocaleDateString();
+}
+
 /**
  * Export tasks to CSV format
  */
 export function exportTasksToCSV(tasks: ActionItem[]): string {
-  const headers = ['id', 'description', 'due_at', 'completed', 'created_at', 'completed_at'];
-  const rows = tasks.map(t => [
+  const headers = [
+    'id',
+    'description',
+    'due_at',
+    'completed',
+    'created_at',
+    'completed_at',
+    'due_date',
+  ];
+  const rows = tasks.map((t) => [
     t.id,
     `"${t.description.replace(/"/g, '""')}"`, // Escape quotes in CSV
     t.due_at || '',
     t.completed ? 'true' : 'false',
     t.created_at || '',
     t.completed_at || '',
+    t.due?.kind === 'date' ? t.due.date || '' : '',
   ]);
-  return [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+  return [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
 }
 
 /**
@@ -28,11 +43,10 @@ export function exportTasksToJSON(tasks: ActionItem[]): string {
  */
 export function exportTasksToMarkdown(tasks: ActionItem[]): string {
   return tasks
-    .map(t => {
+    .map((t) => {
       const checkbox = t.completed ? '[x]' : '[ ]';
-      const due = t.due_at
-        ? ` (due: ${new Date(t.due_at).toLocaleDateString()})`
-        : '';
+      const date = deadline(t);
+      const due = date ? ` (due: ${date})` : '';
       return `- ${checkbox} ${t.description}${due}`;
     })
     .join('\n');
@@ -43,11 +57,10 @@ export function exportTasksToMarkdown(tasks: ActionItem[]): string {
  */
 export async function copyTasksToClipboard(tasks: ActionItem[]): Promise<void> {
   const text = tasks
-    .map(t => {
+    .map((t) => {
       const status = t.completed ? '[DONE] ' : '';
-      const due = t.due_at
-        ? ` - Due: ${new Date(t.due_at).toLocaleDateString()}`
-        : '';
+      const date = deadline(t);
+      const due = date ? ` - Due: ${date}` : '';
       return `${status}${t.description}${due}`;
     })
     .join('\n');
@@ -58,11 +71,7 @@ export async function copyTasksToClipboard(tasks: ActionItem[]): Promise<void> {
 /**
  * Download a file with the given content
  */
-export function downloadFile(
-  content: string,
-  filename: string,
-  mimeType: string
-): void {
+export function downloadFile(content: string, filename: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -79,30 +88,26 @@ export function downloadFile(
  */
 export function downloadTasks(
   tasks: ActionItem[],
-  format: 'csv' | 'json' | 'markdown'
+  format: 'csv' | 'json' | 'markdown',
 ): void {
   const timestamp = new Date().toISOString().split('T')[0];
 
   switch (format) {
     case 'csv':
-      downloadFile(
-        exportTasksToCSV(tasks),
-        `tasks-${timestamp}.csv`,
-        'text/csv'
-      );
+      downloadFile(exportTasksToCSV(tasks), `tasks-${timestamp}.csv`, 'text/csv');
       break;
     case 'json':
       downloadFile(
         exportTasksToJSON(tasks),
         `tasks-${timestamp}.json`,
-        'application/json'
+        'application/json',
       );
       break;
     case 'markdown':
       downloadFile(
         exportTasksToMarkdown(tasks),
         `tasks-${timestamp}.md`,
-        'text/markdown'
+        'text/markdown',
       );
       break;
   }

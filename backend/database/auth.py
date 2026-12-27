@@ -24,7 +24,7 @@ def get_user_from_uid(uid: str) -> Optional[Dict[str, Any]]:
     try:
         raw_user: Any = _firebase_get_user(uid) if uid else None
     except Exception as e:
-        logger.error(e)
+        logger.error('Firebase user read failed: %s', type(e).__name__)
         raw_user = None
     if not raw_user:
         return None

@@ -25,6 +25,7 @@ from utils.conversations.mcp_transcript_search import (
     resolve_mcp_conversation_search_ids,
 )
 from utils.conversations.search import keyword_search_conversation_ids, conversation_matches_date_range
+from utils.observability import transcript_omissions
 from utils.observability.fallback import record_fallback
 from utils.conversations.render import redact_conversation_for_list
 from utils.conversations import history_gate, media_disclosure, transcribing_hold
@@ -61,7 +62,7 @@ from utils.mcp_server.helpers import (
     select_card_fields,
 )
 from utils.mcp_server.payloads import admitted_prefix_count, tool_response_serialized_chars
-from utils.mcp_server import detail_views
+from utils.mcp_server import detail_views, list_failures
 from utils.other.list_budget import (
     LIST_READ_DEFAULT_BUDGET_SECONDS,
     LIST_READ_DEFAULT_MAX_DOCUMENTS,
@@ -469,11 +470,18 @@ def get_conversations(
         # Transcript hydration already translates failed rechecks to a 503.
         if exc.http_status != 503:
             raise
+        list_failures.observe(exc)
         raise ToolExecutionError(exc.message, code=-32009, http_status=503) from exc
     except (conversation_markers.ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
+        list_failures.observe(exc)
         raise ToolExecutionError(
             'Conversation list temporarily unavailable. Retry shortly.', code=-32009, http_status=503
         ) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        list_failures.observe(exc)
+        raise
 
 
 def _list_conversations(
@@ -707,6 +715,8 @@ def _conversation_list_result(
             "Conversation page exceeds the serialized response budget. Retry with a smaller limit or fewer fields.",
             code=-32602,
         )
+    if verification.failure:
+        list_failures.observe(verification.failure, partial=True)
     return localized
 
 
@@ -1206,6 +1216,7 @@ def get_conversations_by_ids(
     return envelope(items)
 
 
+@transcript_omissions.reader('mcp_rest_search')
 def search_conversations_core(
     uid: str,
     query: Any,
@@ -1383,6 +1394,7 @@ def search_conversation_hits(
     )
 
 
+@transcript_omissions.reader('mcp_search')
 def search_conversations(
     uid: str,
     arguments: Dict[str, Any],
