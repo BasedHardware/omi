@@ -367,9 +367,11 @@ def _merge_kept(
     if _merged_from(row) == [] and not any(item.get('sync_merged_from') for item in [row, *found]):
         return True
     sources, wanted = dict(sources), _ids(_merged_from(row))
+    asked = set(donors)
     for _ in range(_MERGES_IN_A_ROW):
         wanted -= sources.keys()
-        if not wanted or len(wanted | donors) > _MERGED_AT_MOST:
+        asked |= wanted
+        if not wanted or len(asked) > _MERGED_AT_MOST:
             break
         sources.update(_load(client, user, [*wanted]))
         wanted = _ids([source for source, _ in sources.values()], 'sync_merged_into')

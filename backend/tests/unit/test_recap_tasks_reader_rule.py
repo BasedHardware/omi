@@ -12,7 +12,7 @@ from routers import users
 from tests.unit.test_recap_reader_rule import _refs, _regenerated, recap  # noqa: F401
 from tests.unit.test_recording_reader_visibility import UID, store  # noqa: F401
 from tests.unit.test_share_email_reader_rule import cards, unreadable  # noqa: F401
-from utils.conversations import recap_cards
+from utils.conversations import outgoing, recap_cards
 from utils.conversations.media_disclosure import visible_cards
 from utils.other import recap_window
 
@@ -70,7 +70,7 @@ def test_the_tasks_of_a_recap_need_no_more_reads_than_the_limit(cards, monkeypat
         return cards(*ids)
 
     monkeypatch.setattr(conversations_db, 'get_conversations_by_id_without_photos', read)
-    monkeypatch.setattr(recap_cards, 'MAX_DOCUMENTS', 0)
+    monkeypatch.setattr(outgoing, 'MAX_DOCUMENTS', 0)
     with pytest.raises(ConversationMarkersUnavailable) as refused:
         recap_window.tasks_as_shown(UID, [_task('whole')])
     assert refused.value.budget_or_timeout

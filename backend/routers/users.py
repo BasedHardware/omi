@@ -105,6 +105,7 @@ from database.users import *
 from models.conversation import Conversation
 from models.geolocation import Geolocation, GeolocationInput, validated_geolocation_or_none
 from utils.conversations.factory import deserialize_conversation, deserialize_conversations
+from utils.conversations.outgoing import ask_again_if_unread
 from models.other import Person, CreatePerson
 from typing import Optional
 from datetime import datetime, time, timedelta
@@ -2466,19 +2467,20 @@ def regenerate_daily_summary(
 
     kept = recap_window.stored_fields(summary)
     try:
-        conversations_data = recap_window.recorded_rows(uid, summary)
-        if conversations_data is None:
-            conversations_data = conversations_db.get_conversations(
-                uid,
-                limit=recap_window.MAX_ROWS,
-                start_date=start_date_utc,
-                end_date=end_date_utc,
-                date_field='started_at',
-                complete=True,
-            )
-            conversations_data = recap_window.as_shown(uid, conversations_data or [])
-        else:
-            start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
+        with ask_again_if_unread():
+            conversations_data = recap_window.recorded_rows(uid, summary)
+            if conversations_data is None:
+                conversations_data = conversations_db.get_conversations(
+                    uid,
+                    limit=recap_window.MAX_ROWS,
+                    start_date=start_date_utc,
+                    end_date=end_date_utc,
+                    date_field='started_at',
+                    complete=True,
+                )
+                conversations_data = recap_window.as_shown(uid, conversations_data or [])
+            else:
+                start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
     except ConversationMarkersUnavailable:
         delete_generic_cache(cooldown_key)  # nothing was generated, so a retry need not wait
         raise

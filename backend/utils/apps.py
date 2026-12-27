@@ -91,7 +91,7 @@ from models.app import (
 )
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.media_disclosure import visible_cards
-from utils.conversations.outgoing import ask_again_if_unread
+from utils.conversations.outgoing import ask_again_if_unread, read_budget
 from utils.conversations.render import conversations_to_string
 from utils import stripe
 from utils.llm.persona import condense_conversations, condense_memories, generate_persona_description, condense_tweets
@@ -1040,7 +1040,8 @@ async def _recent_conversations(uid: str) -> List[Dict[str, Any]]:
     with ask_again_if_unread():
         rows = await run_blocking(db_executor, get_conversations, uid, limit=10)
         # The rule leaves a locked row to its caller, so it is asked about each one as if it were not.
-        cards = await run_blocking(db_executor, visible_cards, uid, [{**row, 'is_locked': False} for row in rows])
+        asked = [{**row, 'is_locked': False} for row in rows]
+        cards = await run_blocking(db_executor, visible_cards, uid, asked, budget=read_budget())
     locked = {row['id'] for row in rows if row.get('is_locked')}
     return [{**card, 'is_locked': card['id'] in locked} for card in cards]
 

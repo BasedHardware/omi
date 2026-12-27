@@ -18,6 +18,7 @@ from tests.unit.test_recording_reader_visibility import UID, store  # noqa: F401
 from tests.unit.test_share_email_reader_rule import CUT, UNCUT, _said, cards, unreadable  # noqa: F401
 from utils import app_integrations, webhooks
 from utils.conversations.factory import deserialize_conversation
+from utils.conversations import outgoing
 from utils.conversations.outgoing import as_sent
 
 URL = 'https://receiver.example/hook'
@@ -52,6 +53,10 @@ def _lock_whole(store):
 
 def _lose_the_recording(store):
     store._rows['whole']['v3_recording_ids'] = ['whole-source', 'lost']
+
+
+def _spoil(store):
+    store._rows['whole']['structured'] = None
 
 
 def _becomes(field, value):
@@ -134,6 +139,12 @@ def test_a_conversation_that_cannot_be_read_now_is_neither_sent_nor_given_up(mad
         as_sent(UID, conversation)
 
 
+def test_a_conversation_that_needs_too_many_reads_is_neither_sent_nor_given_up(made, monkeypatch):
+    monkeypatch.setattr(outgoing, 'MAX_DOCUMENTS', 1)
+    with pytest.raises(ConversationMarkersUnavailable):
+        as_sent(UID, made())
+
+
 # Every send asks again.
 
 
@@ -187,8 +198,8 @@ def receiver(made, monkeypatch):
     return state
 
 
-def _to_an_app(conversation):
-    asyncio.run(app_integrations.trigger_external_integrations(UID, conversation, require_delivery=True))
+def _to_an_app(conversation, **options):
+    asyncio.run(app_integrations.trigger_external_integrations(UID, conversation, require_delivery=True, **options))
 
 
 def _to_the_webhook(conversation):
@@ -222,9 +233,18 @@ def test_a_conversation_no_app_can_read_any_more_is_not_sent(receiver, made, sto
 
 def test_the_rule_of_whoever_owes_the_delivery_is_asked_right_before_the_send(receiver, made):
     asked = []
-    refuse = lambda row: asked.append(row['id'])
-    asyncio.run(app_integrations.trigger_external_integrations(UID, made(), require_delivery=True, still_owed=refuse))
+    _to_an_app(made(), still_owed=lambda row: asked.append(row['id']))
     assert asked == ['whole'] and receiver.bodies == []
+
+
+def test_whoever_owes_the_delivery_hears_that_nothing_may_be_sent(receiver, made, store):
+    refused = MagicMock()
+    _to_an_app(made(), on_refused=refused)
+    refused.assert_not_called()
+    receiver.waiting = lambda: _lose_the_recording(store)
+    _to_an_app(made(), on_refused=refused)
+    refused.assert_called_once_with()
+    assert len(receiver.bodies) == 1
 
 
 def test_the_webhook_is_asked_about_again_before_a_retry_and_before_the_queue(receiver, made, store):
@@ -313,7 +333,7 @@ def test_a_refused_body_is_not_queued_when_its_reference_can_never_be_read(recei
 def test_a_recap_that_cannot_be_checked_does_not_count_against_the_receiver(receiver, monkeypatch):
     monkeypatch.setattr(webhooks, 'visible_records', MagicMock(side_effect=ConversationMarkersUnavailable()))
     asyncio.run(webhooks.day_summary_webhook(UID, 'synthetic', {'id': 'day'}))
-    assert receiver.bodies == []
+    assert receiver.bodies == [] and webhooks.visible_records.call_count == 1  # Its job has no time for a second try.
     receiver.breaker.release_unused_probe.assert_called_once_with()
     receiver.breaker.record_failure.assert_not_called()
     receiver.breaker.endpoint_failed.assert_not_called()
@@ -332,6 +352,17 @@ def test_a_reference_that_can_never_be_read_is_not_tried_again(receiver, made, r
     reads(InvalidConversationReference('synthetic'), None)
     _to_the_webhook(conversation)
     assert receiver.bodies == receiver.queued == []
+
+
+def test_a_stored_conversation_that_cannot_be_parsed_does_not_count_against_the_receiver(receiver, made, store):
+    conversation = made()
+    _spoil(store)
+    _to_the_webhook(conversation)
+    assert receiver.bodies == [] and receiver.queued == [{'id': 'whole'}]
+    with pytest.raises(RuntimeError):
+        _to_an_app(conversation)
+    receiver.breaker.record_failure.assert_not_called()
+    receiver.breaker.endpoint_failed.assert_not_called()
 
 
 def test_names_that_cannot_be_read_do_not_count_against_the_receiver(receiver, made, monkeypatch):
