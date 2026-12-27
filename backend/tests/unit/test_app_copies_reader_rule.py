@@ -80,11 +80,15 @@ def test_a_conversation_no_app_is_sent_costs_no_check(deliver, store, monkeypatc
 @pytest.fixture
 def condensed(cards, monkeypatch):
     read = []
-    monkeypatch.setattr(apps, 'MemoryService', lambda **_: SimpleNamespace(read=lambda *_, **__: []))
-    monkeypatch.setattr(apps, 'get_conversations', conversations_db.get_conversations)
-    monkeypatch.setattr(apps, 'track_usage', lambda *_: nullcontext())
-    monkeypatch.setattr(apps, 'condense_conversations', lambda texts: read.extend(texts) or 'condensed')
-    monkeypatch.setattr(apps, 'conversations_to_string', lambda conversations: [_said(one) for one in conversations])
+    stand_ins = {
+        'MemoryService': lambda **_: SimpleNamespace(read=lambda *_, **__: []),
+        'get_conversations': conversations_db.get_conversations,
+        'track_usage': lambda *_: nullcontext(),
+        'condense_conversations': lambda texts: read.extend(texts) or 'condensed',
+        'conversations_to_string': lambda conversations: [_said(one) for one in conversations],
+    }
+    for name, stand_in in stand_ins.items():
+        monkeypatch.setattr(apps, name, stand_in)
     return read
 
 
