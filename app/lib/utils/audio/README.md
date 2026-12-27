@@ -11,8 +11,11 @@ output is buffered to 256 KiB, so decoded memory does not grow with recording du
 may cross read chunks; complete frames before a truncated tail retain the existing behavior.
 Missing local files, corrupt Opus packets and unreadable WAV artifacts retain the established
 skip behavior for best-effort recovery. Classic Sync's Share Recording requires every selected
-file to contribute audio. Missing, empty or unreadable parts cancel that share and leave the
-individual files available. Native-library, file-read/write and incompatible-format failures propagate.
+file to contribute audio. It decodes the selected sources directly because unrelated recordings can
+share a playback cache ID. The sheet and the export check the account session and each source's
+row key. If either changes during export the temporary file is discarded before sharing.
+Each share keeps its own copy until the platform returns, then removes it even on error.
+Missing, empty or unreadable parts cancel that share and leave the individual files available. Native-library, file-read/write and incompatible-format failures propagate.
 Zero-byte payloads contain no audio and are skipped before native Opus can synthesize concealment
 samples; decoder typed-list views retain only their selected sample range.
 

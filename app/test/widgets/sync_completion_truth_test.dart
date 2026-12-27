@@ -371,29 +371,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('losing audio while the file sheet is open prevents sharing', (tester) async {
-    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final files = [
-      for (var i = 1; i <= 3; i++)
-        Wal(
-            timerStart: now - i * 10,
-            seconds: 10,
-            device: 'omi',
-            codec: BleAudioCodec.opus,
-            storage: WalStorage.disk,
-            status: WalStatus.miss,
-            filePath: 'audio_$i.bin'),
-    ];
-    final sync = await _pump(tester, const SyncPage(), WalStatus.miss, recordings: files);
-    final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
-    await tester.tap(find.textContaining('· 30s'));
-    await tester.pumpAndSettle();
-    files[1].filePath = null;
-    await tester.tap(find.text(l.shareRecording));
-    await tester.pumpAndSettle();
-    expect(sync.shared, isNull);
-    expect(tester.takeException(), isNull);
-  });
+  for (final change in ['missing file', 'replaced file', 'account switch']) {
+    testWidgets('a $change while the file sheet is open prevents sharing', (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final files = [
+        for (var i = 1; i <= 3; i++)
+          Wal(
+              timerStart: now - i * 10,
+              seconds: 10,
+              device: 'omi',
+              codec: BleAudioCodec.opus,
+              storage: WalStorage.disk,
+              status: WalStatus.miss,
+              filePath: 'audio_$i.bin'),
+      ];
+      final sync = await _pump(tester, const SyncPage(), WalStatus.miss, recordings: files);
+      final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
+      await tester.tap(find.textContaining('· 30s'));
+      await tester.pumpAndSettle();
+      if (change == 'account switch') {
+        SharedPreferencesUtil().uid = 'another-user';
+      } else {
+        files[1].filePath = change == 'missing file' ? null : 'replacement.bin';
+      }
+      await tester.tap(find.text(l.shareRecording));
+      await tester.pumpAndSettle();
+      expect(sync.shared, isNull);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('server wait shows automatic retry without a deadline and clears after success', (tester) async {
     final previous = UploadHealth.instance;

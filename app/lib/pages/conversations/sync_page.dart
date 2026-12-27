@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'package:clock/clock.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:omi/utils/audio_player_utils.dart' show RecordingShareSelection;
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:provider/provider.dart';
 
@@ -111,6 +112,7 @@ class WalListItem extends StatelessWidget {
     }
     final start = members.last.timerStart;
     final selected = members.reversed.toList(growable: false);
+    final selection = RecordingShareSelection(selected);
     final ids = members.map((w) => w.id).toSet();
     final held = context.read<HeldOnPhone?>();
     showOmiSheet<void>(
@@ -133,6 +135,7 @@ class WalListItem extends StatelessWidget {
             }
 
             bool canShareAll(List<Wal> rows) =>
+                selection.isCurrent &&
                 rows.length == selected.length &&
                 rows.every((w) => w.storage != WalStorage.sdcard && sync.canPlayOrShareWal(w));
 

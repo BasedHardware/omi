@@ -10,12 +10,14 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:omi/utils/share_sheet.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/utils/audio/wal_wav_worker.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/local_audio_retention.dart';
+import 'package:omi/services/wals/wal_cold_history.dart' show walRowKey;
 import 'package:omi/services/wals/orphan_audio_export.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -30,6 +32,25 @@ class AudioExportNoSpace implements Exception {
 
   @override
   String toString() => 'AudioExportNoSpace($neededBytes)';
+}
+
+/// A file sheet can outlive its account, and a WAL can change in place while a WAV is built.
+/// Hold the selected sources, not just device/second IDs shared by unrelated files.
+class RecordingShareSelection {
+  RecordingShareSelection(List<Wal> rows) : _rows = [for (final row in rows) (row, walRowKey(row))];
+
+  final int _session = SharedPreferencesUtil().accountSession;
+  final List<(Wal, String)> _rows;
+
+  bool get isCurrent {
+    final prefs = SharedPreferencesUtil();
+    if (prefs.accountSession != _session) return false;
+    for (final (row, key) in _rows) {
+      if (row.ownerUid != null && row.ownerUid != prefs.uid) return false;
+      if (walRowKey(row) != key) return false;
+    }
+    return true;
+  }
 }
 
 class AudioPlayerUtils extends ChangeNotifier {
@@ -431,7 +452,9 @@ class AudioPlayerUtils extends ChangeNotifier {
     final tempDir = await getTemporaryDirectory();
     final items = <WalWavWorkItem>[];
     for (final wal in playable) {
-      final item = await _prepareWalWavWorkItem(wal, tempDir: tempDir, forSharing: true);
+      // Playback caches are keyed by device and second. A complete share must read each selected source.
+      final item =
+          await _prepareWalWavWorkItem(wal, tempDir: tempDir, forSharing: true, reusePlayback: !requireAllParts);
       if (requireAllParts && item == null) return null;
       if (item != null) items.add(item);
     }
@@ -454,32 +477,31 @@ class AudioPlayerUtils extends ChangeNotifier {
   }
 
   Future<void> shareRecordingAsAudio(List<Wal> wals, {bool requireAllParts = false}) async {
+    final selection = requireAllParts ? RecordingShareSelection(wals) : null;
+    if (selection?.isCurrent == false) return;
     final start = wals.map((w) => w.timerStart).reduce((a, b) => a < b ? a : b);
     final tempDir = await getTemporaryDirectory();
     final shareDir = await tempDir.createTemp('omi-recording-');
-    File? file;
     try {
-      file = await writeRecordingWav(wals,
+      final file = await writeRecordingWav(wals,
           requireAllParts: requireAllParts, outputPath: '${shareDir.path}/omi_recording_$start.wav');
-    } catch (_) {
-      await shareDir.delete(recursive: true);
-      rethrow;
+      if (selection?.isCurrent == false) return;
+      if (file == null) throw Exception('No audio on this phone for this recording');
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile(file.path, mimeType: 'audio/wav')],
+        text: _recordingShareText(start),
+        sharePositionOrigin: shareSheetOrigin(),
+      ));
+    } finally {
+      await _closeShareDir(shareDir);
     }
-    if (file == null) {
-      await shareDir.delete(recursive: true);
-      throw Exception('No audio on this phone for this recording');
-    }
-    await SharePlus.instance.share(ShareParams(
-      files: [XFile(file.path, mimeType: 'audio/wav')],
-      text: _recordingShareText(start),
-      sharePositionOrigin: shareSheetOrigin(),
-    ));
   }
 
   Future<WalWavWorkItem?> _prepareWalWavWorkItem(
     Wal wal, {
     required Directory tempDir,
     bool forSharing = false,
+    bool reusePlayback = true,
     String? outputPath,
   }) async {
     final cacheKey = forSharing ? '${wal.id}_share' : wal.id;
@@ -493,7 +515,7 @@ class AudioPlayerUtils extends ChangeNotifier {
 
     // Sharing reuses the already-decoded playback file (e.g. the one produced when
     // the waveform loaded) instead of decoding the whole recording again.
-    if (forSharing) {
+    if (forSharing && reusePlayback) {
       final playbackCached = _audioFileCache[wal.id];
       if (playbackCached != null && await File(playbackCached).exists()) {
         return WalWavWorkItem.cached(walId: wal.id, cachedWavPath: playbackCached);
