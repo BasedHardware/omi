@@ -289,6 +289,11 @@ struct OmiHTTPTransport {
       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     else { return nil }
     if let detail = json["detail"] as? String { return detail }
+    if let detail = json["detail"] as? [String: Any],
+      detail["code"] as? String == FinalizationRetryPolicy.textNotStored
+    {
+      return FinalizationRetryPolicy.textNotStored
+    }
     // The attention retry contract returns this confirmation without a detail field.
     return json["state"] as? String == "not_retryable" ? "not_retryable" : nil
   }

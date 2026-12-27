@@ -288,6 +288,18 @@ struct TranscriptionSessionRecord: Codable, FetchableRecord, PersistableRecord, 
     lastError?.hasPrefix(FinalizationRetryPolicy.permanentFailurePrefix) == true
   }
 
+  /// The server won't store this text. See `FinalizationRetryPolicy.textNotStored`.
+  var isTextRefusedByServer: Bool {
+    !backendSynced && lastError == FinalizationRetryPolicy.textNotStored
+  }
+
+  /// This row's text may be the only copy. Until the server has it, the finalizer alone decides about the row:
+  /// a conversation from the server neither replaces the text nor ends the retries.
+  func holdsUnsavedText(in database: Database) throws -> Bool {
+    guard !backendSynced, let id else { return false }
+    return try TranscriptionSegmentRecord.filter(Column("sessionId") == id).fetchCount(database) > 0
+  }
+
   /// True once the local session has been associated with a backend conversation.
   var hasSyncedBackendIdentity: Bool {
     backendSynced || !(backendId?.isEmpty ?? true)
