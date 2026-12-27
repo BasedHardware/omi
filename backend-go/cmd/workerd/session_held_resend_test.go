@@ -360,7 +360,8 @@ func TestReuploadAfterEmptyModulateUsesOnlyRemainingSend(t *testing.T) {
 
 func (f *resendFixture) loseClaimsBeforeGrant(route session.Route) {
 	f.t.Helper()
-	for range sessionstore.DefaultMaxAttempts {
+	used := int(f.one("SELECT attempts FROM session_chunks"))
+	for range sessionstore.DefaultMaxAttempts - used {
 		leases, err := f.gpu.claimVendor(f.t.Context(), route)
 		if err != nil || len(leases) != 1 {
 			f.t.Fatalf("vendor claim: %v %v", leases, err)

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -118,15 +119,41 @@ func TestRefusedReadKeepsOnlyAResumableSonioxJob(t *testing.T) {
 			if err := f.gpu.executeVendor(t.Context(), t.Context(), t.Context(), held[0], v); err != nil {
 				t.Fatal(err)
 			}
-			if kept := strings.Contains(string(f.want(session.Pending, session.Soniox).Metadata), job); kept != test.kept {
+			row := f.want(session.Pending, session.Soniox)
+			if kept := strings.Contains(string(row.Metadata), job); kept != test.kept {
 				t.Fatalf("job kept = %t", kept)
 			}
-			if !test.kept {
-				// The temporary block has lifted, but the old job cannot resume.
-				f.gpu.store.ReadDeletion = read
-				f.exec("UPDATE session_chunks SET ready_at=now()")
-				f.checkPaidReupload(clip)
+			f.gpu.store.ReadDeletion = read
+			f.exec("UPDATE session_chunks SET ready_at=now()")
+			if test.kept {
+				if row.Paid {
+					t.Fatal("a resumable job must keep its remaining vendor attempt")
+				}
+				return
 			}
+			f.checkPaidReupload(clip)
 		})
 	}
+}
+
+// An account can enter and leave deletion grace while the next worker
+// holds a claim but has not yet been authorized to send.
+func TestDeletionGraceKeepsAnEarlierPaidReplyClosed(t *testing.T) {
+	f := newResendFixture(t)
+	clip := clipAt(handoverKeyStart)
+	f.mustSend(600, clip)
+	f.exec(`UPDATE session_chunks SET route='soniox',metadata=metadata||'{"vendor_spans":[{"start":0,"end":6}]}'::jsonb`)
+	f.discardSonioxReply()
+	held, err := f.gpu.claimVendor(t.Context(), session.Soniox)
+	if err != nil || len(held) != 1 {
+		t.Fatal("claim before grace", err)
+	}
+	for i, refused := range []bool{true, false} {
+		notice := sessionprivacy.Notice{UID: "owner", Revision: time.Unix(1234+int64(i), 0), Refused: refused}
+		if err := f.privacy.Apply(t.Context(), notice); err != nil {
+			t.Fatal(err)
+		}
+		f.want(session.Pending, session.Soniox)
+	}
+	f.checkPaidReupload(clip)
 }
