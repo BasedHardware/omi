@@ -186,6 +186,34 @@ def test_retry_replays_exact_response_after_processing_advances_conversation():
     assert len(database.transactions[1].write_paths) == 0
 
 
+@pytest.mark.parametrize('retry', [False, True])
+@pytest.mark.parametrize('stale', [False, True])
+def test_no_answer_has_a_title_from_a_deleted_line(retry, stale):
+    """Not the first one, a retry of one from before the deletion, or a conflict. The stored title stays."""
+    marked = {
+        'transcript_segments': [{'id': 's1', 'text': 'x', 'start': 0, 'end': 1}],
+        'v3_beside_unmarked': [{'conversation_id': 'gone', 'ids': ['s1']}],
+    }
+    database = _Firestore(_conversation(**({} if retry else marked)))
+    base = BASE_REVISION - timedelta(seconds=1) if stale else BASE_REVISION
+
+    def answer():
+        try:
+            return _apply(database, base_revision=base, operation={'type': 'set_starred', 'starred': True})
+        except mutations_db.ConversationMutationConflictError as conflict:
+            assert stale
+            return conflict.response
+
+    if retry:
+        assert answer()['conversation']['title'] == 'Generated title'
+        database.rows[database.conversation_path].update(marked)
+    after = answer()
+
+    assert after['conversation']['title'] == ''
+    assert after['conversation']['starred'] is not stale
+    assert database.rows[database.conversation_path]['structured']['title'] == 'Generated title'
+
+
 def test_retry_replays_before_rechecking_a_new_lock():
     database = _Firestore(_conversation())
     first = _apply(database)

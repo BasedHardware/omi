@@ -195,7 +195,7 @@ def move_conversation_to_folder(
     fresh_conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
     if not fresh_conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    return {"status": "ok", "conversation": fresh_conversation}
+    return {"status": "ok", "conversation": media_disclosure.without_named_lines(fresh_conversation)}
 
 
 @router.post(

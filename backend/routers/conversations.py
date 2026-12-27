@@ -287,6 +287,7 @@ def get_live_conversation(
     row, complete = conversations_v3_live.live_window_lookup(
         uid, now=now, max_idle=v3_live.MAX_IDLE, pick=v3_live.active
     )
+    row = row and media_disclosure.without_named_lines(row)
     if row is None and v3_intake_held_out(uid):
         # Holdout (SCA-2918): an existing active window is still served; only a complete lookup proves
         # there is none, and then the owner's new captures are legacy. A capped one keeps v3.
@@ -347,6 +348,17 @@ def _heal_locked_conversations_if_eligible(uid: str, conversations: List[Dict[st
 def _as_listed(row: dict[str, Any]) -> dict[str, Any]:
     """A stored row as a list or the answer to an edit shows it."""
     return media_disclosure.without_named_lines(v3_sync_repeats.as_served(row))
+
+
+def _finish_answer(row: dict[str, Any], conversation: Conversation | None = None) -> CreateConversationResponse:
+    """What a finish request answers when it processed nothing: ``row``, or what the request made of it, unless the row
+    names a deleted line. Then it is the row without that line."""
+    shown = media_disclosure.without_named_lines(row)
+    if conversation is None or shown is not row:
+        status = conversation.status if conversation is not None else None
+        conversation = deserialize_conversation(shown)
+        conversation.status = status or conversation.status
+    return CreateConversationResponse(conversation=conversation, messages=[])
 
 
 def _get_valid_conversation_by_id(
@@ -993,7 +1005,7 @@ def process_in_progress_conversation(
             latest_conversation,
             request.client_processing if request is not None else None,
         )
-        return CreateConversationResponse(conversation=latest_conversation, messages=[])
+        return _finish_answer(latest, latest_conversation)
 
     # The admission CAS reports whether the submitted projection bound.
     # A follow-up read would race a later request's write and could strand
@@ -1033,7 +1045,7 @@ def process_in_progress_conversation(
         )
     if not persisted:
         latest = _get_valid_conversation_by_id(uid, conversation.id, allow_recording=True)
-        return CreateConversationResponse(conversation=deserialize_conversation(latest), messages=[])
+        return _finish_answer(latest)
     # A terminal free-tier minimum persists successfully but must not fan out
     # apps/webhooks — the same decision the durable finalizer already honours
     # via derived_effects_disposition_observer (section 1.7). The conversation
@@ -1063,8 +1075,8 @@ def finalize_conversation(
     if http_request is not None:
         # A client's own finalize request (the End route's inner call passes no request and noted already).
         v3_end_requests.note(uid)
-    conversation = _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
-    conversation = deserialize_conversation(conversation)
+    row = _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
+    conversation = deserialize_conversation(row)
 
     if conversation.status != ConversationStatus.in_progress:
         # Section 1.7 (c): a later projection overwrites projection fields only.
@@ -1077,7 +1089,7 @@ def finalize_conversation(
             conversation,
             request.client_processing if request is not None else None,
         )
-        return CreateConversationResponse(conversation=conversation, messages=[])
+        return _finish_answer(row, conversation)
 
     extra_updates = {}
     if request and request.calendar_meeting_context:
@@ -1132,8 +1144,7 @@ def finalize_conversation(
         raise HTTPException(status_code=503, detail='Conversation finalization is temporarily unavailable') from error
 
     if finalization['route'] == 'noop':
-        latest = _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
-        return CreateConversationResponse(conversation=deserialize_conversation(latest), messages=[])
+        return _finish_answer(_get_valid_conversation_by_id(uid, conversation_id, allow_recording=True))
 
     # Requiring Cloud Tasks keeps REST finalization off the pusher-only route.
     # The only accepted outcomes are an enqueued task or an outbox row retained
@@ -1159,7 +1170,7 @@ def finalize_conversation(
     # The Cloud Tasks worker owns expensive processing, memory extraction, and
     # integration fanout under the persisted job lease. Returning this snapshot
     # is intentionally prompt; clients may poll the status projection below.
-    return CreateConversationResponse(conversation=conversation, messages=[])
+    return _finish_answer(row, conversation)
 
 
 @router.get(
@@ -1397,7 +1408,7 @@ def _prepare_reprocess(
                     'message': 'Audio is awaiting transcription; summary retry cannot transcribe it',
                 },
             )
-        return pending
+        return media_disclosure.without_named_lines(pending)
     try:
         cut = cut_view(uid, conversation_id, conversation)
     except HTTPException:
@@ -3432,7 +3443,8 @@ def _assign_manual_speaker(
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.') from error
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
-    conversation = deserialize_conversation(speaker_assignment_access.response_row(raw))
+    shown = media_disclosure.without_named_lines(speaker_assignment_access.response_row(raw))
+    conversation = deserialize_conversation(shown)
     resolved_conversation_id = raw.get('id') or conversation_id
     if excluded:
         # Live-sheet exclusions write the same ignored-voice marker the reject

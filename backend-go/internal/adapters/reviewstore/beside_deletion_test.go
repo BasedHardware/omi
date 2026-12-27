@@ -176,6 +176,11 @@ func TestJournalHidesOldChangesOfAConversationBesideADeletion(t *testing.T) {
 			delete(b.card, "v3_clean_of_deletions")
 			b.rec["deleted_spans"] = []any{b.span("", 61, 90), b.span("unknown", 61, 90)}
 		}, allChanges},
+		"when a deletion elsewhere was cannot be read": {func(b *besideJournal) {
+			delete(b.card, "v3_clean_of_deletions")
+			b.rec["deleted_spans"] = []any{b.span("gone", 61, 90)}
+			b.marker["deleted_at"] = "x"
+		}, none},
 		"cleaned, and when it was deleted is not known": {func(b *besideJournal) {
 			b.card["v3_clean_of_deletions"] = []any{"unknown"}
 			b.rec["deleted_spans"] = []any{b.span("unknown", 50, 90)}
@@ -293,6 +298,7 @@ func TestJournalWaitsForTheComparison(t *testing.T) {
 		"with this one":          {map[string]any{"left": []any{"other", "kept"}}, none},
 		"it will never be":       {map[string]any{"left": []any{}, "blind": []any{"kept"}}, none},
 		"with another":           {map[string]any{"left": []any{"other"}, "blind": []any{"third"}}, newChanges},
+		"with something else":    {map[string]any{"left": []any{7}}, none},
 		"with none":              {map[string]any{"left": []any{}}, newChanges},
 		"that cannot be read":    {"x", none},
 		"with nobody knows whom": {map[string]any{"left": "x"}, none},
@@ -327,25 +333,29 @@ func TestJournalWaitsForTheComparisonWithAnotherDevice(t *testing.T) {
 		card, check, marker map[string]any
 		want                []string
 	}{
-		"it is named":                        {check: map[string]any{"left": []any{"kept"}}, want: none},
-		"it will never be compared":          {check: map[string]any{"left": []any{}, "blind": []any{"kept"}}, want: none},
-		"another is named":                   {check: map[string]any{"left": []any{"other"}}, want: allChanges},
-		"one that was synced into it":        {card: map[string]any{"sync_merged_from": []any{"first-half"}}, check: map[string]any{"left": []any{"first-half"}}, want: none},
-		"one that was merged into it":        {card: map[string]any{"external_data": merge("source_conversation_ids")}, check: map[string]any{"left": []any{"first-half"}}, want: none},
-		"one from a merge before":            {card: map[string]any{"external_data": merge("earlier_source_ids")}, check: map[string]any{"left": []any{"first-half"}}, want: none},
-		"one that joined it":                 {card: map[string]any{"external_data": merge("joined_source_ids")}, check: map[string]any{"left": []any{"first-half"}}, want: none},
-		"none is named yet":                  {check: map[string]any{"start": -30, "end": 5}, want: none},
-		"its last line ends in it":           {check: map[string]any{"start": -300, "end": -100}, want: none},
-		"its last line ended before":         {check: map[string]any{"start": -300, "end": -100, "last_said": -90}, want: allChanges},
-		"it lies long before":                {check: map[string]any{"start": -300, "end": -121}, want: allChanges},
-		"it began in the last line":          {check: map[string]any{"start": 179, "end": 300}, want: none},
-		"it began after":                     {check: map[string]any{"start": 181, "end": 300}, want: allChanges},
-		"when it was said is not known":      {check: map[string]any{"end": 5}, want: none},
-		"it ended before it began":           {check: map[string]any{"start": 400, "end": 300}, want: none},
-		"it lies far away on its recording":  {check: map[string]any{"recordings": []any{"other", "rec"}, "start": 400, "end": 420}, want: none},
-		"it lies on one merged into it":      {check: map[string]any{"recordings": []any{"absorbed"}, "start": 400, "end": 420}, want: none},
-		"it lies on one its own went into":   {card: map[string]any{"v3_recording_ids": []any{"absorbed"}}, check: map[string]any{"recordings": []any{"rec"}, "start": 400, "end": 420}, want: none},
-		"a merge took it, nobody deleted it": {check: map[string]any{"left": []any{"kept"}}, marker: map[string]any{"sync_merged_into": "kept"}, want: allChanges},
+		"it is named":                          {check: map[string]any{"left": []any{"kept"}}, want: none},
+		"it will never be compared":            {check: map[string]any{"left": []any{}, "blind": []any{"kept"}}, want: none},
+		"another is named":                     {check: map[string]any{"left": []any{"other"}}, want: allChanges},
+		"one that was synced into it":          {card: map[string]any{"sync_merged_from": []any{"first-half"}}, check: map[string]any{"left": []any{"first-half"}}, want: none},
+		"one that was merged into it":          {card: map[string]any{"external_data": merge("source_conversation_ids")}, check: map[string]any{"left": []any{"first-half"}}, want: none},
+		"one from a merge before":              {card: map[string]any{"external_data": merge("earlier_source_ids")}, check: map[string]any{"left": []any{"first-half"}}, want: none},
+		"one that joined it":                   {card: map[string]any{"external_data": merge("joined_source_ids")}, check: map[string]any{"left": []any{"first-half"}}, want: none},
+		"none is named yet":                    {check: map[string]any{"start": -30, "end": 5}, want: none},
+		"its last line ends in it":             {check: map[string]any{"start": -300, "end": -100}, want: none},
+		"its last line ended before":           {check: map[string]any{"start": -300, "end": -100, "last_said": -90}, want: allChanges},
+		"when its last line was is unreadable": {check: map[string]any{"start": -300, "end": -121, "last_said": "x"}, want: none},
+		"named, without a recording":           {card: map[string]any{"v3_recording_ids": nil}, check: map[string]any{"left": []any{"kept"}}, want: none},
+		"beside one without a recording":       {card: map[string]any{"v3_recording_ids": nil}, check: map[string]any{"start": 5, "end": 30}, want: none},
+		"long before one without":              {card: map[string]any{"v3_recording_ids": nil}, check: map[string]any{"start": -300, "end": -121}, want: allChanges},
+		"it lies long before":                  {check: map[string]any{"start": -300, "end": -121}, want: allChanges},
+		"it began in the last line":            {check: map[string]any{"start": 179, "end": 300}, want: none},
+		"it began after":                       {check: map[string]any{"start": 181, "end": 300}, want: allChanges},
+		"when it was said is not known":        {check: map[string]any{"end": 5}, want: none},
+		"it ended before it began":             {check: map[string]any{"start": 400, "end": 300}, want: none},
+		"it lies far away on its recording":    {check: map[string]any{"recordings": []any{"other", "rec"}, "start": 400, "end": 420}, want: none},
+		"it lies on one merged into it":        {check: map[string]any{"recordings": []any{"absorbed"}, "start": 400, "end": 420}, want: none},
+		"it lies on one its own went into":     {card: map[string]any{"v3_recording_ids": []any{"absorbed"}}, check: map[string]any{"recordings": []any{"rec"}, "start": 400, "end": 420}, want: none},
+		"a merge took it, nobody deleted it":   {check: map[string]any{"left": []any{"kept"}}, marker: map[string]any{"sync_merged_into": "kept"}, want: allChanges},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := openBesideJournal(t)

@@ -25,11 +25,13 @@ from database import conversations as conversations_db
 from database import processing_attention as attention_db
 from database import redis_db
 from database import users as users_db
+from database.conversation_disclosure import unmarked_lines
 from database.firestore_read_metrics import FirestoreReadSite
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations import history_gate, transcribing_hold
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.conversations.factory import deserialize_conversation
+from utils.conversations.media_disclosure import without_named_lines
 from utils.conversations.process_conversation import process_conversation, save_structured_vector
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.summary_delivery import present
@@ -265,7 +267,7 @@ def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
         raise _refuse(Outcome.NOT_HISTORICAL, 409, 'not_historical', 'Use reprocess for this conversation')
     if present(row.get('structured')):
         _count(Outcome.EXISTING)
-        return transcribing_hold.project(row), Outcome.EXISTING.value
+        return transcribing_hold.project(without_named_lines(row)), Outcome.EXISTING.value
     if not python_owns_finalization(row):
         raise _retry(outcome=Outcome.FENCED)
     slots = admit(uid, conversation_id)
@@ -274,7 +276,7 @@ def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
     if present(current.get('structured')):
         # Another open landed the summary between our read and our claim.
         _count(Outcome.EXISTING)
-        return transcribing_hold.project(current), Outcome.EXISTING.value
+        return transcribing_hold.project(without_named_lines(current)), Outcome.EXISTING.value
     started = time.monotonic()
     try:
         if not python_owns_finalization(current):
@@ -308,4 +310,7 @@ def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
     LATENCY.observe(time.monotonic() - started)
     _count(Outcome.GENERATED)
     logger.info('event=historical_summary_open outcome=generated')
+    if unmarked_lines(current):
+        written = {**current, 'structured': processed.structured.model_dump()}
+        return transcribing_hold.project(without_named_lines(written)), Outcome.GENERATED.value
     return processed, Outcome.GENERATED.value

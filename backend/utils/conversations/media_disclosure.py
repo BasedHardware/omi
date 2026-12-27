@@ -642,8 +642,11 @@ def read_card(
     """
     ids = row.get('v3_recording_ids')
     ids_out, times_out = _unmarked(row)
+    stored = row.get('transcript_segments')
+    # Lines that were not read, or not decoded, could still hold a named one.
+    named = ids_out & set(map(_line_id, stored)) if isinstance(stored, list) else ids_out
     if ids is None or ids == []:
-        if not ids_out and not times_out:
+        if not named and not times_out:
             return CardRead(row)
         ids = []
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
@@ -690,9 +693,6 @@ def read_card(
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
             reads.append(source['updated_at'])
-        stored = row.get('transcript_segments')
-        # Lines that were not read, or not decoded, could still hold a named one.
-        named = ids_out & set(map(_line_id, stored)) if isinstance(stored, list) else ids_out
         deleted.extend(times_out)
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.

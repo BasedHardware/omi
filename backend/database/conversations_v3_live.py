@@ -20,6 +20,7 @@ from config.record_audio import record_identity
 from database._client import get_firestore_client
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
+from database.conversation_disclosure import UNMARKED
 from database.conversations import conversations_collection, prepare_conversation_for_read
 from database.sync_ledger import sync_content_ledger_ref
 from utils.observability.fallback import record_fallback
@@ -54,6 +55,8 @@ LIVE_FIELDS = [
     'discarded',
     'is_locked',
     'v3_recording_ids',
+    # A deleted line it still holds: its title is not shown.
+    UNMARKED,
     # Reliability experiment end_button_by_device: absent on every row while it is off.
     'v3_capture_device_id',
 ]

@@ -7,9 +7,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from database import conversations_v3_context, processing_attention, summary_ready_push
+from database import conversations_v3_context, conversations_v3_live, processing_attention, summary_ready_push
 from database.conversation_disclosure import UNMARKED
 from routers import conversations as app_routes
+from routers import folders
 from tests.unit.test_history_gate_surfaces import (  # noqa: F401
     SURFACES,
     UID,
@@ -24,14 +25,14 @@ from tests.unit.test_history_gate_surfaces import (  # noqa: F401
     refused,
     world,
 )
-from utils import ai_profile_refresh, entity_pages, review
+from utils import ai_profile_refresh, entity_pages, recording_speakers, review
 from utils.agent_capabilities import reads
-from utils.conversations import meeting_context_pack
+from utils.conversations import historical_summary, meeting_context_pack
 from utils.conversations.meeting_participants import MeetingRoster, RosterEntry
-from utils.conversations.v3 import summary
+from utils.conversations.v3 import end_answer, finish, summary
 from utils.llm import goals
 from utils.open_loops import daily
-from utils.other import recap_window
+from utils.other import notifications, recap_window
 
 NAMED = [dict(conversation_id='gone', ids=['s1'])]
 NOTES = ('Fresh title', 'Fresh overview', 'Fresh words', 'Fresh app')
@@ -82,6 +83,33 @@ def _recap_again(world):
 def _goal_advice(world):
     world.patch(goals, vector_search=lambda **_k: ['new'], MemoryService=MagicMock())
     return goals._get_goal_context(UID, 'x')
+
+
+def _goal_advice_from_recent(world):
+    world.patch(goals, vector_search=lambda **_k: [], MemoryService=MagicMock())
+    return goals._get_goal_context(UID, 'x')
+
+
+def _day_recap(world):
+    """Of a past day, not the current one (``_recap``)."""
+    world.patch(notifications, account_deletion_blocks_user_work=lambda _uid: False)
+    world.patch(
+        notifications,
+        generated_compute_allowed=lambda *_a: True,
+        try_acquire_daily_summary_lock=lambda *_a: True,
+        release_daily_summary_lock=lambda *_a: None,
+    )
+    world.patch(notifications.daily_summaries_db, get_daily_summary_by_date=lambda *_a: None)
+    world.patch(notifications, deserialize_conversations=lambda rows: _seen_rows(UID, rows))
+    now = datetime.now(timezone.utc)
+    with pytest.raises(_Seen) as seen:
+        notifications._generate_and_store_daily_summary(UID, 'x', now - timedelta(days=9), now)
+    return seen.value
+
+
+def _speaker_picker(world):
+    world.patch(recording_speakers, members=lambda *_a: (world.list(), 'complete'))
+    return recording_speakers.transcript(UID, 'new')
 
 
 def _profile(world):
@@ -157,7 +185,8 @@ def _summary_ready(world):
 
 
 READERS = [
-    _agent_preview, _agent_record, _summary_stream, _recap, _recap_again, _goal_advice, _profile, _open_loops,
+    _agent_preview, _agent_record, _summary_stream, _recap, _recap_again, _day_recap, _goal_advice,
+    _goal_advice_from_recent, _speaker_picker, _profile, _open_loops,
     _prior_meeting, _outline_titles, _attention, _entity_page, _review_task, _summary_ready,
 ]  # fmt: skip
 
@@ -168,6 +197,101 @@ def test_nothing_is_read_or_written_from_the_named_line(world, reader):
     assert any(note in before for note in NOTES)
     world.rows['new'][UNMARKED] = NAMED
     after = str(reader(world))
+    assert not [note for note in NOTES if note in after]
+
+
+def _moved(world):
+    world.patch(folders.folders_db, get_folder=lambda *_a: {'id': 'f'}, move_conversation_to_folder=lambda *_a: True)
+    return folders.move_conversation_to_folder('new', SimpleNamespace(folder_id='f'), uid=UID)
+
+
+def _assigned(world):
+    world.patch(app_routes, commit_manual_assignment=lambda *_a, **_k: (world.one(UID, 'new'), [], [], []))
+    world.patch(app_routes, retire_exclusion_markers=lambda *_a, **_k: None)
+    return app_routes._assign_manual_speaker('new', 'is_user', 'true', UID, MagicMock(), segment_ids=[])
+
+
+def _finalize(world, **finalization):
+    world.patch(app_routes, _get_valid_conversation_by_id=world.one)
+    world.patch(app_routes.lifecycle_service, request_finalization=lambda *_a, **_k: finalization)
+    world.patch(app_routes.redis_db, get_in_progress_conversation_id=lambda _uid: None)
+    answer = app_routes.finalize_conversation('new', uid=UID)
+    assert answer.conversation.status == (
+        'processing' if finalization['route'] == 'queued' else world.rows['new']['status']
+    )
+    return answer
+
+
+def _finalized_before(world):
+    return _finalize(world, route='none')
+
+
+def _finalized_elsewhere(world):
+    world.rows['new']['status'] = 'in_progress'
+    return _finalize(world, route='noop')
+
+
+def _finalized(world):
+    world.rows['new']['status'] = 'in_progress'
+    return _finalize(world, route='queued')
+
+
+def _window(world):
+    row = world.one(UID, 'new')
+    return {key: row[key] for key in conversations_v3_live.LIVE_FIELDS if key in row}
+
+
+def _ended(world):
+    world.patch(conversations_v3_live, live_window=lambda *_a, **_k: _window(world))
+    return end_answer.ended_conversation(UID, None)
+
+
+def _finished(world):
+    world.patch(finish.triggers, enqueue_pending=lambda *_a, **_k: None)
+    return finish._acknowledge(UID, _window(world), 'cut', 'rec')
+
+
+def _live_tile(world):
+    world.patch(app_routes, conversations_v3_enabled=lambda _uid: True)
+    world.patch(app_routes.v3_client_capability, note_capable=lambda _uid: None)
+    world.patch(conversations_v3_live, live_window_lookup=lambda *_a, **_k: (_window(world), True))
+    return app_routes.get_live_conversation(uid=UID, channel=None)
+
+
+def _opened(world):
+    world.rows['new']['processing_tier'] = 'historical'
+    return historical_summary.open_summary(UID, 'new')
+
+
+def _asked_again_too_early(world):
+    world.patch(app_routes, _get_valid_conversation_by_id=world.one)
+    pending = {'retry_pending': lambda _row: True, 'retry_wire': lambda row: {**row, 'status': 'processing'}}
+    world.patch(app_routes.transcribing_hold, **pending)
+    return app_routes.reprocess_conversation('new', uid=UID, rate_limit_expiry=None)
+
+
+ANSWERS = [
+    _moved,
+    _assigned,
+    _finalized_before,
+    _finalized_elsewhere,
+    _finalized,
+    _ended,
+    _finished,
+    _live_tile,
+    _opened,
+    _asked_again_too_early,
+]
+
+
+@pytest.mark.parametrize('answer', ANSWERS, ids=lambda answer: answer.__name__)
+def test_no_answer_to_a_change_shows_the_named_line(world, answer):
+    """It holds the conversation as its own page does."""
+    world.rule = False
+    before = str(answer(world))
+    assert 'Fresh title' in before
+    world.rows['new'][UNMARKED] = NAMED
+    after = str(answer(world))
     assert not [note for note in NOTES if note in after]
 
 

@@ -92,13 +92,12 @@ func goneFor(row map[string]any, origins []string, deleted docstore.DeletedSet, 
 func deletedBeside(tx besideReads, living map[string]docstore.Snapshot) (map[string]quoted, error) {
 	cards, out := map[string]map[string]any{}, map[string]quoted{}
 	for id, row := range living {
-		if out[id] = (quoted{missing: !row.Exists}); row.Fields["v3_recording_ids"] != nil ||
-			row.Fields[playback.Unmarked] != nil || row.Fields["v3_clean_of_deletions"] != nil {
-			cards[id] = row.Fields
+		if out[id] = (quoted{missing: !row.Exists}); row.Exists {
+			cards[id] = row.Fields // Also one without a recording: a second device can have heard what was deleted.
 		}
 	}
 	if len(cards) == 0 {
-		return out, nil // None of them lies on a recording.
+		return out, nil
 	}
 	recordings, err := recordingsOf(tx, cards)
 	if err != nil {
@@ -125,7 +124,8 @@ func deletedBeside(tx besideReads, living map[string]docstore.Snapshot) (map[str
 }
 
 // uncheckedMarkers reads the deletions that still have to be compared with a conversation. Another device can have heard
-// the same words, and only the marker names its conversation. The writer never stores the field without that deadline.
+// the same words, and only the marker names its conversation. A field without its deadline is not found here, and the writer
+// never stores one.
 func uncheckedMarkers(tx besideReads) (map[string]map[string]any, error) {
 	scan := docstore.GroupScan{Collection: deletionMarkers, Fields: markerFields(), Limit: markerPage,
 		Orders: []docstore.ScanOrder{{Field: uncheckedBeside + ".until"}}}
@@ -201,8 +201,9 @@ func quotedUntil(id string, card map[string]any, deletions []deletion, markers m
 			}
 			dated = true
 		}
-		// One that lies elsewhere in the recording says nothing about the conversation, as on its page.
-		q.every = q.every || !one.clean && (one.open || !dated && one.near || waits(marker[uncheckedBeside], id, card, true))
+		// One that lies elsewhere in the recording says nothing about the conversation, as on its page. Its marker must say
+		// when it was deleted, though.
+		q.every = q.every || !one.clean && (one.open || !dated && (one.near || exists) || waits(marker[uncheckedBeside], id, card, true))
 		if end := at.Add(cleanupLead); dated && end.After(q.until) {
 			q.until = end
 		}
@@ -216,7 +217,8 @@ func merged(marker map[string]any) bool {
 }
 
 // waits reports whether a deletion still has to be compared with the conversation: it names the conversation, or one that
-// was merged into it, or it names none yet. Then that is all on its recordings (shared) and all at its time.
+// was merged into it, or something that is no name, or it names none yet. Then that is all on its recordings (shared) and
+// all at its time.
 func waits(unchecked any, id string, card map[string]any, shared bool) bool {
 	check := asObject(unchecked)
 	left, named := check["left"].([]any)
@@ -228,20 +230,21 @@ func waits(unchecked any, id string, card map[string]any, shared bool) bool {
 	names := slices.Concat([]any{id}, list(card["sync_merged_from"]), list(merge["source_conversation_ids"]),
 		list(merge["earlier_source_ids"]), list(merge["joined_source_ids"]))
 	return slices.ContainsFunc(slices.Concat(left, blind), func(owed any) bool {
-		return text(owed) != "" && slices.ContainsFunc(names, func(name any) bool { return text(name) == text(owed) })
+		return text(owed) == "" || slices.ContainsFunc(names, func(name any) bool { return text(name) == text(owed) })
 	})
 }
 
-// besideInTime reports whether the conversation has lines at the time of a deletion, or that this cannot be told. The last
-// line of either one can run past its end.
+// besideInTime reports whether the conversation has lines at the time of a deletion, or that this cannot be told, as of one
+// that ends before it starts. The last line of either one can run past its end.
 func besideInTime(card, check map[string]any) bool {
 	start, okStart := card["started_at"].(time.Time)
 	end, okEnd := card["finished_at"].(time.Time)
 	from, okFrom := check["start"].(time.Time)
 	to, okTo := check["last_said"].(time.Time)
-	if !okTo {
-		to, okTo = check["end"].(time.Time)
-		to = to.Add(lastLine)
+	if check["last_said"] == nil {
+		if to, okTo = check["end"].(time.Time); !to.Before(from) {
+			to = to.Add(lastLine)
+		}
 	}
 	return !okStart || !okEnd || !okFrom || !okTo || to.Before(from) || from.Before(end.Add(lastLine)) && to.After(start)
 }

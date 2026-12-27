@@ -13,6 +13,7 @@ from ._client import get_firestore_client, run_transactional
 from .conversation_revisions import ensure_timezone_aware, firestore_revision_datetime
 from .conversations import conversations_collection
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.conversations.media_disclosure import without_named_lines
 
 _RECEIPTS_COLLECTION = 'mutation_receipts'
 
@@ -131,11 +132,11 @@ def apply_conversation_sync_mutation(
     )
     receipt_ref = conversation_ref.collection(_RECEIPTS_COLLECTION).document(_receipt_id(client_mutation_id))
     fingerprint = _fingerprint(base_revision, operation)
-    replayed = False
+    replayed = withheld = False
 
     @firestore.transactional
     def _apply(transaction) -> None:
-        nonlocal replayed
+        nonlocal replayed, withheld
         # Firestore requires every read to finish before the first write.
         receipt_snapshot = receipt_ref.get(transaction=transaction)
         conversation_snapshot = conversation_ref.get(transaction=transaction)
@@ -143,6 +144,7 @@ def apply_conversation_sync_mutation(
         # Before the receipt: an earlier answer holds the title too.
         if current.get('deleted') or is_pre_pairing_quarantined(current):
             raise ConversationMutationNotFoundError(conversation_id)
+        withheld = without_named_lines(current) is not current
 
         if getattr(receipt_snapshot, 'exists', False):
             receipt = receipt_snapshot.to_dict() or {}
@@ -251,6 +253,9 @@ def apply_conversation_sync_mutation(
     response = receipt.get('response')
     if not isinstance(response, dict):
         raise ConversationMutationReceiptUnavailableError('conversation mutation receipt has no response')
+    if withheld and isinstance(response.get('conversation'), dict):
+        # As in the lists, and also in an answer from before the deletion.
+        response = {**response, 'conversation': {**response['conversation'], 'title': ''}}
     if response.get('status') == 'conflict':
         raise ConversationMutationConflictError(response)
     result = copy.deepcopy(response)

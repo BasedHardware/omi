@@ -314,3 +314,30 @@ def test_a_list_drops_every_text_about_the_whole_card(store):
     }  # fmt: skip
     shown = media_disclosure.without_named_lines(_stored(store, _mark(ids=['c']), **told))
     assert 'every line' not in str(shown) and not set(told) & set(shown)
+
+
+@pytest.mark.parametrize('owner', [True, False])
+def test_a_page_of_a_card_without_recordings_in_an_account_without_deletions(store, owner):
+    """Nobody has to look a marker up to know the line that the card itself names."""
+    row = _stored(store, _mark(ids=['c']), external_data={}, sync_merged_from=[])
+    del row['v3_recording_ids']
+    (card,) = media_disclosure.visible_cards(UID, [row], owner=owner)
+    assert _ids(card) == ['a'] and 'every line' not in str(card)
+
+
+def test_the_owners_list_asks_for_the_lines_of_such_a_card_too(store):
+    """A list row without its lines and without recordings needs no other look when the account has no deletion."""
+    full = _stored(store, _mark(ids=['c']))
+    del full['v3_recording_ids']
+    row, asked = {key: value for key, value in full.items() if key != 'transcript_segments'}, []
+    (card,) = media_disclosure.visible_cards(UID, [row], owner=True, load=lambda ids: asked.append(ids) or [full])
+    assert asked == [['card']] and _ids(card) == ['a'] and 'every line' not in str(card)
+
+
+@pytest.mark.parametrize('owner', [True, False])
+@pytest.mark.parametrize('mark, ends', [(_mark(ids=['gone-too']), 0), (_mark(start=_at(50), end=_at(60)), 1)])
+def test_a_card_without_recordings_is_shown_as_stored_whatever_its_clock_says(store, mark, ends, owner):
+    """It stores no line that its mark names, and nothing else can take one from it."""
+    row = _stored(store, mark)
+    row.update(v3_recording_ids=None, finished_at=_at(ends))
+    assert media_disclosure.project_card(UID, 'card', row, owner=owner) == row

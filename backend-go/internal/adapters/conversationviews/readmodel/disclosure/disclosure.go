@@ -133,14 +133,14 @@ func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, er
 func unrecorded(row readmodel.Row) (readmodel.Row, bool, error) {
 	var own claims
 	own.leaveOut(row[unmarked])
-	if len(own.named) == 0 && len(own.removed) == 0 {
+	_, named := own.without(row)
+	if !named && len(own.removed) == 0 {
 		return row, false, nil
 	}
 	card, err := interval(row["started_at"], row["finished_at"])
 	if err != nil {
 		return nil, false, err
 	}
-	_, named := own.without(row)
 	if !named && !slices.ContainsFunc(own.removed, func(w window) bool { return reaches(row, card, w) }) {
 		return row, false, nil
 	}

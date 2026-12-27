@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 import routers.conversations as conv_router
 from config import historical_tier
 from config.home import HOME_STEP_PROJECTION_ENV as home_step_env
+from database.conversation_disclosure import UNMARKED
 from models.structured import Structured
 from utils import byok as byok_module
 from utils.conversations import historical_projection
@@ -270,6 +271,22 @@ def test_a_summary_landed_by_a_racing_open_is_returned_not_regenerated(monkeypat
     assert outcome == 'existing' and body['structured']['overview'] == 'Written by the other request'
     gates.process.assert_not_called()
     assert gates.finished == ['succeeded'] and set(gates.reserved) == set(gates.released)
+
+
+@pytest.mark.parametrize('raced', [True, False])
+@pytest.mark.parametrize('stored', [True, False])
+def test_no_answer_has_a_line_the_row_says_is_deleted_or_a_summary_beside_it(monkeypatch, raced, stored):
+    row = _row(**{UNMARKED: [{'conversation_id': 'gone', 'ids': ['named']}]})
+    row['transcript_segments'].append(
+        {'id': 'named' if stored else 'other', 'text': 'Secret', 'start': 1.0, 'end': 2.0}
+    )
+    gates = Gates(monkeypatch, row)
+    if raced:
+        gates.reread = {**row, 'structured': {'title': 'T', 'overview': 'A real summary'}}
+    body, outcome = hs.open_summary('u1', 'c1')
+    assert outcome == ('existing' if raced else 'generated')
+    assert [line['text'] for line in body['transcript_segments']][1:] == ([] if stored else ['Secret'])
+    assert body['structured']['overview'] == ('' if stored else 'A real summary')
 
 
 def test_a_fenced_persist_is_a_retryable_503_with_no_vector(monkeypatch):

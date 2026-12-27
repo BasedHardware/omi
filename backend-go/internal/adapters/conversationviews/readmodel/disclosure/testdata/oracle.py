@@ -286,6 +286,7 @@ def beside(rng):
         ]
     if rng.random() < 0.1:
         card['v3_recording_ids'] = rng.choice([None, []])  # its own authority: only its own marks take lines from it
+        card['finished_at'] = rng.choice([at(LENGTH), at(LENGTH), at(20), at(0), None])
     elif rng.random() < 0.06:
         for rid in card['v3_recording_ids']:  # no recording names it: an older card, or one the claims have not reached
             source = store[('users', UID, 'conversations', rid)]
