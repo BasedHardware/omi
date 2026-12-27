@@ -38,20 +38,18 @@ func claimWindow(claim map[string]any) (window, error) {
 
 // claims is what a card's recordings say about its time.
 type claims struct {
-	latest      time.Time                   // latest revision behind this view
-	allowed     []window                    // the card's own claims, before adding live neighbours
-	shared      []window                    // owner only
-	unavailable []window                    // withheld recordings, distinct from deletions
-	removed     []window                    // deleted time
-	cleanOf     []any                       // the deletions the card's text was written again without
-	clean       []window                    // their part of removed
-	named       map[string]bool             // ids of deleted lines the card itself names
-	times       []window                    // the deleted times that the card itself names, part of removed
-	reach       []window                    // per recording, from its first claim of the card to its last
-	others      map[string][]map[string]any // other cards' claims, by card
-	elsewhere   []map[string]any            // other live cards' claims without readable bounds
-	withheld    bool                        // a recording may no longer be shown
-	uncertain   bool                        // a recording is gone, or does not name the card
+	latest    time.Time                   // resolved recording and neighbouring deletion marker revisions
+	allowed   []window                    // the card's own time, and its owner's live neighbours'
+	removed   []window                    // deleted time
+	cleanOf   []any                       // the deletions the card's text was written again without
+	clean     []window                    // their part of removed
+	named     map[string]bool             // ids of deleted lines the card itself names
+	times     []window                    // the deleted times that the card itself names, part of removed
+	reach     []window                    // per recording, from its first claim of the card to its last
+	others    map[string][]map[string]any // other cards' claims, by card
+	elsewhere []map[string]any            // other live cards' claims without readable bounds
+	withheld  bool                        // a recording may no longer be shown
+	uncertain bool                        // a recording is gone, or does not name the card
 }
 
 func (c *claims) observe(at time.Time) {
@@ -61,14 +59,17 @@ func (c *claims) observe(at time.Time) {
 }
 
 // add reads one resolved recording: nil fields are a recording that is gone.
-func (c *claims) add(cid string, src map[string]any, blocked, marked bool) error {
+func (c *claims) add(cid string, src map[string]any, blocked bool) error {
 	if src == nil {
 		c.uncertain = true
 		return nil
 	}
 	c.observe(as[time.Time](src["updated_at"]))
 	if blocked {
-		return c.withhold(src, marked)
+		// An unavailable recording can only be cut out by its own bounds.
+		span, err := interval(src["started_at"], src["finished_at"])
+		c.removed, c.withheld = append(c.removed, span), true
+		return err
 	}
 	deleted, okDeleted := field(src, "deleted_spans", []any{}).([]any)
 	stored, okClaims := field(src, "claims", []any{}).([]any)
@@ -110,18 +111,6 @@ func (c *claims) add(cid string, src map[string]any, blocked, marked bool) error
 		slices.MaxFunc(mine, func(a, b window) int { return a.end.Compare(b.end) }).end,
 	})
 	return nil
-}
-
-func (c *claims) withhold(src map[string]any, marked bool) error {
-	// An unavailable recording can only be cut out by its own bounds.
-	span, err := interval(src["started_at"], src["finished_at"])
-	c.withheld = true
-	if marked || truthy(src["deleted"]) || truthy(src["v3_audio_erased"]) || truthy(src["v3_audio_purge_pending"]) {
-		c.removed = append(c.removed, span)
-	} else {
-		c.unavailable = append(c.unavailable, span)
-	}
-	return err
 }
 
 func (c *claims) remove(item any) error {
@@ -179,7 +168,7 @@ func (c *claims) without(row readmodel.Row) (readmodel.Row, bool) {
 // neighbour applies another card's claims. A deletion marker can precede the removal of its
 // claims, so a marked card's time is deleted time. A line can straddle two live cards, which
 // hides nothing from the person who owns both.
-func (c *claims) neighbour(held []map[string]any, deleted, owner bool) error {
+func (c *claims) neighbour(held []map[string]any, deleted bool) error {
 	for _, claim := range held {
 		if deleted {
 			if err := c.remove(claim); err != nil {
@@ -187,7 +176,7 @@ func (c *claims) neighbour(held []map[string]any, deleted, owner bool) error {
 			}
 			continue
 		}
-		if !owner || !truthy(claim["start"]) || !truthy(claim["end"]) {
+		if !truthy(claim["start"]) || !truthy(claim["end"]) {
 			c.elsewhere = append(c.elsewhere, claim)
 			continue
 		}
@@ -195,7 +184,7 @@ func (c *claims) neighbour(held []map[string]any, deleted, owner bool) error {
 		if err != nil {
 			return err
 		}
-		c.shared = append(c.shared, span)
+		c.allowed = append(c.allowed, span)
 	}
 	return nil
 }
@@ -208,7 +197,7 @@ func (c *claims) ownerText(row readmodel.Row) (readmodel.Row, error) {
 	}
 	if len(c.removed) > 0 {
 		card, ok := bounds(row)
-		if c.withheld || !ok || len(c.reaching(row, card)) > 0 {
+		if c.withheld || !ok || slices.ContainsFunc(c.removed, func(w window) bool { return reaches(row, card, w, c.names(w)) }) {
 			return nil, ErrHidden
 		}
 	}
@@ -223,19 +212,19 @@ func bounds(row readmodel.Row) (window, bool) {
 	return window{start, end}, okA && okB
 }
 
-// reaching is _reaching: the deleted times that reach the card or a line of it.
-func (c *claims) reaching(row readmodel.Row, card window) []window {
-	return slices.DeleteFunc(slices.Clone(c.removed), func(w window) bool { return !reaches(row, card, w, c.names(w)) })
-}
-
 // project is _project: the row itself when its recordings vouch for all of it, else the lines
 // inside the time that is still allowed.
-func (c *claims) project(row readmodel.Row, owner bool) (readmodel.Row, bool, error) {
+func (c *claims) project(row readmodel.Row) (readmodel.Row, bool, error) {
 	card, ok := bounds(row)
 	if len(c.allowed) == 0 || !ok || !card.start.Before(card.end) {
 		return nil, false, ErrHidden
 	}
-	cuts := c.reaching(row, card)
+	var cuts []window
+	for _, cut := range c.removed {
+		if reaches(row, card, cut, c.names(cut)) {
+			cuts = append(cuts, cut)
+		}
+	}
 	owned := joined(c.allowed, card)
 	if len(owned) == 0 {
 		return nil, false, ErrHidden
@@ -244,19 +233,15 @@ func (c *claims) project(row readmodel.Row, owner bool) (readmodel.Row, bool, er
 	if len(cuts) == 0 && !named && c.whole(row, card, owned) {
 		return row, false, nil
 	}
-	cutOut := named || len(cuts) > 0
 	reduced, err := cut(rest, cuts, owned, named || slices.ContainsFunc(cuts, c.names))
-	if err == nil && c.retold(row, reduced, card, cuts) {
-		reduced["structured"] = notes(row)
-	}
-	if err == nil && !owner && !cutOut {
-		delete(reduced, "starred")
-		delete(reduced, "folder_id")
-	} else if err == nil {
+	if err == nil {
+		if c.retold(row, reduced, card, cuts) {
+			reduced["structured"] = notes(row)
+		}
 		// A transient claim boundary must not outrank the complete card when the claim
 		// catches up. A deletion must replace an already cached copy of the full card.
 		if at, ok := instant(row["updated_at"]); ok {
-			if cutOut && c.latest.After(at) {
+			if (named || len(cuts) > 0) && c.latest.After(at) {
 				at = c.latest
 			}
 			reduced["updated_at"] = at

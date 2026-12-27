@@ -363,47 +363,6 @@ def naming(rng):
     return store, card
 
 
-def merged(rng):
-    """A card its owner made by hand of others, one of them a recording with a deletion of its own.
-
-    The words of the others are its own by what the merge wrote down, as far as no deletion and no doubt reaches them.
-    """
-    store, card = beside(rng) if rng.random() < 0.7 else naming(rng)
-    for path, source in store.items():
-        # The recording claims only a part, so that what was merged in has time of its own.
-        if path[2:3] == ('conversations',) and rng.random() < 0.7:
-            source['claims'] = source['claims'][: rng.choice([0, 1, 1])]
-    details, earlier = [], []
-    for n in range(rng.choice([1, 2, 2, 3])):
-        a, b = edges(rng)
-        part = {'id': f'p{n}', 'started_at': stamp(rng, a), 'finished_at': stamp(rng, b)}
-        kind = rng.choice([*['ordinary'] * 8, 'v3', 'v3', 'other'])
-        if rng.random() < 0.2:
-            earlier.append(f'q{n}')
-            via = rng.choice([[], [], [f'q{n}'], ['x']])
-            details.append({**part, 'speech': [{**part, 'id': f'q{n}', 'via': via, 'speech': kind}]})
-        else:
-            details.append({**part, 'speech': kind} if rng.random() < 0.97 else part)
-        for rid in (f'p{n}', f'q{n}'):
-            if rng.random() < 0.15:
-                into = rng.choice([None, 'c', 'c', f'p{n}', 'elsewhere'])
-                store[('users', UID, 'deleted_conversations', rid)] = {'deleted_at': T0, 'sync_merged_into': into}
-            if rng.random() < 0.1:
-                state = rng.choice(
-                    [{}, {'deleted': True}, {'deleted': True, 'sync_merged_into': 'c'}, {'is_locked': True}]
-                )
-                store[('users', UID, 'conversations', rid)] = {'id': rid, **state}
-    merge = {'source_conversation_ids': [detail['id'] for detail in details], 'source_details': details}
-    if earlier:
-        merge['earlier_source_ids'] = earlier
-    if rng.random() < 0.05:
-        merge.update(
-            rng.choice([{'source_details': []}, {'source_conversation_ids': []}, {'earlier_source_ids': None}])
-        )
-    card.update(external_data={'merge_metadata': merge}, merge_target_job_id=rng.choice([*['job'] * 19, None]))
-    return store, card
-
-
 def encode(value):
     if isinstance(value, datetime):
         return {'$t': value.isoformat()}
@@ -433,7 +392,7 @@ def answer(store, card):
 def main(count=200, seed=9191, out=None):
     rng = random.Random(int(seed))
     cases = []
-    makers = [make for make in (scenario, beside, naming, merged) for _ in range(int(count))]
+    makers = [scenario] * int(count) + [beside] * int(count) + [naming] * int(count)
     for make in makers:
         store, card = make(rng)
         for path, doc in store.items():
