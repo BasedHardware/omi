@@ -7,6 +7,7 @@ from datetime import timedelta
 from unittest.mock import Mock
 
 import pytest
+from fastapi.testclient import TestClient
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
@@ -15,7 +16,8 @@ from database import conversation_batch_purge_jobs as queue, session_audio_purge
 from database import conversation_tombstones as tombstones
 from database._client import delete_collection_recursive
 from database.privacy_check_metrics import SESSION_AUDIO_PURGE_PASSES
-from tests.integration.test_session_audio_purge_emulator import _deliver, _pass, bucket, plane, sent, purge_tasks
+from tests.integration.test_card_delete_atomic_firestore import _sealed_merge
+from tests.integration.test_session_audio_purge_emulator import _deliver, _pass, bucket, plane, purge_tasks, route, sent
 from utils.batch_pipeline import archive_followup as follow
 from utils.conversations.deletion_batch_purge import deferred_batch_purges
 from utils.other import storage
@@ -29,6 +31,7 @@ def setup(monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'local')
     monkeypatch.setenv('AUDIO_LINK_CLEANUP_ENABLED', 'true')
     monkeypatch.setenv('SYNC_ARCHIVE_FOLLOWUP_ENABLED', 'true')
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
     monkeypatch.setattr(LocalBlob, 'time_created', follow._FIRST_CREATION, raising=False)
 
 
@@ -122,15 +125,79 @@ def test_inconclusive_lookup(plane, bucket, monkeypatch, why):
     assert job.get().get('last_outcome') == 'open'
 
 
-@pytest.mark.parametrize(
-    'reason, age, kept', [('record_jobs_missing', 8, False), ('answered_success', 8, True), ('other', 15, False)]
-)
-def test_upload_activity_window(plane, bucket, reason, age, kept):
+def left_waiting(plane, blob, state, days, **fields):
+    """A link that nothing has moved for so many days."""
+    when = time.time() - days * 86400
+    ref = register(plane, blob)
+    ref.update({'state': state, 'registered': when, 'since': when, **fields})
+    return ref
+
+
+@pytest.mark.parametrize('state', ['waiting', 'ready', 'unresolved'])
+@pytest.mark.parametrize('days, reason', [(8, 'record_jobs_missing'), (15, 'other'), (400, 'answered_success')])
+def test_time_alone_allows_no_erasure(plane, bucket, sent, state, days, reason):
     blob = original(plane, bucket)
-    when = time.time() - age * 86400
-    register(plane, blob).update({'registered': when, 'since': when, 'wait_reason': reason})
-    sweep(plane)
-    assert blob.exists() == kept
+    card(plane, 'c')
+    link = left_waiting(plane, blob, state, days, wait_reason=reason)
+    owner_deletes(plane, 'c')
+    (job,) = records(plane)
+    job.update({'armed_at': jobs._now() - timedelta(days=days), 'round': 30})
+    for _ in range(2):  # The owner's delete stays owed, and shows as overdue.
+        due(job)
+        assert '"open"' in _pass(sent)[0][1] and blob.exists()
+        assert job.get().get('original_open') == job.get().get('armed_at')
+        assert job.get().get('original_due') <= jobs._now() + timedelta(days=1)
+    link.delete()
+    due(job)
+    assert '"erased"' in _pass(sent)[0][1] and not blob.exists() and not records(plane)
+
+
+@pytest.mark.parametrize('state', ['waiting', 'ready', 'unresolved'])
+@pytest.mark.parametrize('order', ['c link n', 'c n link', 'n c link', 'link c n', 'link n c', 'n link c'])
+def test_words_that_come_late_are_waited_for(plane, bucket, sent, state, order):
+    """The file still names only ``c``. Some of its words go to ``n`` in the end, long after it was sent."""
+    for cid in 'cn':
+        card(plane, cid)
+    blob = original(plane, bucket)
+    link = left_waiting(plane, blob, state, 30)
+    for step in order.split():
+        assert blob.exists()
+        if step == 'link':
+            link.update({'state': 'ready', 'ids': ['c', 'n']})
+            follow.deliver(plane.client, bucket, link.get())
+            assert not link.get().exists
+        else:
+            owner_deletes(plane, step)
+        for row in records(plane):
+            if row.get().get('last_outcome') == 'open':
+                due(row)
+                _pass(sent)
+        if step != order.split()[-1] and not link.get().exists and 'c' in order.split()[: order.split().index(step)]:
+            assert [row.get().get('last_outcome') for row in records(plane)] == ['shared']
+    assert not blob.exists() and not records(plane)
+
+
+def test_a_pause_keeps_what_is_owed(plane, bucket, sent, monkeypatch):
+    for cid in 'cz':
+        card(plane, cid)
+    blob = original(plane, bucket)
+    link = register(plane, blob)
+    owner_deletes(plane, 'c')
+    (job,) = records(plane)
+    link.delete()
+    monkeypatch.delenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED')  # On by default.
+    for wait in (timedelta(minutes=19), timedelta(minutes=39)):
+        due(job)
+        assert '"paused"' in _pass(sent)[0][1] and blob.exists()
+        row = job.get().to_dict()
+        assert row['last_outcome'] == 'paused' and row['original_open'] == row['armed_at']
+        assert row['original_due'] > jobs._now() + wait
+    alone = original(plane, bucket, cid='z', name='alone')
+    owner_deletes(plane, 'z')
+    assert not alone.exists() and blob.exists(), 'a delete of its owner goes on'
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
+    due(job)
+    assert '"erased"' in _pass(sent)[0][1] and not blob.exists() and not records(plane)
 
 
 def test_fenced_registration_and_replay(plane, bucket):
@@ -432,13 +499,14 @@ def test_merged_conversations_count_as_one(plane, bucket, sent, how, order):
 @pytest.mark.parametrize(
     'mark',
     [
-        {'created_at': None, 'started_at': None},
-        {'created_at': 1, 'kept_by_merge': True},
-        {'created_at': 1, 'sync_merged_into': 'n'},
+        {'created_at': None, 'started_at': None, 'erases_voice_samples': True},
+        {'created_at': 1, 'erases_voice_samples': True, 'kept_by_merge': True},
+        {'created_at': 1, 'erases_voice_samples': True, 'sync_merged_into': 'n'},
+        {'created_at': 1},
         None,
         'circle',
     ],
-    ids=['gone before the delete', 'removed by a merge', 'its mark leads back', 'unknown', 'its row leads back'],
+    ids=['gone before', 'removed by a merge', 'its mark leads back', 'says not who', 'unknown', 'its row leads back'],
 )
 def test_only_the_owners_own_delete_counts(plane, bucket, mark):
     card(plane, 'c')
@@ -461,7 +529,7 @@ def test_a_failed_look_erases_nothing_and_is_repeated(plane, bucket, sent, monke
     with monkeypatch.context() as patch:
         patch.setattr(jobs if what == 'shared_originals' else links, what, Mock(side_effect=RuntimeError('down')))
         owner_deletes(plane, 'n')
-    assert blob.exists() == (what != 'shared_originals') and alone.exists() == (what == 'open_paths')
+    assert blob.exists() == alone.exists() == (what != 'shared_originals')
     waiting = [row for row in records(plane) if row.get().get('last_outcome') == 'open']
     assert [row.get().get('original_id') for row in waiting] == ['n']
     due(waiting[0])
@@ -501,6 +569,28 @@ def test_nothing_is_erased_without_a_new_delete(plane, bucket, sent):
     stranger.delete()
 
 
+def test_with_the_switch_off_an_open_row_asks_only_for_itself(plane, bucket, sent, monkeypatch):
+    for cid in 'cnz':
+        card(plane, cid)
+    left = original(plane, bucket, name='left', final_conversation_ids='["c","n"]')
+    owner_deletes(plane, 'c')
+    with deferred_batch_purges(plane.uid):
+        tombstones.record_deletion(plane.uid, 'n', owes=tombstones.DeleteScope.CONVERSATION)
+    plane.client.document(f'users/{plane.uid}/conversations/n').delete()
+    waiting = original(plane, bucket, cid='z')
+    link = register(plane, waiting)
+    owner_deletes(plane, 'z')
+    assert not left.exists() and waiting.exists()
+    link.delete()
+    left = original(plane, bucket, name='left', final_conversation_ids='["c","n"]')
+    jobs.owe_originals(plane.uid, 'c', 'shared')
+    monkeypatch.setenv('AUDIO_LINK_CLEANUP_ENABLED', 'false')
+    for row in records(plane):
+        if row.get().get('original_id') == 'z':
+            due(row)
+    assert '"erased"' in _pass(sent)[0][1] and not waiting.exists() and left.exists()
+
+
 def test_a_row_that_was_armed_again_is_not_retired(plane):
     jobs.owe_originals(plane.uid, 'c', 'shared')
     ((name, seen),) = jobs.shared_originals(plane.uid).items()
@@ -530,3 +620,111 @@ def test_an_account_wipe_takes_shared_originals_whoever_lives(plane, bucket, mon
     monkeypatch.setattr(storage, 'owner_storage_targets', lambda uid: storage_targets(uid)[1:2])
     storage.delete_all_user_storage_objects(plane.uid, before_page=lambda: None)
     assert not any(blob.exists() for blob in blobs)
+
+
+@pytest.fixture
+def tap(plane, bucket, sent, route, monkeypatch):
+    """The delete of the app, by its real route. The audio purge runs after the answer, as in production."""
+    monkeypatch.setattr(route.routes, 'delete_privacy_conversation_audio', storage.delete_privacy_conversation_audio)
+    monkeypatch.delenv(
+        'CONVERSATIONS_V3_AUDIO_PURGE_PAUSED'
+    )  # On by default. It covers the removal of a merged source.
+
+    def delete(cid, *, query='?cascade=true', headers={'x-delete-intent': 'person'}):
+        with TestClient(route.app) as client:
+            assert client.delete(f'/v1/conversations/{cid}{query}', headers=headers).status_code == 204
+
+    return delete
+
+
+def whole(plane, *cids, **row):
+    for cid in cids:
+        card(plane, cid, id=cid, status='completed', started_at=jobs._now(), **row)
+
+
+def merge_takes(plane, monkeypatch, cid, *, known=True):
+    """A merge by hand has the words of this source in ``merged``, and has not cleaned the source up yet."""
+    resume = _sealed_merge(monkeypatch, plane, cid)
+    plane.client.document(f'users/{plane.uid}/conversations/{cid}').update({'status': 'merging'})
+    job = dict(uid=plane.uid, kind='conversation_merge', status='leased', phase='source_cleanup')
+    if known:
+        job = {**job, 'merge_target_id': 'merged', 'conversation_ids': [cid]}
+        plane.client.document('conversation_finalization_jobs/merge-job').set(job)
+    return resume
+
+
+@pytest.mark.parametrize('known', [True, False], ids=['its job is known', 'its job is gone'])
+@pytest.mark.parametrize('names', ['cm', 'm'])
+@pytest.mark.parametrize('order', ['cm', 'mc'])
+def test_a_source_that_a_merge_took_over_still_counts(plane, bucket, tap, monkeypatch, order, names, known):
+    """Its owner deletes ``m`` from an old list. The words of it are in the merged conversation, which lives."""
+    whole(plane, 'c', 'm', 'z')
+    blob = original(plane, bucket, cid='multiple' if names == 'cm' else 'm', conversation_ids=json.dumps([*names]))
+    if order == 'cm':
+        tap('c')
+    resume = merge_takes(plane, monkeypatch, 'm', known=known)
+    tap('m')
+    assert resume() and blob.exists()
+    for cid in 'cz' if order == 'mc' else 'z':
+        tap(cid)
+    merged = plane.client.document(f'users/{plane.uid}/conversations/merged').get()
+    assert merged.exists and not merged.to_dict().get('deleted') and blob.exists()
+    tap('merged')
+    assert blob.exists() != known and bool(records(plane)) != known
+
+
+@pytest.mark.parametrize('order', ['cn', 'nc'])
+@pytest.mark.parametrize('how', [{}, {'headers': {}}, {'query': ''}], ids=['tapped', 'by a program', 'without cascade'])
+def test_the_route_takes_it_after_an_automatic_merge(plane, bucket, tap, order, how):
+    """``d`` went into ``n``. The delete of ``n`` removes the row of ``d``, and nothing else says where it went."""
+    whole(plane, 'c')
+    whole(plane, 'n', sync_merged_from=['d'])
+    whole(plane, 'd', sync_merged_into='n', deleted=True)
+    blob = original(plane, bucket, cid='multiple', conversation_ids='["c","d"]')
+    tap(order[0], **how)
+    assert blob.exists()
+    tap(order[1], **how)
+    assert not plane.client.document(f'users/{plane.uid}/conversations/d').get().exists
+    assert not blob.exists() and not records(plane)
+
+
+def test_the_merged_source_of_one_that_was_taken_over(plane, bucket, tap, monkeypatch):
+    whole(plane, 'c')
+    whole(plane, 'm', sync_merged_from=['d'])
+    whole(plane, 'd', sync_merged_into='m', deleted=True)
+    blob = original(plane, bucket, cid='multiple', conversation_ids='["c","d"]')
+    resume = merge_takes(plane, monkeypatch, 'm')
+    tap('m')
+    assert resume()
+    tap('c')
+    assert blob.exists()
+    tap('merged')
+    assert not blob.exists() and not records(plane)
+
+
+@pytest.mark.parametrize('days, kept', [(1, True), (-1, False)])
+def test_an_older_mark_cannot_say_who_deleted(plane, bucket, days, kept):
+    """It is trusted for the conversation that is deleted right now, and for no other one."""
+    when = storage.audio_purge._MARKS_SAY_WHO + timedelta(days=days)
+    marks = plane.client.collection(f'users/{plane.uid}/deleted_conversations')
+    for cid in 'cn':
+        marks.document(cid).set({'created_at': when, 'deleted_at': when})
+    alone = original(plane, bucket, name='alone')
+    both = original(plane, bucket, final_conversation_ids='["c","n"]')
+    sweep(plane)
+    assert alone.exists() == kept and both.exists()
+
+
+def test_a_stalled_look_does_not_hold_the_account(plane, bucket, sent, monkeypatch):
+    for cid in 'cn':
+        card(plane, cid)
+    blobs = [original(plane, bucket, name=n, final_conversation_ids=json.dumps(['c', n])) for n in 'nmopq']
+    with socket.create_server(('127.0.0.1', 0)) as silent, monkeypatch.context() as patch:
+        patch.setenv('FIRESTORE_EMULATOR_HOST', f'127.0.0.1:{silent.getsockname()[1]}')
+        stalled = firestore.Client(project=plane.client.project, credentials=AnonymousCredentials())
+        patch.setattr(storage.audio_purge, 'get_firestore_client', lambda: stalled)
+        start = time.monotonic()
+        owner_deletes(plane, 'c')
+        assert time.monotonic() - start < 6
+    assert all(blob.exists() for blob in blobs)
+    assert [row.get().get('last_outcome') for row in records(plane)] == ['open']

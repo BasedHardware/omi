@@ -44,6 +44,7 @@ def endpoint(request, db, monkeypatch):
     )
 
     monkeypatch.setattr(storage.audio_purge, '_left_before', lambda _: {})
+    monkeypatch.setattr(storage.audio_purge, '_is_needed_by', lambda uid, deleting, name: name != deleting)
     outer = []
 
     def untracked(*args):

@@ -17,7 +17,7 @@ def test_inline_selection(monkeypatch, enabled):
     monkeypatch.setattr(purge, '_open_paths', lookup)
     monkeypatch.setattr(purge.jobs, 'owe_originals', Mock())
     monkeypatch.setattr(purge.jobs, 'shared_originals', lambda uid: {})
-    monkeypatch.setattr(purge, '_is_another', lambda uid, name: True)
+    monkeypatch.setattr(purge, '_is_needed_by', lambda uid, deleting, name: name != deleting)
     rng = random.Random(17)
     for _ in range(100):
         items = []
@@ -66,26 +66,26 @@ def test_what_an_original_names(metadata, names):
     assert purge._names(metadata) == names
 
 
-def test_a_sure_answer_does_not_wait_for_one_that_failed():
-    def ask(name):
-        if name == 'down':
-            raise RuntimeError(name)
-        return name == 'living'
-
-    assert purge._needed(['down', 'gone', 'living'], ask) and purge._needed(['living', 'down'], ask)
-    with pytest.raises(RuntimeError):
-        purge._needed(['down', 'gone'], ask)
-    assert not purge._needed(['gone'], ask) and not purge._needed([], ask)
-
-
-def test_each_conversation_is_looked_up_once_also_when_that_fails():
-    look = Mock(side_effect=[True, RuntimeError('down')])
-    ask = purge._asked_once(look)
-    assert ask('a') and ask('a')
-    for _ in range(2):
+def test_each_conversation_is_looked_up_once_and_none_after_a_failure():
+    look = Mock(side_effect=lambda name: name == 'living')
+    needs = purge._Needs(look)
+    assert not needs.any([]) and not needs.any(['gone']) and needs.any(['gone', 'living'])
+    assert needs.any(['new', 'living']) and look.call_count == 2, 'one that lives is enough'
+    look.side_effect = RuntimeError('down')
+    for name in ('new', 'new', 'newer'):
         with pytest.raises(RuntimeError):
-            ask('b')
-    assert look.call_count == 2
+            needs.any(['gone', name])
+    assert look.call_count == 3 and needs.any(['newer', 'living']) and not needs.any(['gone'])
+
+
+@pytest.mark.parametrize('paused', [True, False])
+def test_an_open_row_erases_nothing_while_the_purge_is_paused(monkeypatch, paused):
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', str(paused).lower())
+    monkeypatch.setattr(purge.jobs, 'shared_originals', lambda uid: {})
+    bucket = Mock()
+    bucket.list_blobs.return_value = []
+    outcome = purge.delete_linked_originals(bucket, 'u', 'c', real_gcs=False, replay=True)
+    assert outcome == ('paused' if paused else 'erased') and bucket.list_blobs.called != paused
 
 
 def test_open_rows_are_checked_by_owner_and_path(monkeypatch):

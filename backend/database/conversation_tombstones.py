@@ -30,6 +30,8 @@ COLLECTION = 'deleted_conversations'
 # True only if a person started the delete. Without it the voice samples taught from the conversation stay. False says
 # that a delete left them, so a later tap can still take them. The marker of a merged source says nothing.
 ERASES_VOICE_SAMPLES = 'erases_voice_samples'
+# On the mark of a merged source: the conversation that had its words, and that its owner deleted.
+ERASED_WITH = 'erased_with'
 # What a card's row says about the recordings it was cut from.
 CARD_FIELDS = (
     'finished_at',

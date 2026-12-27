@@ -15,6 +15,7 @@ from google.cloud import firestore
 from google.cloud.storage.retry import DEFAULT_RETRY
 from prometheus_client import Counter
 
+from config.conversations_v3 import released_audio_purge_paused
 from database import archive_links, conversation_tombstones, legal_holds as holds, session_audio_purge_jobs as jobs
 from database._client import get_firestore_client
 
@@ -28,6 +29,10 @@ _DELETE_TIMEOUT = 10
 # Shared by every delete under one token. Each mark renews the 90-second recovery
 # time, so one delete's retries always end before recovery may claim it.
 _RETRY_SECONDS = 30
+# Since then the mark of a delete says who started it, and the mark of a source that a merge took over does not.
+_MARKS_SAY_WHO = datetime(2026, 12, 25, 12, 46, tzinfo=timezone.utc)
+# One look at a conversation. No retry: the account is held, and the delete stays owed when a look fails.
+_LOOKUP = {'timeout': 2, 'retry': None}
 _PREFIXES = frozenset(
     ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox', 'record-wal', 'raw-sync', 'raw-mobile-batch')
 )
@@ -63,52 +68,58 @@ def _names(metadata):
     return names | {owner}
 
 
-def _is_another(uid, name):
-    """Whether this is a conversation of its own that its owner did not delete. A merged one is where its words went."""
+def _is_needed_by(uid, deleting, name):
+    """Whether the words of this conversation are still somewhere, or nobody can say. A merged one is where they went.
+
+    The mark of a delete is no proof by itself. A merge can have had the words by then: such a mark does not say who
+    started the delete, has no times, or says that a merge wrote it. For ``deleting``, the one of this very delete, a
+    card that was gone already is no reason to keep the original, and neither is a mark from before marks said that."""
     client = get_firestore_client()
     marks = client.collection('users').document(uid).collection(conversation_tombstones.COLLECTION)
     for _ in range(8):
         try:
-            name, state = archive_links.resolve(client, uid, name)
+            name, state = archive_links.resolve(client, uid, name, **_LOOKUP)
         except archive_links.UnresolvedRedirect:
             return True
-        mark = (marks.document(name).get().to_dict() or {}) if state == 'deleted' else {}
-        if not mark.get('sync_merged_into'):
-            # A mark without times is for a card that was gone already, perhaps into a merge that lives.
-            return bool(mark.get('kept_by_merge')) or not (mark.get('created_at') or mark.get('started_at'))
-        name = mark['sync_merged_into']
+        own = name == deleting
+        mark = (marks.document(name).get(**_LOOKUP).to_dict() or {}) if state == 'deleted' else {}
+        if not mark:
+            return not own
+        target = mark.get('sync_merged_into') or mark.get(conversation_tombstones.ERASED_WITH)
+        if not target:
+            older = own and (mark.get('deleted_at') or _MARKS_SAY_WHO) <= _MARKS_SAY_WHO
+            says = conversation_tombstones.ERASES_VOICE_SAMPLES in mark or older
+            by_owner = says and not mark.get('kept_by_merge')
+            if by_owner and (mark.get('created_at') or mark.get('started_at')):
+                return False
+            target = archive_links.manual_target(client, uid, name, None, **_LOOKUP)
+            if not target:
+                return not (by_owner and own)
+        name = target
     return True
 
 
-def _asked_once(ask):
-    """One lookup for each conversation, also when it fails: a delete holds the gate of the account meanwhile."""
-    answers: dict[str, Any] = {}
+class _Needs:
+    """Asks once for each conversation, and no more after a failure: the account is held meanwhile."""
 
-    def answer(name):
-        if name not in answers:
-            try:
-                answers[name] = ask(name)
-            except Exception as error:
-                answers[name] = error
-        if isinstance(answers[name], Exception):
-            raise answers[name]
-        return answers[name]
+    def __init__(self, ask):
+        self.ask, self.known, self.failed = ask, {}, None
 
-    return answer
-
-
-def _needed(names, is_another):
-    """Whether one of them still needs the original. Raises if that is open: one failed lookup and no sure answer."""
-    failed = None
-    for name in names:
-        try:
-            if is_another(name):
+    def any(self, names):
+        if any(self.known.get(name) for name in names):
+            return True
+        for name in names:
+            if name not in self.known:
+                if self.failed is not None:
+                    raise self.failed
+                try:
+                    self.known[name] = self.ask(name)
+                except Exception as error:
+                    self.failed = error
+                    raise
+            if self.known[name]:
                 return True
-        except Exception as error:
-            failed = error
-    if failed is not None:
-        raise failed
-    return False
+        return False
 
 
 def _open_paths(uid):
@@ -129,15 +140,20 @@ def delete_linked_originals(
     bucket, uid, conversation_id, *, real_gcs, keep_shared=False, owner_delete=False, replay=False
 ):
     """An owner's delete takes every original that no other conversation needs any more. That includes originals an
-    earlier delete had to leave: its row is looked at again here, and goes with the last of them."""
+    earlier delete had to leave: its row is looked at again here, and goes with the last of them.
+
+    ``replay``: a row that is still open asks again by itself. While the audio purge is paused it erases nothing and
+    stays owed."""
+    if replay and released_audio_purge_paused():
+        return 'paused'
     follow = replay or (owner_delete and archive_links.cleanup_enabled())
     checked = shared = unread = False
     paths = None
-    left = _left_before(uid) if follow else {}
+    left = _left_before(uid) if follow and archive_links.cleanup_enabled() else {}
     pending = left is None
     left = left or {}
     kept = set()
-    is_another = _asked_once(functools.partial(_is_another, uid))
+    needs = _Needs(functools.partial(_is_needed_by, uid, conversation_id))
     for prefix in ('raw-sync', 'raw-mobile-batch'):
         for blob in list(bucket.list_blobs(prefix=f'{prefix}/{uid}/', versions=True)):
             metadata = blob.metadata or {}
@@ -158,7 +174,7 @@ def delete_linked_originals(
                     checked = True
                 try:
                     wait = paths is None or blob.name in paths
-                    needed = wait or names is None or _needed(names - {conversation_id}, is_another)
+                    needed = wait or names is None or needs.any(names)
                 except Exception:
                     wait = needed = True
                 if needed:

@@ -42,7 +42,7 @@ from database.privacy_check_metrics import ORIGINAL_DECISIONS, ORIGINAL_OPEN_LIM
 PASSES = (timedelta(hours=1), timedelta(hours=24))
 # A run answers each pass with a new schedule. One this late means nothing is running or every run fails.
 OVERDUE_AFTER = timedelta(hours=1)
-# Rows of one account that a delete looks at again. The rest wait for the next one.
+# Rows of one account that a delete looks at again. An account with more has only this many looked at.
 SHARED_LIMIT = 1000
 # Deleted cards whose rows one recording's row replaces. Each costs its delete a read. The rest keep their own.
 MAX_CARDS = 20
@@ -241,7 +241,7 @@ def _run_originals(client, snapshot, row, sweep):
                 'dispatched_at': firestore.DELETE_FIELD,
                 'last_outcome': outcome,
                 'attempts': 0,
-                'round': row.get('round', 0) + int(outcome == 'open'),
+                'round': row.get('round', 0) + int(outcome in ('open', 'paused')),
             },
             option=option,
         )
