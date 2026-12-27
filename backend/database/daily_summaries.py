@@ -40,7 +40,7 @@ from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.firestore_index_registry import MCP_DAILY_RECORDINGS_QUERY
 from database.conversation_sources import shared_summary_source_gone, visible_records
 from database.live_account_writes import set_for_account
-from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined, utc_datetime
+from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON, is_pre_pairing_quarantined, utc_datetime
 import logging
 from ._client import db, get_firestore_client
 from . import redis_db
@@ -418,19 +418,20 @@ def _count_quarantined_day_recordings(
     end_utc = utc_datetime(end)
     if start_utc is None or end_utc is None:
         return 0
-    count = 0
-    query = collection.where(filter=FieldFilter(QUARANTINE_FIELD, '==', True)).select(
-        ['started_at', 'discarded', 'recording', QUARANTINE_FIELD, 'home_hidden_reason']
-    )
-    for snapshot in budgeted_stream_iter(query, read_budget):
-        row = snapshot.to_dict() or {}
-        if row.get('discarded') is not False or row.get('recording'):
-            continue
-        started_utc = utc_datetime(row.get('started_at'))
-        if started_utc is None or started_utc < start_utc or started_utc > end_utc:
-            continue
-        count += 1
-    return count
+    counted: set[str] = set()
+    # Either mark alone hides a row, and one row can carry both.
+    for field, value in ((QUARANTINE_FIELD, True), ('home_hidden_reason', QUARANTINE_REASON)):
+        query = collection.where(filter=FieldFilter(field, '==', value)).select(
+            ['started_at', 'discarded', 'recording']
+        )
+        for snapshot in budgeted_stream_iter(query, read_budget):
+            row = snapshot.to_dict() or {}
+            if row.get('discarded') is not False or row.get('recording'):
+                continue
+            started_utc = utc_datetime(row.get('started_at'))
+            if started_utc is not None and start_utc <= started_utc <= end_utc:
+                counted.add(snapshot.id)
+    return len(counted)
 
 
 def get_day_recording_count(

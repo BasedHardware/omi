@@ -90,7 +90,7 @@ def reassign_recent_pending(
     )
     moved: List[Dict[str, Any]] = []
     for snapshot in query.stream():
-        if lead_agent_db.read_stored_lead_agent(uid, firestore_client=client)[0] != new_key_id:
+        if lead_agent_db.stored_lead_agent_id(uid, firestore_client=client) != new_key_id:
             break
         message = snapshot.to_dict() or {}
         if message.get('routed_to_agent_key_id') != old_key_id or message.get('delivery_status') != 'pending':

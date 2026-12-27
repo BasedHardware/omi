@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "Par: {title}",
     "askAboutThisConversation": "Jautāt par šo",
     "sendRawAudioToOmi": "Sūtīt neapstrādātu audio uz Omi",
-    "sendRawAudioToOmiDescription": "Izslēdziet, lai neapstrādāts audio netiktu sūtīts uz Omi. Transkripcijas un mākoņfunkcijām nepieciešamie dati joprojām var tikt sūtīti uz Omi.",
+    "sendRawAudioToOmiDescription": "Izslēdzot šo opciju, kopā ar pakalpojumu sniedzēja transkripciju vairs netiks sūtīta audio kopija reāllaikā. Balss jautājumi un citas funkcijas joprojām var sūtīt audio uz Omi.",
     "findDevice": "Atrast",
     "diagnosticsShareFailed": "Neizdevās kopīgot diagnostiku. Mēģiniet vēlreiz.",
     "appDisabledTitle": "Šī lietotne ir atspējota, un to nevar instalēt.",
@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "Tagad jums ir mēneša plāns",
     "monthlyMoveMessage": "{date} tika iekasēti {price}, un plāns atjaunojas katru mēnesi. Atceliet šeit: {settings}. Lai saņemtu atmaksu, rakstiet uz {email}.",
     "trialChargeDeclinedMessage": "Jūsu Omi plāns nesākās. Atjauniniet karti, lai to ieslēgtu.",
+    "paymentDeclinedKeepPlanMessage": "Atjauniniet karti, lai saglabātu {plan}",
     "paymentDeclinedMessage": "Atjauniniet karti, lai atgūtu {plan}",
     "hasLinkedTasksLabel": "Ir saistīti uzdevumi",
     "hasTasksFilter": "Ar uzdevumiem",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL noraidīts",
     "pendantButtonTestStatus": "Webhook atgrieza {code}",
     "pendantButtonTestRateLimited": "Pārāk daudz testu. Uzgaidiet minūti un mēģiniet vēlreiz.",
-    "pendantButtonTestFailed": "Neizdevās nosūtīt testu. Mēģiniet vēlreiz."
+    "pendantButtonTestFailed": "Neizdevās nosūtīt testu. Mēģiniet vēlreiz.",
+    "updatePaymentMethod": "Atjaunināt maksājuma metodi"
 }

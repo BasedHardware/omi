@@ -9840,7 +9840,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Отключите, чтобы необработанный звук не отправлялся в Omi. Расшифровки и данные, необходимые облачным функциям, всё ещё могут отправляться в Omi.';
+      'Если отключить эту функцию, копия звука больше не будет отправляться в реальном времени вместе с расшифровкой от вашего провайдера. Голосовые вопросы и другие функции по-прежнему могут отправлять звук в Omi.';
 
   @override
   String get findDevice => 'Найти';
@@ -15323,6 +15323,11 @@ class AppLocalizationsRu extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Ваш план Omi не начался. Обновите карту, чтобы включить его.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Обновите карту, чтобы сохранить $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Обновите карту, чтобы вернуть $plan';
   }
@@ -18454,4 +18459,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Не удалось отправить тест. Попробуйте снова.';
+
+  @override
+  String get updatePaymentMethod => 'Обновить способ оплаты';
 }

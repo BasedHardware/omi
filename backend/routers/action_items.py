@@ -353,16 +353,15 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
                 reason='other',
                 outcome='degraded',
             )
-            if data.get('completed') is True:
+            if data.get('completed') is True or ('due_at' in data and data['due_at'] is None):
                 # The committed write alone proves the reminder must not fire:
-                # cancel it without the follow-up read (best-effort). A completed
-                # row reconciles to the cancel message, so reuse the shared path.
+                # completion and an explicit date clear both cancel the alert.
                 try:
                     sync_action_item_reminder(
                         user_id=uid,
                         action_item_id=update['id'],
                         description='',
-                        completed=True,
+                        completed=data.get('completed') is True,
                         due_at=None,
                     )
                 except Exception:
@@ -762,7 +761,7 @@ def list_action_item_ids(
 ):
     """Return the user's action-item IDs (lightweight reconciliation).
 
-    Without ``completed``: returns every ID with no field reads — the cheapest
+    Without ``completed``: returns every ID, soft-deleted ones included — the cheapest
     way for a client to know which tasks it has without paging the full list.
 
     With ``completed``: returns only non-deleted IDs in the requested bucket. The
@@ -779,7 +778,7 @@ def list_action_item_ids(
     """
     budget = list_read_budget_for_request(request, route='action-item-ids')
     if completed is None:
-        result = {"ids": action_items_db.get_action_item_ids(uid, budget=budget)}
+        result = {"ids": action_items_db.get_action_item_ids(uid, budget=budget, product=True)}
     else:
         refs = action_items_db.get_visible_action_item_refs(uid, completed=completed, budget=budget)
         if not budget.truncated:
@@ -965,18 +964,17 @@ def batch_delete_action_items(
     vector store delete and the FCM cancellation message both use their batch
     helpers — no per-id loop on this hot path.
     """
-    # Chunk the locked-task preflight so large Select All batches (up to 10,000
-    # IDs) stay within Firestore's batch-get limits and avoid loading tens of
-    # megabytes of document data in one RPC before any deletion begins.
-    for i in range(0, len(request.ids), 500):
-        existing_items = action_items_db.get_action_items_by_ids(uid, request.ids[i : i + 500])
-        if any(item.get('is_locked', False) for item in existing_items):
-            raise HTTPException(status_code=402, detail="A paid plan is required to delete locked action items.")
+    hidden, locked = action_items_db.hidden_action_item_ids(uid, request.ids)
+    if locked:
+        raise HTTPException(status_code=402, detail="A paid plan is required to delete locked action items.")
 
-    deleted_ids = action_items_db.delete_action_items_batch(uid, request.ids)
+    # A hidden task stays, and is reported like an ID that does not exist.
+    deletable = [item_id for item_id in request.ids if item_id not in hidden]
+    action_items_db.delete_action_items_batch(uid, deletable)
+    deleted_ids = request.ids
 
     if deleted_ids:
-        delete_action_item_vectors_batch(uid, deleted_ids)
+        delete_action_item_vectors_batch(uid, deletable)
         send_action_items_batch_deletion_message(user_id=uid, action_item_ids=deleted_ids)
 
     if deleted_ids:

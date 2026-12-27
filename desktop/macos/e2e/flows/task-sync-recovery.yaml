@@ -4,6 +4,7 @@ tier: manual
 description: Headless production retry and HTTP-serialization regressions; no UI or live-backend claim
 app: non-prod
 covers:
+  - desktop/macos/Desktop/Sources/Stores/DashboardTaskRefreshService.swift
   - desktop/macos/Desktop/Sources/Stores/TasksStore.swift
   - desktop/macos/Desktop/Sources/Stores/UnsyncedTaskCreateProjection.swift
   - desktop/macos/Desktop/Sources/Stores/UnsyncedTaskSyncOperations.swift
@@ -22,3 +23,11 @@ steps:
   - id: S3
     name: Confirm owner and session revocation
     do: "Require owner-switch and same-UID reauthentication tests to reject stale continuation at both admission checks, the pending/current reads and create receipt. Keep the existing owner-boundary suite green. These are deterministic headless regressions, not a signed-app or native UI smoke."
+
+  - id: S4
+    name: Check interrupted dashboard and dated task reads
+    do: >-
+      From desktop/macos run ./scripts/dev-feedback.py --once swift 'ActionItemsListResponseTests'.
+      Require testTaskPageCompleteness to pass. The dashboard must request the next offset after
+      the rows actually received and stop on an empty page. An incomplete dated scan must never
+      supply the starting offset for No Deadline. All responses come from local fixtures.

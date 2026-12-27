@@ -44,3 +44,10 @@ phone requires a separate immutable receipt to release original bytes.
 | Long text claims pair with the next binary frame. | `TestBatchLongClaimPairsBeyondBinaryLimit` |
 | Never release an unsealed tail or persist after fence refusal. | `TestBatchNeverReleasesAnUncommittedOrFencedTail` |
 | Keepalive, lease renewal and restart flush use the same session. | `TestBatchKeepaliveRenewAndRestart` |
+
+`TestEdgeClaimOrderMatchesPython` replays the text effects recorded by
+`ListenReceiver._handle_text` through the WebSocket relay. If a barrier is
+invalid JSON to Go, Python receives both the pending claim and the barrier
+in order and decides which claim applies. This also covers Python's
+non-finite numbers. Regenerate from `backend-go` with
+`../backend/.venv/bin/python cmd/listend/testdata/claims.py`.

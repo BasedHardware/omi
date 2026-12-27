@@ -77,7 +77,8 @@ jobs:
       has_app_journeys: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changes.outputs.has_app_journeys) }}
       has_app_journeys_pr: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changes.outputs.has_app_journeys_pr) }}
       has_app_dart: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changes.outputs.has_app_dart) }}
-      dart_changed_files: ${{ steps.dart_files.outputs.files }}
+      dart_shards: ${{ steps.dart_plan.outputs.shards }}
+      dart_shard_count: ${{ steps.dart_plan.outputs.shard_count }}
       has_app_l10n: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changes.outputs.has_app_l10n) }}
       has_flutter_generated: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changes.outputs.has_flutter_generated) }}
     steps:
@@ -211,22 +212,25 @@ jobs:
           DIFF_BASE: ${{ steps.changes.outputs.diff_base }}
         run: python3 .github/scripts/ci_preflight_fast.py --base "$DIFF_BASE" --head "$GITHUB_SHA"
 
-      # The test job's checkout is one commit deep, so it cannot diff. A list too
-      # long for an environment variable stays empty, which runs the whole suite.
-      - name: List changed files for the Dart test selection
-        id: dart_files
+      # Plan once on the merge checkout, before Flutter generates local files.
+      # Only Dart PRs hydrate the graph. A missing diff selects the full suite.
+      - name: Plan Dart test shards
+        id: dart_plan
         if: github.event_name == 'pull_request' && steps.changes.outputs.has_app_dart == 'true'
         env:
           DIFF_BASE: ${{ steps.changes.outputs.diff_base }}
+          DART_PR_SELECTION: ${{ vars.DART_PR_SELECTION }}
+          DART_PR_SHARDING: ${{ vars.DART_PR_SHARDING }}
         run: |
-          files="$(scripts/changed-files "$DIFF_BASE...HEAD")"
-          if (( ${#files} > 100000 )); then
-            echo "::notice::${#files} characters of changed paths; running every Dart test"
-            exit 0
+          if [[ "$(git config --bool core.sparseCheckout)" == true ]]; then
+            git sparse-checkout add '/.github/scripts/select_dart_tests.py' \
+              '/app/lib/**/*.dart' '/app/lib/l10n/*.arb' '/app/test/**/*.dart' \
+              '/app/integration_test/**/*.dart' '/app/tool/**/*.dart'
           fi
-          # ubuntu-slim has no uuidgen.
-          end="$(python3 -c 'import uuid; print(uuid.uuid4())')"
-          printf 'files<<%s\n%s\n%s\n' "$end" "$files" "$end" >> "$GITHUB_OUTPUT"
+          changed="$RUNNER_TEMP/dart-changed-files"
+          scripts/changed-files "$DIFF_BASE...HEAD" > "$changed" || : > "$changed"
+          python3 .github/scripts/select_dart_tests.py --base "$DIFF_BASE" \
+            --changed-files "$changed" --plan "$GITHUB_OUTPUT"
 
   generated-files:
     name: Generated Files
@@ -313,37 +317,26 @@ jobs:
             exit 1
           fi
 
-  analyze-and-test:
-    name: Dart Analyze & Tests
+  dart-shards:
+    name: Dart tests (shard ${{ matrix.shard.id }})
     runs-on: ubuntu-latest
-    # After generated-files, whatever its result, so a pull request holds two
-    # ubuntu-latest runners instead of four (SCA-9202).
-    needs: [changes, generated-files]
+    needs: changes
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        # Main, manual, scheduled and nightly runs keep native full discovery.
+        shard: ${{ fromJSON(needs.changes.outputs.dart_shards || '[{"id":1}]') }}
+    # Distinct output keys survive matrix completion in any order.
+    outputs:
+      shard_1: ${{ steps.passed.outputs.shard_1 }}
+      shard_2: ${{ steps.passed.outputs.shard_2 }}
+      shard_3: ${{ steps.passed.outputs.shard_3 }}
+      shard_4: ${{ steps.passed.outputs.shard_4 }}
     if: >-
       !cancelled() && needs.changes.result == 'success'
       && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || needs.changes.outputs.has_app_dart == 'true'))
-    # Ceiling history, newest first. The analyzer ratchet plus the full Flutter
-    # suite kept outgrowing its cap: 30 minutes cancelled runs that had already
-    # printed "All tests passed" (PR #24370), so the cap moved to 40. By
-    # 2026-12-02 the whole job measured 32:48-39:26 on healthy successes (runs
-    # 46847539169, 46850536550, 46883833443, 46948021123 attempt 2), the suite
-    # alone 26:31-34:51, plus ~1 min of far-timezone verification afterwards.
-    # 40 therefore sat at the observed maximum, not above it: four PR attempts
-    # were cancelled at 40:11-40:30 with "All tests passed!" already logged
-    # (46847539169 attempt 2 at 12:01:18), and Mobile Release Eligibility then
-    # reported the healthy suite as failed until a rerun finished under the cap.
-    # 50 matches ios-compile-check: above the measured path with wedge
-    # headroom, while the CI budget check counts p50 (17), not the ceiling.
-    # By 2026-12-19 the healthy path measured 34:39-49:39 whole-job on main
-    # (runs 50502156136, 50494013606, 50506687855, 50494780449, 50507302246)
-    # and PR #29292 attempt 1 (job 155849966031) was cancelled at 50:14 with
-    # 14666 of 14679 tests run and none hung; attempt 2 (job 155875660609)
-    # finished in 35:43. 50 therefore sat at the observed maximum again, so the
-    # cap moved to 65: above the measured path with wedge headroom, while the
-    # CI budget check still counts p50 (17), not the ceiling.
-    # Keep 65 in sync with ANALYZE_AND_TEST_TIMEOUT_MINUTES in
-    # .github/scripts/test_mobile_ci_infra_guards.py and the timeout of
-    # analyze-and-test-merge-group.
+    # Keep room for the unsharded full suite (49:39 observed on main).
     timeout-minutes: 65
     steps:
       - name: Checkout code
@@ -402,6 +395,7 @@ jobs:
         run: dart run build_runner build --delete-conflicting-outputs
 
       - name: Exercise live WAL receipt kill switch
+        if: matrix.shard.id == 1
         working-directory: app
         run: |
           set -o pipefail
@@ -411,40 +405,41 @@ jobs:
             python3 -c "import json,sys; rows=[json.loads(line) for line in sys.stdin if line.strip()]; name='receipt issuance kill switch still replays and retires existing receipts'; started={r['test']['id'] for r in rows if r.get('type') == 'testStart' and r.get('test',{}).get('name') == name and not r.get('test',{}).get('metadata',{}).get('skip',False)}; passed={r.get('testID') for r in rows if r.get('type') == 'testDone' and r.get('result') == 'success' and not r.get('skipped') and not r.get('hidden')}; matched=started & passed; print(f'matched {len(matched)} named test(s)'); sys.exit(not matched)"
 
       - name: Run analyzer ratchet
+        if: matrix.shard.id == 1
         working-directory: app
         run: bash scripts/analyze_ratchet.sh
-
-      # Main, manual, scheduled and nightly runs have no list and run every test.
-      # Kill switch: repository variable DART_PR_SELECTION=off.
-      - name: Select the Dart tests this pull request can affect
-        if: github.event_name == 'pull_request' && vars.DART_PR_SELECTION != 'off'
-        env:
-          CHANGED_FILES: ${{ needs.changes.outputs.dart_changed_files }}
-        run: |
-          printf '%s\n' "$CHANGED_FILES" > "$RUNNER_TEMP/dart-changed-files"
-          python3 .github/scripts/select_dart_tests.py \
-            --changed-files "$RUNNER_TEMP/dart-changed-files" --output "$RUNNER_TEMP/dart-tests"
 
       - name: Run Flutter tests
         id: flutter_tests
         working-directory: app
+        env:
+          EVENT: ${{ github.event_name }}
+          SHARD: ${{ matrix.shard.id }}
+          FILES: ${{ matrix.shard.files }}
         run: |
-          set -o pipefail
+          set -eo pipefail
           selected=()
-          if [[ -s "$RUNNER_TEMP/dart-tests" ]]; then
-            mapfile -t selected < "$RUNNER_TEMP/dart-tests"
+          if [[ "$EVENT" == pull_request ]]; then
+            if [[ -z "$FILES" ]]; then
+              echo "::error::Missing Dart shard selection"
+              exit 1
+            fi
+            mapfile -t selected <<< "$FILES"
           fi
-          bash test.sh \
-            -j 4 \
-            --reporter expanded \
-            --file-reporter "json:$GITHUB_WORKSPACE/flutter-test-results.json" \
-            "${selected[@]}" \
-            2>&1 | tee "$GITHUB_WORKSPACE/flutter-test-output.log"
+          # test.sh runs the shell, spine and restart checks before flutter test.
+          # Only shard 1 pays that fixed cost. All workers use the same Flutter SDK.
+          args=(--reporter expanded --file-reporter "json:$GITHUB_WORKSPACE/flutter-test-results.json")
+          if [[ "$SHARD" == 1 ]]; then
+            bash test.sh -j 4 "${args[@]}" "${selected[@]}"
+          else
+            flutter test -j 4 "${args[@]}" "${selected[@]}"
+          fi 2>&1 | tee "$GITHUB_WORKSPACE/flutter-test-output.log"
 
       - name: Verify Home local-day boundaries in non-UTC zones
+        if: matrix.shard.id == 1
         working-directory: app
         run: |
-          TZ=America/New_York flutter test --no-pub test/unit/processing_today_test.dart test/widgets/processing_today_render_test.dart
+          TZ=America/New_York flutter test --no-pub test/unit/processing_today_test.dart test/widgets/processing_today_render_test.dart test/widgets/daily_recap_recovery_action_test.dart
           TZ=Pacific/Kiritimati flutter test --no-pub test/unit/processing_today_test.dart test/widgets/processing_today_render_test.dart
           TZ=Pacific/Pago_Pago flutter test --no-pub test/unit/processing_today_test.dart test/widgets/processing_today_render_test.dart
 
@@ -488,7 +483,7 @@ jobs:
               if not failures:
                   output.write(
                       'Flutter exited unsuccessfully but emitted no failed-test event. '
-                      'Download the `flutter-test-diagnostics` artifact for the complete JSON stream and console log.\n'
+                      'Download the `flutter-test-diagnostics-*` artifact for this shard for the complete JSON stream and console log.\n'
                   )
               for failure in failures:
                   test_id = str(failure.get('testID'))
@@ -506,16 +501,50 @@ jobs:
         if: ${{ failure() && steps.flutter_tests.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
-          name: flutter-test-diagnostics
+          name: flutter-test-diagnostics-${{ matrix.shard.id }}
           path: |
             flutter-test-results.json
             flutter-test-output.log
           if-no-files-found: warn
 
+      - name: Record completed shard
+        id: passed
+        env:
+          SHARD: ${{ matrix.shard.id }}
+        run: echo "shard_${SHARD}=success" >> "$GITHUB_OUTPUT"
+
+  # Preserve the literal check and job ID consumed by release admission.
+  analyze-and-test:
+    name: Dart Analyze & Tests
+    runs-on: ubuntu-slim
+    needs: [changes, dart-shards]
+    if: >-
+      !cancelled() && needs.changes.result == 'success'
+      && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || needs.changes.outputs.has_app_dart == 'true'))
+    timeout-minutes: 2
+    steps:
+      - name: Require every planned Dart shard
+        env:
+          RESULT: ${{ needs.dart-shards.result }}
+          COUNT: ${{ github.event_name != 'pull_request' && '1' || needs.changes.outputs.dart_shard_count }}
+          FIRST: ${{ needs.dart-shards.outputs.shard_1 }}
+          SECOND: ${{ needs.dart-shards.outputs.shard_2 }}
+          THIRD: ${{ needs.dart-shards.outputs.shard_3 }}
+          FOURTH: ${{ needs.dart-shards.outputs.shard_4 }}
+        run: |
+          set -euo pipefail
+          if [[ "$RESULT" == success && "$FIRST" == success ]]; then
+            if [[ "$COUNT" == 1 || ( "$COUNT" == 4 && "$SECOND" == success && "$THIRD" == success && "$FOURTH" == success ) ]]; then
+              exit 0
+            fi
+          fi
+          echo "::error::Expected $COUNT successful Dart shards, got $RESULT [$FIRST $SECOND $THIRD $FOURTH]"
+          exit 1
+
   journeys-hermetic:
     name: Seeded Journeys (hermetic)
     runs-on: ubuntu-latest
-    # After the JVM tests, whatever their result (see analyze-and-test).
+    # After the JVM tests, whatever their result.
     needs: [changes, android-unit-tests]
     if: >-
       !cancelled() && needs.changes.result == 'success'

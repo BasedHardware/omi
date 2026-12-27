@@ -64,8 +64,11 @@ _REAL_MODULES = {}
 # Real modules that also survive cleanup(); see cleanup().
 _PROCESS_MODULES = (
     'utils.observability.firestore_request_reads',
+    'utils.observability.stt_cap_dispatch',
     'utils.sync.upload_response_attribution',
     'utils.stt.parakeet_request_metrics',
+    'utils.stt.server_text',
+    'utils.stt.server_text_send',
 )
 
 
@@ -186,7 +189,8 @@ def wire_common_stubs(install) -> SimpleNamespace:
     product_metrics.record_product_event = MagicMock()
     install('database.voice_chat_wake').publish_voice_message = AsyncMock()
     # utils.voice_inbox (the Lead Agent hand-off) reads and writes Firestore through these.
-    install('database.lead_agent').get_lead_agent_key = MagicMock(return_value=None)
+    install('database.lead_agent').stored_lead_agent_id = MagicMock(return_value=None)
+    install('database.button_agents')
     install('database.voice_inbox')
     redis_db = install('database.redis_db')
     redis_db.try_acquire_goal_extraction_lock = MagicMock(return_value=False)
@@ -256,6 +260,13 @@ def wire_common_stubs(install) -> SimpleNamespace:
     evidence_erasure = _real_observability_module('speaker_evidence_erasure', 'SWEEP_STARTED')
     sys.modules['utils.observability.speaker_evidence_erasure'] = evidence_erasure
     observability.speaker_evidence_erasure = evidence_erasure
+    # routers.chat -> utils.stt.server_text shares the dispatch counters.
+    cap_dispatch = _real_observability_module('stt_cap_dispatch', 'DispatchReason')
+    sys.modules['utils.observability.stt_cap_dispatch'] = cap_dispatch
+    observability.stt_cap_dispatch = cap_dispatch
+    # Keep both owner checks with their process-wide Prometheus counters across chat fixtures.
+    _real_module_once('utils.stt.server_text', BACKEND_DIR / 'utils' / 'stt' / 'server_text.py', 'READS')
+    _real_module_once('utils.stt.server_text_send', BACKEND_DIR / 'utils' / 'stt' / 'server_text_send.py', 'REFUSED')
     # utils.metrics also installs the logged exception-event counter (SCA-7910).
     exception_events = _real_observability_module('exception_events', 'EXCEPTION_EVENTS')
     sys.modules['utils.observability.exception_events'] = exception_events

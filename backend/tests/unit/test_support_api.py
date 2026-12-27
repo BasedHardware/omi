@@ -22,7 +22,7 @@ from utils.conversations import pre_pairing_quarantine as policy
 from utils import encryption
 from utils import support_api_auth
 from utils.batch_pipeline.owner_cancel import CancelResult, Outcome
-from utils.support import account, dsar_export, held_uploads, holds, transcription_credit
+from utils.support import account, dsar_export, early_recordings, held_uploads, holds, transcription_credit
 
 AUDIENCE = 'https://omi-support-api.example.run.app'
 CALLER = 'support-operator@based-hardware.iam.gserviceaccount.com'
@@ -403,6 +403,8 @@ def _capture(calls):
         (f'/v1/support/holds/{UID}/place', holds, 'place', {}),
         (f'/v1/support/credits/{UID}/grant', transcription_credit, 'grant', {'hours': 2}),
         (f'/v1/support/credits/{UID}/revoke', transcription_credit, 'revoke', {'grant_id': 'g-1'}),
+        (f'/v1/support/early-recordings/{UID}/open', early_recordings, 'open_listed', {'recordings': ['r-1']}),
+        (f'/v1/support/early-recordings/{UID}/undo', early_recordings, 'undo', {}),
         (f'/v1/support/dsar/{UID}/export', dsar_export, 'export', {'approval_note_id': 'note-1'}),
     ],
 )
@@ -422,6 +424,12 @@ def test_writes_are_dry_runs_by_default(api, monkeypatch, path, module, name, bo
         (f'/v1/support/holds/{UID}/release', holds, 'release', {'apply': True}),
         (f'/v1/support/credits/{UID}/grant', transcription_credit, 'grant', {'apply': True, 'hours': 2}),
         (f'/v1/support/credits/{UID}/revoke', transcription_credit, 'revoke', {'apply': True, 'grant_id': 'g-1'}),
+        (
+            f'/v1/support/early-recordings/{UID}/open',
+            early_recordings,
+            'open_listed',
+            {'apply': True, 'recordings': ['r-1'], 'sha256': 'x'},
+        ),
         (f'/v1/support/dsar/{UID}/export', dsar_export, 'export', {'apply': True, 'approval_note_id': 'note-1'}),
     ],
 )
@@ -1014,3 +1022,32 @@ def test_support_requires_a_current_source(api, monkeypatch, reason):
         assert response.json()['metadata']['audio_files'] == 0
     assert ('Weekly sync' in response.text) is (reason == 'separate')
     client.get_all.assert_called_once()
+
+
+def test_uploads_gate_read_is_authenticated_and_audited_before_access(api, monkeypatch):
+    client = Mock()
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(support_ops.uploads, 'account_deletion_firestore_client', lambda: client)
+    ledger = client.collection.return_value.document.return_value.collection.return_value
+    doc = Mock(create_time=NOW)
+    doc.to_dict.return_value = {'status': 'held', 'result': 'private'}
+    ledger.select.return_value.limit.return_value.stream.return_value = [doc]
+    url = f'/v1/support/uploads/{UID}'
+    assert api.client.get(url).status_code == 401
+    api.audit.fail = True
+    assert _get(api, url).status_code == 503
+    client.collection.assert_not_called()
+    api.audit.fail = False
+    response = _get(api, url)
+    assert response.status_code == 200
+    data = response.json()
+    assert data['apply'] is False
+    assert data['uploads']['held']['count'] == 1
+    assert data['newest'] == NOW.isoformat()
+    assert 'private' not in response.text
+    client.collection.return_value.document.assert_called_once_with(UID)
+    assert 'result' not in ledger.select.call_args.args[0]
+    (audit,) = api.audit.records()
+    assert audit['command'] == 'uploads status'
+    assert audit['outcome'] == 'succeeded'
+    assert 'private' not in str(audit)

@@ -9806,7 +9806,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Omi-তে কাঁচা অডিও পাঠানো বন্ধ করতে এটি বন্ধ করুন। ট্রান্সক্রিপ্ট ও ক্লাউড ফিচারের প্রয়োজনীয় ডেটা এখনও Omi-তে পাঠানো হতে পারে।';
+      'এটি বন্ধ করলে আপনার পরিষেবা প্রদানকারীর প্রতিলিপির সঙ্গে সরাসরি অডিওর কপি পাঠানো বন্ধ হবে। ভয়েসে করা প্রশ্ন ও অন্যান্য ফিচার তখনও Omi-তে অডিও পাঠাতে পারে।';
 
   @override
   String get findDevice => 'খুঁজুন';
@@ -15272,6 +15272,11 @@ class AppLocalizationsBn extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'আপনার Omi প্ল্যান শুরু হয়নি। চালু করতে আপনার কার্ড আপডেট করুন।';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return '$plan চালু রাখতে কার্ডটি আপডেট করুন';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'আবার $plan পেতে কার্ডটি আপডেট করুন';
   }
@@ -18382,4 +18387,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'টেস্ট পাঠানো যায়নি। আবার চেষ্টা করুন।';
+
+  @override
+  String get updatePaymentMethod => 'পেমেন্ট পদ্ধতি আপডেট করুন';
 }

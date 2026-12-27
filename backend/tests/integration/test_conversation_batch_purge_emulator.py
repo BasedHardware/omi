@@ -3266,11 +3266,13 @@ def test_non_cascade_audio_purge_failure_and_legal_hold_on_emulator(monkeypatch,
 
     attempts = []
 
-    def fail_once(uid, cid, *, source_ids=None):
+    def fail_once(uid, cid, *, source_ids=None, owner_delete=False, keep_shared_originals=False):
         attempts.append(cid)
         if len(attempts) == 1:
             raise StoragePrefixPurgeError('synthetic gcs failure')
-        storage.delete_privacy_conversation_audio(uid, cid, source_ids=source_ids)
+        storage.delete_privacy_conversation_audio(
+            uid, cid, source_ids=source_ids, owner_delete=owner_delete, keep_shared_originals=keep_shared_originals
+        )
 
     monkeypatch.setattr(route.routes, 'delete_privacy_conversation_audio', fail_once)
 

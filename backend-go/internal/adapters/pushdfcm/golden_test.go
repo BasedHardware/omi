@@ -26,18 +26,23 @@ func (r *goldenReply) UnmarshalJSON(raw []byte) error {
 }
 
 type goldenBatch struct {
-	UID      string            `json:"uid"`
-	Title    string            `json:"title"`
-	Body     string            `json:"body"`
-	Tokens   []string          `json:"tokens"`
-	Success  int               `json:"success"`
-	Removed  []string          `json:"removed"`
-	Attempts map[string]int    `json:"attempts"`
-	Codes    map[string]string `json:"codes"`
-	Requests []goldenRequest   `json:"requests"`
+	FailDials int32             `json:"fail_dials"`
+	Refused   int32             `json:"refused"`
+	Marker    string            `json:"marker"`
+	Legacy    string            `json:"legacy"`
+	UID       string            `json:"uid"`
+	Title     string            `json:"title"`
+	Body      string            `json:"body"`
+	Tokens    []string          `json:"tokens"`
+	Success   int               `json:"success"`
+	Removed   []string          `json:"removed"`
+	Attempts  map[string]int    `json:"attempts"`
+	Codes     map[string]string `json:"codes"`
+	Requests  []goldenRequest   `json:"requests"`
 }
 
 type goldenRequest struct {
+	Client        string          `json:"client"`
 	Path          string          `json:"path"`
 	Format        string          `json:"format"`
 	ContentType   string          `json:"content_type"`

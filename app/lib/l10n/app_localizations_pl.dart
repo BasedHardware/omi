@@ -9835,7 +9835,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Wyłącz, aby surowy dźwięk nie był wysyłany do Omi. Transkrypcje i dane wymagane przez funkcje chmurowe mogą nadal być wysyłane do Omi.';
+      'Po wyłączeniu tej opcji kopia dźwięku na żywo nie będzie już wysyłana razem z transkrypcją od Twojego dostawcy. Pytania głosowe i inne funkcje nadal mogą wysyłać dźwięk do Omi.';
 
   @override
   String get findDevice => 'Znajdź';
@@ -15320,6 +15320,11 @@ class AppLocalizationsPl extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Twój plan Omi się nie rozpoczął. Zaktualizuj kartę, aby go włączyć.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Zaktualizuj kartę, aby zachować $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Zaktualizuj kartę, aby odzyskać $plan';
   }
@@ -18451,4 +18456,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Nie udało się wysłać testu. Spróbuj ponownie.';
+
+  @override
+  String get updatePaymentMethod => 'Aktualizuj metodę płatności';
 }

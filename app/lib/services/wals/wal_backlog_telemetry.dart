@@ -121,6 +121,7 @@ class WalBacklogTelemetry {
 
   // Ordinary preference, deliberately absent from kPreferencesKeptOnSignOut.
   static const _lastDayKey = 'wal_local_failures_utc_day';
+  static const _lastRecoveryDayKey = 'wal_refusal_recovery_utc_day';
   int _accountEpoch = 0;
   bool _checking = false;
 
@@ -146,6 +147,29 @@ class WalBacklogTelemetry {
       // A locked directory or unavailable preferences must never delay sync.
     } finally {
       _checking = false;
+    }
+  }
+
+  /// [take] hands over the sums and starts them again at zero. Without consent they are thrown away.
+  Future<void> refusalRecovery(WalRefusalRecoveryDaily? Function() take, DateTime now) async {
+    try {
+      final prefs = SharedPreferencesUtil();
+      final epoch = _accountEpoch, session = prefs.accountSession, identity = AnalyticsManager.identityEpoch;
+      if (!AnalyticsManager.trackingEnabled || !prefs.getBool('product_analytics_enabled', defaultValue: true)) {
+        take();
+        return;
+      }
+      final day = now.millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
+      if (prefs.getInt(_lastRecoveryDayKey) >= day || !await prefs.saveInt(_lastRecoveryDayKey, day)) return;
+      if (epoch != _accountEpoch ||
+          session != prefs.accountSession ||
+          identity != AnalyticsManager.identityEpoch ||
+          !AnalyticsManager.trackingEnabled) {
+        return;
+      }
+      if (take() case final event?) _safeEmit(event);
+    } catch (_) {
+      // Unavailable preferences must never delay sync.
     }
   }
 

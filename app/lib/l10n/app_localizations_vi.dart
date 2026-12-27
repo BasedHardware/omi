@@ -9801,7 +9801,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Tắt để ngăn âm thanh thô được gửi đến Omi. Bản chép lời và dữ liệu cần cho các tính năng đám mây vẫn có thể được gửi đến Omi.';
+      'Khi tắt tùy chọn này, bản sao âm thanh trực tiếp sẽ không còn được gửi cùng bản chép lời của nhà cung cấp. Câu hỏi bằng giọng nói và các tính năng khác vẫn có thể gửi âm thanh đến Omi.';
 
   @override
   String get findDevice => 'Tìm';
@@ -15277,6 +15277,11 @@ class AppLocalizationsVi extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Gói Omi của bạn chưa bắt đầu. Hãy cập nhật thẻ để bật gói.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Cập nhật thẻ để tiếp tục dùng $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Cập nhật thẻ để dùng lại $plan';
   }
@@ -18397,4 +18402,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Không gửi được tin nhắn thử. Hãy thử lại.';
+
+  @override
+  String get updatePaymentMethod => 'Cập nhật phương thức thanh toán';
 }

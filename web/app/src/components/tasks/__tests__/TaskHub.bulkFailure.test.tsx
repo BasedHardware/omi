@@ -27,7 +27,7 @@ const call = {
   due_at: '2026-09-02T09:00:00.000Z',
 };
 
-const list = (...items: object[]) => ({ items, hasMore: false } as never);
+const list = (...items: object[]) => ({ items, status: 'complete' } as never);
 
 /** Selects both tasks and presses Enter. The first save fails, the second waits. */
 async function completeBoth() {

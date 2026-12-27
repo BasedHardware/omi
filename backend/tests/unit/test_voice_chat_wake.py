@@ -63,6 +63,20 @@ async def test_disconnect_and_failure_release_the_waiter(redis_client):
     await wake.publish_voice_message('user-a', str(uuid4()))
 
 
+CLOSED = 'unable to perform operation on <TCPTransport closed=True reading=False 0x1234>; the handler is closed'
+
+
+@pytest.mark.asyncio
+async def test_publish_replaces_a_closed_transport_and_never_raises_for_one(redis_client):
+    redis_client.xadd.side_effect = [RuntimeError(CLOSED), '1-0']
+    assert await wake.publish_voice_inbox_message('user-a', 'key-1', 'message-1') is True
+    redis_client.xadd.side_effect = RuntimeError(CLOSED)
+    assert await wake.publish_voice_inbox_message('user-a', 'key-1', 'message-1') is False
+    redis_client.xadd.side_effect = RuntimeError('unexpected client state')
+    with pytest.raises(RuntimeError, match='unexpected client state'):
+        await wake.publish_voice_message('user-a', 'message-1')
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('failed_command', ['EVAL', 'XREAD'])
 async def test_closed_transport_is_replaced_before_next_wait(monkeypatch, failed_command):
@@ -148,3 +162,47 @@ async def test_inbox_wake_is_scoped_to_one_agent_key(redis_client):
     assert redis_client.xread.await_args.args[0] == {key: '0-1'}
     redis_client.xadd.side_effect = RedisConnectionError('down')
     assert await wake.publish_voice_inbox_message('user-a', 'key-1', 'm1') is False
+
+
+@pytest.mark.asyncio
+async def test_an_inbox_wait_looks_again_until_the_deadline_without_holding_a_connection(redis_client, monkeypatch):
+    clock = [10.0]
+    held = []
+
+    async def sleep(seconds):
+        held.append(redis_client.client.return_value.__aexit__.await_count == redis_client.xread.await_count)
+        clock[0] += seconds
+
+    monkeypatch.setattr(wake, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(wake.asyncio, 'sleep', sleep)
+    redis_client.xread.side_effect = [[], [], [('stream', [('7-0', {'id': 'm1'})])]]
+    assert await wake.wait_for_voice_inbox('user-a', 'key-1', '0-1', 20) == ('7-0', ['m1'])
+    assert held == [True, True]
+    assert all('block' not in call.kwargs for call in redis_client.xread.await_args_list)
+
+    redis_client.xread.side_effect = None
+    redis_client.xread.return_value = []
+    for seconds, looks in ((0, 1), (3, 3)):
+        redis_client.xread.reset_mock()
+        redis_client.eval.reset_mock()
+        assert await wake.wait_for_voice_inbox('user-a', 'key-1', '7-0', seconds) == ('7-0', [])
+        assert (redis_client.xread.await_count, redis_client.eval.await_count) == (looks, 1)
+
+
+@pytest.mark.asyncio
+async def test_many_agents_listen_at_once_and_leave_the_chat_waits_alone(redis_client):
+    redis_client.xread.return_value = []
+    agents = [
+        asyncio.create_task(wake.wait_for_voice_inbox('user-a', f'key-{index}', '0-1', 20))
+        for index in range(wake._MAX_LISTENING)
+    ]
+    while len(wake._listening) < len(agents):
+        await asyncio.sleep(0)
+    for key in ('key-0', 'one-too-many'):
+        with pytest.raises(wake.WaitUnavailable):
+            await wake.wait_for_voice_inbox('user-a', key, '0-1', 20)
+    assert await wake.wait_for_voice('user-a', '0-1', 4) == ('0-1', [])
+    for agent in agents:
+        agent.cancel()
+    await asyncio.gather(*agents, return_exceptions=True)
+    assert not wake._listening

@@ -930,16 +930,35 @@ void main() {
     await _dispose(tester, home);
   });
 
-  testWidgets('v3: one flat list, the conversation in progress on top, tiles show the pipeline', (tester) async {
+  testWidgets('Today shows one heading, then the phone alert, live conversation and saved conversations',
+      (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true, size: const Size(390, 844), recordings: [
+        _saved('failed', _now.subtract(const Duration(hours: 2)), 62, LocalRecordingState.failed),
+      ]);
+      final today =
+          find.byWidgetPredicate((widget) => widget is DateListItem && widget.date == DateUtils.dateOnly(_now));
+      expect(today, findsOneWidget);
+      final alert = tester.getRect(find.byKey(const ValueKey('phone_only_alert_card')));
+      final live = tester.getRect(find.byKey(const ValueKey('live-1')));
+      final saved = tester.getRect(find.byKey(const ValueKey('c-call')));
+      expect(tester.getRect(today).bottom, lessThanOrEqualTo(alert.top));
+      expect(alert.bottom, lessThanOrEqualTo(live.top));
+      expect(live.bottom, lessThanOrEqualTo(saved.top));
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('v3: the live conversation leads an unprompted list, tiles show the pipeline', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final home = await _pumpHome(tester, v3: true);
       final heading = tester.getRect(find.byType(DateListItem).first);
       final live = tester.getRect(find.byKey(const ValueKey('live-1')));
       final prompt = tester.getRect(find.byKey(const ValueKey('today_prompt')));
       final firstSaved = tester.getRect(find.byKey(const ValueKey('c-call')));
-      expect(heading.bottom, lessThanOrEqualTo(live.top));
-      expect(live.bottom, lessThanOrEqualTo(prompt.top));
-      expect(prompt.bottom, lessThanOrEqualTo(firstSaved.top));
+      expect(heading.bottom, lessThanOrEqualTo(prompt.top));
+      expect(prompt.bottom, lessThanOrEqualTo(live.top));
+      expect(live.bottom, lessThanOrEqualTo(firstSaved.top));
       expect(home.conversationsV3.v3, isTrue);
       expect(home.liveReads, greaterThanOrEqualTo(1));
 
@@ -4422,6 +4441,8 @@ void main() {
                 locked('locked', lockedAt),
               ]
               ..groupConversationsByDate());
+        expect(find.byWidgetPredicate((widget) => widget is DateListItem && widget.date == DateUtils.dateOnly(_now)),
+            findsOneWidget);
         value = tester.widget<HomePromptSlot>(find.byType(HomePromptSlot)).lockedToday;
         await _dispose(tester, home);
       });

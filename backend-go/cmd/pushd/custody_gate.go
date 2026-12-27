@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"strconv"
@@ -21,29 +23,25 @@ import (
 // diverge from Python on the same rows, so it refuses to start instead.
 const producerProofCoverageKey = "RECORD_PRODUCER_PROOF_COVERAGE"
 
-// custodyDivergence is one Python custody flag pushd does not port, and the values that
-// would make Python behave differently from pushd.
-type custodyDivergence struct {
-	key      string
-	diverges func(string) bool
+func (a *adapterConfig) framedPack(uid string) bool {
+	if uid == "" || a.framedPercent == 0 {
+		return false
+	}
+	hash := sha256.Sum256([]byte("audio-custody:" + uid))
+	return float64(binary.BigEndian.Uint64(hash[:8]))/(1<<64)*100 < a.framedPercent
 }
 
-func positiveNumber(v string) bool {
-	n, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
-	return err != nil || n > 0
+func custodyPercent(lookup lookupEnv, key string) float64 {
+	raw, _ := lookup(key)
+	percent, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err == nil && percent > 0 && percent <= 100 {
+		return percent
+	}
+	return 0
 }
 
 func isTrue(v string) bool {
 	return strings.EqualFold(strings.TrimSpace(v), "true") || strings.TrimSpace(v) == "1"
-}
-
-func custodyDivergences() []custodyDivergence {
-	return []custodyDivergence{
-		{"AUDIO_CUSTODY_FRAMED_PERCENT", positiveNumber},
-		{"LIVE_PRIVACY_LEASE", func(v string) bool { return strings.EqualFold(strings.TrimSpace(v), "serve") }},
-		{"PUSHER_STORAGE_PCM_BUDGET_MB", positiveNumber},
-		{"PUSHER_RECORD_CLOSE_NOTIFY_ENABLED", isTrue},
-	}
 }
 
 // checkCustodyGates refuses live custody until repair can prove a pushd producer dead, and
@@ -73,10 +71,9 @@ func (a *adapterConfig) checkCustodyGates(lookup lookupEnv) error {
 			return err
 		}
 	}
-	for _, d := range custodyDivergences() {
-		if v, ok := lookup(d.key); ok && v != "" && d.diverges(v) {
-			diverging = append(diverging, d.key)
-		}
+	a.framedPercent = custodyPercent(lookup, "AUDIO_CUSTODY_FRAMED_PERCENT")
+	if v, _ := lookup("LIVE_PRIVACY_LEASE"); strings.EqualFold(strings.TrimSpace(v), "serve") {
+		diverging = append(diverging, "LIVE_PRIVACY_LEASE")
 	}
 	if len(diverging) > 0 {
 		return errors.New("PUSHD_CUSTODY=live ports Python's production custody only; unset or zero: " +
@@ -95,10 +92,6 @@ func (a *adapterConfig) readRegionalRoute(lookup lookupEnv) error {
 		return errors.New("PUSHD_REGIONAL_RAW_LIVE=on needs a distinct BUCKET_AUDIO_CANONICAL_REGIONAL")
 	}
 	a.regionalBucket = bucket
-	raw, _ := lookup("AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT")
-	percent, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-	if err == nil && percent > 0 && percent <= 100 {
-		a.regionalPercent = percent
-	}
+	a.regionalPercent = custodyPercent(lookup, "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT")
 	return nil
 }

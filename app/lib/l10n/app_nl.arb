@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "Over: {title}",
     "askAboutThisConversation": "Hiernaar vragen",
     "sendRawAudioToOmi": "Onbewerkte audio naar Omi sturen",
-    "sendRawAudioToOmiDescription": "Schakel uit om te voorkomen dat onbewerkte audio naar Omi wordt gestuurd. Transcripties en gegevens die cloudfuncties nodig hebben, kunnen nog steeds naar Omi worden gestuurd.",
+    "sendRawAudioToOmiDescription": "Als je dit uitschakelt, wordt er geen kopie van de live audio meer meegestuurd met het transcript van je provider. Gesproken vragen en andere functies kunnen nog steeds audio naar Omi sturen.",
     "findDevice": "Zoeken",
     "diagnosticsShareFailed": "Kon de diagnostiek niet delen. Probeer het opnieuw.",
     "appDisabledTitle": "Deze app is uitgeschakeld en kan niet worden geïnstalleerd.",
@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "Je hebt nu het maandabonnement",
     "monthlyMoveMessage": "Op {date} is {price} afgeschreven en het abonnement wordt maandelijks verlengd. Zeg op via {settings}. Mail voor een terugbetaling naar {email}.",
     "trialChargeDeclinedMessage": "Je Omi-abonnement is niet gestart. Werk je kaart bij om het aan te zetten.",
+    "paymentDeclinedKeepPlanMessage": "Werk je kaart bij om {plan} te behouden",
     "paymentDeclinedMessage": "Werk je kaart bij om {plan} terug te krijgen",
     "hasLinkedTasksLabel": "Bevat gekoppelde taken",
     "hasTasksFilter": "Met taken",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Webhook-URL geweigerd",
     "pendantButtonTestStatus": "Webhook gaf {code} terug",
     "pendantButtonTestRateLimited": "Te veel tests. Wacht een minuut en probeer het opnieuw.",
-    "pendantButtonTestFailed": "Kon de test niet versturen. Probeer het opnieuw."
+    "pendantButtonTestFailed": "Kon de test niet versturen. Probeer het opnieuw.",
+    "updatePaymentMethod": "Betaalmethode bijwerken"
 }

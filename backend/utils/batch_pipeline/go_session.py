@@ -306,7 +306,7 @@ def _call(
     *,
     byok=None,
     send_by=None,
-    timeout=HTTP_TIMEOUT_SECONDS,
+    timeout: float = HTTP_TIMEOUT_SECONDS,
     token_timeout=None,
     grant=None,
     capture=None,
@@ -411,6 +411,15 @@ def _call(
         if status in {401, 403, 422}:
             raise GoAdmissionRefused('session workerd refused the request', reason=failure) from None
         raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
+
+
+def record_summary_delivery(uid, session_id, conversation_id, committed_at):
+    """One bounded telemetry call on the existing authenticated session transport."""
+    body = {'session_id': session_id, 'conversation_id': conversation_id, 'committed_at': committed_at.isoformat()}
+    reply = _call(
+        'POST', '/internal/batch/session-summary-delivery', uid, _json_bytes(body), timeout=1.5, token_timeout=1
+    )
+    return bool(reply and reply.get('recorded') is True)
 
 
 def cover_due(after, limit):
@@ -543,10 +552,17 @@ def _session_call(path, uid, body):
     return reply
 
 
-def claim_audio() -> list[tuple[str, str]]:
+def reserve_audio() -> int:
+    seconds = _session_call(AUDIO_CLAIM_PATH, '', {'reserve': True}).get('grant_seconds')
+    if type(seconds) is not int or not 0 <= seconds <= 86400:
+        raise GoAdmissionUnavailable('invalid audio credit')
+    return seconds
+
+
+def claim_audio(limit: int = AUDIO_CLAIM_LIMIT) -> list[tuple[str, str]]:
     # Empty subject. Owner proofs require a nonempty uid.
-    claims = _session_call(AUDIO_CLAIM_PATH, '', {'limit': AUDIO_CLAIM_LIMIT}).get('sessions')
-    if not isinstance(claims, list) or len(claims) > AUDIO_CLAIM_LIMIT:
+    claims = _session_call(AUDIO_CLAIM_PATH, '', {'limit': limit}).get('sessions')
+    if not isinstance(claims, list) or len(claims) > limit:
         raise GoAdmissionUnavailable('invalid audio claims')
     result = []
     for claim in claims:

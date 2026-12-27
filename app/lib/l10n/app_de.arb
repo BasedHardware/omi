@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "Über: {title}",
     "askAboutThisConversation": "Dazu fragen",
     "sendRawAudioToOmi": "Roh-Audio an Omi senden",
-    "sendRawAudioToOmiDescription": "Deaktivieren, damit kein Roh-Audio an Omi gesendet wird. Transkripte und für Cloud-Funktionen benötigte Daten können weiterhin an Omi gesendet werden.",
+    "sendRawAudioToOmiDescription": "Wenn du das ausschaltest, wird keine Live-Audiokopie mehr zusammen mit dem Transkript deines Anbieters gesendet. Sprachfragen und andere Funktionen können weiterhin Audio an Omi senden.",
     "findDevice": "Finden",
     "diagnosticsShareFailed": "Diagnose konnte nicht geteilt werden. Bitte versuche es erneut.",
     "appDisabledTitle": "Diese App ist deaktiviert und kann nicht installiert werden.",
@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "Du hast jetzt das Monatsabo",
     "monthlyMoveMessage": "Am {date} wurden {price} abgebucht, das Abo verlängert sich monatlich. Kündige unter {settings}. Für eine Erstattung schreib an {email}.",
     "trialChargeDeclinedMessage": "Ihr Omi-Abo wurde nicht gestartet. Aktualisieren Sie Ihre Karte, um es zu aktivieren.",
+    "paymentDeclinedKeepPlanMessage": "Karte aktualisieren, um {plan} zu behalten",
     "paymentDeclinedMessage": "Karte aktualisieren, um {plan} zurückzubekommen",
     "hasLinkedTasksLabel": "Hat verknüpfte Aufgaben",
     "hasTasksFilter": "Mit Aufgaben",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Webhook-URL abgelehnt",
     "pendantButtonTestStatus": "Webhook hat {code} zurückgegeben",
     "pendantButtonTestRateLimited": "Zu viele Tests. Warte eine Minute und versuch es erneut.",
-    "pendantButtonTestFailed": "Test konnte nicht gesendet werden. Versuch es erneut."
+    "pendantButtonTestFailed": "Test konnte nicht gesendet werden. Versuch es erneut.",
+    "updatePaymentMethod": "Zahlungsmethode aktualisieren"
 }

@@ -586,7 +586,14 @@ def attempt(
     return Attempt(outcome, counts, states, kept, corrected)
 
 
-def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = False) -> dict[str, int]:
+def save(
+    uid: str,
+    session: str,
+    *,
+    dry_run: bool = False,
+    last_try: bool = False,
+    before_hand_back: Callable[[], None] | None = None,
+) -> dict[str, int]:
     """Save what is missing and settle it with workerd. Raises when the request must be retried.
 
     ``dry_run`` checks every piece the same way and writes nothing. It counts a row it would correct as corrected.
@@ -614,6 +621,8 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
     elif states:
         go_session.settle_audio(uid, session, states, finished=False)
     if outcome == 'handed_back':
+        if before_hand_back is not None:
+            before_hand_back()
         go_session.hand_back_audio(uid, session)
     SESSIONS.labels(f'row_sync_off_{kept}' if kept else outcome).inc()
     details = {**counts, **notes}

@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "关于：{title}",
     "askAboutThisConversation": "询问此内容",
     "sendRawAudioToOmi": "向 Omi 发送原始音频",
-    "sendRawAudioToOmiDescription": "关闭后不会向 Omi 发送原始音频；转写文本及云端功能所需数据仍可能发送至 Omi。",
+    "sendRawAudioToOmiDescription": "关闭后，系统将不再随服务商的转写文本一起实时发送音频副本。语音提问和其他功能仍可能向 Omi 发送音频。",
     "findDevice": "查找",
     "diagnosticsShareFailed": "无法分享诊断信息，请重试。",
     "appDisabledTitle": "此应用已被停用，无法安装。",
@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "您现已转为月付套餐",
     "monthlyMoveMessage": "已于 {date} 扣款 {price}，套餐按月续订。可在 {settings} 中取消。如需退款，请发邮件至 {email}。",
     "trialChargeDeclinedMessage": "您的 Omi 方案未能开始。更新银行卡即可开启。",
+    "paymentDeclinedKeepPlanMessage": "更新银行卡以继续使用 {plan}",
     "paymentDeclinedMessage": "更新银行卡以恢复使用 {plan}",
     "hasLinkedTasksLabel": "包含关联任务",
     "hasTasksFilter": "有任务",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL 被拒绝",
     "pendantButtonTestStatus": "Webhook 返回了 {code}",
     "pendantButtonTestRateLimited": "测试过于频繁。请等待一分钟后再试。",
-    "pendantButtonTestFailed": "无法发送测试。请重试。"
+    "pendantButtonTestFailed": "无法发送测试。请重试。",
+    "updatePaymentMethod": "更新支付方式"
 }

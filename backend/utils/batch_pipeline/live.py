@@ -1375,6 +1375,10 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                 # The row left record_pending: it was admitted (by us or a peer). A
                 # peer's dead-letter is not an admission, so it is not progress.
                 return latest.get('state') != 'dead', False
+            # A successor may already have deferred its own claim. Its retry
+            # clock and refusal evidence belong to that attempt.
+            if latest.get('record_intake_claimed_at') != pending['record_intake_claimed_at']:
+                return False, False
             now = time.time()
             expired = False
             enqueued = latest.get('enqueued_at')

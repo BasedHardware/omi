@@ -240,6 +240,7 @@ void main() {
     expect(await socket.connect(), isTrue);
     echoPeerMessages = false;
     listener.messageReceived = Completer<void>();
+    expect(socket.listenFrames, isNull);
     peers.single.add('ping');
     await Future<void>.delayed(const Duration(milliseconds: 20));
     socket.send('probe');
@@ -247,6 +248,10 @@ void main() {
 
     expect(clientMessages, ['probe']);
     expect(listener.messages, ['probe_ack']);
+    expect(socket.listenFrames, 2);
+    await socket.disconnect();
+    expect(await socket.connect(), isTrue);
+    expect(socket.listenFrames, isNull);
   });
 
   test('synchronous stop from onConnected closes once and does not retain a channel', () async {

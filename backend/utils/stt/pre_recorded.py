@@ -51,7 +51,7 @@ from utils.stt.outcomes import TranscriptionFailure
 from utils.stt.modulate_batch import MODULATE_TIMEOUT as _MODULATE_TIMEOUT, log_prerecorded_error as _log_modulate_err
 from utils.stt.modulate_batch import modulate_budget_refusal as _modulate_budget_refusal
 from utils.stt.modulate_batch import wav_duration_seconds as _wav_duration_seconds
-from utils.stt import long_finish_metrics
+from utils.stt import long_finish_metrics, server_text_send
 from utils.stt.allowance_watch import observe_request
 from utils.stt.parakeet_request_metrics import observe_parakeet_request
 from utils.stt.soniox_batch import SonioxBatchError, transcribe as soniox_transcribe
@@ -361,6 +361,7 @@ def deepgram_prerecorded(
         speakers_count,
         attempts,
     )
+    server_text_send.require('deepgram')
 
     try:
         # 'multi' language means auto-detection
@@ -485,6 +486,7 @@ def deepgram_prerecorded_from_bytes(
     logger.info(
         f'deepgram_prerecorded_from_bytes bytes_len={len(audio_bytes)} {sample_rate} {diarize} {attempts} encoding={encoding} language={language} model={model}'
     )
+    server_text_send.require('deepgram')
 
     try:
         is_multi = language == 'multi'
@@ -524,6 +526,7 @@ def deepgram_prerecorded_from_bytes(
             else _wav_duration_seconds(audio_bytes)
         )
         observe_request('prerecorded', 'deepgram', duration)
+        server_text_send.check_source()
         response = rest_client.transcribe_file(source, options, timeout=_verification_timeout(_DG_TIMEOUT))
 
         # Extract words from response
@@ -567,6 +570,8 @@ def deepgram_prerecorded_from_bytes(
 
         return words
 
+    except server_text_send.SourceUnavailable:
+        raise
     except Exception as e:
         logger.error(
             'Deepgram prerecorded from bytes error exception_type=%s attempt=%s',
@@ -680,6 +685,7 @@ def modulate_prerecorded_from_bytes(
 ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
     logger.debug(f'modulate_prerecorded_from_bytes bytes_len={len(audio_bytes)} {sample_rate} {diarize} {attempts}')
 
+    server_text_send.require('modulate')
     require_provider_environment(PrerecordedSTTService.MODULATE)
     api_key = os.environ['MODULATE_API_KEY']
     fail_fast = vendor_fail_fast_enabled()
@@ -722,6 +728,7 @@ def modulate_prerecorded_from_bytes(
             from utils.batch_pipeline.vendor_admission import AudioDispatch, before_post
 
             before_post('modulate', burn_seconds)
+            server_text_send.check_source()
             posted = True
             record_vendor_payload('modulate', 'stt', len(audio_bytes))
             # A caller's deadline sets a shorter limit of its own: not comparable, so not timed.
@@ -760,6 +767,9 @@ def modulate_prerecorded_from_bytes(
         long_finish_metrics.observe('modulate', burn_seconds, 'billable')
         return modulate_batch_words(response.json(), return_language, language)
 
+    except server_text_send.SourceUnavailable:
+        record_breaker_other_failure(ENDPOINT_STT)  # Nothing was sent: release a half-open trial.
+        raise
     except TranscriptionFailure:
         # Typed terminal failures never retry and never re-wrap into the
         # generic RuntimeError (which erases the outcome the sync job counts).
@@ -848,7 +858,8 @@ def modulate_prerecorded_from_bytes_with_soniox(
         normalized_language = normalized_stt_language(language)
         # Held-piece and prompt-verification coordinators own their paid attempts.
         if (
-            reason is None
+            server_text_send.guarded_source()  # Multi-step submission uses the outer job retry.
+            or reason is None
             or _modulate_prior_failure.get()
             or not soniox_failover_enabled()
             or attempts >= 2
@@ -1125,6 +1136,7 @@ def parakeet_prerecorded_from_bytes(
         f'parakeet_prerecorded_from_bytes bytes_len={len(audio_bytes)} {sample_rate} {diarize} {attempts} encoding={encoding}'
     )
 
+    server_text_send.require('parakeet')
     require_provider_environment(PrerecordedSTTService.PARAKEET)
     api_url = os.environ['HOSTED_PARAKEET_API_URL']
 
@@ -1148,6 +1160,7 @@ def parakeet_prerecorded_from_bytes(
             with observe_parakeet_request('v2' if use_v2 else 'v1'):
                 record_vendor_payload('parakeet', 'v2' if use_v2 else 'v1', len(audio_bytes))
                 observe_request('prerecorded', 'parakeet', audio_seconds)
+                server_text_send.check_source()
                 response = observe_sync_call('parakeet', client.post, url, files=files, data=data if data else None)
             used_v1_fallback = response.status_code == 404 and use_v2
             if used_v1_fallback:
@@ -1156,6 +1169,7 @@ def parakeet_prerecorded_from_bytes(
                 with observe_parakeet_request('v1'):
                     record_vendor_payload('parakeet', 'v1', len(audio_bytes))
                     observe_request('prerecorded', 'parakeet', audio_seconds)
+                    server_text_send.check_source()
                     response = observe_sync_call(
                         'parakeet', client.post, url, files={'file': ('audio.wav', BytesIO(audio_bytes), 'audio/wav')}
                     )
@@ -1222,6 +1236,8 @@ def parakeet_prerecorded_from_bytes(
 
         return words
 
+    except server_text_send.SourceUnavailable:
+        raise
     except Exception as e:
         logger.error('Parakeet prerecorded error exception_type=%s attempt=%s', type(e).__name__, attempts + 1)
         if attempts < 1 and _verification_deadline.get() is None and not _held_single_attempt.get():
@@ -1318,6 +1334,8 @@ def _parakeet_assign_speaker_sync(
         centroids.append(emb)
         counts.append(1)
         return f'SPEAKER_{best_i:02d}'
+    except server_text_send.SourceUnavailable:
+        raise
     except Exception as e:
         logger.warning('Parakeet batch diarization failed, defaulting to SPEAKER_00: %s', sanitize_provider_error(e))
         return 'SPEAKER_00'

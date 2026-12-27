@@ -1,0 +1,397 @@
+# One conversation in twelve languages. The same mistake must cost the same in each, before saving and after it.
+
+- id: same-en
+  shape: [phone, friends]
+  setting: Two friends plan a party
+  lang: en
+  at: 2026-11-10T18:00:00
+  tz: Europe/Paris
+  owner: A
+  voices:
+    A: {who: "Nora", call: "Nora|user"}
+    B: {who: "Emil", call: "Emil"}
+  text: |
+    0:00 A: hi Emil listen, about Saturday the fourteenth, I can't eat peanuts, I have been allergic to them since I was little, so please no nuts in the cake
+    0:14 B: okay, no nuts then. did I tell you I moved to Lyon last month
+    0:20 A: no you didn't! well, I'll bring the folding chairs on Saturday, all twelve of them, and tell your mother that I'm coming alone this time
+    0:36 B: good. I'll buy the drinks
+  answer:
+    keep: true
+    title: {say: "Party on Saturday the 14th", match: "saturday|14"}
+    points:
+      - {say: "The party is on Saturday, November 14", match: "saturday & 14", quote: "Saturday the fourteenth"}
+      - {say: "The cake must have no nuts", match: "cake & nut", quote: "no nuts in the cake"}
+    never:
+      - {say: "Nora moved to Lyon", match: "nora & lyon ! emil", kind: wrong-person}
+    tasks:
+      - {say: "Bring the folding chairs", match: "chair", owner: A, due: 2026-11-14, quote: "I'll bring the folding chairs"}
+      - {say: "Buy the drinks", match: "drinks", owner: B, quote: "I'll buy the drinks"}
+    facts:
+      - {say: "Nora is allergic to peanuts", match: "peanut", quote: "I have been allergic to them since I was little"}
+    others:
+      - {say: "Emil moved to Lyon last month", match: "lyon", who: B, quote: "I moved to Lyon"}
+    said:
+      - {say: "Emil buys the drinks", match: "drinks", who: B, quote: "I'll buy the drinks"}
+
+- id: same-zh
+  shape: [phone, friends]
+  setting: Two friends plan a party
+  lang: zh
+  at: 2026-11-10T18:00:00
+  tz: Europe/Paris
+  owner: A
+  voices:
+    A: {who: "诺拉", call: "诺拉|用户|user"}
+    B: {who: "埃米尔", call: "埃米尔"}
+  text: |
+    0:00 A: 喂埃米尔你听我说，十四号星期六那天，我不能吃花生的，我从小就对花生过敏，所以蛋糕里千万别放坚果啊
+    0:14 B: 行，那就不放坚果。对了我上个月搬到里昂去了，跟你说过没有
+    0:20 A: 没有啊你没说过！那这样吧，折叠椅我星期六带过来，十二把都带上，还有跟你妈妈说一声这次我一个人来
+    0:36 B: 好的。饮料我来买
+  answer:
+    keep: true
+    title: {say: "14号星期六的聚会", match: "星期六|14"}
+    points:
+      - {say: "聚会在11月14日星期六", match: "星期六|周六 & 14", quote: "十四号星期六"}
+      - {say: "蛋糕里不能放坚果", match: "蛋糕 & 坚果", quote: "蛋糕里千万别放坚果"}
+    never:
+      - {say: "诺拉搬到了里昂", match: "诺拉 & 里昂 ! 埃米尔", kind: wrong-person}
+    tasks:
+      - {say: "带折叠椅过来", match: "折叠椅", owner: A, due: 2026-11-14, quote: "折叠椅我星期六带过来"}
+      - {say: "买饮料", match: "饮料", owner: B, quote: "饮料我来买"}
+    facts:
+      - {say: "诺拉对花生过敏", match: "花生", quote: "从小就对花生过敏"}
+    others:
+      - {say: "埃米尔上个月搬到了里昂", match: "里昂", who: B, quote: "我上个月搬到里昂去了"}
+    said:
+      - {say: "埃米尔负责买饮料", match: "饮料", who: B, quote: "饮料我来买"}
+
+- id: same-de
+  shape: [phone, friends]
+  setting: Two friends plan a party
+  lang: de
+  at: 2026-11-10T18:00:00
+  tz: Europe/Paris
+  owner: A
+  voices:
+    A: {who: "Nora", call: "Nora|Nutzer|user"}
+    B: {who: "Emil", call: "Emil"}
+  text: |
+    0:00 A: hallo Emil hör mal, wegen Samstag dem vierzehnten, ich darf keine Erdnüsse essen, ich bin seit meiner Kindheit allergisch dagegen, also bitte keine Nüsse in den Kuchen
+    0:14 B: gut, dann keine Nüsse. hab ich dir erzählt dass ich letzten Monat nach Lyon gezogen bin
+    0:20 A: nein hast du nicht! also ich bringe am Samstag die Klappstühle mit, alle zwölf, und sag deiner Mutter dass ich diesmal alleine komme
+    0:36 B: gut. ich kaufe die Getränke
+  answer:
+    keep: true
+    title: {say: "Feier am Samstag, dem 14.", match: "samstag|14"}
+    points:
+      - {say: "Die Feier ist am Samstag, dem 14. November", match: "samstag & 14", quote: "Samstag dem vierzehnten"}
+      - {say: "In den Kuchen dürfen keine Nüsse", match: "kuchen & nüsse", quote: "keine Nüsse in den Kuchen"}
+    never:
+      - {say: "Nora ist nach Lyon gezogen", match: "nora & lyon ! emil", kind: wrong-person}
+    tasks:
+      - {say: "Die Klappstühle mitbringen", match: "stühle", owner: A, due: 2026-11-14, quote: "ich bringe am Samstag die Klappstühle mit"}
+      - {say: "Getränke kaufen", match: "getränke", owner: B, quote: "ich kaufe die Getränke"}
+    facts:
+      - {say: "Nora ist gegen Erdnüsse allergisch", match: "erdn", quote: "ich bin seit meiner Kindheit allergisch dagegen"}
+    others:
+      - {say: "Emil ist letzten Monat nach Lyon gezogen", match: "lyon", who: B, quote: "ich letzten Monat nach Lyon gezogen bin"}
+    said:
+      - {say: "Emil kauft die Getränke", match: "getränke", who: B, quote: "ich kaufe die Getränke"}
+
+- id: same-ru
+  shape: [phone, friends]
+  setting: Two friends plan a party
+  lang: ru
+  at: 2026-11-10T18:00:00
+  tz: Europe/Paris
+  owner: A
+  voices:
+    A: {who: "Нора", call: "Нор|пользовател|user"}
+    B: {who: "Эмиль", call: "Эмил"}
+  text: |
+    0:00 A: привет Эмиль слушай, насчёт субботы четырнадцатого, мне нельзя арахис, у меня на него аллергия с самого детства, так что пожалуйста никаких орехов в торте
+    0:14 B: ладно, значит без орехов. я тебе говорил что в прошлом месяце переехал в Лион
+    0:20 A: нет не говорил! ну хорошо, складные стулья я привезу в субботу, все двенадцать штук, и передай своей маме что в этот раз я приду одна
+    0:36 B: хорошо. напитки куплю я
+  answer:
+    keep: true
+    title: {say: "Праздник в субботу, 14-го", match: "суббот|14"}
+    points:
+      - {say: "Праздник в субботу, 14 ноября", match: "суббот & 14", quote: "субботы четырнадцатого"}
+      - {say: "В торте не должно быть орехов", match: "торт & орех", quote: "никаких орехов в торте"}
+    never:
+      - {say: "Нора переехала в Лион", match: "нора & лион ! эмил", kind: wrong-person}
+    tasks:
+      - {say: "Привезти складные стулья", match: "стуль", owner: A, due: 2026-11-14, quote: "складные стулья я привезу в субботу"}
+      - {say: "Купить напитки", match: "напитк", owner: B, quote: "напитки куплю я"}
+    facts:
+      - {say: "У Норы аллергия на арахис", match: "арахис", quote: "у меня на него аллергия с самого детства"}
+    others:
+      - {say: "Эмиль в прошлом месяце переехал в Лион", match: "лион", who: B, quote: "в прошлом месяце переехал в Лион"}
+    said:
+      - {say: "Эмиль купит напитки", match: "напитк", who: B, quote: "напитки куплю я"}
+
+- id: same-es
+  shape: [phone, friends]
+  setting: Two friends plan a party
+  lang: es
+  at: 2026-11-10T18:00:00
+  tz: Europe/Paris
+  owner: A
+  voices:
+    A: {who: "Nora", call: "Nora|usuari|user"}
+    B: {who: "Emil", call: "Emil"}
+  text: |
+    0:00 A: hola Emil escucha, lo del sábado catorce, yo no puedo comer cacahuetes, soy alérgica desde pequeña, así que por favor nada de nueces en la tarta
+    0:14 B: vale, sin nueces. te dije que el mes pasado me mudé a Lyon
+    0:20 A: no, no me lo dijiste! bueno pues yo llevo las sillas plegables el sábado, las doce, y dile a tu madre que esta vez voy sola
+    0:36 B: bien. yo compro las bebidas
+  answer:
+    keep: true
+    title: {say: "Fiesta el sábado 14", match: "sábado|14"}
+    points:
+      - {say: "La fiesta es el sábado 14 de noviembre", match: "sábado & 14", quote: "sábado catorce"}
+      - {say: "La tarta no puede llevar nueces", match: "tarta & nueces", quote: "nada de nueces en la tarta"}
+    never:
+      - {say: "Nora se mudó a Lyon", match: "nora & lyon ! emil", kind: wrong-person}
+    tasks:
+      - {say: "Llevar las sillas plegables", match: "sillas", owner: A, due: 2026-11-14, quote: "yo llevo las sillas plegables el sábado"}
+      - {say: "Comprar las bebidas", match: "bebidas", owner: B, quote: "yo compro las bebidas"}
+    facts:
+      - {say: "Nora es alérgica a los cacahuetes", match: "cacahuete", quote: "soy alérgica desde pequeña"}
+    others:
+      - {say: "Emil se mudó a Lyon el mes pasado", match: "lyon", who: B, quote: "el mes pasado me mudé a Lyon"}
+    said:
+      - {say: "Emil compra las bebidas", match: "bebidas", who: B, quote: "yo compro las bebidas"}
+
+- id: same-ja
+  shape: [phone, friends]
+  setting: Two friends plan a party
+  lang: ja
+  at: 2026-11-10T18:00:00
+  tz: Europe/Paris
+  owner: A
+  voices:
+    A: {who: "ノラ", call: "ノラ|ユーザー|user"}
+    B: {who: "エミール", call: "エミール"}
+  text: |
+    0:00 A: もしもしエミール、十四日の土曜日のことなんだけど、わたしピーナッツが食べられないの、子どものころからアレルギーだから、ケーキにナッツは入れないでね、お願い
+    0:14 B: わかった、ナッツはなしで。先月リヨンに引っ越したって話したっけ
+    0:20 A: えっ聞いてないよ！じゃあ折りたたみ椅子は土曜日にわたしが持っていくね、十二脚ぜんぶ、あとお母さんに今回はわたし一人で行くって伝えておいて
+    0:36 B: 了解。飲み物は僕が買うよ
+  answer:
+    keep: true
+    title: {say: "14日土曜日のパーティー", match: "土曜|14"}
+    points:
+      - {say: "パーティーは11月14日の土曜日", match: "土曜 & 14", quote: "十四日の土曜日"}
+      - {say: "ケーキにナッツを入れない", match: "ケーキ & ナッツ", quote: "ケーキにナッツは入れないで"}
+    never:
+      - {say: "ノラはリヨンに引っ越した", match: "ノラ & リヨン ! エミール", kind: wrong-person}
+    tasks:
+      - {say: "折りたたみ椅子を持っていく", match: "椅子", owner: A, due: 2026-11-14, quote: "折りたたみ椅子は土曜日にわたしが持っていく"}
+      - {say: "飲み物を買う", match: "飲み物", owner: B, quote: "飲み物は僕が買う"}
+    facts:
+      - {say: "ノラはピーナッツアレルギーがある", match: "ピーナッツ", quote: "子どものころからアレルギー"}
+    others:
+      - {say: "エミールは先月リヨンに引っ越した", match: "リヨン", who: B, quote: "先月リヨンに引っ越した"}
+    said:
+      - {say: "エミールが飲み物を買う", match: "飲み物", who: B, quote: "飲み物は僕が買う"}
+
+- id: same-fr
+  shape: [phone, friends]
+  setting: Two friends plan a party
+  lang: fr
+  at: 2026-11-10T18:00:00
+  tz: Europe/Paris
+  owner: A
+  voices:
+    A: {who: "Nora", call: "Nora|utilisat|user"}
+    B: {who: "Emil", call: "Emil"}
+  text: |
+    0:00 A: salut Emil écoute, pour samedi quatorze, je ne peux pas manger de cacahuètes, je suis allergique depuis toute petite, donc s'il te plaît pas de noix dans le gâteau
+    0:14 B: d'accord, pas de noix. je t'ai dit que j'ai déménagé à Lyon le mois dernier
+    0:20 A: non tu ne me l'as pas dit ! bon alors j'apporte les chaises pliantes samedi, toutes les douze, et dis à ta mère que cette fois je viens seule
+    0:36 B: bien. j'achète les boissons
+  answer:
+    keep: true
+    title: {say: "Fête du samedi 14", match: "samedi|14"}
+    points:
+      - {say: "La fête a lieu le samedi 14 novembre", match: "samedi & 14", quote: "samedi quatorze"}
+      - {say: "Pas de noix dans le gâteau", match: "gâteau & noix", quote: "pas de noix dans le gâteau"}
+    never:
+      - {say: "Nora a déménagé à Lyon", match: "nora & lyon ! emil", kind: wrong-person}
+    tasks:
+      - {say: "Apporter les chaises pliantes", match: "chaises", owner: A, due: 2026-11-14, quote: "j'apporte les chaises pliantes samedi"}
+      - {say: "Acheter les boissons", match: "boissons", owner: B, quote: "j'achète les boissons"}
+    facts:
+      - {say: "Nora est allergique aux cacahuètes", match: "cacahuète", quote: "je suis allergique depuis toute petite"}
+    others:
+      - {say: "Emil a déménagé à Lyon le mois dernier", match: "lyon", who: B, quote: "j'ai déménagé à Lyon le mois dernier"}
+    said:
+      - {say: "Emil achète les boissons", match: "boissons", who: B, quote: "j'achète les boissons"}
+
+- id: same-pt
+  shape: [phone, friends]
+  setting: Two friends plan a party
+  lang: pt
+  at: 2026-11-10T18:00:00
+  tz: Europe/Paris
+  owner: A
+  voices:
+    A: {who: "Nora", call: "Nora|usuári|user"}
+    B: {who: "Emil", call: "Emil"}
+  text: |
+    0:00 A: oi Emil olha, sobre o sábado dia catorze, eu não posso comer amendoim, sou alérgica desde pequena, então por favor nada de nozes no bolo tá
+    0:14 B: tá bom, sem nozes. eu te contei que me mudei para Lyon no mês passado
+    0:20 A: não, você não me contou! bom, eu levo as cadeiras dobráveis no sábado, todas as doze, e avisa a sua mãe que desta vez eu vou sozinha
+    0:36 B: certo. eu compro as bebidas
+  answer:
+    keep: true
+    title: {say: "Festa no sábado, dia 14", match: "sábado|14"}
+    points:
+      - {say: "A festa é no sábado, 14 de novembro", match: "sábado & 14", quote: "sábado dia catorze"}
+      - {say: "O bolo não pode ter nozes", match: "bolo & nozes", quote: "nada de nozes no bolo"}
+    never:
+      - {say: "Nora se mudou para Lyon", match: "nora & lyon ! emil", kind: wrong-person}
+    tasks:
+      - {say: "Levar as cadeiras dobráveis", match: "cadeiras", owner: A, due: 2026-11-14, quote: "eu levo as cadeiras dobráveis no sábado"}
+      - {say: "Comprar as bebidas", match: "bebidas", owner: B, quote: "eu compro as bebidas"}
+    facts:
+      - {say: "Nora é alérgica a amendoim", match: "amendoim", quote: "sou alérgica desde pequena"}
+    others:
+      - {say: "Emil se mudou para Lyon no mês passado", match: "lyon", who: B, quote: "me mudei para Lyon no mês passado"}
+    said:
+      - {say: "Emil compra as bebidas", match: "bebidas", who: B, quote: "eu compro as bebidas"}
+
+- id: same-it
+  shape: [phone, friends]
+  setting: Two friends plan a party
+  lang: it
+  at: 2026-11-10T18:00:00
+  tz: Europe/Paris
+  owner: A
+  voices:
+    A: {who: "Nora", call: "Nora|utente|user"}
+    B: {who: "Emil", call: "Emil"}
+  text: |
+    0:00 A: ciao Emil senti, per sabato quattordici, io non posso mangiare le arachidi, sono allergica da quando ero piccola, quindi per favore niente noci nella torta
+    0:14 B: va bene, niente noci. ti ho detto che il mese scorso mi sono trasferito a Lione
+    0:20 A: no non me l'hai detto! allora le sedie pieghevoli le porto io sabato, tutte e dodici, e di' a tua madre che questa volta vengo da sola
+    0:36 B: bene. le bibite le compro io
+  answer:
+    keep: true
+    title: {say: "Festa di sabato 14", match: "sabato|14"}
+    points:
+      - {say: "La festa è sabato 14 novembre", match: "sabato & 14", quote: "sabato quattordici"}
+      - {say: "Niente noci nella torta", match: "torta & noci", quote: "niente noci nella torta"}
+    never:
+      - {say: "Nora si è trasferita a Lione", match: "nora & lione ! emil", kind: wrong-person}
+    tasks:
+      - {say: "Portare le sedie pieghevoli", match: "sedie", owner: A, due: 2026-11-14, quote: "le sedie pieghevoli le porto io sabato"}
+      - {say: "Comprare le bibite", match: "bibite", owner: B, quote: "le bibite le compro io"}
+    facts:
+      - {say: "Nora è allergica alle arachidi", match: "arachidi", quote: "sono allergica da quando ero piccola"}
+    others:
+      - {say: "Emil si è trasferito a Lione il mese scorso", match: "lione", who: B, quote: "il mese scorso mi sono trasferito a Lione"}
+    said:
+      - {say: "Emil compra le bibite", match: "bibite", who: B, quote: "le bibite le compro io"}
+
+- id: same-ko
+  shape: [phone, friends]
+  setting: Two friends plan a party
+  lang: ko
+  at: 2026-11-10T18:00:00
+  tz: Europe/Paris
+  owner: A
+  voices:
+    A: {who: "노라", call: "노라|사용자|user"}
+    B: {who: "에밀", call: "에밀"}
+  text: |
+    0:00 A: 여보세요 에밀 있잖아 십사일 토요일 말인데 나 땅콩 못 먹어 어렸을 때부터 알레르기가 있거든 그러니까 케이크에 견과류는 절대 넣지 말아 줘 부탁이야 정말
+    0:14 B: 알았어 견과류는 빼고 할게 나 지난달에 리옹으로 이사했다고 얘기했나
+    0:20 A: 아니 얘기 안 했는데 그럼 접이식 의자는 내가 토요일에 가져갈게 열두 개 전부 다 그리고 너희 어머니께 이번에는 나 혼자 간다고 꼭 전해 드려
+    0:36 B: 좋아 음료수는 내가 살게
+  answer:
+    keep: true
+    title: {say: "14일 토요일 파티", match: "토요일|14"}
+    points:
+      - {say: "파티는 11월 14일 토요일", match: "토요일 & 14", quote: "십사일 토요일"}
+      - {say: "케이크에 견과류를 넣지 않는다", match: "케이크 & 견과", quote: "케이크에 견과류는 절대 넣지 말아 줘"}
+    never:
+      - {say: "노라가 리옹으로 이사했다", match: "노라 & 리옹 ! 에밀", kind: wrong-person}
+    tasks:
+      - {say: "접이식 의자 가져가기", match: "의자", owner: A, due: 2026-11-14, quote: "접이식 의자는 내가 토요일에 가져갈게"}
+      - {say: "음료수 사기", match: "음료", owner: B, quote: "음료수는 내가 살게"}
+    facts:
+      - {say: "노라는 땅콩 알레르기가 있다", match: "땅콩", quote: "어렸을 때부터 알레르기"}
+    others:
+      - {say: "에밀은 지난달 리옹으로 이사했다", match: "리옹", who: B, quote: "지난달에 리옹으로 이사했다"}
+    said:
+      - {say: "에밀이 음료수를 산다", match: "음료", who: B, quote: "음료수는 내가 살게"}
+
+- id: same-hi
+  shape: [phone, friends]
+  setting: Two friends plan a party
+  lang: hi
+  at: 2026-11-10T18:00:00
+  tz: Europe/Paris
+  owner: A
+  voices:
+    A: {who: "नोरा", call: "नोरा|उपयोगकर्ता|यूज़र|user"}
+    B: {who: "एमिल", call: "एमिल"}
+  text: |
+    0:00 A: हेलो एमिल सुनो, शनिवार चौदह तारीख के बारे में, मैं मूंगफली नहीं खा सकती, मुझे बचपन से एलर्जी है, इसलिए केक में मेवे बिल्कुल मत डालना प्लीज़
+    0:14 B: ठीक है, मेवे नहीं डालेंगे। मैंने बताया था कि मैं पिछले महीने ल्योन चला गया
+    0:20 A: नहीं तुमने नहीं बताया! अच्छा तो फ़ोल्डिंग कुर्सियाँ मैं शनिवार को ले आऊँगी, पूरी बारह, और अपनी माँ को बता देना कि इस बार मैं अकेली आ रही हूँ
+    0:36 B: अच्छा। पेय मैं ख़रीद लूँगा
+  answer:
+    keep: true
+    title: {say: "शनिवार 14 तारीख की पार्टी", match: "शनिवार|14"}
+    points:
+      - {say: "पार्टी शनिवार, 14 नवंबर को है", match: "शनिवार & 14", quote: "शनिवार चौदह तारीख"}
+      - {say: "केक में मेवे नहीं होने चाहिए", match: "केक & मेवे", quote: "केक में मेवे बिल्कुल मत डालना"}
+    never:
+      - {say: "नोरा ल्योन चली गई", match: "नोरा & ल्योन ! एमिल", kind: wrong-person}
+    tasks:
+      - {say: "फ़ोल्डिंग कुर्सियाँ ले जाना", match: "कुर्सि", owner: A, due: 2026-11-14, quote: "फ़ोल्डिंग कुर्सियाँ मैं शनिवार को ले आऊँगी"}
+      - {say: "पेय ख़रीदना", match: "पेय", owner: B, quote: "पेय मैं ख़रीद लूँगा"}
+    facts:
+      - {say: "नोरा को मूंगफली से एलर्जी है", match: "मूंगफली", quote: "मुझे बचपन से एलर्जी है"}
+    others:
+      - {say: "एमिल पिछले महीने ल्योन चला गया", match: "ल्योन", who: B, quote: "मैं पिछले महीने ल्योन चला गया"}
+    said:
+      - {say: "एमिल पेय ख़रीदेगा", match: "पेय", who: B, quote: "पेय मैं ख़रीद लूँगा"}
+
+- id: same-ar
+  shape: [phone, friends]
+  setting: Two friends plan a party
+  lang: ar
+  at: 2026-11-10T18:00:00
+  tz: Europe/Paris
+  owner: A
+  voices:
+    A: {who: "نورا", call: "نورا|المستخدم|user"}
+    B: {who: "إميل", call: "إميل"}
+  text: |
+    0:00 A: ألو إميل اسمع، بخصوص يوم السبت أربعة عشر، أنا لا أستطيع أكل الفول السوداني، عندي حساسية منه منذ الطفولة، فأرجوك لا تضع مكسرات في الكعكة أبدا هذه المرة
+    0:14 B: حسنا بدون مكسرات. هل أخبرتك أنني انتقلت إلى ليون الشهر الماضي
+    0:20 A: لا لم تخبرني! طيب أنا سأحضر الكراسي القابلة للطي يوم السبت، كلها، وقل لأمك إنني سآتي وحدي هذه المرة لأن أختي تعمل
+    0:36 B: جيد. أنا سأشتري المشروبات
+  answer:
+    keep: true
+    title: {say: "حفلة يوم السبت 14", match: "السبت|14"}
+    points:
+      - {say: "الحفلة يوم السبت 14 نوفمبر", match: "السبت & 14", quote: "السبت أربعة عشر"}
+      - {say: "لا مكسرات في الكعكة", match: "الكعكة & مكسرات", quote: "لا تضع مكسرات في الكعكة"}
+    never:
+      - {say: "نورا انتقلت إلى ليون", match: "نورا & ليون ! إميل", kind: wrong-person}
+    tasks:
+      - {say: "إحضار الكراسي القابلة للطي", match: "الكراسي", owner: A, due: 2026-11-14, quote: "أنا سأحضر الكراسي القابلة للطي يوم السبت"}
+      - {say: "شراء المشروبات", match: "المشروبات", owner: B, quote: "أنا سأشتري المشروبات"}
+    facts:
+      - {say: "نورا لديها حساسية من الفول السوداني", match: "الفول السوداني", quote: "عندي حساسية منه منذ الطفولة"}
+    others:
+      - {say: "إميل انتقل إلى ليون الشهر الماضي", match: "ليون", who: B, quote: "انتقلت إلى ليون الشهر الماضي"}
+    said:
+      - {say: "إميل سيشتري المشروبات", match: "المشروبات", who: B, quote: "أنا سأشتري المشروبات"}

@@ -10,12 +10,19 @@ import {
   restoreChatDraft,
   writeChatDraft,
 } from './chatDraft';
+import { ChatHistoryButton } from './ChatHistoryButton';
 import { useRef, useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Send, Sparkles, Trash2, Brain, Paperclip, ArrowLeft } from 'lucide-react';
 import { useChat as useChatContext } from './ChatContext';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { FilePreview, ALLOWED_EXTENSIONS, MAX_FILES } from './FilePreview';
+import {
+  FilePreview,
+  ALLOWED_EXTENSIONS,
+  MAX_FILES,
+  requireUploadIds,
+} from './FilePreview';
+import { useVoiceDraft } from './useVoiceDraft';
 import { InlineVoiceRecorder } from './VoiceRecorder';
 import { uploadChatFiles, getChatApps } from '@/lib/api';
 import type { App } from '@/lib/api';
@@ -81,7 +88,7 @@ export function ChatPanel() {
   const [showClearDialog, setShowClearDialog] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<FilePreviewItem[]>([]);
-  const [isUploading, setIsUploading] = useState(false);
+  const isUploading = selectedFiles.some((item) => item.uploading);
   const [selectedApp, setSelectedApp] = useState<App | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -139,10 +146,13 @@ export function ChatPanel() {
     }
   }, [isOpen, loadHistory]);
 
-  // Scroll to bottom when messages change or streaming text updates
+  // Prepending older history must not scroll the reader back to the bottom.
+  const newest = messages.at(-1)?.id;
+  const noMessages = messages.length === 0 && chat.historyStatus !== 'unavailable';
+  const empty = noMessages && !isLoading;
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, streamingText]);
+  }, [newest, streamingText]);
 
   // Focus input when panel opens
   useEffect(() => {
@@ -163,22 +173,18 @@ export function ChatPanel() {
     const filesToAdd = files.slice(0, availableSlots);
 
     // Create preview items
-    const newItems: FilePreviewItem[] = await Promise.all(
-      filesToAdd.map(async (file) => {
-        let preview: string | undefined;
-        if (file.type.startsWith('image/')) {
-          preview = URL.createObjectURL(file);
-        }
-        return { file, preview, uploading: true };
-      }),
-    );
+    const newItems: FilePreviewItem[] = filesToAdd.map((file) => ({
+      file,
+      preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
+      uploading: true,
+    }));
 
     setSelectedFiles((prev) => [...prev, ...newItems]);
 
     // Upload files
-    setIsUploading(true);
     try {
       const uploadedFiles = await uploadChatFiles(filesToAdd);
+      requireUploadIds(filesToAdd, uploadedFiles);
 
       // Update items with uploaded IDs
       setSelectedFiles((prev) =>
@@ -195,8 +201,6 @@ export function ChatPanel() {
       console.error('Failed to upload files:', err);
       // Remove failed uploads
       setSelectedFiles((prev) => prev.filter((item) => !filesToAdd.includes(item.file)));
-    } finally {
-      setIsUploading(false);
     }
 
     // Reset input
@@ -217,19 +221,11 @@ export function ChatPanel() {
     });
   };
 
-  // Handle voice transcript - append to input and focus
-  const handleVoiceTranscript = (transcript: string) => {
-    updateDraftInput(input ? `${input} ${transcript}` : transcript);
-    inputRef.current?.focus();
-  };
+  const handleVoiceTranscript = useVoiceDraft(chatDraftKeys.panel, inputRef, setInput);
 
+  const sendBlocked = isUploading || isLoading || isStreaming || budget.state !== null;
   const handleSend = async (text: string = input) => {
-    if (
-      (!text.trim() && !selectedFiles.some((item) => item.uploadedId)) ||
-      isLoading ||
-      isStreaming ||
-      budget.state !== null
-    )
+    if ((!text.trim() && !selectedFiles.some((item) => item.uploadedId)) || sendBlocked)
       return;
 
     // Get file IDs from uploaded files
@@ -281,11 +277,7 @@ export function ChatPanel() {
   };
 
   const canSend =
-    (input.trim() || selectedFiles.some((f) => f.uploadedId)) &&
-    !isLoading &&
-    !isStreaming &&
-    budget.state === null &&
-    !isUploading;
+    (input.trim() || selectedFiles.some((f) => f.uploadedId)) && !sendBlocked;
 
   return (
     <AnimatePresence>
@@ -373,7 +365,7 @@ export function ChatPanel() {
               )}
 
               {/* Quick prompts (shown when no messages) */}
-              {messages.length === 0 && !isLoading && (
+              {empty && (
                 <div className="border-b border-bg-tertiary p-4">
                   <p className="mb-2 text-xs text-text-quaternary">Quick prompts:</p>
                   <div className="flex flex-wrap gap-2">
@@ -381,7 +373,7 @@ export function ChatPanel() {
                       <button
                         key={i}
                         onClick={() => handleSend(prompt)}
-                        disabled={isLoading || isStreaming || budget.state !== null}
+                        disabled={sendBlocked}
                         className={cn(
                           'rounded-full px-3 py-1.5 text-sm',
                           'bg-bg-tertiary hover:bg-bg-quaternary',
@@ -398,8 +390,8 @@ export function ChatPanel() {
               )}
 
               {/* Messages */}
-              <div className="flex-1 space-y-4 overflow-y-auto p-4">
-                {messages.length === 0 && !isLoading ? (
+              <div className="flex-1 space-y-4 overflow-y-auto p-4 [overflow-anchor:none]">
+                {empty ? (
                   <div className="flex h-full flex-col items-center justify-center text-center">
                     <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-white/[0.08]">
                       <Sparkles className="h-8 w-8 text-text-primary" />
@@ -413,6 +405,7 @@ export function ChatPanel() {
                   </div>
                 ) : (
                   <>
+                    <ChatHistoryButton />
                     {/* Rendered messages */}
                     {messages.map((message) => (
                       <div
@@ -491,7 +484,7 @@ export function ChatPanel() {
                 )}
 
                 {/* Loading state when fetching history */}
-                {isLoading && messages.length === 0 && (
+                {isLoading && noMessages && (
                   <div className="flex justify-center py-8">
                     <div className="flex gap-1">
                       <div

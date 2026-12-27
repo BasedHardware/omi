@@ -3175,7 +3175,7 @@
     "chatScopeAbout": "Hakkında: {title}",
     "askAboutThisConversation": "Bunu sor",
     "sendRawAudioToOmi": "Ham sesi Omi'ye gönder",
-    "sendRawAudioToOmiDescription": "Ham sesin Omi'ye gönderilmesini önlemek için kapatın. Transkriptler ve bulut özelliklerinin gerektirdiği veriler yine de Omi'ye gönderilebilir.",
+    "sendRawAudioToOmiDescription": "Bunu kapattığınızda sağlayıcınızın dökümüyle birlikte canlı sesin bir kopyası artık gönderilmez. Sesli sorular ve diğer özellikler Omi'ye hâlâ ses gönderebilir.",
     "findDevice": "Bul",
     "diagnosticsShareFailed": "Tanılama paylaşılamadı. Lütfen tekrar deneyin.",
     "appDisabledTitle": "Bu uygulama devre dışı bırakıldı ve yüklenemiyor.",
@@ -4653,6 +4653,7 @@
     "monthlyMoveTitle": "Artık aylık plandasınız",
     "monthlyMoveMessage": "{date} tarihinde {price} tahsil edildi ve plan her ay yenilenir. {settings} bölümünden iptal edin. İade için {email} adresine yazın.",
     "trialChargeDeclinedMessage": "Omi planınız başlamadı. Açmak için kartınızı güncelleyin.",
+    "paymentDeclinedKeepPlanMessage": "{plan} planınızı korumak için kartınızı güncelleyin",
     "paymentDeclinedMessage": "{plan} planınızı geri almak için kartınızı güncelleyin",
     "hasLinkedTasksLabel": "Bağlı görevleri var",
     "hasTasksFilter": "Görev içerenler",
@@ -5518,5 +5519,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL'si reddedildi",
     "pendantButtonTestStatus": "Webhook {code} döndürdü",
     "pendantButtonTestRateLimited": "Çok fazla test yapıldı. Bir dakika bekleyip tekrar deneyin.",
-    "pendantButtonTestFailed": "Test gönderilemedi. Tekrar deneyin."
+    "pendantButtonTestFailed": "Test gönderilemedi. Tekrar deneyin.",
+    "updatePaymentMethod": "Ödeme yöntemini güncelle"
 }

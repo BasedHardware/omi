@@ -8,6 +8,33 @@ Listen registers writers before intake. Manual merges keep their existing behavi
 [Release verifies writer exits and settled uploads](changes/2026-12-23-listen-merge-writers.md).
 Privacy deletion remains independent.
 
+For [merged speech](changes/2026-12-27-merged-speech.md), each `external_data.merge_metadata.source_details`
+entry stores `speech` as `ordinary`, `v3`, or a flat list of the prior merge's original entries. A leaf's
+`via` names intervening merged ids for deletion checks. Missing provenance grants no transcript coverage.
+
+## Conditional owner deletion
+
+The Python owner route `DELETE /v1/conversations/{conversation_id}` accepts one optional
+`X-Omi-Expected-Updated-At` header. Send the `updated_at` shown to the owner at confirmation.
+It comes from Firestore document metadata. Keep that value, the ID, account, `cascade` and
+voice-sample intent fixed across retries. An omitted header keeps the released behavior,
+including the default `cascade=false`. The Developer API and erase workers are unchanged.
+
+Authentication and the caller's own row or deletion marker are checked first. A shared link
+confers no delete rights. Missing and other owners' IDs give the same conditional response.
+The timestamp must have the form `2026-12-26T22:45:54.123456Z`, with whole seconds or one
+through six fractional digits, and `Z` or a numeric offset such as `+05:30`. Duplicate, empty,
+comma-joined and malformed values give 400. No rounding or truncation is allowed.
+
+Every write attempt checks the row's Firestore `update_time` in UTC before following sources.
+A different revision, a redirect or a missing row without a matching receipt gives 412
+with `{"detail":"conversation_revision_changed"}`. Refresh and ask for confirmation again.
+Gate contention still gives a retryable 409. Unavailable revision data gives 503.
+Success is an empty 204 with `X-Omi-Delete-Outcome`. The marker's `owner_delete` records only
+the confirmed revision, cascade and voice-sample choice. An exact retry after completion or
+durable acceptance returns `already_deleted` without rearming work. A live row never qualifies.
+See the [merge and retry tests](changes/2026-12-27-owner-delete-revision.md).
+
 ## Empty recording retention log
 
 After the empty conversation transaction commits, photo cleanup still runs.
@@ -51,6 +78,15 @@ a missing receipt both leave `end_tail_pending` on the recording.
 A request with no checkpoint or lane `none` takes the existing Finish path. Set
 `END_CHECKPOINT_ENABLED=false` to disable checkpoint handling.
 See the [wire contract](changes/2026-11-30-end-checkpoint.md).
+
+For ordinary Python live recordings, new words during processing advance
+`sync_content_revision` in the transcript write. The finalizer uses the existing
+[bounded replay](sync-and-recovery.md#sync-overlap-visibility-and-revision-fenced-finalization).
+Inline Finish reloads a changed admission snapshot by ID and retries one lost save.
+Eligible words after completion commit a single coalesced notes refresh with the
+transcript. A checkpoint restricts that refresh to speech starting before the cut.
+The [refresh budget](changes/2026-12-26-live-transcript-revision.md) delays notes
+when speech continues. Transcript writes remain immediate.
 
 ## Summary vectors during durable finalization
 
@@ -301,7 +337,11 @@ A merge keeps the earlier conversation's id. One transaction appends the new
 transcript on the survivor's absolute timeline and turns the new row into the
 sync bridge's redirect tombstone (`deleted`, `discarded`, `sync_merged_into`),
 so the listen `memory_created` event for it carries `discarded=true`, detail
-reads redirect to the survivor, and the survivor's deletion purges it. The new
+reads redirect to the survivor, and the survivor's deletion purges it. Deleting
+a conversation follows each listed source's redirects first: a source that has
+moved on to another living conversation stays whole, and one whose redirects
+break off goes along unless a living conversation lists it too
+(`database/merged_sources.py`). The new
 conversation's own derived effects never run; the donor's search/vector rows
 are retracted through the sync bridge seam, retained audio is copied when the
 survivor keeps cloud audio, and the survivor is reprocessed once per merge
@@ -536,10 +576,14 @@ Automatic `SMART_MERGE` and `SYNC_UPDATE` refreshes with prior tasks use `utils/
 extraction omits them. Exact duplicates and conservative near-duplicates are skipped, including matches against completed or deleted rows
 and earlier additions in the same refresh. Token-set Jaccard similarity must be at least 0.8 after filler removal and a small verb synonym
 map; substitutions are refused and extra content is limited to final/latest/updated/revised modifiers. Numbers, codes, negation and
-directional/time qualifiers stay distinct. No model or embedding call is added, and matching is scoped to one conversation. A bounded
+directional/time qualifiers stay distinct in that rule. For tasks heard on the same transcript lines, both writers also
+pair similar wordings one to one, after exact matches. A shared line alone never suffices. A bounded
 conversation receipt (`action_item_refresh`, generation + hashed keys and task ids) retains aliases after edits and suppresses recreation
 after hard deletion; soft-deleted rows also suppress it. **The commit that creates tasks writes the first receipt; for older
-tasks, hard deletions and original titles edited before it are unknowable.**
+tasks, hard deletions and original titles edited before it are unknowable.** With preservation enabled, single and bulk
+task deletes store the wording hash, transcript line ids and a 32-byte fingerprint keyed with the server's secret
+in the same commit as removal. At most the newest 100 fingerprints survive, with at most 2,000 comparisons per
+task list. The receipt is omitted from conversation reads and data exports. It goes with the conversation on erasure.
 
 Before smart-merge or sync-bridge donor cleanup, an atomic transaction transfers donor task ids to the survivor without delivery. Exact
 matches are annotated with `refresh_duplicate_of`; ordinary unedited generated duplicates are soft-hidden, keeping the survivor ID.
@@ -573,18 +617,19 @@ Reconciling N existing rows and A additions reads two control/conversation docum
 reads, and writes A tasks and one receipt. Pending P rows add P vector-payload reads, P+2 claim reads and up to P claim writes and P worker
 reads. Donor transfer adds one conversation read, a second query/full-read pair, one patch per donor and the survivor receipt. Retries
 multiply these counts.
-A manual merge carries touched tasks with `carry_touched` and filters known suggestions with `drop_known`.
+A manual merge carries touched tasks and the newest 100 removals with `carry_touched` and filters known suggestions with `drop_known`.
 Every rewrite (first capture, a second finish, `USER_REPROCESS`, `SERVER_RECOVERY`, first open, or
 automatic preservation disabled) is one transaction in `action_item_refresh.stage_rewrite`. It reads the conversation and all of its
 task rows, and commits the new tasks, the removals, the receipt and the notes' own task list together, so a stopped worker
 leaves either the old tasks or the new ones, and of two workers the second sees what the first wrote.
 
 - **Only a task nobody touched is replaced:** extracted from the conversation, open, of the current account generation, and
-  known to be untouched by the same check a manual merge uses. A delivery claim alone does not make the task the
-  owner's. A completion, cancellation, edit, soft deletion, export or accepted suggestion does. An unknown history
-  keeps the task.
+  known to be untouched by the same check a manual merge uses. A notes rewrite stamps `updated_at` and
+  `notes_written_at` together. A delivery claim alone does not make the task the owner's. A completion, cancellation,
+  edit, soft deletion, export or accepted suggestion does. An unknown history keeps the task. A merge's hidden copy
+  never stands in for the live task.
 - **No new item repeats a task that stays or that the receipt knows is gone or reworded**, by exact identity or the
-  conservative near-duplicate rule. An untouched task with the same identity and due time is not written at all.
+  matching rules above. A rewording at the same due time keeps its id. Identical tasks need no write.
 - **Tasks linked to an outside app always stay.** That app may hold changes Omi has not read yet. New items are delivered.
 - **The receipt is joined, never replaced.** When it would pass 200 identities or 400 ids, or a conversation with tasks passes
   200 rows, it is marked `full`. The rewrite reads at most 201 task documents, including the overflow check.

@@ -471,6 +471,8 @@ Future<PeopleListResponse?> getAllPeople({bool includeSpeechSamples = true, bool
         '${Env.apiBaseUrl}v1/users/people?include_speech_samples=$includeSpeechSamples${includeStats ? '&include_stats=true' : ''}',
     headers: {},
     method: 'GET',
+    // People reloads after a pin or sample edit must not join a pre-edit read.
+    shareGet: !includeStats,
     body: '',
   );
   if (response == null) return null;

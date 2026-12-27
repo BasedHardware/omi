@@ -43,6 +43,8 @@ from database.canonical_apply_errors import (
 from database.privacy_check_metrics import (
     POST_WINDOW_SWEEPS,
     PURGE_COMPLETED,
+    observe_erasure_scan_failure,
+    observe_erasures_overdue,
     observe_post_window_pending,
     observe_session_audio_overdue,
     observe_session_audio_scan_failure,
@@ -57,6 +59,11 @@ logger = logging.getLogger(__name__)
 COLLECTION = 'conversation_batch_purge_jobs'
 # Accepted deletes owing their cascade erasure (a collection older code never reads).
 ERASURE_COLLECTION = 'conversation_erasure_jobs'
+# Deletes that keep the tasks, and the memories unless ``retract_memories``. Never in ERASURE_COLLECTION:
+# an older runner erases everything for any row it finds there.
+PARTIAL_ERASURE_COLLECTION = 'conversation_partial_erasure_jobs'
+# A delete that runs inside its request owes itself this late: after the request's own limit of 600 s.
+INTERRUPTED_DELETE_SECONDS = 900
 # Audio-only obligations of deletes and playable-audio saves (``session_audio_purge_jobs``).
 SESSION_AUDIO_COLLECTION = 'session_audio_purge_jobs'
 SEGMENTS = 'segments'
@@ -124,8 +131,8 @@ def erasure_job_id(uid: str, conversation_id: str) -> str:
     return hashlib.sha256(f'erasure\x00{uid}\x00{conversation_id}'.encode()).hexdigest()[:40]
 
 
-def erasure_job_ref(client: Any, uid: str, conversation_id: str) -> Any:
-    return client.collection(ERASURE_COLLECTION).document(erasure_job_id(uid, conversation_id))
+def erasure_job_ref(client: Any, uid: str, conversation_id: str, *, collection: str = ERASURE_COLLECTION) -> Any:
+    return client.collection(collection).document(erasure_job_id(uid, conversation_id))
 
 
 def accept_fields(
@@ -199,12 +206,16 @@ def delayed_slot(row: dict) -> datetime | None:
 
 
 def _schedule(row: dict, at: datetime) -> dict[str, Any]:
+    if row.get('originals'):
+        return {'original_due': at} if 'original_due' in row else {}
     if row.get('post_window') is True:
         return {'post_window_due_at': at, 'due_at': firestore.DELETE_FIELD}
     return {'due_at': at}
 
 
 def _scheduled_at(row: dict) -> datetime | None:
+    if row.get('originals'):
+        return row.get('original_due')
     if row.get('post_window') is True and 'post_window_due_at' in row:
         return row.get('post_window_due_at')
     return row.get('due_at')
@@ -255,14 +266,21 @@ def due_jobs(
     try:
         query = queue.where(filter=firestore.FieldFilter(field, '<=', now or _now())).order_by(field).limit(limit)
         rows = list(query.stream())
+        if session_audio:
+            originals = queue.where(filter=firestore.FieldFilter('original_due', '<=', now or _now()))
+            rows.extend(originals.order_by('original_due').limit(limit).stream())
     except Exception:
         if session_audio:
             observe_session_audio_scan_failure()
+        if collection in (ERASURE_COLLECTION, PARTIAL_ERASURE_COLLECTION):
+            observe_erasure_scan_failure()
         raise
     if collection == COLLECTION and not post_window:
         observe_post_window_pending(queue, 'post_window_due_at', 'conversation_execution')
     if session_audio:
         observe_session_audio_overdue(queue, now or _now())
+    if collection in (ERASURE_COLLECTION, PARTIAL_ERASURE_COLLECTION):
+        observe_erasures_overdue(queue, now or _now())
     return rows
 
 
@@ -293,11 +311,16 @@ def lease_held(row: dict[str, Any], *, now: datetime | None = None) -> bool:
     return lease_until is not None and lease_until > (now or _now())
 
 
+def dispatch_generation(row):
+    # Chunk-only handlers see generation zero and acknowledge an originals task as superseded.
+    return int(row.get('original_generation' if row.get('originals') else 'generation') or 0)
+
+
 def next_purge_generation(snapshot: Any, row: dict[str, Any]) -> int:
     # A completed obligation can be recreated at the same path while Tasks still
     # reserves its name. Use the server version, including for sealed followers.
     elapsed = snapshot.update_time - datetime(1970, 1, 1, tzinfo=timezone.utc)
-    return max(int(row.get('generation') or 0) + 1, elapsed // timedelta(microseconds=1))
+    return max(dispatch_generation(row) + 1, elapsed // timedelta(microseconds=1))
 
 
 def _redrive_delay(attempts: int) -> timedelta:
@@ -326,13 +349,15 @@ def claim_dispatch(
         if due is None or due > current or (lease_until is not None and lease_until > current):
             return None
         generation = (
-            next_purge_generation(snapshot, row) if collection == COLLECTION else int(row.get('generation') or 0) + 1
+            next_purge_generation(snapshot, row)
+            if collection == COLLECTION or row.get('originals')
+            else int(row.get('generation') or 0) + 1
         )
         attempts = int(row.get('attempts') or 0) + 1
         transaction.update(
             ref,
             {
-                'generation': generation,
+                ('original_generation' if row.get('originals') else 'generation'): generation,
                 'attempts': attempts,
                 **_schedule(row, current + _redrive_delay(attempts)),
                 'dispatched_at': current,
@@ -367,7 +392,7 @@ def defer(
         if not snapshot.exists:
             return
         row = snapshot.to_dict() or {}
-        if generation is not None and int(row.get('generation') or 0) != generation:
+        if generation is not None and dispatch_generation(row) != generation:
             return
         if observed is not None:
             if _arm(row) != _arm(observed) or lease_held(row, now=now):
@@ -378,6 +403,8 @@ def defer(
                 outcome = DISPATCHED if row.get('post_window') is True else outcome
             if _scheduled_at(row) != expected or row.get('last_outcome') != outcome:
                 return
+        if row.get('originals') and ('original_due' not in row or not row.get('dispatched_at')):
+            return
         transaction.update(ref, _schedule(row, (now or _now()) + timedelta(seconds=seconds)))
 
     _in_transaction(client, body)
@@ -468,7 +495,16 @@ def finish_run(
 
     ``release_batch`` completes the job alone: its batch was not covered, so those jobs fall due again.
     """
-    if outcome not in {'completed', 'held', 'failed', 'checkpointed', 'busy', 'artifact_pending'}:
+    if outcome not in {
+        'completed',
+        'held',
+        'held_merge',
+        'hop_limit',
+        'failed',
+        'checkpointed',
+        'busy',
+        'artifact_pending',
+    }:
         if collection != COLLECTION or outcome != TRANSACTION_TOO_BIG:
             raise ValueError('invalid purge outcome')
     client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -990,22 +1026,30 @@ def run_erasure_job(
     job: str,
     generation: int,
     *,
-    erase: Callable[[str, str, list[str]], None],
+    erase: Callable[..., None],
+    hide: Callable[[str, str], None] | None = None,
     firestore_client: Any = None,
+    collection: str = ERASURE_COLLECTION,
 ) -> str:
-    """Erase one accepted delete: the request's own cascade, serially under the account gate.
+    """Erase one accepted or interrupted delete as its request would, serially under the account gate.
 
     ``erase(uid, conversation_id, audio_source_ids)`` acquires the gate (its
     acquisition re-checks the hold and refuses an account wipe's gate) and raises
     when it cannot. The cascade is idempotent, so a duplicate or superseded run
     only repeats finished steps behind the same gate. Raises on a retryable failure.
+
+    ``hide(uid, conversation_id)`` runs when a legal hold keeps the delete from erasing. The hold can be newer
+    than the accepted delete, or the request could not hide everything itself. It repeats at every check of the hold.
     """
+    from database.conversation_tombstones import HeldMerge, MergeDepthExceeded, source_list
+
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    claim, row, token = begin_run(job, generation, firestore_client=client, collection=ERASURE_COLLECTION)
+    claim, row, token = begin_run(job, generation, firestore_client=client, collection=collection)
     if claim != 'run' or row is None or token is None:
         return claim
     uid, conversation_id = str(row['uid']), str(row['conversation_id'])
-    audio_source_ids = row.get('audio_source_ids') or []
+    audio_source_ids = []
+    options = {'retract_memories': True} if row.get('retract_memories') is True else {}
 
     def finish(outcome: str, *, erased_audio_source_ids: list[str] | None = None) -> bool:
         return finish_run(
@@ -1014,11 +1058,12 @@ def run_erasure_job(
             token,
             outcome,
             firestore_client=client,
-            collection=ERASURE_COLLECTION,
+            collection=collection,
             erased_audio_source_ids=erased_audio_source_ids,
         )
 
     try:
+        audio_source_ids = source_list(row.get('audio_source_ids'))
         tombstone = client.collection('users').document(uid).collection(TOMBSTONES).document(conversation_id)
         if not tombstone.get().exists:
             # Account deletion supersedes: the wipe removed the subtree, tombstone included.
@@ -1031,7 +1076,7 @@ def run_erasure_job(
             finish('held')
             return 'held'
         try:
-            erase(uid, conversation_id, [str(source) for source in audio_source_ids])
+            erase(uid, conversation_id, [str(source) for source in audio_source_ids], **options)
         except (LegalHoldActive, CanonicalApplyAccountDeletionBlocked):
             raise
         except Exception as error:
@@ -1045,10 +1090,22 @@ def run_erasure_job(
             logger.info('conversation erasure waiting for the account gate job=%s', job)
             finish('busy')
             return 'busy'
-    except (LegalHoldActive, CanonicalApplyAccountDeletionBlocked):
+    except (LegalHoldActive, CanonicalApplyAccountDeletionBlocked) as refusal:
         # Stays hidden (tombstone + deleted row) and retained; rechecked hourly.
+        if hide is not None and isinstance(refusal, LegalHoldActive):
+            try:
+                hide(uid, conversation_id)
+            except BaseException:
+                _finish_failed(finish)
+                raise
         finish('held')
         return 'held'
+    except MergeDepthExceeded:
+        finish('hop_limit')
+        raise
+    except HeldMerge:
+        finish('held_merge')
+        raise
     except BaseException:
         _finish_failed(finish)
         raise
@@ -1063,6 +1120,8 @@ __all__ = [
     'COLLECTION',
     'DISPATCHED',
     'ERASURE_COLLECTION',
+    'INTERRUPTED_DELETE_SECONDS',
+    'PARTIAL_ERASURE_COLLECTION',
     'SESSION_AUDIO_COLLECTION',
     'RunProgress',
     'RunSuperseded',

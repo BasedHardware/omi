@@ -69,8 +69,10 @@ func registeredUnits() registry {
 			"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
 			"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}"),
 		full((*batch).sessions),
+		full((*batch).createCandidate),
 		mixed((*batch).chats, "/v2/desktop/messages", "/v2/desktop/messages/reconcile"),
 		mixed((*batch).conversations),
+		full((*batch).convwrite),
 		readUnit(desktop.Declaration(), (*batch).desktop),
 		readUnit(adminopstail.PromptsDeclaration(), (*batch).desktopPrompts),
 		full((*batch).developerCards),
@@ -79,22 +81,38 @@ func registeredUnits() registry {
 		mixed((*batch).folders),
 		mixed((*batch).goals),
 		mixed((*batch).insights),
+		full((*batch).integrationCallback),
+		full((*batch).integrationURL),
+		full((*batch).integrationWrites),
 		full((*batch).integrations),
 		readUnit(mcpoauth.HostedReads(nil, nil, "", false), (*batch).mcpHosted, mcpoauth.WaitPath),
 		readUnit(mcpoauth.MetadataDeclaration(), (*batch).mcpMetadata),
 		reads((*batch).memories),
+		full((*batch).memoryHistory),
+		full((*batch).memoryList),
+		full((*batch).memorySearch),
+		full((*batch).pendingWork),
 		full((*batch).phone),
-		full((*batch).pilot),
 		reads((*batch).review),
 		mixed((*batch).frames, "/v1/conversations/{conversation_id}/shared/screenshots"),
+		mixed((*batch).speakers, "/v3/speech-profile/status"),
 		readUnit(transcribehttp.AvailabilityDeclaration(), (*batch).sttAvailability),
 		mixed((*batch).tasks, "/v1/staged-tasks"),
+		full((*batch).staging),
 		reads((*batch).heldManifest),
 		receiptsWait(),
 		statusPoll(),
 		full((*batch).syncUpload),
+		full((*batch).taskAsana),
+		full((*batch).taskAttribution),
+		full((*batch).taskCallback),
+		full((*batch).taskClickUp),
+		full((*batch).taskContext),
 		readUnit(taskintegrations.ReadsDeclaration(), (*batch).taskIntegrationReads),
+		full((*batch).taskOAuth),
 		taskPresence(),
+		full((*batch).taskProvider),
+		full((*batch).taskSettings),
 		mixed((*batch).telemetry),
 		readUnit(updates.Declaration(), (*batch).updates,
 			"/v2/firmware/latest", "/v2/firmware/stable", "/v2/firmware/version",
@@ -106,7 +124,10 @@ func registeredUnits() registry {
 		full((*batch).notifications),
 		mixed((*batch).users, "/v1/users/language", "/v1/users/transcription-preferences"),
 		full((*batch).userAudio),
+		full((*batch).workIntents),
+		full((*batch).workstreamDetail),
 		full((*batch).workstreams),
+		full((*batch).xAccount),
 	}
 }
 
@@ -243,15 +264,14 @@ func (d UnitDescriptor) selectFor(mode SelectionMode, writes map[RouteKey]bool) 
 
 // narrow selects a unit for ModeRoutes. A unit owning no listed route is the read-only
 // selection. A unit owning one is built with full wiring and binds only its listed
-// routes and its read-only-eligible routes. pilot (a parity fixture that persists
-// nothing) and DELETE routes are never listed.
+// routes and its read-only-eligible routes. DELETE routes are never listed.
 func (d UnitDescriptor) narrow(writes map[RouteKey]bool) (UnitDescriptor, int, error) {
 	var keep []apix.Route
 	listed := 0
 	for _, r := range d.Declaration.Routes {
 		switch {
 		case writes[RouteKey{r.Method, r.Pattern}]:
-			if d.Declaration.Name == "pilot" || r.Method == http.MethodDelete {
+			if r.Method == http.MethodDelete {
 				return UnitDescriptor{}, 0, fmt.Errorf("%s: %s %s cannot be served writable", d.Declaration.Name, r.Method, r.Pattern)
 			}
 			listed++

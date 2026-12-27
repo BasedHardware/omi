@@ -44,6 +44,7 @@ from config.conversations_v3 import (
     bounded_pending_enabled,
     outline_tail_bleed_guard_enabled,
     outline_policy,
+    released_audio_purge_paused,
     DEFAULT_BOUNDARY_SECONDS,
     HISTORICAL_SITDOWN_TIMING,
     SPEECH_LANDED_FIELD,
@@ -63,6 +64,7 @@ from config.conversations_v3 import (
 from utils.conversations.v3.triggers import enqueue, changed, enqueue_memory
 from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
+from config.firestore_size_limit import firestore_size_limit
 from database.account_deletion_marker import get_user_deletion_wipe_status
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations_v3_row_codec import ESTIMATE_MARK
@@ -82,6 +84,7 @@ from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_fi
 from utils.conversations.v3 import adoption, silent_finish
 from utils.sync.custody_keep_metrics import record_custody_cohort_signal
 from utils.conversations.v3 import (
+    park_observation,
     card_trace,
     wake_attribution,
     Conflict,
@@ -175,20 +178,25 @@ def redacted_cause(error):
     if cause is None:
         return detail or '-'
     text = str(cause)
-    # Pure string checks on store's size markers (no store call): this runs on the event loop.
-    big = store.DOCUMENT_TOO_LARGE in text or all(m in text for m in store.PROPERTY_TOO_LARGE)
-    kind = 'document' if big else 'request' if store.REQUEST_TOO_LARGE in text else None
+    kind = firestore_size_limit(text)  # pure string checks: this runs on the event loop
     if not kind:
         return ' '.join(filter(None, (type(cause).__name__, detail)))
     sizes = ','.join(n.replace(',', '') for n in re.findall(r'(\d[\d,]*) bytes', text)) or '-'
     return ' '.join(filter(None, (f'{type(cause).__name__} limit={kind} bytes={sizes}', detail)))
 
 
-def _count_blocked(reason, since, on_open):
+def _observe_recent_park(reason, recordings):
+    if park_observation.recent_speech(recordings, datetime.now(timezone.utc)):
+        metrics.RECENT_SPEECH_BLOCKED.labels(reason).inc()
+
+
+def _count_blocked(reason, since, on_open, recordings):
     # An open skips the backoff: left out, or one person who opens the app often would count as several.
     counts = since and not on_open and reason != 'account_deletion'
     day = counts and datetime.now(timezone.utc) - since >= timedelta(days=1)
     metrics.safe_metric(lambda: metrics.BLOCKED.labels(reason, 'over_a_day' if day else 'under_a_day').inc())
+    if counts:
+        metrics.safe_metric(lambda: _observe_recent_park(reason, recordings))
 
 
 def _record_account_deletion_blocked(report):
@@ -616,10 +624,10 @@ _SIZE_ERROR_DOCUMENT = re.compile(r"/documents/users/[^/]+/conversations/([^/'\"
 def size_error_document(error):
     """The conversation id a Firestore document-size rejection names, or None. Never logged: it holds ids.
 
-    Pure string checks on store's size marker (no store call): this runs on the event loop.
+    Pure string checks: this runs on the event loop.
     """
     text = str(error) if error is not None else ''
-    match = _SIZE_ERROR_DOCUMENT.search(text) if store.DOCUMENT_TOO_LARGE in text else None
+    match = _SIZE_ERROR_DOCUMENT.search(text) if firestore_size_limit(text) == 'document' else None
     return match.group(1) if match else None
 
 
@@ -721,6 +729,30 @@ def _quarantine_park(error, pending_limit, page, *, uid=None):
     # ... or one whose load pulled set-aside heads back in: record_blocked ends their hold.
     pulled = error.pulled if filtering else ()
     return {'pulled': pulled} if pulled else {}
+
+
+async def _record_park(uid, token, error, reason, pending_limit, page, recordings, *, on_open, derive):
+    since = None
+    if not derive:
+        # A backfill conflict must not park the owner's live builder.
+        evidence = await run_blocking(db_executor, _quarantine_park, error, pending_limit, page, uid=uid)
+        if not on_open and reason in ('document_too_large', 'request_too_large'):
+            commit, indirect = getattr(error, 'size_commit', None), evidence.get('size_head')
+            metrics.safe_metric(
+                lambda: evidence.update(
+                    rejected_kind=park_observation.rejected_kind(
+                        reason, commit, size_error_document(error.__cause__), indirect
+                    )
+                )
+            )
+        if not on_open and reason != 'account_deletion':
+            metrics.safe_metric(
+                lambda: evidence.update(
+                    speech_finish=park_observation.speech_finish(recordings, datetime.now(timezone.utc))
+                )
+            )
+        since = await run_blocking(db_executor, store.record_blocked, uid, token, reason, on_open=on_open, **evidence)
+    _count_blocked(reason, since, on_open, recordings)
 
 
 def _lane_without_seed(options, page):
@@ -901,7 +933,12 @@ async def _outlines_by_lines(
             if matched_key is not None:
                 preview = unmatched_previews.pop(matched_key)
                 consumed_previews.add(matched_key)
+        # Growth reuse saves the longer transcript's key but keeps the original paid line count.
         asked = group['outline_ready'] or on_open
+        refresh_hit = None
+        if asked and reuse and hit and group.get('finished') and outline_tail_bleed_guard_enabled():
+            if 0 < (hit.get('c_lines') or 0) < len(group['lines']):
+                refresh_hit, hit, preview = hit, None, None
         preview_fields = {}
         if pre_pairing_quarantine.group_quarantined(group, recordings, quarantine_anchor):
             entries = [dict(PLACEHOLDER_OUTLINE)]
@@ -954,6 +991,18 @@ async def _outlines_by_lines(
             evidence.visited(False)
             continue
         evidence.visited(not hit and preview is None and asked)
+        if refresh_hit and any(entry.get('_outline_failed') for entry in entries):
+            # Keep the paid baseline and its preview until a refresh succeeds under the same attempt cap.
+            record_fallback(
+                component='conversations_v3',
+                from_mode='outline_refresh',
+                to_mode='stored_outline',
+                reason='unavailable',
+                outcome='degraded',
+            )
+            outlines.append(refresh_hit['entries'])
+            cache.append(refresh_hit)
+            continue
         outlines.append(entries)
         if hit and hit.get('settled'):
             # Keep synthetic card text out of exact-key and preview hits on later passes.
@@ -1705,7 +1754,7 @@ async def _plan_projection(
                 if not derive:
                     await effect(partial(enqueue, source='self_transcribing', at=now + timedelta(minutes=1)), uid)
             first_finish = not was_ended or (prior or {}).get('tile_state') == 'transcribing'
-            if ended and not waiting and first_finish and not quarantined_row:
+            if ended and not quarantined_row and (first_finish and not waiting or quiet_late.first_owed(row, prior)):
                 quiet_late.mark(row, prior, recordings, now)
             if ended and not waiting and needs_processing and not quarantined_row:
                 if outline_recovered:
@@ -1923,6 +1972,7 @@ async def reconcile(
     key = store.BACKFILL_LEASE if derive else 'builder'
     blocked = None
     parked = None
+    recordings = {}  # A failed load may leave no speech witness.
     moved = set()
     deferred: dict[str, datetime] = {}
     # Experiment lean_builder_pass (the live builder only): the same pass with fewer database round trips.
@@ -2455,21 +2505,17 @@ async def reconcile(
                 )
             )
             report['blocked_reason'] = reason
-            since = None
-            if not derive:
-                # A backfill conflict must not park the owner's live builder.
-                since = await run_blocking(
-                    db_executor,
-                    store.record_blocked,
-                    uid,
-                    token,
-                    reason,
-                    on_open=on_open,
-                    **await run_blocking(
-                        db_executor, _quarantine_park, error, bounded_pending_limit, unlocked_page, uid=uid
-                    ),
-                )
-            _count_blocked(reason, since, on_open)
+            await _record_park(
+                uid,
+                token,
+                error,
+                reason,
+                bounded_pending_limit,
+                unlocked_page,
+                recordings,
+                on_open=on_open,
+                derive=derive,
+            )
             blocked = reason
             primary_failed = False
     except BaseException as error:
@@ -2632,7 +2678,7 @@ def _commit(
     except InvalidArgument as error:
         # A document over Firestore's 1 MiB limit, or a commit request over its payload limit, fails the
         # same way on every retry; park the owner instead of cycling the shared queue with 500s.
-        kind = store.size_error(error)
+        kind = firestore_size_limit(error)
         if kind == 'document':
             conflict = Conflict('document_too_large')
             # What the rejected commit wrote, for the size quarantine's attribution.
@@ -3261,6 +3307,9 @@ async def sweep():
         ('transcript_parts', partial(_sweep_transcript_parts, now)),
         ('memory', partial(memory.redrive_pending, client, now)),
     ):
+        if phase == 'audio_purges' and released_audio_purge_paused():
+            recovery_sweep.paused(phase)
+            continue
         failures += await recovery_sweep.run_phase(phase, run)
     if failures:
         raise SweepIncomplete(f'v3 sweep finished with {failures} failures')
@@ -3320,8 +3369,9 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
                 return
             failed = False
             try:
-                if await _process_leased(uid, row, token) == DELETION_WAIT:
-                    counts[DELETION_WAIT] = counts.get(DELETION_WAIT, 0) + 1
+                result = await _process_leased(uid, row, token)
+                if result == DELETION_WAIT or (result == NOT_BEGUN and not policy.awaiting_end_transcript(row)):
+                    counts[result] = counts.get(result, 0) + 1
                     return
             except models.BackfillNotesDeletionBlocked:
                 counts['account_deletion'] = 1
@@ -3334,12 +3384,14 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
                 writers.settle_backfill_processing,
                 uid,
                 row['id'],
+                token=token,
+                revision=row.get('sync_content_revision'),
                 failed=failed,
                 max_attempts=BACKFILL_NOTES_ATTEMPTS,
             )
         finally:
             await run_blocking(db_executor, leases.release, uid, 'summary-' + row['id'], token)
-        counts[{'settled': 'processed', 'absent': 'processed', 'failed': 'failed', 'retry': 'retry'}[outcome]] += 1
+        counts['processed' if outcome in ('settled', 'absent') else outcome] += 1
 
     for start in range(0, len(rows), concurrency):
         if (
@@ -3397,16 +3449,23 @@ def purge_audio(uid, rid):
     idempotent and the pending bit clears last.
     """
     _assert_erasure_permitted(uid)
-    go_sources = store.go_purge_sources(uid, rid)
-    if not all([batch_go_privacy.close_conversation(uid, source) for source in sorted(go_sources)]):
-        metrics.AUDIO_PURGES.labels('go_waiting').inc()
-        raise AudioPurgeGoWaiting('Go Batch has unfinished speech for the recording')
-    claim = store.claim_audio_purge(
-        uid,
-        rid,
-        defer_intake_purge=cloud_tasks.is_conversation_batch_purge_dispatch_configured(),
-        go_closed=go_sources,
-    )
+    from database.conversation_tombstones import MergeDepthExceeded
+
+    try:
+        go_sources = store.go_purge_sources(uid, rid)
+        if not all([batch_go_privacy.close_conversation(uid, source) for source in sorted(go_sources)]):
+            metrics.AUDIO_PURGES.labels('go_waiting').inc()
+            raise AudioPurgeGoWaiting('Go Batch has unfinished speech for the recording')
+        claim = store.claim_audio_purge(
+            uid,
+            rid,
+            defer_intake_purge=cloud_tasks.is_conversation_batch_purge_dispatch_configured(),
+            go_closed=go_sources,
+        )
+    except MergeDepthExceeded:
+        # Both the preflight and the transaction follow redirects. Leave the pending bit set.
+        metrics.AUDIO_PURGES.labels('hop_limit').inc()
+        return
     if not claim:
         return
     if claim.custody_invalidated:
@@ -3442,7 +3501,7 @@ def purge_audio(uid, rid):
             # each donor's own prefixes, then their canonical packs with the recording's.
             for donor in claim.donor_ids:
                 storage.delete_conversation_audio_files(uid, donor)
-            packs = {'source_ids': list(claim.donor_ids)} if claim.donor_ids else {}
+            packs: dict[str, Any] = {'source_ids': list(claim.donor_ids)} if claim.donor_ids else {}
             storage.delete_privacy_conversation_audio(uid, rid, **packs)
     except legal_holds.LegalHoldActive:
         metrics.AUDIO_PURGES.labels('held').inc()

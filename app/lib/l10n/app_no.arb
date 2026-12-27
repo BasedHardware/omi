@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "Om: {title}",
     "askAboutThisConversation": "Spør om dette",
     "sendRawAudioToOmi": "Send rå lyd til Omi",
-    "sendRawAudioToOmiDescription": "Slå av for å hindre at rå lyd sendes til Omi. Transkripsjoner og data som skyfunksjoner trenger, kan fortsatt bli sendt til Omi.",
+    "sendRawAudioToOmiDescription": "Hvis du slår av dette, sendes det ikke lenger en kopi av lyden i sanntid sammen med transkripsjonen fra leverandøren din. Talespørsmål og andre funksjoner kan fortsatt sende lyd til Omi.",
     "findDevice": "Finn",
     "diagnosticsShareFailed": "Kunne ikke dele diagnostikken. Prøv igjen.",
     "appDisabledTitle": "Denne appen er deaktivert og kan ikke installeres.",
@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "Du har nå månedsabonnementet",
     "monthlyMoveMessage": "{date} ble {price} belastet, og abonnementet fornyes hver måned. Si opp i {settings}. Skriv til {email} for refusjon.",
     "trialChargeDeclinedMessage": "Omi-abonnementet ditt startet ikke. Oppdater kortet ditt for å slå det på.",
+    "paymentDeclinedKeepPlanMessage": "Oppdater kortet for å beholde {plan}",
     "paymentDeclinedMessage": "Oppdater kortet for å få {plan} tilbake",
     "hasLinkedTasksLabel": "Har tilknyttede oppgaver",
     "hasTasksFilter": "Med oppgaver",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Webhook-URL-en ble avvist",
     "pendantButtonTestStatus": "Webhook returnerte {code}",
     "pendantButtonTestRateLimited": "For mange tester. Vent ett minutt og prøv igjen.",
-    "pendantButtonTestFailed": "Kunne ikke sende testen. Prøv igjen."
+    "pendantButtonTestFailed": "Kunne ikke sende testen. Prøv igjen.",
+    "updatePaymentMethod": "Oppdater betalingsmetode"
 }

@@ -10477,7 +10477,7 @@
     "chatScopeAbout": "O: {title}",
     "askAboutThisConversation": "Vprašaj o tem",
     "sendRawAudioToOmi": "Pošiljaj neobdelan zvok v Omi",
-    "sendRawAudioToOmiDescription": "Izklopite, da preprečite pošiljanje neobdelanega zvoka v Omi. Prepisi in podatki, potrebni za funkcije v oblaku, se lahko še vedno pošiljajo v Omi.",
+    "sendRawAudioToOmiDescription": "Če to izklopite, se kopija zvoka v živo ne bo več pošiljala skupaj s prepisom vašega ponudnika. Glasovna vprašanja in druge funkcije lahko še vedno pošiljajo zvok v Omi.",
     "findDevice": "Poišči",
     "diagnosticsShareFailed": "Diagnostike ni bilo mogoče deliti. Poskusi znova.",
     "appDisabledTitle": "Ta aplikacija je onemogočena in je ni mogoče namestiti.",
@@ -12092,6 +12092,7 @@
     "monthlyMoveTitle": "Zdaj imate mesečni paket",
     "monthlyMoveMessage": "{date} je bilo zaračunano {price}, paket se obnavlja mesečno. Prekličite v {settings}. Za vračilo pišite na {email}.",
     "trialChargeDeclinedMessage": "Vaš paket Omi se ni začel. Posodobite kartico, da ga vklopite.",
+    "paymentDeclinedKeepPlanMessage": "Posodobite kartico, da obdržite {plan}",
     "paymentDeclinedMessage": "Posodobite kartico, da znova dobite {plan}",
     "hasLinkedTasksLabel": "Ima povezane naloge",
     "hasTasksFilter": "Z nalogami",
@@ -12957,5 +12958,6 @@
     "pendantButtonTestUrlRejected": "Zavrnjen URL webhooka",
     "pendantButtonTestStatus": "Webhook je vrnil {code}",
     "pendantButtonTestRateLimited": "Preveč testov. Počakajte minuto in poskusite znova.",
-    "pendantButtonTestFailed": "Pošiljanje testa ni uspelo. Poskusite znova."
+    "pendantButtonTestFailed": "Pošiljanje testa ni uspelo. Poskusite znova.",
+    "updatePaymentMethod": "Posodobi način plačila"
 }

@@ -27,7 +27,7 @@ from typing import (
 )
 from uuid import UUID
 
-from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON, is_pre_pairing_quarantined
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined, is_withheld
 
 from fastapi import HTTPException
 from google.cloud.firestore_v1 import FieldFilter, transactional
@@ -575,6 +575,8 @@ class CanonicalMemoryBackend:
             "device_scope_request": device_scope_request,
             "item_filter": item_filter,
         }
+        if (marker_budget := budget or mcp_keyword_budget.get()) is not None:
+            search_kwargs["marker_budget"] = marker_budget
         if owner_summary:
             search_kwargs["owner_summary"] = True
         if similarity_ranked:
@@ -2874,8 +2876,7 @@ class MemoryService:
                     budget=budget,
                     **options,
                 )
-                # The merge can finish after its last budget check. With no RPC
-                # headroom the checkable prefix ends at the first linked row.
+                # If the merge used the last RPC headroom, stop before the first linked row.
                 if developer_budget is not None and developer_budget.remaining_seconds <= LIST_READ_MIN_RPC_SECONDS:
                     developer_budget.mark_exhausted('deadline')
                 prefix = _checkable_memory_prefix(rows, budget)
@@ -2883,8 +2884,7 @@ class MemoryService:
             except ConversationMarkersUnavailable:
                 if developer_budget is None:
                     raise
-                # The verifier already owns retries. Never replay the scan or
-                # advance past the first row with unknown visibility.
+                # The verifier owns retries. Stop at the first unknown row without replaying the scan.
                 developer_budget.mark_partial()
                 for memory in prefix:
                     if any(memory_conversation_ids(memory)):
@@ -2900,6 +2900,8 @@ class MemoryService:
             if end == maximum:
                 if budget is not None:
                     budget.mark_partial()
+                else:
+                    mark_search_incomplete()
                 break
             scanned = end
             end = self._next_historical_scan_limit(end, step=target - len(visible))
@@ -4059,16 +4061,6 @@ class MemoryService:
         return item.status == MemoryItemStatus.hidden or row.invalid_at is not None or row.superseded_by is not None
 
     @staticmethod
-    def _is_quarantined_or_suppressed_item(item: MemoryItem) -> bool:
-        promotion = getattr(item, 'promotion', None) or {}
-        return (
-            promotion.get(QUARANTINE_FIELD) is True
-            or promotion.get('home_hidden_reason') == QUARANTINE_REASON
-            or promotion.get('suppressed') is True
-            or promotion.get('hidden') is True
-        )
-
-    @staticmethod
     def _is_quarantined_or_suppressed_memory(row: Any) -> bool:
         if is_pre_pairing_quarantined(row):
             return True
@@ -4110,7 +4102,7 @@ class MemoryService:
                 canonical_ids.add(item.memory_id)
                 if item.source_state in {SourceState.tombstoned, SourceState.purged}:
                     continue
-                if self._is_quarantined_or_suppressed_item(item):
+                if is_withheld(item):
                     continue
                 if item.tier == MemoryTier.archive and not archive_explicit:
                     continue

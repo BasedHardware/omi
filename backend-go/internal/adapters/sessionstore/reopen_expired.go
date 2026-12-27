@@ -18,7 +18,7 @@ import (
 // stopped before its deadline failed for another reason. A privacy refusal leaves
 // the staged copy due for cleanup, or already gone, whenever it came. Journal and
 // held-backfill audio has its own handback. One set aside as already recorded stays closed.
-const expiredHold = `(c.state='failed' AND c.settled_at>=c.allowance_deadline AND c.authorized_at IS NULL AND c.result IS NULL
+const expiredHold = `(c.state='failed' AND NOT ` + finalTry + ` AND c.settled_at>=c.allowance_deadline AND c.authorized_at IS NULL AND c.result IS NULL
 	AND c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL AND c.staging_purge_if_refused_at IS NULL
 	AND NOT COALESCE(c.metadata ?| ` + serverHeldKeys + `,false) AND NOT ` + alreadyRecorded + `)`
 

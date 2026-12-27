@@ -179,6 +179,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/delete_leftovers.py:collection": {
+    "policy": "storage",
+    "reason": "Daily count of deletion records whose row is still stored. Reads only the deleted, recording and merge fields and returns totals."
+  },
   "backend/database/finalization_tasks.py:collection": {
     "policy": "storage",
     "reason": "Check owner-scoped finalization and deletion metadata in the task capture transaction before consuming its pending marker."
@@ -234,6 +238,10 @@
   "backend/database/mcp_conversation_pages.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
+  },
+  "backend/database/merged_sources.py:collection": {
+    "policy": "storage",
+    "reason": "Deletion custody: decides whether a listed source still belongs to the conversation being erased, and marks it in the same transaction. Reads only deletion and merge fields, scoped to the owner; returns no content."
   },
   "backend/database/mobile_batch_guard.py:collection": {
     "policy": "storage",
@@ -627,6 +635,10 @@
     "policy": "operator",
     "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
   },
+  "backend/scripts/hide_deleted_conversations.py:collection": {
+    "policy": "operator",
+    "reason": "Explicit offline repair/operator tool; no product read surface."
+  },
   "backend/scripts/home_health_worker.py:collection_group": {
     "policy": "operator",
     "reason": "Bounded diagnostic of raw batch capture cohorts using a field mask; emits aggregate Home symptoms only."
@@ -935,6 +947,10 @@
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
+  "backend/utils/conversations/task_dates.py:collection": {
+    "policy": "storage",
+    "reason": "The owner-scoped task transaction reads only deletion, discard and merge flags before asking for or saving a spoken date."
+  },
   "backend/utils/conversations/transcript_chunks.py:get_conversations_by_id": {
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
@@ -1019,6 +1035,10 @@
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
+  "backend/utils/enrichment/tail_repair.py:collection": {
+    "policy": "conversations",
+    "reason": "The retry transaction reads the marked conversation by exact owner and ID, rechecks the tombstone and owner epoch, and rejects recording and v3-derived rows."
+  },
   "backend/utils/enrichment/unpark.py:collection": {
     "policy": "conversations",
     "reason": "The unpark transaction reads the conversation by exact ID after validating the user and conversation IDs against the outbox row key."
@@ -1095,6 +1115,14 @@
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
+  "backend/utils/conversations/teaching_placement.py:get_conversation": {
+    "policy": "both",
+    "reason": "Source check for voice teaching, used when the selected row has no version. Compares lifecycle, claims, cuts and blocks with that row and returns nothing to a caller."
+  },
+  "backend/utils/conversations/teaching_placement.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Source check for voice teaching. Field-masked to lifecycle, claims, cuts and blocks: reads no title, summary or transcript and returns nothing to a caller."
+  },
   "backend/utils/speaker_identification.py:get_conversation": {
     "policy": "both",
     "reason": "Explicit capture, audio, recording, sync or finalization metadata exception; recording processing has a no-model exit."
@@ -1106,6 +1134,10 @@
   "backend/utils/speaker_tag_prompts/service.py:get_conversation": {
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
+  },
+  "backend/utils/support/early_recordings.py:collection": {
+    "policy": "operator",
+    "reason": "Support operator command for early recordings (scripts/support/ops.py and the support API): counts one account's marked rows, takes the mark off the rows a list names and the cards made only from them, or puts it back. Field-masked: reads no title, summary or transcript."
   },
   "backend/utils/support/retention.py:collection": {
     "policy": "operator",
@@ -1254,6 +1286,10 @@
   "backend/utils/conversations/merge_conversations.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "reason": "Merge custody, scoped to the owner: the Go session binding decides whether a merged source keeps its redirect, and a merged source's donors and folder are read without its transcript. Never returned on product reads."
+  },
+  "backend/utils/speech_profile_deletion.py:collection": {
+    "policy": "both",
+    "reason": "Owner-scoped by-id read of only the deletion and merge fields of a merged source. Decides whether a voice sample cut from it is forgotten with the merged conversation. Never returned on product reads."
   },
   "backend/database/conversation_sources.py:collection": {
     "policy": "both",

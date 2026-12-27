@@ -9725,7 +9725,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'כבו כדי למנוע שליחת שמע גולמי ל-Omi. תמלילים ונתונים הדרושים לתכונות הענן עדיין עשויים להישלח ל-Omi.';
+      'כיבוי האפשרות מפסיק את שליחת עותק השמע בזמן אמת לצד התמלול מהספק שלך. שאלות קוליות ותכונות אחרות עדיין יכולות לשלוח שמע אל Omi.';
 
   @override
   String get findDevice => 'איתור';
@@ -15168,6 +15168,11 @@ class AppLocalizationsHe extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'התוכנית שלך ב-Omi לא התחילה. עדכן את הכרטיס כדי להפעיל אותה.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'עדכנו את הכרטיס כדי להמשיך ליהנות מ־$plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'עדכנו את הכרטיס כדי לקבל שוב את $plan';
   }
@@ -18251,4 +18256,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'לא ניתן היה לשלוח את הבדיקה. נסה שוב.';
+
+  @override
+  String get updatePaymentMethod => 'עדכון שיטת תשלום';
 }
