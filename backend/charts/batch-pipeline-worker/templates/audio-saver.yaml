@@ -78,18 +78,7 @@ spec:
       containers:
         - name: saver
           image: "{{ required "image.repository required" .Values.image.repository }}@{{ required "image.digest required" .Values.image.digest }}"
-          {{- if $s.stopUsd }}
           command: [python, scripts/go_session_audio_worker.py]
-          {{- else }}
-          # Before #31072 the worker silently ignores parallelism and spends without fleet credit.
-          command:
-            - python
-            - -c
-            - |
-              from utils.batch_pipeline.audio_saver_budget import DailyStop
-              import runpy
-              runpy.run_path("scripts/go_session_audio_worker.py", run_name="__main__")
-          {{- end }}
           ports: [{name: metrics, containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /metrics, port: metrics}

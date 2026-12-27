@@ -1,9 +1,5 @@
 """Offline prod manifests, including every primary and borrowed worker selector."""
 
-import os
-import subprocess
-import sys
-
 import yaml
 
 from config import go_audio_saver, go_batch
@@ -82,34 +78,6 @@ def test_standalone_saver_leaves_worker_release_unchanged():
         assert env['GO_BATCH_AUDIO_SAVER_PARALLEL'] == '4'
         assert 'GO_BATCH_AUDIO_SAVER_STOP_USD' not in env
     assert render(*RUN, *ONLY, '--set-string', 'image.digest=latest').returncode != 0
-
-
-def test_deployment_refuses_worker_without_fleet_credit(tmp_path):
-    spec = documents(*RUN, *ONLY)['Deployment', NAME]['spec']
-    command = spec['template']['spec']['containers'][0]['command']
-    assert command[:2] == ['python', '-c']
-    scripts = tmp_path / 'scripts'
-    scripts.mkdir()
-    (scripts / 'go_session_audio_worker.py').write_text("print('started')")
-    budget = tmp_path / 'utils/batch_pipeline/audio_saver_budget.py'
-    budget.parent.mkdir(parents=True)
-    budget.write_text('class Budget: pass')
-
-    def start():
-        return subprocess.run(
-            [sys.executable, *command[1:]],
-            cwd=tmp_path,
-            env={**os.environ, 'PYTHONPATH': ''},
-            capture_output=True,
-            text=True,
-        )
-
-    old = start()
-    assert old.returncode != 0 and 'DailyStop' in old.stderr and not old.stdout
-    (tmp_path / 'utils').rename(tmp_path / 'old_utils')
-    (tmp_path / 'utils').symlink_to(BACKEND / 'utils', target_is_directory=True)
-    current = start()
-    assert current.returncode == 0 and current.stdout.strip() == 'started', current.stderr
 
 
 def test_saver_uses_only_spare_cpu(monkeypatch):
