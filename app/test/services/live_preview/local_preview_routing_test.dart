@@ -573,10 +573,95 @@ void main() {
       expect(engine.startedLanguages, hasLength(2));
     });
 
-    test('the next connection is granted: the same recogniser goes on', () async {
+    // DeviceProvider updates the Omi once more when its details are read, on the same connection.
+    Future<void> details() async {
+      world.controller.updateRecordingDevice(omi);
+      await world.settle();
+    }
+
+    // The first recording page after the tour, left with Continue.
+    Future<void> firstRecording() async {
+      final page = PipelineActivationCapture.withProviders(
+          world.controller, ConversationProvider(isSignedIn: () => false), HomeProvider(),
+          expectDevice: true);
+      expect(await page.start(), ActivationStart.listening);
+      await world.settle();
+      await page.finish(timeout: const Duration(milliseconds: 100));
+      await world.settle();
+    }
+
+    test('connected before the tour, details read: words after it, and Continue keeps them', () async {
+      await bootHome();
+      world.controller.updateRecordingDevice(omi);
+      await connect();
+      await details();
+      world.socket!.emitServerMessage(_admitted);
+      await world.settle();
+      startTour();
+      world.deviceConnection!.emitAudio(value: 2);
+      await world.settle();
+      expectWords(false);
+      final socket = world.socket!;
+      await endTour();
+      await firstRecording();
+      expect(world.socket, same(socket));
+      expectWords(true);
+    });
+
+    test('connected during the tour, details read: words after it, and Continue keeps them', () async {
+      await bootHome();
+      world.controller.updateRecordingDevice(omi);
+      await connectInTour();
+      await details();
+      world.deviceConnection!.emitAudio(value: 2);
+      await world.settle();
+      expectWords(false);
+      final socket = world.socket!;
+      await endTour();
+      await firstRecording();
+      expect(world.socket, same(socket));
+      expectWords(true);
+    });
+
+    test('switched off and on in the tour: words after it, and Continue keeps them', () async {
+      await bootHome();
+      world.controller.updateRecordingDevice(omi);
+      await connect();
+      await details();
+      world.socket!.emitServerMessage(_admitted);
+      await world.settle();
+      startTour();
+      world.deviceConnection!.emitAudio(value: 2);
+      await world.settle();
+      world.controller.updateRecordingDevice(null, reconnectDeviceId: 'omi');
+      await world.settle();
+      await world.elapse(const Duration(seconds: 15));
+      world.controller.updateRecordingDevice(omi);
+      await connect();
+      await details();
+      world.deviceConnection!.emitAudio(value: 3);
+      await world.settle();
+      expectWords(false);
+      await endTour();
+      await firstRecording();
+      expectWords(true);
+    });
+
+    test('details read after the route changed: the words stay off', () async {
+      await bootHome();
+      world.controller.updateRecordingDevice(omi);
+      await connectInTour();
+      await SharedPreferencesUtil().saveBool('batchModeEnabled', true);
+      await details();
+      await endTour();
+      expectWords(false);
+    });
+
+    test('after a drop the recogniser restarts once and the next grant keeps it running', () async {
       await bootHome();
       await connectInTour();
       await endTour();
+      expect(engine.startedLanguages, hasLength(1));
       final first = world.socket!;
       first.emitClose(1006);
       await world.settle();
@@ -584,12 +669,16 @@ void main() {
       expect(world.socket, isNot(same(first)));
       expect(world.localPreviewRequests.last, true);
       expectWords(true);
+      // Losing the socket invalidates the old route until the new one resolves.
+      expect(engine.stops, 1);
+      expect(engine.startedLanguages, hasLength(2));
+      expect(engine.mostRunning, 1);
       world.socket!.emitServerMessage(_admitted);
       await world.settle();
       expect(world.controller.localPreviewAdmitted, true);
       expect(live.frontAdmitted, false);
       expectWords(true);
-      expect(engine.startedLanguages, hasLength(1));
+      expect(engine.startedLanguages, hasLength(2));
     });
 
     test('the next connection is refused: the words end', () async {

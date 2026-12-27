@@ -11,8 +11,9 @@ import 'dart:io' show Platform;
 import 'dart:math' show max;
 
 import 'package:collection/collection.dart';
+import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:crypto/crypto.dart' show sha256;
-import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier, debugPrint, visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1070,10 +1071,10 @@ class SharedPreferencesUtil {
   static Future<void> Function()? beforeSttRouteChange;
   late final _transcription = _TranscriptionPreference(this);
   CustomSttConfig get customSttConfig => _transcription.current;
-  bool get sttWritePending => _transcription.writePending;
+  bool get sttWritePending => sttWriting.value;
+  ValueListenable<bool> get sttWriting => _transcription.writing;
   int get sttRevision => _transcription.revision;
   Future<bool> saveCustomSttConfig(CustomSttConfig value) => _transcription.save(value);
-
   bool get useCustomStt => customSttConfig.isEnabled;
 
   /// The user chose on-device transcription (not another custom provider). Pendant audio
@@ -2230,7 +2231,10 @@ class SharedPreferencesUtil {
       }
     }
     final changed = key == 'btDevice' && _preferences?.getString(key) != value;
+    final ownerChanged = key == 'uid' && _preferences?.get(key) != value;
     final write = _preferences?.setString(key, value);
+    if (ownerChanged) LocalSttCustody.accountChanged();
+    LocalSttCustody.preferenceChanged(key);
     if (changed) _deviceChanges.add(null);
     _noteAccountBtDevice(key);
     return await write ?? false;
@@ -2238,7 +2242,11 @@ class SharedPreferencesUtil {
 
   Future<bool> saveInt(String key, int value) async => await _preferences?.setInt(key, value) ?? false;
 
-  Future<bool> saveBool(String key, bool value) async => await _preferences?.setBool(key, value) ?? false;
+  Future<bool> saveBool(String key, bool value) async {
+    final write = _preferences?.setBool(key, value);
+    LocalSttCustody.preferenceChanged(key);
+    return await write ?? false;
+  }
 
   Future<bool> saveDouble(String key, double value) async => await _preferences?.setDouble(key, value) ?? false;
 
@@ -2261,6 +2269,8 @@ class SharedPreferencesUtil {
     if (key == 'appsList' || key == 'uid') _appsListRevision++;
     if (key == 'uid') _conversationCacheReadSession++;
     final removal = _preferences?.remove(key);
+    if (key == 'uid') LocalSttCustody.accountChanged();
+    LocalSttCustody.preferenceChanged(key);
     _noteAccountBtDevice(key);
     return await removal ?? false;
   }
@@ -2272,7 +2282,9 @@ class SharedPreferencesUtil {
 
   /// [keep] (sign-out): those keys stay. The rest go one at a time, never a wipe and rewrite, so a
   /// process death part-way through never loses a kept key.
-  Future<bool> clear({Set<String> keep = const {}}) async {
+  Future<bool> clear({Set<String> keep = const {}}) => LocalSttCustody.clearAccount(() => _clear(keep));
+
+  Future<bool> _clear(Set<String> keep) async {
     final retirementClock = _retirementClock;
     _retirementClock = null;
     _conversationCacheReadSession++;

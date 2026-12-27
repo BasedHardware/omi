@@ -121,6 +121,7 @@ import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/services/wals/native_recording_directory.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_words_coordinator.dart';
+import 'package:omi/services/live_preview/live_words_route.dart';
 import 'package:omi/services/live_preview/local_preview_admission.dart';
 import 'package:omi/services/experiments/android_background_batch_journal_gate.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
@@ -322,13 +323,14 @@ class CaptureController extends ChangeNotifier
       liveCaptureSource != null &&
       (_localPreview.engineUnavailableForCapture || (localPreviewAdmitted && livePreview?.engineUnavailable == true));
 
-  // Reliability experiment vendor_recognizer_on_opened_app (lib/services/live_preview/live_words_coordinator.dart).
-  // Routing keeps reading [localPreviewAdmitted]; only what the screens show reads [liveWordsShown].
-
-  /// Live words can show: the server granted the on-phone preview, or, under the experiment, capture
-  /// is active with the app in front. Without the experiment this equals [localPreviewAdmitted].
+  /// Display only. Capture routing still uses [localPreviewAdmitted].
   bool get liveWordsShown => localPreviewAdmitted || _liveWordsInFront;
   bool _liveWordsInFront = false;
+
+  @override
+  bool get liveWordsUseCustomStt => _socket?.customSttMode == true;
+  @override
+  final liveWordsRoute = LiveWordsRoute();
 
   @override
   bool get liveWordsLeftOutByTour =>
@@ -1731,6 +1733,8 @@ class CaptureController extends ChangeNotifier
     _lastPendantPacketUs = null;
     _liveSocketIdentity = null;
     _pausedRecording = null;
+    // Device details can arrive on an already resolved connection without another route decision.
+    if (!sameCapture || !_socketRouteCurrent) liveWordsRoute.begin();
     _captureSttRevision = null;
     _mobileStandardBatch?.authorize(false);
     if (activeRecordingId case final id?) onMobileBatchCaptureEnded?.call(id);
@@ -2150,6 +2154,7 @@ class CaptureController extends ChangeNotifier
     int? deviceRevision,
     bool ensureOnly = false,
   }) async {
+    final wordsAttempt = liveWordsRoute.begin();
     Logger.debug('initiateWebsocket in capture_provider');
 
     // Batch (offline) mode: never open the realtime transcription socket. The
@@ -2221,6 +2226,7 @@ class CaptureController extends ChangeNotifier
         _socket?.language == language &&
         _socket?.codec == codec &&
         _socket?.sttConfigId == decision.socketIdentity) {
+      liveWordsRoute.resolved(wordsAttempt, decision.path);
       return _socket;
     }
     final effectiveConfig = decision.customSttConfig;
@@ -2254,6 +2260,7 @@ class CaptureController extends ChangeNotifier
       return null;
     }
     if (socket != null) {
+      liveWordsRoute.resolved(wordsAttempt, decision.path);
       _socketSttRevision[socket] = resolvedRevision;
       _openedDuringTour[socket] = refusal == LocalPreviewClientRefusal.onboarding;
     }
@@ -2262,6 +2269,7 @@ class CaptureController extends ChangeNotifier
 
   Future<void> _releaseStaleTranscriptionSocket(TranscriptSegmentSocketService socket) async {
     if (identical(_socket, socket)) {
+      liveWordsRoute.begin();
       _socket?.unsubscribe(this);
       _releaseEndBarrier();
       _socket = null;
@@ -3418,6 +3426,8 @@ class CaptureController extends ChangeNotifier
   }
 
   Future<bool> clearUserData({bool accountDeleted = false}) async {
+    liveWordsRoute.begin();
+    LocalSttCustody.accountChanged();
     _micIntent++;
     _retireConversationClosures(accountChanged: true);
     _sessionStartSeconds = 0;
@@ -3804,6 +3814,7 @@ class CaptureController extends ChangeNotifier
         _backgroundSocketHealth.closed(_preferences.uid, id, background: _socketHealthBackground);
       }
     }
+    liveWordsRoute.begin();
     final closedGeneration = ++_socketEventGeneration;
     _mobileStandardBatch?.authorize(false);
     _localPreview.revoke();
