@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 import httpx
 import pytest
 
-from routers import desktop_proxy, desktop_realtime, omni_relay, stt as stt_router
+from routers import desktop_chat, desktop_proxy, desktop_realtime, omni_relay, stt as stt_router
 from routers.listen import live_words
 from tests.unit import test_batch_provider_stt as vendors
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
@@ -203,6 +203,11 @@ SOUND = {
     'in the instruction': _gemini(systemInstruction={'parts': [{'inlineData': {'mimeType': 'audio/wav'}}]}),
     'in a tool answer': _gemini({'functionResponse': {'parts': [{'inlineData': {'mimeType': 'audio/wav'}}]}}),
     'not readable': b'{"contents": [',
+    'a type that starts like a document': _gemini({'inlineData': {'mimeType': 'application/pdf-audio', 'data': 'A'}}),
+    'a type that starts like json': _gemini({'inlineData': {'mimeType': 'application/jsonx', 'data': 'AAAA'}}),
+    # A reader keeps the last of two keys, another perhaps the first.
+    'a type twice': b'{"inlineData": {"mimeType": "audio/wav", "mimeType": "image/png", "data": "AAAA"}}',
+    'a file twice': b'{"parts": [{"inlineData": {"mimeType": "audio/wav"}, "inlineData": {"mimeType": "image/png"}}]}',
 }
 SILENT = {
     'text': _gemini(generationConfig={'responseMimeType': 'application/json'}),
@@ -211,6 +216,7 @@ SILENT = {
     'document': _gemini({'inline_data': {'mime_type': 'application/pdf', 'data': 'AAAA'}}),
     'text file': _gemini({'inlineData': {'mimeType': ' text/plain', 'data': 'AAAA'}}),
     'json file': _gemini({'inlineData': {'mimeType': 'application/json', 'data': 'AAAA'}}),
+    'json file with a charset': _gemini({'inlineData': {'mimeType': 'Application/JSON ; charset=utf-8', 'data': 'AA'}}),
     'a tool answer about a file': _gemini({'functionResponse': {'response': {'mimeType': 'application/zip'}}}),
 }
 
@@ -230,6 +236,68 @@ async def test_a_gemini_request_with_sound_is_refused_for_a_listed_owner(listing
     stopped = owner == LISTED and body in SOUND
     assert answer.value.status_code == (503 if stopped else 418)
     assert refused._value.get() == before + stopped
+
+
+def _picture(url):
+    return {'type': 'image_url', 'image_url': {'url': url}}
+
+
+CHAT_SOUND = {
+    'sound': {'type': 'input_audio', 'input_audio': {'data': 'AAAA', 'format': 'wav'}},
+    'sound called a picture': _picture('data:audio/wav;base64,AAAA'),
+    'file of no type': _picture('data:;base64,AAAA'),
+    'link to a picture': _picture('https://synthetic.invalid/a.png'),
+    'link to a file here': _picture('file:///data:image/png'),
+    'uploaded file': {'type': 'file', 'file': {'file_id': 'file-1'}},
+    'no link': {'type': 'image_url', 'image_url': 'data:image/png;base64,AAAA'},
+    'text that is none': {'type': 'text', 'text': {'data': 'AAAA'}},
+    'unknown part': {'type': 'video_url', 'video_url': {'url': 'data:image/png;base64,AAAA'}},
+    'list in a list': [{'type': 'text', 'text': 'hello'}],
+}
+CHAT_SILENT = {
+    'text': {'type': 'text', 'text': 'https://synthetic.invalid/a.wav'},
+    'picture': _picture('data:image/png;base64,AAAA'),
+    'picture in capitals': _picture('data:Image/JPEG;base64,AAAA'),
+}
+
+
+async def _chat(monkeypatch, owner, messages):
+    monkeypatch.setattr(desktop_chat, 'llm_stub_enabled', lambda: False)
+    # The next step, before a question is counted or a model is asked.
+    monkeypatch.setattr(desktop_chat, 'should_route_chat_agent_through_gateway', Mock(side_effect=HTTPException(418)))
+    refused = server_text_send.REFUSED.labels('request')
+    before = refused._value.get()
+    with pytest.raises(HTTPException) as answer:
+        await desktop_chat.chat_completions({'messages': messages}, uid=owner, x_app_platform='macos')
+    return answer.value, refused._value.get() - before
+
+
+@pytest.mark.parametrize('role', ['user', 'system', 'assistant', 'tool'])
+@pytest.mark.parametrize('part', [*CHAT_SOUND, *CHAT_SILENT])
+@pytest.mark.parametrize('owner', [LISTED, 'other'])
+async def test_a_chat_with_sound_is_refused_for_a_listed_owner(listing, monkeypatch, role, part, owner):
+    listing(LISTED)
+    turn = {'role': role, 'content': [{'type': 'text', 'text': 'hello'}, (CHAT_SOUND | CHAT_SILENT)[part]]}
+    answer, counted = await _chat(monkeypatch, owner, [turn, {'role': 'user', 'content': 'and now?'}])
+    stopped = owner == LISTED and part in CHAT_SOUND
+    assert (answer.status_code, counted) == ((422, 1) if stopped else (418, 0))
+    assert not stopped or answer.detail == server_text.OFF_MESSAGE
+
+
+@pytest.mark.parametrize(
+    'messages', [None, 'text', [], ['text'], [{'role': 'user'}], [{'role': 'tool', 'content': None}]]
+)
+async def test_a_chat_without_files_does_not_ask_for_the_list(listing, monkeypatch, messages):
+    bound = listing(reader=Mock(side_effect=AssertionError('the list was read')))
+    answer, counted = await _chat(monkeypatch, LISTED, messages)
+    assert (answer.status_code, counted) == (418, 0)
+    bound.reader.assert_not_called()
+
+
+async def test_a_chat_with_sound_can_be_sent_again_while_the_list_cannot_be_read(listing, monkeypatch):
+    listing(reader=Mock(side_effect=RuntimeError('synthetic outage')))
+    answer, counted = await _chat(monkeypatch, 'other', [{'role': 'user', 'content': [CHAT_SOUND['sound']]}])
+    assert (answer.status_code, counted) == (503, 1) and answer.detail != server_text.OFF_MESSAGE
 
 
 @pytest.mark.parametrize('experiment', [True, False])
