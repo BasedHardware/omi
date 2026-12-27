@@ -24,6 +24,32 @@ ORIGINAL = datetime(2026, 1, 1, tzinfo=timezone.utc)
 REPLAY = datetime(2026, 10, 14, tzinfo=timezone.utc)
 
 
+class _FakeTransaction:
+    _read_only = False
+    _max_attempts = 5
+    _id = b'tx'
+
+    def __init__(self):
+        self._ops = []
+
+    def _clean_up(self):
+        self._ops.clear()
+
+    def _begin(self, retry_id=None):
+        pass
+
+    def _rollback(self):
+        pass
+
+    def update(self, ref, patch):
+        self._ops.append((ref, patch))
+
+    def _commit(self):
+        for ref, patch in self._ops:
+            ref.update(patch)
+        self._ops.clear()
+
+
 def _install_fake_db_existing(monkeypatch, existing_completed, existing_completed_at):
     """Fake db whose doc already holds completed/completed_at."""
     writes = []
@@ -43,6 +69,7 @@ def _install_fake_db_existing(monkeypatch, existing_completed, existing_complete
     users.document.return_value = user_doc
     fake_db = MagicMock()
     fake_db.collection.return_value = users
+    fake_db.transaction.side_effect = _FakeTransaction
 
     monkeypatch.setattr(action_items_db, "db", fake_db)
     monkeypatch.setattr(action_items_db, "bump_action_items_list_version", lambda uid: None)

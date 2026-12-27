@@ -11,7 +11,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.document import DocumentReference
 from google.cloud.firestore_v1.async_client import AsyncClient
 from google.cloud.firestore_v1.bulk_batch import BulkWriteBatch
-from google.cloud.firestore_v1.types import CommitResponse, BatchWriteResponse, WriteResult
+from google.cloud.firestore_v1.types import BeginTransactionResponse, CommitResponse, BatchWriteResponse, WriteResult
 
 from database import _client, action_items, action_item_versions as versions
 from database.action_item_fence import fenced_action_item_commit
@@ -37,7 +37,12 @@ def sdk_client(*, during=None, fails=False):
             raise RuntimeError('ambiguous commit')
         return CommitResponse(write_results=[WriteResult() for _ in request['writes']])
 
-    client._firestore_api_internal = SimpleNamespace(commit=commit, batch_write=commit)
+    client._firestore_api_internal = SimpleNamespace(
+        commit=commit,
+        batch_write=commit,
+        begin_transaction=lambda **kw: BeginTransactionResponse(transaction=b'synthetic-transaction'),
+        rollback=lambda **kw: None,
+    )
     return client
 
 

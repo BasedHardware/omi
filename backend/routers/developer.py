@@ -1140,10 +1140,10 @@ def update_action_item(
         raise HTTPException(status_code=422, detail="At least one field must be provided")
 
     if not action_items_db.update_action_item(uid, action_item_id, update_data):
-        raise HTTPException(status_code=500, detail="Failed to update action item")
+        raise HTTPException(status_code=404, detail="Action item not found")
     updated_item = action_items_db.get_action_item(uid, action_item_id)
     if not updated_item:
-        raise HTTPException(status_code=500, detail="Updated action item could not be loaded")
+        raise HTTPException(status_code=404, detail="Action item not found")
 
     # Reconcile the client-scheduled reminder from the final state whenever the write touched a field
     # it is armed from, title included (#5085): cancel if completed or undated, else (re)schedule it.

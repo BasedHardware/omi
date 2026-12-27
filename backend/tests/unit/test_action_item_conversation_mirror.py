@@ -142,11 +142,35 @@ def test_completing_a_task_through_the_store_updates_its_conversation(monkeypatc
     row = {'description': 'Buy water', 'completed': False, 'conversation_id': 'c'}
     ref = Mock()
     ref.get.side_effect = lambda **kwargs: SimpleNamespace(exists=True, to_dict=lambda: dict(row))
+
+    class _TaskTx:
+        _read_only, _max_attempts, _id = False, 5, b'tx'
+
+        def __init__(self):
+            self._ops = []
+
+        def _clean_up(self):
+            self._ops.clear()
+
+        def _begin(self, retry_id=None):
+            pass
+
+        def _rollback(self):
+            pass
+
+        def update(self, target_ref, patch):
+            self._ops.append((target_ref, patch))
+
+        def _commit(self):
+            for target_ref, patch in self._ops:
+                target_ref.update(patch)
+            self._ops.clear()
+
     fake = SimpleNamespace(
         collection=lambda _: SimpleNamespace(
             document=lambda _: SimpleNamespace(collection=lambda _: SimpleNamespace(document=lambda _: ref))
         ),
-        transaction=Mock(),
+        transaction=_TaskTx,
     )
     monkeypatch.setattr(items, 'db', fake)
     monkeypatch.setattr(items, 'bump_action_items_list_version', Mock())

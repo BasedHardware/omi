@@ -12,6 +12,32 @@ from database import action_items as items
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
+class _FakeTransaction:
+    _read_only = False
+    _max_attempts = 5
+    _id = b'tx'
+
+    def __init__(self):
+        self._ops = []
+
+    def _clean_up(self):
+        self._ops.clear()
+
+    def _begin(self, retry_id=None):
+        pass
+
+    def _rollback(self):
+        pass
+
+    def update(self, ref, patch):
+        self._ops.append((ref, patch))
+
+    def _commit(self):
+        for ref, patch in self._ops:
+            ref.update(patch)
+        self._ops.clear()
+
+
 @pytest.fixture
 def stored(monkeypatch):
     state = SimpleNamespace(
@@ -32,7 +58,7 @@ def stored(monkeypatch):
         collection=lambda _: SimpleNamespace(
             document=lambda _: SimpleNamespace(collection=lambda _: SimpleNamespace(document=lambda _: ref))
         ),
-        transaction=Mock(),
+        transaction=_FakeTransaction,
     )
     monkeypatch.setattr(items, 'db', fake)
     bumps, followups = Mock(), Mock()
