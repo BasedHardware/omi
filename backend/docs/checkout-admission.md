@@ -120,8 +120,11 @@ alone does not activate deletion. The backend requires both `TRIAL_OFFER_RECORDS
 and a positive `TRIAL_OFFER_RETENTION_DAYS`. Flutter requires the separate
 `OMI_TRIAL_OFFER_RECORDS` build define and a build number. No rollout is configured here.
 
-Version 1 records the app's reported text and `device_reported_tap_at` on the existing
-trial action. `server_received_at` is when the payment handler received the report.
+Schema version 1 records the app's reported text and `device_reported_tap_at` on the
+existing trial action. The server computes a separate `copy-` version from the reported
+strings, locale, variant and terms. Repeated taps and app builds with identical text and
+terms share this version. The record itself retains the app build.
+`server_received_at` is when the payment handler received the report.
 Neither establishes what a provider rendered or when a purchase occurred. Missing or
 malformed reports leave payment unchanged. The shared fallback counter uses
 `trial_offer_*` source labels with no identifiers or text.
@@ -138,8 +141,12 @@ can retry a missed join without changing an already recorded offer.
 Google Play captures only Omi's copy on a new purchase and ties retries to that token.
 The server checks the verified account, trial phase, plan and timing before recording.
 Restores do not supply a tap. The internal store adapter also accepts a verified Apple
-transaction key, but this tree has no native App Store subscription verifier. Superwall's
-iOS callback opens Stripe and supplies no rendered copy. Neither creates an Apple record.
+transaction key, but this tree has no native App Store subscription verifier, so it
+cannot create records from native purchases. The Superwall purchase callback on iOS
+opens Stripe. For hosted offers the SDK provides a configuration build and paywall ID,
+not the displayed copy. Store these alongside the experiment, assignment (zero means
+unknown), tap and requested terms, with a distinct `config-` version. Never infer the
+hosted screen's text or any store confirmation from those identifiers.
 
 The payment collection has no account index, UID, customer name, email, raw store token,
 or conversation reference. Account erasure leaves only this decoupled payment minimum.

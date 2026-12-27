@@ -1110,7 +1110,11 @@ def create_checkout_session_endpoint(
     http_request: Request = None,
     x_storefront_region: Optional[str] = Header(None, alias=local_currency.REGION_HEADER),
 ):
-    offer = trial_offers.receive(request.trial_offer, uid) if request.trial_days else None
+    offer = (
+        trial_offers.receive(request.trial_offer, uid, hosted=request.superwall_paywall is True)
+        if request.trial_days
+        else None
+    )
     # Retained currency prices are management-only; ordinary targets keep the
     # existing purchase and eligibility checks before promotion-code lookup.
     currency_binding = management_binding(request.price_id)

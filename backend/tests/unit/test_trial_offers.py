@@ -158,13 +158,17 @@ def test_verified_completion_preserves_copy_discount_and_earliest_tap_on_replay(
     }
     assert metadata['uid'] == UID
     assert metadata['omi_trial_device_reported_tap_at'] == display()['device_reported_tap_at']
-    assert metadata['omi_trial_offer_version'] == '1'
+    assert metadata['omi_trial_offer_version'].startswith('copy-')
     path = ('trial_offer_records', metadata['omi_trial_offer_key'])
     pending_path, pending = next(iter(enabled.rows.items()))
     assert pending['record_key'] == path[-1]
     assert pending['expires_at'].timestamp() == buyer.now + 900
     assert before <= pending['offer']['server_received_at'] <= datetime.now(timezone.utc)
-    assert pending['offer'] == {**display(), 'server_received_at': pending['offer']['server_received_at']}
+    assert pending['offer'] == {
+        **display(),
+        'server_received_at': pending['offer']['server_received_at'],
+        'offer_version': metadata['omi_trial_offer_version'],
+    }
     assert pending['stripe_submit_message'] == params['custom_text']['submit']['message']
     assert 'payment_key' not in pending and UID not in repr(pending)
     event = complete(buyer, params, monkeypatch)
@@ -225,6 +229,32 @@ def test_abandoned_or_unmatched_checkout_is_never_attached(enabled, buyer, monke
         assert not enabled.rows
     else:
         assert 'payment_key' not in next(iter(enabled.rows.values()))
+
+
+def test_offer_version_tracks_displayed_copy_but_not_tap_time_or_app_build(enabled):
+    original = trial_offers.receive(display(), UID)
+    later = trial_offers.receive(display(build='3013', device_reported_tap_at='2026-01-03T03:04:05.678Z'), UID)
+    changed = trial_offers.receive(display(renewal_terms='Renews monthly until canceled.'), UID)
+    assert original['offer_version'] == later['offer_version']
+    assert original['offer_version'] != changed['offer_version']
+
+
+def test_hosted_checkout_keeps_only_the_sdk_configuration_and_stripe_terms(enabled, buyer, monkeypatch):
+    info = display(variant='superwall', configuration_build='build-10', paywall='trial', experiment=101, assignment=202)
+    for field in ('action', 'price_terms', 'renewal_terms'):
+        del info[field]
+    assert trial_offers.receive(info, UID) is None
+    assert trial_offers.receive(dict(info, action='unverified'), UID, hosted=True) is None
+    params = buy(buyer, trial_offer=info, superwall_paywall=True)
+    event = complete(buyer, params, monkeypatch)
+    trial_offers.verified_stripe_event(event)
+    (row,) = enabled.rows.values()
+    assert row['offer']['offer_version'].startswith('config-')
+    assert row['offer']['assignment'] == 202
+    assert row['offer']['configuration_build'] == 'build-10'
+    assert row['offer']['device_reported_tap_at'] == info['device_reported_tap_at']
+    assert row['stripe_submit_message'] == params['custom_text']['submit']['message']
+    assert 'price_terms' not in row['offer'] and 'action' not in row['offer']
 
 
 def test_provider_collision_recovers_the_original_session_without_relabeling_it(enabled, buyer):

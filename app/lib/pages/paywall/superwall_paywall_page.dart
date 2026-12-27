@@ -145,7 +145,7 @@ class SuperwallPaywallCallbacks {
   });
 
   /// The paywall is on screen; the ids of Superwall's experiment and variant, 0 when none.
-  final void Function(int experimentId, int variantId) onPresent;
+  final void Function(int experimentId, int variantId, {String? configurationBuild, String? paywall}) onPresent;
 
   /// Superwall closed the paywall: after a purchase or restore it counted, or on its close button.
   final void Function(SuperwallPaywallFinish finish) onFinished;
@@ -161,6 +161,8 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
   PaywallOffer? _offer;
   int _experimentId = 0;
   int _variantId = 0;
+  String? _configurationBuild;
+  String? _paywall;
   AppLifecycleListener? _launchLifecycle;
   Future<void>? _catalogLoad;
   Timer? _loadTimer;
@@ -240,7 +242,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     super.dispose();
   }
 
-  void _onPresent(int experimentId, int variantId) {
+  void _onPresent(int experimentId, int variantId, {String? configurationBuild, String? paywall}) {
     if (!mounted || _presented || _closed) return;
     if (widget.mayPresent?.call() == false) return _leave();
     _loadTimer?.cancel();
@@ -248,6 +250,8 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
       _presented = true;
       _experimentId = experimentId;
       _variantId = variantId;
+      _configurationBuild = configurationBuild;
+      _paywall = paywall;
     });
     // Same pacing as today's paywalls: this is the account's latest one.
     PaywallPacing.markShown();
@@ -337,6 +341,15 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
                 trialDays: TrialPaywallPage.trialDays,
                 currency: price.currency,
                 superwallPaywall: true,
+                trialOffer: price.hostedTrialAtTap(
+                  context,
+                  plan: tierId,
+                  days: TrialPaywallPage.trialDays,
+                  configurationBuild: _configurationBuild,
+                  paywall: _paywall,
+                  experiment: _experimentId,
+                  assignment: _variantId,
+                ),
                 onCheckoutSession: SuperwallPurchases.checkoutSession,
               );
       outcome = await start(context, price, offer.tierId);
@@ -432,8 +445,9 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
           for (final assignment in assignments) {
             if (assignment.experimentId == experimentId) variantId = assignment.variant.id;
           }
-        } catch (_) {} // omi-ux-allow: silent-catch -- the variant id only labels analytics; 0 means unknown
-        callbacks.onPresent(int.tryParse(experimentId) ?? 0, int.tryParse(variantId) ?? 0);
+        } catch (_) {} // omi-ux-allow: silent-catch -- the variant is optional for reporting and 0 means unknown
+        callbacks.onPresent(int.tryParse(experimentId) ?? 0, int.tryParse(variantId) ?? 0,
+            configurationBuild: info.buildId, paywall: info.identifier);
       }()),
       onFinished: (info, result, shouldDismiss) {
         if (!shouldDismiss) return;

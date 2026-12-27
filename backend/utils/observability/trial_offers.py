@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -31,7 +32,7 @@ def retention() -> timedelta | None:
 Copy = Annotated[str, StringConstraints(min_length=1, max_length=512, pattern=r'^[^@\x00-\x1f]+$')]
 
 
-class DisplayedOffer(BaseModel):
+class TrialReport(BaseModel):
     """Untrusted device report. Only these displayed fields can reach the payment store."""
 
     model_config = ConfigDict(extra='forbid', strict=True)
@@ -39,12 +40,24 @@ class DisplayedOffer(BaseModel):
     device_reported_tap_at: str = Field(pattern=r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3,6}Z$')
     language: str = Field(pattern=r'^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2}$')
     build: str = Field(pattern=r'^[0-9]{1,10}$')
-    variant: Literal['trial', 'control', 'yearly_only', 'monthly_fallback', 'upsell', 'long_trial', 'play_plans']
     plan: str = Field(pattern=r'^[a-z0-9_]{1,32}$')
     interval: Literal['month', 'year']
     trial_days: int = Field(ge=1, le=365)
     currency: str = Field(pattern=r'^[a-z]{3}$')
     amount_minor: int = Field(gt=0, le=10**12)
+
+
+class HostedOffer(TrialReport):
+    # SDK configuration evidence only. It doesn't tell us the text on screen.
+    variant: Literal['superwall']
+    configuration_build: str = Field(pattern=r'^[a-zA-Z0-9._:-]{1,128}$')
+    paywall: str = Field(pattern=r'^[a-zA-Z0-9._:-]{1,128}$')
+    experiment: int = Field(ge=0, le=2**63 - 1)
+    assignment: int = Field(ge=0, le=2**63 - 1)
+
+
+class DisplayedOffer(TrialReport):
+    variant: Literal['trial', 'control', 'yearly_only', 'monthly_fallback', 'upsell', 'long_trial', 'play_plans']
     price_terms: Copy
     action: Copy
     renewal_terms: Copy | None = None
@@ -76,19 +89,27 @@ def _background(fn: Callable[P, None], *args: P.args, **kwargs: P.kwargs) -> Non
         miss('queue')
 
 
-def receive(raw: object, uid: str) -> dict[str, Any] | None:
+def receive(raw: object, uid: str, *, hosted: bool = False) -> dict[str, Any] | None:
     if retention() is None:
         return None
     try:
         received_at = datetime.now(timezone.utc)
-        offer = DisplayedOffer.model_validate(raw)
+        offer = HostedOffer.model_validate(raw) if hosted else DisplayedOffer.model_validate(raw)
         datetime.fromisoformat(offer.device_reported_tap_at)
-        if offer.variant != 'monthly_fallback' and not offer.renewal_terms:
+        if isinstance(offer, DisplayedOffer) and offer.variant != 'monthly_fallback' and not offer.renewal_terms:
             raise ValueError
         fields = offer.model_dump(exclude_none=True)
         if uid and any(uid in value for value in fields.values() if isinstance(value, str)):
             raise ValueError
-        return {**fields, 'server_received_at': received_at}
+        # A schema revision is not a revision of the words. Keep identical copy stable across taps.
+        content = offer.model_dump(exclude={'device_reported_tap_at', 'build'}, exclude_none=True)
+        serialized = json.dumps(content, sort_keys=True, separators=(',', ':')).encode()
+        kind = 'config' if hosted else 'copy'
+        return {
+            **fields,
+            'offer_version': f'{kind}-{hashlib.sha256(serialized).hexdigest()}',
+            'server_received_at': received_at,
+        }
     except Exception:
         miss('input')
         return None
@@ -121,7 +142,7 @@ def attach(
             'price_id': price_id,
         }
         subscription['metadata'].update(
-            omi_trial_offer_version=str(offer['version']),
+            omi_trial_offer_version=offer['offer_version'],
             omi_trial_device_reported_tap_at=offer['device_reported_tap_at'],
             omi_trial_offer_key=uuid4().hex,
         )
@@ -205,7 +226,7 @@ def _complete(session: dict[str, Any], created: object, window: timedelta) -> No
         or sub['currency'] != session['currency']
         or sub['currency'] != offer['currency']
         or sub['metadata']['omi_trial_device_reported_tap_at'] != offer['device_reported_tap_at']
-        or sub['metadata']['omi_trial_offer_version'] != str(offer['version'])
+        or sub['metadata']['omi_trial_offer_version'] != offer['offer_version']
     ):
         raise ValueError
     # The trial's Checkout total can be zero even with a promotion. Let Stripe

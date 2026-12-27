@@ -445,7 +445,37 @@ class PaywallPrice {
     String? firstCharge,
     String? billingNote,
     String? monthlyEquivalent,
+  }) =>
+      _reportAtTap(context, variant, plan, days, {
+        'price_terms': priceTerms,
+        'action': action,
+        if (renewalTerms != null) 'renewal_terms': renewalTerms,
+        if (firstCharge != null) 'first_charge': firstCharge,
+        if (billingNote != null) 'billing_note': billingNote,
+        if (monthlyEquivalent != null) 'monthly_equivalent': monthlyEquivalent,
+      });
+
+  /// A hosted paywall identifies its configuration, but does not expose its rendered copy.
+  Map<String, Object>? hostedTrialAtTap(
+    BuildContext context, {
+    required String plan,
+    required int days,
+    required String? configurationBuild,
+    required String? paywall,
+    required int experiment,
+    required int assignment,
   }) {
+    if (configurationBuild == null || paywall == null) return null;
+    return _reportAtTap(context, 'superwall', plan, days, {
+      'configuration_build': configurationBuild,
+      'paywall': paywall,
+      'experiment': experiment,
+      'assignment': assignment,
+    });
+  }
+
+  Map<String, Object>? _reportAtTap(
+      BuildContext context, String variant, String plan, int days, Map<String, Object> evidence) {
     if (!const bool.fromEnvironment('OMI_TRIAL_OFFER_RECORDS')) return null;
     final build = BuildProvenance.fromEnvironment().buildNumber;
     if (build == 'unknown') return null;
@@ -460,12 +490,7 @@ class PaywallPrice {
       'amount_minor': amountMinor,
       'currency': currency,
       'trial_days': days,
-      'price_terms': priceTerms,
-      'action': action,
-      if (renewalTerms != null) 'renewal_terms': renewalTerms,
-      if (firstCharge != null) 'first_charge': firstCharge,
-      if (billingNote != null) 'billing_note': billingNote,
-      if (monthlyEquivalent != null) 'monthly_equivalent': monthlyEquivalent,
+      ...evidence,
     };
   }
 
