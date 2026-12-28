@@ -134,7 +134,7 @@ def run(stop: Event, budget: Budget, parallel: int = 1):
                 continue
             if stop.is_set():
                 return
-            if more:
+            if more and (not claims or raised < len(claims)):
                 stop.wait(1)
             elif len(claims) < limit or raised == len(claims):
                 stop.wait(60 + uniform(0, 10))

@@ -109,14 +109,15 @@ def test_full_batch_then_expired_claim(monkeypatch):
     assert events == ['claim', *map(str, range(8)), 'claim', 'slow']
 
 
-def test_full_batch_that_only_raises_waits(monkeypatch):
+@pytest.mark.parametrize('more', [False, True])
+def test_full_batch_that_only_raises_waits(monkeypatch, more):
     stop = Event()
     waits, claims = [], []
 
     def claim(limit):
         claims.append(1)
         assert len(claims) < 3, 'claimed again without waiting'
-        return [('u', str(i)) for i in range(8)], False
+        return [('u', str(i)) for i in range(8)], more
 
     def save(uid, session, **kwargs):
         raise ConnectionError
