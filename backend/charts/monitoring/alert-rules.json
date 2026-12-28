@@ -44496,6 +44496,136 @@
     "record": null
   },
   {
+    "uid": "omi-go-session-audio-unmeasured",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Go Batch playback is not measured",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 3600,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(omi_go_batch_session_audio_sample_age_seconds{job=\"prod-omi-workerd\"}) or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 2700",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-28T21:40:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "The workerd leader has not completed a playback sample.",
+      "threshold": "No completed sample for 45 minutes (three passes), for 15m.",
+      "user_impact": "None by itself. The unmarked, expiring and slow alerts read a missing sample as zero and stay quiet meanwhile.",
+      "scope": "The workerd leader samples every 15 minutes and stops exporting a sample after 30. The age counts from its last completed sample, or from when it took over.",
+      "verification": "Compare omi_go_batch_session_audio_sample_age_seconds with the workerd log line \"session log pass failed\" and operation playback_sample.",
+      "safe_next_action": "Check workerd database latency and pool use. Do not take the other playback alerts for quiet until this clears.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-go-session-audio-unmeasured",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
     "uid": "omi-go-session-audio-expiring",
     "orgID": 1,
     "folderUID": "betdycdziadc0e",

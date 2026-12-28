@@ -69,6 +69,7 @@ func (c *ageCollector) refresh(ctx context.Context) error {
 }
 
 func (c *ageCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- c.playback.age
 	ch <- c.playback.gaps
 	ch <- c.playback.expiry
 	ch <- c.playback.waiting

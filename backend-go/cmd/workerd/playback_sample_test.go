@@ -61,7 +61,16 @@ func TestPlaybackSample(t *testing.T) {
 		t.Fatal("missing pull demand")
 	}
 	f.now = f.now.Add(2*playbackInterval + time.Second)
-	if strings.Contains(scrapeSample(lead), "omi_go_batch_session_audio_") {
-		t.Fatal("stale sample")
+	stale := scrapeSample(lead)
+	if strings.Contains(stale, "omi_go_batch_session_audio_unmarked") || !strings.Contains(stale, "omi_go_batch_session_audio_sample_age_seconds 1801") {
+		t.Fatal(stale)
+	}
+	// A leader whose first sample never completes shows its age too.
+	stuck := newAgeCollector(f.s, lead.leader, 3)
+	stuck.now = func() time.Time { return f.now }
+	stuck.playback.idle = f.now
+	f.now = f.now.Add(time.Hour)
+	if got := scrapeSample(stuck); !strings.Contains(got, "omi_go_batch_session_audio_sample_age_seconds 3600") {
+		t.Fatal(got)
 	}
 }

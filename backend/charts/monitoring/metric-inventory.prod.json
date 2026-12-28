@@ -2553,6 +2553,7 @@
         "omi_go_batch_session_audio_unmarked",
         "omi_go_batch_session_audio_expiring",
         "omi_go_batch_session_audio_pull_waiting",
+        "omi_go_batch_session_audio_sample_age_seconds",
         "omi_go_batch_session_audio_copy_not_kept",
         "omi_go_session_audio_purge_passes_total",
         "omi_session_privacy_pending_age_seconds",

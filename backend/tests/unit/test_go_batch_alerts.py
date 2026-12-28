@@ -109,6 +109,16 @@ def test_an_age_that_is_not_measured_opens_a_ticket_too():
     assert rule['notification_settings'] == sibling['notification_settings']
 
 
+def test_a_playback_sample_that_stops_opens_a_ticket():
+    """The leader drops a stale sample and the alerts below read a missing one as zero."""
+    rule = RULES['omi-go-session-audio-unmeasured']
+    assert rule['for'] == '15m' and not rule['isPaused']
+    assert expr(rule) == 'max(omi_go_batch_session_audio_sample_age_seconds{job="prod-omi-workerd"}) or vector(0)'
+    condition = next(n for n in rule['data'] if n['refId'] == 'C')['model']['expression']
+    assert not math_expression(condition, {'A': 2700}) and math_expression(condition, {'A': 2701})
+    assert rule['labels'] == RULES['omi-go-session-audio-unmarked']['labels'] | {'alert_identity': rule['uid']}
+
+
 @pytest.mark.parametrize('suffix,seconds', [('unmarked', '1h'), ('expiring', '0s')])
 def test_playback_sample_alerts(suffix, seconds):
     rule = RULES[f'omi-go-session-audio-{suffix}']

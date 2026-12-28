@@ -1371,6 +1371,7 @@ EXTERNAL_ALERT_METRICS = {
     "omi_go_batch_session_audio_oldest_owed_seconds": "backend-go/cmd/workerd/session_audio.go",
     "omi_go_batch_session_audio_unmarked": "backend-go/cmd/workerd/playback_sample.go",
     "omi_go_batch_session_audio_expiring": "backend-go/cmd/workerd/playback_sample.go",
+    "omi_go_batch_session_audio_sample_age_seconds": "backend-go/cmd/workerd/playback_sample.go",
     "omi_go_batch_session_audio_copy_not_kept": "backend-go/cmd/workerd/playback_sample.go",
     "omi_go_batch_session_audio_pull_waiting": "backend-go/cmd/workerd/playback_sample.go",
     "omi_session_privacy_pending_age_seconds": "backend-go/cmd/workerd/session_privacy_purge.go",

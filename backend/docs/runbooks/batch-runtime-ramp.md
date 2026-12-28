@@ -415,7 +415,8 @@ workerd, verify off and the digest again after rollback, and repeat all gates be
   Pieces settled before 2026-12-23T04:29:00Z lost their copy at settlement despite the stored URI. They count
   only in `copy_not_kept`. Check that the four `omi_go_batch_session_audio_` gauges
   (`unmarked`, `expiring`, `pull_waiting`, `copy_not_kept`) are present.
-  A failed pass gets no new timestamp and the leader stops serving the sample after 30 minutes.
+  A failed pass gets no new timestamp and the leader stops serving the sample after 30 minutes. The three alerts
+  above then read zero, so `omi-go-session-audio-unmeasured` fires when no sample completed for 45 minutes.
 - `omi-go-session-audio-overdue` uses `max(omi_go_batch_session_audio_oldest_owed_seconds)` above 86400 for 15 minutes in
   every mode. It measures the oldest outstanding session by its latest result (fallback last chunk). It fires while paused
   days are caught up.
