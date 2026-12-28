@@ -262,6 +262,15 @@ def _older_request_stays_here(uid: str, agent_id: str, chat_session_id: Any, unt
     )
 
 
+def _goes_along(uid: str, agent_id: str, message_id: str, later_id: str) -> bool:
+    """Close one open request for a later one. When storage fails it stays open here, and the others still go."""
+    try:
+        return voice_inbox_db.include_in_later_request(uid, message_id, agent_id, later_id=later_id)
+    except Exception as e:
+        logger.warning('an earlier request stays open message_id=%s error=%s', message_id, type(e).__name__)
+        return False
+
+
 def with_earlier_words(uid: str, agent_id: str, message_id: str, text: str, created_at: datetime) -> str:
     """The prompt, plus what was said just before when the agent cannot know it.
 
@@ -306,8 +315,7 @@ def with_earlier_words(uid: str, agent_id: str, message_id: str, text: str, crea
     ):
         said = [(row, line) for row, line in said if row.get('sender') == 'human']
     for row in [row for row in chat if row is not this and _is_open(row) and row not in withheld]:
-        goes_along = any(row is other for other, _line in said)
-        if not goes_along or not voice_inbox_db.include_in_later_request(uid, row['id'], agent_id):
+        if not any(row is other for other, _line in said) or not _goes_along(uid, agent_id, row['id'], message_id):
             said = [(other, line) for other, line in said if other is not row and other.get('sender') == 'human']
     return '\n'.join([text, '', EARLIER_WORDS_NOTE, *(line for _row, line in reversed(said))]) if said else text
 

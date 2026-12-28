@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from google.api_core.exceptions import FailedPrecondition, ServiceUnavailable
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -782,6 +783,47 @@ def test_a_request_that_did_not_go_along_keeps_its_card_and_omis_words_stay(db, 
     assert answer(True, message_id='m2').status_code == 200
     assert 'orange' not in agents.got[0]['text']
     assert _row(db).get('delivery_error') == (None if how == 'cut off by the limit' else 'declined')
+
+
+@pytest.mark.parametrize('agent_id', [CLAUDE, CHATGPT, 'key-1'])
+@pytest.mark.parametrize('fails', ['first', 'second', 'both'])
+@pytest.mark.parametrize('how', ['nothing written', 'answer lost', 'answer lost and tried again'])
+def test_what_is_marked_as_included_is_in_what_went_out(db, agents, answer, caplog, agent_id, fails, how):
+    _connect(db, agent_id)
+    for message_id, words, minutes_ago in (('m1', 'The orange draft', 4), ('m2', 'The green draft', 3)):
+        _ask(db, message_id, words)
+        _row(db, message_id)['created_at'] = NOW - timedelta(minutes=minutes_ago)
+    _say(db, 'a2', 'You asked about the orange draft and the green draft', minutes_ago=1, sender='ai')
+    _ask(db, 'm3', 'Tell Bob too', follow_up=True)
+    write_option, closing = db.write_option, []
+
+    def storage(**version):
+        message_id = version['last_update_time']['id']
+        if message_id == 'm3':
+            return write_option(**version)
+        closing.append(message_id)
+        if fails != 'both' and message_id != {'first': closing[0], 'second': (closing + [None])[1]}[fails]:
+            return write_option(**version)
+        if how != 'nothing written':
+            db.write_option = write_option
+            assert voice_inbox_db.include_in_later_request(UID, message_id, agent_id, later_id='m3')
+            db.write_option = storage
+        raise FailedPrecondition('changed') if how == 'answer lost and tried again' else ServiceUnavailable('orange')
+
+    db.write_option = storage
+
+    assert answer(True, agent_id, message_id='m3').status_code == 200
+
+    db.write_option = write_option
+    [sent] = agents.got
+    assert 'Tell Bob too' in json.dumps(sent) and len(closing) == 2
+    included = [_row(db, message_id).get('delivery_error') == 'included' for message_id in ('m1', 'm2')]
+    assert included == [draft in json.dumps(sent) for draft in ('The orange draft', 'The green draft')]
+    assert included.count(False) == ({'both': 2}.get(fails, 1) if how == 'nothing written' else 0)
+    assert ('You asked about' in json.dumps(sent)) is all(included)
+    assert ('error=ServiceUnavailable' in caplog.text) is (how == 'nothing written') and 'orange' not in caplog.text
+    for message_id, went_along in zip(('m1', 'm2'), included):
+        assert answer(True, agent_id, message_id=message_id).status_code == (409 if went_along else 200)
 
 
 def test_a_new_run_of_claude_does_not_get_what_went_along_to_chatgpt(db, agents, answer):

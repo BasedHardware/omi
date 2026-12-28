@@ -170,8 +170,10 @@ def decline(uid: str, message_id: str, *, firestore_client: Any = None) -> bool:
     return True
 
 
-def include_in_later_request(uid: str, message_id: str, key_id: str, *, firestore_client: Any = None) -> bool:
-    """Close a request without an answer, because its words go to this agent with a later one.
+def include_in_later_request(
+    uid: str, message_id: str, key_id: str, *, later_id: str, firestore_client: Any = None
+) -> bool:
+    """Close a request without an answer, because its words go to this agent with ``later_id``.
 
     False when it must not go along: they said no meanwhile, or it went out by itself.
     """
@@ -181,11 +183,16 @@ def include_in_later_request(uid: str, message_id: str, key_id: str, *, firestor
     row = (snapshot.to_dict() or {}) if snapshot.exists else {}
     if not row or row.get('routed_to_agent_key_id') or row.get('delivery_error'):
         return False
-    patch = {'delivery_error': INCLUDED, 'included_for_agent': key_id}
+    patch = {'delivery_error': INCLUDED, 'included_for_agent': key_id, 'included_in': later_id}
     try:
         ref.update(patch, option=client.write_option(last_update_time=snapshot.update_time))
-    except (FailedPrecondition, NotFound):
-        return False
+    except Exception as error:
+        # The row may be closed although the answer was lost. Then its words have to go along.
+        if (ref.get().to_dict() or {}).get('included_in') == later_id:
+            return True
+        if isinstance(error, (FailedPrecondition, NotFound)):
+            return False
+        raise
     return True
 
 
