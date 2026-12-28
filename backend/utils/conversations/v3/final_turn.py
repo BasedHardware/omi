@@ -1,9 +1,10 @@
 """A sealed recording can repeat its phone transcript as one final turn."""
 
+from datetime import datetime, timedelta
 from math import isfinite
 
 from utils.batch_pipeline.record_upload_lines import landed_units
-from utils.conversations.v3 import quality_guards
+from utils.conversations.v3 import policy, quality_guards
 from utils.conversations.v3.receipt_copy import ANCHOR
 from utils.sync.capture_end import units_landed
 
@@ -51,14 +52,39 @@ def _timed(line):
     )
 
 
+def _notes_settled(card, stored):
+    # A normal append can be what restarts notes after a failed transcription.
+    covers = card.get('summary_covers_through')
+    return (
+        card.get('status') == 'completed'
+        and card.get('tile_state') == 'done'
+        and card.get('v3_notes_written') is True
+        and isinstance(covers, datetime)
+        # A prior identical pass can extend the card past the last stored phone word.
+        and covers >= card['started_at'] + timedelta(seconds=stored[-1]['end'])
+        and not policy.transcription_failed(card)
+        and not any(
+            card.get(key)
+            for key in (
+                'v3_process_failed',
+                'v3_process_failure_reason',
+                'v3_process_attempts',
+                'v3_process_pending',
+                'v3_process_retry_after',
+                'v3_process_started_at',
+                'summary_retryable',
+            )
+        )
+    )
+
+
 def already_shown(card, recording, stored, incoming, guarded=True):
     """Compare a whole phone session on one retained card. Never map speaker labels across scopes."""
     try:
         if (
             len(stored) < 2
             or not card.get('manual_end')
-            # Recovering an outline can return a finished card to processing between builds.
-            or card.get('status') not in ('completed', 'processing')
+            or not _notes_settled(card, stored)
             or card.get('v3_recording_ids') != [recording['id']]
             or stored != card.get('transcript_segments')
             or any(
@@ -78,6 +104,7 @@ def already_shown(card, recording, stored, incoming, guarded=True):
             or recording.get('record_audio_closed') is not True
             or recording.get('record_audio_partial')
             or recording.get('record_upload_failed')
+            or recording.get('finalization_status') == 'dead_letter'
             or recording.get('record_upload_sessions')
             or not units_landed(recording)
             or {c['conversation_id'] for c in recording['claims']} != {card['id']}

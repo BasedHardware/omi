@@ -78,7 +78,14 @@ def versions(cuts=TWO, offset=25.197940, shift=0.744916, heard=WORDS, final_word
         row['transcript_segments'].append(segment(index, offset + left, offset + right, heard[:count]))
         heard = heard[count:]
     prior = build(row)
-    prior.update(manual_end=True, v3_manual_cut_at=END, home_hidden=False, summary_covers_through=prior['finished_at'])
+    prior.update(
+        manual_end=True,
+        v3_manual_cut_at=END,
+        home_hidden=False,
+        summary_covers_through=prior['finished_at'],
+        v3_notes_written=True,
+        tile_state='done',
+    )
     row['claims'] = [dict(conversation_id=prior['id'], start=prior['started_at'], end=prior['finished_at'])]
     final = segment(len(cuts), offset + shift, offset + shift + 29.76, final_words)
     final['provider_speaker'] = dict(id=0, scope=final['speaker_id_scope'], provider='parakeet', timing_store='batch')
@@ -150,7 +157,7 @@ async def test_project_and_reopen(strict, monkeypatch, case):
         assert saved.get('content_word_units') == n
         assert not saved.get('home_hidden')
         assert source['sync_content_revision'] == 2
-        assert n == dict(equal=67, extra=133, separate=16, open=67, doubled=134)[case]
+        assert n == dict(equal=67, extra=133, separate=16, open=134, doubled=134)[case]
         assert not source.get('v3_pending')
         if case == 'equal':
             assert not saved.get('v3_process_pending')
@@ -200,6 +207,7 @@ def test_keeps_anchors_audio_and_notes_across_builds(monkeypatch):
         assert card['structured'][field] == prior['structured'][field]
     for field in ('recording_pieces', 'audio_files', '_v3_claims', 'v3_recording_ids'):
         assert card[field] == appended[field]
+    card['tile_state'] = 'done'  # The planner returns a provisional tile before service settlement.
     assert build(row, card)['transcript_segments'] == prior['transcript_segments']
 
 
@@ -233,6 +241,7 @@ def test_never_match_a_partial_sequence(alteration):
         ('record_audio_closed', False),
         ('record_audio_partial', True),
         ('record_upload_failed', True),
+        ('finalization_status', 'dead_letter'),
         ('sync_batch_session_id', None),
         ('sync_batch_session_revision', 1),
         ('record_projection_revision', 2),
@@ -626,7 +635,7 @@ def test_case_decision_uses_previous_piece_across_the_join(prev, first, other, m
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'case,expected', [('filtered', 47), ('fast', 24), ('manual', 24), ('off', 24), ('two_people', 48)]
+    'case,expected', [('filtered', 47), ('resolved', 47), ('fast', 24), ('manual', 24), ('off', 24), ('two_people', 48)]
 )
 async def test_final_turn_survives_phone_projection(strict, monkeypatch, case, expected):
     prefix = 'Please check the next instruction very carefully before acting on this request because the manager left a message for us about the invoice'.split()
@@ -643,6 +652,10 @@ async def test_final_turn_survives_phone_projection(strict, monkeypatch, case, e
         first.update(person_id='first', speaker_label_source='manual')
     else:
         final.update(person_id='second', speaker_identity_status='not_user')
+    if case == 'resolved':
+        last.pop('person_id')
+        last.update(speaker_identity_status='no_match')
+        prior.update(speaker_resolution=dict(status='resolved', owner_profile_compared=True))
     if case == 'off':
         monkeypatch.setenv('CONVERSATIONS_V3_QUALITY_GUARDS', 'off')
     row.update(language='en', source='omi', v3_pending=True, v3_pending_since=END + timedelta(seconds=20))
@@ -660,7 +673,7 @@ async def test_final_turn_survives_phone_projection(strict, monkeypatch, case, e
         lines = decoded(saved)
         assert any(instruction in s['text'] and s.get('person_id') == 'second' for s in lines)
         assert sum(len(s['text'].split()) for s in lines) == expected
-        assert (final['id'] in {s['id'] for s in lines}) == (case in ('filtered', 'two_people'))
+        assert (final['id'] in {s['id'] for s in lines}) == (case in ('filtered', 'resolved', 'two_people'))
         if case == 'filtered':
             assert not saved.get('summary_covers_through')
             assert saved.get('v3_process_pending')
@@ -745,3 +758,63 @@ def test_exact_projection_input_is_required(change, guarded):
         row['record_projection_revision'] = 2
         row['record_landed_units']['revision'] = 2
     assert not final_turn.already_shown(card, row, stored, incoming, guarded)
+
+
+@pytest.mark.parametrize('case', ['short', 'four', 'wearer', 'middle', 'tab', 'first'])
+def test_short_manual_turn_preserves_every_line_and_speaker(case):
+    pieces = 'Please read the short list slowly and check the numbers before you leave today'.split()
+    cuts = [(0, 14.9, 10), (15.1, 30, 4)]
+    if case == 'four':
+        cuts = [(0, 7, 3), (7.1, 14, 3), (14.1, 22, 4), (22.1, 30, 4)]
+    if case == 'middle':
+        cuts = [(0, 10, 5), (10.1, 20, 5), (20.1, 30, 4)]
+    final = pieces.copy()
+    if case == 'first':
+        final[0] = 'Never'
+    row, card = versions(cuts, 20, 0.1, pieces, final)
+    lines = card['transcript_segments']
+    if case == 'wearer':
+        lines[0].update(is_user=True, speaker_identity_status='user')
+    if case == 'middle':
+        lines[1].update(person_id='other')
+        lines[2].update(person_id='named')
+    if case == 'tab':
+        row['transcript_segments'][0]['text'] = '\t'.join(pieces)
+    before = deepcopy(lines)
+    result = build(row, card)
+    assert result['manual_end'] and not result['home_hidden']
+    if case in ('middle', 'first'):
+        assert len(words(result)) == 28
+    else:
+        assert result['transcript_segments'] == before
+
+
+@pytest.mark.parametrize(
+    'patch',
+    [
+        dict(status='processing'),
+        dict(tile_state='failed'),
+        dict(tile_state='writing'),
+        dict(tile_state='transcribing'),
+        dict(v3_process_failed=True),
+        dict(v3_process_failure_reason='outline'),
+        dict(v3_process_attempts=2),
+        dict(v3_process_pending=True),
+        dict(v3_process_retry_after=END),
+        dict(v3_process_started_at=START),
+        dict(summary_retryable=True),
+        dict(record_upload_failed=True),
+        dict(finalization_status='dead_letter'),
+        dict(v3_notes_written=False),
+        dict(summary_covers_through=None),
+        dict(summary_covers_through=START),
+    ],
+)
+def test_unsettled_cards_keep_the_ordinary_append_path(patch, monkeypatch):
+    row, card = versions()
+    card.update(patch)
+    with monkeypatch.context() as control:
+        control.setattr(final_turn, 'already_shown', lambda *args: False)
+        expected = build(deepcopy(row), deepcopy(card))
+    assert build(row, card) == expected
+    assert '_v3_exact_capture_input' not in row

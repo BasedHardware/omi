@@ -7,6 +7,11 @@ The card start must stay fixed. Each line must have at least 90% of its duration
 A word here is a whitespace piece containing a letter or number. Standalone symbols also count
 for equality.
 
+Only a completed card with notes covering its last phone line and no pending work or failure
+qualifies. Transcription, outline or processing failures, exhausted attempts and missing notes
+retain the ordinary append path. The transcript may repeat while the existing notes worker
+[recovers](../../../tests/unit/test_conversations_v3_final_turn_recovery.py).
+
 The planner compares the original text before edits, joining phone lines with a space. All
 whitespace pieces must match in order and count. One final period, comma, question mark or
 exclamation mark directly after a letter may differ. A reversible first-letter case change is
