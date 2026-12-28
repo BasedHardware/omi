@@ -102,7 +102,7 @@ def test_barrier_and_dry(db):
     assert result["confirmed"]["writes"] == 3
 
 
-@pytest.mark.parametrize("change", ["source", "item", "stop"])
+@pytest.mark.parametrize("change", ["source", "item", "stop", "row"])
 @pytest.mark.parametrize("when", ["before_delete", "before_upsert", "during_upsert"])
 def test_request_fences(db, monkeypatch, change, when):
     external = Client(project=db.project, credentials=AnonymousCredentials())
@@ -113,6 +113,10 @@ def test_request_fences(db, monkeypatch, change, when):
             external.document(f"users/{UID}/deleted_conversations/src").set({"deleted": True})
         elif change == "item":
             external.document(_item_path("mem-1")).delete()
+        elif change == "row":
+            # The app's own delete removes the memory with its waiting rows.
+            external.document(_item_path("mem-1")).delete()
+            external.document(_event_path("evt-1")).delete()
         else:
             external.document(job.CONTROL).update({"enabled": False})
 
@@ -134,7 +138,7 @@ def test_request_fences(db, monkeypatch, change, when):
 
     monkeypatch.setattr(keyword, "_typesense_search_client", provider)
     try:
-        if change == "stop":
+        if change in ("stop", "row"):
             with pytest.raises(job.Stop):
                 job.Run(db).page(True)
         else:
@@ -142,9 +146,11 @@ def test_request_fences(db, monkeypatch, change, when):
     finally:
         external.close()
     expected = {"before_delete": [], "before_upsert": ["delete"], "during_upsert": ["delete", "upsert"]}[when]
-    if when == "during_upsert" and change != "stop":
+    if when == "during_upsert":
         expected.append("delete")
     assert calls == expected
+    if change == "row":
+        return
     row = db.document(_event_path("evt-1")).get().to_dict()
     assert row["status"] != "delivered" and row["repair_required"]
 

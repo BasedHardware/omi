@@ -549,6 +549,12 @@ class Run:
         sent = False
 
         def check(tx, operation, cleanup=False):
+            if cleanup:
+                # A late send may land after the row, the memory or the switch
+                # is gone. Taking it back needs only this run's ownership.
+                if (read(self.ref, tx).to_dict() or {}).get("owner") != self.owner:
+                    raise Stop("lost_owner")
+                return
             if operation == "retry":
                 row = read(ref, tx).to_dict() or {}
             else:
@@ -582,7 +588,7 @@ class Run:
             ):
                 raise Deferred
             current = authority(self.client, tx, event)
-            if current != initial and not cleanup:
+            if current != initial:
                 raise Deferred
             # The switch stays locked through commit. The page prepaid requests.
             if operation == "ack":
