@@ -77,7 +77,10 @@ done
 for key in MODULATE_API_KEY SONIOX_API_KEY; do
   [[ "$intake_render" == *"key: $key"* ]] || { echo "intake render missing $key" >&2; exit 1; }
 done
-[[ "$intake_render" != *'optional: true'* ]] || { echo 'intake render mounts an optional secret key' >&2; exit 1; }
+# The multipart cohort is the one optional key: without it the pod starts and nobody is listed.
+[[ "$(grep -c 'optional: true' <<<"$intake_render")" == 1 && "$(grep -B5 'optional: true' <<<"$intake_render")" == \
+   *'name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT'* ]] ||
+  { echo 'intake render mounts another optional secret key' >&2; exit 1; }
 if render "${intake[@]}" --set-string intake.edgeSecret= >/dev/null 2>&1 ||
    render "${intake[@]}" --set-string intake.privacySubject=123456 >/dev/null 2>&1 ||
    render --set-string intake.enabled=false >/dev/null 2>&1 ||
@@ -139,10 +142,19 @@ pull=$(render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.au
 [[ "$pull" == *'GO_BATCH_AUDIO_SAVER_KEY'* && "$pull" == *'GO_BATCH_SAVE_SESSION_AUDIO, value: "pull"'* ]] ||
   { echo 'pull configuration missing' >&2; exit 1; }
 
-# SCA-10726: workerd reads the multipart transcript switch and cohort the Python backend reads. Prod renders
-# neither until Release turns them on, together, after SCA-2520.
-[[ "$intake_render" != *CONVERSATIONS_V3_MULTIPART_WRITE* && "$disabled" != *CONVERSATIONS_V3_MULTIPART_WRITE* ]] ||
-  { echo 'default render pinned the multipart transcript switch' >&2; exit 1; }
+# SCA-10726: workerd reads the multipart transcript switch and cohort the Python backend reads. Prod declares the
+# switch with the cohort in the runtime secret (SCA-2520), so an ordinary install keeps it and names no account.
+[[ "$disabled" != *CONVERSATIONS_V3_MULTIPART_WRITE* ]] ||
+  { echo 'a render without intake has the multipart transcript switch' >&2; exit 1; }
+[[ "$intake_render" == *'{name: CONVERSATIONS_V3_MULTIPART_WRITES, value: "on"}'* &&
+   "$(grep -A5 'name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT' <<<"$intake_render" | tr -s ' \n' ' ')" == \
+   *'secretKeyRef: name: prod-omi-workerd-runtime key: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT optional: true'* ]] ||
+  { echo 'prod does not declare the multipart switch with its secret cohort' >&2; exit 1; }
+unset_parts=(--set-string intake.multipartWrites= --set intake.multipartWriteCohortSecret=false)
+[[ "$(render "${intake[@]}" "${unset_parts[@]}")" != *CONVERSATIONS_V3_MULTIPART_WRITE* ]] ||
+  { echo 'an empty multipart switch still rendered' >&2; exit 1; }
+declared=("${intake[@]}")
+intake+=("${unset_parts[@]}")
 multipart="$(render "${intake[@]}" --set-string intake.multipartWrites=on --set-string intake.multipartWriteCohort=uid:fixture)"
 for fragment in '{name: CONVERSATIONS_V3_MULTIPART_WRITES, value: "on"}' \
     '{name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, value: "uid:fixture"}'; do
@@ -152,7 +164,7 @@ done
 # reaches the pod; without one neither variable renders.
 multipart_values="$(mktemp)"
 printf 'intake:\n  multipartWrites: "on"\n  multipartWriteCohort: "uid:fixture"\n' > "$multipart_values"
-multipart_release="$(render "${intake[@]}" -f "$multipart_values")"
+multipart_release="$(render "${declared[@]}" --set intake.multipartWriteCohortSecret=false -f "$multipart_values")"
 rm -f "$multipart_values"
 [[ "$multipart_release" == *'{name: CONVERSATIONS_V3_MULTIPART_WRITES, value: "on"}'* &&
    "$multipart_release" == *'{name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, value: "uid:fixture"}'* ]] ||

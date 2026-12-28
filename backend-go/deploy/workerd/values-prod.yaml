@@ -27,3 +27,7 @@ intake:
   saveSessionAudio: "off"
   # The key alone opens four routes to the saver. Saving stays off.
   audioSaverSecret: "go-playback-saver"
+  # SCA-2520: parts are on only for the accounts listed in the runtime secret. No list, or an empty one, means nobody. To
+  # stop, empty that key and restart the pods: an install keeps this setting and can't turn the switch on for anyone new.
+  multipartWrites: "on"
+  multipartWriteCohortSecret: true

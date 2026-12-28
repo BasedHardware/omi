@@ -179,7 +179,9 @@ gauges. Leave optional maintenance and serving settings unset. Python owns ordin
   users (`uid:a,uid:b`), because user IDs must not enter Git or the release values. Add that one key
   and leave the others untouched. A missing, empty or malformed value admits nobody. Restart the pods
   one at a time after changing the key; `go_batch_transcript_parts` in the log then gives the number of
-  users, never their IDs.
+  users, never their IDs. `values-prod.yaml` declares the switch with the secret, so an install neither sets nor
+  clears who is listed. **To stop, empty the key and restart** (`kubectl rollout restart`), then read
+  `named_users=0` on both pods. Don't unset the two variables: the next install would render them again.
 
 ### Release identity and carry-forward
 
