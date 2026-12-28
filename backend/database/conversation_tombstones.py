@@ -318,6 +318,20 @@ def hide_row(
         transaction.update(conversation_ref, updates)
 
 
+def _first_owner_delete(snapshot, row, tombstone, owner_tap):
+    # The surviving target counts once. Incorporating a donor or removing it in a cascade never does.
+    if (
+        owner_tap
+        and snapshot.exists
+        and not tombstone.exists
+        and not row.get('deleted')
+        and not row.get('sync_merged_into')
+        and not source_has_merge_receipt(row)
+    ):
+        return snapshot
+    return None
+
+
 def _keep_used_recording(
     transaction: Any, client: Any, uid: str, conversation_id: str, snapshot: Any, mark: Any, seen_open: bool
 ) -> bool:
@@ -369,6 +383,7 @@ def accept_deletion(
     uid: str,
     conversation_id: str,
     *,
+    owner_tap: bool = False,
     firestore_client: Any = None,
     legal_hold_deferred: bool = False,
     arm_erasure: bool = True,
@@ -419,7 +434,11 @@ def accept_deletion(
     armed_scope = owes if arm_erasure else DeleteScope.CONVERSATION
     scope = recorded_scope(client, uid, *follows) if follows else armed_scope.value
 
+    first_delete = None
+
     def body(transaction, write_recordings):
+        nonlocal first_delete
+        first_delete = None  # A retry can refuse the recording before selecting a new snapshot.
         row_snapshot = conversation_ref.get(
             field_paths=[
                 'external_data',
@@ -461,6 +480,7 @@ def accept_deletion(
         voices_too = (
             None if source_has_merge_receipt(row) else voice_samples_too
         )  # The merge may be newer than the request.
+        first_delete = _first_owner_delete(row_snapshot, row, tombstone, owner_tap)
         # Merge donors are read now, while the row exists: their canonical audio is erased with it.
         # A retry after the row is gone keeps the donors an earlier acceptance recorded.
         sources = (
@@ -523,6 +543,8 @@ def accept_deletion(
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
         _commit_delete(client, body, path='accept')
+        if first_delete is not None:
+            metrics.observe_owner_delete_age(first_delete)
 
 
 def clear_legal_hold_deferral(uid: str, conversation_id: str, *, firestore_client: Any = None) -> None:
@@ -994,6 +1016,7 @@ def record_deletion(
     uid: str,
     conversation_id: str,
     *,
+    owner_tap: bool = False,
     expected_exists: bool = False,
     seen_open: bool = False,
     voice_samples_too: Optional[bool] = False,
@@ -1043,9 +1066,11 @@ def record_deletion(
 
     scope = owes.value if owes is not None else None
     erased_sources = frozenset({conversation_id})
+    first_delete = None
 
     def body(transaction, write_recordings, *, drop_content=False):
-        nonlocal erased_sources
+        nonlocal erased_sources, first_delete
+        first_delete = None  # A retry can refuse the recording before selecting a new snapshot.
         row_snapshot = conversation_ref.get(transaction=transaction)
         row = row_snapshot.to_dict() or {}
         if condition is None and expected_exists and (not row_snapshot.exists or row.get('sync_merged_into')):
@@ -1079,6 +1104,7 @@ def record_deletion(
             _plan_recordings(db, uid, conversation_id, row, cut=not held, sources=seen) if write_recordings else []
         )
         voices_too = None if source_has_merge_receipt(row) else voice_samples_too
+        first_delete = _first_owner_delete(row_snapshot, row, tombstone, owner_tap and not kept_by_merge)
         if not tombstone.exists:
             payload = _tombstone_payload(
                 conversation_id,
@@ -1129,6 +1155,8 @@ def record_deletion(
                 raise
             # A row at Firestore's size ceiling has no room for the flag. Its content is erased next anyway.
             uncut = _commit_delete(db, partial(body, drop_content=True), path='delete')
+        if first_delete is not None:
+            metrics.observe_owner_delete_age(first_delete)
     if deferred is not None and conversation_id not in deferred[1]:
         deferred[1].append(conversation_id)
     # Staged chunks are siblings, including when no conversation was ever created.

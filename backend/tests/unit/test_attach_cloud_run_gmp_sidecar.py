@@ -1412,6 +1412,19 @@ def test_gmp_retains_allowance_rollover_decisions_and_excludes_only_diagnostic_s
         assert kept('omi_batch_pipeline_upload_hold_age_seconds_' + suffix)
 
 
+def test_owner_delete_revision_age_is_scraped_and_declared_for_cloud_run():
+    backend = SCRIPT.parents[1]
+    name = 'omi_conversation_owner_delete_revision_age_total'
+    profile = yaml.safe_load((backend / 'deploy/cloud_run_gmp_sidecar.yaml').read_text())
+    rules = profile['spec']['endpoints'][0]['metricRelabeling']
+    assert any(rule['action'] == 'keep' for rule in rules)
+    for rule in rules:
+        assert rule['sourceLabels'] == ['__name__']
+        assert bool(re.fullmatch(rule['regex'], name)) == (rule['action'] == 'keep')
+    inventory = json.loads((backend / 'charts/monitoring/metric-inventory.prod.json').read_text())
+    assert name in inventory['datasource_metrics']['gmp-cloud-run']['declared_metrics']
+
+
 def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     root = SCRIPT.parents[2]
     config = yaml.safe_load((root / 'backend/deploy/cloud_run_gmp_sync.yaml').read_text())
@@ -1603,7 +1616,8 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     assert shared['spec']['endpoints'][0]['interval'] == '120s'
     assert shared['spec']['endpoints'][0]['metricRelabeling'][0]['regex'] == (
         'omi_.*|list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
-        'omi_listen_server_batch_suppression_total|listen_quiet_check_.*|conversation_llm_input_dedupe_.*'
+        'omi_listen_server_batch_suppression_total|omi_conversation_owner_delete_revision_age_total|'
+        'listen_quiet_check_.*|conversation_llm_input_dedupe_.*'
         '|privacy_(checks|check_calls|check_reads|decision_mismatch|decision_comparison|owner_comparison|owner_shadow_error|shadow_checks|memo_requests|memo_ineligible|ttl_cache|ttl_cache_switch_reads|negative_lookup)_total|privacy_ttl_cache_disabled'
         '|bpp_(check|full_walk_reads)_total|bpp_full_walk_docs_(bucket|count|sum)'
         '|bpp_cert_(decision|fallback|hit|mint|global_epoch_fetch|precall_observed|precall_dispatch)_total|bpp_cert_(global_epoch_state|mode|inflight)|bpp_global_epoch_seen'
