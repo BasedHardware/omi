@@ -20,7 +20,8 @@ def configured(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_transcription_still_processing_at_deadline_is_deleted_by_a_later_call():
+async def test_transcription_still_processing_at_deadline_is_deleted_by_a_later_call(monkeypatch):
+    monkeypatch.setattr('database.redis_db.r', None)
     now, calls, processing = [0.0], [], [True]
 
     async def handler(request):

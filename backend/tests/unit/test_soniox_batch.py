@@ -1,5 +1,6 @@
 """HTTP-contract tests for independent recovery; synthetic bytes, no network."""
 
+import asyncio
 import json
 from unittest.mock import Mock
 
@@ -293,7 +294,8 @@ def test_prerecorded_failover_stops_at_first_rate_limit(key, stage):
     assert calls.count(stage) == 1
 
 
-def test_refused_transcription_delete_is_retried_by_the_next_call(key, caplog):
+def test_refused_transcription_delete_is_retried_by_the_next_call(key, monkeypatch, caplog):
+    monkeypatch.setattr('database.redis_db.r', None)
     calls, refuse = [], [True]
 
     def handler(request):
@@ -382,3 +384,99 @@ def test_sync_admission_refusal_cleans_upload_without_paid_post_or_retry(key, mo
         module.transcribe(b'synthetic', 5, failover=True, client_factory=client(handler), sleep=pytest.fail)
     assert caught.value.kind == 'admission_refused' and not caught.value.submitted
     assert calls == [('POST', '/v1/files'), ('DELETE', f'/v1/files/{FILE}')]
+
+
+LEFTOVERS = 'soniox:batch:leftovers'
+OWN = [f'/files/{FILE}', f'/transcriptions/{TRANSCRIPTION}']
+
+
+@pytest.fixture
+def shared(monkeypatch):
+    """The Redis that all servers share."""
+    import fakeredis
+
+    from database import redis_db
+
+    store = fakeredis.FakeRedis()
+    monkeypatch.setattr(redis_db, 'r', store)
+    return store
+
+
+async def no_wait(_):
+    pass
+
+
+def recognise(way, handler):
+    if way == 'worker':
+        return module.transcribe(b'synthetic', 5, client_factory=client(handler), sleep=lambda _: None)
+
+    async def ask():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as shared_client:
+            return await module.transcribe_async(
+                b'synthetic', 5, client=shared_client, semaphore=asyncio.Semaphore(1), sleep=no_wait
+            )
+
+    return asyncio.run(ask())
+
+
+def soniox(deleted, *, at=lambda path: None, delete=204, file=FILE, job=TRANSCRIPTION):
+    def handler(request):
+        path = request.url.path.removeprefix('/v1')
+        if request.method == 'DELETE':
+            deleted.append(path)
+            return httpx.Response(delete)
+        at(path)
+        if path == '/files':
+            return httpx.Response(201, json={'id': file})
+        if path.endswith('/transcript'):
+            return httpx.Response(200, json=TRANSCRIPT)
+        return httpx.Response(200, json={'id': job, 'status': 'completed' if job in path else 'processing'})
+
+    return handler
+
+
+NEXT = {'file': '33333333-3333-4333-8333-333333333333', 'job': '44444444-4444-4444-8444-444444444444'}
+
+
+@pytest.mark.parametrize('way', ['worker', 'loop'])
+@pytest.mark.parametrize('stops_at,left', [('/transcriptions', OWN[:1]), (OWN[1], OWN)])
+def test_a_server_that_stops_leaves_its_file_and_job_to_the_others(key, shared, way, stops_at, left):
+    kept = {}
+
+    def stop(path):  # What Redis holds at the moment the server ends.
+        if path == stops_at:
+            kept.update(shared.zrange(LEFTOVERS, 0, -1, withscores=True))
+
+    recognise(way, soniox([], at=stop))
+    assert sorted(path.decode() for path in kept) == left
+    assert shared.zcard(LEFTOVERS) == 0, 'deleted, so there is nothing left to do'
+
+    shared.zadd(LEFTOVERS, kept)
+    deleted = []
+    recognise(way, soniox(deleted, **NEXT))
+    assert not set(deleted) & set(left), 'it can still be in use'
+
+    shared.zadd(LEFTOVERS, {path: score - 601 for path, score in kept.items()})
+    deleted = []
+    recognise(way, soniox(deleted, **NEXT))
+    assert set(left) < set(deleted)
+    assert shared.zcard(LEFTOVERS) == 0
+
+
+@pytest.mark.parametrize('way', ['worker', 'loop'])
+def test_what_soniox_did_not_delete_is_tried_again_by_any_server(key, shared, way):
+    recognise(way, soniox([], delete=409))
+    assert sorted(path.decode() for path in shared.zrange(LEFTOVERS, 0, -1)) == OWN
+    assert not module._DEFERRED_CLEANUP
+
+    shared.zadd(LEFTOVERS, {path: 0 for path in OWN})
+    deleted = []
+    recognise(way, soniox(deleted, delete=404, **NEXT))
+    assert set(OWN) < set(deleted)
+    assert shared.zcard(LEFTOVERS) == 0
+
+
+def test_without_redis_this_server_keeps_file_and_job(key, monkeypatch):
+    monkeypatch.setattr('database.redis_db.r', None)
+    recognise('worker', soniox([], delete=500))
+    assert sorted(module._DEFERRED_CLEANUP) == OWN

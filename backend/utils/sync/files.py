@@ -12,7 +12,7 @@ from fastapi import HTTPException, UploadFile
 
 from models.conversation_enums import ConversationSource
 from utils.log_sanitizer import sanitize
-from utils.other.owned_paths import is_sync_path_segment, owned_scratch_path
+from utils.other.owned_paths import cleanup_temp_voice_wavs, is_sync_path_segment, owned_scratch_path
 from utils.request_validation import parse_sync_filename_timestamp
 from utils.sync.capture_clock import capture_time_rejection
 from utils.sync import playback as sync_playback
@@ -35,6 +35,7 @@ else:
 logger = logging.getLogger(__name__)
 
 MAX_SYNC_FRAME_BYTES = 65536
+MAX_UPLOAD_NAME_BYTES = 255 - 33  # A file system allows 255, and 33 are for the random part.
 
 
 def get_opus_decoder_class() -> Any:
@@ -174,48 +175,54 @@ def retrieve_file_paths(files: List[UploadFile], uid: str) -> List[str]:
         raise HTTPException(status_code=400, detail='Invalid sync directory')
     os.makedirs(directory, exist_ok=True)
     paths: List[str] = []
-    for file in files:
-        filename = file.filename
-        if not filename:
-            raise HTTPException(status_code=400, detail='Uploaded file is missing a filename')
-        if not is_sync_path_segment(filename):
-            raise HTTPException(
-                status_code=400, detail=f"Invalid file format {filename}, path separators are not allowed"
-            )
-        if not filename.endswith('.bin'):
-            raise HTTPException(status_code=400, detail=f"Invalid file format {filename}")
-        if '_' not in filename:
-            raise HTTPException(status_code=400, detail=f"Invalid file format {filename}, missing timestamp")
-        try:
-            timestamp = get_timestamp_from_path(filename)
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"Invalid file format {filename}, invalid timestamp")
-        # The internal clock read above is window-free (derived names); this
-        # staging boundary owns the capture-time admission window. V1 (and the
-        # chat/desktop transcribe seams sharing it) keep the pre-skew-admission
-        # contract — any future time is rejected — because their pipelines run
-        # at capture-time offset 0, so an admitted future stamp would store and
-        # compare ahead of the server clock. V2 staging owns skew admission.
-        if (
-            capture_time_rejection(
-                datetime.fromtimestamp(timestamp, tz=timezone.utc), future_skew_seconds=0, allow_early_clamp=False
-            )
-            is not None
-        ):
-            raise HTTPException(status_code=400, detail=f"Invalid file format {filename}, invalid timestamp")
-
-        # Two uploads of one recording can be read at the same time: each has its own file.
-        path = os.path.join(directory, f'{uuid.uuid4().hex}_{filename}')
-        try:
-            with open(path, "xb") as buffer:
-                shutil.copyfileobj(file.file, buffer)
-            paths.append(path)
-        except Exception as e:
-            if os.path.exists(path):
-                os.remove(path)
-            logger.error(f"Failed to write file {filename}: {type(e).__name__}")
-            raise HTTPException(status_code=500, detail=f"Failed to write file {filename}") from e
+    try:
+        for file in files:
+            _write_upload(file, directory, paths)
+    except BaseException:  # The caller has no path to clean up.
+        cleanup_temp_voice_wavs(paths, uid)
+        raise
     return paths
+
+
+def _write_upload(file: UploadFile, directory: str, paths: List[str]) -> None:
+    filename = file.filename
+    if not filename:
+        raise HTTPException(status_code=400, detail='Uploaded file is missing a filename')
+    if not is_sync_path_segment(filename):
+        raise HTTPException(status_code=400, detail=f"Invalid file format {filename}, path separators are not allowed")
+    if not filename.endswith('.bin'):
+        raise HTTPException(status_code=400, detail=f"Invalid file format {filename}")
+    if '_' not in filename:
+        raise HTTPException(status_code=400, detail=f"Invalid file format {filename}, missing timestamp")
+    try:
+        timestamp = get_timestamp_from_path(filename)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Invalid file format {filename}, invalid timestamp")
+    # The internal clock read above is window-free (derived names); this
+    # staging boundary owns the capture-time admission window. V1 (and the
+    # chat/desktop transcribe seams sharing it) keep the pre-skew-admission
+    # contract — any future time is rejected — because their pipelines run
+    # at capture-time offset 0, so an admitted future stamp would store and
+    # compare ahead of the server clock. V2 staging owns skew admission.
+    if (
+        capture_time_rejection(
+            datetime.fromtimestamp(timestamp, tz=timezone.utc), future_skew_seconds=0, allow_early_clamp=False
+        )
+        is not None
+    ):
+        raise HTTPException(status_code=400, detail=f"Invalid file format {filename}, invalid timestamp")
+
+    # Two uploads of one recording can be read at the same time: each has its own file. A name that would get too long
+    # with it loses its start; the time and the codec stand at the end.
+    ending = filename.encode(errors='ignore')[-MAX_UPLOAD_NAME_BYTES:].decode(errors='ignore')
+    path = os.path.join(directory, f'{uuid.uuid4().hex}_{ending}')
+    paths.append(path)
+    try:
+        with open(path, "xb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+    except Exception as e:
+        logger.error(f"Failed to write file {filename}: {type(e).__name__}")
+        raise HTTPException(status_code=500, detail=f"Failed to write file {filename}") from e
 
 
 def get_wav_duration(wav_path: str) -> float:

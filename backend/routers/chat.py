@@ -796,8 +796,8 @@ async def transcribe_voice_message(
             assert filename is not None
             if (suffix := Path(filename).suffix.lower()) in ('.wav', '.webm', '.mp4'):
                 temp_path = f"/tmp/{uid}_{uuid.uuid4()}{suffix}"
-                await run_blocking(storage_executor, _save_wav, temp_path, file.file)
                 wav_paths.append(temp_path)
+                await run_blocking(storage_executor, _save_wav, temp_path, file.file)
             else:
                 path = await run_blocking(storage_executor, retrieve_file_paths, [file], uid)
                 if path:
