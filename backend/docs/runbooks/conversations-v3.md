@@ -72,7 +72,7 @@ Order of a rollout:
 
 Watch: queue depth and oldest task age of the four queues; `omi_conversations_v3_stage_handoffs_total{stage,mode}`
 (`enqueue`, `run`, `run_after_refused_enqueue`); `omi_conversations_v3_memory_extractions_total{outcome}`
-(`extracted`, `superseded`, `retry`, `dropped_exhausted`, `dropped_ineligible`, `fenced`, `redriven`,
+(`extracted`, `superseded`, `retry`, `waiting`, `dropped_exhausted`, `dropped_ineligible`, `fenced`, `redriven`,
 `redrive_fallback`, `redrive_failed`);
 `omi_conversations_v3_end_to_summary_seconds` by `end`.
 
@@ -96,7 +96,9 @@ Both stage counters are exported from `backend-sync` (its sidecar keeps an allow
 
 Memory extraction for a conversation is tried at most five times (`MEMORY_MAX_ATTEMPTS`), then the marker is
 dropped and counted (`dropped_exhausted`): unlike before the split, a memory failure no longer fails the
-conversation's summary.
+conversation's summary. A conversation that still stores a line its owner deleted waits instead (`waiting`): no
+attempt counts, the other conversations of that owner go on, and the sweep brings it back after an hour
+(`MEMORY_WAIT`).
 
 ## Reconcile pass budget
 

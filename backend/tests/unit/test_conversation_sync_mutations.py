@@ -187,6 +187,80 @@ def test_retry_replays_exact_response_after_processing_advances_conversation():
     assert len(database.transactions[1].write_paths) == 0
 
 
+@pytest.mark.parametrize('retry', [False, True])
+@pytest.mark.parametrize('stale', [False, True])
+def test_no_answer_has_a_title_from_a_deleted_line(retry, stale):
+    """Not the first one, a retry of one from before the deletion, or a conflict. The stored title stays."""
+    marked = {
+        'transcript_segments': [{'id': 's1', 'text': 'x', 'start': 0, 'end': 1}],
+        'v3_beside_unmarked': [{'conversation_id': 'gone', 'ids': ['s1']}],
+    }
+    database = _Firestore(_conversation(**({} if retry else marked)))
+    base = BASE_REVISION - timedelta(seconds=1) if stale else BASE_REVISION
+
+    def answer():
+        try:
+            return _apply(database, base_revision=base, operation={'type': 'set_starred', 'starred': True})
+        except mutations_db.ConversationMutationConflictError as conflict:
+            assert stale
+            return conflict.response
+
+    if retry:
+        assert answer()['conversation']['title'] == 'Generated title'
+        database.rows[database.conversation_path].update(marked)
+    after = answer()
+
+    assert after['conversation']['title'] == ''
+    assert after['conversation']['starred'] is not stale
+    assert database.rows[database.conversation_path]['structured']['title'] == 'Generated title'
+
+
+@pytest.mark.parametrize('stale', [False, True])
+@pytest.mark.parametrize(
+    'clean_of, cleaned, known, replaced',
+    [
+        (['gone'], COMMIT_REVISION + timedelta(minutes=1), True, True),
+        (['gone'], COMMIT_REVISION - timedelta(minutes=1), True, False),
+        (['gone'], COMMIT_REVISION - timedelta(minutes=1), False, True),
+        (['gone'], None, True, True),
+        (None, None, True, False),
+    ],
+)
+def test_a_retry_from_before_the_conversation_was_cleaned_has_its_new_title(clean_of, cleaned, known, replaced, stale):
+    """The answer that was kept can retell the line that is now gone. All else in it stays as it was sent."""
+    database = _Firestore(_conversation())
+    base = BASE_REVISION - timedelta(seconds=1) if stale else BASE_REVISION
+
+    def answer():
+        try:
+            return _apply(database, base_revision=base, operation={'type': 'set_starred', 'starred': True})
+        except mutations_db.ConversationMutationConflictError as conflict:
+            return conflict.response
+
+    first = answer()
+    row = database.rows[database.conversation_path]
+    row.update(v3_clean_of_deletions=clean_of, structured={'title': 'Written again'}, starred=False)
+    if cleaned:
+        row['v3_cleaned_at'] = cleaned
+    if not known:  # When the answer was kept.
+        (receipt,) = (path for path in database.rows if path[-2] == 'mutation_receipts')
+        database.update_times[receipt] = None
+        if not stale:
+            with pytest.raises(mutations_db.ConversationMutationReceiptUnavailableError):
+                answer()
+            return
+    title = 'Written again' if replaced else 'Generated title'
+    assert answer() == {**first, 'conversation': {**first['conversation'], 'title': title}}
+
+
+def test_a_retry_after_the_conversation_is_gone_does_not_answer_with_its_title():
+    database = _Firestore(_conversation())
+    assert _apply(database)['conversation']['title'] == 'My title'
+    del database.rows[database.conversation_path]
+    with pytest.raises(mutations_db.ConversationMutationNotFoundError):
+        _apply(database)
+
+
 def test_retry_replays_before_rechecking_a_new_lock():
     database = _Firestore(_conversation())
     first = _apply(database)

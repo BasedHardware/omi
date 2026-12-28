@@ -5,12 +5,14 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from database.conversation_disclosure import UNMARKED
 from database.notes_identity import claim_late_evidence, identifier_retraction, person_id_for, stage_notes_identity
 from database.person_aliases import dismiss_person_transaction
 from models.calendar_context import CalendarMeetingContext, MeetingParticipant
 from models.structured import Participant, Structured
 from models.structured_extraction import RichStructuredExtraction
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from utils.conversations import media_disclosure
 from utils.conversations.meeting_context_pack import (
     _gather_people_facts,
     MeetingContextPack,
@@ -324,8 +326,13 @@ def late_module():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('frame_count', [0, 1])
-async def test_late_pass_refreshes_notes_once_including_all_rejected_pass(monkeypatch, late_module, frame_count):
+@pytest.mark.parametrize(
+    'frame_count, named, expected',
+    [(0, None, (1, 1, 0)), (1, None, (1, 1, 0)), (1, 'before', (0, 0, 0)), (1, 'while the model reads', (1, 0, 1))],
+)
+async def test_late_pass_refreshes_notes_once_including_all_rejected_pass(
+    monkeypatch, late_module, frame_count, named, expected
+):
     from models.conversation import Conversation
     from utils.conversations.screen_content_window import selection_fingerprint, trusted_content_window
 
@@ -355,6 +362,10 @@ async def test_late_pass_refreshes_notes_once_including_all_rejected_pass(monkey
     path = ('users', UID, 'conversations', CID)
     db = StrictFirestore({path: raw})
     monkeypatch.setattr(late_module, 'get_firestore_client', lambda: db)
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: db)
+    a_line_was_deleted = {UNMARKED: [{'conversation_id': 'gone', 'ids': ['synthetic-segment']}]}
+    if named == 'before':
+        db.rows[path].update(a_line_was_deleted)
     monkeypatch.setattr(late_module, 'configured_screen_frames_bucket', lambda: 'synthetic-bucket')
     monkeypatch.setattr(late_module.conversations_db, 'get_conversation', lambda *a: deepcopy(db.rows[path]))
     monkeypatch.setattr(
@@ -372,6 +383,7 @@ async def test_late_pass_refreshes_notes_once_including_all_rejected_pass(monkey
 
     def generate(*a, **kw):
         generated.append(kw)
+        db.rows[path].update(a_line_was_deleted if named else {})
         structured = Structured(
             title='Intro with Morgan Reed',
             participants=[Participant(name=NAME, email=EMAIL, source='screen', speaker_bindings=[2])],
@@ -397,8 +409,9 @@ async def test_late_pass_refreshes_notes_once_including_all_rejected_pass(monkey
     monkeypatch.setattr(late_module, 'record_fallback', lambda **kw: failures.append(kw))
     await late_module.refresh_notes_after_evidence(UID, CID)
     await late_module.refresh_notes_after_evidence(UID, CID)
-    assert not failures
-    assert len(generated) == len(saved) == 1
+    assert (len(generated), len(saved), len(failures)) == expected
+    if named:
+        return
     assert saved[0]['structured']['participants'][0]['email'] == EMAIL
     assert saved[0]['_notes_evidence_reprocess'] is True
     assert saved[0]['_notes_identity']['frame_count'] == frame_count

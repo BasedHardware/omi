@@ -107,6 +107,7 @@ from database.users import *
 from models.conversation import Conversation
 from models.geolocation import Geolocation, GeolocationInput, validated_geolocation_or_none
 from utils.conversations.factory import deserialize_conversation, deserialize_conversations
+from utils.conversations.media_disclosure import without_named_lines
 from utils.conversations.outgoing import ask_again_if_unread
 from models.other import Person, CreatePerson
 from typing import Optional
@@ -913,7 +914,7 @@ def delete_followup_question_endpoint(memory_id: str, uid: str = Depends(auth.ge
         raise HTTPException(status_code=404, detail='Conversation not found')
     if memory.get('is_locked', False):
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.')
-    memory = deserialize_conversation(memory)
+    memory = deserialize_conversation(without_named_lines(memory))
     return {'result': followup_question_prompt(uid, memory.transcript_segments)}
 
 

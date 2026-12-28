@@ -21,6 +21,7 @@ from utils.conversations import phase_shadow
 
 from database._client import db, get_firestore_client, run_transactional
 from database import summary_auto_retry_arm
+from database.conversation_disclosure import unmarked_lines
 
 LIMIT = 100
 SIZE_QUARANTINE = 'v3_size_quarantine'
@@ -296,6 +297,9 @@ def list_items(
         if row and row.get('id') and row['id'] != item['conversation_id']:
             item['_stored_id'] = row['id']
         item['title'] = (row or {}).get('user_title') or ((row or {}).get('structured') or {}).get('title')
+        if unmarked_lines(row or {}):
+            # Written while the conversation still held lines that were deleted since, a title can quote one.
+            item['title'] = None
         item.pop('generation', None)
         item.pop('active', None)
         result.append(item)

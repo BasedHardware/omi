@@ -1,6 +1,7 @@
 package disclosure
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -27,14 +28,21 @@ func lineOffsets(line any) (offsets, bool) {
 func seconds(from, to time.Time) float64 { return float64(to.Sub(from).Microseconds()) / 1e6 }
 
 // reaches mirrors _reaching. A line may extend past either edge of the card.
-// This check also applies to legacy cards that would otherwise keep their entire text.
-func reaches(row readmodel.Row, card, removed window) bool {
-	if card.overlaps(removed) {
+// This check also applies to legacy cards that would otherwise keep their entire text. A card that ends before it
+// starts says nothing about its time, so there its lines tell, unless it has none or names the time itself. A line there
+// that does not say when it was may be of any time. marked: the card names this time, so it also reaches a word at a
+// single instant on its edge where the card ends.
+func reaches(row readmodel.Row, card, removed window, marked bool) bool {
+	lines := as[[]any](row["transcript_segments"])
+	backwards := card.end.Before(card.start)
+	if card.overlaps(removed) || backwards && (marked || len(lines) == 0) {
 		return true
 	}
 	left, right := seconds(card.start, removed.start), seconds(card.start, removed.end)
-	for _, line := range as[[]any](row["transcript_segments"]) {
-		if at, ok := lineOffsets(line); ok && min(at.start, at.end) < right && max(at.start, at.end) > left {
+	for _, line := range lines {
+		at, ok := lineOffsets(line)
+		edge := marked && at.start == at.end && (at.start == left || at.start == right)
+		if !ok && backwards || ok && (edge || min(at.start, at.end) < right && max(at.start, at.end) > left) {
 			return true
 		}
 	}
@@ -87,7 +95,8 @@ func noSpeech(row readmodel.Row) bool {
 // A line across a cut has no trustworthy word boundary, and the title, the summary and every
 // other text about the whole card may retell what was deleted, so none of them is kept. Where the
 // card is in the pipeline is: without it a client shows a recording that is still going as finished.
-func cut(row readmodel.Row, cuts, owned []window) (readmodel.Row, error) {
+// With points a word at a single instant stays, too, if that lies inside an owned window and outside every cut.
+func cut(row readmodel.Row, cuts, owned []window, points bool) (readmodel.Row, error) {
 	switch row["started_at"].(type) {
 	case time.Time, string:
 	default:
@@ -96,19 +105,35 @@ func cut(row readmodel.Row, cuts, owned []window) (readmodel.Row, error) {
 	origin, _ := instant(row["started_at"])
 	var kept []any
 	for _, line := range as[[]any](row["transcript_segments"]) {
-		at, ok := lineOffsets(line)
-		if !ok || at.start < 0 || at.start >= at.end {
+		if !spared(line, origin, cuts, points) {
 			continue
 		}
-		if slices.ContainsFunc(cuts, func(w window) bool {
-			return at.start < seconds(origin, w.end) && at.end > seconds(origin, w.start)
-		}) || !slices.ContainsFunc(owned, func(w window) bool {
-			return w.start.Before(w.end) && seconds(origin, w.start) <= at.start && at.end <= seconds(origin, w.end)
+		at, _ := lineOffsets(line)
+		if slices.ContainsFunc(owned, func(w window) bool {
+			left, right := seconds(origin, w.start), seconds(origin, w.end)
+			point := at.start == at.end && (at.start == left || at.start == right)
+			return w.start.Before(w.end) && left <= at.start && at.end <= right && !point
 		}) {
-			continue
+			kept = append(kept, line)
 		}
-		kept = append(kept, map[string]any(pick(as[map[string]any](line), "id", "start", "end", "text", "speaker", "is_user")))
 	}
+	return shorter(row, kept)
+}
+
+// spared reports a line with a real place that no cut touches. On the edge of a cut nobody can tell on which side a word at
+// a single instant was said.
+func spared(line any, origin time.Time, cuts []window, points bool) bool {
+	at, ok := lineOffsets(line)
+	point := points && 0 < at.start && at.start == at.end
+	return ok && (point || 0 <= at.start && at.start < at.end) && !slices.ContainsFunc(cuts, func(w window) bool {
+		left, right := seconds(origin, w.start), seconds(origin, w.end)
+		return at.start < right && at.end > left || point && (at.start == left || at.start == right)
+	})
+}
+
+// shorter is the card with these lines alone, and nothing that is about the whole of it. Without any, nothing is shown.
+func shorter(row readmodel.Row, lines []any) (readmodel.Row, error) {
+	kept := plain(lines)
 	if len(kept) == 0 {
 		return nil, ErrHidden
 	}
@@ -117,6 +142,24 @@ func cut(row readmodel.Row, cuts, owned []window) (readmodel.Row, error) {
 	card["transcript_segments"] = kept
 	card["structured"] = map[string]any{"title": "", "overview": ""}
 	return card, nil
+}
+
+// plain is conversation_disclosure.LINE_FIELDS of each line.
+func plain(lines []any) []any {
+	out := []any{}
+	for _, line := range lines {
+		if fields, ok := line.(map[string]any); ok {
+			out = append(out, map[string]any(pick(fields, "id", "start", "end", "text", "speaker", "is_user")))
+		}
+	}
+	return out
+}
+
+// notes is what the card's notes say, without the tasks, events and claims that other readers act on.
+func notes(row readmodel.Row) map[string]any {
+	out := map[string]any{"title": "", "overview": ""}
+	maps.Copy(out, pick(as[map[string]any](row["structured"]), "title", "overview", "sections", "emoji", "category"))
+	return out
 }
 
 func pick(row map[string]any, keys ...string) readmodel.Row {

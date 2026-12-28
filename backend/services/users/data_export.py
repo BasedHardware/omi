@@ -8,7 +8,7 @@ from itertools import chain
 from typing import IO, Any, Collection, Generator, Iterable, Iterator, Mapping, Optional, Sequence, cast
 
 from database import chat as chat_db
-from database.conversation_disclosure import Disclosure, disclose
+from database.conversation_disclosure import MARKS_BESIDE, Disclosure, disclose, unmarked_lines
 from utils.conversations.list_rows import readable_list_transcript
 from utils.conversations.media_disclosure import pairing_allows, project_card
 from database import conversations as conversations_db
@@ -413,12 +413,14 @@ def _iter_user_data_export_from_spool(
                 visible = Disclosure(None, True)
             if visible.row is not conv:
                 restricted = True
-            if visible.row is not None and conv.get('v3_recording_ids') not in (None, []) and not conv.get('recording'):
+            checked = conv.get('v3_recording_ids') not in (None, []) or unmarked_lines(conv)
+            if visible.row is not None and checked and not conv.get('recording'):
                 redirects: dict[str, str] = {}
-                # Even a locally redacted card must still respect its sources.
+                # Even a locally redacted card must still respect its sources, and the deleted lines it names.
                 candidate = visible.row
                 if candidate is not conv:
-                    candidate = dict(candidate, v3_recording_ids=conv['v3_recording_ids'])
+                    rules = ('v3_recording_ids', *MARKS_BESIDE)
+                    candidate = dict(candidate, **{key: conv[key] for key in rules if key in conv})
                 projected = (
                     project_card(
                         uid, conv_id, candidate, firestore_client=conversations_db.db, resolved_merges=redirects
@@ -450,8 +452,10 @@ def _iter_user_data_export_from_spool(
             if visible.row is conv and isinstance(conv_id, str) and conv_id:
                 whole_conv_ids.append(conv_id)
             # The first names a conversation the user deleted, and only a vendor send check reads it. The second is the
-            # server's own record of the tasks they deleted.
-            shown = {key: value for key, value in visible.row.items() if key not in (SEND_BLOCKED, RECEIPT)}
+            # server's own record of the tasks they deleted. The rest say what was deleted beside the conversation.
+            shown = {
+                key: value for key, value in visible.row.items() if key not in (SEND_BLOCKED, RECEIPT, *MARKS_BESIDE)
+            }
             yield "    " + _dumps_record(shown, indent=4)
     finally:
         raw_conversations.close()

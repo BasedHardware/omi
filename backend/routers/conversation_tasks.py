@@ -13,7 +13,7 @@ from models.conversation_tasks import (
     TaskConversationPageResponse,
 )
 from routers.conversations import search_task_conversation_candidates
-from utils.conversations import history_gate, paid_lock_recovery, transcribing_hold
+from utils.conversations import history_gate, media_disclosure, paid_lock_recovery, transcribing_hold
 from utils.conversations.render import redact_conversations_for_list
 from utils.conversations.task_filter import TaskFilterCursorError, TaskFilterUnavailable, task_conversation_page
 from utils.executors import db_executor, run_blocking
@@ -109,7 +109,7 @@ async def conversations_with_tasks(
         ) from error
     if budget.visibility_incomplete:
         result['incomplete'] = True
-    result['items'] = [transcribing_hold.project(row) for row in result['items']]
+    result['items'] = [transcribing_hold.project(media_disclosure.without_named_lines(row)) for row in result['items']]
     redact_conversations_for_list(result['items'])
     budget.observe('truncated' if result['partial'] else 'complete')
     return result

@@ -14,7 +14,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-func (s *Store) readMedia(ctx context.Context, call apix.Call, id string, allowRecording bool, read func(docstore.TenantReadTx, []string) error) error {
+func (s *Store) readMedia(ctx context.Context, call apix.Call, id string, allowRecording bool, read func(docstore.TenantReadTx, storedDetail, []string) error) error {
 	owner := call.Tenant()
 	return s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		row, _, err := readOwnerRow(tx, owner, id)
@@ -27,14 +27,14 @@ func (s *Store) readMedia(ctx context.Context, call apix.Call, id string, allowR
 		if row.Locked {
 			return ErrLocked
 		}
-		return read(tx, []string{"conversations", id})
+		return read(tx, row, []string{"conversations", id})
 	})
 }
 
 // Photos reads the named conversation's photo metadata.
 func (s *Store) Photos(ctx context.Context, call apix.Call, id string) ([]conversations.Photo, error) {
 	var photos []conversations.Photo
-	err := s.readMedia(ctx, call, id, false, func(tx docstore.TenantReadTx, parent []string) error {
+	err := s.readMedia(ctx, call, id, false, func(tx docstore.TenantReadTx, _ storedDetail, parent []string) error {
 		var err error
 		photos, err = readPhotos(tx, parent, 500)
 		return err
@@ -73,12 +73,17 @@ func readPhotos(tx docstore.TenantReadTx, parent []string, limit int) ([]convers
 // Transcripts reads provider diagnostic transcript turns.
 func (s *Store) Transcripts(ctx context.Context, call apix.Call, id string) (map[string][]Segment, error) {
 	var all map[string][]Segment
-	err := s.readMedia(ctx, call, id, false, func(tx docstore.TenantReadTx, parent []string) error {
+	err := s.readMedia(ctx, call, id, false, func(tx docstore.TenantReadTx, row storedDetail, parent []string) error {
 		all = make(map[string][]Segment)
 		for _, provider := range []struct{ key, collection string }{
 			{"deepgram", "deepgram_streaming"}, {"soniox", "soniox_streaming"},
 			{"speechmatics", "speechmatics_streaming"}, {"whisperx", "fal_whisperx"}, {"prerecorded", "prerecorded"},
 		} {
+			if row.namesDeleted {
+				// These lines have other ids than the ones that were deleted, so nothing tells which of them to leave out.
+				all[provider.key] = []Segment{}
+				continue
+			}
 			segments, err := readProvider(tx, parent, provider.collection)
 			if err != nil {
 				return err
@@ -92,7 +97,7 @@ func (s *Store) Transcripts(ctx context.Context, call apix.Call, id string) (map
 
 // Recording reports presence of the owner-scoped recording object.
 func (s *Store) Recording(ctx context.Context, call apix.Call, id string) (bool, error) {
-	err := s.readMedia(ctx, call, id, true, func(docstore.TenantReadTx, []string) error { return nil })
+	err := s.readMedia(ctx, call, id, true, func(docstore.TenantReadTx, storedDetail, []string) error { return nil })
 	if err != nil {
 		return false, err
 	}
@@ -103,7 +108,7 @@ func (s *Store) Recording(ctx context.Context, call apix.Call, id string) (bool,
 	if err != nil || !exists {
 		return false, err
 	}
-	err = s.readMedia(ctx, call, id, true, func(docstore.TenantReadTx, []string) error { return nil })
+	err = s.readMedia(ctx, call, id, true, func(docstore.TenantReadTx, storedDetail, []string) error { return nil })
 	return err == nil, err
 }
 

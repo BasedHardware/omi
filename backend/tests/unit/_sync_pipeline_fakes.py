@@ -59,6 +59,7 @@ def _build_pipeline_fakes() -> dict:
         'utils.conversations.factory',
         'utils.conversations.lifecycle',
         'utils.conversations.location',
+        'utils.conversations.media_disclosure',
         'utils.conversations.process_conversation',
         'utils.conversations.smart_merge',
         'utils.conversations.sync_hold_completion',

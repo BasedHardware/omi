@@ -1370,7 +1370,7 @@ def search_conversation_hits(
         except ListReadBudgetExhausted as exc:
             raise ToolExecutionError('Search temporarily unavailable.', code=-32009, http_status=503) from exc
         with _retry_if_unreadable():
-            # Both indexes rank titles and overviews, and a cut card has neither.
+            # Both indexes rank titles and overviews. A cut card has neither until they are written again.
             rows = media_disclosure.uncut(rows)
         return [
             c

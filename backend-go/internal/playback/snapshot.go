@@ -92,6 +92,27 @@ func Withheld(d Doc) bool {
 	})
 }
 
+// Unmarked is where a conversation names the lines that were deleted beside it and that it can still hold
+// (backend/database/conversation_disclosure.py UNMARKED).
+const Unmarked = "v3_beside_unmarked"
+
+// NamesDeletedLines matches conversation_disclosure.unmarked_lines: the conversation names such lines by their ids, or a
+// deletion and the stored time of its words. A mark that says neither hides nothing, nor does a time in text.
+func NamesDeletedLines(d Doc) bool {
+	id := func(v any) bool { return Text(v) != "" && !strings.Contains(Text(v), "/") }
+	marks, ok := d[Unmarked].([]any)
+	return ok && slices.ContainsFunc(marks, func(value any) bool {
+		mark, isMap := value.(Doc)
+		if !isMap {
+			return false
+		}
+		lines, isList := mark["ids"].([]any)
+		start, okStart := mark["start"].(time.Time)
+		end, okEnd := mark["end"].(time.Time)
+		return isList && slices.ContainsFunc(lines, id) || id(mark["conversation_id"]) && okStart && okEnd && start.Before(end)
+	})
+}
+
 // Active rejects locked, deleted or quarantined owners.
 func Active(d Doc) bool {
 	return d != nil && !Quarantined(d) && (d["deleted"] == nil || d["deleted"] == false) && (d["is_locked"] == nil || d["is_locked"] == false)

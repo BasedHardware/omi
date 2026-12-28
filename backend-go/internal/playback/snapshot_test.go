@@ -85,6 +85,31 @@ func TestPrivacy(t *testing.T) {
 	}
 }
 
+func TestNamesDeletedLines(t *testing.T) {
+	at := time.Unix(1_700_000_000, 0)
+	for name, c := range map[string]struct {
+		mark any
+		want bool
+	}{
+		"nothing":          {nil, false},
+		"no list":          {Doc{"ids": []any{"line"}}, false},
+		"no mark":          {[]any{"line"}, false},
+		"a line":           {[]any{Doc{}, Doc{"ids": []any{nil, "line"}}}, true},
+		"no line id":       {[]any{Doc{"ids": []any{"", "a/b", 7}}}, false},
+		"a time":           {[]any{Doc{"conversation_id": "c", "start": at, "end": at.Add(1)}}, true},
+		"whose time":       {[]any{Doc{"start": at, "end": at.Add(1)}}, false},
+		"an invalid id":    {[]any{Doc{"conversation_id": "a/b", "start": at, "end": at.Add(1)}}, false},
+		"no length":        {[]any{Doc{"conversation_id": "c", "start": at, "end": at}}, false},
+		"the wrong way":    {[]any{Doc{"conversation_id": "c", "start": at.Add(1), "end": at}}, false},
+		"a time in text":   {[]any{Doc{"conversation_id": "c", "start": "2026-01-01T00:00:00Z", "end": at}}, false},
+		"a time in number": {[]any{Doc{"conversation_id": "c", "start": 1.0, "end": 2.0}}, false},
+	} {
+		if got := NamesDeletedLines(Doc{Unmarked: c.mark}); got != c.want {
+			t.Errorf("%s: %t", name, got)
+		}
+	}
+}
+
 func TestClockAndOverlap(t *testing.T) {
 	files := []Doc{{"id": "late", "chunk_timestamps": []any{400.0}}, {"id": "first", "chunk_timestamps": []any{200.0}, "playback_start": 100.0}}
 	plan, e := Legacy("c", files, nil)

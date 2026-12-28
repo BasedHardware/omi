@@ -13,6 +13,7 @@ import pytest
 
 from config import conversation_smart_merge as config
 from database import conversations as conversations_db
+from database.conversation_disclosure import UNMARKED
 from tests.unit.test_conversation_smart_merge import T0, UID, World
 from utils import metrics
 from utils.conversations import smart_merge
@@ -175,6 +176,10 @@ def test_last_fragment_donor_row_proves_lineage_for_a_third_generation(world):
 
     del world.raw('f1')['external_data']
     _add(world, 'f3', 1300, 900, 1700)
+    # Its words are read too, so none of them may be deleted ones.
+    world.raw('f2')[UNMARKED] = [{'conversation_id': 'gone', 'ids': ['f2-s0']}]
+    assert world.finish('f3') is False and len(world.jev_calls) == 1
+    del world.raw('f2')[UNMARKED]
     assert world.finish('f3') is True
     survivor = world.get(UID, 'f1')
     assert [f['id'] for f in survivor['smart_merge']['fragments']] == ['f1', 'f2', 'f3']

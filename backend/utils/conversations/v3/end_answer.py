@@ -22,6 +22,7 @@ from database import conversations_v3_live
 from models.conversation import CreateConversationResponse
 from models.conversation_enums import ConversationStatus
 from utils.conversations.factory import deserialize_conversation
+from utils.conversations.media_disclosure import without_named_lines
 from utils.conversations.v3 import live
 
 # ``conversation``: the body is the conversation this End closed. ``pending``: the End is stored and its
@@ -50,7 +51,7 @@ def ended_conversation(uid: str, live_conversation_id: str | None, *, now: datet
         window = conversations_v3_live.live_window(uid, now=now, max_idle=live.MAX_IDLE, pick=live.active)
     if window is None:
         return None
-    conversation = deserialize_conversation(window)
+    conversation = deserialize_conversation(without_named_lines(dict(window)))
     conversation.status = ConversationStatus.processing
     conversation.tile_state = 'writing'
     return CreateConversationResponse(conversation=conversation, messages=[])

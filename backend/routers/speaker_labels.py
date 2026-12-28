@@ -9,6 +9,7 @@ from database.legal_holds import DestructiveGateTakeover, DestructiveOperationIn
 from models.conversation import Conversation
 from models.speaker_labels import RejectSpeakerRequest, VoiceMatchesResponse
 from utils.conversations.factory import deserialize_conversation
+from utils.conversations.media_disclosure import without_named_lines
 from utils.log_sanitizer import hash_log_identifier
 from utils.ignored_voice_markers import record_exclusion_markers, retire_exclusion_markers
 from utils.other import endpoints as auth
@@ -120,7 +121,7 @@ def reject_speaker_label(
         retire_exclusion_markers(uid, raw['id'], raw, resolved, speaker_id=speaker_id)
     for path in removed:
         background_tasks.add_task(delete_speech_profile_blob, path)
-    return deserialize_conversation(raw)
+    return deserialize_conversation(without_named_lines(raw))
 
 
 @router.get('/v1/users/people/{person_id}/voice-matches', response_model=VoiceMatchesResponse, tags=['v1'])

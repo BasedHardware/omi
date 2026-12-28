@@ -89,6 +89,17 @@ unit that a live URL-map rule routes to apid. update-policy needs `updates`, and
 100 needs its route units. It also refuses an apid rule that matches no reviewed stage, since
 the units that rule needs are unknown. To drop a routed unit, first plan its routes to 0.
 
+It also refuses, as `plan` does, a release whose readers would show an owner's deleted lines. A
+deletion marks lines on the conversation beside it (`v3_beside_unmarked`), and only a reader that
+knows the field leaves them out. `WITHOUT_WORDS` names the routes that answer with no words of a
+conversation. Every other one, a new one too, can only get traffic while the pod annotation
+`omi.ai/deletion-marks` names it: add a route there together with its reader. MCP, the Developer list
+and the app's list are not ported, so they stay at 0. The app's polls for recordings in progress (P1)
+have a reader of their own and are named as `GET /v1/conversations?statuses=in_progress`.
+A backend that writes the marks needs this apid first; on the way back the writer goes first. An apid
+from before the annotation serves none of these routes, so a rollback to one needs P1 at 0 first.
+A plan to 0 is never refused.
+
 Install and rollback hold `prod-train`; the image publish does not.
 
 Firestore access is read-only. The canary route reads
@@ -182,7 +193,10 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
   their other routes until the graduated ones have a rule of their own. A `gate` `ROLLBACK`
   on those waves cannot be planned.
 - `wave_plan.py restore` (back to the pre-conversion map) refuses a saved map that would send
-  a graduated route to a Python that no longer serves it.
+  a graduated route to a Python that no longer serves it, or, without `--apid-manifest`, any
+  conversation to apid. It also refuses one with a rule to apid that is no reviewed stage. A wave
+  that is bound to a query or a header, as P1 is, has no carried form: without them the rule
+  would move the whole path.
 - Their app-client contract lives in `backend/scripts/openapi_go_app_client.json`. A contract
   change is made there and in Go.
 - The dev project's own Python backend and local Python return 404 or 405 for these routes.
@@ -394,7 +408,8 @@ an `error`. `done.json` keeps the final operation for evidence.
    map with only `api-omi-me` and the api.omi.me tests put back from `before.json`, so later
    changes to other hosts survive. It drops the output-only fields and keeps the live fingerprint.
    It refuses if the hosts that select `api-omi-me` differ between the two maps, or if the saved
-   map would send a graduated route back to Python. Then run one call:
+   map would send a graduated route back to Python. If it sends conversations to apid, it needs the
+   installed release with `--apid-manifest` and refuses one that would show deleted lines. Then run one call:
    `write_map PUT rollback.json`; on a 412, read `live.json` again and rebuild. Route
    rules carry no state, so nothing is lost. A wave staged after the conversion is rolled back
    with it; plan such waves to 0 first if their traffic must stop in a known order.

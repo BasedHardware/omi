@@ -112,6 +112,33 @@ _CUT_FIELDS = [
     'v3_audio_erased',
 ]
 
+# A card is shown only after its recordings and their deletion markers were read (media_disclosure._load).
+_SOURCE_FIELDS = [
+    'id',
+    'recording',
+    'owner_uid',
+    'deleted',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+    'v3_claims_transferred_to',
+    'sync_merged_into',
+    'sync_merged_from',
+    'is_locked',
+    'claims',
+    'deleted_spans',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
+    'capture_time_trust',
+    'v3_derived',
+    'manual_end',
+    'client_device_id',
+    'device_key',
+    'capture_device_key',
+    'started_at',
+    'finished_at',
+    'early_recording_opened',
+]
+
 # An undo reads the marks of what its change names (review_change_sources.without_marked);
 # test_early_recording_undo_emulator.py proves these reads.
 _EARLY_RECORDING_FIELDS = (
@@ -119,6 +146,9 @@ _EARLY_RECORDING_FIELDS = (
     [*PAIRING_READ_FIELDS, 'conversation_id'],
     [*WITHHELD_FIELDS],
 )
+
+# What a save reads of its conversation again: which deletions beside it the row is clean of.
+_BESIDE_DELETION_FIELDS = ('v3_clean_of_deletions', 'v3_cleaned_at', 'v3_beside_unmarked')
 
 _SUPPORTED_OPERATIONS = (
     'document get/create, transaction-bound document get, transaction create/set/update/delete, bounded equality id queries, '
@@ -396,6 +426,7 @@ class StrictFirestoreDocument:
                     'v3_claims_transferred_to',
                 ],
                 _CUT_FIELDS[1:],  # 'recording' is filtered out above
+                [*_BESIDE_DELETION_FIELDS],
                 ['sync_batch_session_id'],
                 [
                     'discarded',
@@ -458,6 +489,7 @@ class StrictFirestoreDocument:
                     'structured',
                 ],
                 ['started_at', 'finished_at', 'discarded', 'deleted', 'sync_merged_into'],
+                [field for field in _SOURCE_FIELDS if field != 'recording'],
                 [
                     'started_at',
                     'finished_at',
@@ -987,6 +1019,8 @@ class StrictFirestore:
             ['v3_pending', 'v3_pending_since'],
             ['id'],
             _CUT_FIELDS,
+            _SOURCE_FIELDS,
+            _BESIDE_DELETION_FIELDS,
             *_EARLY_RECORDING_FIELDS,
         ):
             raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')

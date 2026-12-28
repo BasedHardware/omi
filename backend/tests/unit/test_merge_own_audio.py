@@ -145,6 +145,8 @@ class World:
 
 @pytest.fixture
 def world(monkeypatch, tmp_path):
+    # Its recordings are in no store. ``test_merge_deleted_source_race`` has the sources that change meanwhile.
+    monkeypatch.setattr(merge, 'refuse_deleted_row', lambda *_: None)
     for name in ('BUCKET_CANONICAL_AUDIO', 'BUCKET_AUDIO_DERIVED'):
         monkeypatch.delenv(name, raising=False)
     client = Storage(tmp_path / 'objects')

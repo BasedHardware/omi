@@ -4,7 +4,7 @@ No derived index or offset is required. Invisible records still advance the
 bookmark, so a page of tombstones cannot hide the rest of a user's history.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 import logging
 from typing import Any
@@ -151,7 +151,14 @@ def read_transcript_search_page(
                 if budget.docs_scanned < ordinary_limit:
                     budget.set_document_limit(ordinary_limit)
             else:
-                rows.extend(batch)
+                rows.extend(
+                    (
+                        replace(entry, conversation=media_disclosure.without_named_lines(entry.conversation))
+                        if entry.conversation
+                        else entry
+                    )
+                    for entry in batch
+                )
             exhausted = len(batch) == len(docs) < size
             if not owner_view or len(batch) < size or budget.docs_scanned >= ordinary_limit:
                 break

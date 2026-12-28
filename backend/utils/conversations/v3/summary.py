@@ -21,11 +21,13 @@ from fastapi import HTTPException
 from config.conversations_v3 import live_recap_enabled
 from config.llm_spend import background_flex_retry_enabled
 from database import conversations_v3 as store
+from database.conversations_v3_fence import ProcessingPersistenceFenced
 from models.conversation import Conversation
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.admission import excluded_by_r20261026_02
-from utils.conversations import quality_levers
+from utils.conversations import media_disclosure, quality_levers
 from utils.conversations.llm_input_dedupe import observe_foreground_completion
+from utils.conversations.media_disclosure import without_named_lines
 from utils.conversations.v3 import Conflict, models, planner, policy, recap_telemetry, visibility
 from utils.conversations.v3.triggers import enqueue
 from utils.observability.fallback import record_fallback
@@ -41,6 +43,8 @@ def fresh(row):
 def summary_eligible(row):
     if is_pre_pairing_quarantined(row) or policy.awaiting_end_transcript(row):
         return False
+    if without_named_lines(row) is not row:
+        return False  # The model would read a deleted line, and what is stored may retell it.
     if row.get('processing_tier') == 'historical':
         # Historical rows summarize only through POST .../summary/open (its caps and gates).
         return False
@@ -60,6 +64,7 @@ def summary_eligible(row):
 
 
 def done(row):
+    row = without_named_lines(row)
     content = {'structured': row.get('structured') or {}, 'summary_covers_through': row.get('summary_covers_through')}
     return 'done: ' + base64.b64encode(json.dumps(content, default=str).encode()).decode() + '\n\n'
 
@@ -118,6 +123,27 @@ def paid_notes_refused(uid, row):
 
 
 _LIVE_UNAVAILABLE = 'error: {"detail":"live_recap_unavailable"}\n\n'
+_UNAVAILABLE = 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
+
+
+def as_shown(uid: str, row: dict[str, Any], *, live: bool = False) -> dict[str, Any] | None:
+    """The stored notes as the conversation page shows them: a deletion beside the card withholds them until they are
+    written again. None: not now. The page of a card that lost a piece shows no live recap at all."""
+    try:
+        card = media_disclosure.read_card(uid, row.get('id') or '', row, owner=True)
+    except media_disclosure.CardUnreadable:
+        return None
+    if not card.cut and not card.holds_deleted:
+        return row
+    return None if live else {**(card.view or {}), 'summary_covers_through': row.get('summary_covers_through')}
+
+
+def as_shown_or_fenced(uid: str, row: dict[str, Any], *, live: bool) -> dict[str, Any]:
+    """The same before a model is asked, where not now ends the work."""
+    shown = as_shown(uid, row, live=live)
+    if shown is None:
+        raise ProcessingPersistenceFenced('deletion_state_unreadable')
+    return shown
 
 
 def _record(observation: recap_telemetry.RecapObservation | None, outcome: str) -> None:
@@ -211,6 +237,18 @@ async def _frames(
     if await cohort_revoked():
         yield _LIVE_UNAVAILABLE
         return
+    try:
+        shown = await run_blocking(db_executor, lambda: as_shown(uid, row, live=live))
+    except BaseException:
+        if token:
+            await run_blocking(db_executor, leases.release, uid, 'summary-' + row['id'], token)
+        raise
+    if shown is None:
+        if token:
+            await run_blocking(db_executor, leases.release, uid, 'summary-' + row['id'], token)
+        _record(observation, 'admission_refused')
+        yield _LIVE_UNAVAILABLE if live else _UNAVAILABLE
+        return
     cached = await run_blocking(db_executor, writers.read_live_summary, uid, row, exact=True) if live else None
     if await cohort_revoked():
         yield _LIVE_UNAVAILABLE
@@ -227,18 +265,18 @@ async def _frames(
             yield _LIVE_UNAVAILABLE
             return
         _record(observation, 'cache_hit' if cached else 'no_eligible_input')
-        yield done((cached or {}) if live else row)
+        yield done((cached or {}) if live else shown)
         return
     if not allow_generation:
         # Ordinary reads may stream the stored projection, but cannot acquire
         # a writer or start paid work. An explicit detail open opts in above.
-        yield done((cached or {}) if live else row)
+        yield done((cached or {}) if live else shown)
         return
     token = token or await prepare(uid, row)
     if token is None:
         # prepare() returns no lease only when the custom-STT allowance refuses Omi-paid notes:
         # serve the stored row and spend no model work.
-        yield done(row)
+        yield done(shown)
         return
     cid = row['id']
     fallback_open = not live and bool(row.get('v3_unlocked'))
@@ -287,6 +325,9 @@ async def _frames(
         if not live and policy.live_summary_target(decoded) and not decoded.get('v3_unlocked'):
             yield 'error: {"detail":"Conversation not available"}\n\n'
             return
+        # Deleted lines can still be stored in it, named or under a deleted time: nothing of them reaches the model.
+        shown = await run_blocking(db_executor, lambda: as_shown_or_fenced(uid, decoded, live=live))
+        deleted_text = media_disclosure.refuse_deleted_text(uid, cid, decoded)
         if live:
             if not live_recap_enabled(uid):
                 _record(observation, 'cohort_revoked')
@@ -322,7 +363,12 @@ async def _frames(
         if not live and (fresh(row) or not summary_eligible(row)):
             await run_blocking(db_executor, leases.release, uid, 'summary-' + cid, token)
             token = None
-            yield done(row)
+            yield done(shown)
+            return
+        await run_blocking(db_executor, deleted_text, None)
+        if shown is not decoded:
+            # The page hides its notes, and would hide a new summary too. Reprocess makes none here either.
+            yield done(shown)
             return
         if row.get(policy.NATIVE_MANUAL_BINDING) is not None and not await run_blocking(
             db_executor, writers.admit_native_summary, uid, cid, token, snapshot.update_time
@@ -354,6 +400,7 @@ async def _frames(
             _record(observation, 'cohort_revoked')
             yield _LIVE_UNAVAILABLE
             return
+        await run_blocking(db_executor, deleted_text, None)  # deleted while the model was reading
         if not live:
             yield 'stage: finalizing\n\n'
         armed = await run_blocking(
@@ -391,8 +438,8 @@ async def _frames(
             # cannot be cancelled: retain its lease until it exits.
             await asyncio.shield(worker)
         raise
-    except (models.BackfillNotesDeletionBlocked, models.BackfillNotesAdmissionTimeout):
-        yield 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
+    except (models.BackfillNotesDeletionBlocked, models.BackfillNotesAdmissionTimeout, ProcessingPersistenceFenced):
+        yield _UNAVAILABLE
     except Exception:
         _record(observation, 'stream_failed')
         if not live and row.get('v3_derived') and not policy.needs_open_reconcile(row):
@@ -408,7 +455,7 @@ async def _frames(
                 )
             except store.Conflict:
                 pass  # A newer owner/content revision keeps its own presentation.
-        yield 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
+        yield _UNAVAILABLE
     finally:
         if token is not None:
             await run_blocking(db_executor, leases.release, uid, 'summary-' + cid, token)

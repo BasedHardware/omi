@@ -28,6 +28,7 @@ from google.cloud import firestore
 from database import conversations as conversations_db
 from utils.byok import set_byok_keys
 from utils.conversations import lifecycle as lifecycle_service
+from utils.conversations.media_disclosure import refuse_deleted_text, text_is_whole
 from utils.observability.fallback import record_fallback
 from utils.stt.outcomes import TranscriptionFailure, is_destructive_operation_in_progress
 from utils.sync.clock_run import SYNC_CLOCK_RUN_FIELD
@@ -162,8 +163,9 @@ def _title_new_conversation(uid: str, conversation_id: str) -> str:
         or data.get('discarded')
         or data.get('sync_relevance') == 'review'
         or (data.get('structured') or {}).get('overview')
+        or not text_is_whole(uid, conversation_id, data)
     ):
-        return 'skipped'  # Gone, filler, or already titled by an earlier attempt.
+        return 'skipped'  # Gone, filler, beside a deleted one, or already titled by an earlier attempt.
     transcript = '\n'.join(str(segment.get('text') or '') for segment in data.get('transcript_segments') or [])
     try:
         title, overview = generate_title(uid, transcript)
@@ -186,6 +188,7 @@ def _title_new_conversation(uid: str, conversation_id: str) -> str:
         payload['data_protection_level'] = data['data_protection_level']
     if data.get('sync_content_revision') is not None:
         payload['sync_content_revision'] = data['sync_content_revision']
+    refuse_deleted_text(uid, conversation_id, data)(payload)
     return 'titled' if lifecycle_service.persist_processed_conversation(uid, payload) else 'fenced'
 
 

@@ -120,6 +120,8 @@ def test_malformed_conversation_skipped_not_500():
     ), patch.object(
         folders_mod, 'redact_conversation_for_list', lambda row: row
     ), patch.object(
+        folders_mod.media_disclosure, 'without_named_lines', lambda row: row
+    ), patch.object(
         folders_mod.transcribing_hold, 'project', lambda row: row
     ), patch.object(
         folders_mod.history_gate, 'HistoryGate', return_value=MagicMock(row=lambda row: row)

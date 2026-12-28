@@ -42,6 +42,7 @@ from database.conversation_effect_fence import (
 )
 from models.knowledge_ledger_policy import is_prompt_memory_eligible, is_prompt_memory_visible
 from models.memories import MemoryDB
+from utils.conversations.media_disclosure import without_named_lines
 from utils.executors import postprocess_executor, submit_with_context
 from utils.generated_compute import generated_compute_allowed
 from utils.llm import ai_user_profile as profile_llm
@@ -189,7 +190,7 @@ def _conversations(uid: str, now: datetime) -> tuple[list[str], tuple[ProfileCon
     for row in rows:
         if strict and _historical_backfill(row.get('arrival_at'), row.get('finished_at')):
             continue
-        structured = (row or {}).get('structured') or {}
+        structured = without_named_lines(row or {}).get('structured') or {}
         title = structured.get('title')
         conversation_id, updated_at = row.get('id'), row.get('updated_at')
         if not title or not conversation_id or not isinstance(updated_at, datetime):

@@ -146,7 +146,7 @@ def _recorded_start(row):
 def transcript(uid, conversation_id):
     members_, coverage = members(uid, conversation_id)
     history = history_gate.HistoryGate(uid)
-    rows = [row for row in members_ if not history.hides(row)]
+    rows = [history.row(row) for row in members_ if not history.hides(row)]
     if (members_ and not rows) or any(row.get('is_locked') for row in rows):
         raise PermissionError('Conversation is locked')
     rows.sort(key=lambda row: (_recorded_start(row) or 0, row['id']))

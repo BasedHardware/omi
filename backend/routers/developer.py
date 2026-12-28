@@ -1539,7 +1539,7 @@ def ask_conversations(
         cards = media_disclosure.visible_cards(
             uid, conversations_db.get_conversations_by_id(uid, conversation_ids), owner=True, budget=budget
         )
-        # The index ranks titles and overviews. A cut card has neither, so nothing of it answers the question.
+        # The index ranks titles and overviews. A cut card without them answers nothing.
         raw_conversations = media_disclosure.uncut([c for c in history.rows(cards) if not c.get('is_locked')])
     except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as exc:
         raise HTTPException(status_code=503, detail="Search temporarily unavailable") from exc

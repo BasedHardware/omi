@@ -30,6 +30,7 @@ from database import free_history as free_history_db
 from database import users as users_db
 from models.users import PlanType
 from utils import omi_flags
+from utils.conversations.media_disclosure import without_named_lines
 from utils.marketplace_reviewers import is_marketplace_reviewer
 from utils.observability.fallback import record_fallback
 from utils.product_telemetry import request_client
@@ -327,7 +328,8 @@ class HistoryGate:
         return self._plan_applies(settings)
 
     def row(self, row: dict[str, Any]) -> dict[str, Any]:
-        return withheld(row) if self.hides(row) else row
+        """What its owner may see of a stored row now: also without the deleted lines it names."""
+        return withheld(row) if self.hides(row) else without_named_lines(row)
 
     def rows(self, rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
         return [self.row(row) for row in rows]

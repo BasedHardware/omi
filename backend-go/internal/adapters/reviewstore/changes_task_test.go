@@ -26,13 +26,16 @@ func TestJournalHidesTasksOfDeletedConversations(t *testing.T) {
 			"edits": []any{map[string]any{"collection": "action_items", "document_id": tasks[0]}},
 		}))
 	}
+	b.seed(t, owner+"/conversations/live", map[string]any{"title": "Still there"})
 	b.seed(t, owner+"/action_items/live", map[string]any{"conversation_id": "live"})
+	b.seed(t, owner+"/action_items/unstored", map[string]any{"conversation_id": "unstored"}) // Neither stored nor deleted.
 	b.seed(t, owner+"/action_items/manual", map[string]any{"description": "typed"})
 	b.seed(t, owner+"/action_items/doomed", map[string]any{"conversation_id": "gone", "deleted": true})
 	retire("live", "live")
 	retire("manual", "manual")
 	retire("doomed", "doomed")
 	retire("erased", "erased")
+	retire("unstored", "unstored")
 	retire("merged", "live", "doomed")
 
 	shown := func(reads int64) []string {
@@ -40,9 +43,10 @@ func TestJournalHidesTasksOfDeletedConversations(t *testing.T) {
 		_, changes := b.wire(t, reads)
 		return slices.Sorted(maps.Keys(changes))
 	}
-	// Five rows, the account marker, four tasks, two deletion markers, the marks of what is left and the newest deletion.
-	const reads = 5 + 1 + 4 + 2 + 1 + 1
-	all := []string{"doomed", "erased", "live", "manual", "merged"}
+	// Six rows, the account marker, five tasks, three deletion markers, the marks of what is left, the open comparisons, the
+	// newest marker and the newest one that is not of a merge.
+	const reads = 6 + 1 + 5 + 3 + 1 + 1 + 1 + 1
+	all := []string{"doomed", "erased", "live", "manual", "merged", "unstored"}
 	if got := shown(reads); !slices.Equal(got, all) {
 		t.Errorf("nothing deleted: %v", got)
 	}

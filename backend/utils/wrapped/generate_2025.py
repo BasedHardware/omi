@@ -16,6 +16,7 @@ import database.action_items as action_items_db
 from database.wrapped import WrappedStatus
 from models.conversation import Conversation
 from utils.conversations.factory import deserialize_conversations
+from utils.conversations.media_disclosure import without_named_lines
 from utils.llm.clients import get_llm
 from utils.notifications import send_notification
 import json
@@ -778,7 +779,7 @@ def generate_wrapped_2025(uid: str, year: int = 2025):
             start_date=YEAR_2025_START,
             end_date=YEAR_2025_END,
         )
-        conversations_data = [c for c in conversations_data if not c.get("is_locked")]
+        conversations_data = [without_named_lines(c) for c in conversations_data if not c.get("is_locked")]
 
         conversations = [c for c in deserialize_conversations(conversations_data) if not getattr(c, "is_locked", False)]
         logger.info(

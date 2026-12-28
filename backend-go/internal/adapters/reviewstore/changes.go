@@ -225,11 +225,24 @@ func memoryConversations(memory any) []string {
 	return ids
 }
 
+// shownConversations lists the conversations that the memories of a change came from.
+func shownConversations(row map[string]any) []string {
+	var ids []string
+	for _, memory := range shownMemories(row) {
+		ids = append(ids, memoryConversations(memory)...)
+	}
+	return ids
+}
+
 // sourceDeleted hides a change that names a deleted conversation, or that shows a memory with no
-// conversation left. The change shows the words of each memory, so each one is judged alone.
-func sourceDeleted(row map[string]any, deleted docstore.DeletedSet) bool {
+// conversation left. The change shows the words of each memory, so each one is judged alone. A memory
+// can have its words from any of its conversations, so one that retells a deleted neighbour is enough.
+func sourceDeleted(row map[string]any, deleted, retelling docstore.DeletedSet) bool {
 	return slices.ContainsFunc(changeConversations(row), func(id string) bool { return deleted[id] }) ||
-		slices.ContainsFunc(shownMemories(row), func(memory any) bool { return deleted.All(memoryConversations(memory)) })
+		slices.ContainsFunc(shownMemories(row), func(memory any) bool {
+			sources := memoryConversations(memory)
+			return deleted.All(sources) || retelling.Names(sources)
+		})
 }
 
 // cleanupLead covers the time between a cleanup reading a conversation and writing its change.
@@ -328,11 +341,12 @@ func taskDeleted(row map[string]any, tasks map[string]string, deleted docstore.D
 }
 
 // goneConversations is DeletedConversations with the ones that carry the pre-pairing mark
-// counted as deleted: a change must not show their words either.
-func goneConversations(tx docstore.TenantReadTx, ids []string) (docstore.DeletedSet, error) {
+// counted as deleted: a change must not show their words either. For the living ones it tells
+// which changes can hold words that were deleted beside them.
+func goneConversations(tx docstore.TenantReadTx, ids []string) (docstore.DeletedSet, map[string]quoted, error) {
 	gone, err := tx.DeletedConversations(ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var stored []string
 	for id, deleted := range gone {
@@ -340,15 +354,19 @@ func goneConversations(tx docstore.TenantReadTx, ids []string) (docstore.Deleted
 			stored = append(stored, id)
 		}
 	}
-	rows, err := tx.GetMasked("conversations", stored, playback.PairingReadFields())
+	rows, err := tx.GetMasked(conversationRows, stored, append(playback.PairingReadFields(), besideFields()...))
 	if err != nil {
-		return nil, errors.Join(docstore.ErrDeletionsUnread, err)
+		return nil, nil, errors.Join(docstore.ErrDeletionsUnread, err)
 	}
+	living := make(map[string]docstore.Snapshot, len(rows))
 	for i, row := range rows {
-		gone[stored[i]] = playback.Quarantined(row.Fields)
+		if gone[stored[i]] = playback.Quarantined(row.Fields); !gone[stored[i]] {
+			living[stored[i]] = row
+		}
 	}
 	gone[earlyTask] = true
-	return gone, nil
+	older, err := deletedBeside(tx, living)
+	return gone, older, err
 }
 
 func applied(row map[string]any) bool {
@@ -356,25 +374,27 @@ func applied(row map[string]any) bool {
 	return !present || phase == "applied"
 }
 
-// visibleChanges keeps the applied changes that this reader may see and that show nothing of a deleted or marked conversation.
-func visibleChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream bool) ([]map[string]any, error) {
-	var shown []map[string]any
-	var sources []string
+// appliedChanges are the applied changes that this reader may see, and the conversations that they and their memories name.
+func appliedChanges(rows []map[string]any, showDream bool) (shown []map[string]any, sources []string) {
 	for _, row := range rows {
 		if !applied(row) || !showDream && requiresAudience(row) {
 			continue
 		}
 		shown = append(shown, row)
-		sources = append(sources, changeConversations(row)...)
-		for _, memory := range shownMemories(row) {
-			sources = append(sources, memoryConversations(memory)...)
-		}
+		sources = slices.Concat(sources, changeConversations(row), shownConversations(row))
 	}
+	return shown, sources
+}
+
+// visibleChanges keeps the applied changes that this reader may see and that show nothing of a deleted or marked
+// conversation, nor words that were deleted beside the one they quote.
+func visibleChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream bool) ([]map[string]any, error) {
+	shown, sources := appliedChanges(rows, showDream)
 	tasks, err := taskConversations(tx, shown)
 	if err != nil {
 		return nil, err
 	}
-	deleted, err := goneConversations(tx, slices.AppendSeq(sources, maps.Values(tasks)))
+	deleted, older, err := goneConversations(tx, slices.AppendSeq(sources, maps.Values(tasks)))
 	if err != nil {
 		return nil, err
 	}
@@ -382,15 +402,12 @@ func visibleChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream b
 		return nil, err
 	}
 	newest := sync.OnceValues(tx.NewestDeletion)
+	latest := sync.OnceValues(func() ([]docstore.ScanRow, error) { return latestDeletion(tx) })
 	var visible []map[string]any
 	for _, row := range shown {
-		hidden := sourceDeleted(row, deleted)
-		if !hidden {
-			if hidden, err = taskDeleted(row, tasks, deleted, newest); err != nil {
-				return nil, err
-			}
-		}
-		if hidden {
+		if hidden, err := showsDeleted(row, tasks, deleted, older, newest, latest); err != nil {
+			return nil, err
+		} else if hidden {
 			continue
 		}
 		if err := dropUnnamedSpeech(row, deleted, newest); err != nil {
@@ -399,6 +416,23 @@ func visibleChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream b
 		visible = append(visible, row)
 	}
 	return visible, nil
+}
+
+// showsDeleted reports whether a change shows words of a deleted conversation, or some that were
+// deleted beside one that it names, or that a memory or a task in it came from.
+func showsDeleted(row map[string]any, tasks map[string]string, deleted docstore.DeletedSet, older map[string]quoted, newest, latest func() ([]docstore.ScanRow, error)) (bool, error) {
+	origins := shownConversations(row)
+	for _, id := range changeTasks(row) {
+		origins = append(origins, tasks[id])
+	}
+	gone, retelling, err := goneFor(row, origins, deleted, older, latest)
+	if err != nil {
+		return false, err
+	}
+	if sourceDeleted(row, gone, retelling) {
+		return true, nil
+	}
+	return taskDeleted(row, tasks, gone, newest)
 }
 
 func projectChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream bool) (review.ChangesPage, error) {

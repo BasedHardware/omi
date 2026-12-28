@@ -214,6 +214,8 @@ client_mod.db = MagicMock()
 client_mod.get_firestore_client = MagicMock(return_value=client_mod.db)
 client_mod.is_expired_transaction_error = MagicMock(return_value=False)
 
+_stub_module("utils.conversations.media_disclosure").without_named_lines = lambda row: row
+
 # --- Don't stub models — it's a real package on disk ---
 # Only add missing attributes if the real modules can't be loaded
 

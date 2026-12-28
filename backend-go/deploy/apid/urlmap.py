@@ -638,7 +638,9 @@ def managed_weight(matcher: dict, routes: list[tuple[str, str]], priority: int, 
         raise ValueError(f'{description}: more than one live rule')
     (r,) = mine
     forms = [native_matches(routes)]
-    if not method_only and STATUS_POLL not in url_paths:  # a path rule could never have carried this GET-only regex
+    # A path rule could never have carried the GET-only regex, nor a route that only some queries or headers select.
+    bound = any(extra and any(extra[0].values()) for _, _, *extra in routes)
+    if not method_only and not bound and STATUS_POLL not in url_paths:
         forms.append(carried_matches(sorted(url_paths)))
     if r.get('description') != description or r['priority'] != priority or r['matchRules'] not in forms:
         raise ValueError(f'{description}: the live rule differs from every reviewed form')

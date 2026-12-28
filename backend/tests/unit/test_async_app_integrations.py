@@ -63,7 +63,11 @@ _utils_stubs = [
     "utils.subscription",
     "utils.executors",
 ]
-_RESTORED_MODULES = tuple(_database_stubs + _utils_stubs + ["utils.app_integrations"])
+_RESTORED_MODULES = tuple(
+    _database_stubs
+    + _utils_stubs
+    + ["utils.app_integrations", "utils.conversations.history_gate", "utils.conversations.media_disclosure"]
+)
 # The real "utils" parent package is intentionally left out: restoring child
 # stubs below also removes any attributes _install_module attached to it.
 # "database" is restored because this test temporarily replaces that parent.
@@ -124,8 +128,12 @@ _install_module("database", _db_pkg)
 _install_module("database._client", MagicMock())
 _deletion_marker_stub = types.ModuleType("database.account_deletion_marker")
 _deletion_marker_stub.account_deletion_blocks_user_work = lambda _uid: False
+_deletion_marker_stub.account_deletion_firestore_client = lambda *_a, **_k: None
 _install_module("database.account_deletion_marker", _deletion_marker_stub)
 _card_marker_stub = types.ModuleType("database.conversation_markers")
+_card_marker_stub.deleted_ids = lambda uid, ids: set()
+_card_marker_stub.has_markers = lambda uid, client=None: False
+_card_marker_stub.BATCH_READ_SECONDS = 2.0
 _card_marker_stub.ConversationMarkersUnavailable = type('ConversationMarkersUnavailable', (RuntimeError,), {})
 _install_module("database.conversation_markers", _card_marker_stub)
 
