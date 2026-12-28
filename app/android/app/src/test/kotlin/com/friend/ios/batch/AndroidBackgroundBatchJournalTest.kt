@@ -146,7 +146,7 @@ class AndroidBackgroundBatchJournalTest {
             startEpochSeconds = 1_766_850_000L,
             nowMs = { 1_766_850_000_000L },
             availableBytes = { 1024L * 1024L * 1024L },
-            maxBytes = 4096L,
+            maxBytes = 6144L,
         )
         assertTrue(tight.append(byteArrayOf(1, 2, 3)))
         assertEquals(1, tight.budgetScansForTesting)
@@ -164,6 +164,36 @@ class AndroidBackgroundBatchJournalTest {
         assertFalse(tight.isOpen)
         assertEquals("disk_budget", tight.sealReason)
         assertTrue("Expected budget revalidation scan at ceiling", tight.budgetScansForTesting >= 2)
+    }
+
+    @Test fun cachedHeadroomRespectsMinFreeBytesReserve() {
+        val directory = temp.newFolder()
+        // Only 2,048 (sidecar reserve) + 250 bytes above MIN_FREE_BYTES, well below MAX_BYTES.
+        val initialFree = AndroidBackgroundBatchJournal.MIN_FREE_BYTES + 2048L + 250L
+        val journal = AndroidBackgroundBatchJournal(
+            directory = directory,
+            ownerUid = "owner-a",
+            recordingSessionId = "session-low-free",
+            codec = "opus",
+            deviceId = "device-a",
+            startEpochSeconds = 1_766_850_000L,
+            nowMs = { 1_766_850_000_000L },
+            availableBytes = {
+                val written = directory.listFiles().orEmpty().filter { it.isFile }.sumOf { it.length() }
+                (initialFree - written).coerceAtLeast(0L)
+            },
+        )
+        // Two 100-byte frames (208 encoded bytes) fit within the 250-byte headroom above MIN_FREE_BYTES + reserve.
+        assertTrue(journal.append(ByteArray(100)))
+        assertTrue(journal.append(ByteArray(100)))
+        assertEquals(1, journal.budgetScansForTesting)
+        // Third 100-byte frame (104 encoded bytes) exceeds cached reserve headroom, revalidates, and seals disk_budget.
+        assertFalse(journal.append(ByteArray(100)))
+        assertFalse(journal.isOpen)
+        assertEquals("disk_budget", journal.sealReason)
+        assertEquals(2, journal.budgetScansForTesting)
+        val totalWritten = directory.listFiles().orEmpty().filter { it.isFile }.sumOf { it.length() }
+        assertTrue("Must never eat into MIN_FREE_BYTES reserve", initialFree - totalWritten >= AndroidBackgroundBatchJournal.MIN_FREE_BYTES)
     }
 
     @Test fun durationSealKeepsPathAndReleasesKernelLock() {

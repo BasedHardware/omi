@@ -158,7 +158,7 @@ internal class AndroidBackgroundBatchJournal(
             val lockFile = File(audio.path + ".lock")
             heldLock = NativeBatchFileFlock.lock(lockFile)
             output = openAudio(audio)
-            budgetBytesRemaining = (headroom - journal.length()).coerceAtLeast(0L)
+            budgetBytesRemaining = (headroom - maxOf(journal.length(), SIDECAR_HEADROOM_RESERVE_BYTES)).coerceAtLeast(0L)
             lastCheckpointMs = nowMs()
             true
         }
@@ -167,8 +167,9 @@ internal class AndroidBackgroundBatchJournal(
     private fun refreshBudget(additionalBytes: Long): Boolean {
         val budgetFile = File(directory, ".budget.lock")
         return NativeBatchFileFlock.lock(budgetFile).use {
-            val headroom = measureBudgetHeadroom(additionalBytes) ?: return@use false
-            budgetBytesRemaining = headroom
+            val headroom = measureBudgetHeadroom(additionalBytes + SIDECAR_HEADROOM_RESERVE_BYTES)
+                ?: return@use false
+            budgetBytesRemaining = (headroom - SIDECAR_HEADROOM_RESERVE_BYTES).coerceAtLeast(0L)
             true
         }
     }
@@ -176,7 +177,8 @@ internal class AndroidBackgroundBatchJournal(
     /**
      * Caller holds .budget.lock. Scans retained audio + sidecar bytes once per
      * segment open (or when cached headroom runs out) instead of on every BLE frame.
-     * Returns remaining byte headroom under [maxBytes], or null when over budget.
+     * Returns remaining byte headroom bounded by both [maxBytes] and free disk space
+     * above [MIN_FREE_BYTES], or null when over budget.
      */
     private fun measureBudgetHeadroom(additionalBytes: Long): Long? {
         budgetScansForTesting += 1
@@ -194,8 +196,10 @@ internal class AndroidBackgroundBatchJournal(
             }
         }
         val hasFileSlot = if (audio.exists()) files <= MAX_FILES else files < MAX_FILES
-        val remaining = maxBytes - usedBytes
-        if (!hasFileSlot || remaining < additionalBytes || availableBytes() < MIN_FREE_BYTES) {
+        val quotaRemaining = maxBytes - usedBytes
+        val freeReserveHeadroom = availableBytes() - MIN_FREE_BYTES
+        val remaining = minOf(quotaRemaining, freeReserveHeadroom)
+        if (!hasFileSlot || remaining < additionalBytes) {
             return null
         }
         return remaining
