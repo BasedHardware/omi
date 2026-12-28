@@ -5,6 +5,7 @@ import logging
 import math
 import os
 import time
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
@@ -145,6 +146,10 @@ def queue(kind=None):
     return base + handoff.SUFFIXES[kind] if kind else base
 
 
+# The cursor travels on the task, never on a card. Older workers ignore the optional field.
+created_after_id: ContextVar[str | None] = ContextVar('created_after_id', default=None)
+
+
 def enqueue(
     uid,
     *,
@@ -160,6 +165,7 @@ def enqueue(
     c1_cohort=None,
     continuation=None,
     outline_open_id=None,
+    created_after=None,
 ):
     """``source`` names the call site that asks for the wake (``wake_attribution.WAKE_SOURCES``). Each
     create attempt is counted once in ``omi_conversations_v3_wakes_total``; it changes nothing else.
@@ -210,6 +216,9 @@ def enqueue(
         # A completed fallback has no pending recording marker. Keep the explicit open's target on retry.
         payload.update(stage='outline_open', cid=outline_open_id)
         wake_key = f'outline-open:{outline_open_id}'
+    if created_after:
+        payload['created_after'] = created_after
+        wake_key = f'created-after:{created_after}'
     if wake_key:
         # A builder continuation: an earlier same-minute wake may run (busy) under this pass's lease.
         task_id += '-wake-' + hashlib.sha256(wake_key.encode()).hexdigest()[:32]

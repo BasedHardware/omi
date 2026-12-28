@@ -677,29 +677,53 @@ def show_summary_stored(uid, cid, token, *, firestore_client=None):
 CREATED_CLAIM = timedelta(minutes=5)
 CREATED_MAX_ATTEMPTS = 5
 CREATED_PAGE = 8
+CREATED_SCAN_MAX_PAGES = 4
+CREATED_MAX_AGE = timedelta(days=7)
 
 
-def pending_created(uid, *, firestore_client=None):
-    """Owed conversation-created deliveries for one owner (collection-scoped, bounded)."""
+def created_state(row):
+    """Only a temporary absence from Home can leave the same work owed."""
+    if row.get('deleted') or row.get('is_locked') or row.get('data_protection_level') in ('private', 'e2ee'):
+        return 'drop'
+    end = row.get('finished_at')
+    # Firestore timestamps are timezone-aware. An uncertain end cannot authorize a send.
+    if getattr(end, 'tzinfo', None) is not None and end < datetime.now(timezone.utc) - CREATED_MAX_AGE:
+        return 'drop'
+    if row.get('home_hidden') or row.get('hidden') or row.get('status') == 'processing':
+        return 'pause'
+    if not policy.created_eligible(row):
+        return 'drop'
+    return 'send' if getattr(end, 'tzinfo', None) is not None else 'pause'
+
+
+def pending_created(uid, *, after=None, firestore_client=None):
+    """Return up to eight IDs and, on scan exhaustion, a cursor for the next owner wake."""
     client = firestore_client or store.get_firestore_client()
-    query = store.user_conversations(client, uid).where(filter=FieldFilter('v3_created_pending', '==', True))
+    coll = store.user_conversations(client, uid)
+    query = coll.where(filter=FieldFilter('v3_created_pending', '==', True))
     ids = []
-    page = query
-    while True:
+    page = query.order_by('__name__').start_after({'__name__': coll.document(after)}) if after else query
+    for index in range(CREATED_SCAN_MAX_PAGES):
         page_size = CREATED_PAGE - len(ids)
         snapshots = list(page.limit(page_size).stream())
-        ids.extend(snapshot.id for snapshot in snapshots if python_owns_finalization(snapshot.to_dict() or {}))
-        if len(ids) >= CREATED_PAGE or len(snapshots) < page_size:
-            return ids
-        # A full page including parked deliveries can hide Python work behind it.
+        for snapshot in snapshots:
+            row = snapshot.to_dict() or {}
+            if python_owns_finalization(row) and created_state(row) != 'pause':
+                ids.append(snapshot.id)
+        if len(snapshots) < page_size:
+            return ids, None
+        if len(ids) == CREATED_PAGE:
+            # An ordinary full page keeps its existing retry from the front.
+            return ids, snapshots[-1].id if after or index else None
         page = query.start_after(snapshots[-1])
+    return ids, snapshots[-1].id
 
 
 def claim_created(uid, cid, *, firestore_client=None):
     """Claim one owed delivery for a bounded lease; returns the attempt number or None.
 
-    A row that stopped qualifying (deleted, hidden, locked, discarded, already delivered) drops the
-    obligation instead of delivering. A live claim held by another worker is left alone.
+    A pause preserves the obligation and its attempt budget. Other ineligible rows drop
+    the obligation. A live claim held by another worker is left alone.
     """
     client = firestore_client or store.get_firestore_client()
     ref = store.user_conversations(client, uid).document(cid)
@@ -710,8 +734,11 @@ def claim_created(uid, cid, *, firestore_client=None):
         row = snapshot.to_dict() or {}
         if not snapshot.exists or not python_owns_finalization(row) or not row.get('v3_created_pending'):
             return None
+        state = created_state(row)
+        if state == 'pause':
+            return None
         now = datetime.now(timezone.utc)
-        if not policy.created_eligible(row):
+        if state == 'drop':
             tx.update(ref, {'v3_created_pending': False, 'v3_created_claim_until': None})
             return None
         if row.get('v3_created_claim_until') and row['v3_created_claim_until'] > now:
@@ -755,7 +782,7 @@ def finish_created(uid, cid, attempt, *, delivered, dropped=False, firestore_cli
                     'v3_created_delivered_at': datetime.now(timezone.utc),
                 },
             )
-        elif dropped:
+        elif dropped and created_state(row) != 'pause':
             tx.update(ref, {'v3_created_pending': False, 'v3_created_claim_until': None})
         else:
             tx.update(ref, {'v3_created_claim_until': None})

@@ -52,6 +52,7 @@ class ReconcileRequest(BaseModel):
     uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
     trigger: Literal['native_manual_ready'] | None = None
     stage: Literal['summary', 'outline_open'] | None = None
+    created_after: str | None = Field(default=None, min_length=1, max_length=1500, pattern=r'^[^/]+$')
     cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
     lane: Literal['user'] | None = None
     finish_landed_at: AwareDatetime | None = None
@@ -123,7 +124,11 @@ async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
         # owner is busy, so the deadline is never acknowledged unplanned.
         outcome = await service.reconcile(body.uid, background=True)
     elif body.trigger != 'native_manual_ready':
-        seen['outcome'] = await service.reconcile(body.uid, background=True)
+        token = triggers.created_after_id.set(body.created_after)
+        try:
+            seen['outcome'] = await service.reconcile(body.uid, background=True)
+        finally:
+            triggers.created_after_id.reset(token)
         return {'outcome': seen['outcome']}
     else:
         outcome = await service.reconcile(body.uid)
