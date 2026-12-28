@@ -99,14 +99,16 @@ def store(
     on_created: Callable[[Any], None],
     most_beside: int = BESIDE,
     *,
-    on_match: Callable[[Any, bytes, int, int], None] | None = None,
+    on_match: Callable[[Any, bytes, int, int, int | None], bool] | None = None,
+    check_upload: bool = False,
     before_write: Callable[[], None] | None = None,
 ) -> str:
     """``stored``, ``present`` or ``conflict``. An existing object is never overwritten, patched or deleted.
 
     ``on_created`` gets the object this call wrote, with its generation, and never one that was already there.
     Outside the write fence, ``on_match`` gets the created or matching generation, our encoding,
-    skipped prefix samples and collision shift in ms.
+    skipped samples, collision shift in ms and the matched prefix length (None for the rest).
+    A refused prefix stops the save before it can write a suffix.
     """
     bucket = storage.get_private_cloud_sync_bucket()
     offset = beside = 0
@@ -116,15 +118,37 @@ def store(
     while True:
         at = timestamp + offset / 16000 + beside / 1000
         result, blob = _store_at(
-            bucket, uid, conversation_id, at, pcm[2 * offset :], encode(offset), level, on_created, before_write
+            bucket,
+            uid,
+            conversation_id,
+            at,
+            pcm[2 * offset :],
+            encode(offset),
+            level,
+            on_created,
+            before_write,
+            check_upload,
         )
+        if on_match is not None:
+            # A damaged span on our sampled upload is a failed check, not a name collision.
+            # Otherwise a retry can write beside the bad file and list both.
+            if (
+                result == 'conflict'
+                and 'saver_check_start' in (blob.metadata or {})
+                and abs(float(blob.metadata['saver_check_start']) - at) <= TOLERANCE
+                and blob.metadata.get('pcm_sha256') == hashlib.sha256(pcm[2 * offset :]).hexdigest()
+            ):
+                on_match(blob, encode(offset), offset, beside, None)
+                return 'conflict'
+            if isinstance(result, int) and not on_match(blob, encode(offset), offset, beside, result):
+                return 'conflict'
         if isinstance(result, int):
             offset += result
             if f'{timestamp + offset / 16000 + beside / 1000:.3f}' != f'{at:.3f}':
                 continue
             result = 'conflict'  # Under a millisecond further on is the same name: the object would prove itself twice.
         if result in ('stored', 'present') and on_match is not None:
-            on_match(blob, encode(offset), offset, beside)
+            on_match(blob, encode(offset), offset, beside, None)
         if result != 'conflict' or beside == most_beside:
             return result
         beside += 1
@@ -150,6 +174,7 @@ def _store_at(
     level: str,
     on_created: Callable[[Any], None],
     before_write: Callable[[], None] | None,
+    check_upload: bool,
 ) -> tuple[str | int, Any]:
     samples = len(pcm) // 2
     name, other = names(uid, conversation_id, timestamp, level)
@@ -159,6 +184,8 @@ def _store_at(
     blob = bucket.blob(name)
     blob.metadata = {
         **storage.span_blob_metadata({'start': timestamp, 'samples': samples, 'sample_rate': 16000}),
+        # Atomic with creation: even an interrupted upload or a failed cleanup leaves the check due on retry.
+        **({'saver_check_start': repr(timestamp)} if check_upload else {}),
         'canonical': 'false',
         'codec': 'opus',
         'rendition': 'sync-pcm-reencode',
