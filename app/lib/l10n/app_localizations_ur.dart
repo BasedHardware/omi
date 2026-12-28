@@ -18368,6 +18368,12 @@ class AppLocalizationsUr extends AppLocalizations {
   String get agentHandoffDeclined => 'نہیں بھیجا گیا۔ Omi یہ خود نہیں کر سکتا۔';
 
   @override
+  String get agentHandoffEarlierMessages => 'حالیہ چیٹ پیغامات بھی ساتھ جائیں گے۔';
+
+  @override
+  String get agentHandoffAsksOnce => 'اگلی بار Omi فوراً بھیج دے گا، ضرورت ہو تو حالیہ پیغامات کے ساتھ۔';
+
+  @override
   String get pendantButtonTitle => 'پینڈنٹ کا بٹن';
 
   @override

@@ -5470,6 +5470,8 @@
     "agentHandoffAtLimit": "{name} ha raggiunto il limite",
     "agentHandoffNotConnected": "{name} non è collegato",
     "agentHandoffDeclined": "Non inviato. Omi non può farlo da solo.",
+    "agentHandoffEarlierMessages": "Vengono inviati anche i messaggi recenti della chat.",
+    "agentHandoffAsksOnce": "La prossima volta Omi invierà subito, con i messaggi recenti se necessario.",
     "pendantButtonTitle": "Pulsante del pendente",
     "pendantButtonOmiDetail": "Risponde al pulsante del tuo pendente",
     "pendantButtonPressOnce": "Premi una volta per parlare con {name}",

@@ -18356,6 +18356,12 @@ class AppLocalizationsMr extends AppLocalizations {
   String get agentHandoffDeclined => 'पाठवले नाही. Omi हे स्वतः करू शकत नाही.';
 
   @override
+  String get agentHandoffEarlierMessages => 'अलीकडील चॅट संदेशही सोबत जातील.';
+
+  @override
+  String get agentHandoffAsksOnce => 'पुढच्या वेळी Omi थेट पाठवेल, गरज असल्यास अलीकडील संदेशांसह.';
+
+  @override
   String get pendantButtonTitle => 'पेंडंट बटण';
 
   @override

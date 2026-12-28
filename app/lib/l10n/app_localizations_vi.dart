@@ -18356,6 +18356,12 @@ class AppLocalizationsVi extends AppLocalizations {
   String get agentHandoffDeclined => 'Chưa gửi. Omi không thể tự làm việc này.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Các tin nhắn trò chuyện gần đây cũng được gửi kèm.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Lần sau Omi sẽ gửi ngay, kèm tin nhắn gần đây nếu cần.';
+
+  @override
   String get pendantButtonTitle => 'Nút trên mặt dây';
 
   @override

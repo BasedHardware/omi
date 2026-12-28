@@ -5470,6 +5470,8 @@
     "agentHandoffAtLimit": "{name} достигна лимита си",
     "agentHandoffNotConnected": "{name} не е свързан",
     "agentHandoffDeclined": "Не е изпратено. Omi не може да направи това сам.",
+    "agentHandoffEarlierMessages": "Изпращат се и последните съобщения от чата.",
+    "agentHandoffAsksOnce": "Следващия път Omi изпраща веднага, при нужда с последните съобщения.",
     "pendantButtonTitle": "Бутон на медальона",
     "pendantButtonOmiDetail": "Отговаря при натискане на бутона на медальона",
     "pendantButtonPressOnce": "Натиснете веднъж, за да говорите с {name}",

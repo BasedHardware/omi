@@ -18371,6 +18371,12 @@ class AppLocalizationsTr extends AppLocalizations {
   String get agentHandoffDeclined => 'Gönderilmedi. Omi bunu kendisi yapamaz.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Son sohbet mesajları da birlikte gönderilir.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Bir dahaki sefere Omi doğrudan gönderir, gerekirse son mesajlarla birlikte.';
+
+  @override
   String get pendantButtonTitle => 'Kolye Düğmesi';
 
   @override

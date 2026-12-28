@@ -12944,6 +12944,8 @@
     "agentHandoffAtLimit": "{name} го достигна лимитот",
     "agentHandoffNotConnected": "{name} не е поврзан",
     "agentHandoffDeclined": "Не е испратено. Omi не може сам да го направи тоа.",
+    "agentHandoffEarlierMessages": "Се испраќаат и неодамнешните пораки од разговорот.",
+    "agentHandoffAsksOnce": "Следниот пат Omi испраќа веднаш, по потреба со неодамнешните пораки.",
     "pendantButtonTitle": "Копче на приврзокот",
     "pendantButtonOmiDetail": "Одговара на копчето од вашиот приврзок",
     "pendantButtonPressOnce": "Притиснете еднаш за да зборувате со {name}",

@@ -32013,6 +32013,18 @@ abstract class AppLocalizations {
   /// **'Not sent. Omi can\'t do this itself.'**
   String get agentHandoffDeclined;
 
+  /// On a chat card with the buttons Not Now and Send, above the buttons. The request goes to another company's AI agent such as ChatGPT, and recent messages from this chat are sent with it.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent chat messages are sent too.'**
+  String get agentHandoffEarlierMessages;
+
+  /// On the same chat card, above the buttons. After a tap on Send, Omi passes later requests on to this agent without asking again, together with recent chat messages when the request refers to them.
+  ///
+  /// In en, this message translates to:
+  /// **'Next time Omi sends right away, with recent messages if needed.'**
+  String get agentHandoffAsksOnce;
+
   /// Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case.
   ///
   /// In en, this message translates to:

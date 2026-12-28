@@ -5505,6 +5505,8 @@
     "agentHandoffAtLimit": "{name} a atteint sa limite",
     "agentHandoffNotConnected": "{name} n'est pas connecté",
     "agentHandoffDeclined": "Non envoyé. Omi ne peut pas le faire lui-même.",
+    "agentHandoffEarlierMessages": "Les messages récents du chat sont aussi envoyés.",
+    "agentHandoffAsksOnce": "La prochaine fois, Omi enverra directement, avec les messages récents si nécessaire.",
     "pendantButtonTitle": "Bouton du pendentif",
     "pendantButtonOmiDetail": "Répond au bouton de votre pendentif",
     "pendantButtonPressOnce": "Appuyez une fois pour parler à {name}",

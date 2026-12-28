@@ -18353,6 +18353,12 @@ class AppLocalizationsEt extends AppLocalizations {
   String get agentHandoffDeclined => 'Ei saadetud. Omi ei saa seda ise teha.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Kaasa lähevad ka hiljutised vestluse sõnumid.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Järgmisel korral saadab Omi kohe, vajadusel koos hiljutiste sõnumitega.';
+
+  @override
   String get pendantButtonTitle => 'Ripatsi nupp';
 
   @override

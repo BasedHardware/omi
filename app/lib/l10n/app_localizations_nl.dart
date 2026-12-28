@@ -18414,6 +18414,12 @@ class AppLocalizationsNl extends AppLocalizations {
   String get agentHandoffDeclined => 'Niet verzonden. Omi kan dit niet zelf doen.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Recente chatberichten gaan mee.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Volgende keer verstuurt Omi direct, zo nodig met recente berichten.';
+
+  @override
   String get pendantButtonTitle => 'Hangerknop';
 
   @override

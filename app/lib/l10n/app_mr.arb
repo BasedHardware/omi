@@ -12944,6 +12944,8 @@
     "agentHandoffAtLimit": "{name} ची मर्यादा संपली आहे",
     "agentHandoffNotConnected": "{name} कनेक्ट केलेले नाही",
     "agentHandoffDeclined": "पाठवले नाही. Omi हे स्वतः करू शकत नाही.",
+    "agentHandoffEarlierMessages": "अलीकडील चॅट संदेशही सोबत जातील.",
+    "agentHandoffAsksOnce": "पुढच्या वेळी Omi थेट पाठवेल, गरज असल्यास अलीकडील संदेशांसह.",
     "pendantButtonTitle": "पेंडंट बटण",
     "pendantButtonOmiDetail": "तुमच्या पेंडंट बटणाला प्रतिसाद देते",
     "pendantButtonPressOnce": "{name} शी बोलण्यासाठी एकदा दाबा",

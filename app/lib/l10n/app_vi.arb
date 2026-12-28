@@ -5470,6 +5470,8 @@
     "agentHandoffAtLimit": "{name} đã đạt giới hạn",
     "agentHandoffNotConnected": "{name} chưa được kết nối",
     "agentHandoffDeclined": "Chưa gửi. Omi không thể tự làm việc này.",
+    "agentHandoffEarlierMessages": "Các tin nhắn trò chuyện gần đây cũng được gửi kèm.",
+    "agentHandoffAsksOnce": "Lần sau Omi sẽ gửi ngay, kèm tin nhắn gần đây nếu cần.",
     "pendantButtonTitle": "Nút trên mặt dây",
     "pendantButtonOmiDetail": "Trả lời khi bạn nhấn nút trên mặt dây",
     "pendantButtonPressOnce": "Nhấn một lần để nói chuyện với {name}",

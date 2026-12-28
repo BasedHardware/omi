@@ -18339,6 +18339,12 @@ class AppLocalizationsBn extends AppLocalizations {
   String get agentHandoffDeclined => 'পাঠানো হয়নি। Omi নিজে এটি করতে পারে না।';
 
   @override
+  String get agentHandoffEarlierMessages => 'সাম্প্রতিক চ্যাট বার্তাগুলোও সঙ্গে যাবে।';
+
+  @override
+  String get agentHandoffAsksOnce => 'পরের বার Omi সরাসরি পাঠাবে, প্রয়োজনে সাম্প্রতিক বার্তাসহ।';
+
+  @override
   String get pendantButtonTitle => 'পেন্ড্যান্ট বোতাম';
 
   @override

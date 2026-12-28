@@ -18350,6 +18350,12 @@ class AppLocalizationsSk extends AppLocalizations {
   String get agentHandoffDeclined => 'Neodoslané. Omi to sám urobiť nemôže.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Odošlú sa aj nedávne správy z chatu.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Nabudúce Omi odošle rovno, v prípade potreby aj s nedávnymi správami.';
+
+  @override
   String get pendantButtonTitle => 'Tlačidlo pendantu';
 
   @override

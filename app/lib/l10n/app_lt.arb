@@ -5470,6 +5470,8 @@
     "agentHandoffAtLimit": "{name} pasiekė limitą",
     "agentHandoffNotConnected": "{name} neprijungtas",
     "agentHandoffDeclined": "Neišsiųsta. Omi pats to padaryti negali.",
+    "agentHandoffEarlierMessages": "Kartu siunčiamos ir naujausios pokalbio žinutės.",
+    "agentHandoffAsksOnce": "Kitą kartą Omi išsiųs iškart, prireikus su naujausiomis žinutėmis.",
     "pendantButtonTitle": "Pakabuko mygtukas",
     "pendantButtonOmiDetail": "Atsako į jūsų pakabuko mygtuką",
     "pendantButtonPressOnce": "Paspauskite vieną kartą, kad kalbėtumėte su {name}",

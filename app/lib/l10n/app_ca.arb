@@ -5470,6 +5470,8 @@
     "agentHandoffAtLimit": "{name} ha arribat al límit",
     "agentHandoffNotConnected": "{name} no està connectat",
     "agentHandoffDeclined": "No s'ha enviat. Omi no ho pot fer tot sol.",
+    "agentHandoffEarlierMessages": "També s'envien els missatges recents del xat.",
+    "agentHandoffAsksOnce": "La propera vegada Omi ho enviarà directament, amb missatges recents si cal.",
     "pendantButtonTitle": "Botó del penjoll",
     "pendantButtonOmiDetail": "Respon quan premeu el botó del penjoll",
     "pendantButtonPressOnce": "Prem un cop per parlar amb {name}",

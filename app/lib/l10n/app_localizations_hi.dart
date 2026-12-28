@@ -18338,6 +18338,12 @@ class AppLocalizationsHi extends AppLocalizations {
   String get agentHandoffDeclined => 'नहीं भेजा गया। Omi यह खुद नहीं कर सकता।';
 
   @override
+  String get agentHandoffEarlierMessages => 'हाल के चैट संदेश भी साथ जाएंगे।';
+
+  @override
+  String get agentHandoffAsksOnce => 'अगली बार Omi सीधे भेज देगा, ज़रूरत होने पर हाल के संदेशों के साथ।';
+
+  @override
   String get pendantButtonTitle => 'पेंडेंट बटन';
 
   @override

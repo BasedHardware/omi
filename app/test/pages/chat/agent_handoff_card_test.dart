@@ -75,11 +75,11 @@ ServerMessage _connect(String forId) => ServerMessage.fromJson({
       ],
     });
 
-ServerMessage _question(String forId, String task, {String agentId = _chatGpt, String agent = 'ChatGPT'}) =>
+ServerMessage _question(String forId, String task, {bool followUp = false, bool asksOnce = true}) =>
     ServerMessage.fromJson({
       'id': 'line-$forId',
       'created_at': '2026-12-27T12:00:02Z',
-      'text': 'Send this to $agent?',
+      'text': 'Send this${followUp ? ' and what we said just before' : ''} to ChatGPT?',
       'sender': 'ai',
       'type': 'text',
       'content_blocks': [
@@ -87,12 +87,17 @@ ServerMessage _question(String forId, String task, {String agentId = _chatGpt, S
           'type': 'askAgent',
           'id': 'ask_$forId',
           'messageId': forId,
-          'agentId': agentId,
-          'agentName': agent,
+          'agentId': _chatGpt,
+          'agentName': 'ChatGPT',
           'task': task,
+          'earlierMessages': followUp,
+          'asksOnce': asksOnce,
         },
       ],
     });
+
+const _recentToo = 'Recent chat messages are sent too.';
+const _nextTime = 'Next time Omi sends right away, with recent messages if needed.';
 
 AgentDelivery _delivery(AgentDeliveryState state, {String name = 'ChatGPT'}) =>
     AgentDelivery(agentId: _chatGpt, agentName: name, state: state);
@@ -220,13 +225,15 @@ void main() {
         [
           _asked('m1', 'Text Anna that I’m running 10 minutes late'),
           _question('m1', 'Text Anna that I’m running 10 minutes late'),
-          _asked('m2', 'Order more coffee filters'),
-          _question('m2', 'Order more coffee filters'),
+          _asked('m2', 'And tell Bob too'),
+          _question('m2', 'And tell Bob too', followUp: true),
         ],
         brightness: brightness,
         provider: provider,
       );
-      expect(find.textContaining('Send this to ChatGPT?'), findsNWidgets(2));
+      expect(find.text('Send this to ChatGPT?'), findsOneWidget);
+      expect(find.text(_recentToo), findsOneWidget);
+      expect(find.text(_nextTime), findsNWidgets(2));
       expect(find.text('Sent to ChatGPT'), findsNothing);
       await captureRenderFrame(tester, 'question-${brightness.name}');
 
@@ -242,10 +249,20 @@ void main() {
       expect(answers, [('m1', _chatGpt, true), ('m2', _chatGpt, false)]);
       expect(find.text("Not sent. Omi can't do this itself."), findsOneWidget);
       expect(find.text('Send'), findsNothing);
+      expect(find.text(_recentToo), findsNothing);
+      expect(find.text(_nextTime), findsNothing);
       await captureRenderFrame(tester, 'answered-${brightness.name}');
       await close(tester);
     });
   }
+
+  testWidgets('a yes that counts for one request only says nothing about the next ones', (tester) async {
+    await pump(
+        tester, [_asked('m1', 'Book a table'), _question('m1', 'Book a table', followUp: true, asksOnce: false)]);
+    expect(find.text(_recentToo), findsOneWidget);
+    expect(find.text(_nextTime), findsNothing);
+    await close(tester);
+  });
 
   testWidgets('answers from before stay after the chat was loaded again', (tester) async {
     await pump(tester, [

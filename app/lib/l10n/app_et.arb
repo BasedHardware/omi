@@ -5470,6 +5470,8 @@
     "agentHandoffAtLimit": "{name} on jõudnud limiidini",
     "agentHandoffNotConnected": "{name} pole ühendatud",
     "agentHandoffDeclined": "Ei saadetud. Omi ei saa seda ise teha.",
+    "agentHandoffEarlierMessages": "Kaasa lähevad ka hiljutised vestluse sõnumid.",
+    "agentHandoffAsksOnce": "Järgmisel korral saadab Omi kohe, vajadusel koos hiljutiste sõnumitega.",
     "pendantButtonTitle": "Ripatsi nupp",
     "pendantButtonOmiDetail": "Vastab teie ripatsi nupule",
     "pendantButtonPressOnce": "Vajuta üks kord, et rääkida agendiga {name}",

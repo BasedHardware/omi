@@ -18393,6 +18393,12 @@ class AppLocalizationsLv extends AppLocalizations {
   String get agentHandoffDeclined => 'Nav nosūtīts. Omi pats to nevar izdarīt.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Līdzi tiek nosūtītas arī nesenās tērzēšanas ziņas.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Nākamreiz Omi nosūtīs uzreiz, vajadzības gadījumā ar nesenajām ziņām.';
+
+  @override
   String get pendantButtonTitle => 'Piekariņa poga';
 
   @override

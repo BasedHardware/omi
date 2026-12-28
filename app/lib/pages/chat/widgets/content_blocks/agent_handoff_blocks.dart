@@ -203,6 +203,11 @@ class _AskAgentBlockState extends State<AskAgentBlock> {
       );
     }
     final declined = context.select<MessageProvider, bool>((chat) => chat.declinedHandoff(block.messageId));
+    final notes = [
+      if (declined) l10n.agentHandoffDeclined,
+      if (!declined && block.earlierMessages) l10n.agentHandoffEarlierMessages,
+      if (!declined && block.asksOnce) l10n.agentHandoffAsksOnce,
+    ];
     return ChatBlockCard(
       key: Key('chat-block-askAgent-${block.id}'),
       explicitChildNodes: true,
@@ -226,12 +231,9 @@ class _AskAgentBlockState extends State<AskAgentBlock> {
                         overflow: TextOverflow.ellipsis,
                         style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
                       ),
-                    if (declined) ...[
+                    for (final note in notes) ...[
                       const SizedBox(height: OmiSpacing.xs),
-                      Text(
-                        l10n.agentHandoffDeclined,
-                        style: OmiType.caption.copyWith(color: OmiColors.textSecondary),
-                      ),
+                      Text(note, style: OmiType.caption.copyWith(color: OmiColors.textSecondary)),
                     ],
                   ],
                 ),

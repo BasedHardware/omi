@@ -5512,6 +5512,8 @@
     "agentHandoffAtLimit": "{name} har nået sin grænse",
     "agentHandoffNotConnected": "{name} er ikke tilsluttet",
     "agentHandoffDeclined": "Ikke sendt. Omi kan ikke gøre det selv.",
+    "agentHandoffEarlierMessages": "Seneste chatbeskeder sendes med.",
+    "agentHandoffAsksOnce": "Næste gang sender Omi med det samme, om nødvendigt med seneste beskeder.",
     "pendantButtonTitle": "Vedhængsknap",
     "pendantButtonOmiDetail": "Svarer, når du trykker på vedhængsknappen",
     "pendantButtonPressOnce": "Tryk én gang for at tale med {name}",

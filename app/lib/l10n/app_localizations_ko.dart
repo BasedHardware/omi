@@ -18080,6 +18080,12 @@ class AppLocalizationsKo extends AppLocalizations {
   String get agentHandoffDeclined => '보내지 않았습니다. Omi가 직접 할 수 없는 일입니다.';
 
   @override
+  String get agentHandoffEarlierMessages => '최근 채팅 메시지도 함께 전송됩니다.';
+
+  @override
+  String get agentHandoffAsksOnce => '다음부터 Omi가 바로 전송하며, 필요하면 최근 메시지도 포함합니다.';
+
+  @override
   String get pendantButtonTitle => '펜던트 버튼';
 
   @override

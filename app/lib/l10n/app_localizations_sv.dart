@@ -18375,6 +18375,12 @@ class AppLocalizationsSv extends AppLocalizations {
   String get agentHandoffDeclined => 'Inte skickat. Omi kan inte göra det själv.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Senaste chattmeddelandena skickas med.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Nästa gång skickar Omi direkt, vid behov med de senaste meddelandena.';
+
+  @override
   String get pendantButtonTitle => 'Pendant-knappen';
 
   @override

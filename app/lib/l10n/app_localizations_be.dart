@@ -18390,6 +18390,12 @@ class AppLocalizationsBe extends AppLocalizations {
   String get agentHandoffDeclined => 'Не адпраўлена. Omi не можа зрабіць гэта сам.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Разам адпраўляюцца нядаўнія паведамленні чата.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Наступны раз Omi адправіць адразу, пры патрэбе з нядаўнімі паведамленнямі.';
+
+  @override
   String get pendantButtonTitle => 'Кнопка медальёна';
 
   @override

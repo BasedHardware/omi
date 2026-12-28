@@ -12944,6 +12944,8 @@
     "agentHandoffAtLimit": "{name} הגיע למגבלה",
     "agentHandoffNotConnected": "{name} לא מחובר",
     "agentHandoffDeclined": "לא נשלח. Omi לא יכול לעשות את זה בעצמו.",
+    "agentHandoffEarlierMessages": "גם הודעות אחרונות מהצ'אט יישלחו.",
+    "agentHandoffAsksOnce": "בפעם הבאה Omi ישלח מיד, עם הודעות אחרונות אם צריך.",
     "pendantButtonTitle": "כפתור התליון",
     "pendantButtonOmiDetail": "עונה לכפתור בתליון שלך",
     "pendantButtonPressOnce": "לחיצה אחת כדי לדבר עם {name}",

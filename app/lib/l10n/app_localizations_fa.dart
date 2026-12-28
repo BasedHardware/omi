@@ -18346,6 +18346,12 @@ class AppLocalizationsFa extends AppLocalizations {
   String get agentHandoffDeclined => 'ارسال نشد. Omi خودش نمی‌تواند این کار را انجام دهد.';
 
   @override
+  String get agentHandoffEarlierMessages => 'پیام‌های اخیر گفتگو هم همراه آن ارسال می‌شوند.';
+
+  @override
+  String get agentHandoffAsksOnce => 'دفعهٔ بعد Omi مستقیم ارسال می‌کند، در صورت نیاز همراه با پیام‌های اخیر.';
+
+  @override
   String get pendantButtonTitle => 'دکمه آویز';
 
   @override

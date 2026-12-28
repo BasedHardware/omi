@@ -18408,6 +18408,12 @@ class AppLocalizationsPl extends AppLocalizations {
   String get agentHandoffDeclined => 'Nie wysłano. Omi nie może zrobić tego samodzielnie.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Wysyłane są też ostatnie wiadomości z czatu.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Następnym razem Omi wyśle od razu, w razie potrzeby z ostatnimi wiadomościami.';
+
+  @override
   String get pendantButtonTitle => 'Przycisk pendantu';
 
   @override

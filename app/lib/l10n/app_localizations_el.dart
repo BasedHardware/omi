@@ -18501,6 +18501,12 @@ class AppLocalizationsEl extends AppLocalizations {
   String get agentHandoffDeclined => 'Δεν στάλθηκε. Το Omi δεν μπορεί να το κάνει μόνο του.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Στέλνονται και τα πρόσφατα μηνύματα της συνομιλίας.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Την επόμενη φορά το Omi στέλνει αμέσως, με πρόσφατα μηνύματα αν χρειάζεται.';
+
+  @override
   String get pendantButtonTitle => 'Κουμπί μενταγιόν';
 
   @override

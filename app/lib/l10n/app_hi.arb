@@ -5470,6 +5470,8 @@
     "agentHandoffAtLimit": "{name} की सीमा पूरी हो गई है",
     "agentHandoffNotConnected": "{name} कनेक्ट नहीं है",
     "agentHandoffDeclined": "नहीं भेजा गया। Omi यह खुद नहीं कर सकता।",
+    "agentHandoffEarlierMessages": "हाल के चैट संदेश भी साथ जाएंगे।",
+    "agentHandoffAsksOnce": "अगली बार Omi सीधे भेज देगा, ज़रूरत होने पर हाल के संदेशों के साथ।",
     "pendantButtonTitle": "पेंडेंट बटन",
     "pendantButtonOmiDetail": "आपके पेंडेंट बटन का जवाब देता है",
     "pendantButtonPressOnce": "{name} से बात करने के लिए एक बार दबाएँ",

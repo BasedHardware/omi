@@ -18401,6 +18401,12 @@ class AppLocalizationsMs extends AppLocalizations {
   String get agentHandoffDeclined => 'Tidak dihantar. Omi tidak boleh melakukannya sendiri.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Mesej sembang terkini turut dihantar.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Lain kali Omi terus menghantar, dengan mesej terkini jika perlu.';
+
+  @override
   String get pendantButtonTitle => 'Butang Pendant';
 
   @override

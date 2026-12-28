@@ -5470,6 +5470,8 @@
     "agentHandoffAtLimit": "بلغ {name} حدّه",
     "agentHandoffNotConnected": "{name} غير متصل",
     "agentHandoffDeclined": "لم يُرسل. لا يستطيع Omi القيام بذلك بنفسه.",
+    "agentHandoffEarlierMessages": "تُرسل معه رسائل الدردشة الأخيرة.",
+    "agentHandoffAsksOnce": "في المرة القادمة يرسل Omi مباشرةً، مع الرسائل الأخيرة عند الحاجة.",
     "pendantButtonTitle": "زر القلادة",
     "pendantButtonOmiDetail": "يجيب عند الضغط على زر قلادتك",
     "pendantButtonPressOnce": "اضغط مرة واحدة للتحدث إلى {name}",

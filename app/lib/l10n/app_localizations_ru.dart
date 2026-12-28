@@ -18411,6 +18411,12 @@ class AppLocalizationsRu extends AppLocalizations {
   String get agentHandoffDeclined => 'Не отправлено. Сам Omi этого сделать не может.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Вместе с этим уйдут недавние сообщения чата.';
+
+  @override
+  String get agentHandoffAsksOnce => 'В следующий раз Omi отправит сразу, при необходимости с недавними сообщениями.';
+
+  @override
   String get pendantButtonTitle => 'Кнопка Pendant';
 
   @override

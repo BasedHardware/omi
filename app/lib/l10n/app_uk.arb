@@ -5470,6 +5470,8 @@
     "agentHandoffAtLimit": "{name}: досягнуто ліміту",
     "agentHandoffNotConnected": "{name}: немає підключення",
     "agentHandoffDeclined": "Не надіслано. Сам Omi цього зробити не може.",
+    "agentHandoffEarlierMessages": "Разом із цим буде надіслано нещодавні повідомлення чату.",
+    "agentHandoffAsksOnce": "Наступного разу Omi надішле одразу, за потреби з нещодавніми повідомленнями.",
     "pendantButtonTitle": "Кнопка на кулоні",
     "pendantButtonOmiDetail": "Відповідає на кнопку вашого кулона",
     "pendantButtonPressOnce": "Натисніть один раз, щоб поговорити з {name}",

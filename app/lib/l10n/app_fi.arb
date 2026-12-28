@@ -5470,6 +5470,8 @@
     "agentHandoffAtLimit": "{name} on saavuttanut rajansa",
     "agentHandoffNotConnected": "{name} ei ole yhdistetty",
     "agentHandoffDeclined": "Ei lähetetty. Omi ei voi tehdä tätä itse.",
+    "agentHandoffEarlierMessages": "Myös viimeisimmät keskusteluviestit lähetetään.",
+    "agentHandoffAsksOnce": "Ensi kerralla Omi lähettää heti, tarvittaessa viimeisimpien viestien kanssa.",
     "pendantButtonTitle": "Riipuksen painike",
     "pendantButtonOmiDetail": "Vastaa riipuksen painallukseen",
     "pendantButtonPressOnce": "Paina kerran puhuaksesi agentille {name}",

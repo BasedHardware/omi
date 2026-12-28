@@ -18406,6 +18406,12 @@ class AppLocalizationsHr extends AppLocalizations {
   String get agentHandoffDeclined => 'Nije poslano. Omi to ne može učiniti sam.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Šalju se i nedavne poruke iz chata.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Sljedeći put Omi šalje odmah, po potrebi s nedavnim porukama.';
+
+  @override
   String get pendantButtonTitle => 'Gumb privjeska';
 
   @override

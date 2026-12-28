@@ -18061,6 +18061,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get agentHandoffDeclined => '送信していません。Omi自身ではこれを実行できません。';
 
   @override
+  String get agentHandoffEarlierMessages => '最近のチャットメッセージも一緒に送信されます。';
+
+  @override
+  String get agentHandoffAsksOnce => '次回からOmiは確認せずに送信し、必要に応じて最近のメッセージも含めます。';
+
+  @override
   String get pendantButtonTitle => 'ペンダントボタン';
 
   @override

@@ -5470,6 +5470,8 @@
     "agentHandoffAtLimit": "{name} telah mencapai had",
     "agentHandoffNotConnected": "{name} tidak disambungkan",
     "agentHandoffDeclined": "Tidak dihantar. Omi tidak boleh melakukannya sendiri.",
+    "agentHandoffEarlierMessages": "Mesej sembang terkini turut dihantar.",
+    "agentHandoffAsksOnce": "Lain kali Omi terus menghantar, dengan mesej terkini jika perlu.",
     "pendantButtonTitle": "Butang Pendant",
     "pendantButtonOmiDetail": "Menjawab butang pendant anda",
     "pendantButtonPressOnce": "Tekan sekali untuk bercakap dengan {name}",

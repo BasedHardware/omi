@@ -5470,6 +5470,8 @@
     "agentHandoffAtLimit": "{name} har nådd grensen",
     "agentHandoffNotConnected": "{name} er ikke koblet til",
     "agentHandoffDeclined": "Ikke sendt. Omi kan ikke gjøre dette selv.",
+    "agentHandoffEarlierMessages": "Nylige chatmeldinger sendes med.",
+    "agentHandoffAsksOnce": "Neste gang sender Omi med en gang, om nødvendig med nylige meldinger.",
     "pendantButtonTitle": "Pendant-knappen",
     "pendantButtonOmiDetail": "Svarer når du trykker på Pendant-knappen",
     "pendantButtonPressOnce": "Trykk én gang for å snakke med {name}",

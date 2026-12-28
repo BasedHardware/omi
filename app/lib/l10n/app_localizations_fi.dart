@@ -18371,6 +18371,12 @@ class AppLocalizationsFi extends AppLocalizations {
   String get agentHandoffDeclined => 'Ei lähetetty. Omi ei voi tehdä tätä itse.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Myös viimeisimmät keskusteluviestit lähetetään.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Ensi kerralla Omi lähettää heti, tarvittaessa viimeisimpien viestien kanssa.';
+
+  @override
   String get pendantButtonTitle => 'Riipuksen painike';
 
   @override

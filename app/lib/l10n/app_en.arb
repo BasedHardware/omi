@@ -22889,6 +22889,14 @@
     "@agentHandoffDeclined": {
         "description": "On a chat card, after the person said no to passing the request on to an AI agent. Omi is the app; it has no way to do this request itself."
     },
+    "agentHandoffEarlierMessages": "Recent chat messages are sent too.",
+    "@agentHandoffEarlierMessages": {
+        "description": "On a chat card with the buttons Not Now and Send, above the buttons. The request goes to another company's AI agent such as ChatGPT, and recent messages from this chat are sent with it."
+    },
+    "agentHandoffAsksOnce": "Next time Omi sends right away, with recent messages if needed.",
+    "@agentHandoffAsksOnce": {
+        "description": "On the same chat card, above the buttons. After a tap on Send, Omi passes later requests on to this agent without asking again, together with recent chat messages when the request refers to them."
+    },
     "pendantButtonTitle": "Pendant Button",
     "@pendantButtonTitle": {
         "description": "Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case."

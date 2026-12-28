@@ -5470,6 +5470,8 @@
     "agentHandoffAtLimit": "{name} heeft de limiet bereikt",
     "agentHandoffNotConnected": "{name} is niet gekoppeld",
     "agentHandoffDeclined": "Niet verzonden. Omi kan dit niet zelf doen.",
+    "agentHandoffEarlierMessages": "Recente chatberichten gaan mee.",
+    "agentHandoffAsksOnce": "Volgende keer verstuurt Omi direct, zo nodig met recente berichten.",
     "pendantButtonTitle": "Hangerknop",
     "pendantButtonOmiDetail": "Antwoordt op je hangerknop",
     "pendantButtonPressOnce": "Druk één keer om met {name} te praten",

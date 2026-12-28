@@ -18426,6 +18426,12 @@ class AppLocalizationsTe extends AppLocalizations {
   String get agentHandoffDeclined => 'పంపలేదు. Omi దీన్ని స్వయంగా చేయలేదు.';
 
   @override
+  String get agentHandoffEarlierMessages => 'ఇటీవలి చాట్ సందేశాలు కూడా వెళ్తాయి.';
+
+  @override
+  String get agentHandoffAsksOnce => 'తదుపరిసారి Omi నేరుగా పంపుతుంది, అవసరమైతే ఇటీవలి సందేశాలతో.';
+
+  @override
   String get pendantButtonTitle => 'పెండెంట్ బటన్';
 
   @override

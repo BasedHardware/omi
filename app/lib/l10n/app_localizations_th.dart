@@ -18266,6 +18266,12 @@ class AppLocalizationsTh extends AppLocalizations {
   String get agentHandoffDeclined => 'ไม่ได้ส่ง Omi ทำสิ่งนี้เองไม่ได้';
 
   @override
+  String get agentHandoffEarlierMessages => 'ข้อความแชทล่าสุดจะถูกส่งไปด้วย';
+
+  @override
+  String get agentHandoffAsksOnce => 'ครั้งต่อไป Omi จะส่งทันที พร้อมข้อความล่าสุดหากจำเป็น';
+
+  @override
   String get pendantButtonTitle => 'ปุ่มเพนดันต์';
 
   @override

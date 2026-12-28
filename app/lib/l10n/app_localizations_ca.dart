@@ -18458,6 +18458,12 @@ class AppLocalizationsCa extends AppLocalizations {
   String get agentHandoffDeclined => 'No s\'ha enviat. Omi no ho pot fer tot sol.';
 
   @override
+  String get agentHandoffEarlierMessages => 'També s\'envien els missatges recents del xat.';
+
+  @override
+  String get agentHandoffAsksOnce => 'La propera vegada Omi ho enviarà directament, amb missatges recents si cal.';
+
+  @override
   String get pendantButtonTitle => 'Botó del penjoll';
 
   @override

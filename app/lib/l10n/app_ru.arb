@@ -5505,6 +5505,8 @@
     "agentHandoffAtLimit": "{name}: достигнут лимит",
     "agentHandoffNotConnected": "{name}: нет подключения",
     "agentHandoffDeclined": "Не отправлено. Сам Omi этого сделать не может.",
+    "agentHandoffEarlierMessages": "Вместе с этим уйдут недавние сообщения чата.",
+    "agentHandoffAsksOnce": "В следующий раз Omi отправит сразу, при необходимости с недавними сообщениями.",
     "pendantButtonTitle": "Кнопка Pendant",
     "pendantButtonOmiDetail": "Отвечает на кнопку Pendant",
     "pendantButtonPressOnce": "Нажмите один раз, чтобы поговорить с {name}",

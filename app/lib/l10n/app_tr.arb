@@ -5505,6 +5505,8 @@
     "agentHandoffAtLimit": "{name} sınırına ulaştı",
     "agentHandoffNotConnected": "{name} bağlı değil",
     "agentHandoffDeclined": "Gönderilmedi. Omi bunu kendisi yapamaz.",
+    "agentHandoffEarlierMessages": "Son sohbet mesajları da birlikte gönderilir.",
+    "agentHandoffAsksOnce": "Bir dahaki sefere Omi doğrudan gönderir, gerekirse son mesajlarla birlikte.",
     "pendantButtonTitle": "Kolye Düğmesi",
     "pendantButtonOmiDetail": "Kolye düğmenizi yanıtlar",
     "pendantButtonPressOnce": "{name} ile konuşmak için bir kez basın",

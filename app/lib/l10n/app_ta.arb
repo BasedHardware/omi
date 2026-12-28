@@ -12944,6 +12944,8 @@
     "agentHandoffAtLimit": "{name} அதன் வரம்பை எட்டியது",
     "agentHandoffNotConnected": "{name} இணைக்கப்படவில்லை",
     "agentHandoffDeclined": "அனுப்பப்படவில்லை. Omi இதைத் தானாகச் செய்ய முடியாது.",
+    "agentHandoffEarlierMessages": "சமீபத்திய அரட்டைச் செய்திகளும் உடன் அனுப்பப்படும்.",
+    "agentHandoffAsksOnce": "அடுத்த முறை Omi உடனே அனுப்பும், தேவைப்பட்டால் சமீபத்திய செய்திகளுடன்.",
     "pendantButtonTitle": "பெண்டண்ட் பொத்தான்",
     "pendantButtonOmiDetail": "உங்கள் பெண்டண்ட் பொத்தானுக்குப் பதிலளிக்கிறது",
     "pendantButtonPressOnce": "{name} உடன் பேச ஒருமுறை அழுத்தவும்",

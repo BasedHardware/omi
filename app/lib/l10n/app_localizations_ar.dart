@@ -18240,6 +18240,12 @@ class AppLocalizationsAr extends AppLocalizations {
   String get agentHandoffDeclined => 'لم يُرسل. لا يستطيع Omi القيام بذلك بنفسه.';
 
   @override
+  String get agentHandoffEarlierMessages => 'تُرسل معه رسائل الدردشة الأخيرة.';
+
+  @override
+  String get agentHandoffAsksOnce => 'في المرة القادمة يرسل Omi مباشرةً، مع الرسائل الأخيرة عند الحاجة.';
+
+  @override
   String get pendantButtonTitle => 'زر القلادة';
 
   @override

@@ -5470,6 +5470,8 @@
     "agentHandoffAtLimit": "{name}が上限に達しました",
     "agentHandoffNotConnected": "{name}が接続されていません",
     "agentHandoffDeclined": "送信していません。Omi自身ではこれを実行できません。",
+    "agentHandoffEarlierMessages": "最近のチャットメッセージも一緒に送信されます。",
+    "agentHandoffAsksOnce": "次回からOmiは確認せずに送信し、必要に応じて最近のメッセージも含めます。",
     "pendantButtonTitle": "ペンダントボタン",
     "pendantButtonOmiDetail": "ペンダントボタンに応答します",
     "pendantButtonPressOnce": "1回押して{name}に話しかける",

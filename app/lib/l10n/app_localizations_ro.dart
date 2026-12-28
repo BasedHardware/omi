@@ -18435,6 +18435,12 @@ class AppLocalizationsRo extends AppLocalizations {
   String get agentHandoffDeclined => 'Netrimis. Omi nu poate face asta singur.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Se trimit și mesajele recente din chat.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Data viitoare Omi trimite direct, cu mesajele recente dacă este nevoie.';
+
+  @override
   String get pendantButtonTitle => 'Butonul pendantului';
 
   @override

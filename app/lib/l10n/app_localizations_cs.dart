@@ -18347,6 +18347,12 @@ class AppLocalizationsCs extends AppLocalizations {
   String get agentHandoffDeclined => 'Neodesláno. Omi to sám udělat nemůže.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Odešlou se i nedávné zprávy z chatu.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Příště Omi odešle rovnou, v případě potřeby i s nedávnými zprávami.';
+
+  @override
   String get pendantButtonTitle => 'Tlačítko přívěsku';
 
   @override

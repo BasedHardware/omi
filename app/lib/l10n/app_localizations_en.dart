@@ -18323,6 +18323,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get agentHandoffDeclined => 'Not sent. Omi can\'t do this itself.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Recent chat messages are sent too.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Next time Omi sends right away, with recent messages if needed.';
+
+  @override
   String get pendantButtonTitle => 'Pendant Button';
 
   @override

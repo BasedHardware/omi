@@ -18419,6 +18419,12 @@ class AppLocalizationsBg extends AppLocalizations {
   String get agentHandoffDeclined => 'Не е изпратено. Omi не може да направи това сам.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Изпращат се и последните съобщения от чата.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Следващия път Omi изпраща веднага, при нужда с последните съобщения.';
+
+  @override
   String get pendantButtonTitle => 'Бутон на медальона';
 
   @override

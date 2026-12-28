@@ -179,6 +179,8 @@ sealed class ChatContentBlock {
           agentId: agentId,
           agentName: agentName,
           task: _string(raw, 'task') ?? '',
+          earlierMessages: (raw['earlierMessages'] ?? raw['earlier_messages']) == true,
+          asksOnce: (raw['asksOnce'] ?? raw['asks_once']) == true,
         );
       case 'connectAgent':
       case 'connect_agent':
@@ -531,6 +533,8 @@ class AskAgentContentBlock extends ChatContentBlock {
     required this.agentId,
     required this.agentName,
     required this.task,
+    this.earlierMessages = false,
+    this.asksOnce = false,
   });
 
   /// The person's message with the request.
@@ -539,11 +543,17 @@ class AskAgentContentBlock extends ChatContentBlock {
   final String agentName;
   final String task;
 
+  /// Recent chat messages go to the agent too.
+  final bool earlierMessages;
+
+  /// A yes also counts for later requests.
+  final bool asksOnce;
+
   @override
   String get type => 'askAgent';
 }
 
-/// A request no agent could take, because none is connected. The first one connected soon after gets it.
+/// A request no agent could take, because none is connected. Once one is, the chat asks whether to send it.
 class ConnectAgentContentBlock extends ChatContentBlock {
   const ConnectAgentContentBlock({required super.id, required this.messageId});
 

@@ -5470,6 +5470,8 @@
     "agentHandoffAtLimit": "{name} dosáhl limitu",
     "agentHandoffNotConnected": "{name} není připojen",
     "agentHandoffDeclined": "Neodesláno. Omi to sám udělat nemůže.",
+    "agentHandoffEarlierMessages": "Odešlou se i nedávné zprávy z chatu.",
+    "agentHandoffAsksOnce": "Příště Omi odešle rovnou, v případě potřeby i s nedávnými zprávami.",
     "pendantButtonTitle": "Tlačítko přívěsku",
     "pendantButtonOmiDetail": "Odpovídá na tlačítko vašeho přívěsku",
     "pendantButtonPressOnce": "Stiskněte jednou a mluvte s {name}",

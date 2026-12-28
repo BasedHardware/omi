@@ -12944,6 +12944,8 @@
     "agentHandoffAtLimit": "{name} је достигао ограничење",
     "agentHandoffNotConnected": "{name} није повезан",
     "agentHandoffDeclined": "Није послато. Omi то не може сам да уради.",
+    "agentHandoffEarlierMessages": "Шаљу се и недавне поруке из ћаскања.",
+    "agentHandoffAsksOnce": "Следећи пут Omi шаље одмах, по потреби са недавним порукама.",
     "pendantButtonTitle": "Дугме на пенданту",
     "pendantButtonOmiDetail": "Одговара на дугме на пенданту",
     "pendantButtonPressOnce": "Притисни једном за разговор са {name}",

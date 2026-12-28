@@ -18511,6 +18511,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get agentHandoffDeclined => 'Nicht gesendet. Omi kann das nicht selbst tun.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Letzte Chatnachrichten werden mitgesendet.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Nächstes Mal sendet Omi sofort, bei Bedarf mit letzten Nachrichten.';
+
+  @override
   String get pendantButtonTitle => 'Anhänger-Taste';
 
   @override

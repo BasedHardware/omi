@@ -18364,6 +18364,12 @@ class AppLocalizationsSr extends AppLocalizations {
   String get agentHandoffDeclined => 'Није послато. Omi то не може сам да уради.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Шаљу се и недавне поруке из ћаскања.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Следећи пут Omi шаље одмах, по потреби са недавним порукама.';
+
+  @override
   String get pendantButtonTitle => 'Дугме на пенданту';
 
   @override

@@ -12944,6 +12944,8 @@
     "agentHandoffAtLimit": "Агент {name} дасягнуў ліміту",
     "agentHandoffNotConnected": "Агент {name} не падключаны",
     "agentHandoffDeclined": "Не адпраўлена. Omi не можа зрабіць гэта сам.",
+    "agentHandoffEarlierMessages": "Разам адпраўляюцца нядаўнія паведамленні чата.",
+    "agentHandoffAsksOnce": "Наступны раз Omi адправіць адразу, пры патрэбе з нядаўнімі паведамленнямі.",
     "pendantButtonTitle": "Кнопка медальёна",
     "pendantButtonOmiDetail": "Адказвае на кнопку вашага медальёна",
     "pendantButtonPressOnce": "Націсніце адзін раз, каб пагаварыць з {name}",

@@ -18386,6 +18386,12 @@ class AppLocalizationsLt extends AppLocalizations {
   String get agentHandoffDeclined => 'Neišsiųsta. Omi pats to padaryti negali.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Kartu siunčiamos ir naujausios pokalbio žinutės.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Kitą kartą Omi išsiųs iškart, prireikus su naujausiomis žinutėmis.';
+
+  @override
   String get pendantButtonTitle => 'Pakabuko mygtukas';
 
   @override

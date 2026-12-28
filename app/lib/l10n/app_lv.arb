@@ -5470,6 +5470,8 @@
     "agentHandoffAtLimit": "{name} ir sasniedzis limitu",
     "agentHandoffNotConnected": "{name} nav pievienots",
     "agentHandoffDeclined": "Nav nosūtīts. Omi pats to nevar izdarīt.",
+    "agentHandoffEarlierMessages": "Līdzi tiek nosūtītas arī nesenās tērzēšanas ziņas.",
+    "agentHandoffAsksOnce": "Nākamreiz Omi nosūtīs uzreiz, vajadzības gadījumā ar nesenajām ziņām.",
     "pendantButtonTitle": "Piekariņa poga",
     "pendantButtonOmiDetail": "Atbild uz jūsu piekariņa pogu",
     "pendantButtonPressOnce": "Nospiediet vienreiz, lai runātu ar {name}",

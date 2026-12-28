@@ -18352,6 +18352,12 @@ class AppLocalizationsNo extends AppLocalizations {
   String get agentHandoffDeclined => 'Ikke sendt. Omi kan ikke gjøre dette selv.';
 
   @override
+  String get agentHandoffEarlierMessages => 'Nylige chatmeldinger sendes med.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Neste gang sender Omi med en gang, om nødvendig med nylige meldinger.';
+
+  @override
   String get pendantButtonTitle => 'Pendant-knappen';
 
   @override
