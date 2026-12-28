@@ -2217,6 +2217,7 @@ reason:
 
 | Key | Reason | owner | decision | review_by | notes |
 | --- | --- | --- | --- | --- | --- |
+| `RECORDING_RELEASE_FROM` | Selects recordings by the first server deletion mark of every cut. Earlier cuts retain the ordinary audio pause. Blank or invalid selects none. | — | — | — | — |
 | `BATCH_VENDOR_VAD_SLICING_ENABLED` | Inert since #29270 deleted VAD slicing (SCA-3656); no code reads it. The four Cloud Run '0' pins stay as the explicit disable literal because Cloud Run merges env (check_prod_activation_pin). Drop the pins and this entry once no live revision predates #29270. | — | — | — | — |
 | `RECORD_TOKEN_LEASE_SECONDS` | Lease timing parameter, default 3600 seconds; bounded to 1800-7200; mode owns rollback | — | — | — | — |
 | `RECORD_TOKEN_LEASE_DEPLOYED_AT` | Shared serve-enable epoch for bounded stock-token seed; missing epoch preserves the legacy producer fence | — | — | — | — |

@@ -5,6 +5,8 @@ The planners only read. A delete commits their writes together with the card's t
 
 from typing import Any
 
+from config.conversations_v3 import recording_release_from
+
 # A deleted interval whose cut still waits for the erasure. Only the vendor send check reads it.
 SEND_BLOCKED = 'send_blocked_spans'
 
@@ -64,6 +66,12 @@ def _cut_patch(recording, conversation_id, row):
     if not any(s.get('conversation_id') == conversation_id for s in spans):
         spans.extend(_own_intervals(recording, conversation_id, row))
     patch: dict[str, Any] = {'claims': claims, 'deleted_spans': spans, **lift_blocks(recording, {conversation_id})}
+    if recording_release_from() is not None and not any(s.get('conversation_id') == conversation_id for s in spans):
+        from google.cloud.firestore import ArrayUnion
+
+        # A cut can have no interval when dates are unavailable or another claim covers it.
+        if conversation_id not in (recording.get('recording_cut_ids') or []):
+            patch['recording_cut_ids'] = ArrayUnion([conversation_id])
     deleted_copies = list(recording.get('v3_backfill_deleted_copies') or [])
     if recording.get('v3_backfill_run') and conversation_id not in deleted_copies:
         # Undo must see this deletion even when surviving claims cover the interval (no span).
@@ -109,7 +117,10 @@ def _recordings_of(client, uid, row, sources):
     ids = recording_ids(row)
     if not ids:
         return
-    for snapshot in client.get_all([coll.document(rid) for rid in sorted(ids)], field_paths=CUT_FIELDS):
+    for snapshot in client.get_all(
+        [coll.document(rid) for rid in sorted(ids)],
+        field_paths=CUT_FIELDS + (['recording_cut_ids'] if recording_release_from() else []),
+    ):
         recording = snapshot.to_dict() or {}
         if sources is not None and len(sources) < 16:
             sources.append((snapshot, recording))

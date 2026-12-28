@@ -3,6 +3,8 @@
 import hashlib
 import logging
 import os
+import re
+from datetime import datetime, timezone
 
 from config.flag_evaluations import record as record_evaluation
 from config.refactor_modes import default_off, default_on
@@ -137,6 +139,17 @@ def released_audio_purge_paused() -> bool:
     other conversations are linked to. Account erasure and operator erasures never ask. ``false`` resumes both.
     """
     return default_on('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED')
+
+
+def recording_release_from() -> datetime | None:
+    """Require an explicit zoned instant for recording release."""
+    value = os.getenv('RECORDING_RELEASE_FROM', '')
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)', value):
+        return None
+    try:
+        return datetime.fromisoformat(value).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
 
 
 def size_quarantine_enabled() -> bool:

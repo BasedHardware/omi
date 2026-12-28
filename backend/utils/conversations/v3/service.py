@@ -13,6 +13,8 @@ from config.llm_spend import (
     v3_unopened_delay_enabled,
 )
 from database import transcript_multipart
+from database.firestore_read_scope import request_read_budget
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 from database import conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
 
@@ -43,6 +45,7 @@ from config.conversations_v3 import (
     bounded_pending_enabled,
     outline_tail_bleed_guard_enabled,
     outline_policy,
+    recording_release_from,
     released_audio_purge_paused,
     DEFAULT_BOUNDARY_SECONDS,
     HISTORICAL_SITDOWN_TIMING,
@@ -3236,14 +3239,55 @@ async def _sweep_processing(client, now, users):
 
 async def _sweep_audio_purges(client, now):
     """Run due audio purges. A failed one keeps its own durable retry, so it is not a sweep failure."""
-    cursor = None
-    while True:
+    if recording_release_from() is None:
+        return await _run_audio_purges(client, now, None)
+    position = await run_blocking(db_executor, recovery_sweep.AudioPosition)
+    # Spend 45 of the 60 seconds on reads. Leave time to finish a gate and save the cursor.
+    budget = ListReadBudget(
+        deadline_monotonic=time.monotonic() + recovery_sweep.PHASE_SECONDS['audio_purges'] * 0.75,
+        max_documents=recovery_sweep.AUDIO_READS,
+        strict_documents=True,
+    )
+    budget.require_bounded_queries = True
+    position.refused = position.undecided = 0
+    token = request_read_budget.set(budget)
+    try:
+        return await _run_audio_purges(client, now, position)
+    except ListReadBudgetExhausted:
+        metrics.AUDIO_PURGES.labels('budget').inc()
+        return 0
+    finally:
+        request_read_budget.reset(token)
+        logger.info(
+            'event=v3_audio_purge refused=%d cap=%d undecided=%d',
+            position.refused,
+            recovery_sweep.AUDIO_PAGE * recovery_sweep.AUDIO_PAGES,
+            position.undecided,
+        )
+
+
+async def _run_audio_purges(client, now, position):
+    cursor = [client.document(position.after)] if position and position.after else None
+    limit = recovery_sweep.AUDIO_PAGE if position else 1000
+    pages = 0
+    while not position or pages < recovery_sweep.AUDIO_PAGES:
+        pages += 1
         query = (
             client.collection_group('conversations')
             .where(filter=FieldFilter('v3_audio_purge_pending', '==', True))
             .order_by('__name__')
-            .limit(1000)
+            .limit(limit)
         )
+        if position:
+            query = query.select(
+                [
+                    'v3_audio_purge_retry_after',
+                    'v3_audio_purge_attempts',
+                    'recording_check_after',
+                    'recording_checked_from',
+                    'recording_release_outcome',
+                ]
+            )
         if cursor is not None:
             query = query.start_after(cursor)
         purges = await run_blocking(db_executor, lambda: list(query.stream()))
@@ -3252,7 +3296,51 @@ async def _sweep_audio_purges(client, now):
             retry_at = (doc.to_dict() or {}).get('v3_audio_purge_retry_after')
             if len(parts) == 4 and parts[0] == 'users' and (not retry_at or retry_at <= now):
                 try:
-                    await run_blocking(storage_executor, purge_audio, parts[1], parts[3])
+                    start = None
+                    if position:
+                        start = recording_release_from()
+                        if start is None:
+                            return 0
+                        checked = (doc.to_dict() or {}).get('recording_checked_from')
+                        retry = (doc.to_dict() or {}).get('recording_check_after')
+                        if (released_audio_purge_paused() and checked == start) or (
+                            not checked and retry and retry > now
+                        ):
+                            outcome = (doc.to_dict() or {}).get('recording_release_outcome')
+                            if outcome in store.RELEASE_REFUSALS:
+                                position.refused += 1
+                            elif outcome == 'undecided':
+                                position.undecided += 1
+                            continue
+                        await run_blocking(db_executor, position.advance, doc.reference.path)
+                    try:
+                        result = await run_blocking(storage_executor, purge_audio, parts[1], parts[3])
+                    except store.conversation_tombstones.SourcesUndecided:
+                        if not position:
+                            raise
+                        result = 'undecided'
+                    if position and result in store.RELEASE_REFUSALS:
+                        position.refused += 1
+                    elif position and result == 'undecided':
+                        position.undecided += 1
+                    if (
+                        position
+                        and result in ('prior', 'undecided', *store.RELEASE_REFUSALS)
+                        and recording_release_from() == start
+                    ):
+                        prior = result in ('prior', 'older_recording', 'older_source')
+                        await run_blocking(
+                            db_executor,
+                            doc.reference.update,
+                            {
+                                'recording_check_after': now + timedelta(days=1),
+                                'recording_release_outcome': result,
+                                'recording_checked_from': start if prior else None,
+                            },
+                            client.write_option(last_update_time=doc.update_time),
+                        )
+                except ListReadBudgetExhausted:
+                    raise
                 except Exception as exc:
                     logger.warning('event=v3_audio_purge outcome=retry exception_type=%s', type(exc).__name__)
                     try:
@@ -3276,9 +3364,13 @@ async def _sweep_audio_purges(client, now):
                             'event=v3_audio_purge_retry_state outcome=pending exception_type=%s',
                             type(state_error).__name__,
                         )
-        if len(purges) < 1000:
+        if len(purges) < limit:
+            if position:
+                await run_blocking(db_executor, position.advance, None)
             break
         cursor = purges[-1]
+        if position:
+            await run_blocking(db_executor, position.advance, cursor.reference.path)
     return 0
 
 
@@ -3300,7 +3392,7 @@ async def sweep():
         ('transcript_parts', partial(recovery_sweep.retire_parts, now)),
         ('memory', partial(memory.redrive_pending, client, now)),
     ):
-        if phase == 'audio_purges' and released_audio_purge_paused():
+        if phase == 'audio_purges' and released_audio_purge_paused() and recording_release_from() is None:
             recovery_sweep.paused(phase)
             continue
         failures += await recovery_sweep.run_phase(phase, run)
@@ -3432,6 +3524,63 @@ def _assert_erasure_permitted(uid):
         raise
 
 
+def purge_recording_source(uid, rid, source, debt):
+    """Run one independent recording obligation under the same gates as the parent."""
+    if recording_release_from() is None:
+        return 'paused'
+    check = partial(store.check_recording_source, uid, rid, source, debt=debt)
+    row = check()
+    if row is None:
+        return 'erased'
+    if row.get(store.go_conversation_purge.GO_SESSION_BINDING) or store.go_conversation_purge.workerd_url():
+        if not batch_go_privacy.close_conversation(uid, source):
+            return 'go_waiting'
+    if check(close=True) is None:
+        return 'erased'
+    with legal_holds.destructive_operation_gate(uid, kind=batch_purge_jobs.GATE_KIND):
+        if check() is None:
+            return 'erased'
+        batch_pipeline_purge.purge_batch_owner(uid, conversation_id=source)
+    with storage.audio_purge_gate(uid):
+        if check() is None:
+            return 'erased'
+        storage.delete_privacy_conversation_audio(uid, source, keep_shared_originals=True)
+    metrics.AUDIO_PURGES.labels('source_done').inc()
+    return 'erased'
+
+
+def purge_release(uid, rid):
+    """The recording stays pending until every source has its own durable obligation."""
+    _assert_erasure_permitted(uid)
+    go_sources = store.release_go_sources(uid, rid)
+    if go_sources and not batch_go_privacy.close_conversation(uid, rid):
+        metrics.AUDIO_PURGES.labels('go_waiting').inc()
+        raise AudioPurgeGoWaiting('Go Batch has unfinished speech for the recording')
+    claim = store.claim_release(
+        uid,
+        rid,
+        defer_intake_purge=cloud_tasks.is_conversation_batch_purge_dispatch_configured(),
+        go_closed=go_sources,
+    )
+    if not claim:
+        metrics.AUDIO_PURGES.labels('undecided').inc()
+        return 'undecided'
+    if claim.custody_invalidated:
+        metrics.AUDIO_PURGES.labels('custody_invalidated').inc()
+    if claim.intakes == 'pending':
+        metrics.AUDIO_PURGES.labels('intakes_pending').inc()
+        raise AudioPurgeIntakesPending('record WAL intake purge obligation still armed')
+    if claim.intakes == 'inline':
+        with legal_holds.destructive_operation_gate(uid, kind=batch_purge_jobs.GATE_KIND):
+            store.check_release(uid, rid, claim)
+            batch_pipeline_purge.purge_batch_owner(uid, conversation_id=rid)
+    with storage.audio_purge_gate(uid):
+        store.check_release(uid, rid, claim)
+        storage.delete_privacy_conversation_audio(uid, rid, keep_shared_originals=True)
+    store.check_release(uid, rid, claim, finish=True)
+    metrics.AUDIO_PURGES.labels('erased').inc()
+
+
 def purge_audio(uid, rid):
     """Erase a released recording. Custody intakes go before the blobs; any failure raises for the retry.
 
@@ -3441,6 +3590,13 @@ def purge_audio(uid, rid):
     under one audio-deletion gate, which a hold cannot overtake. Each step is
     idempotent and the pending bit clears last.
     """
+    if recording_release_from() is not None:
+        outcome, started = store.takes_release(uid, rid)
+        if outcome == 'release':
+            return purge_release(uid, rid)
+        # A partial release already owes its sources. Never switch it to ordinary cleanup.
+        if started or released_audio_purge_paused():
+            return outcome
     _assert_erasure_permitted(uid)
     from database.conversation_tombstones import MergeDepthExceeded
 

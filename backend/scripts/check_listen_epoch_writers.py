@@ -315,6 +315,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "Refuses unless status=='completed' (conversations_v3.py:3024). Donors get only custody-field clears (2971-2983)",
     ),
+    'backend/database/conversations_v3.py::claim_release': _writer(
+        NOT_LIVE,
+        "The recording must be completed, unclaimed and outside pending derivation and backfill in this transaction.",
+    ),
     'backend/database/conversations_v3.py::commit_projection': _writer(
         NOT_LIVE,
         "Watched keys are written only on v3_derived rows (set 2155, absorb deleted/discarded 2161, delete 2181). Source recordings, the socket's row, get only claims/v3_pending/purge fields (2230, 2278)",

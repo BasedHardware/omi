@@ -23,6 +23,7 @@ from uuid import uuid4
 from google.cloud import firestore
 
 from config.record_wal_duplicate import MERGE_TARGET_FIELD
+from database.account_deletion_projection_fence import read_account_deletion_projection_fence
 from database._client import get_firestore_client, run_in_transaction, run_transactional
 from database.conversation_batch_purge_jobs import (
     BUSY_RETRY_SECONDS,
@@ -39,7 +40,7 @@ from database.go_conversation_purge import (
     merge_end,
     moved_by_its_mark,
 )
-from database.legal_holds import LegalHoldActive
+from database.legal_holds import AUDIO_GATE_KIND, LegalHoldActive, destructive_operation_gate
 from database.privacy_check_metrics import ORIGINAL_DECISIONS, ORIGINAL_OPEN_LIMIT
 
 # When a row runs, counted from when it was written. Only a run that starts after the last one ends it.
@@ -149,6 +150,7 @@ def schedule(
     cards: Iterable[str] = (),
     *,
     guarded: bool = False,
+    release: bool = False,
 ) -> None:
     """Owe the later erasures of a deleted conversation and its merged sources, in the delete's own commit.
 
@@ -163,8 +165,10 @@ def schedule(
     ref = _delete_ref(client, uid, conversation_id)
     if not covered:
         row = _row(uid, ids, PASSES[0])
-        if guarded:
-            row['source_due'] = row.pop('due_at')
+        if guarded or release:
+            row['release_due' if release else 'source_due'] = row.pop('due_at')
+        if release:
+            row['release_overdue_at'] = row.pop('overdue_at')
         writer.set(ref, row)
     elif ids != covered:
         writer.update(ref, {'conversation_ids': ids})
@@ -185,7 +189,9 @@ def retire(job: str) -> None:
     run_transactional(client, firestore.transactional(lambda transaction: transaction.delete(ref)), transient=True)
 
 
-def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> bool | None:
+def _erasable(
+    client: Any, uid: str, conversation_id: str, deleted_id: str, *, recordings=None, release_job=None
+) -> bool | None:
     """Whether nobody can own audio stored under this conversation any more. ``deleted_id``: what the row is for.
 
     A merge can remove a row without a tombstone, so an absent row counts. One with a card, a backfill, speech
@@ -209,6 +215,26 @@ def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> b
             return {'deleted': False, **(snapshot.to_dict() or {})} if snapshot.exists else {}
 
         row, mark = read(conversation_id), user.collection(TOMBSTONES).document(conversation_id).get(transaction=tx)
+        metadata = mark.to_dict() or {}
+        if release_job is not None:
+            if release_job.reference.get(transaction=tx).update_time != release_job.update_time:
+                return None
+            # A finished account wipe removed the marks. Its owner has nothing left to keep.
+            if read_account_deletion_projection_fence(uid, db_client=client, transaction=tx).status == 'completed':
+                return True
+            if conversation_id == deleted_id and not (
+                metadata.get('recording_release') or metadata.get('recording_source')
+            ):
+                return None
+        if metadata.get('recording_release') or metadata.get('recording_source'):
+            # The recording store uses this scheduler when committing its claim.
+            from database.conversations_v3 import check_later_release
+
+            if recordings is not None:
+                recordings.add(conversation_id)
+            return check_later_release(
+                client, tx, uid, metadata.get('recording_source') or conversation_id, conversation_id
+            )
         if row.get('claims') or row.get('v3_pending') or row.get('v3_backfill_run'):
             return False
         if row.get(MERGE_TARGET_FIELD) not in (None, deleted_id):
@@ -346,7 +372,11 @@ def run(
                 transaction.delete(ref)
             else:
                 patch = {**fields, 'attempts': 0, 'last_outcome': outcome}
-                if 'source_due' in current or 'waiting_ids' in fields:
+                if 'release_due' in current:
+                    patch['release_due'] = patch.pop('due_at')
+                    if 'overdue_at' in patch:
+                        patch['release_overdue_at'] = patch.pop('overdue_at')
+                elif 'source_due' in current or 'waiting_ids' in fields:
                     patch['source_due'] = patch.pop('due_at')
                     patch.update(due_at=firestore.DELETE_FIELD, generation=firestore.DELETE_FIELD)
                 transaction.update(ref, patch)
@@ -357,12 +387,14 @@ def run(
     from database.conversation_tombstones import MergeDepthExceeded, SourcesUndecided
 
     erasable = []
+    recordings: set[str] = set()
+    release_job = snapshot if 'release_due' in row else None
     waiting = []
     # After the last pass, only revisit the pending subset. A delete that extends the list gets a full pass.
     remaining = row.get('waiting_ids') if row.get('checked_count') == len(conversation_ids) else None
     for cid in remaining or conversation_ids:
         try:
-            decision = _erasable(client, uid, cid, conversation_ids[-1])
+            decision = _erasable(client, uid, cid, conversation_ids[-1], recordings=recordings, release_job=release_job)
             if decision is None:
                 waiting.append(cid)
             elif decision:
@@ -374,7 +406,20 @@ def run(
                 SOURCES.labels('kept', 'hop_limit').inc()
             waiting.append(cid)
     try:
-        if erasable:
+        if recordings and erasable:
+            with destructive_operation_gate(uid, kind=AUDIO_GATE_KIND, firestore_client=client):
+                for cid in erasable:
+                    try:
+                        if cid in recordings and not _erasable(
+                            client, uid, cid, conversation_ids[-1], release_job=snapshot
+                        ):
+                            waiting.append(cid)
+                            continue
+                    except SourcesUndecided:
+                        waiting.append(cid)
+                        continue
+                    erase(uid, [cid])
+        elif erasable:
             erase(uid, erasable)
     except LegalHoldActive:
         return finish('held', _due(_now() + timedelta(seconds=HOLD_RECHECK_SECONDS)))

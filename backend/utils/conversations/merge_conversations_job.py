@@ -13,6 +13,7 @@ from models.finalization_owner import python_owns_finalization
 from utils.executors import db_executor, lifecycle_executor, run_blocking, start_background_task
 from utils.observability.fallback import record_fallback
 from config.audio_outbox import HOLD_SECONDS
+from config.conversations_v3 import recording_release_from
 from config.record_wal_storage import raw_live_regional_bucket
 
 logger = logging.getLogger(__name__)
@@ -291,10 +292,11 @@ def _accept_owner_delete(owner: str, cid: str, target: str) -> None:
     if owes is None:
         logger.info('event=conversation_merge outcome=source_delete_scope_unknown')
         owes = conversation_tombstones.DeleteScope.CONVERSATION
+    release: dict[str, Any] = {'release_owner': target} if recording_release_from() is not None else {}
     try:
-        conversation_tombstones.accept_deletion(owner, cid, owes=owes)
+        conversation_tombstones.accept_deletion(owner, cid, owes=owes, **release)
     except LegalHoldActive:
-        conversation_tombstones.accept_deletion(owner, cid, legal_hold_deferred=True, owes=owes)
+        conversation_tombstones.accept_deletion(owner, cid, legal_hold_deferred=True, owes=owes, **release)
 
 
 def resume_source_cleanup(job: dict) -> bool:
