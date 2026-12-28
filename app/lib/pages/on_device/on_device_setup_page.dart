@@ -82,7 +82,7 @@ class _OnDeviceSetupPageState extends State<OnDeviceSetupPage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.onDeviceTranscription)),
+      appBar: OmiPageBar(isStep: true, leading: const OmiBackButton(), title: Text(l10n.onDeviceTranscription)),
       body: SafeArea(
         top: false,
         child: ListenableBuilder(

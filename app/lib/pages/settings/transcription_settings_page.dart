@@ -779,7 +779,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         title: Text(context.l10n.transcription),
         actions: [
@@ -836,7 +836,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
                       context.l10n.omiTranscriptionOptimized,
                       style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.5),
                     ),
-                  const SizedBox(height: 100),
+                  SizedBox(height: OmiPanes.scrollEnd(context, 100)),
                 ],
               ),
             ),

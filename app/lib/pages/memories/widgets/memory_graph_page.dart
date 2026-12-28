@@ -728,7 +728,7 @@ class MemoryGraphPageState extends State<MemoryGraphPage> with SingleTickerProvi
       backgroundColor: OmiColors.surface0,
       extendBodyBehindAppBar: widget.showAppBar,
       appBar: widget.showAppBar
-          ? AppBar(
+          ? OmiPageBar(
               title: Text(context.l10n.memoryGraphTitle),
               backgroundColor: Colors.transparent,
               leading: const OmiBackButton(),

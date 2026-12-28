@@ -75,6 +75,7 @@ import 'package:omi/startup/local_dev_reachability.dart';
 import 'package:omi/startup/single_start.dart';
 import 'package:omi/startup/startup_error_router.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/home/widgets/page_rail_foot.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/payments/payment_method_provider.dart';
@@ -867,6 +868,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                 child: OmiPanes(
                   controller: _panes,
                   enabled: AdaptivePanesGate.enabled,
+                  railFoot: pageRailFoot,
                   child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
                 ),
               );

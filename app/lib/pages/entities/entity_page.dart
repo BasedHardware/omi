@@ -87,7 +87,7 @@ class _EntityPageState extends State<EntityPage> {
       );
     }
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         actions: [
           if (page != null)

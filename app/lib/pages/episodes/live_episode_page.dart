@@ -15,6 +15,7 @@ import 'package:omi/pages/conversation_capturing/capture_recovery_status.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/pages/chat/chat_route.dart';
 import 'package:omi/pages/chat/page.dart';
+import 'package:omi/pages/home/widgets/page_rail_foot.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_chip.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_tabs.dart';
@@ -532,6 +533,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
             label: paused ? l10n.resume : l10n.pause,
             onPressed: onPause,
           ),
+        const PageRailTabs(),
         OmiRailPrimaryButton(
           key: const Key('live_rail_ask_omi'),
           icon: const FaIcon(kAskOmiGlyph, size: 21),
@@ -630,7 +632,8 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     required bool paused,
   }) {
     final l10n = context.l10n;
-    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final barBottom =
+        detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom, besideStrip: OmiPanes.besideStrip(context));
     final hasBar = hasCapture || _finishing || _held != null;
     final rail = OmiSideRail.shownIn(context);
     return Scaffold(
@@ -725,7 +728,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
               LiveTranscriptView(
                 topConversationId: widget.topConversationId,
                 rejectSpeaker: widget.rejectSpeaker,
-                jumpToLatestBottom: detailFloatingBarBottom(bottomInset) + detailFloatingBarHeight + 12,
+                jumpToLatestBottom: barBottom + detailFloatingBarHeight + 12,
                 held: _held,
                 headerScrolls: true,
               ),
@@ -736,7 +739,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
               key: const ValueKey('live_conversation_shell_bar'),
               left: OmiSpacing.md,
               right: OmiSpacing.md,
-              bottom: detailFloatingBarBottom(bottomInset),
+              bottom: barBottom,
               child: Row(
                 children: [
                   if (canPause && !rail)
