@@ -77,6 +77,9 @@ def sync_http(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(intake, 'artifacts_for', lambda _: artifacts)
     monkeypatch.setattr(sync, 'archive_mobile_batch_raw_files', archive)
+    # The local archive never registers a pending link. Its background annotation
+    # would race the request snapshot with a read of that nonexistent document.
+    monkeypatch.setattr(sync.archive_links, 'note_wait', lambda *_: None)
     monkeypatch.setattr(sync.auth, 'verify_token', lambda token, **_: uid if token == 'synthetic-token' else None)
 
     app = FastAPI()
