@@ -30,6 +30,7 @@ internal class AndroidBackgroundBatchJournal(
         const val MIN_FREE_BYTES = 512L * 1024 * 1024
         const val MAX_SECONDS = 60L
         const val MAX_FRAME_BYTES = 1275
+        const val AUDIO_SYNC_INTERVAL_MS = 1000L
         const val DEFAULT_CHECKPOINT_INTERVAL_SECONDS = 10L
         private const val SIDECAR_HEADROOM_RESERVE_BYTES = 2048L
     }
@@ -52,6 +53,7 @@ internal class AndroidBackgroundBatchJournal(
     private val digest = MessageDigest.getInstance("SHA-256")
     private var output: RandomAccessFile? = null
     private var heldLock: Closeable? = null
+    private var lastAudioSyncMs = nowMs()
     private var lastCheckpointMs = nowMs()
     private var frames = 0L
     private var bytes = 0L
@@ -60,6 +62,8 @@ internal class AndroidBackgroundBatchJournal(
     var sealReason: String? = null
         private set
     internal var budgetScansForTesting = 0
+        private set
+    internal var periodicAudioSyncsForTesting = 0
         private set
     internal var periodicCheckpointsForTesting = 0
         private set
@@ -114,10 +118,19 @@ internal class AndroidBackgroundBatchJournal(
             digest.update(encoded)
             frames += 1
             bytes += encoded.size
+            val now = nowMs()
             val checkpointFrames = framesPerSecond * checkpointIntervalSeconds
             val checkpointIntervalMs = checkpointIntervalSeconds * 1000L
-            if (frames % checkpointFrames == 0L || nowMs() - lastCheckpointMs >= checkpointIntervalMs) {
+            val shouldCheckpoint = frames % checkpointFrames == 0L || now - lastCheckpointMs >= checkpointIntervalMs
+            val shouldSyncAudio = shouldCheckpoint ||
+                frames % framesPerSecond == 0L ||
+                now - lastAudioSyncMs >= AUDIO_SYNC_INTERVAL_MS
+            if (shouldSyncAudio) {
                 output!!.fd.sync()
+                lastAudioSyncMs = now
+                periodicAudioSyncsForTesting += 1
+            }
+            if (shouldCheckpoint) {
                 checkpoint()
                 periodicCheckpointsForTesting += 1
             }
@@ -159,7 +172,9 @@ internal class AndroidBackgroundBatchJournal(
             heldLock = NativeBatchFileFlock.lock(lockFile)
             output = openAudio(audio)
             budgetBytesRemaining = (headroom - maxOf(journal.length(), SIDECAR_HEADROOM_RESERVE_BYTES)).coerceAtLeast(0L)
-            lastCheckpointMs = nowMs()
+            val openNow = nowMs()
+            lastAudioSyncMs = openNow
+            lastCheckpointMs = openNow
             true
         }
     }

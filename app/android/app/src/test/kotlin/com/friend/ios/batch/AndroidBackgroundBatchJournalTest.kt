@@ -36,16 +36,19 @@ class AndroidBackgroundBatchJournalTest {
         val journal = AndroidBackgroundBatchJournal(directory, "owner-a", "session-a", "opus_fs320", "device-a", 1_700_000_000,
             nowMs = { now }, availableBytes = { 1024L * 1024 * 1024 })
 
-        // 50 frames (1 s) stays OS-visible without triggering a 1 s fsync checkpoint storm.
+        // 50 frames (1 s) fsyncs the audio file to bound power-loss exposure to 1 s
+        // without triggering a 1 s sidecar .tmp create/fsync/rename storm.
         repeat(50) { assertTrue(journal.append(byteArrayOf(it.toByte(), 7, 8))) }
         val audio = journal.file
         assertTrue(audio.name.contains("_opus_fs320_16000_1_fs320_"))
         val metadataFile = File(audio.path + ".batch-journal")
+        assertEquals(1, journal.periodicAudioSyncsForTesting)
         assertEquals(0, journal.periodicCheckpointsForTesting)
         assertEquals(0, JSONObject(metadataFile.readText()).getInt("total_frames"))
 
-        // Reaching 500 frames (10 s at 50 fps) writes the first periodic checkpoint.
+        // Reaching 500 frames (10 s at 50 fps) writes the first periodic sidecar checkpoint.
         repeat(450) { assertTrue(journal.append(byteArrayOf(((it + 50) and 0xFF).toByte(), 7, 8))) }
+        assertEquals(10, journal.periodicAudioSyncsForTesting)
         assertEquals(1, journal.periodicCheckpointsForTesting)
         val metadata = JSONObject(metadataFile.readText())
         assertEquals(audio.name, metadata.getString("file_path"))
@@ -126,10 +129,12 @@ class AndroidBackgroundBatchJournalTest {
         repeat(600) { assertTrue(journal.append(byteArrayOf(1, 2, 3))) }
         assertEquals("Hot-path append must not re-scan directory per frame", 1, journal.budgetScansForTesting)
         assertEquals("Hot-path append must not call StatFs per frame", 1, availableCalls)
-        assertEquals("No periodic fsync before 10 s interval", 0, journal.periodicCheckpointsForTesting)
+        assertEquals("Audio fd.sync stays at 1 s cadence (6 syncs in 6 s)", 6, journal.periodicAudioSyncsForTesting)
+        assertEquals("No periodic sidecar checkpoint before 10 s interval", 0, journal.periodicCheckpointsForTesting)
 
         repeat(400) { assertTrue(journal.append(byteArrayOf(4, 5, 6))) }
         assertEquals(1, journal.budgetScansForTesting)
+        assertEquals(10, journal.periodicAudioSyncsForTesting)
         assertEquals(1, journal.periodicCheckpointsForTesting)
         journal.seal("done")
 
