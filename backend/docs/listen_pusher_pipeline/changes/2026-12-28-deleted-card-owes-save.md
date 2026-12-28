@@ -8,6 +8,7 @@ the last save of its recording now makes the Go session owe one more save, which
   of the card also names the recordings the card was cut from (`cut_recordings`). Its first run, an hour later, names
   them to `workerd`, with every recording merged into them, because a session keeps the conversation it recorded into.
   The field goes once `workerd` has answered. Until then the run fails and is repeated, like any other run of that row.
+  In production a missing `GO_BATCH_WORKERD_URL` is such a failure too. `backend-sync` runs these rows and has it.
 - **`workerd` marks the session** (`POST /internal/batch/session-audio-cut`): `audio_retry_at` becomes due now. A session
   that is due earlier keeps its time, so a delete that arrives twice or late postpones nothing.
 - **Only a session that can have stored audio is marked**, by the same rule that lists its saved pieces to a save. No

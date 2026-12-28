@@ -43,6 +43,8 @@ from utils.conversations.v3 import service
 
 pytestmark = pytest.mark.integration
 
+TRANSPORT = go_session._call
+
 
 class _Workerd:
     def __init__(self):
@@ -60,6 +62,14 @@ def workerd(monkeypatch):
     workerd = _Workerd()
     monkeypatch.setattr(go_session, '_call', workerd)
     return workerd
+
+
+@pytest.fixture
+def real_call(monkeypatch, world):
+    """The transport itself, with everything it needs but the address."""
+    monkeypatch.setattr(go_session, '_call', TRANSPORT)
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'https://workerd.example')
+    monkeypatch.setenv('GO_BATCH_SESSION_EDGE_KEY', 'k' * 32)
 
 
 @pytest.fixture
@@ -199,10 +209,27 @@ def test_a_card_whose_sound_nobody_deleted_owes_nothing(cards, sent, world, row,
     assert jobs.CUT_RECORDINGS not in _the_owed_row(cards)[1]
 
 
-def test_without_workerd_there_is_nobody_to_ask(monkeypatch, cards, route, sent, world):
+def test_a_deployment_without_workerd_has_nobody_to_ask(monkeypatch, cards, route, sent, world):
     monkeypatch.delenv('GO_BATCH_WORKERD_URL')
+    monkeypatch.delenv('OMI_ENV_STAGE', raising=False)
     assert _delete(route).status_code == 204
     assert _first_pass(cards, sent, _the_owed_row(cards)[0])[0][0] == 200 and world.asked == []
+
+
+@pytest.mark.parametrize('age', jobs.PASSES)
+@pytest.mark.parametrize('address', [None, '', ' '])
+def test_production_without_the_address_of_workerd_is_an_error(
+    monkeypatch, cards, route, sent, real_call, address, age
+):
+    assert _delete(route).status_code == 204
+    job, _ = _the_owed_row(cards)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    if address is None:
+        monkeypatch.delenv('GO_BATCH_WORKERD_URL')
+    else:
+        monkeypatch.setenv('GO_BATCH_WORKERD_URL', address)
+    _due(cards, job, age=age)
+    assert _pass(sent)[0][0] == 500 and _the_owed_row(cards)[1][jobs.CUT_RECORDINGS] == ['rec']
 
 
 def test_workerd_refusals_are_not_an_answer(world):

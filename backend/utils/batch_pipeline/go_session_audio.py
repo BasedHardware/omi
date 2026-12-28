@@ -19,7 +19,7 @@ from prometheus_client import Counter, Gauge
 
 from config.batch_conversation_speakers import batch_unit_scope
 from config.go_audio_saver import saver_chunks_only
-from config.go_batch import go_refuses_id, workerd_url
+from config.go_batch import go_refuses_id, production_session_cohort, workerd_url
 from config.refactor_modes import default_on
 from database import conversations as conversations_db
 from database import (
@@ -1014,9 +1014,12 @@ def erase_saved_audio(uid: str, conversation_ids: list[str]) -> None:
 
 
 def owe_saves(uid: str, conversation_ids: list[str]) -> None:
-    """Have workerd owe one more save of what these conversations recorded, for the same runner after a card's delete."""
+    """Have workerd owe one more save of what these conversations recorded, for the same runner after a card's delete.
+
+    Only a deployment without Go has nobody to ask. In production a missing address is an error, and the row stays owed.
+    """
     ids = [conversation_id for conversation_id in conversation_ids if not go_refuses_id(conversation_id)]
-    if ids and workerd_url():
+    if ids and (workerd_url() or production_session_cohort()):
         go_session.owe_cut_audio(uid, ids)
 
 
