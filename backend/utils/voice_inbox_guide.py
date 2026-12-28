@@ -69,28 +69,34 @@ def read(path):
     return path.read_text().strip() if path.exists() else ""
 
 
+def save(path, text):
+    # In one step: a listener that is stopped here leaves the old text or the new one, never half of it.
+    new = path.with_name(path.name + ".new")
+    new.write_text(text)
+    os.replace(new, path)
+
+
 def acknowledge(message_id):
     try:
         call("POST", f"/{message_id}/ack")
     except urllib.error.HTTPError as error:
         if error.code != 404:
             raise
-        reply = error.read().decode()
-        if "Voice prompt not found" not in reply:
-            raise SystemExit(f"Omi refused this (404): {reply[:200]}")
+        if b"Voice prompt not found" not in error.read():
+            raise SystemExit("Omi does not know this address (404)")
         print(message_id, "is no longer in Omi", file=sys.stderr, flush=True)
 
 
 # Kept on disk until Omi has them, so a listener that is stopped here does not bring an answered prompt back.
 answered = list(dict.fromkeys(read(ANSWERED).split() + [i for i in sys.argv[1:] if not i.startswith("test_")]))
-ANSWERED.write_text("\\n".join(answered))
+save(ANSWERED, "\\n".join(answered))
 waiting = False
 while True:
     try:
         while answered:
             acknowledge(answered[0])
             answered.pop(0)
-            ANSWERED.write_text("\\n".join(answered))
+            save(ANSWERED, "\\n".join(answered))
         # Pending first: a prompt may have come while nobody listened.
         items = call("GET", "?status=pending&limit=50")["items"]
         said = [{"id": i["id"], "text": i["text"], "spoken_at": i["created_at"]} for i in reversed(items)]
@@ -101,14 +107,16 @@ while True:
                 print("waiting", file=sys.stderr, flush=True)
             waiting = True
             new = call("GET", f"/wait?after={after}&wait_seconds=50", timeout=65)
-            CURSOR.write_text(new["cursor"])
+            save(CURSOR, new["cursor"])
             said = [{"test_id": i} for i in new["message_ids"] if i.startswith("test_")]
         if said:
             print(json.dumps({"said": said}), flush=True)
             break
     except urllib.error.HTTPError as error:
-        if error.code in (400, 401, 403, 404):
-            raise SystemExit(f"Omi refused this ({error.code}): {error.read().decode()[:200]}")
+        if error.code in (401, 403):
+            raise SystemExit(f"Omi rejected this key ({error.code}); ask the user for a new one")
+        if error.code in (400, 404):
+            raise SystemExit(f"Omi does not accept this request ({error.code}); get the script from the guide again")
         time.sleep(max(5, int(error.headers.get("Retry-After") or 30)))
     except Exception as error:
         print("retrying after", type(error).__name__, file=sys.stderr, flush=True)
@@ -284,9 +292,9 @@ a script that your computer runs every few seconds and that wakes you only when 
 3. Save the script below as `~/hooks/scripts/omi_button.sh` and run `chmod +x` on it.
 4. Register it as a hook with this prompt: "The user pressed the button on their Omi pendant and said the text
    in this event. Treat it as a message they just sent me: answer it or do it now, in our main chat. Skip an id
-   I have already answered. For a test_id, tell the user in our main chat that the Omi button is connected, and
-   quote the ID."
-5. Dry-run it, enable it, then do section 4.
+   I have already answered. For a test_id, tell the user in our main chat that the Omi test arrived, and quote
+   the ID."
+5. Dry-run it, enable it, then do sections 3 and 4.
 6. If your computer stops when idle, add a scheduled task every 5 minutes that keeps it on. Hooks do not run
    while it is off, and the user would wait until you are next awake.
 
@@ -311,7 +319,7 @@ there is something new. Its end wakes you, and you answer here.
 4. Start it again at once with every `id` it gave you that is answered, also the ones you skipped because you had
    answered them before: `python3 ./omi_chat_listener.py <id> <id>`. Omi sends an id again until it gets it back this
    way. Leave out test ids.
-5. When it first prints `waiting`, do section 4. A test is not stored, so one sent earlier can be lost. If a test
+5. When it first prints `waiting`, do sections 3 and 4. A test is not stored, so one sent earlier can be lost. If a test
    does not arrive within a minute, send it again.
 6. If it was stopped by a time limit or a restart, start it again. It keeps the ids you gave it until Omi has them.
    Prompts from that time are still pending and come first. Omi looks for them in the last 100 messages of the chat.
@@ -338,7 +346,7 @@ curl https://api.omi.me/v1/mcp/voice-inbox/config -H "Authorization: Bearer $OMI
 
 - `is_lead_agent` is `false`: you will not receive prompts. Tell the user that `active_lead_agent_name`
   answers their pendant button now, and that they can switch it to you in the Omi app: Settings →
-  Integrations → your name. If the name is null, Omi itself answers; the user picks you in the same place.
+  Integrations → your name (in older versions: Settings → Connect an Agent → Pendant Button). If the name is null, Omi itself answers; the user picks you in the same place.
 - `listening` is `false`: Omi has not heard from your listener in the last 90 seconds. Start it. Listing or
   acknowledging prompts counts as well, so `true` does not prove that you are waiting now.
 - `ready` is `false` with `long_poll`: your key has never asked for prompts. Later it stays `true`, also when your
@@ -354,7 +362,8 @@ the user's chat. Use `POST`, not `GET`: a `GET` here returns 405.
 curl -X POST https://api.omi.me/v1/mcp/voice-inbox/test -H "Authorization: Bearer $OMI_API_KEY"
 ```
 
-Each API key has its own delivery setup, and this test reaches your key even when it is not the Lead Agent.
+Each API key has its own delivery setup, and this test reaches your key even when it is not the Lead Agent. So it
+shows that your listener works, not that the button is yours.
 
 `"ok": true` only means Omi sent the test. It does not show that your handler received it or acted on it.
 
@@ -368,7 +377,10 @@ Then finish the path a real prompt takes:
 1. Check that the test reached your live webhook or listener handler, not only that this call returned `ok`.
 2. From that handler, reply to the user in your own chat and quote what it received: the test text
    (webhook) or the `test_...` ID (long-poll).
-3. Say setup is done only after that reply is in the chat. If it is not, fix the handler and test again.
+3. If that reply is not in the chat, fix the handler and test again.
+4. Check section 3 again. Say that the button is connected only when `is_lead_agent` is `true`. If it is `false`,
+   say that you can receive prompts but `active_lead_agent_name` (or Omi) still answers the button, and where the
+   user can switch it. Check again after they did.
 
 ## Security
 
