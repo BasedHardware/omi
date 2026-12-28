@@ -262,6 +262,20 @@ class CaptureController extends ChangeNotifier
   /// End-of-recording clock for pendant audio the batch lane journals. Fed by
   /// the lane's VAD; reports through [captureEndReporter] when one is installed.
   final CaptureEndDetector _captureEnd = CaptureEndDetector();
+
+  /// Home samples the existing speech clocks on its one-second tick. No audio listener or
+  /// capture notifications are needed. Account-wide transcript snapshots have no local arrival.
+  bool heardSpeechSince(DateTime cutoff) {
+    final speech = _captureEnd.lastSpeechAt;
+    if (speech != null && speech.isAfter(cutoff)) return true;
+    final segment = segments.lastOrNull;
+    final arrival = segment == null ? null : _segmentArrivals[segment.id];
+    if (arrival != null && arrival * 1000 > cutoff.millisecondsSinceEpoch) return true;
+    final line = livePreview?.lines.lastOrNull;
+    final word = line?.endedAt ?? line?.spans.lastOrNull?.endedAt ?? line?.startedAt ?? line?.firstSeenAt;
+    return word != null && word.isAfter(cutoff);
+  }
+
   CaptureEndReporter? captureEndReporter;
   void Function(String recordingSessionId)? onMobileBatchCaptureEnded;
 
