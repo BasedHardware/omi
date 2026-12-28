@@ -1053,6 +1053,10 @@ historical MRR rows. Remove the override after the run.
    clears the marker. On failure, the entrypoint stops the local group, requests
    cancellation of any active job and waits for BigQuery to report `DONE`.
    An unresolved marker blocks release, retry reclaim and stale takeover.
+   The daily book snapshot precedes date acquisition and uses
+   `locks/unit-cost/book-<date>.pending`. Only the snapshot that created this
+   marker may cancel its job. A pending snapshot blocks both a new snapshot
+   and a full load for that date until BigQuery confirms completion.
    If submission was interrupted and the job cannot be found, the operator
    must reconcile that ID in the US location before clearing the marker.
 

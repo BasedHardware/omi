@@ -400,6 +400,79 @@ def test_release_waits_for_remote_terminal_state(remote_job, timeout):
     blob.delete.assert_called_once_with(if_generation_match=41)
 
 
+@pytest.mark.parametrize("timeout", [True, False], ids=["timeout", "nonzero"])
+def test_book_failure_drains_remote_job_before_return(remote_job, monkeypatch, timeout):
+    from unittest.mock import Mock, call
+
+    _, _, marker, client = remote_job
+    entry = _load("finops_entry_book_remote", _FINOPS / "cloudrun_entry.py")
+    stub = entry.bq_stub
+    bucket = stub._lock_bucket()
+    bucket.get_blob.side_effect = [None, marker]
+    client.get_job.side_effect = [Mock(state=state) for state in ("RUNNING", "RUNNING", "DONE")]
+
+    def produce(argv, env):
+        assert "--book-only" in argv
+        assert env["FINOPS_PRODUCER_LEASE"] == "book-2026-12-26"
+        monkeypatch.setenv("FINOPS_LOADER_LEASE", env["FINOPS_PRODUCER_LEASE"])
+        monkeypatch.setenv("FINOPS_BOOK_OWNER", env["FINOPS_BOOK_OWNER"])
+        with pytest.raises(TimeoutError):
+            with stub.loader_job() as options:
+                marker.upload_from_string.assert_called_once_with(options["job_id"], if_generation_match=0)
+                marker.download_as_text.return_value = options["job_id"]
+                raise TimeoutError("interrupted loader")
+        if timeout:
+            raise subprocess.TimeoutExpired(argv, 3600)
+        return subprocess.CompletedProcess(argv, 7, "", "")
+
+    monkeypatch.setattr(entry, "_run_producer", produce)
+    if timeout:
+        with pytest.raises(subprocess.TimeoutExpired):
+            entry.snapshot_book("2026-12-26")
+    else:
+        entry.snapshot_book("2026-12-26")
+    path = "locks/unit-cost/book-2026-12-26.pending"
+    bucket.blob.assert_called_once_with(path)
+    assert bucket.get_blob.call_args_list == [call(path), call(path)]
+    client.cancel_job.assert_called_once_with(
+        marker.download_as_text.return_value, location="US", retry=None, timeout=10
+    )
+    assert client.get_job.call_count == 3
+    marker.delete.assert_called_once_with(if_generation_match=87)
+
+
+def test_losing_book_snapshot_cannot_cancel_another_writer(remote_job):
+    entry, _, marker, client = remote_job
+    marker.metadata = {"owner": "winner"}
+    assert not entry.bq_stub.drain_loader("book-2026-12-26", owner="loser")
+    client.cancel_job.assert_not_called()
+    marker.delete.assert_not_called()
+
+
+def test_unconfirmed_book_job_blocks_snapshot_and_full_retry(remote_job, monkeypatch):
+    from unittest.mock import Mock
+
+    _, _, marker, client = remote_job
+    entry = _load("finops_entry_book_remote", _FINOPS / "cloudrun_entry.py")
+
+    def fail(argv, env):
+        marker.metadata = {"owner": env["FINOPS_BOOK_OWNER"]}
+        return subprocess.CompletedProcess(argv, 7, "", "")
+
+    producer = Mock(side_effect=fail)
+    monkeypatch.setattr(entry, "_run_producer", producer)
+    entry.bq_stub._lock_bucket().get_blob.side_effect = [None, marker, marker, marker]
+    client.get_job.return_value.state = "RUNNING"
+    with pytest.raises(RuntimeError, match="still active"):
+        entry.snapshot_book("2026-12-26")
+    with pytest.raises(RuntimeError, match="still active"):
+        entry.snapshot_book("2026-12-26")
+    assert entry.subprocess_run("2026-12-26", lease="2026-12-26.41") == 1
+    producer.assert_called_once()
+    client.cancel_job.assert_called_once()
+    marker.delete.assert_not_called()
+
+
 @pytest.mark.parametrize("lookup_error", [True, False])
 def test_unconfirmed_remote_job_blocks_release_retry_and_stale_takeover(remote_job, lookup_error):
     entry, blob, marker, client = remote_job
@@ -422,6 +495,7 @@ def test_failed_producer_reaps_loader_before_lease_release(monkeypatch, tmp_path
     entry = _load("finops_entry_group", _FINOPS / "cloudrun_entry.py")
     monkeypatch.setattr(entry, "HERE", tmp_path)
     monkeypatch.setattr(entry, "PRODUCER_TIMEOUT", 2)
+    monkeypatch.setattr(entry.bq_stub, "drain_loader", lambda *args, **kwargs: True)
     monkeypatch.setattr(entry, "acquire_lease", lambda date: 41)
     script = """
 import os, pathlib, subprocess, sys, time
@@ -557,7 +631,8 @@ def _entry_main(monkeypatch, name, env, book_rc=0, run_rc=0):
     monkeypatch.setattr(entry, "load_present_days", lambda start, end: None)
     monkeypatch.setattr(entry, "run_one", lambda date: calls.append(("run", date)) or run_rc)
 
-    def sub(date, backfill_from="", spend_only=False, book_only=False):
+    def sub(date, backfill_from="", spend_only=False, book_only=False, lease=""):
+        assert lease == f"book-{date}"
         calls.append(("book" if book_only else "sub", date))
         return book_rc
 

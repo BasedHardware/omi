@@ -74,17 +74,23 @@ def loader_job():
         return
     job_id = "finops_stub_" + uuid.uuid4().hex
     marker = _lock_bucket().blob(_marker_name(lease))
+    if owner := os.getenv("FINOPS_BOOK_OWNER"):
+        marker.metadata = {"owner": owner}
     marker.upload_from_string(job_id, if_generation_match=0)
     yield {"job_id": job_id, "location": "US"}
     # Only a successful result() clears the slot. An interrupted RPC may have committed.
     marker.delete(if_generation_match=marker.generation)
 
 
-def drain_loader(lease: str) -> bool:
-    """Called only after local writers stop, including on recovery from a dead task."""
+def drain_loader(lease: str, *, cancel: bool = True, owner: str = "") -> bool:
+    """Cancel only after local writers stop. A preflight check must leave live jobs alone."""
     marker = _lock_bucket().get_blob(_marker_name(lease))
     if marker is None:
         return True
+    # Concurrent snapshots can race to create the same marker. The loser must
+    # never cancel the winner's job.
+    if owner and (marker.metadata or {}).get("owner") != owner:
+        return False
     job_id = marker.download_as_text(if_generation_match=marker.generation)
     if not re.fullmatch(r"finops_stub_[0-9a-f]{32}", job_id):
         raise ValueError("invalid FinOps job marker")
@@ -98,6 +104,8 @@ def drain_loader(lease: str) -> bool:
         if job.state == "DONE":
             marker.delete(if_generation_match=marker.generation)
             return True
+        if not cancel:
+            return False
         if attempt == 0:
             c.cancel_job(job_id, location="US", retry=None, timeout=10)
         time.sleep(1)

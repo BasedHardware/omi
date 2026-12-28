@@ -341,8 +341,8 @@ def run_spend_backfill(start: str, end: str) -> int:
 
 def snapshot_book(frontier: str) -> None:
     """Today's Stripe book first: Stripe is not replayable, so a day whose later steps fail
-    would otherwise have no snapshot (Omi TV MRR gaps, 2026-12-16/17). Non-fatal."""
-    if subprocess_run(frontier, book_only=True) != 0:
+    would otherwise have no snapshot. Only a confirmed stopped writer can be skipped."""
+    if subprocess_run(frontier, book_only=True, lease=f"book-{frontier}") != 0:
         sys.stderr.write("WARNING: plan book snapshot failed for %s; the full run still loads it\n" % frontier)
 
 
@@ -424,8 +424,26 @@ def subprocess_run(
         argv.append("--spend-only")
     if book_only:
         argv.append("--book-only")
-    p = _run_producer(argv, env=env)
+        env["FINOPS_BOOK_OWNER"] = uuid.uuid4().hex
+    # A previous attempt may have died before cleanup. Never start another book
+    # or full load over a pending snapshot, including on explicit date retries.
+    if lease and not spend_only and not bq_stub.drain_loader(f"book-{date}", cancel=False):
+        if book_only:
+            raise RuntimeError(f"previous plan book job still active for {date}")
+        sys.stderr.write(f"plan book job still active for {date}; retry required\n")
+        return 1
+
+    def stop_book_writer() -> None:
+        if book_only and not bq_stub.drain_loader(lease, owner=env["FINOPS_BOOK_OWNER"]):
+            raise RuntimeError(f"plan book job still active for {date}")
+
+    try:
+        p = _run_producer(argv, env=env)
+    except subprocess.TimeoutExpired:
+        stop_book_writer()
+        raise
     if p.returncode != 0:
+        stop_book_writer()
         sys.stderr.write("FINOPS FAILED for %s (rc=%d)\n" % (date, p.returncode))
         tail = [line for line in (p.stderr or "").strip().splitlines() if line.strip()][-80:]
         sys.stderr.write("\n".join(tail) + "\n")
