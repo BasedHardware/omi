@@ -1,11 +1,11 @@
 """Hosted search hydration, using synthetic snapshots and a deterministic clock."""
 
+from functools import partial
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock
 
 import pytest
 
-from utils.agent_capabilities import transcripts
 from utils.mcp_server import search_timing, tool_metrics
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import conversations
@@ -24,24 +24,31 @@ def search(monkeypatch):
     reads = []
     ids = ['inline', 'first', 'second']
     client = MagicMock()
-    monkeypatch.setattr(db, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(db.transcript_multipart, 'get_data_plane_firestore_client', lambda: client)
+    faults = {}
+    monkeypatch.setattr(
+        db, 'get_mcp_conversations_by_id', partial(db.get_mcp_conversations_by_id, firestore_client=client)
+    )
     monkeypatch.setattr(conversations, 'pinecone_enabled', lambda: False)
     monkeypatch.setattr(conversations, 'keyword_search_conversation_ids', lambda *a, **kw: ids)
-    monkeypatch.setattr(conversations.history_gate.HistoryGate, 'cutoff', lambda self: None)
-    monkeypatch.setattr(conversations.history_gate, 'apply', lambda uid, cards: cards)
-    monkeypatch.setattr(db, 'is_visible_conversation', lambda *a, **kw: True)
+    monkeypatch.setattr(conversations.history_gate.HistoryGate, '_rule', lambda self: None)
 
     def snapshot(cid):
         data = {'transcript_segments': []}
         if cid != 'inline':
             data.update(
-                transcript_segments={'format': db.transcript_multipart.FORMAT, 'cid': cid},
+                transcript_segments={
+                    'format': db.transcript_multipart.FORMAT,
+                    'conversation_id': cid,
+                    'parts': ['a' * 64],
+                    'tail': b'[]',
+                },
                 has_transcript_corrections=True,
             )
         return SimpleNamespace(exists=True, id=cid, to_dict=lambda: data)
 
     def parents(refs, **kwargs):
+        if 'parent_batch_get' in faults:
+            raise faults['parent_batch_get']
         reads.append(('parents', len(refs)))
         clock.now += 0.5
         return [snapshot(cid) for cid in ids]
@@ -49,21 +56,30 @@ def search(monkeypatch):
     client.get_all.side_effect = parents
 
     def markers(uid, keys, **kwargs):
+        if 'marker_verify' in faults:
+            raise faults['marker_verify']
         reads.append(('markers', len(keys)))
         clock.now += 0.25
         return set()
 
-    def overlay(reference, budget, **kwargs):
+    def overlay(**kwargs):
         reads.append('overlay')
         clock.now += 0.125
-        return SimpleNamespace(to_dict=lambda: {})
+        return SimpleNamespace(exists=True, to_dict=lambda: {})
+
+    client.collection('users').document('owner').collection(
+        'transcript_corrections'
+    ).document().get.side_effect = overlay
 
     def decode(uid, raw, compressed):
-        reads.append(('fetch', raw['cid']))
+        reads.append(('fetch', raw['conversation_id']))
         clock.now += 0.5
         return []
 
     def fence(uid, row, *args):
+        if row['id'] == 'second' and 'multipart_fence' in faults:
+            clock.now += 0.5
+            raise faults['multipart_fence']
         reads.append(('fence', row['id']))
         clock.now += 0.25
         row.pop('_mcp_multipart_revision')
@@ -74,17 +90,13 @@ def search(monkeypatch):
         return row
 
     def disclose(uid, rows, **kwargs):
+        if 'privacy_disclosure' in faults:
+            raise faults['privacy_disclosure']
         reads.append(('disclose', len(rows)))
         clock.now += 0.5
         return rows
 
     monkeypatch.setattr(db.conversation_markers, 'deleted_ids', markers)
-    monkeypatch.setattr(
-        db.transcript_multipart.Manifest,
-        'parse',
-        lambda raw: SimpleNamespace(conversation_id=raw['cid'], paging_revision=lambda **kw: 'revision'),
-    )
-    monkeypatch.setattr(transcripts, 'budgeted_document_get', overlay)
     monkeypatch.setattr(db, 'decode_transcript_segments_blob', decode)
     monkeypatch.setattr(db, '_fence_mcp_multipart_read', fence)
     monkeypatch.setattr(db, 'prepare_mcp_card_for_read', prepare)
@@ -95,7 +107,7 @@ def search(monkeypatch):
             'owner', 'query', limit=5, start_dt=None, end_dt=None
         ).conversations
 
-    return SimpleNamespace(run=run, steps=steps, calls=calls, reads=reads, clock=clock, ids=ids, fence=fence)
+    return SimpleNamespace(run=run, steps=steps, calls=calls, reads=reads, clock=clock, ids=ids, faults=faults)
 
 
 def observations(metric):
@@ -142,14 +154,8 @@ def test_inline_only(search):
 
 
 @pytest.mark.parametrize('reason,outcome', [('deadline', 'timeout'), ('documents', 'unavailable')])
-def test_failure_in_second_fence_preserves_first_duration(search, monkeypatch, reason, outcome):
-    def fail_second(uid, row, *args):
-        if row['id'] == 'second':
-            search.clock.now += 0.5
-            raise ListReadBudgetExhausted(reason)
-        return search.fence(uid, row, *args)
-
-    monkeypatch.setattr(db, '_fence_mcp_multipart_read', fail_second)
+def test_failure_in_second_fence_preserves_first_duration(search, reason, outcome):
+    search.faults['multipart_fence'] = ListReadBudgetExhausted(reason)
     with pytest.raises(ToolExecutionError), tool_metrics.search_execution('search_conversations', 0):
         search.run()
     observed = observations(search.steps)
@@ -158,19 +164,14 @@ def test_failure_in_second_fence_preserves_first_duration(search, monkeypatch, r
     assert observed['multipart_fetch', 'ok'] == 1.0
     search.calls.labels.assert_called_once_with('1_5', '1_5', outcome)
     search.calls.labels.return_value.inc.assert_called_once_with()
-    monkeypatch.setattr(db, '_fence_mcp_multipart_read', search.fence)
+    search.faults.clear()
     search.run()
     search.calls.labels.assert_called_once()
 
 
 @pytest.mark.parametrize('where', ['marker_verify', 'privacy_disclosure'])
-def test_deadline_at_visibility_check(search, monkeypatch, where):
-    target, name = (
-        (db.conversation_markers, 'deleted_ids')
-        if where == 'marker_verify'
-        else (conversations.media_disclosure, 'visible_cards')
-    )
-    monkeypatch.setattr(target, name, Mock(side_effect=db.transcript_multipart.MultipartReadExpired()))
+def test_deadline_at_visibility_check(search, where):
+    search.faults[where] = db.transcript_multipart.MultipartReadExpired()
     with pytest.raises(ToolExecutionError), tool_metrics.search_execution('search_conversations', 0):
         search.run()
     assert (where, 'timeout') in observations(search.steps)
@@ -234,10 +235,10 @@ def test_closed_labels_and_buckets():
     ]
 
 
-def test_parent_timeout_counts_only_snapshots_already_read(search, monkeypatch):
+def test_parent_timeout_counts_only_snapshots_already_read(search):
     error = ListReadBudgetExhausted('deadline')
     error.partial_snapshots = [object()] * 6
-    monkeypatch.setattr(db, 'budgeted_get_all', Mock(side_effect=error))
+    search.faults['parent_batch_get'] = error
     with pytest.raises(ToolExecutionError), tool_metrics.search_execution('search_conversations', 0):
         search.run()
     assert observations(search.steps) == {('parent_batch_get', 'timeout'): 0.0}
