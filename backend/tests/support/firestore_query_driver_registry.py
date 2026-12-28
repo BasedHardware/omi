@@ -1543,7 +1543,10 @@ _add(
     DriverEntry(
         'database.voice_inbox.list_recent_chat',
         base={'uid': UID, 'until': T0},
-        neutrals={'window': (timedelta(minutes=15), 'shifts the created_at bound only; not shape-affecting')},
+        neutrals={
+            'window': (timedelta(minutes=15), 'shifts the created_at bound only; not shape-affecting'),
+            'limit': _LIMIT,
+        },
     )
 )
 _add(DriverEntry('database.lead_agent.find_listening_key', base={'uid': UID}))

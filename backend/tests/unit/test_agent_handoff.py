@@ -389,6 +389,7 @@ def test_omi_knows_what_was_passed_on_and_does_not_copy_the_line():
             message('Text Bob', routed_to_agent_key_id=CLAUDE, routed_to_agent_name='Claude', delivery_error='limit'),
             message('I passed it on.', sender='ai', content_blocks=[block]),
             message('Text Cleo', delivery_error='declined'),
+            message('Text Dan', delivery_error='included'),
             message('Pay', routed_to_agent_key_id=CLAUDE, routed_to_agent_name='Claude', delivery_error='unconfirmed'),
         ]
     )
@@ -397,6 +398,7 @@ def test_omi_knows_what_was_passed_on_and_does_not_copy_the_line():
         'Text Bob',
         'I passed it on.',
         'Text Cleo\n[They did not want this passed on to an agent]',
+        'Text Dan\n[Part of a later request to an agent]',
         'Pay\n[Passed on to Claude]',
     ]
 
@@ -688,6 +690,130 @@ def test_omi_never_repeats_a_declined_request_to_an_agent(db, agents, answer, ag
     assert 'Tell Bob too' in json.dumps(sent) and 'orange' not in json.dumps(sent)
 
 
+def _dinner_then_orange(db, minutes_ago, chat='c1', *, in_between=True):
+    """A request from before, and Omi's answer to something else that repeats it."""
+    _row(db).update(created_at=NOW - timedelta(minutes=minutes_ago), chat_session_id=chat)
+    if in_between:
+        _say(db, 'h2', 'What did I ask?', minutes_ago=9, chat_session_id='c1')
+    _say(db, 'a2', 'You asked about the orange draft', minutes_ago=8, sender='ai', chat_session_id='c1')
+
+
+@pytest.mark.parametrize('agent_id', [CLAUDE, CHATGPT, 'key-1'])
+@pytest.mark.parametrize('kind', ['declined', 'asked', 'waits'])
+@pytest.mark.parametrize(
+    'minutes_ago, chat, omi_goes_along',
+    [(16, 'c1', False), (40, 'c1', False), (60 * 23, 'c1', False), (60 * 25, 'c1', True), (40, 'c2', True)],
+)
+def test_omi_never_repeats_an_older_request_that_stays_here(
+    db, agents, answer, agent_id, kind, minutes_ago, chat, omi_goes_along
+):
+    if kind == 'waits':
+        _wait_for_agent(db, 'm1', 'The orange draft')
+    _connect(db, agent_id)
+    if kind != 'waits':
+        _ask(db, 'm1', 'The orange draft')
+    if kind == 'declined':
+        assert answer(False, agent_id).status_code == 200
+    _dinner_then_orange(db, minutes_ago, chat)
+    asyncio.run(_turn(_say(db, 'm2', 'Yes, send it', chat_session_id='c1')).call(follow_up=True))
+    assert answer(True, agent_id, message_id='m2').status_code == 200
+    [sent] = agents.got
+    assert 'What did I ask?' in json.dumps(sent) and ('orange' in json.dumps(sent)) is omi_goes_along
+    assert _row(db).get('delivery_error') == ('declined' if kind == 'declined' else None)
+
+
+@pytest.mark.parametrize('rows, minutes_ago', [(100, 10), (500, 30)])
+def test_omis_answer_stays_when_not_all_of_the_day_can_be_seen(db, agents, rows, minutes_ago):
+    _connect_claude()
+    for index in range(rows):
+        _say(db, f'old{index}', '', minutes_ago=minutes_ago)
+    _say(db, 'h2', 'What did I ask?', minutes_ago=3)
+    _say(db, 'a2', 'You asked about the orange draft', minutes_ago=2, sender='ai')
+    _ask(db, 'm2', 'Yes, send it', follow_up=True)
+    assert 'What did I ask?' in agents.got[0]['text'] and 'orange' not in agents.got[0]['text']
+
+
+@pytest.mark.parametrize('agent_id', [CLAUDE, CHATGPT, 'key-1'])
+@pytest.mark.parametrize('waits_for', ['an answer', 'an agent'])
+def test_a_request_that_went_along_has_no_card_of_its_own_any_more(db, agents, answer, connected, agent_id, waits_for):
+    words = 'The orange draft ' + 'x' * 900 + ' end'
+    if waits_for == 'an answer':
+        _connect(db, agent_id)
+        _ask(db, 'm1', words)
+    else:
+        _wait_for_agent(db, 'm1', words)
+        _connect(db, agent_id)
+    _row(db)['created_at'] = NOW - timedelta(minutes=2)
+    _ask(db, 'm2', 'Tell Bob too', follow_up=True)
+    assert answer(True, agent_id, message_id='m2').status_code == 200
+    [sent] = agents.got
+    assert words in json.dumps(sent)
+    row = _row(db)
+    assert (Message(**row).model_dump()['delivery_error'], row['included_for_agent']) == ('included', agent_id)
+    assert answer(False, agent_id).status_code == 409 and answer(True, agent_id).status_code == 409
+    asyncio.run(connected(agent_id))
+    assert _row(db)['delivery_error'] == 'included' and len(agents.got) == 1 and not _questions(db)
+
+
+@pytest.mark.parametrize('how', ['cut off by the limit', 'declined before', 'declined meanwhile'])
+def test_a_request_that_did_not_go_along_keeps_its_card_and_omis_words_stay(db, agents, answer, how):
+    _connect_claude(agreed=False)
+    _ask(db, 'm1', 'The orange draft')
+    _row(db)['created_at'] = NOW - timedelta(minutes=9)
+    if how == 'cut off by the limit':
+        for index in range(5):
+            _say(db, f'h{index}', f'Dinner {index}', minutes_ago=3 + index)
+    _say(db, 'a2', 'You asked about the orange draft', minutes_ago=1, sender='ai')
+    _ask(db, 'm2', 'Tell Bob too', follow_up=True)
+    write_option = db.write_option
+
+    def say_no():
+        db.write_option = write_option
+        assert voice_inbox_db.decline(UID, 'm1')
+
+    def after_the_chat_was_read():
+        if how == 'declined before':
+            say_no()
+        else:  # Also after the row itself was read.
+            db.write_option = lambda **version: (say_no(), write_option(**version))[1]
+
+    if how != 'cut off by the limit':
+        db.after_read = after_the_chat_was_read
+    assert answer(True, message_id='m2').status_code == 200
+    assert 'orange' not in agents.got[0]['text']
+    assert _row(db).get('delivery_error') == (None if how == 'cut off by the limit' else 'declined')
+
+
+def test_a_new_run_of_claude_does_not_get_what_went_along_to_chatgpt(db, agents, answer):
+    _connect_chatgpt(agreed=False)
+    _ask(db, 'm1', 'The orange draft')
+    _row(db)['created_at'] = NOW - timedelta(minutes=3)
+    _ask(db, 'm2', 'Tell Bob too', follow_up=True)
+    assert answer(True, CHATGPT, message_id='m2').status_code == 200
+    assert 'orange' in json.dumps(agents.got[0])
+    button_agents_db.disconnect_agent(UID, 'chatgpt')
+    _connect_claude(agreed=False)
+    _ask(db, 'm3', 'And Anna')
+    assert answer(True, message_id='m3').status_code == 200
+    assert agents.got[1] == {'text': 'And Anna'}
+
+
+def test_words_that_went_along_stay_with_that_agent(db, agents, answer, choose):
+    _connect_claude(agreed=False)
+    _ask(db, 'm1', 'The orange draft')
+    _row(db)['created_at'] = NOW - timedelta(minutes=3)
+    _ask(db, 'm2', 'Tell Bob too', follow_up=True)
+    assert answer(True, message_id='m2').status_code == 200
+    _row(db, 'm2')['created_at'] = NOW - timedelta(minutes=2)
+    _ask(db, 'm3', 'And Anna')  # Claude starts empty each time, so it gets again what it had.
+    assert 'orange' in agents.got[1]['text']
+    _row(db, 'm3')['created_at'] = NOW - timedelta(minutes=1)
+    _connect_chatgpt()
+    choose(CHATGPT)
+    _ask(db, 'm4', 'And Tom', follow_up=True)
+    assert 'orange' not in json.dumps(agents.got[2]) and 'And Tom' in json.dumps(agents.got[2])
+
+
 @pytest.mark.parametrize(
     'connect, error, error_kind, sent',
     [
@@ -696,10 +822,16 @@ def test_omi_never_repeats_a_declined_request_to_an_agent(db, agents, answer, ag
         (_connect_claude, 502, 'unconfirmed', 1),
         (_connect_claude, httpx.ConnectError('never got there'), 'failed', 4),
         (_connect_claude, 503, 'failed', 4),
-        (_connect_chatgpt, httpx.ReadTimeout('ChatGPT knows a repeat'), 'failed', 4),
+        (_connect_chatgpt, httpx.ReadTimeout('the answer was lost'), 'unconfirmed', 3),
+        (_connect_chatgpt, asyncio.CancelledError(), 'unconfirmed', 1),
+        (_connect_chatgpt, 502, 'unconfirmed', 3),
+        (_connect_chatgpt, httpx.ConnectError('never got there'), 'failed', 4),
     ],
 )
-def test_claude_never_gets_the_same_request_twice(db, agents, retry, connect, error, error_kind, sent):
+@pytest.mark.parametrize('chosen_later', [None, CLAUDE, CHATGPT])
+def test_a_request_that_one_agent_may_have_is_never_sent_again(
+    db, agents, retry, connect, error, error_kind, sent, chosen_later
+):
     connect()
     agents.answers = [error] * 3
     message = _say(db, 'm1', 'Pay the invoice')
@@ -713,10 +845,25 @@ def test_claude_never_gets_the_same_request_twice(db, agents, retry, connect, er
 
     asyncio.run(deliver())
     assert _row(db)['delivery_error'] == error_kind
-    title = f'{agent.name} may not have got that' if sent == 1 else f'{agent.name} did not get that'
+    may_have_it = error_kind == 'unconfirmed'
+    title = f'{agent.name} may not have got that' if may_have_it else f'{agent.name} did not get that'
     assert agents.pushes.await_args.args[0].title == title
-    assert retry().status_code == (409 if sent == 1 else 200)
+    if chosen_later:
+        _connect_claude() if chosen_later == CLAUDE else _connect_chatgpt()
+        lead_agent_db.set_lead_agent_key_id(UID, chosen_later)
+    assert retry().status_code == (409 if may_have_it else 200)
+    assert _row(db)['routed_to_agent_key_id'] == (agent.key_id if may_have_it or not chosen_later else chosen_later)
     assert len(agents.got) == sent
+
+
+def test_a_later_clear_answer_does_not_hide_that_chatgpt_may_have_it(db, agents, retry):
+    _connect_chatgpt()
+    agents.answers = [502, 429]
+    _ask(db)
+    assert _row(db)['delivery_error'] == 'unconfirmed'
+    _connect_claude()
+    lead_agent_db.set_lead_agent_key_id(UID, CLAUDE)
+    assert retry().status_code == 409 and len(agents.got) == 2
 
 
 def test_a_client_without_the_question_is_told_where_to_choose(db, agents):

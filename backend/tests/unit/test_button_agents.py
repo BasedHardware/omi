@@ -367,10 +367,21 @@ async def test_a_press_reaches_chatgpt_as_one_signed_event(db, outside):
 async def test_a_chat_that_is_gone_hands_the_press_to_an_older_one(db, outside):
     older, newer = await _subscribe(), await _subscribe(CALLBACK + '2')
     _row(db, older)['created_at'] -= timedelta(minutes=1)
-    outside.answers = [500, 500, 410, 200]  # A closed chat is not a try of the one that takes over.
+    outside.answers = [410, 500, 500, 200]  # A closed chat is not a try of the one that takes over.
     assert await _press(db) == 'delivered'
     assert _row(db, newer) is None and _row(db, older)['delivered_count'] == 1
     outside.pushes.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('no_clear_answer', [502, httpx.ReadTimeout('the answer was lost')])
+async def test_a_press_that_one_chat_may_have_goes_to_no_other(db, outside, no_clear_answer):
+    older, newer = await _subscribe(), await _subscribe(CALLBACK + '2')
+    _row(db, older)['created_at'] -= timedelta(minutes=1)
+    outside.answers = [no_clear_answer, 410, 200]
+    assert await _press(db) == 'pending'
+    assert _row(db, newer) is None and not _row(db, older).get('delivered_count')
+    assert outside.pushes.await_args.args[0].title == 'ChatGPT may not have got that'
 
 
 @pytest.mark.asyncio
@@ -384,7 +395,7 @@ async def test_a_chat_removed_between_tries_gets_nothing_more(db, outside, monke
     monkeypatch.setattr(voice_inbox.asyncio, 'sleep', disconnect_meanwhile)
     assert await _press(db) == 'pending'
     assert len(outside.requests) == 2
-    assert outside.pushes.await_args.args[0].title == 'ChatGPT is not connected'
+    assert outside.pushes.await_args.args[0].title == 'ChatGPT may not have got that'
 
 
 @pytest.mark.asyncio
@@ -411,14 +422,14 @@ async def test_the_person_hears_about_a_press_that_storage_or_a_shutdown_broke_o
     with pytest.raises(asyncio.CancelledError):
         await press
     assert outside.pushes.await_count == 2
-    assert outside.pushes.await_args.args[0].title == 'ChatGPT did not get that'
+    assert outside.pushes.await_args.args[0].title == 'ChatGPT may not have got that'
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     'answers, tries, error, title',
     [
-        ([500, 500, 503], 3, 'HTTP 503', 'ChatGPT did not get that'),
+        ([500, 500, 503], 3, 'HTTP 503', 'ChatGPT may not have got that'),
         ([429], 1, 'HTTP 429', 'ChatGPT is at its limit'),
         ([403], 1, 'HTTP 403', 'ChatGPT is not connected'),
         ([410], 1, 'HTTP 410', 'ChatGPT is not connected'),

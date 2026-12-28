@@ -28,7 +28,7 @@ import database.button_agents as button_agents_db
 import database.chat as chat_db
 import database.lead_agent as lead_agent_db
 import database.voice_inbox as voice_inbox_db
-from config.agent_handoff import UNCONFIRMED, tool_enabled
+from config.agent_handoff import INCLUDED, UNCONFIRMED, tool_enabled
 from database.voice_inbox import DeliveryState
 from models.chat import Message, MessageSender, MessageType
 from utils.device_tools import DeviceToolGate
@@ -448,8 +448,8 @@ async def _ask_about_waiting_request(uid: str, agent_id: str) -> None:
         db_executor, voice_inbox_db.list_recent_chat, uid, datetime.now(timezone.utc), window=REQUEST_WAITS_FOR
     )
     # Only the last one: people say a request again when nothing happened.
-    waiting = next((row for row in recent if row.get('waits_for_agent')), None)
-    if waiting is None or waiting.get('asked_about_agent'):
+    waiting = next((row for row in recent.rows if row.get('waits_for_agent')), None)
+    if waiting is None or waiting.get('asked_about_agent') or waiting.get('delivery_error') == INCLUDED:
         return
     agent = await run_blocking(db_executor, resolve_agent_by_id, uid, agent_id)
     if agent is None:

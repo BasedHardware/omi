@@ -856,6 +856,15 @@ def test_hand_over_skips_a_prompt_delivered_after_the_read(db):
     assert _route(db, 'm1') == (OTHER_KEY, None)
 
 
+def test_a_press_that_chatgpt_or_claude_may_have_does_not_move_to_another_agent(db):
+    _set_lead(db, KEY)
+    for index, error in enumerate(['limit', 'not_connected', 'failed', 'unconfirmed', None]):
+        _add_prompt(db, f'm{index}', key_id='agent:chatgpt', age_seconds=10 + index)
+        db.docs[f'users/{UID}/messages/m{index}']['delivery_error'] = error
+    moved = voice_inbox_db.reassign_recent_pending(UID, 'agent:chatgpt', KEY, 'Hermes')
+    assert sorted(message['id'] for message in moved) == ['m0', 'm1', 'm2']
+
+
 def test_hand_over_reads_a_bounded_number_of_rows(db, monkeypatch):
     _set_lead(db, KEY)
     monkeypatch.setattr(voice_inbox_db, 'REASSIGN_SCAN_LIMIT', 3)

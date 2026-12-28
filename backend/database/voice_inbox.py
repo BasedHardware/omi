@@ -19,7 +19,8 @@ from google.cloud.firestore_v1 import FieldFilter
 
 import database.chat as chat_db
 import database.lead_agent as lead_agent_db
-from config.agent_handoff import DECLINED, UNCONFIRMED
+from config.agent_handoff import DECLINED, INCLUDED, UNCONFIRMED
+from config.mcp_agents import button_agent_for_id
 from database._client import get_firestore_client
 
 # Routed rows share the collection with regular chat, so a page is a bounded newest-first scan
@@ -27,6 +28,8 @@ from database._client import get_firestore_client
 SCAN_LIMIT = 100
 # A hand-over covers one hour of chat, which can be busier than one page.
 REASSIGN_SCAN_LIMIT = 500
+# For a whole day of chat.
+DAY_SCAN_LIMIT = 500
 
 
 class DeliveryState(NamedTuple):
@@ -34,6 +37,13 @@ class DeliveryState(NamedTuple):
 
     status: Optional[str]
     error: Optional[str]
+
+
+class RecentChat(NamedTuple):
+    """``complete`` is False when there may be older rows that did not fit on the page."""
+
+    rows: List[Dict[str, Any]]
+    complete: bool
 
 
 def _messages(uid: str, firestore_client: Any) -> Any:
@@ -68,22 +78,28 @@ def list_routed_messages(
 
 
 def list_recent_chat(
-    uid: str, until: datetime, *, window: timedelta = timedelta(minutes=15), firestore_client: Any = None
-) -> List[Dict[str, Any]]:
+    uid: str,
+    until: datetime,
+    *,
+    window: timedelta = timedelta(minutes=15),
+    limit: int = SCAN_LIMIT,
+    firestore_client: Any = None,
+) -> RecentChat:
     """The person's chat with Omi itself up to ``until``, newest first, decrypted."""
     query = (
         _messages(uid, firestore_client)
         .where(filter=FieldFilter('created_at', '>', until - window))
         .where(filter=FieldFilter('created_at', '<=', until))
         .order_by('created_at', direction=firestore.Query.DESCENDING)
-        .limit(SCAN_LIMIT)
+        .limit(limit)
     )
-    rows = (snapshot.to_dict() or {} for snapshot in query.stream())
-    return [
+    page = [snapshot.to_dict() or {} for snapshot in query.stream()]
+    rows = [
         chat_db.decrypt_message_payload(row, uid)
-        for row in rows
+        for row in page
         if not row.get('plugin_id') and not row.get('from_external_integration') and not row.get('reported')
     ]
+    return RecentChat(rows, len(page) < limit)
 
 
 def route_message(
@@ -145,10 +161,29 @@ def decline(uid: str, message_id: str, *, firestore_client: Any = None) -> bool:
     ref = _messages(uid, client).document(message_id)
     snapshot = ref.get()
     row = (snapshot.to_dict() or {}) if snapshot.exists else {}
-    if not row.get('asked_about_agent') or row.get('routed_to_agent_key_id'):
+    if not row.get('asked_about_agent') or row.get('routed_to_agent_key_id') or row.get('delivery_error') == INCLUDED:
         return False
     try:
         ref.update({'delivery_error': DECLINED}, option=client.write_option(last_update_time=snapshot.update_time))
+    except (FailedPrecondition, NotFound):
+        return False
+    return True
+
+
+def include_in_later_request(uid: str, message_id: str, key_id: str, *, firestore_client: Any = None) -> bool:
+    """Close a request without an answer, because its words go to this agent with a later one.
+
+    False when it must not go along: they said no meanwhile, or it went out by itself.
+    """
+    client = firestore_client or get_firestore_client()
+    ref = _messages(uid, client).document(message_id)
+    snapshot = ref.get()
+    row = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    if not row or row.get('routed_to_agent_key_id') or row.get('delivery_error'):
+        return False
+    patch = {'delivery_error': INCLUDED, 'included_for_agent': key_id}
+    try:
+        ref.update(patch, option=client.write_option(last_update_time=snapshot.update_time))
     except (FailedPrecondition, NotFound):
         return False
     return True
@@ -186,7 +221,7 @@ def claim_unsent(
     snapshot = ref.get()
     row = (snapshot.to_dict() or {}) if snapshot.exists else {}
     was_routed = bool(row.get('routed_to_agent_key_id'))
-    if row.get('sender') != 'human' or row.get('delivery_error') in (DECLINED, UNCONFIRMED):
+    if row.get('sender') != 'human' or row.get('delivery_error') in (DECLINED, INCLUDED, UNCONFIRMED):
         return None
     if said_yes:
         unsent = not was_routed and row.get('asked_about_agent') == key_id
@@ -230,7 +265,8 @@ def reassign_recent_pending(
 ) -> List[Dict[str, Any]]:
     """Move recent presses still pending for ``old_key_id`` to another key. Returns them decrypted, oldest first.
 
-    A chat request stays: the person let Omi pass it on to the old agent, not to this one.
+    A chat request stays: the person let Omi pass it on to the old agent, not to this one. So does a press that ChatGPT
+    or Claude may have, or that is on its way to them now.
     """
     client = firestore_client or get_firestore_client()
     messages = _messages(uid, client)
@@ -245,6 +281,8 @@ def reassign_recent_pending(
             break
         message = snapshot.to_dict() or {}
         if message.get('routed_to_agent_key_id') != old_key_id or message.get('delivery_status') != 'pending':
+            continue
+        if button_agent_for_id(old_key_id) and message.get('delivery_error') in (None, UNCONFIRMED):
             continue
         if 'routed_as_follow_up' in message:  # Every chat request has this field, a press never does.
             continue

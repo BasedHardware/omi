@@ -30,7 +30,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 # Context variable to store config for tools
 agent_config_context: contextvars.ContextVar[dict] = contextvars.ContextVar('agent_config', default=None)
 
-from config.agent_handoff import DECLINED, UNCONFIRMED, tool_enabled as handoff_tool_enabled
+from config.agent_handoff import DECLINED, INCLUDED, UNCONFIRMED, tool_enabled as handoff_tool_enabled
 from models.app import App
 from utils.agent_handoff import TOOL_NAME as HANDOFF_TOOL_NAME, build_handoff_tools, is_handoff_line
 from utils.journey_metrics_contract import ClientKind
@@ -750,6 +750,8 @@ def _messages_to_anthropic(messages: List[Message]) -> list:
             content += f"\n[Passed on to {msg.routed_to_agent_name}]"
         if msg.sender != 'ai' and msg.delivery_error == DECLINED:
             content += '\n[They did not want this passed on to an agent]'
+        if msg.sender != 'ai' and msg.delivery_error == INCLUDED:
+            content += '\n[Part of a later request to an agent]'
         if msg.sender != 'ai' and msg.files_id:
             content += f"\n[Files attached to this turn: {', '.join(msg.files_id)}]"
         anthropic_messages.append({"role": role, "content": content})
