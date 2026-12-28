@@ -75,15 +75,17 @@ def _detached(row: dict, now: float) -> bool:
     return row.get('state') in DETACHED_HOLD_STATES and float(row.get('lease_until') or 0) <= now
 
 
-def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple[CancelResult, tuple[str, ...], bool]:
+def _fence_upload(
+    tx: Any, uid: str, job_id: str, content_id: str, now: float
+) -> tuple[CancelResult, tuple[str, ...], bool]:
     """The answer, the holds to erase, and whether the upload may have several originals."""
     ledger = tx.get('ledger', uid, content_id)
     # A row from before the list was kept says nothing about their number.
     several = 'raw_capture_paths' not in ledger or len(ledger['raw_capture_paths'] or ()) > 1
-    return *_fence_holds(tx, uid, job_id, content_id, ledger, now), several
+    return *_fence(tx, uid, job_id, content_id, ledger, now), several
 
 
-def _fence_holds(
+def _fence(
     tx: Any, uid: str, job_id: str, content_id: str, ledger: dict, now: float
 ) -> tuple[CancelResult, tuple[str, ...]]:
     if not ledger or ledger.get('job_id') != job_id:
@@ -183,7 +185,7 @@ def cancel_legacy_upload(
     content_id = store.find_content(uid, job_id)
     if content_id is None:
         return CancelResult(Outcome.NOT_FOUND)
-    result, hold_ids, several = store.run(lambda tx: _fence(tx, uid, job_id, content_id, now))
+    result, hold_ids, several = store.run(lambda tx: _fence_upload(tx, uid, job_id, content_id, now))
     pending = CancelResult(Outcome.CANCELLED, erasure='pending')
     unfinished = CancelResult(Outcome.IN_PROGRESS) if several else pending
     if result.outcome is not Outcome.CANCELLED or result.erasure == 'complete' or not erase:
