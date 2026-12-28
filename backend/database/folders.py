@@ -154,10 +154,6 @@ def check_port_revision(space_id: str, entity: str, entity_id: str, data: dict[s
     return revision
 
 
-class ConversationNotFound(LookupError):
-    pass
-
-
 class FirestoreFolders:
     """Legacy documents read as revision 1 until stamped.
 
@@ -536,7 +532,7 @@ class FirestoreFolders:
         if self.transaction is None:
             try:
                 return self._atomic('move_conversation', conversation_id, folder_id, mutation_id=mutation_id)
-            except (ConversationNotFound, NotFound):
+            except NotFound:
                 return False
         return bool(self._move_many([conversation_id], folder_id, mutation_id, 'move'))
 
@@ -567,18 +563,13 @@ class FirestoreFolders:
         keys = {
             doc.id: conversation_markers.marker_ids(doc.id, _typed_doc(doc).get('id')) for doc in docs if doc.exists
         }
-        for cid in ids:
-            if cid not in keys:
-                raise ConversationNotFound(cid)
         markers = self.owner.collection('deleted_conversations')
         names = {key for group in keys.values() for key in group}
         snapshots = self.client.get_all(
             [markers.document(key) for key in names], field_paths=['id'], transaction=self.transaction
         )
         visible = {doc.id for doc in snapshots if not doc.exists}
-        for cid, group in keys.items():
-            if not visible.issuperset(group):
-                raise ConversationNotFound(cid)
+        docs = [doc for doc in docs if doc.exists and visible.issuperset(keys[doc.id])]
         receipt = read_port_mutation(self.owner, self.transaction, mutation_id, digest)
         if receipt is not None:
             return receipt['count']

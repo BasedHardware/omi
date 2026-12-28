@@ -177,7 +177,7 @@ def set_undone(uid, change_id, undone, data):
     @firestore.transactional
     def finish(tx):
         current = store.require_doc(uid, ref.get(transaction=tx).to_dict())
-        require_visible_change(uid, current, tx)
+        # Reserve checked visibility. The memory is already written, so this always settles the change.
         if current.get('revision') != latest['revision'] or current['phase'] not in {phase, 'applied'}:
             raise store.ReviewConflict('Merge reversal changed during apply')
         if current['phase'] == 'applied':

@@ -131,7 +131,7 @@ def test_folder_parts(folder_io, monkeypatch):
     read.reset_mock()
     assert folders.bulk_move_conversations('f', request, 'u')['moved_count'] == 451
     assert read.call_count == 451
-    assert [call.args[1] for call in write.call_args_list] == [ids[:450], ids[450:]]
+    assert [call.args[1] for call in write.call_args_list] == [ids[:240], ids[240:]]
 
 
 @pytest.mark.parametrize('transactional', [True, False])
@@ -158,8 +158,8 @@ def test_bulk_move_masks(store, monkeypatch):
     monkeypatch.setattr(store, 'get_all', reads)
     tx = store.transaction()
     repo = repository.FirestoreFolders('u', firestore_client=store, transaction=tx)
-    with pytest.raises(repository.ConversationNotFound):
-        repo.bulk_move_conversations(['c'], 'f')
+    assert repo.bulk_move_conversations(['c'], 'f') == 0
+    assert 'folder_id' not in store.rows[(*OWNER, 'conversations', 'c')]
     assert len(reads.call_args_list) == 2
     for call in reads.call_args_list:
         assert call.kwargs['transaction'] is tx

@@ -703,7 +703,7 @@ def get_review_conflict(uid: str, review_id: str) -> Optional[Dict[str, Any]]:
     raw: object = doc.to_dict()
     item: Dict[str, Any] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
     item.setdefault('review_id', review_id)
-    return _authoritative_canonical_review_projection(uid, item)
+    return _authoritative_canonical_review_page(uid, [item])[0] or None
 
 
 def timeout_decision(item: Dict[str, Any], current_veracity: float) -> str:

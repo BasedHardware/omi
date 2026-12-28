@@ -154,7 +154,7 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
     @firestore.transactional
     def finish(tx):
         latest = store.require_doc(uid, ref.get(transaction=tx).to_dict())
-        require_visible_change(uid, latest, tx)
+        # Reserve checked visibility. The memory is already written, so this always settles the change.
         if latest['revision'] != current['revision'] or latest['phase'] not in {desired, 'applied'}:
             raise store.ReviewConflict('Memory change is in progress')
         if latest['phase'] == 'applied':

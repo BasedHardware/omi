@@ -231,11 +231,9 @@ def bulk_move_conversations(
             raise history_gate.locked_error()
 
     with retry_if_unreadable('conversation_visibility'):
-        try:
-            moved = sum(
-                folders_db.bulk_move_conversations_to_folder(uid, ids[start : start + 450], folder_id)
-                for start in range(0, len(ids), 450)
-            )
-        except folders_db.ConversationNotFound as error:
-            raise HTTPException(status_code=404, detail=f'Conversation {error} not found') from error
+        # Each move may also write its old folder's count, so a part stays below 500 writes.
+        moved = sum(
+            folders_db.bulk_move_conversations_to_folder(uid, ids[start : start + 240], folder_id)
+            for start in range(0, len(ids), 240)
+        )
     return {"status": "ok", "moved_count": moved}

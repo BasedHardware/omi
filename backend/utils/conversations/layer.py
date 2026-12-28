@@ -36,7 +36,7 @@ def read_live_product(reader, uid, conversation_id, **kwargs):
     if kwargs.get('field_paths') is not None:
         kwargs['field_paths'] = list(dict.fromkeys([*kwargs['field_paths'], 'id', 'deleted']))
     row = read_product(reader, uid, conversation_id, **kwargs)
-    if not row or row.get('deleted'):
+    if row is None or row.get('deleted'):
         return None
     ids = conversation_markers.marker_ids(conversation_id, row.get('id'))
     client, budget = kwargs.get('firestore_client'), kwargs.get('budget')
