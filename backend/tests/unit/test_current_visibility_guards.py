@@ -132,6 +132,31 @@ def test_folder_parts(folder_io, monkeypatch):
     assert folders.bulk_move_conversations('f', request, 'u')['moved_count'] == 451
     assert read.call_count == 451
     assert [call.args[1] for call in write.call_args_list] == [ids[:240], ids[240:]]
+    write.side_effect = lambda uid, part, folder: len(part) - 1
+    with pytest.raises(HTTPException) as raised:
+        folders.bulk_move_conversations('f', request, 'u')
+    assert raised.value.status_code == 404
+
+
+def test_a_partly_answered_move_check_changes_nothing(store, monkeypatch):
+    get_all = store.get_all
+    monkeypatch.setattr(store, 'get_all', lambda refs, **kw: list(get_all(refs, **kw))[:1])
+    store.rows[(*OWNER, 'conversations', 'alias')] = {'id': 'c'}
+    repo = repository.FirestoreFolders('u', firestore_client=store, transaction=store.transaction())
+    with pytest.raises(conversation_markers.MarkerReadUnavailable):
+        repo.bulk_move_conversations(['alias'], 'f')
+    assert 'folder_id' not in store.rows[(*OWNER, 'conversations', 'alias')]
+
+
+def test_a_partial_projection_is_not_an_empty_one(monkeypatch):
+    monkeypatch.setattr(staged_tasks, '_control', lambda uid: MagicMock(account_generation=7))
+    monkeypatch.setattr(staged_tasks, 'load_compatibility_candidates', lambda *args: [])
+    monkeypatch.setattr(staged_tasks, '_active_historical_rows', lambda uid: [])
+    monkeypatch.setattr(staged_tasks, 'visible_projection', lambda *args: ([], [], True))
+    monkeypatch.setattr(staged_tasks, 'load_projection', lambda uid, generation, loader: loader())
+    with pytest.raises(HTTPException) as raised:
+        staged_tasks.promote_staged_task('u')
+    assert raised.value.status_code == 503
 
 
 @pytest.mark.parametrize('transactional', [True, False])

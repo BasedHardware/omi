@@ -62,10 +62,9 @@ def test_folder(monkeypatch):
     )
     doc.id = 'c'
     doc.to_dict.return_value = {'id': 'c', 'discarded': True}
-    monkeypatch.setattr(markers, 'deleted_in', lambda *args: True)
+    client.get_all.side_effect = [[doc], [MagicMock(id='c', exists=True)]]
     repo = folders.FirestoreFolders('u', firestore_client=client, transaction=tx)
-    with pytest.raises(LookupError):
-        repo.move_conversation('c', None)
+    assert not repo.move_conversation('c', None)
     tx.update.assert_not_called()
 
 

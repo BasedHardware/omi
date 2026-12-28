@@ -144,7 +144,6 @@ def _tool_call_ids(row):
 
 def memory_conversation_ids(row):
     memory = getattr(row, 'memory', row)
-    yield _field(memory, 'source_conversation_id')
     for container in _block_containers(memory):
         for block in container['content_blocks']:
             yield _block_source(block)
@@ -160,6 +159,7 @@ def memory_conversation_ids(row):
     for item in (memory, _field(memory, 'candidate')):
         if item is None:
             continue
+        yield _field(item, 'source_conversation_id')
         yield from _evidence_sources(item)
         for key in ('evidence', 'evidence_set'):
             entries = _field(item, key) or ()

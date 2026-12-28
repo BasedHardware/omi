@@ -599,10 +599,17 @@ class FirestoreFolders:
         }
         markers = self.owner.collection('deleted_conversations')
         names = {key for group in keys.values() for key in group}
-        snapshots = self.client.get_all(
-            [markers.document(key) for key in names], field_paths=['id'], transaction=self.transaction
+        snapshots = (
+            self.client.get_all(
+                [markers.document(key) for key in names], field_paths=['id'], transaction=self.transaction
+            )
+            if names
+            else ()
         )
-        visible = {doc.id for doc in snapshots if not doc.exists}
+        found = {doc.id: doc.exists for doc in snapshots}
+        if found.keys() != names:
+            raise conversation_markers.MarkerReadUnavailable('Conversation visibility unavailable')
+        visible = {key for key, exists in found.items() if exists is False}
         docs = [doc for doc in docs if doc.exists and visible.issuperset(keys[doc.id])]
         receipt = read_port_mutation(self.owner, self.transaction, mutation_id, digest)
         if receipt is not None:

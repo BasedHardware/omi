@@ -236,4 +236,7 @@ def bulk_move_conversations(
             folders_db.bulk_move_conversations_to_folder(uid, ids[start : start + 240], folder_id)
             for start in range(0, len(ids), 240)
         )
+    if moved != len(ids):
+        # The apps apply the folder to the whole selection on success.
+        raise HTTPException(status_code=404, detail='Some conversations were not found')
     return {"status": "ok", "moved_count": moved}

@@ -163,4 +163,5 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
         return change
 
     result = finish(store.client().transaction())
+    require_visible_change(uid, data, None)
     return parse_payload_strict(ReviewChange, result, document_path=ref.path)

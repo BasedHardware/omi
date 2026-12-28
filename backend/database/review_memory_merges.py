@@ -186,4 +186,5 @@ def set_undone(uid, change_id, undone, data):
         return change
 
     result = finish(store.client().transaction())
+    require_visible_change(uid, data, None)
     return parse_payload_strict(ReviewChange, result, document_path=ref.path)

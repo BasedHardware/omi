@@ -50,7 +50,8 @@ def test_a_written_memory_always_settles_its_change(store, monkeypatch, merged):
     monkeypatch.setattr(review_memory_merges, 'save_fact', write)
     monkeypatch.setattr(canonical_memory_adapter, 'read_canonical_memory_item', lambda *args, **kwargs: one)
     undo = review_memory_merges.set_undone if merged else review_memory_changes.set_memory_undone
-    assert undo(UID, 'edit', True, data).undone
+    with pytest.raises(review_store.ReviewConflict):
+        undo(UID, 'edit', True, data)
     saved = review_store.decode_doc(UID, store.rows[key])
     assert saved['phase'] == 'applied' and saved['change']['undone']
     assert saved['active_memory_ids' if merged else 'active_memory_id'] == (['two', 'two'] if merged else 'two')
@@ -58,9 +59,10 @@ def test_a_written_memory_always_settles_its_change(store, monkeypatch, merged):
         undo(UID, 'edit', False, saved)
 
 
+@pytest.mark.parametrize('source', [{'evidence': [{'conversation_id': 'c'}]}, {'source_conversation_id': 'c'}])
 @pytest.mark.parametrize('state', ['visible', 'gone', 'unreadable'])
-def test_a_review_decision_needs_its_conversation(store, monkeypatch, state):
-    candidate = {'id': 'f', 'evidence': [{'conversation_id': 'c'}]}
+def test_a_review_decision_needs_its_conversation(store, monkeypatch, state, source):
+    candidate = {'id': 'f', **source}
     item = {'review_id': 'r', 'status': 'pending', 'candidate': candidate}
     store.rows[(*OWNER, 'memory_review_queue', 'r')] = item
     if state == 'gone':

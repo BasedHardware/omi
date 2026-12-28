@@ -159,7 +159,9 @@ def _merged_staged_projection(uid: str, *, account_generation: int, status=None)
     legacy = [row for row in _active_historical_rows(uid) if str(row['id']) not in represented_legacy_ids]
     records = [candidate.model_dump(mode='python') for candidate in pending]
     shown, _, incomplete = visible_projection(uid, records + legacy, [])
-    if incomplete and status is not None:
+    if incomplete:
+        if status is None:
+            raise HTTPException(status_code=503, detail='Staged tasks temporarily unavailable')
         status['incomplete'] = True
     visible = {id(row) for row in shown}
     candidate_items = [
