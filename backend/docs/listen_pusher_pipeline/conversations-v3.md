@@ -354,10 +354,7 @@ contention, expiry, or retry deadlines; confirmed processing fences use `persist
 defaults to on; `off` on backend-sync restores the prior HTTP error mapping. See the [reconcile retry change
 note](./changes/2026-11-25-v3-reconcile-retry-contract.md).
 
-A background reconcile task may carry `created_after`, the last document ID scanned for conversation-created deliveries.
-The next scan starts strictly after that ID. A fresh wake starts from the beginning. Each scan reads at most four pages
-of eight pending cards and selects at most eight for claim. Delivery expires seven days after `finished_at`.
-See the [bounded scan change note](./changes/2026-12-28-created-scan.md).
+Reconcile resumes after [`created_after`](./changes/2026-12-28-created-scan.md) when supplied.
 
 An explicit detail open that finds the builder lease busy can queue a scoped outline recovery with `stage: outline_open` and the target
 conversation's `cid`. It answers 409 `locked` while the lease is held. See the [outline recovery
