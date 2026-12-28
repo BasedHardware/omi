@@ -95,9 +95,9 @@ func dropDeletedSources(tx TenantReadTx, rows []Snapshot, listed func(map[string
 		}
 	}
 	for i, sources := range linked {
-		own, _ := rows[i].Fields["conversation_id"].(string)
+		own, owned := rows[i].Fields["conversation_id"].(string)
 		_, gone := marked[own]
-		if gone || !slices.ContainsFunc(sources, func(id string) bool {
+		if owned && gone || !slices.ContainsFunc(sources, func(id string) bool {
 			marker, deleted := marked[id]
 			return !deleted || keptByMerge(marker.Fields)
 		}) {
@@ -110,7 +110,7 @@ func dropDeletedSources(tx TenantReadTx, rows []Snapshot, listed func(map[string
 // taskSources mirrors task_sources. It reports false when a source other than
 // conversation_id cannot name a conversation, which hides the task as in Python.
 func taskSources(row map[string]any) (ids []string, named bool) {
-	if own, _ := row["conversation_id"].(string); own != "" {
+	if own, ok := row["conversation_id"].(string); ok && own != "" {
 		ids = append(ids, own)
 	}
 	others := []any{}
@@ -118,9 +118,12 @@ func taskSources(row map[string]any) (ids []string, named bool) {
 		others = append(others, other)
 	}
 	for _, field := range []string{"provenance", "evidence_refs"} {
-		refs, _ := row[field].([]any)
+		refs, ok := row[field].([]any)
+		if !ok {
+			continue
+		}
 		for _, ref := range refs {
-			if fields, _ := ref.(map[string]any); fields["kind"] == "conversation" {
+			if fields, ok := ref.(map[string]any); ok && fields["kind"] == "conversation" {
 				if id, ok := fields["id"].(string); ok {
 					others = append(others, id)
 				}
@@ -128,8 +131,8 @@ func taskSources(row map[string]any) (ids []string, named bool) {
 		}
 	}
 	for _, other := range others {
-		id, _ := other.(string)
-		if !validSegment(id) {
+		id, ok := other.(string)
+		if !ok || !validSegment(id) {
 			return nil, false
 		}
 		ids = append(ids, id)
