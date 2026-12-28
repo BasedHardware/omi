@@ -16,7 +16,7 @@ type Reader interface {
 	Recipients(context.Context, apix.Call, Edit) (map[string]any, error)
 	Analytics(context.Context, apix.Call, Edit) (map[string]any, error)
 	Edit(context.Context, apix.Call, Edit) (json.RawMessage, error)
-	Live(context.Context, apix.Call, bool) (bool, map[string]any, error)
+	Live(context.Context, apix.Call, bool, bool) (bool, map[string]any, error)
 }
 
 const channel = "X-Omi-App-Channel"
@@ -25,7 +25,7 @@ func beta(in apix.Input) (bool, *apix.Error) {
 	return strings.EqualFold(strings.TrimSpace(in.Header(channel)), "beta"), nil
 }
 
-// Actions registers the full-mode routes. Live refreshes capture admission on GET.
+// Actions registers the read-only preview and full-mode actions. Live refreshes admission on GET.
 func Actions(r Reader) apix.Unit {
 	policy := apix.Policy{
 		Effect: apix.EffectMutation, AuthActivity: apix.AuthWithActivityHooks, Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
@@ -34,18 +34,27 @@ func Actions(r Reader) apix.Unit {
 		Headers: []string{channel},
 	}
 	encode := func(body map[string]any) apix.Output { return apix.Output{Body: body} }
-	live := apix.Typed(beta, func(ctx context.Context, c apix.Call, b bool) (map[string]any, error) {
-		enabled, row, err := r.Live(ctx, c, b)
-		if err != nil {
-			return nil, err
+	live := func(refresh bool) apix.HandlerFunc {
+		decode := beta
+		if !refresh {
+			decode = func(apix.Input) (bool, *apix.Error) { return false, nil }
 		}
-		if row != nil && !validCard(row) {
-			return nil, &apix.Error{Status: 500, Reason: "live_unavailable", Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
-		}
-		return map[string]any{"v3": enabled, "conversation": compact(row)}, nil
-	}, encode)
+		return apix.Typed(decode, func(ctx context.Context, c apix.Call, b bool) (map[string]any, error) {
+			enabled, row, err := r.Live(ctx, c, b, refresh)
+			if err != nil {
+				return nil, err
+			}
+			if row != nil && !validCard(row) {
+				return nil, &apix.Error{Status: 500, Reason: "live_unavailable", Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+			}
+			return map[string]any{"v3": enabled, "conversation": compact(row)}, nil
+		}, encode)
+	}
+	preview := policy
+	preview.Effect, preview.AuthActivity, preview.Headers = apix.EffectPureRead, apix.AuthReadOnly, nil
 	u := apix.Unit{Name: "convwrite", Reasons: []apix.Reason{"live_unavailable", "conversation_edit"}, Routes: []apix.Route{
-		{Method: "GET", Pattern: "/v1/conversations/live", Policy: policy, Handle: live},
+		{Method: "GET", Pattern: "/v1/conversations/live", Policy: policy, Handle: live(true)},
+		{Method: "GET", Pattern: "/v1/conversations/live/preview", Policy: preview, Handle: live(false)},
 	}}
 	policy.Headers = []string{"X-App-Platform", "X-App-Version"}
 	for _, action := range []string{"starred", "title", "visibility", "calendar-event"} {
@@ -91,10 +100,14 @@ func compact(row map[string]any) map[string]any {
 		}
 		out[k] = v
 	}
-	out["structured"] = heading(row["structured"])
+	title := heading(row["structured"])
+	out["structured"] = title
 	if row["is_locked"] == true {
 		out["is_locked"] = true
 		return out
+	}
+	if gist, ok := row["early_overview"].(string); ok && gist != "" {
+		title["overview"] = gist
 	}
 	if ids, ok := row["v3_recording_ids"].([]any); ok {
 		valid := []string{}

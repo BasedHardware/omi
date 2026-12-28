@@ -16183,6 +16183,21 @@ class AppLocalizationsPt extends AppLocalizations {
   String get activityOnThisPhone => 'Neste telefone';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Não foi possível identificar a conta que fez $count gravações neste telefone. Elas permanecem no telefone.',
+      many:
+          'Não foi possível identificar a conta que fez $count gravações neste telefone. Elas permanecem no telefone.',
+      few: 'Não foi possível identificar a conta que fez $count gravações neste telefone. Elas permanecem no telefone.',
+      one: 'Não foi possível identificar a conta que fez $count gravação neste telefone. Ela permanece no telefone.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18453,4 +18468,20 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Atualizar método de pagamento';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Áudio sem backup confirmado ($duration) pode ser perdido permanentemente.';
+  }
+
+  @override
+  String get exportIncomplete => 'O Omi não conseguiu incluir todos os seus dados. Nenhum arquivo foi compartilhado.';
+
+  @override
+  String get exportSaveFailed =>
+      'Não foi possível salvar a exportação neste dispositivo. Verifique o armazenamento disponível e tente novamente.';
+
+  @override
+  String get syncInvalidFile =>
+      'O Omi não conseguiu enviar um arquivo neste formato. Entre em contato com o suporte para obter ajuda.';
 }

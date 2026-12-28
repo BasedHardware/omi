@@ -595,7 +595,8 @@ def test_line_that_runs_out_of_the_card_into_a_deleted_piece_counts(store, read,
 @pytest.mark.parametrize('name', ['dev_one', 'dev_one_card', 'dev_starred', 'dev_lines'])
 def test_a_cut_card_keeps_its_folder(store, read, monkeypatch, name):
     monkeypatch.setattr(
-        'utils.conversations.render.folders_db.get_folders', lambda uid: [SimpleNamespace(id='work', name='W')]
+        'utils.conversations.render.folders_db.get_folders',
+        lambda uid, **kwargs: [SimpleNamespace(id='work', name='W')],
     )
     _cut(store, starred=True, folder_id='work')
     assert read(name).cards['card']['folder_id'] == 'work'

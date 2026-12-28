@@ -4792,6 +4792,7 @@
     "homeTakingLonger": "يستغرق وقتًا أطول من المعتاد",
     "homeFinishingOpensWhenReady": "ستُفتح بمجرد أن تجهز",
     "activityOnThisPhone": "على هذا الهاتف",
+    "activityUnlinkedRecordings": "{count, plural, one{تعذّر تحديد الحساب الذي أنشأ هذا التسجيل على الهاتف ({count}). سيبقى على هذا الهاتف.} few{تعذّر تحديد الحساب الذي أنشأ هذه التسجيلات على الهاتف وعددها {count}. ستبقى على هذا الهاتف.} many{تعذّر تحديد الحساب الذي أنشأ هذه التسجيلات على الهاتف وعددها {count}. ستبقى على هذا الهاتف.} other{تعذّر تحديد الحساب الذي أنشأ هذه التسجيلات على الهاتف وعددها {count}. ستبقى على هذا الهاتف.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 تسجيل، محفوظ على هذا الهاتف فقط} other{{count} تسجيلات، محفوظة على هذا الهاتف فقط}}",
     "activityTranscribeAll": "تحويل الكل إلى نص",
     "homeRowCouldNotFinish": "تعذّر إكمال «{title}»",
@@ -5486,5 +5487,9 @@
     "pendantButtonTestStatus": "أعاد Webhook الرمز {code}",
     "pendantButtonTestRateLimited": "عدد الاختبارات كبير جدًا. انتظر دقيقة وحاول مرة أخرى.",
     "pendantButtonTestFailed": "تعذّر إرسال الاختبار. حاول مرة أخرى.",
-    "updatePaymentMethod": "تحديث طريقة الدفع"
+    "updatePaymentMethod": "تحديث طريقة الدفع",
+    "storageDeleteAllUnconfirmedNote": "قد يتم فقدان الصوت بدون نسخة احتياطية مؤكدة ({duration}) نهائياً.",
+    "exportIncomplete": "لم يتمكن Omi من تضمين جميع بياناتك. لم تتم مشاركة أي ملف.",
+    "exportSaveFailed": "تعذر حفظ ملف التصدير على هذا الجهاز. تحقق من مساحة التخزين المتوفرة وحاول مرة أخرى.",
+    "syncInvalidFile": "لم يتمكن Omi من رفع ملف بهذه الصيغة. تواصل مع الدعم للحصول على مساعدة."
 }

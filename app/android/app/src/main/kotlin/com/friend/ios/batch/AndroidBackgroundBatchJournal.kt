@@ -20,6 +20,7 @@ internal class AndroidBackgroundBatchJournal(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val availableBytes: () -> Long = { StatFs(directory.absolutePath).availableBytes },
     private val openAudio: (File) -> RandomAccessFile = { RandomAccessFile(it, "rw") },
+    fileToken: String = UUID.randomUUID().toString().replace("-", ""),
 ) {
     companion object {
         const val MAX_BYTES = 256L * 1024 * 1024
@@ -40,7 +41,7 @@ internal class AndroidBackgroundBatchJournal(
         else -> throw IllegalArgumentException("Unsupported batch journal codec: $codec")
     }
 
-    private val fileName = "audio_omimobilebatch${UUID.randomUUID().toString().replace("-", "")}_${codec}_16000_1_fs${frameSize}_$startEpochSeconds.bin"
+    private val fileName = "audio_omimobilebatch${fileToken}_${codec}_16000_1_fs${frameSize}_$startEpochSeconds.bin"
     private val batchDevice = "omimobilebatch${fileName.substringAfter("audio_omimobilebatch").substringBefore('_')}"
     private val audio = File(directory, fileName)
     private val journal = File(directory, "$fileName.batch-journal")
@@ -58,6 +59,7 @@ internal class AndroidBackgroundBatchJournal(
         require(ownerUid.isNotBlank())
         require(recordingSessionId.isNotBlank())
         require(deviceId.isNotBlank())
+        require(fileToken.matches(Regex("[0-9a-f]{32}"))) { "Invalid batch journal token: $fileToken" }
     }
 
     val file: File get() = audio

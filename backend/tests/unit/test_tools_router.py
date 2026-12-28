@@ -96,6 +96,7 @@ _SYS_MODULE_NAMES = [
     "database._client",
     "database.redis_db",
     "database.auth",
+    "database.conversation_markers",
     "database.conversations",
     "database.users",
     "database.memories",
@@ -134,6 +135,8 @@ _SYS_MODULE_NAMES = [
     "utils.task_intelligence",
     "utils.task_intelligence.task_source_validation",
     "utils.other",
+    "utils.other.list_budget",
+    "utils.action_item_visibility",
     "utils.other.endpoints",
     "utils.memory",
     "utils.memory.chat_memory_adapter",
@@ -177,6 +180,9 @@ sys.modules["database.auth"].get_user_name = MagicMock(return_value="Test User")
 
 # Stub database packages
 _stub_package("database")
+markers = _stub_module("database.conversation_markers")
+markers.BATCH_READ_SECONDS = 2
+markers.deleted_ids = lambda *args, **kwargs: set()
 # Let the real task source validator import the storage-neutral exception.
 _stub_package("database.ports").__path__ = [str(BACKEND_DIR / "database" / "ports")]
 sys.modules["database._client"].db = MagicMock()
@@ -234,6 +240,7 @@ lexical_recall_stub.conversation_missing_words = MagicMock(return_value=[])
 lexical_recall_stub.keyword_result_header = lambda query, count, missing: f"{count} keyword matches"
 direct_transcript_svc.search_saved_transcripts_text = MagicMock(return_value="Direct transcript search result")
 _stub_package("utils.other")
+_stub_module("utils.other.list_budget").ListReadBudget = object
 _stub_package("utils.memory")
 transcript_for_llm_stub = _stub_module("utils.conversations.transcript_for_llm")
 transcript_for_llm_stub.owner_safe_transcript_segments = lambda segments, **_kwargs: (list(segments), "")

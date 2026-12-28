@@ -12266,6 +12266,7 @@
     "homeTakingLonger": "Traje dulje nego obično",
     "homeFinishingOpensWhenReady": "Otvorit će se čim bude spreman",
     "activityOnThisPhone": "Na ovom telefonu",
+    "activityUnlinkedRecordings": "{count, plural, one{Nismo uspjeli utvrditi kojim je računom napravljena {count} snimka na ovom telefonu. Ostaje na telefonu.} few{Nismo uspjeli utvrditi kojim su računom napravljene {count} snimke na ovom telefonu. Ostaju na telefonu.} many{Nismo uspjeli utvrditi kojim je računom napravljeno {count} snimki na ovom telefonu. Ostaju na telefonu.} other{Nismo uspjeli utvrditi kojim je računom napravljeno {count} snimki na ovom telefonu. Ostaju na telefonu.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 snimka, pohranjena samo na ovom telefonu} other{{count} snimki, pohranjeno samo na ovom telefonu}}",
     "activityTranscribeAll": "Transkribiraj sve",
     "homeRowCouldNotFinish": "Nije moguće završiti „{title}“",
@@ -12960,5 +12961,9 @@
     "pendantButtonTestStatus": "Webhook je vratio {code}",
     "pendantButtonTestRateLimited": "Previše testova. Pričekaj minutu i pokušaj ponovno.",
     "pendantButtonTestFailed": "Slanje testa nije uspjelo. Pokušaj ponovno.",
-    "updatePaymentMethod": "Ažuriraj način plaćanja"
+    "updatePaymentMethod": "Ažuriraj način plaćanja",
+    "storageDeleteAllUnconfirmedNote": "Audio bez potvrđene sigurnosne kopije ({duration}) može se trajno izgubiti.",
+    "exportIncomplete": "Omi nije mogao uključiti sve podatke. Nijedna datoteka nije podijeljena.",
+    "exportSaveFailed": "Nije moguće spremiti izvoz na ovaj uređaj. Provjeri dostupan prostor za pohranu i pokušaj ponovno.",
+    "syncInvalidFile": "Omi nije mogao učitati datoteku u ovom formatu. Za pomoć kontaktiraj podršku."
 }

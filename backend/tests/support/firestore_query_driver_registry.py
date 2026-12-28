@@ -118,6 +118,12 @@ def _seed(path: str, data: dict):
     return apply
 
 
+def _seed_folder_move(client, combo, trial):
+    for cid in ('conv-1', 'conv-2'):
+        client.documents[f'users/{UID}/conversations/{cid}'] = {'id': cid, 'discarded': False, 'folder_id': None}
+    client.documents[f'users/{UID}/folders/folder-1'] = {'id': 'folder-1', 'name': 'Folder'}
+
+
 def _queue_conversation_scan_pages(client, combo, trial):
     """One full batch page then an empty one, forcing a ``start_after`` cursor."""
     snapshot = client.snapshot(
@@ -232,8 +238,9 @@ BODY_DIGEST = {
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     # Re-reviewed (SCA-7909): the execution pass takes rows from _execution_candidates, which pages
     # due_jobs past rows outside the reason restriction or owner share; census in late_sweep_backlog.
-    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': '96f69e9b63abfde27fc39a9c05af8e80e7ab9895d0d1e4a0e6b48efab336a02d',
-    'database.batch_privacy_late_sweeps._execution_candidates': '11fb23ce3fa9bc98e89887537dd403df0a0516036d46951da267ac018242d283',
+    # Re-reviewed (SCA-6348 dead heads): only the admission predicate and a mode flag changed; same queries.
+    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': 'e409a46d2c87b654416585d5c629364e107c62fddb136d12343224254bc70be7',
+    'database.batch_privacy_late_sweeps._execution_candidates': 'd778979194081f0610d32512d176d57491a2f126edb9c1383bc405cebb8e5aaa',
     'database.batch_privacy_late_sweeps._count': '1d0f2a0724be87826c3ced23fce12e569cf1a17c43ca51477bafd80dfd676d19',
     'database.batch_privacy_late_sweeps._publish_backlog': '1978babe750f3a00173df5669bac7734854d37074b40cc7028d0f3bf2d785241',
     'database.batch_pipeline_conversation_purge_scans.run_job': 'c8c4b99c1205b380259f79e63b74795be0b0cf43c0f5845e7161879d17f001ee',
@@ -559,6 +566,7 @@ _add(
 _add(DriverEntry('database.delayed_purge_queue.started_rows'))
 _add(DriverEntry('database.delayed_purge_queue.leased_rows', base={'now': T0}))
 _add(DriverEntry('database.delayed_purge_queue.due_count', base={'now': T0}))
+_add(DriverEntry('database.delayed_purge_queue.future_start_count', base={'cutoff': T0}))
 _add(DriverEntry('database.delayed_purge_queue.due_rows', base={'now': T0}, neutrals={'limit': _LIMIT}))
 
 
@@ -1865,9 +1873,21 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.conversation_markers.list_visibility',
+        base={'uid': UID, 'ids': ['card-1', 'card-2']},
+    )
+)
+_add(
+    DriverEntry(
         'database.conversation_markers.deleted_ids',
         base={'uid': UID, 'ids': [f'card-{i}' for i in range(12)]},
+        domains={'compact': [False, True]},
+        setup=lambda client, combo, trial: client.queue_results(
+            [client.snapshot(f'users/{UID}/deleted_conversations/card-1', {'id': 'card-1'})]
+        ),
         neutrals={
+            'merged': (None, 'only projects extra fields on the same document IDs'),
+            'reserve': (None, 'composer read allowance and timeout only'),
             'timeout_limit': (2.0, 'per-attempt timeout only; same query'),
             'read_deadline': (None, 'bounds transcript RPCs only'),
             'batch_get': (False, 'point reads need no query index'),
@@ -2478,6 +2498,7 @@ _add(
     DriverEntry(
         'database.folders.bulk_move_conversations_to_folder',
         base={'uid': UID, 'conversation_ids': ['conv-1', 'conv-2'], 'folder_id': 'folder-1'},
+        setup=_seed_folder_move,
     )
 )
 _add(
@@ -2508,13 +2529,13 @@ _add(
     )
 )
 _add(DriverEntry('database.folders.get_folder_by_category_mapping', base={'uid': UID, 'category_mapping': 'cat-1'}))
-_add(DriverEntry('database.folders.get_folders', base={'uid': UID}))
+_add(DriverEntry('database.folders.get_folders', base={'uid': UID}, neutrals={'budget': _BUDGET}))
 _add(DriverEntry('database.folders.initialize_system_folders', base={'uid': UID}))
 _add(
     DriverEntry(
         'database.folders.move_conversation_to_folder',
         base={'uid': UID, 'conversation_id': 'conv-1', 'folder_id': 'folder-1'},
-        setup=_seed(f'users/{UID}/conversations/conv-1', {'folder_id': None}),
+        setup=_seed_folder_move,
     )
 )
 _add(DriverEntry('database.folders.update_folder_conversation_count', base={'uid': UID, 'folder_id': 'folder-1'}))
@@ -2526,9 +2547,13 @@ _PORT_MUTATION = (None, 'dormant receipt id; point-document IO only, no query fi
 _PORT_REVISION = (None, 'dormant document revision guard; no query filter change')
 _add(
     DriverEntry(
-        'database.folders.FirestoreFolders.list',
+        'database.folders.FirestoreFolders.list_with_budget',
         base={'self': _FOLDER_SELF},
-        neutrals={'limit': _LIMIT_OPT, 'cursor': (None, 'opaque keyset cursor; first-page query shape')},
+        neutrals={
+            'limit': _LIMIT_OPT,
+            'cursor': (None, 'opaque keyset cursor; first-page query shape'),
+            'budget': _BUDGET,
+        },
     )
 )
 _add(
@@ -2559,7 +2584,7 @@ _add(
     CoveredByEntry(
         'database.folders.FirestoreFolders._stream',
         covered_by=(
-            'database.folders.FirestoreFolders.list',
+            'database.folders.FirestoreFolders.list_with_budget',
             'database.folders.FirestoreFolders.create',
             'database.folders.FirestoreFolders.conversations_in_folder',
         ),
@@ -2961,6 +2986,7 @@ _add(
             'limit': _LIMIT,
             'offset': _OFFSET,
             'budget': _BUDGET,
+            'marker_timeout_limit': (None, 'optional marker RPC timeout; no query filter effect'),
             'hide_home': (False, 'python list predicate; no query effect'),
             'kind': (None, 'python list predicate; no query effect'),
         },
@@ -2980,6 +3006,7 @@ _add(
         neutrals={
             'limit': _LIMIT,
             'budget': _BUDGET,
+            'marker_timeout_limit': (None, 'optional marker RPC timeout; no query filter effect'),
             'hide_home': (False, 'python list predicate; no query effect'),
             'kind': (None, 'python list predicate; no query effect'),
         },

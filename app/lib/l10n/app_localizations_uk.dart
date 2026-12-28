@@ -16183,6 +16183,23 @@ class AppLocalizationsUk extends AppLocalizations {
   String get activityOnThisPhone => 'На цьому телефоні';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count записів на цьому телефоні: не вдалося визначити, з якого облікового запису їх зроблено. Вони залишаються на телефоні.',
+      many:
+          '$count записів на цьому телефоні: не вдалося визначити, з якого облікового запису їх зроблено. Вони залишаються на телефоні.',
+      few:
+          '$count записи на цьому телефоні: не вдалося визначити, з якого облікового запису їх зроблено. Вони залишаються на телефоні.',
+      one:
+          '$count запис на цьому телефоні: не вдалося визначити, з якого облікового запису його зроблено. Він залишається на телефоні.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18450,4 +18467,20 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Оновити спосіб оплати';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Аудіо без підтвердженої резервної копії ($duration) може бути втрачено назавжди.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi не вдалося включити всі ваші дані. Файл не було надіслано.';
+
+  @override
+  String get exportSaveFailed =>
+      'Не вдалося зберегти експорт на цьому пристрої. Перевірте доступне сховище та спробуйте ще раз.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi не вдалося надіслати файл у цьому форматі. Зверніться по допомогу до служби підтримки.';
 }

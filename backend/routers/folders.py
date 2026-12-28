@@ -1,4 +1,5 @@
-from utils.conversations.layer import read_product as read_product_conversation
+from utils.conversations.retry_unreadable import retry_if_unreadable
+from utils.conversations.layer import read_live_product, read_product as read_product_conversation
 import logging
 
 from utils.observability import transcript_omissions
@@ -9,7 +10,8 @@ from typing import List, Optional
 from pydantic import ValidationError
 
 import database.folders as folders_db
-from database.conversation_markers import ConversationMarkersUnavailable
+from database import conversation_markers
+from database.conversation_markers import ConversationMarkersUnavailable, marker_ids
 from database.ports.folders import FolderUpdate
 import database.conversations as conversations_db
 from models.folder import (
@@ -189,10 +191,12 @@ def move_conversation_to_folder(
         if not folder:
             raise HTTPException(status_code=404, detail="Folder not found")
 
-    moved = folders_db.move_conversation_to_folder(uid, conversation_id, request.folder_id)
+    with retry_if_unreadable('conversation_visibility'):
+        moved = folders_db.move_conversation_to_folder(uid, conversation_id, request.folder_id)
     if moved is False:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    fresh_conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
+    with retry_if_unreadable('conversation_visibility'):
+        fresh_conversation = read_live_product(conversations_db.get_conversation, uid, conversation_id)
     if not fresh_conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return {"status": "ok", "conversation": media_disclosure.without_named_lines(fresh_conversation)}
@@ -207,20 +211,33 @@ def bulk_move_conversations(
     folder_id: str, request: BulkMoveConversationsRequest, uid: str = Depends(auth.get_current_user_uid)
 ):
     """Move multiple conversations to a folder."""
+    ids = list(dict.fromkeys(request.conversation_ids))
     folder = folders_db.get_folder(uid, folder_id)
     if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
 
     # Validate none of the conversations are locked or deleted
     history = history_gate.HistoryGate(uid)
-    for conv_id in request.conversation_ids:
-        conv = read_product_conversation(conversations_db.get_conversation, uid, conv_id)
-        if not conv or conv.get('deleted', False):
+    rows = [(cid, read_product_conversation(conversations_db.get_conversation, uid, cid)) for cid in ids]
+    with retry_if_unreadable('conversation_visibility'):
+        removed = conversation_markers.deleted_ids(
+            uid, (key for cid, row in rows if row for key in marker_ids(cid, row.get('id'))), compact=True
+        )
+    for conv_id, conv in rows:
+        if not conv or conv.get('deleted', False) or not removed.isdisjoint(marker_ids(conv_id, conv.get('id'))):
             raise HTTPException(status_code=404, detail=f"Conversation {conv_id} not found")
         if conv.get('is_locked', False):
             raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
         if history.hides(conv):
             raise history_gate.locked_error()
 
-    moved = folders_db.bulk_move_conversations_to_folder(uid, request.conversation_ids, folder_id)
+    with retry_if_unreadable('conversation_visibility'):
+        # Each move may also write its old folder's count, so a part stays below 500 writes.
+        moved = sum(
+            folders_db.bulk_move_conversations_to_folder(uid, ids[start : start + 240], folder_id)
+            for start in range(0, len(ids), 240)
+        )
+    if moved != len(ids):
+        # The apps apply the folder to the whole selection on success.
+        raise HTTPException(status_code=404, detail='Some conversations were not found')
     return {"status": "ok", "moved_count": moved}

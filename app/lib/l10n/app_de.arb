@@ -4792,6 +4792,7 @@
     "homeTakingLonger": "Dauert länger als gewöhnlich",
     "homeFinishingOpensWhenReady": "Öffnet sich, sobald sie bereit ist",
     "activityOnThisPhone": "Auf diesem Telefon",
+    "activityUnlinkedRecordings": "{count, plural, one{Wir konnten {count} Aufnahme auf diesem Telefon keinem Konto zuordnen. Sie bleibt auf dem Telefon.} few{Wir konnten {count} Aufnahmen auf diesem Telefon keinem Konto zuordnen. Sie bleiben auf dem Telefon.} many{Wir konnten {count} Aufnahmen auf diesem Telefon keinem Konto zuordnen. Sie bleiben auf dem Telefon.} other{Wir konnten {count} Aufnahmen auf diesem Telefon keinem Konto zuordnen. Sie bleiben auf dem Telefon.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 Aufnahme, nur auf diesem Telefon gespeichert} other{{count} Aufnahmen, nur auf diesem Telefon gespeichert}}",
     "activityTranscribeAll": "Alle transkribieren",
     "homeRowCouldNotFinish": "„{title}“ konnte nicht abgeschlossen werden",
@@ -5486,5 +5487,9 @@
     "pendantButtonTestStatus": "Webhook hat {code} zurückgegeben",
     "pendantButtonTestRateLimited": "Zu viele Tests. Warte eine Minute und versuch es erneut.",
     "pendantButtonTestFailed": "Test konnte nicht gesendet werden. Versuch es erneut.",
-    "updatePaymentMethod": "Zahlungsmethode aktualisieren"
+    "updatePaymentMethod": "Zahlungsmethode aktualisieren",
+    "storageDeleteAllUnconfirmedNote": "Audio ohne bestätigtes Backup ({duration}) kann dauerhaft verloren gehen.",
+    "exportIncomplete": "Omi konnte nicht alle Ihre Daten einschließen. Es wurde keine Datei geteilt.",
+    "exportSaveFailed": "Der Export konnte auf diesem Gerät nicht gespeichert werden. Prüfen Sie den verfügbaren Speicherplatz und versuchen Sie es erneut.",
+    "syncInvalidFile": "Omi konnte eine Datei in diesem Format nicht hochladen. Wenden Sie sich für Hilfe an den Support."
 }

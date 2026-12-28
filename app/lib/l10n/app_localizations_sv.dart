@@ -16164,6 +16164,23 @@ class AppLocalizationsSv extends AppLocalizations {
   String get activityOnThisPhone => 'På den här telefonen';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Vi kunde inte avgöra vilket konto som gjorde $count inspelningar på den här telefonen. De finns kvar på telefonen.',
+      many:
+          'Vi kunde inte avgöra vilket konto som gjorde $count inspelningar på den här telefonen. De finns kvar på telefonen.',
+      few:
+          'Vi kunde inte avgöra vilket konto som gjorde $count inspelningar på den här telefonen. De finns kvar på telefonen.',
+      one:
+          'Vi kunde inte avgöra vilket konto som gjorde $count inspelning på den här telefonen. Den finns kvar på telefonen.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18429,4 +18446,19 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Uppdatera betalningsmetod';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Ljud utan en bekräftad säkerhetskopia ($duration) kan gå förlorat för alltid.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi kunde inte inkludera alla dina data. Ingen fil delades.';
+
+  @override
+  String get exportSaveFailed =>
+      'Det gick inte att spara exporten på den här enheten. Kontrollera tillgängligt lagringsutrymme och försök igen.';
+
+  @override
+  String get syncInvalidFile => 'Omi kunde inte ladda upp en fil i det här formatet. Kontakta supporten för hjälp.';
 }

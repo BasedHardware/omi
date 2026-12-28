@@ -1,5 +1,7 @@
 """Owner-scoped decrypted reads; no writes or fixed planner retrieval."""
 
+from utils.action_item_visibility import task_visible, task_sources
+from database.conversation_sources import memory_conversation_ids
 from utils.conversations.layer import read_product as read_product_conversation
 from database.conversation_disclosure import UNMARKED
 from utils.conversations.media_disclosure import without_named_lines
@@ -83,8 +85,16 @@ def search_hydration_unavailable(error):
 
 def _marked(uid, key, raw, checked, budget=None):
     ids = [item for item in conversation_markers.marker_ids(key, raw.get('id')) if item not in checked]
+    return _marked_sources(uid, ids, budget)
+
+
+def _marked_sources(uid, ids, budget, task=None):
+    merged = set() if task is not None else None
     try:
-        return bool(ids and conversation_markers.deleted_ids(uid, ids, budget=budget, batch_get=True))
+        removed = (
+            conversation_markers.deleted_ids(uid, ids, budget=budget, batch_get=True, merged=merged) if ids else set()
+        )
+        return bool(removed) if task is None else not task_visible(task, removed, merged)
     except conversation_markers.ConversationMarkersUnavailable as error:
         if budget is None or not error.budget_or_timeout:
             raise
@@ -148,11 +158,14 @@ def read_record(uid, ref, *, control_cache=None, diagnostics=None, require_avail
     if collection == 'action_items':
         row = action_items.get_action_item(uid, key, **budget_kwargs)
         generation = control_cache['generation']
-        return row if row and row.get('account_generation', 0) == generation and not row.get('deleted') else None
+        if row and row.get('account_generation', 0) == generation and not row.get('deleted'):
+            return row if not _marked_sources(uid, task_sources(row), budget, row) else None
+        return None
     if collection == 'candidates':
         row = candidates.get_candidate(uid, key, **budget_kwargs)
         if row and row.account_generation == control_cache['generation'] and row.status.value == 'pending':
-            return row.model_dump(mode='python')
+            candidate = row.model_dump(mode='python')
+            return candidate if not _marked_sources(uid, task_sources(candidate), budget, candidate) else None
         return None
     if collection == 'people':
         row = users.get_person(uid, key, **budget_kwargs)
@@ -192,6 +205,9 @@ def _read_memory_record(uid, key, *, require_available=False, budget=None):
                 or canonical.tier == MemoryTier.archive
                 or (canonical.promotion or {}).get('user_review') is False
             ):
+                return None
+            sources = [key for key in memory_conversation_ids(canonical) if key]
+            if _marked_sources(uid, sources, budget):
                 return None
             policy = MemoryAccessPolicy.for_omi_chat(archive_capability=False)
             now = datetime.now(timezone.utc)

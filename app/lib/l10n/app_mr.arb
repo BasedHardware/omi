@@ -12266,6 +12266,7 @@
     "homeTakingLonger": "सामान्यपेक्षा जास्त वेळ लागत आहे",
     "homeFinishingOpensWhenReady": "तयार झाल्यावर लगेच उघडेल",
     "activityOnThisPhone": "या फोनवर",
+    "activityUnlinkedRecordings": "{count, plural, one{या फोनवरील {count} रेकॉर्डिंग कोणत्या खात्यातून केले ते समजले नाही. ते याच फोनवर राहील.} few{या फोनवरील {count} रेकॉर्डिंग कोणत्या खात्यातून केली ते समजले नाही. ती याच फोनवर राहतील.} many{या फोनवरील {count} रेकॉर्डिंग कोणत्या खात्यातून केली ते समजले नाही. ती याच फोनवर राहतील.} other{या फोनवरील {count} रेकॉर्डिंग कोणत्या खात्यातून केली ते समजले नाही. ती याच फोनवर राहतील.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 रेकॉर्डिंग, फक्त या फोनवर साठवले आहे} other{{count} रेकॉर्डिंग, फक्त या फोनवर साठवले आहेत}}",
     "activityTranscribeAll": "सर्व रेकॉर्डिंग ट्रान्सक्राइब करा",
     "homeRowCouldNotFinish": "“{title}” पूर्ण होऊ शकले नाही",
@@ -12960,5 +12961,9 @@
     "pendantButtonTestStatus": "Webhookने {code} परत केले",
     "pendantButtonTestRateLimited": "बरेच टेस्ट झाले. एक मिनिट थांबा आणि पुन्हा प्रयत्न करा.",
     "pendantButtonTestFailed": "टेस्ट पाठवता आला नाही. पुन्हा प्रयत्न करा.",
-    "updatePaymentMethod": "पेमेंट पद्धत अपडेट करा"
+    "updatePaymentMethod": "पेमेंट पद्धत अपडेट करा",
+    "storageDeleteAllUnconfirmedNote": "पुष्टीकृत बॅकअप नसलेला ऑडिओ ({duration}) कायमचा हरवू शकतो.",
+    "exportIncomplete": "Omi तुमचा सर्व डेटा समाविष्ट करू शकला नाही. कोणतीही फाइल शेयर केली गेली नाही.",
+    "exportSaveFailed": "या डिव्हाइसवर निर्यात सेव्ह करू शकली नाही. उपलब्ध स्टोरेज तपासा आणि पुन्हा प्रयत्न करा.",
+    "syncInvalidFile": "Omi या फॉरमॅटमधील फाइल अपलोड करू शकला नाही. मदतीसाठी सपोर्टशी संपर्क साधा."
 }

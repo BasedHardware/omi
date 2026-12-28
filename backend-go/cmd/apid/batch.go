@@ -21,6 +21,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/adminopstailstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/appsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
@@ -47,6 +48,8 @@ const registrySeriesBudget = 30_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
+	audioClients
+	appCatalog    *appsstore.Store
 	diagnostics   adminopstailstore.DeviceStorage
 	memoryReader  *memorystore.Product
 	jobs          *queue.Store
@@ -67,11 +70,12 @@ type batch struct {
 	deletions         *docstore.DeletionReader   // delete marks and cuts, for replays of partly purged uploads
 	primary           docstore.Config            // the plane docs reads, for the marker cache's key
 	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
-	redis             *redisx.Client
-	voiceRedis        *redisx.Client
+	redis, voiceRedis *redisx.Client
 	mcpIndex          *httpx.Client
+	addMCPUnreadable  func(float64)
 	redisRequired     bool
 	metrics           *prometheus.Registry
+	sampleSkipped     prometheus.Counter
 	flags             *edgestore.Flags
 	github            *githubreleases.Client
 	githubConfig      githubreleases.Config
@@ -148,6 +152,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		return nil, err
 	}
 	b.metrics = prometheus.NewRegistry()
+	b.registerSampleCounter()
 	var records func(method, pattern string) bool
 	if readOnlyRecordingOn(opt.mode, os.Getenv) {
 		if records, err = b.readOnlyRecording(); err != nil {
@@ -165,14 +170,14 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if err = b.openMarkers(); err != nil {
 		return nil, err
 	}
-	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: mcpScope(meter.Scope), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: captureScope(appScope(mcpScope(meter.Scope))), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: make([]byte, 32), QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}
 	// crypto/rand.Read always fills its buffer or terminates the process.
 	_, _ = rand.Read(cfg.LogSalt)
 	if err = b.configureProxies(&cfg, opt); err != nil {
 		return nil, err
 	}
-	server, err := apix.New(cfg, auth, b, b, b.metrics, clock.System{}, slog.Default())
+	server, err := apix.New(cfg, auth, appsstore.AppGate{Gate: b}, synchttp.InlineCoverage{Limiter: b}, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
 	}
@@ -210,12 +215,12 @@ func (a admitted) Tenant() string { return a.tenant }
 
 func (b *batch) configure(opts options) error {
 	for _, name := range opts.names {
-		// The read-only user-content selection serves just public shared recaps.
-		if name == "user-content" && opts.mode == ModeReadOnly {
+		// These read-only selections do not decode protected transcripts or profiles.
+		if opts.mode == ModeReadOnly && (name == "user-content" || name == "speakers") {
 			continue
 		}
 		switch name {
-		case synchttp.UploadName, userstail.MigrationName, "review", "chat-data", "chat-sessions", "conversations", "convwrite", "folders", "phone-calls", "screen-frames", "user-content":
+		case synchttp.UploadName, userstail.MigrationName, "conversation-entities", "entity-pages", "review", "chat-data", "chat-sessions", "conversations", "convwrite", "folders", "phone-calls", "screen-frames", "user-content", "speakers", "speakerstail":
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err
@@ -349,12 +354,17 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	}
 	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
 	b.docs, b.primary = docs, primary
+	syncFlags, err := b.openAudioClients(ctx, names)
+	if err != nil {
+		return err
+	}
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "speakers") || slices.Contains(names, "convwrite") || slices.Contains(names, "chat-data") || receipts {
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "conversation-entities") || slices.Contains(names, "entity-pages") || slices.Contains(names, "speakers") || slices.Contains(names, "speakerstail") || slices.Contains(names, "convwrite") || slices.Contains(names, "chat-data") || syncFlags || receipts {
 		if err = b.openFlags(ctx, emulator, receipts); err != nil {
 			return err
 		}
 	}
+	b.configurePlaybackHistory()
 	return b.configureRegistryAuth(ctx, auth, names, project)
 }
 
@@ -381,12 +391,11 @@ func (b *batch) configureAuth(auth apix.Authenticators, project string) error {
 			return err
 		}
 	}
-	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = registryAdmin{admin}, admin
+	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = appsstore.AdminAuth{Admin: registryAdmin{admin}}, admin
 	return nil
 }
 
-// The desktop release endpoint declares secret-key as a required FastAPI header.
-type registryAdmin struct{ apix.Authenticator }
+type registryAdmin struct{ apix.Authenticator } // Desktop releases require the secret-key header.
 
 func (a registryAdmin) Authenticate(ctx context.Context, class apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
 	if in.Path("release_id") != "" && len(in.HeaderValues("Secret-Key")) == 0 {
@@ -399,26 +408,6 @@ type denyAdmin struct{}
 
 func (denyAdmin) Authenticate(context.Context, apix.AuthClass, apix.Input) (apix.Principal, *apix.Error) {
 	return apix.Principal{}, &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: "Unauthorized"}
-}
-
-type firebaseVerifier struct{ v *firebaseauth.Verifier }
-
-func (f firebaseVerifier) Authenticate(ctx context.Context, _ apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
-	authorization := in.Header("Authorization")
-	if authorization == "" {
-		return apix.Principal{}, &apix.Error{Status: http.StatusUnauthorized, Reason: apix.ReasonUnauthenticated, Detail: "Authorization header not found"}
-	}
-	scheme, token, ok := strings.Cut(authorization, " ")
-	if len(in.HeaderValues("Authorization")) == 1 && ok && strings.EqualFold(scheme, "Bearer") && token != "" {
-		uid, err := f.v.Verify(ctx, token)
-		if err == nil {
-			return apix.Principal{Tenant: uid}, nil
-		}
-		if errors.Is(err, firebaseauth.ErrKeysUnavailable) {
-			return apix.Principal{}, &apix.Error{Status: 503, Reason: apix.ReasonAuthUnavailable, Detail: "Authorization temporarily unavailable"}
-		}
-	}
-	return apix.Principal{}, &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: "Invalid authorization token"}
 }
 
 func (b *batch) Status(ctx context.Context, tenant string) (apix.Marker, error) {

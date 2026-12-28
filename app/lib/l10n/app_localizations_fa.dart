@@ -16147,6 +16147,19 @@ class AppLocalizationsFa extends AppLocalizations {
   String get activityOnThisPhone => 'روی این گوشی';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'مشخص نشد $count ضبط روی این گوشی با کدام حساب انجام شده‌اند. روی همین گوشی می‌مانند.',
+      many: 'مشخص نشد $count ضبط روی این گوشی با کدام حساب انجام شده‌اند. روی همین گوشی می‌مانند.',
+      few: 'مشخص نشد $count ضبط روی این گوشی با کدام حساب انجام شده‌اند. روی همین گوشی می‌مانند.',
+      one: 'مشخص نشد $count ضبط روی این گوشی با کدام حساب انجام شده است. روی همین گوشی می‌ماند.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18400,4 +18413,18 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'به‌روزرسانی روش پرداخت';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'صدای بدون نسخه پشتیبان تأییدشده ($duration) ممکن است برای همیشه از دست برود.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi نتوانست همه داده‌های شما را بگنجاند. هیچ فایلی به اشتراک گذاشته نشد.';
+
+  @override
+  String get exportSaveFailed => 'ذخیره خروجی در این دستگاه انجام نشد. فضای موجود را بررسی کنید و دوباره تلاش کنید.';
+
+  @override
+  String get syncInvalidFile => 'Omi نتوانست فایلی با این قالب را بارگذاری کند. برای راهنمایی با پشتیبانی تماس بگیرید.';
 }

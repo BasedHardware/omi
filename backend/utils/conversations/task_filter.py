@@ -8,6 +8,7 @@ import os
 import time
 from typing import Any, Awaitable, Callable, Optional, TypedDict
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations import is_visible_conversation
 from models.conversation_tasks import TaskConversationPageRequest
 from utils.conversation_page_cursor import query_scope
@@ -148,6 +149,8 @@ async def task_conversation_page(
                 source_next: Optional[_Position] = {'page': page + 1, 'offset': 0} if more else None
             else:
                 source, more = await browse_page(position['after'] if position and 'after' in position else None, scope)
+                if budget.visibility_incomplete:
+                    source = source[: budget.visibility_checked_rows]
                 candidates = [({'after': after}, row) for after, row in source]
                 source_next = {'after': source[-1][0]} if source and more else None
             budget.check()
@@ -178,12 +181,15 @@ async def task_conversation_page(
                             'next_cursor': _encode(next_position, scope) if next_position else None,
                             'partial': False,
                         }
+            if budget.visibility_incomplete:
+                break
             next_position = source_next
             if source_next is None:
                 return {'items': items, 'next_cursor': None, 'partial': False}
             position = source_next
-    except (ListReadBudgetExhausted, TimeoutError):
-        if next_position is None or (next_position == initial_position and not items):
-            # No proven raw progress: retry is honest, an empty success is not.
-            raise TaskFilterUnavailable('task filter could not advance within its read budget')
-        return {'items': items, 'next_cursor': _encode(next_position, scope), 'partial': True}
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, TimeoutError):
+        pass
+    if next_position is None or (next_position == initial_position and not items):
+        # No proven raw progress: retry is honest, an empty success is not.
+        raise TaskFilterUnavailable('task filter could not advance within its read budget')
+    return {'items': items, 'next_cursor': _encode(next_position, scope), 'partial': True}

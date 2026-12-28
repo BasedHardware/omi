@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
+import '../support/custody_test_helpers.dart' show nativeReceipt;
 import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/sync_job_cancel.dart';
@@ -86,6 +87,40 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     await dir.delete(recursive: true);
+  });
+
+  test('partial failure paces exhausted files across network reset and restart without releasing audio', () async {
+    SharedPreferencesUtil().uid = 'owner';
+    final sync = LocalWalSyncImpl(
+      _Listener(),
+      now: () => now,
+      persistWals: (_) async {},
+      jobStatusFetcher: (_) async => SyncJobFetch(
+          syncJobFetchOutcomeForStatusCode(200),
+          SyncJobStatusResponse.fromJson({
+            'job_id': 'job-1',
+            'status': 'partial_failure',
+            'total_segments': 2,
+            'processed_segments': 2,
+            'successful_segments': 1,
+            'failed_segments': 1,
+          })),
+    );
+    final wal = pending(1)..retryCount = walMaxAutoRetries - 1;
+    final sibling = pending(2)..jobId = wal.jobId;
+    sync.testWals = [wal, sibling];
+    await sync.reconcileUploadedWals();
+    expect(wal.status, WalStatus.miss);
+    expect(sibling.status, WalStatus.miss);
+    expect(await sync.resetExhaustedAutoRetries(), 1);
+    final restored = Wal.fromJson(wal.toJson());
+    final seconds = now.millisecondsSinceEpoch ~/ 1000;
+    expect(isAutoUploadEligible(restored, nowSeconds: seconds), isFalse);
+    expect(isAutoUploadEligible(sibling, nowSeconds: seconds), isTrue);
+    expect(isAutoUploadEligible(restored, nowSeconds: seconds + 1800), isTrue);
+    restored.prepareManualRetry();
+    expect(isAutoUploadEligible(restored, nowSeconds: seconds), isTrue);
+    expect(restored.status, WalStatus.miss);
   });
 
   test('reconnect wakes join one pass and completed passes are spaced, including transient retry', () async {
@@ -993,6 +1028,7 @@ void main() {
     const name = 'audio_omibatchphoneauto_opus_fs320_16000_1_fs320_1720000001.bin';
     await File('${dir.path}/$name').writeAsBytes([4, 0, 0, 0, 1, 2, 3, 4]);
     SharedPreferencesUtil().uid = 'owner';
+    await nativeReceipt(File('${dir.path}/$name'));
     await SharedPreferencesUtil().saveString('batchAudioDir', dir.path);
     await SharedPreferencesUtil().saveString('localRecordingJobs', jsonEncode({name: 'expired'}));
     var uploads = 0;
@@ -1034,6 +1070,7 @@ void main() {
     const name = 'audio_omibatchphone_opus_16000_1_fs320_1720000001.bin';
     await File('${dir.path}/$name').writeAsBytes([1, 0, 0, 0, 5]);
     SharedPreferencesUtil().uid = 'owner';
+    await nativeReceipt(File('${dir.path}/$name'));
     await SharedPreferencesUtil().saveString('batchAudioDir', dir.path);
     await SharedPreferencesUtil().saveString('localRecordingJobs', jsonEncode({name: 'phone-job'}));
     var requests = 0;

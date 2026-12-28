@@ -45,7 +45,9 @@ bool sendableFromPhone(LocalRecording r, {required bool onDeviceActive, required
 /// old), the header offers Download all: the phone's one audio export, which also saves the
 /// owner_unknown files on this phone (REQ-004), including when there are no rows.
 class OnThisPhoneSection extends StatefulWidget {
-  const OnThisPhoneSection({super.key});
+  const OnThisPhoneSection({super.key, this.unlinked = 0});
+
+  final int unlinked;
 
   /// Whether the section draws anything.
   static bool hasContent(LocalRecordingsProvider? recordings) =>
@@ -111,7 +113,7 @@ class _OnThisPhoneSectionState extends State<OnThisPhoneSection> {
     final provider = context.watch<LocalRecordingsProvider?>();
     if (provider == null) return const SizedBox.shrink();
     final recordings = onThisPhoneRecordings(provider.recordings);
-    if (recordings.isEmpty && !provider.hasOwnerUnknownAudio) return const SizedBox.shrink();
+    if (recordings.isEmpty && !provider.hasOwnerUnknownAudio && widget.unlinked == 0) return const SizedBox.shrink();
     final l = context.l10n;
     final onDevice = OnDeviceTranscriptionController.instance.isActive;
     final sendable = [
@@ -130,6 +132,11 @@ class _OnThisPhoneSectionState extends State<OnThisPhoneSection> {
             style: OmiType.footnote
                 .copyWith(fontWeight: FontWeight.w600, color: OmiColors.textSecondary, letterSpacing: 0.4),
           ),
+          if (widget.unlinked > 0)
+            Text(
+              l.activityUnlinkedRecordings(widget.unlinked),
+              style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+            ),
           if (recordings.isNotEmpty)
             Text(
               l.activityOnThisPhoneSummary(recordings.length),

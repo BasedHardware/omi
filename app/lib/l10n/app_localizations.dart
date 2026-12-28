@@ -28419,6 +28419,12 @@ abstract class AppLocalizations {
   /// **'On this phone'**
   String get activityOnThisPhone;
 
+  /// Count only. Older recordings without a verified account stay on the phone.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{We couldn\'t tell which account made {count} recording on this phone. It stays on this phone.} few{We couldn\'t tell which account made {count} recordings on this phone. They stay on this phone.} many{We couldn\'t tell which account made {count} recordings on this phone. They stay on this phone.} other{We couldn\'t tell which account made {count} recordings on this phone. They stay on this phone.}}'**
+  String activityUnlinkedRecordings(int count);
+
   /// Line under the 'On this phone' header in Activity: how many recordings exist only on this phone (the audio has not reached Omi's servers yet). {count} is how many.
   ///
   /// In en, this message translates to:
@@ -32114,6 +32120,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Update payment method'**
   String get updatePaymentMethod;
+
+  /// Warning before deleting all phone recordings. Duration is a compact time such as 2h.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio without a confirmed backup ({duration}) may be lost permanently.'**
+  String storageDeleteAllUnconfirmedNote(String duration);
+
+  /// A data export was incomplete and cannot be shared.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi couldn’t include all your data. No file was shared.'**
+  String get exportIncomplete;
+
+  /// Saving an exported file failed on the device.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t save the export on this device. Check available storage and try again.'**
+  String get exportSaveFailed;
+
+  /// Offline recording sync encountered an invalid local file. Trying again cannot change the format.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi couldn’t upload a file in this format. Contact support for help.'**
+  String get syncInvalidFile;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

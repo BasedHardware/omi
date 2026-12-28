@@ -1,5 +1,6 @@
 """Durable, idempotent conversation mutations for offline-capable clients."""
 
+from database import conversation_markers
 import copy
 import hashlib
 import json
@@ -136,9 +137,8 @@ def apply_conversation_sync_mutation(
     a document's old ``update_time`` when an update changes no values.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    conversation_ref = (
-        client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
-    )
+    owner = client.collection('users').document(uid)
+    conversation_ref = owner.collection(conversations_collection).document(conversation_id)
     receipt_ref = conversation_ref.collection(_RECEIPTS_COLLECTION).document(_receipt_id(client_mutation_id))
     fingerprint = _fingerprint(base_revision, operation)
     replayed = False
@@ -152,6 +152,8 @@ def apply_conversation_sync_mutation(
         conversation_snapshot = conversation_ref.get(transaction=transaction)
         current = (conversation_snapshot.to_dict() or {}) if getattr(conversation_snapshot, 'exists', False) else {}
         # Before the receipt: an earlier answer holds the title too.
+        if conversation_markers.deleted_in(transaction, owner, conversation_id, current.get('id')):
+            raise ConversationMutationNotFoundError(conversation_id)
         if not current or current.get('deleted') or is_pre_pairing_quarantined(current):
             raise ConversationMutationNotFoundError(conversation_id)
         shown = without_named_lines(current)

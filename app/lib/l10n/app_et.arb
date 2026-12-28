@@ -4792,6 +4792,7 @@
     "homeTakingLonger": "Võtab tavapärasest rohkem aega",
     "homeFinishingOpensWhenReady": "Avaneb niipea, kui see on valmis",
     "activityOnThisPhone": "Selles telefonis",
+    "activityUnlinkedRecordings": "{count, plural, one{Me ei tuvastanud, millise kontoga tehti selles telefonis {count} salvestis. See jääb telefoni.} few{Me ei tuvastanud, millise kontoga tehti selles telefonis {count} salvestist. Need jäävad telefoni.} many{Me ei tuvastanud, millise kontoga tehti selles telefonis {count} salvestist. Need jäävad telefoni.} other{Me ei tuvastanud, millise kontoga tehti selles telefonis {count} salvestist. Need jäävad telefoni.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 salvestis, mis on ainult selles telefonis} other{{count} salvestist, mis on ainult selles telefonis}}",
     "activityTranscribeAll": "Transkribeeri kõik",
     "homeRowCouldNotFinish": "Vestlust „{title}“ ei õnnestunud lõpetada",
@@ -5486,5 +5487,9 @@
     "pendantButtonTestStatus": "Webhook tagastas {code}",
     "pendantButtonTestRateLimited": "Liiga palju teste. Oodake minut ja proovige uuesti.",
     "pendantButtonTestFailed": "Testi ei õnnestunud saata. Proovige uuesti.",
-    "updatePaymentMethod": "Uuenda makseviisi"
+    "updatePaymentMethod": "Uuenda makseviisi",
+    "storageDeleteAllUnconfirmedNote": "Audio ilma kinnitatud varukoopiata ({duration}) võib jäädavalt kaduda.",
+    "exportIncomplete": "Omi ei saanud kõiki andmeid kaasata. Ühtegi faili ei jagatud.",
+    "exportSaveFailed": "Ekspordi salvestamine sellesse seadmesse ebaõnnestus. Kontrollige saadaolevat salvestusruumi ja proovige uuesti.",
+    "syncInvalidFile": "Omi ei saanud sellises vormingus faili üles laadida. Abi saamiseks võtke ühendust toega."
 }

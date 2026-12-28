@@ -288,6 +288,51 @@ void main() {
       expect(StorageAmounts.of(rows).uploadedSeconds, synced.seconds);
     });
 
+    test('ring receipts are all-only targets and contribute no playable audio', () {
+      final markers = [
+        for (final status in [WalStatus.synced, WalStatus.miss])
+          wal(status, seconds: 600)..filePath = 'custody_empty_receipt.ring-empty',
+      ];
+      final amounts = StorageAmounts.of(markers);
+      expect(amounts.allCount, 2);
+      expect(amounts.allSeconds, 0);
+      expect(amounts.unconfirmedCount, 2);
+      expect(amounts.unconfirmedSeconds, 0);
+      final raw = wal(WalStatus.synced)..filePath = 'custody_empty_${'a' * 64}.ring-empty';
+      final empty = wal(WalStatus.synced)..filePath = 'custody_empty_01234567-89ab-4cde-8abc-0123456789ab.ring-empty';
+      expect(StorageAmounts.of([empty]).unconfirmedCount, 0);
+      expect(StorageAmounts.of([raw]).unconfirmedCount, 1);
+      expect(amounts.unuploadedCount, 0);
+      expect(amounts.uploadedCount, 0);
+      for (final scope in StorageClearScope.values) {
+        expect(storageClearTargets(markers, scope), scope == StorageClearScope.all ? markers : isEmpty);
+      }
+      expect(StorageClearScope.notUploadedPhone.phonePendingFilter!(markers.last), isFalse);
+      expect(
+          verifyStorageClear(targets: markers, current: [], elapsed: Duration.zero, failed: false).deletedSeconds, 0);
+    });
+
+    test('cold history preserves saved backups and distinguishes unconfirmed originals from safe copies', () {
+      final backup = wal(WalStatus.miss, seconds: 120)
+        ..onDeviceOnly = true
+        ..conversationId = 'saved';
+      final unconfirmed = wal(WalStatus.synced, seconds: 900)..audioEvidence = WalAudioEvidence.transcriptOnly;
+      final confirmed = wal(WalStatus.synced, seconds: 180);
+      final warm = StorageAmounts.of([backup, wal(WalStatus.miss)]);
+      final cold = StorageAmounts.of([unconfirmed, confirmed, wal(WalStatus.uploadRejected)]);
+      for (final combined in [warm.plus(cold), cold.plus(warm)]) {
+        expect(combined.savedBackupCount, 1);
+        expect(combined.savedBackupSeconds, 120);
+        expect(combined.unconfirmedCount, 1);
+        expect(combined.unconfirmedSeconds, 900);
+        expect(combined.uploadedSeconds, 180);
+        expect(combined.unuploadedSeconds, 120);
+        expect(combined.allSeconds, 1320);
+      }
+      expect(storageClearTargets([backup, unconfirmed, confirmed], StorageClearScope.uploaded), [confirmed]);
+      expect(StorageAmounts.of([unconfirmed..seconds = 0]).unconfirmedCount, 1);
+    });
+
     test('amounts are hours by place, with the fresh pendant backlog when the ring row is unlisted', () {
       final amounts = StorageAmounts.of(
         [

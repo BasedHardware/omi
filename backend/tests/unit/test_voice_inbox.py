@@ -10,20 +10,21 @@ import subprocess
 import threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import FailedPrecondition, NotFound
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 import database.button_agents as button_agents_db
 import database.lead_agent as lead_agent_db
 import database.mcp_api_key as mcp_api_key_db
 import database.voice_inbox as voice_inbox_db
 import dependencies
-from database.voice_chat_wake import WaitUnavailable
+from database import voice_chat_wake
 from routers import api_key_management, voice_inbox as routes
 from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from tests.unit.fixtures.generic_firestore_fake import FakeDocumentReference, FakeFirestore, FakeQuery
@@ -539,7 +540,7 @@ def test_idle_wait_advances_the_cursor_so_it_stops_rereading_old_chat(client, db
     assert db.rows_read == voice_inbox_db.SCAN_LIMIT
 
 
-def test_wait_reports_live_wakes_capacity_and_lost_access(client, agent_key, monkeypatch):
+def test_wait_reports_live_wakes_capacity_and_lost_access(client, agent_key, monkeypatch, caplog):
     wait = AsyncMock(return_value=('200-0', ['m1']))
     monkeypatch.setattr(routes, 'wait_for_voice_inbox', wait)
     response = client.get('/v1/mcp/voice-inbox/wait')
@@ -551,11 +552,33 @@ def test_wait_reports_live_wakes_capacity_and_lost_access(client, agent_key, mon
         patch.setattr(routes, 'get_mcp_api_key_auth', revoked)
         assert client.get('/v1/mcp/voice-inbox/wait').status_code == 403
 
-    wait.side_effect = WaitUnavailable
+    wait.side_effect = voice_chat_wake.WaitUnavailable('instance_slots')
     busy = client.get('/v1/mcp/voice-inbox/wait')
     assert (busy.status_code, busy.headers['retry-after']) == (503, '5')
+    assert busy.json() == {'detail': 'Voice wake temporarily unavailable'}
+    assert [r.getMessage() for r in caplog.records if r.name == 'database.voice_chat_wake'] == [
+        'mcp_wait_unavailable route=voice-inbox reason=instance_slots exception=none'
+    ]
     assert client.get('/v1/mcp/voice-inbox/wait?wait_seconds=51').status_code == 422
     assert client.get('/v1/mcp/voice-inbox/wait?after=nope').status_code == 422
+
+
+def test_inbox_wait_recovers_a_timeout_and_attributes_duplicate_without_identifiers(client, monkeypatch, caplog):
+    redis = MagicMock()
+    stream = voice_chat_wake._inbox_stream(UID, KEY)
+    reader = redis.client.return_value.__aenter__.return_value
+    reader.xread.side_effect = [RedisTimeoutError(f'{UID} {KEY} {stream} 100-0'), [(stream, [('200-0', {'id': 'm1'})])]]
+    monkeypatch.setattr(voice_chat_wake, 'get_async_redis_client', AsyncMock(return_value=redis))
+    url = '/v1/mcp/voice-inbox/wait?after=100-0&wait_seconds=1'
+    assert client.get(url).json() == {'cursor': '200-0', 'message_ids': ['m1']}
+    assert reader.xread.await_count == 2
+
+    monkeypatch.setattr(voice_chat_wake, '_listening', {stream})
+    busy = client.get(url)
+    assert (busy.status_code, busy.headers['retry-after']) == (503, '5')
+    assert [r.getMessage() for r in caplog.records if r.name == 'database.voice_chat_wake'] == [
+        'mcp_wait_unavailable route=voice-inbox reason=duplicate_key exception=none'
+    ]
 
 
 def test_list_is_scoped_to_the_key_and_decrypts(client, db, agent_key):

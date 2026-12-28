@@ -16150,6 +16150,19 @@ class AppLocalizationsCs extends AppLocalizations {
   String get activityOnThisPhone => 'V tomto telefonu';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Neznáme účet, ze kterého bylo na tomto telefonu pořízeno $count nahrávek. Zůstávají v telefonu.',
+      many: 'Neznáme účet, ze kterého bylo na tomto telefonu pořízeno $count nahrávek. Zůstávají v telefonu.',
+      few: 'Neznáme účet, ze kterého byly na tomto telefonu pořízeny $count nahrávky. Zůstávají v telefonu.',
+      one: 'Neznáme účet, ze kterého byla na tomto telefonu pořízena $count nahrávka. Zůstává v telefonu.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18401,4 +18414,19 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Aktualizovat platební metodu';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Zvuk bez potvrzené zálohy ($duration) může být trvale ztracen.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi nemohl zahrnout všechna vaše data. Nebyl sdílen žádný soubor.';
+
+  @override
+  String get exportSaveFailed =>
+      'Export se na tomto zařízení nepodařilo uložit. Zkontrolujte dostupné úložiště a zkuste to prosím znovu.';
+
+  @override
+  String get syncInvalidFile => 'Omi nemohl nahrát soubor v tomto formátu. Pro pomoc kontaktujte podporu.';
 }

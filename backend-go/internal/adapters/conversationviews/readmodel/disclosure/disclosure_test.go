@@ -278,6 +278,70 @@ func TestNamedLine(t *testing.T) {
 	}
 }
 
+// TestAListedCardAsksForTheLinesItNames is a page's card, read without its lines. When it names a deleted one, by id or by
+// time, only the lines tell what stays.
+func TestAListedCardAsksForTheLinesItNames(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	lost := errors.New("synthetic")
+	lines := []any{map[string]any{"id": "s1", "start": 1.0, "end": 5.0, "text": "Synthetic."},
+		map[string]any{"id": "s2", "start": 20.0, "end": 25.0, "text": "Synthetic."}}
+	marks := map[string]map[string]any{"nothing": nil, "an id": {"conversation_id": "gone", "ids": []any{"s1"}},
+		"a time":        {"conversation_id": "gone", "start": at, "end": at.Add(10 * time.Second)},
+		"another's id":  {"conversation_id": "gone", "ids": []any{"s9"}},
+		"a time before": {"conversation_id": "gone", "start": at.Add(-time.Hour), "end": at.Add(-time.Minute)}}
+	for name, mark := range marks {
+		for _, recorded := range []bool{true, false} {
+			card := readmodel.Row{"id": "c", "started_at": at, "finished_at": at.Add(time.Minute), "updated_at": at,
+				"structured": map[string]any{"title": "Synthetic title"}}
+			docs := map[string]map[string]any{"": {"created_at": at.Add(-time.Hour)}}
+			if recorded {
+				card["v3_recording_ids"] = []any{"r0"}
+				docs["conversations/r0"] = map[string]any{"id": "r0", "recording": true,
+					"claims": []any{map[string]any{"conversation_id": "c", "start": at, "end": at.Add(time.Minute)}}}
+			}
+			if mark != nil {
+				card["v3_beside_unmarked"] = []any{mark}
+			}
+			asked := 0
+			view, err := OwnerPage(&memory{docs: docs}, owner).ProjectListed(card, func() ([]any, error) { asked++; return lines, nil })
+			cut, shown := name == "an id" || name == "a time", as[map[string]any](view["structured"])["title"]
+			if err != nil || asked == 0 != (mark == nil) || cut == (shown == "Synthetic title") {
+				t.Errorf("%s, recorded %v: asked %d, title %q, %v", name, recorded, asked, shown, err)
+			}
+			if left := as[[]any](view["transcript_segments"]); cut && (len(left) != 1 || as[map[string]any](left[0])["id"] != "s2") {
+				t.Errorf("%s, recorded %v: %d lines left", name, recorded, len(left))
+			}
+			if _, changed := card["transcript_segments"]; changed {
+				t.Errorf("%s, recorded %v: the stored row was changed", name, recorded)
+			}
+			_, err = OwnerPage(&memory{docs: docs}, owner).ProjectListed(card, func() ([]any, error) { return nil, lost })
+			if mark != nil != errors.Is(err, lost) {
+				t.Errorf("%s, recorded %v, lines lost: %v", name, recorded, err)
+			}
+		}
+	}
+}
+
+// TestAPageWithholdsWhatARecordingLost is a card with a recording that may no longer be shown, although its time lies
+// elsewhere: nobody can tell that the title says nothing of it.
+func TestAPageWithholdsWhatARecordingLost(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for _, erased := range []bool{true, false} {
+		claims := []any{map[string]any{"conversation_id": "c", "start": at, "end": at.Add(time.Minute)}}
+		docs := map[string]map[string]any{"": {"created_at": at.Add(-time.Hour)},
+			"conversations/r0": {"id": "r0", "recording": true, "claims": claims},
+			"conversations/r1": {"id": "r1", "recording": true, "claims": claims, "v3_audio_erased": erased,
+				"started_at": at.Add(-time.Hour), "finished_at": at.Add(-time.Minute)}}
+		card := readmodel.Row{"id": "c", "started_at": at, "finished_at": at.Add(time.Minute), "v3_recording_ids": []any{"r0", "r1"},
+			"structured": map[string]any{"title": "Synthetic title"}, "transcript_segments": []any{
+				map[string]any{"id": "s1", "start": 1.0, "end": 5.0, "text": "Synthetic."}}}
+		view, _, err := OwnerPage(&memory{docs: docs}, owner).Project(card)
+		if shown := as[map[string]any](view["structured"])["title"]; err != nil || erased == (shown == "Synthetic title") {
+			t.Errorf("erased %v: title %q, %v", erased, shown, err)
+		}
+	}
+}
+
 // TestAWordWhereTheCardEndsAndADeletedTimeBegins is a word at a single instant there. It goes, and the copy a client holds
 // is replaced, when the card itself names that time. A time that only the recording names does not reach it.
 func TestAWordWhereTheCardEndsAndADeletedTimeBegins(t *testing.T) {
@@ -322,6 +386,9 @@ func TestAWordWhereTheCardEndsAndADeletedTimeBegins(t *testing.T) {
 		}
 		if from := as[time.Time](shown["updated_at"]); c.lines == 1 && !from.Equal(c.from) {
 			t.Errorf("%s: from %v", c.name, from)
+		}
+		if paged, _, err := OwnerPage(&memory{docs: docs}, owner).Project(card); c.byTheCard && (errors.Is(err, ErrHidden) != (c.lines == 0) || len(as[[]any](paged["transcript_segments"])) != c.lines) {
+			t.Errorf("%s, on a page: %v, %v", c.name, paged["transcript_segments"], err)
 		}
 	}
 }

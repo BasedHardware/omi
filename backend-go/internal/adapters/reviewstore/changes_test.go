@@ -26,6 +26,7 @@ import (
 )
 
 type journalBench struct {
+	docs   *docstore.Store
 	store  *reviewstore.ChangesStore
 	after  map[string]func() // Runs when a read of this collection returned.
 	raw    docstoretest.Bench
@@ -65,6 +66,7 @@ func openJournal(t *testing.T) journalBench {
 	})
 	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
 	return journalBench{
+		docs:  docs,
 		store: reviewstore.NewChanges(docs, clock.Fixed{T: now}, journalTestSecret(), reviewstore.DreamAudience{}),
 		after: after, raw: raw, reads: reads, writes: writes, now: now,
 	}

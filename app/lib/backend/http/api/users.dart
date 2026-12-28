@@ -306,7 +306,8 @@ Future webhooksStatus({bool Function()? canSend, ApiExecutionSeams? execution}) 
   return null;
 }
 
-Future<bool> deleteAccount({String? reason, String? reasonDetails}) async {
+/// [onAccepted] gets the date of the deletion. Joining one that runs keeps its date, a new one after a restore has another.
+Future<bool> deleteAccount({String? reason, String? reasonDetails, void Function(DateTime? wipeAt)? onAccepted}) async {
   final hasFeedback = (reason != null && reason.isNotEmpty) || (reasonDetails != null && reasonDetails.isNotEmpty);
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/delete-account?grace=true',
@@ -317,8 +318,10 @@ Future<bool> deleteAccount({String? reason, String? reasonDetails}) async {
   if (response == null) return false;
   Logger.debug('deleteAccount response: ${response.body}');
   if (response.statusCode != 200) return false;
-  final data = wire.GeneratedUserStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-  return data.status == 'ok';
+  final json = jsonDecode(response.body) as Map<String, dynamic>;
+  if (wire.GeneratedUserStatusResponse.fromJson(json).status != 'ok') return false;
+  onAccepted?.call(DateTime.tryParse('${json['wipe_at']}'));
+  return true;
 }
 
 Future<bool> setRecordingPermission(bool value) async {
@@ -1179,6 +1182,7 @@ Future<bool> setMentorNotificationSettings(int frequency) async {
 Future<String?> exportUserDataToFile(
   String filePath, {
   void Function(int bytesReceived)? onProgress,
+  void Function(export_user_data.ExportDownloadFailure)? onFailure,
   Future<void>? abortTrigger,
   AuthSessionSnapshot? authorizationSnapshot,
   AuthService? authService,
@@ -1186,6 +1190,7 @@ Future<String?> exportUserDataToFile(
     export_user_data.exportUserDataToFile(
       filePath,
       onProgress: onProgress,
+      onFailure: onFailure,
       abortTrigger: abortTrigger,
       authorizationSnapshot: authorizationSnapshot,
       authService: authService,

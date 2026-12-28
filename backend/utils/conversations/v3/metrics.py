@@ -520,6 +520,14 @@ def observe_summary_wait(until, result):
 # below are written for every account and read by nothing but these series and offline comparisons.
 END_REQUESTED_FIELD = 'v3_end_requested_at'
 FIRST_TITLE_FIELD = 'v3_first_title_at'
+EARLY_NAME_CALLS = Counter('omi_conversations_v3_early_name_calls_total', 'Early name gateway attempts')
+EARLY_NAME_USD = Counter('omi_conversations_v3_early_name_usd_total', 'Luna cost from usage or the request ceiling')
+EARLY_NAME_DELAY = Histogram(
+    'omi_conversations_v3_early_name_delay_seconds',
+    'Seconds after the quiet deadline',
+    buckets=(1, 2, 5, 10, 20, 30, 60, 120, 300),
+)
+EARLY_NAME_TASKS = Counter('omi_conversations_v3_early_name_tasks_total', 'Early name tasks', ['outcome'])
 END_REQUEST_RESULTS = ('matched', 'missing')
 END_REQUEST_TO_SUMMARY = Histogram(
     'omi_conversations_v3_end_request_to_summary_seconds',
@@ -615,9 +623,9 @@ def _stored_title(row):
 def first_title_stamp(prior, write, now):
     """``{FIRST_TITLE_FIELD: now}`` for the write that gives a derived row its first valid title, else ``{}``.
 
-    ``prior`` is the stored row (empty for a new one) and ``write`` what is about to be stored over it. The
-    stamp is set once: a row that already holds the stamp, or already had a valid title, gets nothing, so a
-    row titled before this stamp existed stays without one. Backfilled rows are left alone. Pure.
+    ``prior`` is the stored row (empty for a new one) and ``write`` what is about to be stored over it. An
+    early name counts only when the finished card or an outline title replaces it. Never replace a stamp or backdate
+    an existing finished title. Backfilled rows are left alone.
     """
     if (
         write.get('v3_derived', prior.get('v3_derived')) is not True
@@ -627,7 +635,11 @@ def first_title_stamp(prior, write, now):
         return {}
     if write.get(FIRST_TITLE_FIELD) or prior.get(FIRST_TITLE_FIELD):
         return {}
-    if valid_title(_stored_title(prior)) or not valid_title(_stored_title(write)):
+    early = prior.get(policy.LIVE_TITLE_STATE) == 'published'
+    still_early = write.get(policy.LIVE_TITLE_STATE, 'published') == 'published'
+    if early and still_early and write.get('status', prior.get('status')) == 'in_progress':
+        return {}
+    if (not early and valid_title(_stored_title(prior))) or not valid_title(_stored_title(write)):
         return {}
     return {FIRST_TITLE_FIELD: now}
 

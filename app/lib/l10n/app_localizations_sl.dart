@@ -16177,6 +16177,22 @@ class AppLocalizationsSl extends AppLocalizations {
   String get activityOnThisPhone => 'Na tem telefonu';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Ni bilo mogoče ugotoviti, s katerim računom je nastalo $count posnetkov v tem telefonu. Ostanejo v telefonu.',
+      many:
+          'Ni bilo mogoče ugotoviti, s katerim računom je nastalo $count posnetkov v tem telefonu. Ostanejo v telefonu.',
+      few:
+          'Ni bilo mogoče ugotoviti, s katerim računom so nastali $count posnetki v tem telefonu. Ostanejo v telefonu.',
+      one: 'Ni bilo mogoče ugotoviti, s katerim računom je nastal $count posnetek v tem telefonu. Ostane v telefonu.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18434,4 +18450,19 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Posodobi način plačila';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Zvok brez potrjene varnostne kopije ($duration) je lahko trajno izgubljen.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi ni uspelo vključiti vseh vaših podatkov. Nobena datoteka ni bila deljena.';
+
+  @override
+  String get exportSaveFailed =>
+      'Izvoza ni bilo mogoče shraniti na tej napravi. Preverite razpoložljivi prostor za shranjevanje in poskusite ponovno.';
+
+  @override
+  String get syncInvalidFile => 'Omi ni uspelo naložiti datoteke v tem formatu. Za pomoč kontaktirajte podporo.';
 }

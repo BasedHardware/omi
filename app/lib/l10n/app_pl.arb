@@ -4827,6 +4827,7 @@
     "homeTakingLonger": "Trwa to dłużej niż zwykle",
     "homeFinishingOpensWhenReady": "Otworzy się, gdy tylko będzie gotowa",
     "activityOnThisPhone": "Na tym telefonie",
+    "activityUnlinkedRecordings": "{count, plural, one{Nie udało się ustalić, z którego konta wykonano {count} nagranie na tym telefonie. Pozostaje na telefonie.} few{Nie udało się ustalić, z którego konta wykonano {count} nagrania na tym telefonie. Pozostają na telefonie.} many{Nie udało się ustalić, z którego konta wykonano {count} nagrań na tym telefonie. Pozostają na telefonie.} other{Nie udało się ustalić, z którego konta wykonano {count} nagrań na tym telefonie. Pozostają na telefonie.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 nagranie, zapisane tylko na tym telefonie} other{{count} nagrań, zapisane tylko na tym telefonie}}",
     "activityTranscribeAll": "Transkrybuj wszystkie",
     "homeRowCouldNotFinish": "Nie udało się ukończyć „{title}”",
@@ -5521,5 +5522,9 @@
     "pendantButtonTestStatus": "Webhook zwrócił {code}",
     "pendantButtonTestRateLimited": "Za dużo testów. Odczekaj minutę i spróbuj ponownie.",
     "pendantButtonTestFailed": "Nie udało się wysłać testu. Spróbuj ponownie.",
-    "updatePaymentMethod": "Aktualizuj metodę płatności"
+    "updatePaymentMethod": "Aktualizuj metodę płatności",
+    "storageDeleteAllUnconfirmedNote": "Audio bez potwierdzonej kopii zapasowej ({duration}) może zostać trwale utracone.",
+    "exportIncomplete": "Omi nie mogło uwzględnić wszystkich Twoich danych. Żaden plik nie został udostępniony.",
+    "exportSaveFailed": "Nie udało się zapisać eksportu na tym urządzeniu. Sprawdź dostępną pamięć i spróbuj ponownie.",
+    "syncInvalidFile": "Omi nie mogło przesłać pliku w tym formacie. Skontaktuj się z pomocą techniczną."
 }

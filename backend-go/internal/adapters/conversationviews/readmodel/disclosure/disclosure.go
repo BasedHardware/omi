@@ -66,10 +66,11 @@ type Reader interface {
 
 // Cards answers for one owner within one snapshot.
 type Cards struct {
-	read    Reader
-	owner   string
-	sources map[string]source
-	user    map[string]any // the owner's document, once read
+	ownerPage bool
+	read      Reader
+	owner     string
+	sources   map[string]source
+	user      map[string]any // the owner's document, once read
 }
 
 // source is a stored recording (nil fields: none) and whether its own deletion marker exists.
@@ -83,6 +84,14 @@ func New(read Reader, owner string) *Cards {
 	return &Cards{read: read, owner: owner, sources: map[string]source{}}
 }
 
+// OwnerPage applies visible_cards(owner=True). The card carries the plan
+// decision, and its recordings are shared by the rows in this batch.
+func OwnerPage(read Reader, owner string) *Cards {
+	c := New(read, owner)
+	c.ownerPage = true
+	return c
+}
+
 // Allowed is media_disclosure.is_visible without the deletion marker, which the detail read
 // checks with the row: audio being erased, or a capture from before the owner's pairing, hides
 // the row.
@@ -90,7 +99,7 @@ func (c *Cards) Allowed(fields map[string]any) (bool, error) {
 	if truthy(fields["deleted"]) || truthy(fields["v3_audio_erased"]) || truthy(fields["v3_audio_purge_pending"]) {
 		return false, nil
 	}
-	return c.pairingAllows(fields)
+	return c.PairingAllows(fields)
 }
 
 // Project is project_card(owner=True) over a prepared row. It answers the row itself when all of
@@ -98,51 +107,91 @@ func (c *Cards) Allowed(fields map[string]any) (bool, error) {
 // cannot be verified, and ErrHidden when nothing is left. A reduced row is output only: nothing
 // stored about the whole card may be added to it.
 func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, err error) {
+	return c.project(row, true, nil)
+}
+
+// Shared requires reciprocal claims. A visitor cannot see the owner's fallback
+// text when a source is missing, or borrow time from another live card.
+func (c *Cards) Shared(row readmodel.Row) (readmodel.Row, error) {
+	card, _, err := c.project(row, false, nil)
+	return card, err
+}
+
+// ProjectListed asks for decoded lines when a source has unavailable time.
+// The caller loads them from the same snapshot as the masked card.
+func (c *Cards) ProjectListed(row readmodel.Row, load func() ([]any, error)) (readmodel.Row, error) {
+	card, _, err := c.project(row, true, load)
+	return card, err
+}
+
+func (c *Cards) project(row readmodel.Row, owner bool, load func() ([]any, error)) (readmodel.Row, bool, error) {
 	raw := row["v3_recording_ids"]
 	list, isList := raw.([]any)
 	if raw == nil || isList && len(list) == 0 {
-		return unrecorded(row)
+		return unrecorded(row, load)
 	}
 	cid, _ := validID(row["id"])
-	ids := make([]string, 0, len(list))
-	for _, item := range list {
-		id, ok := validID(item)
-		if !ok || id == cid {
-			return nil, false, ErrHidden
-		}
-		if !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
-	}
+	ids := recordingIDs(cid, list)
 	if len(ids) == 0 {
-		return nil, false, ErrHidden // not a list
+		return nil, false, ErrHidden
 	}
-	claims, err := c.gather(cid, ids, row)
+	claims, err := c.gather(cid, ids, row, owner)
 	if err != nil {
 		return nil, false, err
 	}
+	if load != nil && claims.withheld && len(claims.allowed) == 0 {
+		return nil, false, ErrHidden
+	}
+	if row, err = claims.spoken(row, load); err != nil {
+		return nil, false, err
+	}
+	if c.ownerPage && claims.clear(row) {
+		return row, false, nil
+	}
 	if claims.uncertain {
-		card, err = claims.ownerText(row)
+		if !owner {
+			return nil, false, ErrHidden
+		}
+		card, err := claims.ownerText(row)
 		return card, true, err
 	}
 	return claims.project(row)
 }
 
+// spoken is a listed card with its lines, when something was deleted that only they can tell: a line can extend beyond
+// the card's timestamps.
+func (c *claims) spoken(row readmodel.Row, load func() ([]any, error)) (readmodel.Row, error) {
+	if load == nil || len(c.removed) == 0 && len(c.named) == 0 {
+		return row, nil
+	}
+	lines, err := load()
+	if err != nil {
+		return nil, err
+	}
+	row = maps.Clone(row)
+	row["transcript_segments"] = lines
+	return row, nil
+}
+
 // unrecorded is project_card over a card without recordings. It is its own authority: only the lines it names itself are
 // taken from it. An id needs no clock for that.
-func unrecorded(row readmodel.Row) (readmodel.Row, bool, error) {
+func unrecorded(row readmodel.Row, load func() ([]any, error)) (readmodel.Row, bool, error) {
 	var own claims
 	own.leaveOut(row[unmarked])
+	row, err := own.spoken(row, load)
+	if err != nil {
+		return nil, false, err
+	}
 	rest, named := own.without(row)
 	switch {
 	case len(own.removed) == 0 && !named:
 		return row, false, nil
 	case len(own.removed) == 0:
-		card, err := shorter(row, as[[]any](rest["transcript_segments"]))
-		if at, dated := instant(row["updated_at"]); err == nil && dated {
+		card, cutErr := shorter(row, as[[]any](rest["transcript_segments"]))
+		if at, dated := instant(row["updated_at"]); cutErr == nil && dated {
 			card["updated_at"] = at
 		}
-		return card, true, err
+		return card, true, cutErr
 	}
 	card, err := interval(row["started_at"], row["finished_at"])
 	if err != nil {
@@ -155,9 +204,32 @@ func unrecorded(row readmodel.Row) (readmodel.Row, bool, error) {
 	return own.project(row)
 }
 
+func recordingIDs(cid string, list []any) []string {
+	ids := make([]string, 0, len(list))
+	for _, item := range list {
+		id, ok := validID(item)
+		if !ok || id == cid {
+			return nil
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// An owner page keeps the entire card if no unavailable time reaches it and it stores no line it names.
+func (c *claims) clear(row readmodel.Row) bool {
+	if _, named := c.without(row); named || c.withheld {
+		return false
+	}
+	card, ok := bounds(row)
+	return len(c.removed) == 0 || ok && !slices.ContainsFunc(c.removed, func(w window) bool { return reaches(row, card, w, c.names(w)) })
+}
+
 // gather reads the card's recordings, then the deletion marker of every other card that claims
 // part of one.
-func (c *Cards) gather(cid string, ids []string, row readmodel.Row) (*claims, error) {
+func (c *Cards) gather(cid string, ids []string, row readmodel.Row, owner bool) (*claims, error) {
 	if err := c.load(ids); err != nil {
 		return nil, err
 	}
@@ -184,6 +256,10 @@ func (c *Cards) gather(cid string, ids []string, row readmodel.Row) (*claims, er
 		if found[i].Exists {
 			out.observe(found[i].UpdateTime)
 		}
+		if !owner && !found[i].Exists {
+			out.elsewhere = append(out.elsewhere, out.others[id]...)
+			continue
+		}
 		if err := out.neighbour(out.others[id], found[i].Exists); err != nil {
 			return nil, err
 		}
@@ -193,6 +269,10 @@ func (c *Cards) gather(cid string, ids []string, row readmodel.Row) (*claims, er
 
 // load reads recordings and their deletion markers, as media_disclosure._load.
 func (c *Cards) load(ids []string) error {
+	ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { _, ok := c.sources[id]; return ok })
+	if len(ids) == 0 {
+		return nil
+	}
 	rows, err := c.read.GetMasked(conversations, ids, sourceFields())
 	if err != nil {
 		return unread(err)
@@ -254,10 +334,10 @@ func (c *Cards) recording(id string) (fields map[string]any, blocked bool, err e
 	if src.fields == nil || field(src.fields, "id", id) != any(id) || field(src.fields, "owner_uid", c.owner) != any(c.owner) {
 		return nil, false, ErrHidden
 	}
-	if src.marked || truthy(src.fields["v3_audio_erased"]) || truthy(src.fields["v3_audio_purge_pending"]) || truthy(src.fields["is_locked"]) {
+	if src.marked || truthy(src.fields["v3_audio_erased"]) || truthy(src.fields["v3_audio_purge_pending"]) || !c.ownerPage && truthy(src.fields["is_locked"]) {
 		return src.fields, true, nil
 	}
-	allowed, err := c.pairingAllows(src.fields)
+	allowed, err := c.PairingAllows(src.fields)
 	return src.fields, !allowed, err
 }
 

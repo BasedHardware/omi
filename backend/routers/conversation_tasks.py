@@ -1,5 +1,6 @@
 """Read-only task presence and cursor-paged task-bearing conversations."""
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from fastapi import APIRouter, Depends, HTTPException, Request
 from google.api_core.exceptions import GoogleAPICallError
 
@@ -98,6 +99,7 @@ async def conversations_with_tasks(
         raise HTTPException(status_code=400, detail='Invalid task-filter cursor. Refresh this list.') from error
     except (
         TaskFilterUnavailable,
+        ConversationMarkersUnavailable,
         ListReadBudgetExhausted,
         GoogleAPICallError,
         paid_lock_recovery.RecoveryUnavailable,
@@ -105,6 +107,8 @@ async def conversations_with_tasks(
         raise HTTPException(
             status_code=503, detail='Conversations with tasks are temporarily unavailable. Please retry.'
         ) from error
+    if budget.visibility_incomplete:
+        result['incomplete'] = True
     result['items'] = [transcribing_hold.project(media_disclosure.without_named_lines(row)) for row in result['items']]
     redact_conversations_for_list(result['items'])
     budget.observe('truncated' if result['partial'] else 'complete')

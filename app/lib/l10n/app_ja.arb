@@ -4792,6 +4792,7 @@
     "homeTakingLonger": "通常より時間がかかっています",
     "homeFinishingOpensWhenReady": "準備ができ次第開きます",
     "activityOnThisPhone": "この端末のみ",
+    "activityUnlinkedRecordings": "{count, plural, one{このスマートフォンの録音{count}件について、録音したアカウントを特定できませんでした。録音はこのスマートフォンに残ります。} few{このスマートフォンの録音{count}件について、録音したアカウントを特定できませんでした。録音はこのスマートフォンに残ります。} many{このスマートフォンの録音{count}件について、録音したアカウントを特定できませんでした。録音はこのスマートフォンに残ります。} other{このスマートフォンの録音{count}件について、録音したアカウントを特定できませんでした。録音はこのスマートフォンに残ります。}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1件の録音（この端末のみに保存）} other{{count}件の録音（この端末のみに保存）}}",
     "activityTranscribeAll": "すべて文字起こし",
     "homeRowCouldNotFinish": "「{title}」を完了できませんでした",
@@ -5486,5 +5487,9 @@
     "pendantButtonTestStatus": "Webhookが{code}を返しました",
     "pendantButtonTestRateLimited": "テストが多すぎます。1分待ってからもう一度お試しください。",
     "pendantButtonTestFailed": "テストを送信できませんでした。もう一度お試しください。",
-    "updatePaymentMethod": "支払い方法を更新"
+    "updatePaymentMethod": "支払い方法を更新",
+    "storageDeleteAllUnconfirmedNote": "確認済みのバックアップがない音声（{duration}）は永久に失われる可能性があります。",
+    "exportIncomplete": "Omiですべてのデータを含めることができませんでした。ファイルは共有されませんでした。",
+    "exportSaveFailed": "このデバイスにエクスポートを保存できませんでした。空き容量を確認して、もう一度お試しください。",
+    "syncInvalidFile": "Omiではこの形式のファイルをアップロードできませんでした。サポートにお問い合わせください。"
 }
