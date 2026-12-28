@@ -18350,6 +18350,44 @@ class AppLocalizationsSk extends AppLocalizations {
   String get waitingForSound => 'Čakanie na zvuk';
 
   @override
+  String get agentHandoffNotDelivered => 'Nedoručené';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Nepotvrdené';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name to už možno má. Skôr než požiadate znova, pozrite sa do $name.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name dosiahol limit';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nie je pripojený';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Neodoslané. Omi to sám urobiť nemôže.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Odošlú sa aj nedávne správy z chatu.';
+
+  @override
+  String get agentHandoffIncluded => 'Zahrnuté do neskoršej požiadavky.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Nabudúce Omi odošle rovno, v prípade potreby aj s nedávnymi správami.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name bude namiesto Omi odpovedať aj na tlačidlo pendantu. Zmeniť to môžete v časti Integrácie.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Tlačidlo pendantu';
 
   @override

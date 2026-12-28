@@ -425,6 +425,8 @@ def test_conversation_retry_uses_raw_inventory_after_blob_already_purged(world, 
     monkeypatch.setattr(merge, '_purge_rederive_priors', lambda *args: None)
     monkeypatch.setattr(merge, 'delete_voice_samples_taught_from', lambda *_a, **_k: None)
     monkeypatch.setattr(merge.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
+    everything = merge.conversation_tombstones.DeleteScope.EVERYTHING
+    monkeypatch.setattr(merge.conversation_tombstones, 'owner_scope', lambda *_a, **_k: everything)
     monkeypatch.setattr(merge.conversation_tombstones, 'record_deletion', lambda *args, **kwargs: None)
     monkeypatch.setattr(merge, 'record_survivor_deleted', lambda *args: None)
     for module in (evidence, merge):

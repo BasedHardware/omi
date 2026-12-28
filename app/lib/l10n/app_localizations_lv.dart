@@ -18393,6 +18393,44 @@ class AppLocalizationsLv extends AppLocalizations {
   String get waitingForSound => 'Gaida skaņu';
 
   @override
+  String get agentHandoffNotDelivered => 'Nav piegādāts';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Nav apstiprināts';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name, iespējams, to jau ir saņēmis. Pirms lūdzat vēlreiz, pārbaudiet $name.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ir sasniedzis limitu';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nav pievienots';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Nav nosūtīts. Omi pats to nevar izdarīt.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Līdzi tiek nosūtītas arī nesenās tērzēšanas ziņas.';
+
+  @override
+  String get agentHandoffIncluded => 'Iekļauts vēlākā pieprasījumā.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Nākamreiz Omi nosūtīs uzreiz, vajadzības gadījumā ar nesenajām ziņām.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name Omi vietā atbildēs arī uz jūsu piekariņa pogu. To var mainīt sadaļā Integrācijas.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Piekariņa poga';
 
   @override

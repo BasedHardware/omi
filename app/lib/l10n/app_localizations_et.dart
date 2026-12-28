@@ -18353,6 +18353,44 @@ class AppLocalizationsEt extends AppLocalizations {
   String get waitingForSound => 'Heli ootel';
 
   @override
+  String get agentHandoffNotDelivered => 'Pole kohale toimetatud';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Kinnitamata';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name võib selle juba saanud olla. Enne uuesti küsimist vaata agenti $name.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name on jõudnud limiidini';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name pole ühendatud';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Ei saadetud. Omi ei saa seda ise teha.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Kaasa lähevad ka hiljutised vestluse sõnumid.';
+
+  @override
+  String get agentHandoffIncluded => 'Lisatud hilisemasse päringusse.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Järgmisel korral saadab Omi kohe, vajadusel koos hiljutiste sõnumitega.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name vastab Omi asemel ka teie ripatsi nupule. Seda saab muuta jaotises Integratsioonid.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Ripatsi nupp';
 
   @override

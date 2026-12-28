@@ -18435,6 +18435,44 @@ class AppLocalizationsRo extends AppLocalizations {
   String get waitingForSound => 'Se așteaptă sunet';
 
   @override
+  String get agentHandoffNotDelivered => 'Nelivrat';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Neconfirmat';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Este posibil ca $name să fi primit deja cererea. Verifică în $name înainte să ceri din nou.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name și-a atins limita';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nu este conectat';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Netrimis. Omi nu poate face asta singur.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Se trimit și mesajele recente din chat.';
+
+  @override
+  String get agentHandoffIncluded => 'Inclus într-o cerere ulterioară.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Data viitoare Omi trimite direct, cu mesajele recente dacă este nevoie.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name va răspunde și la butonul pendantului tău în locul Omi. Poți schimba asta în Integrări.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Butonul pendantului';
 
   @override

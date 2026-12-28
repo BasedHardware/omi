@@ -18080,6 +18080,44 @@ class AppLocalizationsKo extends AppLocalizations {
   String get waitingForSound => '소리 대기 중';
 
   @override
+  String get agentHandoffNotDelivered => '전달되지 않음';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => '확인되지 않음';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name에 이미 전달되었을 수 있습니다. 다시 요청하기 전에 $name을(를) 확인하세요.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name의 한도에 도달했습니다';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name이(가) 연결되어 있지 않습니다';
+  }
+
+  @override
+  String get agentHandoffDeclined => '보내지 않았습니다. Omi가 직접 할 수 없는 일입니다.';
+
+  @override
+  String get agentHandoffEarlierMessages => '최근 채팅 메시지도 함께 전송됩니다.';
+
+  @override
+  String get agentHandoffIncluded => '이후 요청에 포함되었습니다.';
+
+  @override
+  String get agentHandoffAsksOnce => '다음부터 Omi가 바로 전송하며, 필요하면 최근 메시지도 포함합니다.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '펜던트 버튼에도 Omi 대신 $name이(가) 응답합니다. 연동에서 변경할 수 있습니다.';
+  }
+
+  @override
   String get pendantButtonTitle => '펜던트 버튼';
 
   @override

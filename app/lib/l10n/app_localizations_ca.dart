@@ -18458,6 +18458,44 @@ class AppLocalizationsCa extends AppLocalizations {
   String get waitingForSound => 'Esperant el so';
 
   @override
+  String get agentHandoffNotDelivered => 'No s\'ha lliurat';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'No confirmat';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Potser $name ja ho té. Comproveu $name abans de tornar-ho a demanar.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ha arribat al límit';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name no està connectat';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'No s\'ha enviat. Omi no ho pot fer tot sol.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'També s\'envien els missatges recents del xat.';
+
+  @override
+  String get agentHandoffIncluded => 'Inclòs en una sol·licitud posterior.';
+
+  @override
+  String get agentHandoffAsksOnce => 'La propera vegada Omi ho enviarà directament, amb missatges recents si cal.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name també respondrà al botó del penjoll en lloc d\'Omi. Ho podeu canviar a Integracions.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Botó del penjoll';
 
   @override

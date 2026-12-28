@@ -18439,6 +18439,44 @@ class AppLocalizationsMk extends AppLocalizations {
   String get waitingForSound => 'Се чека звук';
 
   @override
+  String get agentHandoffNotDelivered => 'Не е испорачано';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Не е потврдено';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name можеби веќе го доби ова. Проверете во $name пред да побарате повторно.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name го достигна лимитот';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name не е поврзан';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Не е испратено. Omi не може сам да го направи тоа.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Се испраќаат и неодамнешните пораки од разговорот.';
+
+  @override
+  String get agentHandoffIncluded => 'Вклучено во подоцнежно барање.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Следниот пат Omi испраќа веднаш, по потреба со неодамнешните пораки.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name ќе одговара и на копчето од вашиот приврзок наместо Omi. Тоа може да го смените во Интеграции.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Копче на приврзокот';
 
   @override

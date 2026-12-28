@@ -18511,6 +18511,44 @@ class AppLocalizationsDe extends AppLocalizations {
   String get waitingForSound => 'Warten auf Ton';
 
   @override
+  String get agentHandoffNotDelivered => 'Nicht zugestellt';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Nicht bestätigt';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name hat das vielleicht schon. Sieh in $name nach, bevor du noch einmal fragst.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name hat das Limit erreicht';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name ist nicht verbunden';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Nicht gesendet. Omi kann das nicht selbst tun.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Letzte Chatnachrichten werden mitgesendet.';
+
+  @override
+  String get agentHandoffIncluded => 'In einer späteren Anfrage enthalten.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Nächstes Mal sendet Omi sofort, bei Bedarf mit letzten Nachrichten.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name antwortet dann auch auf deine Anhänger-Taste statt Omi. Das kannst du unter Integrationen ändern.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Anhänger-Taste';
 
   @override

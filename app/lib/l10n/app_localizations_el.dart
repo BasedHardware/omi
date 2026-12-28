@@ -18505,6 +18505,44 @@ class AppLocalizationsEl extends AppLocalizations {
   String get waitingForSound => 'Αναμονή για ήχο';
 
   @override
+  String get agentHandoffNotDelivered => 'Δεν παραδόθηκε';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Δεν επιβεβαιώθηκε';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Το $name ίσως το έχει ήδη λάβει. Ελέγξτε το $name πριν το ζητήσετε ξανά.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return 'Το $name έφτασε στο όριό του';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return 'Το $name δεν είναι συνδεδεμένο';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Δεν στάλθηκε. Το Omi δεν μπορεί να το κάνει μόνο του.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Στέλνονται και τα πρόσφατα μηνύματα της συνομιλίας.';
+
+  @override
+  String get agentHandoffIncluded => 'Συμπεριλήφθηκε σε μεταγενέστερο αίτημα.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Την επόμενη φορά το Omi στέλνει αμέσως, με πρόσφατα μηνύματα αν χρειάζεται.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'Το $name θα απαντά και στο κουμπί του μενταγιόν σας αντί για το Omi. Μπορείτε να το αλλάξετε στις Ενσωματώσεις.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Κουμπί μενταγιόν';
 
   @override

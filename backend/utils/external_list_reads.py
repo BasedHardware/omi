@@ -83,6 +83,8 @@ class _Entry:
     ttl: int = TTL_SECONDS
     version: str | None = None
     flight: Future | None = None
+    # What the response leaves out but a reuse must check again. Never sent to the caller.
+    sources: dict[str, Any] | None = None
 
     def event(self, outcome: str) -> None:
         EXTERNAL_LIST_CACHE_TOTAL.labels(route=self.route, outcome=outcome).inc()
@@ -119,6 +121,7 @@ class _Entry:
                 {
                     'expires_at': self.expires_at,
                     'body': body.decode('utf-8'),
+                    'sources': self.sources,
                     'headers': {k: v for k, v in response.headers.items() if k.lower() in _HEADERS},
                 },
                 separators=(',', ':'),
@@ -179,7 +182,7 @@ class _Entry:
             slots.release()
         if result is None:
             return None
-        body, headers, expires_at = result
+        body, headers, expires_at, sources = result
         if (
             time.time() >= expires_at
             or not lever_enabled('OMI_EXTERNAL_LIST_CACHE_ENABLED')
@@ -188,6 +191,7 @@ class _Entry:
         ):
             return None
         request.state.external_list_cache_entry = None
+        request.state.external_list_sources = sources
         self.event('coalesced')
         return Response(
             content=body, media_type='application/json', headers={**headers, **(response.headers if response else {})}
@@ -204,6 +208,7 @@ class _Entry:
                 bytes(response.body),
                 {k: v for k, v in response.headers.items() if k.lower() in _HEADERS},
                 self.expires_at,
+                self.sources,
             )
         with _flight_lock:
             if not self.flight.done():
@@ -266,14 +271,18 @@ def cached_list_response(
         raw = _redis().get(key)
         if raw and len(raw) <= MAX_ENTRY_BYTES:
             payload = json.loads(AESGCM(derive_key(uid)).decrypt(raw[:12], raw[12:], key.encode()))
-            if time.time() < payload['expires_at'] <= time.time() + ttl and (
-                version is None or action_item_versions.version(uid) == version
+            # An entry from before sources were kept is a miss.
+            if (
+                'sources' in payload
+                and time.time() < payload['expires_at'] <= time.time() + ttl
+                and (version is None or action_item_versions.version(uid) == version)
             ):
                 headers = {k: v for k, v in payload['headers'].items() if k.lower() in _HEADERS}
                 if response is not None:
                     headers.update(response.headers)
                 EXTERNAL_LIST_CACHE_TOTAL.labels(route=route, outcome='hit').inc()
                 request.state.external_list_cache_entry = None
+                request.state.external_list_sources = payload['sources']
                 return Response(content=payload['body'].encode(), media_type='application/json', headers=headers)
     except Exception:
         _fail_open('cache_read')

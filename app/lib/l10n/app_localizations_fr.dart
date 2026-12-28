@@ -18530,6 +18530,45 @@ class AppLocalizationsFr extends AppLocalizations {
   String get waitingForSound => 'En attente du son';
 
   @override
+  String get agentHandoffNotDelivered => 'Non remis';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Non confirmé';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name l’a peut-être déjà reçu. Vérifiez dans $name avant de redemander.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name a atteint sa limite';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name n\'est pas connecté';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Non envoyé. Omi ne peut pas le faire lui-même.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Les messages récents du chat sont aussi envoyés.';
+
+  @override
+  String get agentHandoffIncluded => 'Inclus dans une demande ultérieure.';
+
+  @override
+  String get agentHandoffAsksOnce =>
+      'La prochaine fois, Omi enverra directement, avec les messages récents si nécessaire.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name répondra aussi au bouton de votre pendentif à la place d\'Omi. Vous pouvez changer cela dans Intégrations.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Bouton du pendentif';
 
   @override

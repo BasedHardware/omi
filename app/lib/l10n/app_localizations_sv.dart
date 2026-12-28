@@ -18379,6 +18379,44 @@ class AppLocalizationsSv extends AppLocalizations {
   String get waitingForSound => 'Väntar på ljud';
 
   @override
+  String get agentHandoffNotDelivered => 'Inte levererat';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Inte bekräftat';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name kan redan ha fått detta. Kolla $name innan du ber igen.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name har nått sin gräns';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name är inte ansluten';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Inte skickat. Omi kan inte göra det själv.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Senaste chattmeddelandena skickas med.';
+
+  @override
+  String get agentHandoffIncluded => 'Ingår i en senare begäran.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Nästa gång skickar Omi direkt, vid behov med de senaste meddelandena.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name svarar också på Pendant-knappen i stället för Omi. Du kan ändra det under Integrationer.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Pendant-knappen';
 
   @override

@@ -15,9 +15,13 @@ recap is younger than ``LOOKBACK``.
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from fastapi import HTTPException
+
 import database.conversations as conversations_db
 import database.daily_summaries as daily_summaries_db
+from database.conversation_markers import ConversationMarkersUnavailable
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.action_item_visibility import source_refs, visible_action_items
 from utils.conversations.recap_cards import app_cards, whole_ids
 
 LOOKBACK = timedelta(days=3)
@@ -100,11 +104,19 @@ def as_shown(uid: str, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 def tasks_as_shown(uid: str, tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """The tasks a recap may list: those of no conversation, or of one that an app could read whole.
 
+    A task with other sources must also pass the check of the app's task list.
     Raises ConversationMarkersUnavailable when the conversations cannot be read now.
     """
     ids = sorted({str(task['conversation_id']) for task in tasks if task.get('conversation_id')})
     whole = whole_ids(uid, ids, may_read)
-    return [task for task in tasks if not task.get('conversation_id') or str(task['conversation_id']) in whole]
+    tasks = [task for task in tasks if not task.get('conversation_id') or str(task['conversation_id']) in whole]
+    sourced = [index for index, task in enumerate(tasks) if source_refs(task)]
+    try:
+        shown = visible_action_items(uid, [{**tasks[index], 'id': index} for index in sourced], include_evidence=True)
+    except HTTPException as exc:
+        raise ConversationMarkersUnavailable('Task sources cannot be read now') from exc
+    hidden = set(sourced) - {row['id'] for row in shown}
+    return [task for index, task in enumerate(tasks) if index not in hidden]
 
 
 def read_started_between(

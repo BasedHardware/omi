@@ -18360,6 +18360,44 @@ class AppLocalizationsVi extends AppLocalizations {
   String get waitingForSound => 'Đang chờ âm thanh';
 
   @override
+  String get agentHandoffNotDelivered => 'Chưa gửi được';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Chưa xác nhận';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name có thể đã nhận được yêu cầu này. Hãy kiểm tra $name trước khi yêu cầu lại.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name đã đạt giới hạn';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name chưa được kết nối';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Chưa gửi. Omi không thể tự làm việc này.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Các tin nhắn trò chuyện gần đây cũng được gửi kèm.';
+
+  @override
+  String get agentHandoffIncluded => 'Đã gộp vào một yêu cầu sau đó.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Lần sau Omi sẽ gửi ngay, kèm tin nhắn gần đây nếu cần.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name cũng sẽ trả lời thay Omi khi bạn nhấn nút trên mặt dây. Bạn có thể thay đổi điều này trong Tích hợp.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Nút trên mặt dây';
 
   @override

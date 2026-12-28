@@ -145,6 +145,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Updates users/{uid}/recording_sessions/{id}.capture_end only (capture_end.py:37-42, 82)',
     ),
+    'backend/database/cloud_admission_grace.py::stamp': _writer(
+        NOT_LIVE,
+        'Writes only the user grace field and a Go paid release job via go_paid_release.owe.',
+    ),
     'backend/database/conversation_finalization_jobs.py::_abandon_byok_finalization_job_txn': _writer(
         NOT_LIVE,
         "The row write needs status=='processing' and not deferred (conversation_finalization_jobs.py:3590) before update at 3649",
@@ -266,7 +270,7 @@ INVENTORY: dict[str, Writer] = {
         BUMP,
         'Hard-deletes the row with no status check (conversations.py:3689)',
     ),
-    'backend/database/merged_sources.py::claim': _writer(
+    'backend/database/merged_sources.py::_claim_one': _writer(
         NOT_LIVE,
         "Writes a source's deletion mark and its later erasures, never a conversation row. 'deleted' is a default for a row it reads.",
     ),

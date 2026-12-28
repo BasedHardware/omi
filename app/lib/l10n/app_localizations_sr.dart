@@ -18365,6 +18365,44 @@ class AppLocalizationsSr extends AppLocalizations {
   String get waitingForSound => 'Чекање на звук';
 
   @override
+  String get agentHandoffNotDelivered => 'Није испоручено';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Није потврђено';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name је ово можда већ добио. Провери $name пре него што поново затражиш.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name је достигао ограничење';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name није повезан';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Није послато. Omi то не може сам да уради.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Шаљу се и недавне поруке из ћаскања.';
+
+  @override
+  String get agentHandoffIncluded => 'Укључено у каснији захтев.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Следећи пут Omi шаље одмах, по потреби са недавним порукама.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name ће одговарати и на дугме на пенданту уместо Omi-ја. То можеш да промениш у одељку Интеграције.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Дугме на пенданту';
 
   @override

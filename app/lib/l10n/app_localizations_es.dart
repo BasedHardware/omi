@@ -18423,6 +18423,45 @@ class AppLocalizationsEs extends AppLocalizations {
   String get waitingForSound => 'Esperando audio';
 
   @override
+  String get agentHandoffNotDelivered => 'No entregado';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Sin confirmar';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Puede que $name ya lo tenga. Revisa $name antes de volver a pedirlo.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name alcanzó su límite';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name no está conectado';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'No enviado. Omi no puede hacerlo por sí mismo.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'También se envían los mensajes recientes del chat.';
+
+  @override
+  String get agentHandoffIncluded => 'Incluido en una solicitud posterior.';
+
+  @override
+  String get agentHandoffAsksOnce =>
+      'La próxima vez Omi lo enviará directamente, con mensajes recientes si hace falta.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name también responderá al botón de tu colgante en lugar de Omi. Puedes cambiarlo en Integraciones.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Botón del colgante';
 
   @override

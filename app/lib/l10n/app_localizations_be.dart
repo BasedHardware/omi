@@ -18394,6 +18394,44 @@ class AppLocalizationsBe extends AppLocalizations {
   String get waitingForSound => 'Чаканне гуку';
 
   @override
+  String get agentHandoffNotDelivered => 'Не дастаўлена';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Не пацверджана';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Магчыма, $name ужо мае гэты запыт. Праверце $name, перш чым прасіць зноў.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return 'Агент $name дасягнуў ліміту';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return 'Агент $name не падключаны';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Не адпраўлена. Omi не можа зрабіць гэта сам.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Разам адпраўляюцца нядаўнія паведамленні чата.';
+
+  @override
+  String get agentHandoffIncluded => 'Уключана ў пазнейшы запыт.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Наступны раз Omi адправіць адразу, пры патрэбе з нядаўнімі паведамленнямі.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name таксама будзе адказваць на кнопку вашага медальёна замест Omi. Гэта можна змяніць у раздзеле «Інтэграцыі».';
+  }
+
+  @override
   String get pendantButtonTitle => 'Кнопка медальёна';
 
   @override

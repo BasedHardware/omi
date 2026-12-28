@@ -31,7 +31,7 @@ unrelated in-memory stores; it is not a claim about Firestore client identity.
 
 from __future__ import annotations
 
-from copy import deepcopy
+from copy import copy, deepcopy
 from datetime import datetime, timedelta, timezone
 from threading import RLock
 from typing import Any
@@ -553,11 +553,15 @@ class StrictFirestoreCollection:
             raise UnsupportedFirestoreOperationError('unsupported projection')
         return StrictFirestoreIdQuery(self._database, self._path).select(())
 
-    def where(self, *args: Any, filter: Any = None) -> StrictFirestoreIdQuery | StrictFirestoreKeyRangeProbe:
+    def where(
+        self, *args: Any, filter: Any = None
+    ) -> StrictFirestoreIdQuery | StrictFirestoreKeyRangeProbe | StrictSourceQuery:
         if args or filter is None:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         if isinstance(filter, Or):
             return StrictFirestoreIdQuery(self._database, self._path).where_any(filter)
+        if isinstance(filter, FieldFilter) and filter.op_string == 'array_contains':
+            return StrictSourceQuery(self, filter)
         if filter.field_path == '__name__':
             return StrictFirestoreKeyRangeProbe(self._database, self._path).where(filter=filter)
         return StrictFirestoreIdQuery(self._database, self._path).where(filter=filter)
@@ -570,6 +574,106 @@ class StrictFirestoreCollection:
 
     def stream(self, *args: Any, **kwargs: Any) -> None:
         raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+
+
+class StrictSourceQuery:
+    """The listing projection and its merge-job guard, in document name order."""
+
+    fields = (
+        'sync_merged_from',
+        'unresolved_source_ids',
+        'v3_recording_ids',
+        'external_data.merge_metadata.source_conversation_ids',
+        'external_data.merge_metadata.earlier_source_ids',
+    )
+    mask = ['deleted', 'sync_merged_into', 'merge_job_id']
+
+    def __init__(self, collection, predicate):
+        self.collection = collection
+        self.predicate = predicate
+        self.guards = ()
+        self.selected = False
+        self.bound = None
+        self.after = None
+        path = collection._path
+        self.jobs = path == ('conversation_finalization_jobs',) and predicate.field_path == 'conversation_ids'
+        listing = (
+            len(path) == 3
+            and path[0] == 'users'
+            and path[-1] == 'conversations'
+            and predicate.field_path in self.fields
+        )
+        if not (self.jobs or listing) or not isinstance(predicate.value, str):
+            raise UnsupportedFirestoreOperationError('unsupported array query')
+
+    def where(self, *, filter):
+        clause = filter.field_path, filter.value
+        valid = (
+            (not self.guards and clause[0] == 'uid' and isinstance(clause[1], str))
+            or (len(self.guards) == 1 and clause == ('kind', 'conversation_merge'))
+            or (len(self.guards) == 2 and clause in (('phase', 'held'), ('status', 'queued'), ('status', 'leased')))
+        )
+        if not self.jobs or self.bound or filter.op_string != '==' or not valid:
+            raise UnsupportedFirestoreOperationError('unsupported merge guard')
+        result = copy(self)
+        result.guards = (*self.guards, clause)
+        return result
+
+    def select(self, fields):
+        if self.jobs or self.selected or fields != self.mask:
+            raise UnsupportedFirestoreOperationError('unsupported listing projection')
+        result = copy(self)
+        result.selected = True
+        return result
+
+    def limit(self, count):
+        valid = (
+            len(self.guards) == 3 and count == 1
+            if self.jobs
+            else self.selected and type(count) is int and 0 < count <= 20
+        )
+        if self.bound or type(count) is not int or not valid:
+            raise UnsupportedFirestoreOperationError('unsupported listing limit')
+        result = copy(self)
+        result.bound = count
+        return result
+
+    def start_after(self, snapshot):
+        if (
+            self.jobs
+            or not self.bound
+            or snapshot.reference.parent._path != self.collection._path
+            or snapshot.reference._database is not self.collection._database
+        ):
+            raise UnsupportedFirestoreOperationError('unsupported listing cursor')
+        result = copy(self)
+        result.after = snapshot.id
+        return result
+
+    def stream(self, *, transaction=None):
+        if transaction is None or not self.bound:
+            raise UnsupportedFirestoreOperationError('bounded transactional reads only')
+        db = self.collection._database
+        if transaction._database is not db:
+            raise ForeignTransactionError('Firestore transaction and query must belong to the same store')
+        transaction._assert_read_allowed()
+        rows = []
+        for path, data in sorted(db.rows.items()):
+            if path[:-1] != self.collection._path or (self.after and path[-1] <= self.after):
+                continue
+            values = data
+            for part in self.predicate.field_path.split('.'):
+                values = values.get(part) if isinstance(values, dict) else None
+            if not isinstance(values, list) or self.predicate.value not in values:
+                continue
+            if any(data.get(field) != expected for field, expected in self.guards):
+                continue
+            row = StrictFirestoreSnapshot(data if self.jobs else _field_mask(data, self.mask))
+            row.reference = self.collection.document(path[-1])
+            rows.append(row)
+            if len(rows) == self.bound:
+                break
+        return iter(rows)
 
 
 class StrictFirestorePhotoProbe:

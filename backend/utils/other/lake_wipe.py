@@ -7,6 +7,7 @@ from google.cloud import firestore
 from config import object_lake as config
 from database import users as users_db
 from database.account_deletion_policy import account_deletion_blocks_access
+from database.conversation_tombstones import NOT_BY_PERSON, scope_fields
 from utils.other import object_lake, space_keys
 
 
@@ -66,7 +67,12 @@ def _fence_conversation_uploads(uid: str, conversation_id: str) -> None:
         def fence(transaction):
             if not tombstone.get(transaction=transaction).exists:
                 transaction.create(
-                    tombstone, {'conversation_id': conversation_id, 'deleted_at': datetime.now(timezone.utc)}
+                    tombstone,
+                    {
+                        'conversation_id': conversation_id,
+                        'deleted_at': datetime.now(timezone.utc),
+                        **scope_fields(NOT_BY_PERSON),
+                    },
                 )
 
         fence(client.transaction())

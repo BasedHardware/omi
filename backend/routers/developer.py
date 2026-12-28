@@ -36,7 +36,7 @@ import database.folders as folders_db
 import database.conversations as conversations_db
 from database.conversation_markers import ConversationMarkersUnavailable, has_markers
 import database.action_items as action_items_db
-from utils.action_item_visibility import MARKER_RESERVE_SECONDS, visible_action_items
+from utils.action_item_visibility import MARKER_RESERVE_SECONDS, TASK_SOURCE_FIELDS, source_refs, visible_action_items
 import database.goals as goals_db
 import database.users as users_db
 import database.daily_summaries as daily_summaries_db
@@ -134,6 +134,7 @@ from utils.mcp_server.handlers.conversations import conversation_cards_page_core
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.helpers import conversation_participants
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
+from utils.unsourced_reminders import cancel_unsourced_reminders
 from utils.byok import has_byok_keys
 from utils.cloud_tasks import is_listen_finalization_dispatch_configured, is_listen_finalization_dispatch_enabled
 from utils.conversations.process_conversation import process_conversation
@@ -937,7 +938,9 @@ def get_action_items(
         if cached is not None:
             rows = json.loads(bytes(cached.body))
             # Older cached projections without a source field require an origin read.
+            sources = getattr(request.state, 'external_list_sources', None) or {}
             if all(isinstance(row, dict) and 'conversation_id' in row for row in rows):
+                rows = [{**row, 'provenance': sources.get(row['id'])} for row in rows]
                 visible = visible_action_items(uid, rows, budget=budget)
                 if not budget.truncated and len(visible) == len(rows):
                     return cached
@@ -956,8 +959,12 @@ def get_action_items(
                 probe_filtered_legacy=external_lists.lever_enabled(
                     'OMI_DEV_ACTION_ITEMS_FILTERED_LEGACY_PROBE_ENABLED'
                 ),
+                extra_fields=TASK_SOURCE_FIELDS,
             )
         action_items = visible_action_items(uid, action_items, budget=budget)
+        entry = getattr(request.state, 'external_list_cache_entry', None) if request is not None else None
+        if entry is not None:
+            entry.sources = {row.get('id'): refs for row in action_items if (refs := source_refs(row))}
 
     valid_action_items = external_lists.validate_developer_action_items(action_items, ActionItemResponse, uid, logger)
     observe_action_items_rows('returned', len(valid_action_items))
@@ -1120,7 +1127,7 @@ def update_action_item(
     """
     # Check if action item exists
     action_item = action_items_db.get_action_item(uid, action_item_id)
-    if not action_item:
+    if not action_item or not visible_action_items(uid, [action_item], include_evidence=True):
         raise HTTPException(status_code=404, detail="Action item not found")
     if action_item.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this action item.")
@@ -2828,6 +2835,21 @@ def create_conversation_from_segments(
     )
 
 
+def _widen_delete(uid: str, conversation_id: str) -> bool:
+    """Owe the memories of a conversation that a delete without them removed. False if there is nothing to add."""
+    from utils.conversations import wider_delete
+
+    scope = conversation_tombstones.DeleteScope.WITH_MEMORIES
+    try:
+        if not wider_delete.adds(uid, conversation_id, scope):
+            return False
+        wider_delete.accept(uid, conversation_id, scope)
+        wider_delete.accept_sources(uid, conversation_id, scope)
+    except Exception as error:
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
+    return True
+
+
 @router.delete(
     "/v1/dev/user/conversations/{conversation_id}",
     tags=["Conversations"],
@@ -2881,6 +2903,8 @@ def delete_conversation_endpoint(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
             ) from error
     gone = is_pre_pairing_quarantined(conversation) or not conversation or (hidden and not repeated)
+    if conversation is None and repeated and cascade and _widen_delete(uid, conversation_id):
+        return {"success": True}
     if gone or conversation.get('sync_merged_into'):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
@@ -2988,6 +3012,7 @@ def delete_conversation_endpoint(
                 # because Firestore does not cascade and the GCS objects have no other cleanup.
                 delete_conversation_screen_frames(uid, conversation_id)
 
+            cancel_unsourced_reminders(uid, conversation_id)
             # Decide the last source only after audio succeeds. Keep the same gate until the
             # parent and its joined sources are gone, so two overlapping cascades serialize here.
             try:
@@ -3027,6 +3052,8 @@ def delete_conversation_endpoint(
     vector_db.delete_vector(uid, conversation_id)
     vector_db.delete_transcript_chunk_vectors(uid, conversation_id)
     settle_interrupted_delete(uid, conversation_id, scope)
+    if repeated and cascade:
+        _widen_delete(uid, conversation_id)
     return {"success": True}
 
 

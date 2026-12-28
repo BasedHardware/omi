@@ -18417,6 +18417,44 @@ class AppLocalizationsNl extends AppLocalizations {
   String get waitingForSound => 'Wachten op geluid';
 
   @override
+  String get agentHandoffNotDelivered => 'Niet bezorgd';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Niet bevestigd';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name heeft dit misschien al. Kijk in $name voordat je het opnieuw vraagt.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name heeft de limiet bereikt';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name is niet gekoppeld';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Niet verzonden. Omi kan dit niet zelf doen.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Recente chatberichten gaan mee.';
+
+  @override
+  String get agentHandoffIncluded => 'Opgenomen in een later verzoek.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Volgende keer verstuurt Omi direct, zo nodig met recente berichten.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name antwoordt dan ook op je hangerknop in plaats van Omi. Je kunt dit wijzigen bij Integraties.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Hangerknop';
 
   @override

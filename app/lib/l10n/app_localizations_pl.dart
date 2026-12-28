@@ -18408,6 +18408,44 @@ class AppLocalizationsPl extends AppLocalizations {
   String get waitingForSound => 'Oczekiwanie na dźwięk';
 
   @override
+  String get agentHandoffNotDelivered => 'Nie dostarczono';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Niepotwierdzone';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name może już to mieć. Sprawdź w $name, zanim poprosisz ponownie.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name osiągnął swój limit';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nie jest połączony';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Nie wysłano. Omi nie może zrobić tego samodzielnie.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Wysyłane są też ostatnie wiadomości z czatu.';
+
+  @override
+  String get agentHandoffIncluded => 'Dołączono do późniejszej prośby.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Następnym razem Omi wyśle od razu, w razie potrzeby z ostatnimi wiadomościami.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name będzie też odpowiadać na przycisk pendantu zamiast Omi. Możesz to zmienić w sekcji Integracje.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Przycisk pendantu';
 
   @override

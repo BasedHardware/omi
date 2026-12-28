@@ -18415,6 +18415,44 @@ class AppLocalizationsRu extends AppLocalizations {
   String get waitingForSound => 'Ожидание звука';
 
   @override
+  String get agentHandoffNotDelivered => 'Не доставлено';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Не подтверждено';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Возможно, $name уже получил этот запрос. Проверьте $name, прежде чем просить снова.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name: достигнут лимит';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name: нет подключения';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Не отправлено. Сам Omi этого сделать не может.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Вместе с этим уйдут недавние сообщения чата.';
+
+  @override
+  String get agentHandoffIncluded => 'Включено в более поздний запрос.';
+
+  @override
+  String get agentHandoffAsksOnce => 'В следующий раз Omi отправит сразу, при необходимости с недавними сообщениями.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name также будет отвечать на кнопку Pendant вместо Omi. Это можно изменить в разделе «Интеграции».';
+  }
+
+  @override
   String get pendantButtonTitle => 'Кнопка Pendant';
 
   @override

@@ -750,7 +750,9 @@ def test_the_originals_of_a_source_that_moved_go_with_the_conversation_it_moved_
     originals = Originals(db, **SAYS)
     first, second = order.split(', ')
     request_delete(db, first)
-    assert set(originals.kept) == (set(SAYS) if first == 's' else {'living'})
+    assert set(originals.kept) == set(SAYS)
+    if first == 'l':
+        assert any(row.get('owed_source') == 'd' for row in db.rows.values())
     request_delete(db, second)
     assert set(originals.kept) == {'living'} and db.state('d') == (None, True, 0)
 
@@ -776,7 +778,12 @@ def test_the_originals_of_a_source_go_after_a_manual_merge_that_stopped_half_way
     order = deleted.split(', ')
     for cid in order:
         request_delete(db, cid)
-        assert ('late' in originals.kept) == (order[0] == cid == 's')
+        assert ('late' in originals.kept) == (cid == order[0])
+        if cid == order[0] == 'l':
+            assert any(row.get('owed_source') == 'd' for row in db.rows.values())
+    if deleted == 'l':
+        assert set(originals.kept) == {'living', 'late'} and db.state('d')[0] is not None
+        return
     assert set(originals.kept) == {'living'} and db.state('d') == (None, True, 0)
 
 
