@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from utils.executors import db_executor, llm_executor, run_blocking
-from utils.llm import screen_task_eligibility
+from utils.llm import desktop_lanes, screen_task_eligibility
 from utils.llm.screen_task_gate import decide_screen_task
 from utils.other.endpoints import get_current_user_uid
 from utils.managed_compute import authorize_managed_compute
@@ -42,7 +42,7 @@ async def screen_task_gate(
     request: Request,
     uid: str = Depends(get_current_user_uid),
 ) -> ScreenTaskGateResponse:
-    if screen_task_stopped():
+    if screen_task_stopped() or desktop_lanes.gate_paused(request.headers):
         SCREEN_TASK_GATE_FRAMES_TOTAL.labels(outcome='stopped').inc()
         raise HTTPException(
             status_code=409, detail={'error': 'screen_task_stopped'}, headers={'X-Omi-Retryable': 'false'}
@@ -103,7 +103,7 @@ class ScreenTaskAdmissionResponse(BaseModel):
 @router.get('/v1/screen-task/admission', response_model=ScreenTaskAdmissionResponse)
 def screen_task_admission(request: Request, uid: str = Depends(get_current_user_uid)) -> ScreenTaskAdmissionResponse:
     # No provider work; a running client polls every 30 seconds. Failure expires its lease.
-    if screen_task_stopped():
+    if screen_task_stopped() or desktop_lanes.gate_paused(request.headers):
         return ScreenTaskAdmissionResponse(enabled=False)
     build_floor = screen_task_build_floor_refusal(request.headers, 'admission')
     if build_floor is not None:
