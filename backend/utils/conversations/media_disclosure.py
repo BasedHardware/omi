@@ -702,6 +702,14 @@ def read_card(
             view = _owner_text(row) if owner and clear else None
         else:
             view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere)
+            # A gap inside one recording still hides the overview and media. Keep
+            # line identities only for the owner when every line survived in order.
+            if owner and clear and isinstance(view, IntervalView):
+                original = row['transcript_segments']
+                shown = view['transcript_segments']
+                if len(shown) == len(original):
+                    for line, stored in zip(shown, original):
+                        line.update({key: stored[key] for key in ('person_id', 'speaker_id') if key in stored})
         if asks_origins and view is not None and not _merge_kept(uid, cid, row, sources, client, user, markers):
             return CardRead(None)
         if view is not None and view is not row:
