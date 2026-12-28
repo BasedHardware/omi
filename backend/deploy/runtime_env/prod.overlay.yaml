@@ -2518,6 +2518,10 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-11369: one-hour CPU sampler run on this service only. To stop it set OMI_CPU_SAMPLER '0';
+          # never delete the lines first (the deployer carries omitted keys over from the serving revision).
+          OMI_CPU_SAMPLER: {value: '1', category: rollout}
+          OMI_CPU_SAMPLER_FRACTION: {value: '1', category: rollout}
           CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # Nonempty pin binds the matching Secret Manager version during composition.
           RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
