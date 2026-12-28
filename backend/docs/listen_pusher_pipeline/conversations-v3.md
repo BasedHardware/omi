@@ -93,6 +93,8 @@ or an open conversation's last speech falls within 5 minutes of it.
 and overlap checks. Only confirmed absence returns 404 and removes the card. Failed reads return 503 with
 `Retry-After: 2`. The list keeps its 1.5 s timeout per read and still serves stored rows on failure.
 The app times "Taking longer than usual" from `finished_at`, the later of the audio end and queue arrival.
+[Note updates](changes/2026-12-26-v3-note-body.md) retain an edited overview and require a body before advancing coverage.
+
 A validated manual Finish shows its card on Home unless the normal delete, discard, failed-summary
 or privacy filters apply.
 

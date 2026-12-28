@@ -106,6 +106,15 @@ def unmarked_owner_overview(existing: Row) -> str | None:
     return overview if isinstance(overview, str) and overview.strip() else None
 
 
+def owner_note(row: Row) -> bool:
+    """An old edited overview may have acquired an empty sections list on a model round trip."""
+    structured = row.get('structured')
+    return bool(
+        row.get('user_overview')
+        or (isinstance(structured, dict) and not structured.get('sections') and present(structured))
+    )
+
+
 def late_reminder_passed(conversation_id: str, due_at: Any) -> bool:
     """Words that landed over a day after the conversation ended never remind about a time already passed."""
     return bool(due_at and late_rebuild(conversation_id).get('quiet') and due_at <= datetime.now(timezone.utc))

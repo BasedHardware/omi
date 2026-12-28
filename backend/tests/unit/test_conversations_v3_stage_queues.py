@@ -548,6 +548,8 @@ def test_a_pass_that_cannot_begin_says_so_and_a_terminal_row_is_settled(monkeypa
     assert service._process('u', owed_row(), 'token') == service.NOT_BEGUN
     monkeypatch.setattr(writers, 'begin_processing', lambda *a, **kw: writers.TERMINAL)
     assert service._process('u', owed_row(), 'token') is None
+    kept = owed_row(v3_memory_pending=True, structured={'overview': 'Owner'})
+    assert service._process('u', kept, 'token') is True
     assert summary_pass.settled is None
 
 

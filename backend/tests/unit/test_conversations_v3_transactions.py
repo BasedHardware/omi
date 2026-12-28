@@ -1942,7 +1942,7 @@ def test_summary_commit_respects_account_deletion_marker(strict, wipe_status):
     strict.rows[card] = original.copy()
     token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
     strict.rows[(ACCOUNT_DELETION_COLLECTION, 'synthetic')] = {'wipe_status': wipe_status}
-    structured = {'title': 'Synthetic'}
+    structured = {'title': 'Synthetic', 'sections': [{'body_markdown': 'Notes'}]}
 
     if wipe_status == 'pending':
         with pytest.raises(store.Conflict, match='^account_deletion$'):
@@ -1953,6 +1953,61 @@ def test_summary_commit_respects_account_deletion_marker(strict, wipe_status):
     writers.store_summary('synthetic', 'card', token, 1, structured, AT, firestore_client=strict)
     assert strict.rows[card]['structured'] == structured
     assert strict.rows[card]['summary_covers_through'] == AT
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'marker', [{}, {'user_overview': 'Owner'}, {'structured': {'overview': 'Owner', 'sections': []}}]
+)
+async def test_open_and_worker_preserve_owner_note_even_without_a_marker(strict, monkeypatch, marker):
+    row = {
+        'id': 'r',
+        'v3_derived': True,
+        'status': 'completed',
+        'tile_state': 'done',
+        'manual_end': True,
+        'finished_at': AT,
+        'summary_covers_through': AT - timedelta(minutes=8),
+        'transcript_segments': [{'text': 'word ' * 300}],
+        'structured': {'overview': 'Owner'},
+        **marker,
+    }
+    strict.rows[R] = deepcopy(row)
+    monkeypatch.setattr(summary, 'write', lambda *args: pytest.fail('asked for new notes'))
+    assert not summary.fresh(row)
+    assert await summary.prepare('synthetic', row) is None
+    assert [frame async for frame in summary.stream('synthetic', row)] == [summary.done(row)]
+
+    # A worker or Open may have started with an older projection. The transaction checks the stored shape.
+    token = leases.acquire('synthetic', 'summary-r', firestore_client=strict)
+    stale = {**row, 'structured': {'overview': 'Generated', 'sections': []}}
+    stale.pop('user_overview', None)
+    assert writers.begin_processing('synthetic', stale, token, force=True, firestore_client=strict) is writers.TERMINAL
+    with pytest.raises(store.Conflict, match='summary_source_changed'):
+        writers.store_summary('synthetic', 'r', token, 1, stale['structured'], AT, firestore_client=strict)
+    from database import conversations_v3_fence as fence
+
+    monkeypatch.setattr(store.conversations, 'db', strict)
+    with fence.writer('synthetic', 'r', token), pytest.raises(
+        fence.ProcessingPersistenceFenced, match='summary_owner_edit'
+    ):
+        store.conversations.persist_processing_result_with_lifecycle('synthetic', stale)
+    assert strict.rows[R] == row
+
+
+@pytest.mark.parametrize('prior', [{}, {'overview': 'Earlier note', 'sections': [{'body_markdown': 'Earlier'}]}])
+def test_title_or_blank_sections_cannot_finish_notes(strict, prior):
+    row = {'id': 'r', 'v3_derived': True, 'structured': prior, 'tile_state': 'writing'}
+    strict.rows[R] = deepcopy(row)
+    token = leases.acquire('synthetic', 'summary-r', firestore_client=strict)
+    empty = {'title': 'Plan', 'overview': ' ', 'sections': [{'heading': 'Plan', 'body_markdown': ' '}]}
+    with pytest.raises(store.Conflict, match='summary_empty'):
+        writers.store_summary('synthetic', 'r', token, 1, empty, AT, firestore_client=strict)
+    assert strict.rows[R] == row
+    writers.fail_processing('synthetic', 'r', token, None, firestore_client=strict)
+    assert strict.rows[R]['structured'] == prior
+    assert strict.rows[R]['tile_state'] == ('done' if prior else 'failed')
+    assert 'summary_covers_through' not in strict.rows[R]
 
 
 @pytest.mark.parametrize('already_open_locked', [False, True])
@@ -1968,7 +2023,15 @@ def test_on_open_summary_commit_finalizes_provisional_snapshot(strict, already_o
         'finished_at': AT,
     }
     token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
-    writers.store_summary('synthetic', 'card', token, 1, {'title': 'Synthetic'}, AT, firestore_client=strict)
+    writers.store_summary(
+        'synthetic',
+        'card',
+        token,
+        1,
+        {'title': 'Synthetic', 'sections': [{'body_markdown': 'Notes'}]},
+        AT,
+        firestore_client=strict,
+    )
     row = strict.rows[card]
     assert row['status'] == 'completed' and row['v3_open_locked'] and not row['v3_unlocked']
     assert row['summary_covers_through'] == AT and row['v3_process_pending']
@@ -2503,11 +2566,27 @@ def test_open_notes_commit_observes_once_and_stamps_the_settle(strict, live_lane
     }
     token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
     before = _processed('finished')
-    writers.store_summary('synthetic', 'card', token, 1, {'title': 'Synthetic'}, AT, firestore_client=strict)
+    writers.store_summary(
+        'synthetic',
+        'card',
+        token,
+        1,
+        {'title': 'Synthetic', 'sections': [{'body_markdown': 'Notes'}]},
+        AT,
+        firestore_client=strict,
+    )
     stamped = strict.rows[card]['terminal_family_at']
     assert strict.rows[card]['status'] == 'completed' and isinstance(stamped, datetime)
     assert _processed('finished') == before + 1
-    writers.store_summary('synthetic', 'card', token, 1, {'title': 'Synthetic'}, AT, firestore_client=strict)
+    writers.store_summary(
+        'synthetic',
+        'card',
+        token,
+        1,
+        {'title': 'Synthetic', 'sections': [{'body_markdown': 'Notes'}]},
+        AT,
+        firestore_client=strict,
+    )
     assert _processed('finished') == before + 1 and strict.rows[card]['terminal_family_at'] == stamped
 
 

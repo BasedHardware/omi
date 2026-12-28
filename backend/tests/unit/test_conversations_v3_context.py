@@ -47,11 +47,21 @@ def conversation(**extra):
 def test_every_v3_summary_gets_background_without_agent_loop(context_notes_seam, monkeypatch, foreground):
     seen = []
     monkeypatch.setattr(context, 'summary', lambda *a: 'BACKGROUND CONTEXT profile goals Alice memories')
-    monkeypatch.setattr(llm_input_dedupe, 'notes', lambda *a, **kw: (seen.append(kw) or Structured(title='Plan')))
+    monkeypatch.setattr(
+        llm_input_dedupe, 'notes', lambda *a, **kw: (seen.append(kw) or Structured(title='Plan', overview='The plan.'))
+    )
     with service.models.notes_mode('u', foreground=foreground):
         process._get_structured('u', 'en', conversation())
     assert seen[0]['meeting_context'] == 'BACKGROUND CONTEXT profile goals Alice memories'
     assert seen[0]['rich_context_enabled'] is False  # not meeting-like, still grounded
+
+
+def test_v3_empty_model_result_stops_before_fallback_or_effects(context_notes_seam, monkeypatch):
+    from database.conversations_v3_fence import ProcessingPersistenceFenced
+
+    monkeypatch.setattr(llm_input_dedupe, 'notes', lambda *a, **kw: Structured(title='Plan'))
+    with pytest.raises(ProcessingPersistenceFenced, match='summary_empty'):
+        process._get_structured('u', 'en', conversation())
 
 
 def test_summary_reuses_composer_gather_and_bounds_rendered_tokens(monkeypatch):
@@ -184,7 +194,9 @@ def test_explicit_background_override_keeps_owner_corrections(context_notes_seam
     monkeypatch.setattr(context, 'summary', lambda *a: pytest.fail('override retrieved twice'))
     monkeypatch.setattr(process, 'rich_notes_inputs', lambda *a, **k: (None, '\nConfirmed correction', False, (), 0))
     seen = []
-    monkeypatch.setattr(llm_input_dedupe, 'notes', lambda *a, **kw: (seen.append(kw) or Structured(title='Plan')))
+    monkeypatch.setattr(
+        llm_input_dedupe, 'notes', lambda *a, **kw: (seen.append(kw) or Structured(title='Plan', overview='The plan.'))
+    )
     process._get_structured('u', 'en', conversation(), meeting_context_override='BACKGROUND CONTEXT explicit')
     assert seen[0]['meeting_context'] == 'BACKGROUND CONTEXT explicit\nConfirmed correction'
 
