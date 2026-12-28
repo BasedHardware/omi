@@ -71,11 +71,11 @@ def _delete_ref(client: Any, uid: str, conversation_id: str) -> Any:
     return _ref(client, hashlib.sha256(f'delete\x00{uid}\x00{conversation_id}'.encode()).hexdigest()[:40])
 
 
-def guard_source_passes(tx, client, uid, owner, source):
+def guard_source_passes(tx, client, uid, owner, sources):
     """Move an existing parent pass onto the source clock in the same commit as its obligation."""
     ref = _delete_ref(client, uid, owner)
     row = ref.get(transaction=tx).to_dict() or {}
-    if 'due_at' in row and source in row.get('conversation_ids', ()) and 'source_due' not in row:
+    if 'due_at' in row and 'source_due' not in row and not set(sources).isdisjoint(row.get('conversation_ids', ())):
         tx.update(
             ref, {'source_due': row['due_at'], 'due_at': firestore.DELETE_FIELD, 'generation': firestore.DELETE_FIELD}
         )
@@ -209,12 +209,6 @@ def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> b
             return {'deleted': False, **(snapshot.to_dict() or {})} if snapshot.exists else {}
 
         row, mark = read(conversation_id), user.collection(TOMBSTONES).document(conversation_id).get(transaction=tx)
-        owner = (mark.to_dict() or {}).get(ERASED_WITH) or deleted_id
-        if owner != conversation_id:
-            from database.merged_sources import listed_by_a_living
-
-            if listed_by_a_living(client, uid, conversation_id, owner, tx):
-                return None
         if row.get('claims') or row.get('v3_pending') or row.get('v3_backfill_run'):
             return False
         if row.get(MERGE_TARGET_FIELD) not in (None, deleted_id):
@@ -227,6 +221,12 @@ def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> b
                 return False
         elif row and not mark.exists:
             return False
+        owner = (mark.to_dict() or {}).get(ERASED_WITH) or deleted_id
+        if owner != conversation_id:
+            from database.merged_sources import listed_by_a_living
+
+            if listed_by_a_living(client, uid, conversation_id, owner, tx):
+                return None
         return True
 
     return run_transactional(client, check, transient=True)

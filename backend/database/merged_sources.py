@@ -130,7 +130,7 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
 
     No merge moves a source that has the mark, so what is returned stays true. Every reader of the list must use
     this answer before it marks, fences or erases a source. A failed read raises: nothing is erased, and the delete
-    is repeated. Only an intact link can defer an undecided listing. ``merging`` names the target
+    is repeated. An intact link or this delete's mark can defer an undecided listing. ``merging`` names the target
     when a merge removes the conversation. The merge moves Go sources without marking them.
     ``review_overlay_merge.transfer`` passes sources with broken pointers to the merged conversation.
     Pass what ``named_by`` returns.
@@ -188,7 +188,7 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
                 raise tombstones.SourcesUndecided('account deletion pending')
 
         def read(cid: str) -> dict[str, Any]:
-            fields = list(FIELDS)
+            fields: list[str] = list(FIELDS)
             if debt is not None:
                 fields.extend([UNRESOLVED_SOURCES, 'claims', 'v3_pending', 'v3_backfill_run'])
             found = user.collection('conversations').document(cid).get(field_paths=fields, transaction=tx)
@@ -204,9 +204,7 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
             if merging:
                 return 'passed_on', 'hop_limit'
             raise
-        if debt is not None and end == conversation_id:
-            raise tombstones.SourcesUndecided('the original owner is still live')
-        if end not in (None, conversation_id):
+        if end is not None and (debt is not None or end != conversation_id):
             if debt is not None:
                 if _open_merge(client, uid, source, tx):
                     raise tombstones.SourcesUndecided('source merge pending')
@@ -219,8 +217,9 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
             return 'kept', 'moved'
         if debt is not None and (row.get('claims') or row.get('v3_pending') or row.get('v3_backfill_run')):
             raise tombstones.SourcesUndecided('recording in use')
-        if debt is not None or (reason is not None and not with_this):
-            if merging:
+        must_know = debt is not None or (reason is not None and not with_this)
+        if must_know:
+            if merging and reason is not None:
                 return 'passed_on', reason
             if tombstones._held(tx, client, uid):  # pyright: ignore[reportPrivateUsage]  # the delete's own check
                 from database.legal_holds import LegalHoldActive
@@ -232,7 +231,7 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
             listed = listed_by_a_living(client, uid, source, besides, tx, **({'into': merging} if merging else {}))
         except tombstones.SourcesUndecided as error:
             # Broken pointers already required this decision before the delete could proceed.
-            if reason is not None or merging or debt is not None:
+            if must_know:
                 raise
             retain(tx, check_reason)
             return 'waiting', 'held_merge' if isinstance(error, tombstones.HeldMerge) else check_reason

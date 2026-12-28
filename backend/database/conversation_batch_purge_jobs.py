@@ -62,9 +62,14 @@ SOURCE_PREFIX = 'source-'
 SOURCE_HOURLY = timedelta(hours=1)
 SOURCE_DAILY = timedelta(days=1)
 SOURCE_CENSUS_LIMIT = 1000
+SOURCE_CHECKS_PER_PASS = 5
 OLD_SOURCE_DEBTS = Gauge(
     'omi_sync_merged_sources_owed_over_thirty_days',
     'Outstanding source checks older than thirty days, capped at the census limit',
+)
+OLDEST_SOURCE_WAIT = Gauge(
+    'omi_sync_merged_sources_oldest_wait_seconds',
+    'Seconds since the oldest outstanding source check was first owed, zero when none remain',
 )
 # Accepted deletes owing their cascade erasure (a collection older code never reads).
 ERASURE_COLLECTION = 'conversation_erasure_jobs'
@@ -127,30 +132,47 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def owe_source(tx, client, uid, owner, source):
-    """Keep a separate clock per delete and source. Repeated claims preserve the first decision time."""
+def clear_source_observations() -> None:
+    OLD_SOURCE_DEBTS.set(0)
+    OLDEST_SOURCE_WAIT.set(0)
+
+
+def owe_source(tx, client, uid, owner, source: str | Iterable[str]):
+    """Return one debt reference for a string or a list in first-seen order for several sources.
+
+    Call once before any writes. The caller must write the owner's delete mark in the same transaction
+    and exclude these sources from the owner's audio schedule.
+    """
     from database.session_audio_purge_jobs import guard_source_passes
 
-    key = hashlib.sha256(f'{uid}\x00{owner}\x00{source}'.encode()).hexdigest()
-    ref = client.collection(COLLECTION).document(SOURCE_PREFIX + key)
-    exists = ref.get(transaction=tx).exists
-    guard_source_passes(tx, client, uid, owner, source)
-    if exists:
-        # Invalidate a concurrent runner's completion without resetting the schedule.
-        tx.update(ref, {'last_outcome': 'listed', 'listed_at': firestore.SERVER_TIMESTAMP})
-        return
+    single = isinstance(source, str)
+    sources = [source] if single else list(dict.fromkeys(source))
+    debts = []
+    for cid in sources:
+        key = hashlib.sha256(f'{uid}\x00{owner}\x00{cid}'.encode()).hexdigest()
+        ref = client.collection(COLLECTION).document(SOURCE_PREFIX + key)
+        debts.append((cid, ref, ref.get(transaction=tx).exists))
+
+    if debts:
+        guard_source_passes(tx, client, uid, owner, sources)
     now = _now()
-    tx.create(
-        ref,
-        {
-            'source_owner': uid,
-            'source_parent': owner,
-            'owed_source': source,
-            'source_owed_at': now,
-            'source_due': now + SOURCE_HOURLY,
-            'last_outcome': 'listed',
-        },
-    )
+    for cid, ref, exists in debts:
+        if exists:
+            # Invalidate a concurrent runner's completion without resetting the schedule.
+            tx.update(ref, {'last_outcome': 'listed', 'listed_at': firestore.SERVER_TIMESTAMP})
+            continue
+        tx.create(
+            ref,
+            {
+                'source_owner': uid,
+                'source_parent': owner,
+                'owed_source': cid,
+                'source_owed_at': now,
+                'source_due': now + SOURCE_HOURLY,
+                'last_outcome': 'listed',
+            },
+        )
+    return debts[0][1] if single else [ref for _, ref, _ in debts]
 
 
 def run_source(job: str, generation: int, *, erase: Callable) -> str:
@@ -366,7 +388,8 @@ def due_jobs(
         rows = list(query.stream())
         if collection in (COLLECTION, SESSION_AUDIO_COLLECTION) and not post_window:
             sources = queue.where(filter=firestore.FieldFilter('source_due', '<=', now or _now()))
-            rows.extend(sources.order_by('source_due').limit(limit).stream())
+            allowance = limit if session_audio else min(limit, SOURCE_CHECKS_PER_PASS)
+            rows.extend(sources.order_by('source_due').limit(allowance).stream())
         if session_audio:
             originals = queue.where(filter=firestore.FieldFilter('original_due', '<=', now or _now()))
             rows.extend(originals.order_by('original_due').limit(limit).stream())
@@ -379,9 +402,14 @@ def due_jobs(
     if collection == COLLECTION and not post_window:
         observe_post_window_pending(queue, 'post_window_due_at', 'conversation_execution')
         try:
-            cutoff = (now or _now()) - timedelta(days=30)
+            current = now or _now()
+            cutoff = current - timedelta(days=30)
             old = queue.where(filter=firestore.FieldFilter('source_owed_at', '<', cutoff)).limit(SOURCE_CENSUS_LIMIT)
             OLD_SOURCE_DEBTS.set(old.count().get(timeout=5, retry=None)[0][0].value)
+            first = queue.order_by('source_owed_at').select(['source_owed_at']).limit(1)
+            oldest = next(iter(first.stream(timeout=5, retry=None)), None)
+            age = (current - oldest.get('source_owed_at')).total_seconds() if oldest else 0
+            OLDEST_SOURCE_WAIT.set(max(0, age))
         except Exception as error:
             logger.warning('event=conversation_source_census error_type=%s', type(error).__name__)
     if session_audio:

@@ -62,7 +62,7 @@ def test_a_living_listing_keeps_the_source(plane, remove, bucket, sent, field):
     assert source.get().to_dict() == before and audio.exists() and _mark(plane) is None
     original = jobs._delete_ref(plane.client, plane.uid, 'owner')
     _due(plane, original.id, jobs.PASSES[-1])
-    assert _pass(sent) and audio.exists() and original.get().exists
+    assert _pass(sent) and audio.exists() and not original.get().exists
     if field not in merged_sources.NAMES:
         return
     assert remove('other').is_success
@@ -73,8 +73,6 @@ def test_a_living_listing_keeps_the_source(plane, remove, bucket, sent, field):
         _due(plane, job.id, age)
         assert _pass(sent) and not late.exists()
     assert not job.get().exists
-    _due(plane, original.id, jobs.PASSES[-1])
-    assert _pass(sent) and not original.get().exists
 
 
 @pytest.mark.parametrize('target', [None, 'owner'])
@@ -209,6 +207,6 @@ def test_a_merge_stopped_after_the_redirect(plane, remove, bucket, sent, merge, 
     assert source.get().to_dict() == before and audio.exists() and _mark(plane) is None
     job = jobs._delete_ref(plane.client, plane.uid, 'owner')
     _due(plane, job.id, jobs.PASSES[-1])
-    assert _pass(sent) and audio.exists() and job.get().exists
+    assert _pass(sent) and audio.exists() and not job.get().exists
     assert remove('other').is_success
     assert not source.get().exists and not audio.exists()
