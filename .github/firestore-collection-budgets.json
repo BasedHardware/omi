@@ -38,10 +38,10 @@
       "collection": "memory_search_attempts",
       "owner": "Memory",
       "unit": "one keyword refresh pass",
-      "reads_per_unit_budget": 1200,
-      "reads_per_day_budget": 28800,
+      "reads_per_unit_budget": 2300,
+      "reads_per_day_budget": 55200,
       "basis": "planning-bound",
-      "source": "SCA-6637. Up to 100 recovery notes plus a point recheck each and one lookup per ordinary owner (up to 1000), hourly.",
+      "source": "SCA-6637. Up to 100 recovery notes plus a point recheck each and one lookup per ordinary owner (up to 1000), hourly. Allow 1100 reads for final note inventory. Larger inventories draw from the same hard daily cap.",
       "retention": "Deleted on confirmed recovery or successful refresh. No TTL because late writes can outlive a wipe.",
       "reviewed": "2026-12-28"
     },

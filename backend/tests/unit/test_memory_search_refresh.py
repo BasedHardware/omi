@@ -38,23 +38,22 @@ def test_bulk(replies):
             httpx.Response(200, text='{"success":true}\n{"success":true}\n'),
             httpx.Response(200, text="\n".join(map(json.dumps, docs))),
             httpx.Response(200, json={"num_deleted": 1}),
-            httpx.Response(200, json={"num_deleted": 1}),
         ]
     )
     index.bulk_keywords("a", "send", docs)
     assert index.bulk_keywords("a", "list", []) == {"0", "1"}
     index.bulk_keywords("a", "remove", ["1"])
-    index.bulk_keywords("a", "purge", [])
-    send, export, remove, purge = seen
+    send, export, remove = seen
     assert send.url.params["action"] == "upsert"
     assert [json.loads(line) for line in send.content.splitlines()] == docs
-    assert export.url.params["filter_by"] == purge.url.params["filter_by"] == "userId:=`a`"
+    assert export.url.params["filter_by"] == "userId:=`a`"
     assert remove.url.params["filter_by"] == "userId:=`a` && id:=[`1`]"
 
 
 @pytest.mark.parametrize(
     "action, status, text",
     [
+        ("remove", 503, '{"num_deleted":1}'),
         ("send", 503, ""),
         ("send", 302, ""),
         ("send", 200, ""),
@@ -66,7 +65,7 @@ def test_uncertain(replies, action, status, text):
     pending, seen = replies
     pending.append(httpx.Response(status, text=text))
     with pytest.raises((ValueError, httpx.HTTPStatusError)):
-        index.bulk_keywords("a", action, [{}])
+        index.bulk_keywords("a", action, ["key"] if action == "remove" else [{}])
     assert len(seen) == 1
 
 

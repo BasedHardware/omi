@@ -748,9 +748,8 @@ def bulk_keywords(uid: str, action: str, values: list) -> set[str]:
             if any(doc["userId"] != uid for doc in docs):
                 raise ValueError("owner mismatch")
             return {doc["id"] for doc in docs}
-        elif action in ("remove", "purge"):
-            if action == "remove":
-                owner += " && id:=[" + ",".join(map(_typesense_filter_literal, values)) + "]"
+        elif action == "remove":
+            owner += " && id:=[" + ",".join(map(_typesense_filter_literal, values)) + "]"
             client.delete(url, params={"filter_by": owner}).raise_for_status().json()["num_deleted"]
         else:
             raise ValueError("unknown action")

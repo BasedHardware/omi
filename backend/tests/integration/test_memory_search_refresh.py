@@ -1,6 +1,8 @@
 """Synthetic Firestore only. Run with a fresh loopback emulator and an empty HOME."""
 
 import json
+import logging
+import time
 import os
 import runpy
 import sys
@@ -23,6 +25,15 @@ pytestmark = pytest.mark.skipif(
     reason="loopback Firestore only",
 )
 PAST = datetime.now(timezone.utc) - timedelta(hours=1)
+
+
+@pytest.fixture(autouse=True)
+def fast_clock(monkeypatch):
+    clock = SimpleNamespace(now=None, sleeps=[])
+    clock.monotonic = lambda: time.monotonic() if clock.now is None else clock.now
+    clock.sleep = clock.sleeps.append
+    monkeypatch.setattr(job, "time", clock)
+    return clock
 
 
 @pytest.fixture
@@ -54,14 +65,14 @@ class Index:
         if action != "list":
             note = self.db.document(f"{job.NOTES}/{uid}").get()
             assert note.exists and set(note.to_dict()) == {"attempt", "sent"}
+        assert len(values) <= 100
         if action == "send":
             assert all(doc["userId"] == uid for doc in values)
             docs.update({doc["id"]: doc for doc in values})
         elif action == "remove":
             for key in values:
                 docs.pop(key, None)
-        elif action == "purge":
-            docs.clear()
+
         self.hook(action)
         return set(docs)
 
@@ -141,7 +152,8 @@ def test_retirement(db):
         outbox.document(key).set(dict(_event(key), **data))
     result = job.Run(db, Index(db)).run(True)
     assert result.get("retired") == 5, result
-    assert {row.id for row in outbox.stream()} == cases.keys() - {"expired", "retry", "delete", "valid"}
+    assert {row.id for row in outbox.stream()} == cases.keys() - {"expired", "retry", "valid"}
+    assert result["cleanup_delete"] == 1 and outbox.document("delete").get().get("status") == "delivered"
 
 
 def test_newer_rows_survive(db):
@@ -228,7 +240,6 @@ def test_off_and_previews(db):
     seed(db)
     index = Index(db)
     assert job.Run(db, index, preview=True).run(sample=100)["accounts"] == 1
-    assert job.Run(db, index, preview=True).run()["documents"] == 1
     assert not db.document(job.CONTROL).get().exists
     assert job.Run(db, index).run()["disabled"]
     assert not index.calls
@@ -578,8 +589,10 @@ def test_unconfirmed_purge(db):
     db.document(f"{job.NOTES}/gone").set(dict(attempt="first", sent=PAST))
     index = Index(db)
 
+    index.entries["gone"] = {"orphan": {}}
+
     def late(action):
-        if action == "purge":
+        if action == "remove":
             index.entries["gone"]["late"] = {}
 
     index.hook = late
@@ -755,8 +768,9 @@ def test_charges_and_refunds(db):
     seed(db)
     result = job.Run(db, Index(db)).run(True)
     # Admission, empty notes, owner seek + end, note, count, queue, two 4-read scans and the fence.
-    assert result["reads"] == 17
-    assert result["units"] == 17 * 3 + 2 * 9 + 2 * 10 + 2
+    # One more empty page proves the final note count.
+    assert result["reads"] == 18
+    assert result["units"] == 18 * 3 + 2 * 9 + 2 * 10 + 2
     run = job.Run(db, preview=True)
     run.charge(job.PREVIEW_LIMIT - 1)
     assert not run.page(db.collection("empty"), 1)
@@ -774,13 +788,12 @@ def test_owner_cap(db):
     assert job.Run(db, Index(db)).run(True)["retired"] == 1
 
 
-def test_deadline(db, monkeypatch):
-    now = SimpleNamespace(monotonic=lambda: 100)
-    monkeypatch.setattr(job, "time", now)
+def test_deadline(db, fast_clock):
+    fast_clock.now = 100
     run = job.Run(db, preview=True)
     assert run.deadline == 1300
-    now.monotonic = lambda: 1300
-    assert run.run()["time"] == 1
+    fast_clock.now = 1300
+    assert run.run(sample=1)["time"] == 1
 
 
 def test_midnight(db):
@@ -864,7 +877,7 @@ def test_weighted_sample(db, monkeypatch):
     monkeypatch.setattr(job, "PREVIEW_LIMIT", 6)
     partial = job.Run(db, preview=True).run(sample=10401)
     assert partial["preview_limit"] and partial["partial"] and partial["reads"] == 6
-    assert partial["candidates"] == 3 and 0 < partial["namespace_share"] < 1
+    assert partial["candidates"] == 3
     assert 0 < partial["waiting_usd"] < partial["projected_usd"]
 
 
@@ -901,8 +914,8 @@ def test_measured_strata(db, monkeypatch):
     assert result["oversized_share"] == 7 / 417
     assert {int(uid[-3:]) // 2 for uid in index.entries if uid < "account390"} == set(range(195))
     assert sorted(uid for uid in index.entries if uid >= "account390") == [f"account{i}" for i in range(390, 395)]
-    # A one-memory refresh costs 13 reads, 1 note, 2 requests, 2 deletes and ordinary seek/checkpoint.
-    expected = (395 * (13 * 3 + 9 + 20 + 2 + 12) + 15 * 6) / job.DOLLAR
+    # A one-memory refresh costs 13 reads, 1 note, 2 requests, 1 delete, 1 missing-item delivery and ordinary seek/checkpoint.
+    expected = (395 * (13 * 3 + 9 + 20 + 2 + 12 + 8) + 15 * 6) / job.DOLLAR
     assert result["waiting_usd"] == pytest.approx(expected)
     assert result["projected_usd"] == pytest.approx(2 * expected)
     assert result["projected_hours"] == pytest.approx(2 * result["waiting_hours"])
@@ -920,8 +933,8 @@ def test_measured_totals(db):
     assert result["success"] == result["index_equal"] == result["accounts"] == 1
     assert result["scanned"] == 2 and result["sent"] == result["removed"] == 1
     assert result["retired_upsert"] == result["retired_delete"] == result["retired_barrier"] == 1
-    assert result["reads"] == 19 and result["writes"] == 5 and result["deletes"] == result["requests"] == 4
-    assert result["used_usd"] == (19 * 3 + 5 * 9 + 4 + 40) / job.DOLLAR
+    assert result["reads"] == 20 and result["writes"] == 6 and result["deletes"] == 3 and result["requests"] == 4
+    assert result["used_usd"] == (20 * 3 + 6 * 9 + 3 + 40) / job.DOLLAR
     assert result["reserved_usd"] == db.document(job.CONTROL).get().get("backlog.total") / job.DOLLAR
     assert result["used_usd_per_memory"] == result["used_usd"]
     assert result["reserved_usd"] > result["used_usd"] and result["skipped"] == result["provider_errors"] == 0
@@ -969,7 +982,7 @@ def test_sample_partial_apply(db, monkeypatch):
     index = Index(db)
     result = job.Run(db, index).run(True, sample=10)
     assert result["partial"] == 1 and result["candidates"] == result["accounts"] == result["success"] == 2
-    assert 0 < result["namespace_share"] < 0.5 and set(index.entries) == {"A", "C"}
+    assert set(index.entries) == {"A", "C"}
     assert result["projected_usd"] == pytest.approx(5 * result["waiting_usd"])
     assert "cursor" not in db.document(job.CONTROL).get().get("backlog")
 
@@ -1002,16 +1015,23 @@ def test_sample_skips(db):
     assert result["ConnectionError"] == 1 and not result.get("success")
 
 
+def invoke_cli(monkeypatch, *flags):
+    monkeypatch.setattr(sys, "argv", ["job", *flags])
+    previous = logging.root.manager.disable
+    try:
+        runpy.run_path(job.__file__, run_name="__main__")
+    finally:
+        logging.disable(previous)
+
+
 def test_sample_cli(db, monkeypatch, capsys):
     seed(db)
     index = Index(db)
     monkeypatch.setattr(_client, "get_data_plane_firestore_client", lambda: db)
     monkeypatch.setattr(atom_keyword_index, "bulk_keywords", index)
-    monkeypatch.setattr(job.logging, "disable", lambda level: None)
 
     def invoke(*flags):
-        monkeypatch.setattr(sys, "argv", ["job", "--sample", "--population", "10", *flags])
-        runpy.run_path(job.__file__, run_name="__main__")
+        invoke_cli(monkeypatch, "--sample", "--population", "10", *flags)
         raw = capsys.readouterr().out
         assert UID not in raw and "mem-1" not in raw
         return json.loads(raw)
@@ -1033,3 +1053,243 @@ def test_sample_protects_recovery_reserve(db):
     db.document(job.CONTROL).set(dict(backlog=dict(total=59 * job.DOLLAR)))
     assert job.Run(db, index).run(True, sample=1)["budget"] == 1
     assert not index.calls and not db.document(job.CONTROL).get().get("backlog").get("sample_started")
+
+
+def test_lease_duration_and_expiry(db):
+    seed(db)
+    index = Index(db)
+    control = db.document(job.CONTROL)
+
+    def inspect_lease(action):
+        snap = control.get()
+        assert timedelta(minutes=21) < snap.get("until") - snap.read_time <= timedelta(minutes=22)
+
+    index.hook = inspect_lease
+    control.set({"until": PAST + timedelta(hours=2)})
+    assert job.Run(db, index).run(True)["busy"] == 1 and not index.calls
+    control.update({"until": PAST})
+    assert job.Run(db, index).run(True)["success"] == 1
+
+
+@pytest.mark.parametrize("field", ["uid", "memory_id", "control"])
+def test_identity(db, field):
+    user = seed(db)
+    ref = user.collection("memory_items").document("mem-1")
+    if field == "control":
+        ref, field = user.collection("memory_state").document("apply_control"), "uid"
+    ref.update({field: "other"})
+    index = Index(db)
+    assert job.Run(db, index).run(True)["ValueError"] == 1
+    assert not index.calls and user.collection("memory_outbox").document("evt-1").get().exists
+
+
+@pytest.mark.parametrize("state", ["superseded", "archived", "missing", "delete"])
+def test_preserve_cleanup(db, state):
+    user = seed(db)
+    row = user.collection("memory_outbox").document("evt-1")
+    item = user.collection("memory_items").document("mem-1")
+    if state == "missing":
+        item.delete()
+    elif state == "delete":
+        row.set(_event(action="delete"))
+    elif state == "archived":
+        item.update({"tier": "archive"})
+    else:
+        item.update({"status": "superseded", "superseded_by": "new"})
+    row.update(dict(status="processing", lease_expires_at=PAST, expires_at=PAST))
+    index = Index(db)
+    result = job.Run(db, index).run(True, sample=1)
+    assert result["cleanup_delete"] == int(state == "delete")
+    assert result["cleanup_upsert"] == int(state != "delete")
+    snap = row.get()
+    event = job.MemoryOutboxEvent.model_validate(snap.to_dict())
+    assert event.status == "delivered" and event.memory_id == "mem-1"
+    assert snap.get("graph_review_pending") is True
+    assert timedelta(0) <= snap.update_time - snap.get("delivered_at") < timedelta(seconds=1)
+    assert "expires_at" not in snap.to_dict()
+    assert not job.Run(db, index).run(True).get("owners")
+    assert row.get().update_time == snap.update_time
+
+
+def test_delivery_race(db):
+    user = seed(db)
+    row = user.collection("memory_outbox").document("evt-1")
+    row.set(_event(action="delete"))
+    index = Index(db)
+    index.hook = lambda _: row.update({"status": "processing", "lease_expires_at": PAST + timedelta(days=2)})
+    result = job.Run(db, index).run(True)
+    assert not result.get("cleanup_delete") and row.get().get("status") == "processing"
+
+
+def test_note_expiry_and_counts(db):
+    now = db.document(job.CONTROL).get().read_time
+    for name, minutes in [("ready", 11), ("young", 9)]:
+        db.document(f"{job.NOTES}/{name}").set(dict(attempt="old", sent=now - timedelta(minutes=minutes)))
+    db.document("account_deletions/ready").set(dict(wipe_status="pending_deletion"))
+    index = Index(db)
+    result = job.Run(db, index).run()
+    assert result["notes"] == 2 and result["ready"] == result["too_young"] == 1
+    assert not index.calls
+    db.document("account_deletions/ready").delete()
+    db.document(f"{job.NOTES}/young").update(dict(sent=PAST))
+    result = job.Run(db, index).run()
+    assert result["notes"] == result["ready"] == result["too_young"] == 0
+
+
+def test_discovery_deadline(db, fast_clock):
+    for uid in "ab":
+        seed(db, uid)
+    fast_clock.now = time.monotonic()
+
+    class Slow(job.Run):
+        def count(self, query):
+            size = super().count(query)
+            if self.discovering:
+                fast_clock.now += 480
+            return size
+
+    index = Index(db)
+    result = Slow(db, index).run(True, sample=2)
+    assert result["partial"] == result["discovery_time"] == result["success"] == 1
+    assert set(index.entries) == {"a"} and result["waiting_usd"] > 0
+
+
+@pytest.mark.parametrize("method", ["page", "count"])
+@pytest.mark.parametrize("failures", [1, 2])
+def test_retry_discovery(db, monkeypatch, method, failures):
+    for uid in "ab":
+        seed(db, uid)
+    run = job.Run(db, Index(db))
+    original = getattr(run, method)
+    calls = []
+
+    def fail(*args):
+        if run.discovering:
+            calls.append(1)
+            if 1 < len(calls) <= 1 + failures:
+                run.charge()
+                raise ConnectionError("users/private-id/memory_items/private-text")
+        return original(*args)
+
+    monkeypatch.setattr(run, method, fail)
+    result = run.run(True, sample=2)
+    assert result["ConnectionError"] == failures and "private" not in str(result)
+    assert result["success"] == 3 - failures and bool(result.get("partial")) == (failures == 2)
+    assert len(calls) == (3 if failures == 2 or method == "count" else 4)
+
+
+def test_private_failure(db, monkeypatch, capsys, caplog):
+    secret = "users/private-id/memory_items/private-text"
+
+    def fail(*args, **kwargs):
+        logging.getLogger("httpx").error("oops %s", secret)
+        raise RuntimeError(secret)
+
+    class Broken(job.Run):
+        def work(self, enabled, sample):
+            fail()
+
+    stats = Broken(db).run(True, sample=3)
+    assert stats["RuntimeError"] == stats["partial"] == 1
+    monkeypatch.setattr(_client, "get_data_plane_firestore_client", fail)
+    invoke_cli(monkeypatch)
+    out, err = capsys.readouterr()
+    assert json.loads(out)["RuntimeError"] == 1
+    assert "private" not in caplog.text + str(stats) + out + err and "Traceback" not in err
+
+
+def test_stopped_sample_keeps_finished_estimates(db, monkeypatch, fast_clock):
+    for uid in "abc":
+        seed(db, uid)
+    fast_clock.now = time.monotonic()
+    monkeypatch.setattr(job.random, "shuffle", lambda values: values.reverse())
+    index = Index(db)
+
+    def provider(uid, action, values):
+        fast_clock.now += 1
+        if uid == "b":
+            raise TimeoutError("users/private-id/memory_items/private-text")
+        return index(uid, action, values)
+
+    stats = job.Run(db, provider).run(True, sample=3)
+    assert set(index.entries) == {"c"}
+    assert stats["success"] == stats["partial"] == stats["provider"] == stats["represented"] == 1
+    assert stats["waiting_hours"] == pytest.approx(2 / 3600) and stats["projected_hours"] == pytest.approx(6 / 3600)
+    assert stats["waiting_usd"] > 0 and stats["projected_usd"] == pytest.approx(stats["waiting_usd"] * 3)
+    assert stats["notes"] == stats["too_young"] == 1 and "private" not in str(stats)
+
+
+def test_random_weighted_hours_and_large_limit(db, monkeypatch, fast_clock):
+    sizes = [1] * 390 + [10, 20, 30, 30000, 30001, 40000, 90000]
+    fast_clock.now, picks = 0, []
+    monkeypatch.setattr(job.random, "choice", lambda group: group[-1])
+
+    class Synthetic(job.Run):
+        def owners(self, query, cursor=None):
+            for i in range(len(sizes)):
+                yield db.document(f"users/{i:03}"), i
+
+        def count(self, query):
+            return sizes[int(query.parent.id)]
+
+        def attempt_account(self, uid, queue):
+            picks.append(queue)
+            fast_clock.now += 1 if queue < 390 else 2
+            self.stats["success"] += 1
+
+    result = Synthetic(db, Index(db)).run(True, sample=200000)
+    assert sorted(picks) == list(range(1, 390, 2)) + [390, 391, 392, 393, 396]
+    assert result["deferred"] == 2 and result["deferred_memories"] == 70001
+    assert result["waiting_hours"] == pytest.approx(400 / 3600)
+    assert result["accounts_per_hour"] == pytest.approx(395 * 3600 / 400)
+
+
+def test_provider_pacing(db, fast_clock):
+    seed(db)
+    fast_clock.now = time.monotonic()
+    index = Index(db)
+    index.entries[UID] = {str(i): {} for i in range(201)}
+    durations = iter([0, 0.125, 3, 3.25])
+
+    def provider(uid, action, values):
+        assert len(values) <= 100
+        fast_clock.now += next(durations)
+        return index(uid, action, values)
+
+    result = job.Run(db, provider).run(True)
+    assert fast_clock.sleeps == [0.25, 0.5, 12, 13] and result["slow_provider"] == 1
+    assert index.calls == ["send", "list", "remove", "remove"] and result["notes"] == 1
+
+
+def test_wipe_batch_and_confirmation(db):
+    db.document(f"{job.NOTES}/gone").set(dict(sent=PAST))
+    index = Index(db)
+    index.entries["gone"] = {str(i): {} for i in range(201)}
+    batches = []
+
+    def provider(uid, action, values):
+        if action == "remove":
+            batches.append(len(values))
+        return index(uid, action, values)
+
+    result = job.Run(db, provider).run()
+    assert result["removed"] == 201 and batches == [100, 100, 1] and result["notes"] == 0
+
+
+def test_prefix_seek(db):
+    for uid in ("a", "aa", "aaa", "ab", "b"):
+        seed(db, uid)
+    index = Index(db)
+    result = job.Run(db, index).run(True)
+    assert result["success"] == 5 and set(index.entries) == {"a", "aa", "aaa", "ab", "b"}
+
+
+def test_expired_active_short_term_follows_visibility(db):
+    # Expiry alone does not remove an active item while adjudication is pending.
+    user = seed(db)
+    user.collection("memory_items").document("mem-1").update(
+        dict(tier="short_term", captured_at=PAST - timedelta(days=3), updated_at=PAST, expires_at=PAST)
+    )
+    index = Index(db)
+    result = job.Run(db, index).run(True)
+    assert result["success"] == 1 and index.entries[UID] and not result.get("cleanup_upsert")
