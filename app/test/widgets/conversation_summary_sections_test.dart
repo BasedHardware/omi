@@ -114,6 +114,9 @@ void main() {
     expect(find.text('Source 3'), findsOneWidget);
     expect(find.byKey(const ValueKey('section-source-missing')), findsNothing);
     expect(find.bySemanticsLabel('Jump to 5 mins 12 secs'), findsOneWidget);
+    final source = find.byKey(const ValueKey('section-source-s3'));
+    expect(find.descendant(of: source, matching: find.byIcon(Icons.chevron_right_rounded)), findsOneWidget);
+    expect(find.descendant(of: source, matching: find.byIcon(Icons.play_arrow_rounded)), findsNothing);
     await tester.tap(find.text('1:05:12'));
     await tester.pumpAndSettle();
     expect(opened, ['s3']);

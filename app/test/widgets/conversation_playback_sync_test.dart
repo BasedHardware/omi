@@ -19,6 +19,7 @@ import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/providers/conversation_provider.dart' show conversationLocalDayKey;
+import 'package:omi/services/playback/local_conversation_audio.dart';
 import 'package:omi/ui/ui.dart' show OmiColors, OmiPalette, OmiRadius;
 import 'package:omi/utils/audio/audio_timeline_mapper.dart';
 import 'package:omi/utils/audio/conversation_playback_controller.dart';
@@ -203,6 +204,7 @@ Future<_DetailHarness> _pumpDetail(
   WidgetTester tester,
   ServerConversation conversation, {
   required _Fetch fetch,
+  Future<LocalConversationAudio> Function(ServerConversation)? findLocalAudio,
   _FakeAudioDevice? fake,
   ConversationPlaybackController? controllerParam,
 }) async {
@@ -265,6 +267,7 @@ Future<_DetailHarness> _pumpDetail(
                   onStopPressed: () {},
                   conversation: conversation,
                   fetchAudioUrls: fetch,
+                  findLocalAudio: findLocalAudio,
                   playbackController: controller,
                   onSeekFunctionReady: (fn) => harness.seekToSegment = fn,
                 ),
@@ -355,6 +358,29 @@ void main() {
     await SharedPreferencesUtil.init();
     PlatformManager.initializeForLocalHarness();
     Env.init(_UrlsEnv());
+  });
+
+  testWidgets('Play from here waits for the phone and explains missing audio even without a player', (tester) async {
+    final probe = Completer<LocalConversationAudio>();
+    final detail = await _pumpDetail(
+      tester,
+      _conversation(segments: [_segment('s1', 0, 5)], audioFiles: const []),
+      findLocalAudio: (_) => probe.future,
+      fetch: (_) async => fail('no listed server audio'),
+    );
+    detail.controller.seek(0, strict: true);
+    await tester.pump();
+    expect(find.byKey(const Key('detail_audio_player')), findsNothing);
+    expect(find.text('Audio Unavailable'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('transcript_seek_s1')));
+    await tester.pump();
+    expect(find.text('Audio Unavailable'), findsNothing);
+    probe.complete(LocalConversationAudio.none);
+    await tester.pumpAndSettle();
+    expect(find.text('Audio Unavailable'), findsOneWidget);
+    expect(find.byKey(const Key('detail_audio_player')), findsNothing);
+    await _removeDetail(tester);
   });
 
   testWidgets('audio still loading after ~600ms shows Preparing Audio inline', (tester) async {

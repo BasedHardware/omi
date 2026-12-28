@@ -555,13 +555,17 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     return _trackStartOffsets[currentIndex] + trackPosition;
   }
 
-  /// The seek handler the playback controller forwards wall-clock intents to.
-  /// [strict] taps use the no-gap-snap map so a line in a collapsed gap does
-  /// not jump into a later span (#4471); scrubs and reader repositions snap.
+  /// Strict taps never snap across gaps (#4471). Scrubs and reader moves can snap.
   Future<void> _seekWall(double wallSeconds, {required bool play, required bool strict}) async {
     widget.onAudioInteraction?.call();
     final generation = ++_seekGeneration;
-    if (!_isAudioInitialized && !await _initAudioIfNeeded()) return;
+    if (!_isAudioInitialized && !await _initAudioIfNeeded()) {
+      // Without a player there is no inline status. Only answer the latest Play tap.
+      if (mounted && generation == _seekGeneration && play && !_hasPlayableAudio && !_localAudioMissing) {
+        OmiFeedback.info(context, context.l10n.playbackAudioUnavailable);
+      }
+      return;
+    }
     if (!mounted || _audioPlayer == null || generation != _seekGeneration) return;
 
     // A newer gesture may have landed while init was awaited: the
@@ -609,12 +613,8 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     }
   }
 
-  /// Seek to a transcript segment and play from there (unbounded).
-  ///
-  /// Uses strict wall→playback mapping (no gap-snap) so a segment whose start
-  /// falls in a collapsed inter-part gap does not jump into a later span
-  /// (#4471). Works on the dense conversation artifact and on a part playlist
-  /// whose parts carry their start times; otherwise playback is unavailable.
+  /// Play from the line's exact start, using the conversation timeline or timed parts.
+  /// A gap or unmappable start leaves the line unavailable.
   Future<void> seekToTranscriptSegment(double segmentStartSeconds, double segmentEndSeconds) async {
     final conversationId = widget.conversation?.id ?? '';
     final mapper = _timelineMapper;
@@ -632,8 +632,8 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     }
   }
 
-  /// Resolves the conversation's audio and loads it into a new player. True when it can play; on
-  /// any failure says so inline, leaves no player behind and lets the next tap try again.
+  /// Wait for the local check before choosing a source. The player reports load errors
+  /// inline. When the player is hidden, the seek handler handles explicit Play requests.
   Future<bool> _initAudioIfNeeded() async {
     if (_isAudioInitialized) return true;
     if (!mounted || widget.conversation == null) return false;

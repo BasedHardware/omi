@@ -121,7 +121,7 @@ class _SectionSourcesList extends StatelessWidget {
                             style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
                           ),
                         ),
-                        Icon(Icons.play_arrow_rounded, size: 20, color: OmiColors.textTertiary),
+                        Icon(Icons.chevron_right_rounded, size: 20, color: OmiColors.textTertiary),
                       ],
                     ),
                   ),
