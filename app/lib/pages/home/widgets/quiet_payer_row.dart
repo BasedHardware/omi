@@ -28,15 +28,17 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/home_quiet_owner_row_gate.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 
-/// How long a paying reader's Omi can go without a conversation before Home says so.
-/// The copy says 5 days in every locale (quietPayerTitle); change both together.
-const quietPayerAfter = Duration(days: 5);
+/// How long a paying reader's Omi can go without a conversation before Home says so: 5 days unless
+/// the tuning payload lengthens it. The copy says 5 days in every locale (quietPayerTitle), so the
+/// payload range starts at 5; a shorter wait needs the copy changed with it.
+Duration get quietPayerAfter => Duration(days: RetentionKnob.quietRowDays.value);
 
 /// Whether the reader pays for a monthly price: no trial, no discount or prepaid coupon. Null when unknown.
 typedef MonthlyPayerLoader = Future<bool?> Function();

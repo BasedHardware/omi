@@ -33,6 +33,19 @@ void main() {
     expect(waits.isWaiting('recording'), isFalse);
   });
 
+  test('a pending response after a daily retry starts with its own short wait', () async {
+    var now = DateTime.utc(2026, 12, 1);
+    final waits = RecordingWaitDeferrals(() => now);
+    final key = RecordingWaitDeferrals.key(filePath: 'old.bin')!;
+    await waits.deferDailyRetry(['old.bin']);
+    now = now.add(const Duration(days: 1));
+    await waits.defer({key}, 30);
+    expect(waits.isWaiting(key), isTrue);
+    expect(waits.isDailyRetryWaiting('old.bin'), isFalse);
+    now = now.add(const Duration(seconds: 38));
+    expect(waits.isWaiting(key), isFalse);
+  });
+
   test('a recognized wait without server pacing still holds for the default', () async {
     var now = DateTime.utc(2026, 11, 7, 12);
     final waits = RecordingWaitDeferrals(() => now);

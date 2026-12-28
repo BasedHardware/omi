@@ -130,6 +130,7 @@ void main() {
       h.answer(false);
       expect(reached, isFalse);
       expect(h.service.isConnected, isFalse);
+      expect(h.service.reconnections, 0);
       expect(h.service.observedInterface, 'wifi');
       expect(h.changes, [false]);
       expect(h.time.pendingTimers, hasLength(1));
@@ -139,6 +140,7 @@ void main() {
       expect(h.probes, hasLength(3));
       h.answer(true);
       expect(h.changes, [false, true]);
+      expect(h.service.reconnections, 1);
       expect(h.networkChanges, 0);
       expect(h.time.pendingTimers, isEmpty);
       h.time.elapse(const Duration(hours: 1));

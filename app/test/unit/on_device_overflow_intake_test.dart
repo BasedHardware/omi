@@ -20,6 +20,7 @@ void main() {
   late Directory dir;
 
   setUp(() async {
+    useRecordingSession();
     dir = await custodyDirectory();
     resetOnDeviceOverflowIntakeForTesting();
   });

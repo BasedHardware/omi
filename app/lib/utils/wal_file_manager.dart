@@ -193,6 +193,10 @@ class WalFileManager {
         });
       });
 
+  /// Completes once every index operation queued so far has finished.
+  @visibleForTesting
+  static Future<void> indexIdleForTesting() => _saveLock.withResource(() async {});
+
   static Future<void> _markMutation() async {
     _observedVersion = await advanceWalWriterVersion(_walFile!.path);
   }

@@ -47,7 +47,7 @@ class HeldReplayQueue {
     final account = _hash(owner);
     final path = await _location(account);
     return withWalIndexLock(path, () async {
-      if ((await readDeletedAccountUids()).contains(owner)) throw StateError('Retired replay owner');
+      if ((await readErasableAccountUids()).contains(owner)) throw StateError('Retired replay owner');
       final name = 'held-v1-$account';
       var encoded = await _storage.read(key: name);
       if (encoded == null) {

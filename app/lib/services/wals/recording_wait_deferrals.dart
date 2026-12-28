@@ -13,6 +13,7 @@ class RecordingWaitDeferrals {
   static const defaultWaitSeconds = 30;
   static const _maxLocalWaitSeconds = 300;
   static const maxServerWaitSeconds = 1800;
+  static const _dailyRetrySeconds = Duration.secondsPerDay;
   static const _maxBaseSeconds = 240; // Leave room for jitter even at the cap.
   static const _streakRetention = Duration(minutes: 30);
   static const _prefKey = 'recordingCustodyWaitsV2';
@@ -55,6 +56,25 @@ class RecordingWaitDeferrals {
     if (now >= _maxDeadlineMs) return false;
     final wait = _waits[_storageKey(key)];
     return wait != null && wait.deadlineMs > now && _validDeadline(wait.deadlineMs, wait.baseSeconds, now);
+  }
+
+  // A daily wait covers only files in the refused request, even in a shared recording.
+  bool isDailyRetryWaiting(String? filePath) {
+    final fileKey = key(filePath: filePath);
+    return fileKey != null && isWaiting(fileKey) && _waits[_storageKey(fileKey)]?.baseSeconds == _dailyRetrySeconds;
+  }
+
+  Future<void> deferDailyRetry(Iterable<String> paths) {
+    _loadOwner();
+    final now = _now().millisecondsSinceEpoch;
+    _waits.removeWhere((_, wait) => !_validDeadline(wait.deadlineMs, wait.baseSeconds, now));
+    final deadline = now + _dailyRetrySeconds * 1000;
+    for (final path in paths) {
+      final fileKey = key(filePath: path);
+      if (fileKey != null) _waits[_storageKey(fileKey)] = (deadlineMs: deadline, baseSeconds: _dailyRetrySeconds);
+    }
+    _recomputeMaxDeadline();
+    return _save();
   }
 
   Future<void> defer(Set<String> keys, int? retryAfterSeconds, {int? recordingWaitSeconds}) async {
@@ -100,8 +120,12 @@ class RecordingWaitDeferrals {
     _maxDeadlineMs = maxDeadline;
   }
 
-  bool _validDeadline(int deadline, int base, int now) =>
-      deadline >= now - _streakRetention.inMilliseconds && deadline - now <= max(_maxLocalWaitSeconds, base) * 1000;
+  bool _validDeadline(int deadline, int base, int now) {
+    // An expired daily wait must not inflate the backoff of a later 503.
+    if (base == _dailyRetrySeconds) return deadline > now && deadline - now <= _dailyRetrySeconds * 1000;
+    return deadline >= now - _streakRetention.inMilliseconds &&
+        deadline - now <= max(_maxLocalWaitSeconds, base) * 1000;
+  }
 
   void _loadOwner() {
     final prefs = _prefs;
@@ -125,7 +149,9 @@ class RecordingWaitDeferrals {
         if (value is List && value.length == 2 && value[0] is int && value[1] is int) {
           final deadline = value[0] as int;
           final base = value[1] as int;
-          if (base > 0 && base <= maxServerWaitSeconds && _validDeadline(deadline, base, now)) {
+          if (base > 0 &&
+              (base <= maxServerWaitSeconds || base == _dailyRetrySeconds) &&
+              _validDeadline(deadline, base, now)) {
             _waits[entry.key] = (deadlineMs: deadline, baseSeconds: base);
             if (deadline > _maxDeadlineMs) _maxDeadlineMs = deadline;
           }

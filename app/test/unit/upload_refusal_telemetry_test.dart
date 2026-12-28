@@ -24,8 +24,7 @@ class _Env implements EnvFields {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
-const _privacyBlocked =
-    SyncUploadHttpException(409, 'Upload failed unexpectedly', serverCode: 'sync_batch_privacy_blocked');
+final _privacyBlocked = SyncUploadHttpException.refused(_response(409, '{"code":"sync_batch_privacy_blocked"}'));
 
 http.Response _response(int status, String body) => http.Response(body, status);
 
@@ -165,7 +164,33 @@ void main() {
       fail('the upload was not refused');
     }
 
-    test('a 409 the app has no branch for carries the code, and nothing else about it changes', () async {
+    test('only an exact top-level recording conflict on 409 requests a daily retry', () async {
+      headers = {};
+      status = 409;
+      body = '{"code":"record_capture_conflict","retryable":false}';
+      final conflict = await refusal();
+      expect(conflict.reasonCode, 'record_capture_conflict');
+      expect(conflict.requiresDailyRetry, isTrue);
+      expect(conflict.serverCode, isNull);
+
+      status = 422;
+      expect((await refusal()).reasonCode, isNull);
+      status = 409;
+      for (final other in [
+        '{"detail":{"code":"record_capture_conflict"}}',
+        '{"code":"record_capture_conflict "}',
+        '{"code":"record_capture_byok_conflict"}',
+        '{"code":"record_capture_privacy_blocked"}',
+        '{"detail":{"code":"sync_batch_privacy_blocked"}}',
+        '{"code":" sync_batch_privacy_blocked"}',
+        'not json',
+      ]) {
+        body = other;
+        expect((await refusal()).reasonCode, isNull);
+      }
+    });
+
+    test('a batch privacy refusal uses the daily wait and keeps the diagnostic code', () async {
       status = 409;
       body = '{"code":"sync_batch_privacy_blocked","detail":"Capture is unavailable for server processing"}';
       headers = {'Retry-After': '60'};
@@ -173,7 +198,8 @@ void main() {
       expect(error.statusCode, 409);
       expect(error.serverCode, 'sync_batch_privacy_blocked');
       expect(error.message, 'Upload failed unexpectedly');
-      expect(error.reasonCode, isNull);
+      expect(error.reasonCode, 'sync_batch_privacy_blocked');
+      expect(error.requiresDailyRetry, isTrue);
       expect(error.retryAfterSeconds, isNull, reason: 'a 4xx Retry-After is not read');
       expect(error.recordingWaitSeconds, isNull);
       expect(error.toString(), isNot(contains('Capture is unavailable')));
@@ -195,7 +221,7 @@ void main() {
     });
   });
 
-  test('the gate reports a refusal once, with its class and code, and sets no cooldown', () async {
+  test('the gate reports a privacy refusal once and waits only on its file', () async {
     final events = <({String name, Map<String, dynamic> properties})>[];
     final gate = SyncUploadGate(
       limiter: SyncRateLimiter.instance,
@@ -235,6 +261,7 @@ void main() {
       'server_code': 'sync_batch_privacy_blocked',
     });
     expect(SyncRateLimiter.instance.isLimited, isFalse);
-    expect(gate.hasActiveRecordingWaits, isFalse);
+    expect(gate.isDailyRetryWaiting('blocked.bin'), isTrue);
+    expect(gate.isDailyRetryWaiting('other.bin'), isFalse);
   });
 }

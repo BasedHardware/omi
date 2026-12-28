@@ -31,6 +31,7 @@ class _DelayedLedger extends LocalWalSyncImpl {
 void main() {
   late Directory dir;
   setUp(() async {
+    useRecordingSession();
     dir = await custodyDirectory();
   });
   tearDown(() async {

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 
 /// Starts the saved pendant once launch has passed every gate in front of Home.
 ///
@@ -27,7 +28,7 @@ Future<bool> connectSavedPendantAtLaunch({
   bool current() => active() && owner() == launchOwner;
   final status = await deletion();
   if (!current()) return false;
-  if (status is! ApiSuccess<AccountDeletionStatus> || status.data.pendingDeletion) return false;
+  if (status is! ApiSuccess<AccountDeletionStatus> || !opensAccount(status.data)) return false;
   // A cold start fences product traffic until the owner's cutover control arrives.
   if (!cutoverAllows()) {
     final allowed = Completer<void>();
