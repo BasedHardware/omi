@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Test only: the cold-row check no longer depends on when the background folder scan runs. No app code changes."
+}
