@@ -133,7 +133,7 @@ def test_exact_title_undo_leaves_the_transcript_alone(harness, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('stale_id', [False, True])
+@pytest.mark.parametrize('stale_id', [False, True, 'same_commit'])
 async def test_reconcile_retains_the_manifest_and_counts_against_the_document_path(owner, monkeypatch, stale_id):
     client, user = owner
     cards = user.collection('conversations')
@@ -167,7 +167,15 @@ async def test_reconcile_retains_the_manifest_and_counts_against_the_document_pa
     (card,) = [doc for doc in cards.stream() if doc.id != 'first']
     stored = card.get('transcript_segments')
     assert stored['conversation_id'] == card.id
-    if stale_id:
+    if stale_id == 'same_commit':
+        # Equal update times pass the revision fence for either document.
+        batch = client.batch()
+        batch.set(cards.document('older-name'), {'id': 'older-name', 'structured': {'title': 'kept'}})
+        batch.update(card.reference, {'id': 'older-name'})
+        batch.commit()
+        kept = cards.document('older-name').get()
+        assert kept.update_time == card.reference.get().update_time
+    elif stale_id:
         card.reference.update({'id': 'older-name'})
     else:
         segments = conversations.decode_transcript_segments_verified(user.id, stored, True)
@@ -193,6 +201,8 @@ async def test_reconcile_retains_the_manifest_and_counts_against_the_document_pa
             assert result['result'] == 'raced'
             assert metric._value.get() == before
             assert all(cards.document(rid).get().get('v3_pending') for rid in ('near', 'later'))
+            if stale_id == 'same_commit':
+                assert cards.document('older-name').get().to_dict() == kept.to_dict()
         else:
             assert result['result'] == 'committed'
             assert metric._value.get() == before + 1

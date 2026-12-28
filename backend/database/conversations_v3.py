@@ -2759,6 +2759,8 @@ def commit_projection(
             ) != prior.get('data_protection_level', 'standard'):
                 # Rollback leaves changed speech pending and the stored manifest readable.
                 raise Conflict('v3_multipart_writer_disabled')
+            if prior.get('_v3_multipart_parent_id') != row['id']:
+                raise Conflict('source_changed')  # Read from one document, written to another.
             # The revision fence retains the same manifest on the same document. Observe only.
             transcript_pointer.count_reference_mismatch(
                 uid,
