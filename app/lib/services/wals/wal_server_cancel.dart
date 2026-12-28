@@ -167,7 +167,9 @@ extension _WalServerCancel on LocalWalSyncImpl {
   }
 
   bool _matchesDeleteTarget(Wal row, Wal wal) =>
-      wal.filePath?.isNotEmpty == true &&
+      // A row whose audio is gone has no path; its row key then tells it by device and start.
+      (wal.filePath?.isNotEmpty == true ||
+          (row.audioReclaimed && wal.audioReclaimed && walRowKey(row) == walRowKey(wal))) &&
       row.filePath == wal.filePath &&
       row.ownerUid == wal.ownerUid &&
       row.id == wal.id &&
