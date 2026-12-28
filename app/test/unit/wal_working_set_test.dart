@@ -502,6 +502,21 @@ void main() {
       expect(File('${dir.path}/$shared').existsSync(), isTrue, reason: 'still referenced by cold history');
     });
 
+    test('one delete removes an old history row whose audio is already gone, and only that row', () async {
+      final rows = [for (var i = 0; i < 30; i++) _row(i)];
+      for (final row in rows.take(20)) {
+        row.markAudioReclaimed();
+      }
+      await seedUploads(rows);
+      final sync = await startLedger();
+      final page = (await WalFileManager.readColdRows(const WalColdQuery())).rows.map((r) => r.$2).toList();
+      final target = page.firstWhere((w) => w.audioReclaimed);
+      await sync.deleteWal(target);
+      final left = store((s) => s.allRows()).map((r) => r['timer_start']);
+      expect(left, hasLength(29));
+      expect(left, isNot(contains(target.timerStart)));
+    });
+
     test('account purge deletes the account\'s cold rows by owner_uid and keeps everyone else\'s', () async {
       final mine = [for (var i = 0; i < 30; i++) _row(i)];
       final theirs = [for (var i = 0; i < 30; i++) _row(i, owner: 'owner-b')];
