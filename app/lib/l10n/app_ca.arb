@@ -4792,6 +4792,7 @@
     "homeTakingLonger": "Està trigant més del normal",
     "homeFinishingOpensWhenReady": "S'obrirà tan bon punt estigui a punt",
     "activityOnThisPhone": "En aquest telèfon",
+    "activityUnlinkedRecordings": "{count, plural, one{No hem pogut determinar quin compte ha fet {count} gravació en aquest telèfon. Es queda al telèfon.} few{No hem pogut determinar quin compte ha fet {count} gravacions en aquest telèfon. Es queden al telèfon.} many{No hem pogut determinar quin compte ha fet {count} gravacions en aquest telèfon. Es queden al telèfon.} other{No hem pogut determinar quin compte ha fet {count} gravacions en aquest telèfon. Es queden al telèfon.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 enregistrament, desat només en aquest telèfon} other{{count} enregistraments, desats només en aquest telèfon}}",
     "activityTranscribeAll": "Transcriure-ho tot",
     "homeRowCouldNotFinish": "No s'ha pogut completar «{title}»",

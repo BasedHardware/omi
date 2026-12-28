@@ -4827,6 +4827,7 @@
     "homeTakingLonger": "Está demorando mais do que o normal",
     "homeFinishingOpensWhenReady": "Abre assim que estiver pronta",
     "activityOnThisPhone": "Neste telefone",
+    "activityUnlinkedRecordings": "{count, plural, one{Não foi possível identificar a conta que fez {count} gravação neste telefone. Ela permanece no telefone.} few{Não foi possível identificar a conta que fez {count} gravações neste telefone. Elas permanecem no telefone.} many{Não foi possível identificar a conta que fez {count} gravações neste telefone. Elas permanecem no telefone.} other{Não foi possível identificar a conta que fez {count} gravações neste telefone. Elas permanecem no telefone.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 gravação, mantida somente neste telefone} other{{count} gravações, mantidas somente neste telefone}}",
     "activityTranscribeAll": "Transcrever tudo",
     "homeRowCouldNotFinish": "Não foi possível concluir “{title}”",

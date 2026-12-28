@@ -81,6 +81,7 @@
         android:name=".MyApp"
         android:appComponentFactory="com.friend.ios.OmiComponentFactory"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/recording_data_extraction"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:requestLegacyExternalStorage="true"

@@ -16224,6 +16224,19 @@ class AppLocalizationsRo extends AppLocalizations {
   String get activityOnThisPhone => 'Pe acest telefon';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nu am putut stabili din ce cont s-au făcut $count de înregistrări pe acest telefon. Rămân pe telefon.',
+      many: 'Nu am putut stabili din ce cont s-au făcut $count de înregistrări pe acest telefon. Rămân pe telefon.',
+      few: 'Nu am putut stabili din ce cont s-au făcut $count înregistrări pe acest telefon. Rămân pe telefon.',
+      one: 'Nu am putut stabili din ce cont s-a făcut $count înregistrare pe acest telefon. Rămâne pe telefon.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

@@ -16266,6 +16266,23 @@ class AppLocalizationsEl extends AppLocalizations {
   String get activityOnThisPhone => 'Σε αυτό το τηλέφωνο';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Δεν μπορέσαμε να βρούμε με ποιον λογαριασμό έγιναν $count εγγραφές σε αυτό το τηλέφωνο. Παραμένουν στο τηλέφωνο.',
+      many:
+          'Δεν μπορέσαμε να βρούμε με ποιον λογαριασμό έγιναν $count εγγραφές σε αυτό το τηλέφωνο. Παραμένουν στο τηλέφωνο.',
+      few:
+          'Δεν μπορέσαμε να βρούμε με ποιον λογαριασμό έγιναν $count εγγραφές σε αυτό το τηλέφωνο. Παραμένουν στο τηλέφωνο.',
+      one:
+          'Δεν μπορέσαμε να βρούμε με ποιον λογαριασμό έγινε $count εγγραφή σε αυτό το τηλέφωνο. Παραμένει στο τηλέφωνο.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
