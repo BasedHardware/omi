@@ -116,13 +116,11 @@ def _upload(http, annotations):
     job_id = response.json()['job_id']
     assert job_id.startswith('bp_'), response.text
     assert len(annotations) == 1
-    before = snapshot_reads()
+    before_annotation = snapshot_reads()
     asyncio.run(annotations.pop())
-    annotation = delta_reads(before)
-    print(
-        f'archive annotation reads={annotation.reads:g}, upload including annotation={acceptance.reads + annotation.reads:g}'
-    )
-    assert annotation.reads == reads_for_caller(annotation, 'database.archive_links:note_wait') == 1, annotation
+    annotation = delta_reads(before_annotation)
+    assert annotation.reads == 1, annotation
+    _report_and_check('sync_upload_with_archive_annotation', delta_reads(before))
     return job_id, acceptance
 
 
