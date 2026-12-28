@@ -415,6 +415,7 @@ def test_a_deleted_part_does_not_return_and_the_rest_is_not_lost(recording, expl
         # Speech begins 30 seconds into the unit. The second line may lie before the deleted part, in it or after it.
         ([(100, 130)], [(30, 31), (135, 140), (200, 205)], None),
         ([(100, 130)], [(30, 31), (125, 126), (200, 205)], None),
+        ([(100, 130)], [(125, 126)], None),
         ([(100, 130)], [(30, 31), (165, 170)], ['30 to 31', '165 to 170']),
         # Deleted wherever it was spoken within those 30 seconds.
         ([(100, 170)], [(30, 31), (135, 140), (200, 205)], ['30 to 31', '200 to 205']),
@@ -846,6 +847,23 @@ def test_a_delete_that_lands_while_the_text_is_being_stored(recording, monkeypat
     assert job.get().get('state') == 'allowance_held'
     send((4, 5), (40, 41))
     assert [_lines(new) for new in _apart(target)] == [['40 to 41']]
+
+
+def test_a_delete_that_lands_where_a_line_of_an_older_phone_may_belong(recording, monkeypatch):
+    send, target, job, hold = recording
+    _delete(target, 'card')
+    target.update({'deleted_spans': [_span(-100, -95)], 'claims': [OTHER]})
+    original = replay._new_conversation
+
+    def meanwhile(*args, **kwargs):
+        monkeypatch.setattr(replay, '_new_conversation', original)
+        target.update({'deleted_spans': [_span(-100, -95), _span(5, 6)]})  # Where the line is if it was spoken earlier.
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(replay, '_new_conversation', meanwhile)
+    with pytest.raises(replay.HeldUnitConflict, match='replay_not_persisted'):
+        send((30, 31), (35.2, 35.8), session='held-live-old')
+    assert job.get().get('state') == 'allowance_held' and hold.get().get('held_count') == 1 and not _apart(target)
 
 
 @pytest.mark.parametrize('deleted', [True, False])
