@@ -594,6 +594,27 @@ def test_a_deleted_recording_whose_words_may_be_in_the_second_conversation_too(b
     assert set(bucket.tags) == ({a, c} if stays else {c})
 
 
+@pytest.mark.parametrize('second, stay', [((9000, 9030), False), ((20010, 20040), True)])
+def test_the_second_conversation_is_asked_about_every_deleted_recording(bucket, second, stay):
+    """a and d were deleted. d is the last file, so nothing says when it ends."""
+    names = [f'omi_opus_16000_1_{at}.bin' for at in (10, 5000, 9000, 20000)]
+    store, originals = upload_of_two(bucket, listed=True, names=names, pieces='abcd')
+    rows = store.rows
+    rows['content', f'{OWNER}/{CONTENT}']['batch_pipeline'] = {'segment_ids': ['a', 'b', 'c', 'd']}
+    rows['jobs', 'b']['capture_at'], rows['jobs', 'c']['capture_at'] = 5000, 9000
+    publish(store, 'c', 'second')
+    lasts(store, 'second', *second)
+    for piece, at in (('a', 10), ('d', 20000)):
+        publish(store, piece, 'conversation')
+        purge(store, piece, 'conversation')
+        rows['results', piece]['capture_at'] = at
+    rows['deleted_conversations', f'{OWNER}/conversation'] = DELETED
+    file_under(bucket, 'conversation', 'second')
+    assert cancel(store, StoredOriginals(store)).outcome is Outcome.ALREADY_PROCESSED
+    a, _, c, d = originals
+    assert set(bucket.tags) == ({a, c, d} if stay else {c})
+
+
 def test_a_file_that_stays_anyway_does_not_keep_a_deleted_one(bucket):
     """a began in the middle of the first file, whose own text stays, and ran on into the second one."""
     names = [f'omi_opus_16000_1_{at}.bin' for at in (10, 9000, 20000)]
