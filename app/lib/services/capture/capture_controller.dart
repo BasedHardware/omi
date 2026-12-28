@@ -153,6 +153,7 @@ part 'capture_phone_discard.dart';
 part 'capture_voice_questions.dart';
 part 'capture_conversation_custody.dart';
 part 'capture_microphone.dart';
+part 'microphone_space.dart';
 part 'capture_frame_routing.dart';
 part 'capture_transcription_route.dart';
 part 'capture_in_progress_poll.dart';
@@ -479,12 +480,16 @@ class CaptureController extends ChangeNotifier
   final MicrophoneInput Function() _makeMicrophone;
   final Future<bool> Function() _requestMicrophone;
   MicrophoneInput? _microphone;
+  final _micSpace = _MicrophoneSpace();
   bool _micStarting = false;
   bool _micPermissionDenied = false;
   String _micStopReason = 'user_stopped';
   int? _requestedMicIntent;
   int _micCallEpoch = 0;
   int _micIntent = 0;
+
+  /// Invalidates any open storage prompt on a session change or newer tap.
+  int get phoneMicIntent => _micIntent;
   String? _deletingCaptureOwner;
   bool _micUsedBatch = false;
   Timer? _micHealth;
@@ -527,7 +532,15 @@ class CaptureController extends ChangeNotifier
     _micCallEpoch = _callCaptureEpoch;
     notifyListeners();
     try {
+      final intent = _micIntent;
+      final uid = _preferences.uid;
+      final room = await _recordingHeadroom();
+      if (_captureControllerDisposed || intent != _micIntent || uid != _preferences.uid) {
+        throw StateError('Capture superseded');
+      }
+      _micSpace.begin(room);
       final outcome = await _capture.dispatch(const MicrophoneStartRequested());
+      if (_micSpace.denied != null) throw _micSpace.denied!;
       if (_micPermissionDenied) throw const MicrophonePermissionDenied();
       outcome.throwIfFailed();
       if (!outcome.state.phoneOwns) throw StateError('Capture unavailable');
@@ -797,6 +810,7 @@ class CaptureController extends ChangeNotifier
     if (state == AppLifecycleState.paused) _lockedPark.appPaused();
     if (!_appSuspended) {
       _appSuspended = true;
+      _micSpace.background();
       _syncCalendarGapTimer();
       _deferInProgressConversationRefresh();
     }
@@ -805,6 +819,7 @@ class CaptureController extends ChangeNotifier
   void onAppResumed() {
     if (_captureControllerDisposed) return;
     _appSuspended = false;
+    _micSpace.foreground();
     _lockedPark.appResumed();
     _syncCalendarGapTimer();
     _resumeInProgressConversationRefresh();
@@ -1140,7 +1155,7 @@ class CaptureController extends ChangeNotifier
     if (_nowOverride != null) {
       _lastPendantPacketAt = _now();
       CaptureContinuityMonitor.instance.onFrameInCustody();
-      SyncHealthWatchdog.instance.recordSyncActivity(source: 'ble_audio');
+      SyncHealthWatchdog.instance.recordSyncActivity(source: 'ble_audio', timestamp: _lastPendantPacketAt);
       return;
     }
     _lastPendantPacketUs = _packetSideEffectClock.elapsedMicroseconds;
@@ -3235,6 +3250,7 @@ class CaptureController extends ChangeNotifier
   }
 
   Future<bool> clearUserData({bool accountDeleted = false}) async {
+    _micSpace.reset();
     _micIntent++;
     _retireConversationClosures(accountChanged: true);
     _sessionStartSeconds = 0;
@@ -3273,6 +3289,12 @@ class CaptureController extends ChangeNotifier
     final stopped = retiring == null || !(await retiring).failed;
     if (accountDeleted) await batch?.buffer.pending;
     return stopped;
+  }
+
+  /// Ends the fences [clearUserData] set for a deleted account the server says is active again.
+  void accountRestored(String uid) {
+    if (_deletingCaptureOwner == uid) _deletingCaptureOwner = null;
+    _mobileStandardBatch?.buffer.allowRestoredOwner(uid);
   }
 
   void _startMetricsTracking() {
@@ -3346,6 +3368,7 @@ class CaptureController extends ChangeNotifier
     PhoneResourceObservations.instance.modeChanged(this, 'idle');
     PendantJournal.instance.disconnect(this);
     _captureControllerDisposed = true;
+    _micSpace.reset();
     _retireConversationClosures(accountChanged: false);
     _reconnectGraceTimer?.cancel();
     _reconnectGraceTimer = null;

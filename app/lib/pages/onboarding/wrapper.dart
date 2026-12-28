@@ -4,6 +4,7 @@ import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'dart:async';
 
+import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'onboarding_step_telemetry.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -437,7 +438,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
           if (!mounted) return;
           final deletion = await context.read<AuthenticationProvider>().checkAccountDeletion();
           if (!context.mounted) return;
-          if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) {
+          if (deletion is! ApiSuccess<AccountDeletionStatus> || !opensAccount(deletion.data)) {
             Navigator.of(context).pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false);
             return;
           }

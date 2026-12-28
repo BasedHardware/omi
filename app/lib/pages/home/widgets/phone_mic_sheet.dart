@@ -10,9 +10,12 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/conversations/widgets/live_running_length.dart';
 import 'package:omi/pages/episodes/live_episode_clock.dart';
 import 'package:omi/pages/home/widgets/device_glyph.dart';
+import 'package:omi/pages/conversations/widgets/storage_clear_flow.dart';
+import 'package:omi/services/capture/capture_controller.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
@@ -66,6 +69,23 @@ Future<void> showPhoneMicSheet(
   );
 }
 
+/// Storage stopped the microphone. Starting again is always a fresh, checked user action.
+Future<void> showPhoneMicStorageStop(BuildContext page) async {
+  final capture = page.read<CaptureProvider>();
+  final intent = capture.phoneMicIntent;
+  final uid = SharedPreferencesUtil().uid;
+  final l = page.l10n;
+  final start = await showOmiConfirm(
+    page,
+    title: l.capturePhoneStorageFull,
+    message: '${l.recording} · ${l.off}',
+    confirmLabel: l.startRecording,
+  );
+  if (!start || !page.mounted || uid.isEmpty || SharedPreferencesUtil().uid != uid) return;
+  if (capture.phoneMicIntent != intent) return;
+  if (page.read<CaptureProvider>() == capture) await startPhoneMicFrom(page);
+}
+
 /// Starts the phone mic, closes the sheet, and on failure says why where the reader is: a denied
 /// microphone with Open Settings (ux-contract §17.8), anything else with Try Again.
 Future<void> startPhoneMicFrom(BuildContext page, {VoidCallback? close}) async {
@@ -75,6 +95,21 @@ Future<void> startPhoneMicFrom(BuildContext page, {VoidCallback? close}) async {
   try {
     await capture.startPhoneMic();
     close?.call();
+  } on MicrophoneStorageDenied catch (denied) {
+    close?.call();
+    if (!page.mounted) return;
+    final l = page.l10n;
+    final detail = denied.unknown ? l.activityAttentionStorageUnknownTitle : l.capturePhoneStorageFull;
+    final uid = SharedPreferencesUtil().uid;
+    final manage = await showOmiConfirm(
+      page,
+      title: l.couldNotStartRecording,
+      message: detail,
+      confirmLabel: l.manageStorage,
+    );
+    if (manage && page.mounted && uid == SharedPreferencesUtil().uid && page.read<CaptureProvider>() == capture) {
+      await showManageStorageSheet(page);
+    }
   } on MicrophonePermissionDenied {
     close?.call();
     if (page.mounted) {

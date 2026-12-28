@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show describeIdentity;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -264,9 +263,6 @@ void main() {
     final device = _Device(), user = _User();
     addTearDown(device.dispose);
     addTearDown(user.dispose);
-    final errors = <FlutterErrorDetails>[];
-    final previousOnError = FlutterError.onError;
-    FlutterError.onError = errors.add;
     await tester.pumpWidget(MultiProvider(
       providers: [
         ChangeNotifierProvider<SyncProvider>.value(value: sync),
@@ -286,20 +282,6 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    FlutterError.onError = previousOnError;
-    // Already on main: at the largest text the classic page's Local Storage settings row (below
-    // the card) clips its status. Only that row's own Row may overflow; the card never may.
-    final baselineRow = page is SyncPage && textScale > 1
-        ? describeIdentity(tester.renderObject(find
-            .ancestor(of: find.text(lookupAppLocalizations(locale).storeAudioOnPhone), matching: find.byType(Row))
-            .first))
-        : null;
-    for (final error in errors) {
-      final known = baselineRow != null &&
-          '${error.exception}'.contains('RenderFlex overflowed') &&
-          error.toString(minLevel: DiagnosticLevel.debug).contains('$baselineRow ');
-      if (!known) FlutterError.reportError(error);
-    }
   }
 
   /// The card's title and subtitle are on screen in full: not clipped to an ellipsis, and at

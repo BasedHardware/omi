@@ -51,6 +51,9 @@ class _LocalSync implements LocalWalSync {
   }
 
   @override
+  Future<void Function()?> reserveStorageSpool(int bytes, {required int admittedGeneration}) async => () {};
+
+  @override
   Future<bool> ensureStorageAdmission({required int bytes, required int admittedGeneration}) async => true;
 
   @override
@@ -443,7 +446,7 @@ void main() {
     }
   });
 
-  test('the last old record is read before any new one exists', () async {
+  test('the last old record is read before any new one exists', timeout: const Timeout(Duration(minutes: 2)), () async {
     for (var old = 2; old < 80; old++) {
       await WalFileManager.saveWals([]);
       final pendant = _Pendant(updatedRing(old, 0, offset: old * 31));

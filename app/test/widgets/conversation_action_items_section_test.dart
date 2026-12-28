@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -100,7 +101,7 @@ void main() {
     });
 
     testWidgets('shows owner, due and context, and no "Unknown" placeholder', (tester) async {
-      await pump(tester, [
+      final items = [
         ActionItem(
           'Share the wind-down provider information with David.',
           captureOwner: 'other',
@@ -110,7 +111,9 @@ void main() {
         ),
         ActionItem('Send investors an update on the wind-down plan.', captureOwner: 'user'),
         ActionItem('Something with no metadata at all.'),
-      ]);
+      ];
+      // The label names the year once the due date is not in the current one.
+      await withClock(Clock.fixed(DateTime(2026, 10, 5, 12)), () => pump(tester, items));
       expect(find.text('Tasks'), findsOneWidget);
       expect(find.text('Eddie Thai'), findsOneWidget);
       expect(find.text('ET'), findsOneWidget);

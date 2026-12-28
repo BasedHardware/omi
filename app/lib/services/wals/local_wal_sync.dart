@@ -535,6 +535,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   bool _walAdmittedAtLoad(Wal wal) {
     final owner = wal.ownerUid;
     if (_deletedOwners.contains(owner)) return false;
+    if (wal.playbackCopy) return wal.isPlaybackCopyOf(_currentWalOwnerUid());
     // Native migration must resolve receipt ownership before any reader/drain sees it.
     final batch = wal.filePath?.split('/').last.startsWith('audio_omibatch') ?? false;
     if (batch && (owner == null || owner.isEmpty || owner == 'legacy')) return false;
@@ -631,7 +632,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     unawaited(WalFileManager.stampOwnerlessCold(signingOut,
         exclude: coldBefore == null ? const {} : _coldShadowKeys(coldBefore), signOut: true));
     for (final wal in _wals) {
-      wal.ownerUid ??= signingOut;
+      if (!wal.playbackCopy) wal.ownerUid ??= signingOut;
     }
     _retiredWals.addAll(_wals);
     _wals = [];
@@ -1296,7 +1297,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final generation = _sessionGeneration;
     List<Wal> loaded;
     try {
-      _deletedOwners.addAll(await readDeletedAccountUids());
+      _deletedOwners.addAll(await readErasableAccountUids());
       await WalFileManager.init(followDiskAuthority: _headlessIndexLoad);
       loaded = !_headlessIndexLoad && _loadWalsOverride != null
           ? await _loadWalsOverride!()
@@ -2779,6 +2780,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     return result.removed;
   }
 
+  // These releases also set serverAudio on completed jobs without a receipt.
+  // Only the playback cache is replaceable, even when the disk is full.
+  static bool _canAutoRemove(Wal wal) {
+    if (!wal.playbackCopy || !wal.isPlaybackCopyOf(_currentWalOwnerUid())) return false;
+    final name = wal.fileBasename;
+    return name.isNotEmpty && name != '.' && name != '..' && wal.filePath == '$walPlaybackCopyDirectory/$name';
+  }
+
   /// Deletes retained recordings in one pass: one reference count, one list rebuild, one index
   /// save. Each row is re-checked with [stillDeletable] at delete time. A file another row still
   /// names is kept, and the last row naming it unlinks it; a file already gone counts as deleted.
@@ -2792,6 +2801,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     String nameOf(Wal wal) => walStoredFileKey(wal.fileBasename);
     final documents = (await getApplicationDocumentsDirectory()).path;
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
+    doomed = doomed.where(_canAutoRemove).toList();
+    bool eligible(Wal wal) => _canAutoRemove(wal) && stillDeletable(wal);
+    if (doomed.isEmpty) return (removed: 0, bytes: 0);
     await _refreshWatchCoverageFor(doomed);
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
     final names = doomed.map(nameOf).toSet();
@@ -2829,7 +2841,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         }
       }
       // After the last await: the counts hold only at their revision, and a lease may be new.
-      if (_referenceRevision != countedAt || !stillDeletable(wal)) return false;
+      if (_referenceRevision != countedAt || !eligible(wal)) return false;
       try {
         await file.delete();
         if (wal.liveFileWriteId != null) await LiveWalReceipt.retireAfterFileDeletion(file, wal);
@@ -2896,7 +2908,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           }
           changed = _referenceRevision != countedAt;
           if (changed || _accountPurges > 0) break;
-          if (!stillDeletable(wal) || !tracked(wal)) continue;
+          if (!eligible(wal) || !tracked(wal)) continue;
           walReferenceCheckVisitsForTesting++;
           final name = nameOf(wal);
           final shared = (references[name] ?? 0) > 1;
@@ -2996,6 +3008,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       ? _enqueueBuffer(() => _purgeAccountWals(uid))
       : _purgeAccountWals(uid);
   @override
+  void accountRestored(String uid) {
+    if (_deletedOwners.remove(uid)) unawaited(_rehydrateForCurrentUser());
+  }
+
+  @override
   Future<void> rehydrateForCurrentUser() => _rehydrateForCurrentUser();
 
   Future<int>? _retentionSweepInFlight;
@@ -3074,7 +3091,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       memory[name] = memory.containsKey(name) ? null : wal;
     }
     bool eligible(Wal wal) =>
-        LocalAudioRetention.existingInstallEligible(wal, now) && !_playbackLeases.containsKey(wal.id);
+        _canAutoRemove(wal) &&
+        LocalAudioRetention.existingInstallEligible(wal, now) &&
+        !_playbackLeases.containsKey(wal.id);
     final candidates = <(Wal, Map<String, dynamic>?)>[];
     if (selection == null) {
       for (final wal in memory.values.whereType<Wal>().where(eligible)) {
@@ -3365,10 +3384,18 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     Wal wal, {
     required int generation,
     bool accountPurge = false,
+    bool cacheOnly = false,
     LiveWalPurgeSnapshot? liveWalPurgeSnapshot,
   }) async {
     if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
     final recordedFilePath = wal.filePath;
+    bool stillCache() =>
+        wal.filePath == recordedFilePath &&
+        !wal.isSyncing &&
+        !identical(wal, _playbackCopyWal) &&
+        !_playbackLeases.containsKey(wal.id) &&
+        walSafeForFreeUpSpace(wal, ownerUid: _currentWalOwnerUid());
+    if (cacheOnly && !stillCache()) return false;
     // This name is retained only after the completed receiptless bytes were verified on disk.
     final pendingReceiptlessName = accountPurge ? _receiptlessDirectorySyncPending[wal.id] : null;
     final filePath =
@@ -3378,7 +3405,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         final fullPath = await Wal.getFilePath(filePath);
         if (fullPath == null) return false;
         if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
+        if (cacheOnly &&
+            await FileSystemEntity.type(File(fullPath).parent.path, followLinks: false) !=
+                FileSystemEntityType.directory) {
+          return false;
+        }
         final type = await FileSystemEntity.type(fullPath, followLinks: false);
+        if (cacheOnly && type != FileSystemEntityType.file) return false;
         if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
         if (type == FileSystemEntityType.file || type == FileSystemEntityType.link) {
           // Unindexed batch recovery has its own journal/foreign-index proof. If it
@@ -3413,6 +3446,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             shared = cold == null ? null : cold || _fileReferencedByOtherWal(wal, fileName);
           }
           if (!_isCurrent(generation) || !_isTrackedWal(wal) || shared == null) return false;
+          // A stale or shared cache entry cannot count as freed. Recheck after all I/O.
+          if (cacheOnly && (shared || !stillCache())) return false;
           if (shared) {
             if (wal.liveFileWriteId != null && !await LiveWalReceipt.retireForSharedDeletion(file, wal)) return false;
           } else {
@@ -3460,20 +3495,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       await _hydrateCold(WalColdQuery(rowKey: walRowKey(wal)));
       if (!_isCurrent(generation)) return null;
     }
-    target ??= _wals
-        .where(
-          (w) =>
-              w.id == wal.id &&
-              w.storage == wal.storage &&
-              w.codec == wal.codec &&
-              w.ownerUid == wal.ownerUid &&
-              w.recordingSessionId == wal.recordingSessionId &&
-              (wal.filePath == null ||
-                  wal.filePath!.isEmpty ||
-                  ((w.filePath != null && w.filePath!.isNotEmpty) ? w.filePath!.split('/').last : w.getFileName()) ==
-                      wal.filePath!.split('/').last),
-        )
-        .singleOrNull;
+    target ??= _wals.where((w) => _matchesDeleteTarget(w, wal)).singleOrNull;
     if (target == null) {
       _notifyUpdated(generation);
       return null;
@@ -3969,13 +3991,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<void> _deleteEach(
     List<Wal> wals,
     int generation,
-    WalDeleteProgress? onProgress,
-  ) async {
+    WalDeleteProgress? onProgress, {
+    bool cacheOnly = false,
+  }) async {
     onProgress?.call(0, wals.length);
     if (_coldBefore != null) await _prefetchColdReferences(wals.map(_WalWorkingSet._fileNameOf));
     for (var i = 0; i < wals.length; i++) {
       if (!_isCurrent(generation)) break;
-      if (!_uploadInFlight(wals[i])) await _deleteWal(wals[i], generation: generation);
+      if (!_uploadInFlight(wals[i]) && _walAdmittedAtLoad(wals[i])) {
+        await _deleteWal(wals[i], generation: generation, cacheOnly: cacheOnly);
+      }
       onProgress?.call(i + 1, wals.length);
     }
   }
@@ -3987,16 +4012,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     int? nowSeconds,
   }) async {
     final generation = _sessionGeneration;
-    final now = nowSeconds ?? currentEpochSeconds;
+    final owner = _currentWalOwnerUid();
     if (_coldBefore != null) {
       await _hydrateCold(WalColdQuery(owners: _sessionOwners, statuses: const ['synced']));
       if (!_isCurrent(generation)) return;
     }
     final syncedWals = _wals
-        .where((w) => w.status == WalStatus.synced && (includeUnconfirmed || walSafeForFreeUpSpace(w, nowSeconds: now)))
+        .where((w) => w.status == WalStatus.synced && (includeUnconfirmed || walSafeForFreeUpSpace(w, ownerUid: owner)))
         .toList();
     await _refreshWatchCoverageFor(syncedWals);
-    await _deleteEach(syncedWals, generation, onProgress);
+    await _deleteEach(syncedWals, generation, onProgress, cacheOnly: !includeUnconfirmed);
     await _saveWalsToFile(generation);
     _notifyUpdated(generation);
   }
@@ -4988,6 +5013,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     required Wal wal,
     IWalSyncProgressListener? progress,
   }) async {
+    if (wal.playbackCopy) return null;
     if (wal.isSyncing || wal.status == WalStatus.uploaded || wal.status == WalStatus.synced) return null;
     final held = wal.holdForUser;
     final generation = _sessionGeneration;

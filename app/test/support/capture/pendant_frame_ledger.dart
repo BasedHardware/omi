@@ -187,6 +187,12 @@ class PendantFrameLedger {
     );
   }
 
+  /// Only finalized audio is evidence. A frame in two files counts once.
+  static Set<int> frameIdsOnDisk(Directory directory) => {
+        for (final file in directory.listSync().whereType<File>())
+          if (file.path.endsWith('.bin')) ..._decodeWalFile(file.readAsBytesSync()),
+      };
+
   /// Decodes the pendant WAL layout (uint32 little-endian length, payload).
   static Iterable<int> _decodeWalFile(Uint8List bytes) sync* {
     final view = ByteData.sublistView(bytes);

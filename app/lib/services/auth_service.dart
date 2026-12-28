@@ -20,6 +20,7 @@ import 'package:omi/env/env.dart';
 import 'package:omi/env/environment_profile.dart';
 import 'package:omi/flavors.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
@@ -254,10 +255,21 @@ class AuthService {
   bool _sessionExpired = false;
   int _sessionGeneration = 0;
   String? _refreshUserUid;
+  final Map<String, int> _signIns = {};
+
+  /// How often [uid] has signed in or was restored since the app started. It only grows, so an answer that was asked for
+  /// before that is recognised, also after another sign-out.
+  int signInsOf(String uid) => _signIns[uid] ?? 0;
+
+  /// [uid] signed in, or its deletion was taken back while it stayed signed in.
+  void accountReturned(String uid) => _signIns[uid] = signInsOf(uid) + 1;
 
   Stream<AuthSessionExpiredEvent> get sessionExpiredEvents => _sessionExpiredController.stream;
 
   Stream<int> get sessionGenerationEvents => _sessionGenerationController.stream;
+
+  /// Firebase's account, whatever the state of its session.
+  String? get firebaseUid => _tokenGateway.currentUser?.uid;
 
   AuthSessionSnapshot? captureSessionSnapshot({String? expectedUid}) {
     handleAuthUserChanged(_tokenGateway.currentUser?.uid);
@@ -434,11 +446,13 @@ class AuthService {
     if (_refreshUserUid == uid) return;
     final restoringSameAccount = _refreshUserUid == null && uid == SharedPreferencesUtil().uid;
     _refreshUserUid = uid;
+    if (uid != null) accountReturned(uid);
     _invalidateRefreshes(clearPhoneFirstAllowance: !restoringSameAccount);
   }
 
   void markAuthenticatedUser(String uid) {
     _refreshUserUid = uid;
+    accountReturned(uid);
     _sessionExpired = false;
     _invalidateRefreshes();
   }
@@ -704,6 +718,10 @@ class AuthService {
   Future<void> expireSession(AuthSessionExpiredEvent event) {
     final inFlight = _expireSessionInFlight;
     if (_sessionExpired) return inFlight ?? Future<void>.value();
+    // A refused request ([event.code]) says the same, but finishing a put-off deletion needs the session to ask.
+    if (event.reason == AuthSessionExpirationReason.accountDeleted && event.code != null && deletionPutOff) {
+      return Future<void>.value();
+    }
 
     final ownerUid = _tokenGateway.currentUser?.uid;
     final owner = Object();
