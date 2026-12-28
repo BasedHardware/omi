@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
@@ -72,6 +73,10 @@ Future<void> _holdOpenFiles(Directory documents, Directory next) async {
 
 // Serialize route changes, including writes to the previous-inbox pointer.
 Future<void> _route = Future.value();
+
+/// Completes when every directory change requested so far has finished.
+@visibleForTesting
+Future<void> get nativeRecordingDirectoryIdle => _route;
 
 Future<Directory> configureNativeRecordingDirectory() {
   final prefs = SharedPreferencesUtil();
