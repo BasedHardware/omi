@@ -1,5 +1,6 @@
 #include "lib/core/haptic.h"
 
+#include <string.h>
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/uuid.h>
 #include <zephyr/drivers/gpio.h>
@@ -12,14 +13,72 @@ LOG_MODULE_REGISTER(haptic, CONFIG_LOG_DEFAULT_LEVEL);
 
 static const struct gpio_dt_spec haptic_pin = GPIO_DT_SPEC_GET_OR(DT_NODELABEL(motor_pin), gpios, {0});
 
-// Haptic Off Work Item
+// P0.25 is a local nRF GPIO. Serialize BLE, shutdown, work and timer IRQ pin changes.
+static struct k_spinlock haptic_lock;
+static bool enabled;
+static int64_t started_at;
+static int64_t off_at;
+static int64_t cutoff_at;
 static struct k_work_delayable haptic_off_work;
 
-// Work handler to turn off haptic motor
+static void cutoff_handler(struct k_timer *timer);
+static K_TIMER_DEFINE(cutoff, cutoff_handler, NULL);
+
+// Charge each continuous run to the second it ENDS. Keep the current second
+// and 60 previous ones so no charge expires early, even across a minute boundary.
+#define WINDOW_SECONDS 60
+static uint16_t used_ms[WINDOW_SECONDS + 1];
+static int64_t last_second;
+
+static void advance_window(int64_t now)
+{
+    int64_t second = now / 1000;
+    if (second - last_second > WINDOW_SECONDS) {
+        memset(used_ms, 0, sizeof(used_ms));
+    } else {
+        while (last_second < second) {
+            used_ms[++last_second % ARRAY_SIZE(used_ms)] = 0;
+        }
+    }
+    last_second = second;
+}
+
+static int stop_locked(void)
+{
+    int err = gpio_pin_set_dt(&haptic_pin, 0);
+    k_timer_stop(&cutoff);
+    if (err && gpio_pin_set_dt(&haptic_pin, 0)) {
+        // A failed low write must never permit another start.
+        enabled = false;
+        if (gpio_pin_configure_dt(&haptic_pin, GPIO_OUTPUT_INACTIVE)) {
+            k_timer_start(&cutoff, K_MSEC(100), K_NO_WAIT);
+        }
+    }
+    if (off_at) {
+        int64_t now = k_uptime_get();
+        advance_window(now);
+        used_ms[last_second % ARRAY_SIZE(used_ms)] += MIN(MAX(now - started_at, 1), MAX_HAPTIC_DURATION);
+        off_at = 0;
+    }
+    return err;
+}
+
+// Independent of the system workqueue. Retriggers cannot move this deadline.
+static void cutoff_handler(struct k_timer *timer)
+{
+    k_spinlock_key_t key = k_spin_lock(&haptic_lock);
+    stop_locked();
+    k_spin_unlock(&haptic_lock, key);
+}
+
 static void haptic_off_work_handler(struct k_work *work)
 {
-    haptic_off();
-    LOG_INF("Haptic turned off by work handler");
+    k_spinlock_key_t key = k_spin_lock(&haptic_lock);
+    // Work queued before a retrigger may still run after rescheduling.
+    if (off_at && k_uptime_get() >= off_at) {
+        stop_locked();
+    }
+    k_spin_unlock(&haptic_lock, key);
 }
 
 // BLE Service definitions
@@ -89,51 +148,59 @@ static ssize_t haptic_write_handler(struct bt_conn *conn,
 
 int haptic_init(void)
 {
-    if (!gpio_is_ready_dt(&haptic_pin)) {
-        LOG_ERR("Haptic GPIO device %s is not ready", haptic_pin.port->name);
+    if (!haptic_pin.port || !gpio_is_ready_dt(&haptic_pin)) {
         return -ENODEV;
     }
 
-    // Initialize the delayable work item
     k_work_init_delayable(&haptic_off_work, haptic_off_work_handler);
-
-    LOG_INF("Haptic system initialized");
-    return 0;
+    k_spinlock_key_t key = k_spin_lock(&haptic_lock);
+    int err = gpio_pin_configure_dt(&haptic_pin, GPIO_OUTPUT_INACTIVE);
+    int off_err = stop_locked();
+    enabled = !err && !off_err;
+    k_spin_unlock(&haptic_lock, key);
+    return err ? err : off_err;
 }
 
 void play_haptic_milli(uint32_t duration)
 {
-    if (!gpio_is_ready_dt(&haptic_pin)) {
-        LOG_ERR("Haptic GPIO device not ready");
+    k_spinlock_key_t key = k_spin_lock(&haptic_lock);
+    if (!enabled) {
+        goto out;
+    }
+    if (!duration) {
+        stop_locked();
+        goto out;
+    }
+
+    int64_t now = k_uptime_get();
+    if (!off_at) {
+        advance_window(now);
+        int remaining = MAX_HAPTIC_DURATION;
+        for (size_t i = 0; i < ARRAY_SIZE(used_ms); ++i) {
+            remaining -= used_ms[i];
+        }
+        if (remaining <= 0) {
+            goto out;
+        }
+        started_at = now;
+        cutoff_at = now + remaining;
+        k_timer_start(&cutoff, K_MSEC(remaining), K_NO_WAIT);
+    }
+
+    if (now >= cutoff_at) {
+        stop_locked();
+        goto out;
+    }
+    duration = MIN(duration, (uint32_t) (cutoff_at - now));
+    off_at = now + duration;
+    if (k_work_reschedule(&haptic_off_work, K_MSEC(duration)) <= 0 || gpio_pin_set_dt(&haptic_pin, 1)) {
+        stop_locked();
+        k_spin_unlock(&haptic_lock, key);
+        LOG_ERR("Failed to arm or start haptic pulse");
         return;
     }
-
-    // Cancel any pending off work before proceeding
-    k_work_cancel_delayable(&haptic_off_work);
-
-    if (duration == 0) {
-        // If duration is 0, ensure the pin is off and we are done.
-        gpio_pin_set_dt(&haptic_pin, 0);
-        LOG_INF("Haptic explicitly stopped (duration 0)");
-        return;
-    }
-
-    // Configure GPIO pin just before turning it on
-    int err = gpio_pin_configure_dt(&haptic_pin, GPIO_OUTPUT);
-    if (err) {
-        LOG_ERR("Failed to configure haptic pin for output (err %d)", err);
-        return;
-    }
-
-    if (duration > MAX_HAPTIC_DURATION) {
-        LOG_WRN("Requested haptic duration %u exceeds max %d, capping.", duration, MAX_HAPTIC_DURATION);
-        duration = MAX_HAPTIC_DURATION;
-    }
-
-    LOG_INF("Playing haptic for %u ms", duration);
-    gpio_pin_set_dt(&haptic_pin, 1);
-    // Schedule the work item to turn the haptic off after the duration
-    k_work_schedule(&haptic_off_work, K_MSEC(duration));
+out:
+    k_spin_unlock(&haptic_lock, key);
 }
 
 void register_haptic_service(void)
@@ -146,7 +213,13 @@ void register_haptic_service(void)
     }
 }
 
-void haptic_off()
+void haptic_off(void)
 {
-    gpio_pin_set_dt(&haptic_pin, 0);
+    // Shutdown calls this before BLE teardown. Ignore late writes until init.
+    k_spinlock_key_t key = k_spin_lock(&haptic_lock);
+    enabled = false;
+    if (haptic_pin.port && gpio_is_ready_dt(&haptic_pin)) {
+        stop_locked();
+    }
+    k_spin_unlock(&haptic_lock, key);
 }
