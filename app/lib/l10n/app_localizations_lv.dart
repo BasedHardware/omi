@@ -18446,4 +18446,20 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Atjaunināt maksājuma metodi';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Audio bez apstiprinātas rezerves kopijas ($duration) var tikt neatgriezeniski zaudēts.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi nevarēja iekļaut visus jūsu datus. Nekāds fails netika kopīgots.';
+
+  @override
+  String get exportSaveFailed =>
+      'Neizdevās saglabāt eksportu šajā ierīcē. Pārbaudiet pieejamo krātuvi un mēģiniet vēlreiz.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi nevarēja augšupielādēt failu šādā formātā. Palīdzības gadījumā sazinieties ar atbalstu.';
 }

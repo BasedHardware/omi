@@ -6917,6 +6917,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            OMI_CPU_SAMPLER: {value: '0', category: rollout}
+            OMI_CPU_SAMPLER_FRACTION: {value: '1', category: rollout}
             RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             OMI_LEXICAL_RECALL_ENABLED:
               value: 'false'

@@ -114,3 +114,17 @@ func sendResponse(body []byte) result {
 	}
 	return result{code: "UNKNOWN"}
 }
+
+// reminderMessage mirrors _build_message with is_background=True. Android
+// receives data only. The client replaces or cancels its local alarm by id.
+func reminderMessage(token, key string, data map[string]string) map[string]any {
+	return map[string]any{"message": map[string]any{
+		"token": token, "data": data,
+		"android": map[string]string{"collapse_key": key, "priority": "high"},
+		"apns": map[string]any{
+			"headers": map[string]string{"apns-collapse-id": key, "apns-priority": "5", "apns-push-type": "background", "apns-topic": "com.friend-app-with-wearable.ios12"},
+			"payload": map[string]any{"aps": map[string]int{"content-available": 1}},
+		},
+		"webpush": map[string]any{"headers": webpushHeaders{Topic: key, Urgency: "high"}, "notification": map[string]string{"icon": "/logo.png"}},
+	}}
+}

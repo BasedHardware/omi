@@ -13,6 +13,13 @@ checkpoints in one deletion-fenced snapshot. The journal starts after
 `max(0, latest_event_sequence - 100)`. Task visibility follows the Python
 workstream reader's deletion and pre-pairing checks. Work intents commit
 the source link, initial event and generation-scoped receipt atomically.
-The apidreplay workstream cases use Python's default Pinecone setting
-(`OMI_PINECONE_ENABLED` unset). Enabling vector refresh would require the
-Python association writer and its partition routing effects.
+
+## Before traffic
+
+Go implements work intents and workstream acceptance with the association
+index off. Python defaults to off and can refresh the vector index when
+enabled. Go has no vector writer. Startup requires an explicit false value
+for `OMI_PINECONE_ENABLED` when selecting `work-intents` or `candidate-accept`.
+Keep these routes out of traffic until the target configuration is verified
+off. If indexing is required, support for the Python writer and its partition
+routing is a blocker.

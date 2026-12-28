@@ -5486,5 +5486,9 @@
     "pendantButtonTestStatus": "Webhook vrátil {code}",
     "pendantButtonTestRateLimited": "Priveľa testov. Počkajte minútu a skúste to znova.",
     "pendantButtonTestFailed": "Test sa nepodarilo odoslať. Skúste to znova.",
-    "updatePaymentMethod": "Aktualizovať platobnú metódu"
+    "updatePaymentMethod": "Aktualizovať platobnú metódu",
+    "storageDeleteAllUnconfirmedNote": "Audio bez potvrdenej zálohy ({duration}) môže byť natrvalo stratené.",
+    "exportIncomplete": "Omi sa nepodarilo zahrnúť všetky vaše údaje. Nebol zdieľaný žiadny súbor.",
+    "exportSaveFailed": "Nepodarilo sa uložiť export na tomto zariadení. Skontrolujte dostupné úložisko a skúste to znova.",
+    "syncInvalidFile": "Omi sa nepodarilo nahrať súbor v tomto formáte. Pre pomoc kontaktujte podporu."
 }

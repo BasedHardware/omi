@@ -851,13 +851,22 @@ class MobileBatchBuffer {
         final existing = indexedByName[name];
         if (existing != null) {
           // Native upload state is durable in this sidecar before its poll. Fold
-          // that handle into the already-indexed WAL without duplicating custody.
-          if (existing.ownerUid == wal.ownerUid &&
+          // that handle only into a non-terminal, same-owner WAL so a stale
+          // sidecar can never demote a synced/terminal row or clear its evidence.
+          final canFoldNativeJob = existing.status == WalStatus.miss ||
+              existing.status == WalStatus.inProgress ||
+              (existing.status == WalStatus.uploaded && (existing.jobId?.isEmpty ?? true));
+          if (canFoldNativeJob &&
+              existing.ownerUid == wal.ownerUid &&
               wal.jobId?.isNotEmpty == true &&
               (existing.jobId == null || existing.jobId == wal.jobId)) {
             existing.jobId = wal.jobId;
-            existing.status = WalStatus.uploaded;
-            existing.uploadedAt = wal.uploadedAt;
+            if (existing.status != WalStatus.uploaded) {
+              existing.status = WalStatus.uploaded;
+            }
+            if (wal.uploadedAt > 0 && existing.uploadedAt == 0) {
+              existing.uploadedAt = wal.uploadedAt;
+            }
           }
           continue;
         }

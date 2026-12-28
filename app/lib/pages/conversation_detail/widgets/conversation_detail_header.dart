@@ -131,8 +131,7 @@ class ConversationDetailHeader extends StatelessWidget {
       valueListenable: TranscriptionPendingConversations.ids,
       builder: (context, _, __) {
         final transcriptTitle = transcriptFallbackTitle(conversation);
-        // An empty display shows the hint: "Listening" while the conversation awaits its name
-        // (always, with the reliability experiment title_at_end, until it ends).
+        // An empty display shows the hint: "Listening" while the conversation awaits its name.
         String display(String stored) {
           final canonical = TranscriptionPendingConversations.replacesTitle(conversation, title: stored) ||
                   awaitsLiveTitle(conversation, title: stored) ||

@@ -47,7 +47,7 @@ func TestDetailFreeHistory(t *testing.T) {
 		user    map[string]any
 		created time.Time
 		headers http.Header
-		device  string
+		device  string // newest version among the owner's devices; every one of them also has an older device
 		status  int
 	}{
 		{"free and old", all, true, basic, old, nil, "1.0.700+1", http.StatusPaymentRequired},
@@ -69,7 +69,9 @@ func TestDetailFreeHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 		if c.device != "" {
-			f.seed("client_devices/ios_00000000", map[string]any{"platform": "ios", "app_version": c.device})
+			f.seed("client_devices/ios_00000000", map[string]any{"platform": "ios", "app_version": "1.0.1+1"})
+			f.seed("client_devices/ios_11111111", map[string]any{"platform": "ios", "app_version": c.device})
+			f.seed("client_devices/web_22222222", map[string]any{"platform": "web"})
 		}
 		f.capture("note", c.created, map[string]any{"status": "completed"})
 		for _, query := range []string{"", poll} {

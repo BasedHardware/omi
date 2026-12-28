@@ -8,6 +8,7 @@ import 'package:omi/services/conversation_merge_journal.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 
@@ -825,6 +826,17 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     await _fetchNewConversations(restoreMergeWatches: false, since: since);
   }
 
+  /// When the last complete list read was sent, and the time its rows reach back to (null: all of them).
+  (DateTime, DateTime?)? _listRead;
+
+  /// Whether the list has [row] as a closed one, or a list read sent after [since] covered its time without it.
+  bool listAnsweredFor(ServerConversation row, {required DateTime since}) {
+    if (conversations.any((c) => c.id == row.id && c.status != ConversationStatus.in_progress)) return true;
+    final read = _listRead;
+    if (read == null || read.$1.isBefore(since)) return false;
+    return read.$2 == null || row.createdAt.isAfter(read.$2!);
+  }
+
   /// Identical in-flight list reads share one GET. A second caller used to bump
   /// [_conversationFetchRevision] and discard the first response after both had already
   /// woken the radio.
@@ -883,6 +895,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final pagingKey = _homePagingKey();
     setLoadingConversations(true);
     try {
+      final sentAt = clock.now();
       final result = await _getConversationsFromServer(since: since);
       if (generation != _sessionGeneration || fetchRevision != _conversationFetchRevision) {
         if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
@@ -977,6 +990,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         // A bounded read reaching its end covers exactly its window, never the rows before it.
         final coveredAfter =
             fullPage ? rawNewConversations.map((c) => c.createdAt).reduce((a, b) => a.isBefore(b) ? a : b) : since;
+        _listRead = (sentAt, coveredAfter);
         conversations.removeWhere((row) =>
             !row.id.startsWith('ondevice-') &&
             identical(conversationsAtStart[row.id], row) &&
@@ -1088,6 +1102,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     setLoadingConversations(true);
     try {
+      final sentAt = clock.now();
       final result = await _getConversationsFromServer();
       if (generation != _sessionGeneration || fetchRevision != _conversationFetchRevision) {
         // A newer fetch or session owns the retry timer.
@@ -1147,6 +1162,11 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       );
       final pageHasMore = result.page
           .more(storageCount: result.storageCount, pageSize: _conversationPageSize, truncated: result.truncated);
+      if (!result.truncated && !hasActiveHomeFilter && selectedEndDate == null) {
+        final oldest =
+            result.items.map((c) => c.createdAt).fold<DateTime?>(null, (a, b) => a?.isBefore(b) == true ? a : b);
+        if (!pageHasMore || oldest != null) _listRead = (sentAt, pageHasMore ? oldest : null);
+      }
       if (_conversationPagedDeeper &&
           _conversationPagingKey == pagingKey &&
           _conversationServerMode == result.page.homeMode) {

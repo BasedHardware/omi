@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,7 +48,7 @@ func (s *SliceBStore) DeleteRecap(ctx context.Context, c apix.Call, id string) e
 		if readErr != nil {
 			return readErr
 		}
-		if len(row) == 0 {
+		if len(row) == 0 || hiddenRecap(row) {
 			return usercontent.ErrMissing
 		}
 		if s.cfg.ShareIndex == nil {
@@ -111,7 +112,7 @@ func (s *SliceBStore) fencedDelete(ctx context.Context, c apix.Call, mutate func
 			return errors.Join(usercontent.ErrUnavailable, readErr)
 		}
 		if exists {
-			if gateErr := checkDestructiveGate(fields, owner, s.store.clock.Now()); gateErr != nil {
+			if gateErr := CheckDestructiveGate(fields, owner, s.store.clock.Now()); gateErr != nil {
 				return gateErr
 			}
 		}
@@ -126,9 +127,9 @@ func (s *SliceBStore) fencedDelete(ctx context.Context, c apix.Call, mutate func
 	return err
 }
 
-// Match the owner destructive gate in database/legal_holds.py. These requests
+// CheckDestructiveGate matches the owner destructive gate in database/legal_holds.py. These requests
 // never acquire a gate. Treat undecodable authority as unavailable.
-func checkDestructiveGate(fields record, owner string, now time.Time) error {
+func CheckDestructiveGate(fields record, owner string, now time.Time) error {
 	kind, kindOK := fields["kind"].(string)
 	token, tokenOK := fields["token"].(string)
 	started, startedOK := fields["started_at"].(time.Time)
@@ -158,4 +159,55 @@ func checkDestructiveGate(fields record, owner string, now time.Time) error {
 	default:
 		return usercontent.ErrUnavailable
 	}
+}
+
+// A visibility edit uses the same source checks as an owner read.
+func editableRecap(tx *docstore.Tx, owner string, ref docstore.Ref) error {
+	row, readErr := get(tx, ref)
+	if readErr != nil {
+		return readErr
+	}
+	if len(row) == 0 || hiddenRecap(row) {
+		return usercontent.ErrMissing
+	}
+	parent, err := docstore.Doc("users", owner)
+	if err != nil {
+		return err
+	}
+	ids := recapSources(row)
+	refs := make([]docstore.Ref, len(ids))
+	for i, id := range ids {
+		if !docstore.StorableID(id) {
+			return usercontent.ErrRecapSources
+		}
+		refs[i], err = child(owner, "deleted_conversations", id)
+		if err != nil {
+			return usercontent.ErrRecapSources
+		}
+	}
+	return checkEditMarkers(tx, parent, refs)
+}
+
+// Match the owner read's empty-collection shortcut. A merge marker also
+// hides a recap, even if the source document still exists.
+func checkEditMarkers(tx *docstore.Tx, parent docstore.Ref, refs []docstore.Ref) error {
+	if len(refs) >= 10 {
+		probe, err := tx.ScanChildren(parent, docstore.GroupScan{Collection: "deleted_conversations", Fields: []string{"__name__"}, Limit: 1})
+		if err != nil {
+			return usercontent.ErrRecapSources
+		}
+		if len(probe) == 0 {
+			return nil
+		}
+	}
+	for group := range slices.Chunk(refs, 30) {
+		markers, err := tx.ExistingChildren(parent, "deleted_conversations", group)
+		if err != nil {
+			return usercontent.ErrRecapSources
+		}
+		if len(markers) != 0 {
+			return usercontent.ErrMissing
+		}
+	}
+	return nil
 }
