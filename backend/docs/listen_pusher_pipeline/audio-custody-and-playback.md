@@ -113,14 +113,6 @@ sequenceDiagram
     Note over Pusher: In LOCAL_DEVELOPMENT mode,<br/>GCS upload fails (no prod creds).<br/>Conversation lifecycle still works.
 ```
 
-### Stored playback spans
-
-Firestore `audio_files` stays an array of file maps. For each file, `chunk_spans` can be the original list or
-`z1:` followed by standard padded base64 of one zlib stream of big-endian binary64 (start, end) pairs in list order.
-The number of pairs must match the unchanged `chunk_timestamps` list. Decode at most 10,000 pairs per file.
-Reject unknown encodings, trailing data, non-finite or non-increasing bounds and count mismatches. The API and
-playback fingerprints always use the original list of maps. Never infer times from the grouping gap or duration.
-
 ### Conversation playback artifact
 
 Playback, backup and precache check visibility. V3 omits uncertain sources and trims deleted intervals before encoding. Signed links expire normally. Card reads verify current source claims and merge lineage. Mixed views omit unscoped derivatives. Legacy owners retain existing text on missing claims without gaining access to media.

@@ -1,4 +1,10 @@
-"""Lossless Firestore representation of AudioFile spans. Timestamps always remain ordinary lookup keys."""
+"""Lossless Firestore representation of AudioFile spans. Timestamps always remain ordinary lookup keys.
+
+``audio_files`` stays an array of file maps. A file's ``chunk_spans`` is the original list, or ``z1:`` followed by
+the standard padded base64 of one zlib stream of big-endian binary64 (start, end) pairs in list order. The pairs
+match ``chunk_timestamps`` in number. Go reads the same format in ``internal/platform/audiospans``. The API and
+playback fingerprints always see the original list. Never infer times from the grouping gap or the duration.
+"""
 
 import base64
 import math
