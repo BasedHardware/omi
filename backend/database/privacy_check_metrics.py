@@ -15,7 +15,6 @@ import time
 
 from google.api_core import exceptions as google_errors
 from prometheus_client import Counter, Gauge, Histogram
-from config.conversations_v3 import released_audio_purge_paused
 from config.plan_catalog import PlanType
 from database.batch_privacy_attempt import PrivacyAttempt, token_version, transaction_snapshot
 from database.firestore_tier_context import current_tier
@@ -178,6 +177,10 @@ for _outcome in (
     'unknown_destination',
 ):
     ORIGINAL_DECISIONS.labels(_outcome)
+UNCERTAIN_FILES = Gauge(
+    'omi_sync_original_uncertain_files', 'Reviewed versions with uncertain lists and all known owners gone', ['state']
+)
+UNCERTAIN_AGE = Gauge('omi_sync_original_uncertain_oldest_seconds', 'Oldest such version in seconds', ['state'])
 ORIGINAL_STOCK = Gauge('omi_sync_original_cleanup_records', 'Archive cleanup records', ['state'])
 # Nearly every upload has found its conversations by then. An older record stays owed and counts as overdue.
 ORIGINAL_OPEN_LIMIT = 15 * 86400
@@ -200,6 +203,8 @@ for _result in ('clear', 'overdue', 'error'):
 
 def withdraw_originals() -> None:
     """Retire samples when another process owns the dispatcher."""
+    UNCERTAIN_FILES.clear()
+    UNCERTAIN_AGE.clear()
     ORIGINALS_OWED.clear()
     ORIGINALS_OWED_AGE.clear()
 
@@ -218,8 +223,7 @@ def observe_session_audio_overdue(collection, now) -> None:
         oldest = next(iter(active.limit(1).stream(timeout=5, retry=None)), None)
         age = (now - oldest.get('original_open')).total_seconds() if oldest else 0
         ORIGINAL_AGE.set(max(0, age))
-        # The pause makes them old by itself. ``ORIGINALS_OWED_AGE`` shows that, and must not hide a late answer here.
-        overdue |= age >= ORIGINAL_OPEN_LIMIT and not released_audio_purge_paused()
+        overdue |= age >= ORIGINAL_OPEN_LIMIT
         shared = collection.where(filter=FieldFilter('last_outcome', '==', 'shared'))
         for label, query in [('open', active), ('shared', shared)]:
             ORIGINAL_STOCK.labels(label).set(query.count().get(timeout=5, retry=None)[0][0].value)
@@ -233,6 +237,17 @@ def observe_session_audio_overdue(collection, now) -> None:
             ORIGINALS_OWED_AGE.labels(why).set(max(0, (now - first.get(field)).total_seconds()) if first else 0)
             ORIGINALS_OWED.labels(why).set(owed.count().get(timeout=5, retry=None)[0][0].value)
         result = 'overdue' if overdue else 'clear'
+        uncertain = collection.order_by('uncertain_oldest').limit(1)
+        first = next(iter(uncertain.stream(timeout=5, retry=None)), None)
+        count = (
+            collection.order_by('uncertain_count').sum('uncertain_count').get(timeout=5, retry=None)[0][0].value
+            if first
+            else 0
+        )
+        UNCERTAIN_FILES.labels('reviewed').set(count)
+        UNCERTAIN_AGE.labels('reviewed').set(
+            max(0, (now - first.get('uncertain_oldest')).total_seconds()) if first else 0
+        )
     except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch
         logger.warning('session audio purge check unavailable error_type=%s', type(error).__name__)
     SESSION_AUDIO_PURGE_PASSES.labels(result).inc()

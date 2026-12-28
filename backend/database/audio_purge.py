@@ -92,7 +92,11 @@ def _uncertain(blob, metadata, names):
             ORIGINAL_DECISIONS.labels('incomplete').inc()
             return True
     flag = metadata.get(archive_links.UNCERTAIN)
-    if flag is None or (len(names) == 1 and flag in (archive_links.INCOMPLETE, archive_links.LEGACY, 'true')):
+    if flag is None or (
+        metadata.get('conversation_id') != 'unknown'
+        and len(names) == 1
+        and flag in (archive_links.INCOMPLETE, archive_links.LEGACY, 'true')
+    ):
         return False
     reason = flag if flag in (archive_links.INCOMPLETE, archive_links.LEGACY) else 'uncertain'
     ORIGINAL_DECISIONS.labels(reason).inc()
@@ -192,7 +196,8 @@ def _is_needed_by(uid, deleting, name, *, charge=None, multiple=False, ancestry=
                     since = mark.get('deleted_at')
                     older = isinstance(since, datetime) and since <= _MARKS_SAY_WHO
                     return not (had_card and older and name == deleting)
-            if into and target != into:
+            # A donor went to its taker first. The taker's next step must agree with the recorded merge.
+            if into and target != into and (target != taker or steps.setdefault(taker, into) != into):
                 return True
             name = target
     except archive_links.UnresolvedRedirect:
@@ -304,6 +309,7 @@ def delete_linked_originals(
     ask = functools.partial(_is_needed_by, uid, conversation_id)
     needs = _Needs(functools.partial(ask, charge=charge) if charge else ask)
     uncertain = set()
+    doubtful = []
     for prefix in ('raw-sync', 'raw-mobile-batch'):
         for blob in _original_page(bucket, prefix, uid, tokens, following):
             metadata = blob.metadata or {}
@@ -328,7 +334,10 @@ def delete_linked_originals(
                     checked = True
                 held = paths is None or blob.name in paths
                 try:
-                    needed = names is None or held and own or _uncertain(blob, metadata, names) or needs.any(names, own)
+                    doubtful_list = names is not None and not (held and own) and _uncertain(blob, metadata, names)
+                    if review is not None and doubtful_list and names and min(names) in left:
+                        doubtful.append((names, getattr(blob, 'time_created', None)))
+                    needed = names is None or held and own or doubtful_list or needs.any(names, own)
                     # What another conversation needs as well is not owed by this delete.
                     wait = held and (own or not needed)
                 except Exception:
@@ -368,8 +377,17 @@ def delete_linked_originals(
     outcome = 'open' if pending else 'shared' if shared else 'erased'
     if follow and not replay and review is None and (pending or shared):
         jobs.owe_originals(uid, conversation_id, outcome)
+    # Diagnostics come last, use only spare review reads and never authorize deletion. Attribute each
+    # version to the first name in sorted order so two shared records cannot count it twice.
+    observed = {}
+    for names, created in doubtful:
+        with suppress(Exception):
+            if not needs.any(names, own=False):
+                observed.setdefault(min(names), []).append(created)
     for cid, row in left.items():
-        jobs.advance_shared(row, following, unread or cid in kept, unread or cid in uncertain, review is not None)
+        jobs.advance_shared(
+            row, following, unread or cid in kept, unread or cid in uncertain, review is not None, observed.get(cid, ())
+        )
     return outcome
 
 

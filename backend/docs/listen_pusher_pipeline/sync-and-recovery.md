@@ -1121,6 +1121,12 @@ Turning the switch off restores inline cleanup and registration while existing q
 Use daily increases of `omi_sync_original_cleanup_total` by outcome and the latest
 `omi_sync_original_cleanup_records` by state and `omi_sync_original_cleanup_oldest_seconds` from the
 dispatcher. The existing session audio alert includes a cleanup with no answer an hour after its due
-time, or one open for more than 15 days unless the audio purge is paused. `omi_sync_originals_owed_records`
+time, or one open for at least 15 days, including during the pause. `omi_sync_originals_owed_records`
 and `omi_sync_originals_owed_oldest_seconds` show by `why` what deletes of their owners still owe
 by category. `lookup_limit` counts accounts with too many pending links to check.
+
+An uncertain list with stored owner `unknown` keeps the file even for one name. The gauges
+`omi_sync_original_uncertain_files` and `omi_sync_original_uncertain_oldest_seconds` report versions
+whose known destinations are gone but whose list is uncertain. Each completed scan counts a version
+on its first name in sorted order, using creation time or the review record's start if unavailable.
+These are lower bounds when a record is missing or proof exceeds the review budget.

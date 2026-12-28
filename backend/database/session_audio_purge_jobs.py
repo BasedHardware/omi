@@ -324,7 +324,7 @@ def shared_originals(uid):
     return {row.get('original_id'): row for row in query.stream(timeout=2, retry=None)}
 
 
-def advance_shared(row, following, kept, uncertain=False, paged=True):
+def advance_shared(row, following, kept, uncertain=False, paged=True, observed=()):
     """Age only complete reviews with no living or indeterminate destination. Never authorize from a clock."""
     data = row.to_dict()
     more = any(following.values())
@@ -340,6 +340,20 @@ def advance_shared(row, following, kept, uncertain=False, paged=True):
             'shared_kept': retained if more else firestore.DELETE_FIELD,
             'shared_uncertain': unknown if more else firestore.DELETE_FIELD,
         }
+    # Publish only complete passes. Preserve the last count while the next pass is paging.
+    if paged:
+        count = data.get('partial_count', 0) + len(observed)
+        oldest = data.get('partial_oldest')
+        for created in observed:
+            at = created or data['armed_at']
+            oldest = min(oldest, at) if oldest else at
+        prefix = 'partial' if more else 'uncertain'
+        if count:
+            changes.update({f'{prefix}_count': count, f'{prefix}_oldest': oldest})
+        elif not more and data.get('uncertain_count'):
+            changes.update(uncertain_count=firestore.DELETE_FIELD, uncertain_oldest=firestore.DELETE_FIELD)
+    if (not more or not paged) and data.get('partial_count'):
+        changes.update(partial_count=firestore.DELETE_FIELD, partial_oldest=firestore.DELETE_FIELD)
     since = data.get('original_owed_at')
     if unknown and data.get('original_review_due_at'):
         changes['original_review_due_at'] = firestore.DELETE_FIELD
