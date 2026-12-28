@@ -170,7 +170,8 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
         elif debt is None:
             from database.conversation_batch_purge_jobs import owe_source
 
-            owe_source(tx, client, uid, conversation_id, source)
+            scope = tombstones.owner_scope(uid, conversation_id, firestore_client=client)
+            owe_source(tx, client, uid, conversation_id, source, scope=scope)
         return 'listed', reason
 
     @firestore.transactional

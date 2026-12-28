@@ -231,7 +231,7 @@ BODY_DIGEST = {
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.card_list_review.stage': '2cff4da938bd323080eaa0360b4c11d65e53e5bf38ceffda9cd2cfdf3b35c776',
     'database.card_list_review.resume': '54e0689ce4b81a408d6fa6fe85ec32ebedf3a10c7f09dbd9d1dac78f8406c242',
-    'database.merged_sources._claim_one': '85d91a7d26a7292c979da4b5a7630aa369f91daa76c985983447cec679525fd8',
+    'database.merged_sources._claim_one': '5d7b83e996fd84ef51f24b0e36757d26fdc9d1971dd55d6dcdaf361758763aab',
     'database.merged_sources.recheck': '60b2d16683b758836fa5b50c3f2f4047a5cdf8fc293bd242c3f9459d79959c66',
     'database.merged_sources.claim': 'ed2e9b18aac894f7aa73d6b28b95677e779c372d5f6fbac40b174a1eed1c58f8',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
@@ -6032,3 +6032,68 @@ for _entry in (
     ),
 ):
     _add(_entry)
+
+
+class _RefreshRun:
+    """Construct the maintenance job only once the query recorder is installed."""
+
+    def __deepcopy__(self, memo):
+        job = importlib.import_module('jobs.memory_search_refresh')
+        run = job.Run(job.get_data_plane_firestore_client())
+        run.state = {}
+        run.charge = lambda *args, **kwargs: None  # No lease or control writes in shape discovery.
+        return run
+
+
+def _refresh_rows(client, combo, trial):
+    client.documents[f'users/{UID}'] = {'data_protection_level': 'enhanced'}
+    client.documents[f'users/{UID}/memory_state/apply_control'] = dict(
+        uid=UID, head_commit_id='head', account_generation=1, source_generation=1
+    )
+    if combo.get('sample'):
+        row = dict(
+            uid=UID,
+            event_id='evt',
+            event_type='projection_sync',
+            status='pending',
+            commit_id='c',
+            parent_commit_id='p',
+            commit_sequence=1,
+            operation_id='o',
+            memory_id='m',
+            account_generation=1,
+            source_generation=1,
+            available_at=T0,
+            payload=dict(action='upsert', memory_id='m', item_revision=1, content_hash='h'),
+        )
+        client.queue_results([client.snapshot(f'users/{UID}/memory_outbox/evt', row)])
+
+
+def _refresh_read_time(client):
+    return unittest.mock.patch.object(type(client.snapshot('users/test')), 'read_time', T0, create=True)
+
+
+_add(
+    DriverEntry(
+        'jobs.memory_search_refresh.Run.work',
+        base={'self': _RefreshRun(), 'enabled': True},
+        domains={'sample': [0, 100]},
+        setup=_refresh_rows,
+    )
+)
+_add(
+    DriverEntry(
+        'jobs.memory_search_refresh.Run.project',
+        base={'self': _RefreshRun(), 'user': ref_document(f'users/{UID}')},
+        setup=_refresh_rows,
+        patchers=(_refresh_read_time,),
+    )
+)
+for helper in ('page', 'count'):
+    _add(
+        CoveredByEntry(
+            f'jobs.memory_search_refresh.Run.{helper}',
+            ('jobs.memory_search_refresh.Run.work',),
+            'Queue discovery and the sampled owner count run in work.',
+        )
+    )

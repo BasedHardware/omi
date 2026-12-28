@@ -142,6 +142,7 @@ from .helpers import set_data_protection_level, prepare_for_write, prepare_for_r
 from .people_stats_cache import invalidate_people_stats_cache
 from .read_boundary import parse_payload_strict
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
+from utils.mcp_server import search_timing
 from utils.other.list_budget import (
     ListReadBudget,
     ListReadBudgetExhausted,
@@ -3711,7 +3712,7 @@ def _prepare_mcp_conversation_for_read(data, uid, *, read_budget: Optional[ListR
 
         try:
             # Resolve explicitly so an unavailable child cannot become an empty page.
-            with transcript_multipart.use_read_deadline(deadline):
+            with transcript_multipart.use_read_deadline(deadline), search_timing.step('multipart_fetch'):
                 data['transcript_segments'] = decode_transcript_segments_blob(uid, raw, True)
         except (
             transcript_pointer.TranscriptPointerError,
@@ -3722,12 +3723,14 @@ def _prepare_mcp_conversation_for_read(data, uid, *, read_budget: Optional[ListR
             transcript_omissions.record(error)
             data.pop('transcript_segments')
             data['_mcp_transcript_unavailable'] = True
-    prepared = prepare_mcp_card_for_read(data, uid, read_budget=read_budget)
+    with search_timing.step('local_prep'):
+        prepared = prepare_mcp_card_for_read(data, uid, read_budget=read_budget)
     if prepared is None:
         return None
     prepared.pop('transcript_correction_overlay', None)
     if deadline is not None and 'transcript_segments' in prepared:
-        return _fence_mcp_multipart_read(uid, prepared, deadline, fence, read_budget)
+        with search_timing.step('multipart_fence'):
+            return _fence_mcp_multipart_read(uid, prepared, deadline, fence, read_budget)
     return prepared
 
 
@@ -3747,12 +3750,7 @@ def _fence_mcp_multipart_read(uid, prepared, deadline, fence, read_budget):
             read_budget.charge(len(refs))
         snapshots = {
             snap.reference.path: snap
-            for snap in client.get_all(
-                refs,
-                field_paths=fields,
-                timeout=deadline.remaining(),
-                retry=None,
-            )
+            for snap in client.get_all(refs, field_paths=fields, timeout=deadline.remaining(), retry=None)
         }
         deadline.remaining()
     except (GoogleAPICallError, transcript_multipart.MultipartReadExpired) as exc:
@@ -3856,7 +3854,9 @@ def get_mcp_conversations_by_id(
     deadline = transcript_multipart.ReadDeadline.start(
         budget.rpc_timeout() if budget is not None else transcript_multipart.READ_ATTEMPT_SECONDS
     )
-    docs = budgeted_get_all(client, doc_refs, budget, field_paths=list(dict.fromkeys(field_paths)))
+    with search_timing.step('parent_batch_get'):
+        docs = budgeted_get_all(client, doc_refs, budget, field_paths=list(dict.fromkeys(field_paths)))
+        search_timing.count_parents(len(docs))
     conversations_by_id: Dict[str, Dict[str, Any]] = {}
     for doc in docs:
         if not doc.exists:
@@ -3869,6 +3869,7 @@ def get_mcp_conversations_by_id(
         raw = data.get('transcript_segments')
         revision = None
         if transcript_multipart.is_multipart(raw):
+            search_timing.count_multipart()
             if not data.get('is_locked'):
                 legacy = data.get('transcript_correction_overlay') is None
                 if not deadline.expired():
@@ -3895,15 +3896,13 @@ def get_mcp_conversations_by_id(
         data['id'] = doc.id
         conversations_by_id[doc.id] = data
     try:
-        removed = conversation_markers.deleted_ids(
-            uid,
-            list(conversations_by_id),
-            client=client,
-            budget=budget,
-            read_deadline=deadline if include_transcript else None,
-        )
-        if include_transcript and conversations_by_id:
-            deadline.remaining()
+        with search_timing.step('marker_verify'):
+            marker_deadline = deadline if include_transcript else None
+            removed = conversation_markers.deleted_ids(
+                uid, list(conversations_by_id), client=client, budget=budget, read_deadline=marker_deadline
+            )
+            if include_transcript and conversations_by_id:
+                deadline.remaining()
     except transcript_multipart.MultipartReadExpired as exc:
         if budget is None:
             raise

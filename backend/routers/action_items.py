@@ -65,6 +65,7 @@ from utils.notifications import (
     sync_action_item_reminder,
 )
 from utils.task_sync import auto_sync_action_item
+from utils.unsourced_reminders import unsourced
 from pydantic import BaseModel, Field, ValidationError
 from models.action_item import (
     ActionItemCreateRequest,
@@ -277,6 +278,10 @@ def get_pending_sync_items(
         item for item in result["synced_items"] if not item.get('deleted', False) and not item.get('is_locked', False)
     ]
     shown = {item['id'] for item in visible_action_items(uid, pending_export + synced_items, include_evidence=True)}
+    # A task without a source is never exported, so it must not keep one of the queue's places.
+    action_items_db.batch_set_sync_requested(
+        uid, [item['id'] for item in pending_export if item['id'] not in shown], requested=False
+    )
     pending_export = [item for item in pending_export if item['id'] in shown]
     synced_items = [item for item in synced_items if item['id'] in shown]
     return {
@@ -356,6 +361,7 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
             continue
         try:
             stored = action_items_db.get_action_item(uid, update['id'])
+            no_source = bool(stored) and unsourced(uid, stored)
         except Exception:
             # Preserve the committed batch receipt and reconcile independent rows.
             # An unreadable row must not fall back to pre-write reminder state.
@@ -390,7 +396,7 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
             completed=bool(stored.get('completed')),
             due_at=stored.get('due_at'),
             status=stored.get('status'),
-            deleted=bool(stored.get('deleted')),
+            deleted=bool(stored.get('deleted')) or no_source,
         )
 
     return _batch_mutation_response(result, locked_ids=locked_ids)
