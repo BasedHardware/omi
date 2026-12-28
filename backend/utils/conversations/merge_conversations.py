@@ -31,7 +31,6 @@ from google.api_core import exceptions as google_exceptions
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
 from database import conversation_tombstones, conversations_v3_backfill_runs, merged_sources, recording_cuts
-from database.conversation_tombstones import DeleteScope
 from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
@@ -1365,16 +1364,16 @@ def delete_conversation_with_sync_sources(
             logger.error(f"Error refreshing folder {folder_id} count after deleting {conversation_id}: {e}")
 
 
-def _kept_by(scope: Optional[DeleteScope]) -> Dict[str, bool]:
+def _kept_by(scope: Optional['conversation_tombstones.DeleteScope']) -> Dict[str, bool]:
     """What the delete of a merged conversation leaves of its sources. If its scope is unknown, it leaves both."""
     if scope is None:
         logger.info('event=conversation_merge_source outcome=source_delete_scope_unknown')
-    if scope is DeleteScope.EVERYTHING:
+    if scope is conversation_tombstones.DeleteScope.EVERYTHING:
         return {}
-    return {'keep_tasks': True, 'keep_memories': scope is not DeleteScope.WITH_MEMORIES}
+    return {'keep_tasks': True, 'keep_memories': scope is not conversation_tombstones.DeleteScope.WITH_MEMORIES}
 
 
-def erase_claimed_source(uid, source_id, voice_samples_too, merged_into=None, *, scope: Optional[DeleteScope] = None):
+def erase_claimed_source(uid, source_id, voice_samples_too, merged_into=None, *, scope=None):
     # Erasure must invalidate the donor's custody fence before any
     # prefix is removed. Leave the cascade retryable on write failure.
     # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
