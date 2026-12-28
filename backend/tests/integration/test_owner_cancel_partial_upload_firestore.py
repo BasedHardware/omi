@@ -686,6 +686,98 @@ def test_a_recording_that_is_deleted_after_its_conversation_leaves_the_text_of_a
     assert set(originals.blobs) == {kept}
 
 
+def say_with_a_pause(lane, batch, index):
+    """One recording: a sentence, two and a half minutes of silence, a second sentence."""
+    lane.client.collection(f'{lane.store.namespace}_jobs').document(batch.ids[index]).update(
+        {'duration_seconds': 160.0}
+    )
+    usual = dict(lane.payload)
+    lane.payload.update(
+        audio_seconds=160,
+        speech_seconds=2.0,
+        speech_spans=[{'start': at, 'end': at + 1} for at in (0, 150)],
+        words=[{'word': f'Sentence {i}.', 'timestamp': [i * 150, i * 150 + 1]} for i in range(2)],
+        diarization={'turns': [{'start': 0, 'end': 160, 'speaker': 'SPEAKER_00'}]},
+    )
+    lane.finish(batch, index)
+    lane.projector.project(batch.ids[index])
+    lane.payload.clear()
+    lane.payload.update(usual)
+
+
+class _At(float):
+    """The recordings of an upload start at these moments."""
+
+    def __new__(cls, *starts):
+        made = super().__new__(cls, starts[0])
+        made.starts = starts
+        return made
+
+    def __add__(self, other):
+        return self.starts[int(other / 30)]
+
+
+@pytest.mark.parametrize('deleted, left', [(0, 'Sentence 1.'), (1, 'Sentence 0.')])
+def test_the_original_of_a_recording_stays_while_half_of_its_words_do(lane, upload, originals, deleted, left):
+    """Its words are in two conversations, and another recording of the upload has text in the one that stays."""
+    starts = (1000.0, 1170.0, 20000.0) if deleted == 0 else (1040.0, 1000.0, 20000.0)
+    batch = upload.seed(('pause', 'beside', 'waiting'), files=3, reuse_keys=True, capture_at=_At(*starts))
+    pause, beside, _ = originals.add(batch)
+    if deleted:
+        lane.finish(batch, 1)
+        lane.projector.project(batch.ids[1])
+    say_with_a_pause(lane, batch, 0)
+    if not deleted:
+        lane.finish(batch, 1)
+        lane.projector.project(batch.ids[1])
+    both = [row['id'] for row in sorted(active_rows(lane), key=lambda row: row['started_at'])]
+    assert len(both) == 2
+    row = archive_links.pending(lane.client, lane.uid, batch.binding.content_id)
+    row.update({'ids': both, 'state': 'ready', 'partial': True, 'offset': 0})
+    originals.follow_up(batch)
+    lane.user.collection('conversations').document(both[deleted]).set({'deleted': True}, merge=True)
+    lane.user.collection('deleted_conversations').document(both[deleted]).set({ERASES_VOICE_SAMPLES: False})
+    purge_conversation(lane, both[deleted])
+    upload.requeue(batch, 2)
+    for _ in range(2):
+        assert upload.cancel(batch).outcome is Outcome.ALREADY_PROCESSED
+    assert any(left in text for text in text_of(lane))
+    assert set(originals.blobs) == {pause, beside}
+
+
+def test_a_piece_with_a_held_part_counts_as_deleted_before_the_purge(lane, upload, originals):
+    """The second part of its text was held back, the owner deleted the first, and a follow-up met that deletion."""
+    earlier = upload.seed(('earlier',), capture_at=950.0)  # so the piece's own conversation id is not the deleted one
+    lane.finish(earlier)
+    lane.projector.project(earlier.ids[0])
+    batch = upload.seed(('kept', 'deleted'), files=2, reuse_keys=True, capture_at=_At(1000.0, 20000.0))
+    originals.add(batch)
+    say_with_a_pause(lane, batch, 0)
+    upload.requeue(batch, 1)
+    kept = batch.ids[0]
+    first, second = (upload.row('results', kept)['projection_parts'][part] for part in '01')
+    lane.user.collection('conversations').document(second['conversation_id']).delete()
+    held = {'conversation_id': None, 'state': 'quarantined', 'disposition': 'ambiguous_generation'}
+    upload.projections.ref('results', kept).update(
+        {
+            'projection_state': 'persisted',
+            'projection_parts.0.state': 'persisted',
+            'projection_parts.1': {**second, **held, 'enrichment_required': False},
+            'projection.conversation_id': None,
+        }
+    )
+    conversation = delete_conversation(lane, purge=False)
+    assert conversation == first['conversation_id']
+    receipt = dict(upload.row('results', kept)['projection_parts']['0'])
+    lane.projector.store.settle_deleted_output(kept, batch.binding, lane.clock(), receipt, part_index=0)
+    assert upload.row('results', kept)['projection_state'] == 'quarantine_held'
+    for _ in range(2):
+        assert upload.cancel(batch).outcome is Outcome.ALREADY_PROCESSED
+        assert upload.poll(batch)['status'] == 'processing'  # ``failed`` would send the deleted words again
+    purge_conversation(lane, conversation)
+    assert upload.poll(batch)['status'] == 'processing' and text_of(lane) == []
+
+
 @pytest.mark.parametrize('moment', ['nothing yet', 'a follow-up', 'half of the purge', 'after the answer'])
 def test_a_deletion_counts_before_the_purge_of_the_conversation_is_done(lane, upload, moment):
     """What has run between the deletion and the request. Then the phone does what it is told, and the purge ends."""

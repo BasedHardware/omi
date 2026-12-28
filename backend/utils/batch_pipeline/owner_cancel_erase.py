@@ -180,6 +180,7 @@ class FirestoreEraser:
         keep: tuple[str, ...] = (),
         own: tuple[str, ...] = (),
         others: tuple[str, ...] = (),
+        times: tuple[tuple[float, float], ...] = (),
     ) -> None:
         # Older receipts only have the router's job id. New receipts also record
         # the exact objects returned by create-only archive writes, including reused ones.
@@ -188,8 +189,17 @@ class FirestoreEraser:
         def merged(firsts: tuple[str, ...]) -> set[str]:
             return {cid for first in firsts for cid in trail(first)[0]}
 
+        @cache
+        def apart(conversation_id: str) -> bool:
+            last = self.client.collection('users').document(uid).collection('conversations').document
+            row = last(trail(conversation_id)[0][-1]).get(['started_at', 'finished_at']).to_dict() or {}
+            start, end = row.get('started_at'), row.get('finished_at')
+            if not (start and end):
+                return False  # Nothing says that the words of the originals are not there too.
+            return all(end.timestamp() <= at or until <= start.timestamp() for at, until in times)
+
         def skip(filed: list[str]) -> bool:
-            named = [cid for cid in filed if cid not in merged(others)]
+            named = [cid for cid in filed if cid not in merged(tuple(filter(apart, others)))]
             return bool(named) and all(trail(cid)[1] or not merged(own).isdisjoint(trail(cid)[0]) for cid in named)
 
         try:

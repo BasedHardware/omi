@@ -49,8 +49,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 import logging
+from math import inf
 import time
-from typing import Any, Iterable, Protocol
+from typing import Any, Collection, Iterable, Protocol
 
 from config.sync_owner_cancel import OWNER_CANCEL_REQUESTED_FIELD
 from config import sync_owner_cancel
@@ -153,12 +154,14 @@ class Eraser(Protocol):
         keep: tuple[str, ...] = (),
         own: tuple[str, ...] = (),
         others: tuple[str, ...] = (),
+        times: tuple[tuple[float, float], ...] = (),
     ) -> None:
         """Erase the upload's unlinked private-cloud originals except ``keep``. Raises on failure.
 
         Every original of an upload is filed under all its conversations. ``own`` are those: being filed there does
         not keep an original. Nor does a conversation that the owner deleted. ``others`` have the text of other
-        units and say nothing: an original that is filed under no conversation besides them stays.
+        units. One without words from ``times``, when the originals in question may have been recorded, says
+        nothing: an original that is filed under no conversation besides such ones stays.
         ``OriginalsUnproven`` when only originals are left that may belong to another upload.
         """
 
@@ -287,6 +290,22 @@ def _span(job: dict) -> tuple[float, float] | None:
     return float(start), float(start + seconds)
 
 
+def _file_starts(paths: tuple[str, ...]) -> list[tuple[float, str]] | None:
+    try:
+        # raw-sync|raw-mobile-batch/<uid>/<original file name>/<digest>.bin
+        return [(float(get_timestamp_from_path(path.split('/')[2])), path) for path in paths]
+    except (IndexError, TypeError, ValueError):
+        return None
+
+
+def _recorded(paths: tuple[str, ...], some: Collection[str]) -> tuple[tuple[float, float], ...]:
+    """From when to when ``some`` originals of the upload may have been recorded: each until the next one starts."""
+    files = _file_starts(paths) or []
+    return tuple(
+        (at, min((later for later, _ in files if later > at), default=inf)) for at, path in files if path in some
+    )
+
+
 def _archives_to_keep(
     paths: tuple[str, ...], spans: dict[str, tuple[float, float | None]], published: Iterable[str]
 ) -> tuple[str, ...] | None:
@@ -298,10 +317,8 @@ def _archives_to_keep(
     known; one without an end may go on to the last file. None when a published unit is not among them or matches
     no file: nothing may be erased then.
     """
-    try:
-        # raw-sync|raw-mobile-batch/<uid>/<original file name>/<digest>.bin
-        files = [(float(get_timestamp_from_path(path.split('/')[2])), path) for path in paths]
-    except (IndexError, TypeError, ValueError):
+    files = _file_starts(paths)
+    if files is None:
         return None
     files_at, units_at = Counter(at for at, _ in files), Counter(start for start, _ in spans.values())
 
@@ -425,7 +442,7 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
         state = entry.get('projection_state')
         if job:
             deleted = any(receipt.get('disposition') == 'output_deleted' for receipt in _receipts(entry))
-            gone = deleted and state in ('ready', 'completed') and _idle(job)
+            gone = deleted and state in _SETTLED_PROJECTION and _idle(job)
         else:
             gone = segment_id not in segments or state == 'erased'
         earlier = not requested or segment_id in known  # not a unit that this request erased itself
@@ -663,7 +680,8 @@ def cancel_owner_upload(
                     eraser.erase_archives(uid, job_id, paths, (*kept, *unsure), fenced.own)
                     if unsure:  # Their text may have been merged: then they are filed under a living conversation.
                         rest = tuple(cid for sid in with_text for cid in fenced.texts[sid])
-                        eraser.erase_archives(uid, job_id, paths, kept, others=rest)
+                        times = _recorded(paths, {*unsure} - {*kept})
+                        eraser.erase_archives(uid, job_id, paths, kept, others=rest, times=times)
                         kept = tuple(path for path in paths if path in {*kept, *unsure})
                 except OriginalsUnproven:
                     if not fenced.published:
