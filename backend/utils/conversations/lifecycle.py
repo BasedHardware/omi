@@ -582,6 +582,29 @@ def rollback_processing_admission(uid: str, conversation_id: str) -> bool:
     )
 
 
+def keep_without_notes(
+    uid: str,
+    conversation_id: str,
+    updates: dict[str, Any],
+    *,
+    expected: ConversationStatus,
+    expected_fields: dict[str, Any] | None = None,
+) -> bool:
+    """Show a stored transcript whose notes have to wait, or update one that already is shown.
+
+    The row is ``completed`` while it waits and while a later run adds the notes, so no client shows it as
+    processing. The compare-and-swap lets a concurrent completion, discard or newer run win.
+    """
+    return conversations_db.claim_conversation_status(
+        uid,
+        conversation_id,
+        expected,
+        ConversationStatus.completed,
+        extra_updates=updates,
+        expected_fields=expected_fields,
+    )
+
+
 def _processing_lease_renewal_interval() -> float:
     """Seconds between admission-lease renewals for a live synchronous processor.
 

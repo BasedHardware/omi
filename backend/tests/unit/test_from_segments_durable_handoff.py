@@ -2,21 +2,34 @@
 
 import asyncio
 import copy
+import json
 import threading
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
+import fakeredis
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 import pytest
 
 import database.conversations as conversations_db
-from database import conversation_tombstones, legal_holds
+from database import conversation_tombstones, legal_holds, own_key_pause, redis_db
+import routers.conversations as conversation_routes
 import routers.developer as developer
+from models.conversation import Conversation
 from models.conversation_enums import ConversationStatus
 from utils.batch_pipeline import realtime_webhooks
 from utils.byok import set_byok_keys
-from utils.conversations import deleted_upload, finalizer
+from utils.conversations import deleted_upload, finalizer, home_step, home_titles, own_key_uploads, summary_delivery
+from utils.conversations.merge_conversations import validate_merge_compatibility
+from utils.conversations.projection_payload import clear_summary_retryable
+from utils.conversations.smart_merge_policy import predecessor_status_skip
+from utils.llm.gateway_error_contract import (
+    BYOK_INVALID_KEY_ERROR_DETAIL,
+    BYOK_QUOTA_ERROR_DETAIL,
+    BYOK_RATE_LIMIT_ERROR_DETAIL,
+    BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL,
+)
 
 PATH = '/v1/conversations/from-segments'
 
@@ -65,10 +78,24 @@ class Store:
 
     def persist(self, _uid, data, **_kwargs):
         self.persisted.append(data['id'])
+        self.rows[data['id']].update(copy.deepcopy(data))
         return True
 
     def delete(self, _uid, conversation_id):
         self.rows.pop(conversation_id, None)
+
+    def claim(self, _uid, conversation_id, expected, claimed, extra_updates=None, expected_fields=None):
+        row = self.rows[conversation_id]
+        if row['status'] != expected or any(row.get(name) != value for name, value in (expected_fields or {}).items()):
+            return False
+        row['status'] = claimed
+        for path, value in (extra_updates or {}).items():
+            *parents, name = path.split('.')
+            target = row
+            for parent in parents:
+                target = target.setdefault(parent, {})
+            target[name] = value
+        return True
 
     def is_deleted(self, _uid, identity):
         return identity in self.tombstones
@@ -120,6 +147,7 @@ def store(monkeypatch):
     monkeypatch.setattr(conversations_db, 'get_conversation', store.get)
     monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', store.snapshot)
     monkeypatch.setattr(conversations_db, 'delete_conversation', store.delete)
+    monkeypatch.setattr(conversations_db, 'claim_conversation_status', store.claim)
     monkeypatch.setattr(conversation_tombstones, 'accept_deletion', store.hide)
     monkeypatch.setattr(conversation_tombstones, 'is_deleted', store.is_deleted)
     monkeypatch.setattr(conversation_tombstones, 'erases_voice_samples', store.erases_voice_samples)
@@ -477,3 +505,386 @@ def test_an_upload_a_live_socket_may_have_delivered_is_not_sent(store, client, s
 
     assert len(store.rows) == 1
     assert sinks.webhook == sinks.app == []
+
+
+class OwnKey:
+    """The person's provider account. ``refusal`` is what it answers; None writes the notes."""
+
+    def __init__(self, store, clock):
+        self.store, self.clock = store, clock
+        self.refusal = BYOK_QUOTA_ERROR_DETAIL
+        self.error = None
+        self.runs = []
+        self.discards = False
+        self.before_answer = lambda: None
+
+    def process(self, uid, _language, conversation, **_kwargs):
+        self.runs.append(conversation.external_data['from_segments_client_session_id'])
+        assert conversation.structured.title == ''  # The stand-in title must not outlive the notes.
+        refusal = self.refusal
+        self.before_answer()
+        if self.error:
+            raise self.error
+        if refusal:
+            raise HTTPException(status_code=429, detail=refusal)
+        conversation.status = ConversationStatus.completed
+        conversation.discarded = self.discards
+        conversation.structured.title, conversation.structured.overview = 'Greeting', 'They said hello.'
+        # What process_conversation persists and returns after enrichment.
+        self.store.persist(
+            uid, {**clear_summary_retryable(conversation.model_dump()), 'terminal_no_derived_effects': None}
+        )
+        conversation.own_key_refusal = None
+        return conversation
+
+    def row(self, session):
+        return self.store.rows[developer._from_segments_conversation_id('uid1', session)]
+
+
+@pytest.fixture
+def own_key(store, byok, monkeypatch):
+    clock = MagicMock(return_value=1_000_000.0)
+    monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
+    monkeypatch.setattr(own_key_pause.time, 'time', clock)
+    monkeypatch.setattr(own_key_uploads.users_db, 'is_byok_active', lambda _uid: True)
+    own_key = OwnKey(store, clock)
+    developer.process_conversation.side_effect = own_key.process
+    return own_key
+
+
+# Lists replace a title that repeats the first eight words, and Home hides such a card.
+TEXT = 'We should call the plumber tomorrow about the kitchen sink'
+
+
+def _send(client, session, text=TEXT):
+    segments = [{'text': text, 'start': 0.0, 'end': 1.5}]
+    return client.post(PATH, json=_body(client_session_id=session, transcript_segments=segments))
+
+
+def _shown_without_notes(row, refusal='byok_quota'):
+    """The card every released client lists and opens: finished, with its text, and never "Processing"."""
+    listed = home_titles.neutralize_minimum_title(row)
+    wire = Conversation.model_validate(listed).model_dump(mode='json')
+    return (
+        wire['status'] == 'completed'
+        and not wire['discarded']
+        and wire['transcript_segments'][0]['text'] == TEXT
+        and wire['structured']['title'] == 'We should call the plumber tomorrow about the'
+        and wire['structured']['overview'] == ''
+        and wire['own_key_refusal'] == refusal
+        and home_step.classify(listed) == 'ready'
+    )
+
+
+@pytest.mark.parametrize(
+    'detail',
+    [
+        BYOK_QUOTA_ERROR_DETAIL,
+        BYOK_INVALID_KEY_ERROR_DETAIL,
+        BYOK_RATE_LIMIT_ERROR_DETAIL,
+        BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL,
+    ],
+    ids=lambda detail: detail['code'],
+)
+def test_a_refused_own_key_shows_the_conversation_with_its_text_and_the_reason(store, client, own_key, detail):
+    own_key.refusal = detail
+
+    first = _send(client, 'a')
+    repeat = _send(client, 'a')
+
+    assert [first.status_code, repeat.status_code] == [429, 429]
+    # What a released Mac reads is unchanged.
+    assert first.json() == repeat.json() == {'detail': detail}
+    assert first.headers['Retry-After'] == '60'
+    assert own_key.runs == ['a']
+    assert _shown_without_notes(own_key.row('a'), detail['code'])
+    assert store.jobs == []
+
+
+def test_a_refusal_after_the_wait_shows_the_conversation_too(client, own_key, monkeypatch):
+    monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 0.05)
+    answer, refused = threading.Event(), threading.Event()
+    own_key.before_answer = lambda: answer.wait(5)
+    refuse = own_key_pause.refuse
+    monkeypatch.setattr(own_key_pause, 'refuse', lambda *args: (refuse(*args), refused.set())[0])
+
+    assert _send(client, 'a').status_code == 503
+    answer.set()
+    assert refused.wait(5)
+    repeat = _send(client, 'a')
+
+    assert (repeat.status_code, repeat.json()['detail']['code']) == (429, 'byok_quota')
+    assert own_key.runs == ['a']
+    assert _shown_without_notes(own_key.row('a'))
+
+
+def test_the_other_uploads_of_the_account_are_shown_without_a_run(store, client, own_key):
+    _send(client, 'a')
+
+    answers = [_send(client, session) for session in ('b', 'c')]
+
+    assert [answer.json()['detail']['code'] for answer in answers] == ['byok_quota', 'byok_quota']
+    assert own_key.runs == ['a']
+    assert _shown_without_notes(own_key.row('b')) and _shown_without_notes(own_key.row('c'))
+    assert store.jobs == []
+
+
+def test_an_upload_that_waited_for_a_retry_is_shown_once_the_key_is_refused(client, own_key):
+    own_key.error = TimeoutError('provider')
+    assert _send(client, 'a').status_code == 503
+    assert own_key.row('a')['status'] == ConversationStatus.in_progress
+    own_key.error = None
+    _send(client, 'b')
+
+    assert _send(client, 'a').status_code == 429
+    assert own_key.runs == ['a', 'b']
+    assert _shown_without_notes(own_key.row('a'))
+
+
+def test_no_memories_tasks_or_automatic_notes_before_the_key_works(client, own_key):
+    _send(client, 'a')
+    _send(client, 'b')
+
+    for session in ('a', 'b'):
+        row = own_key.row(session)
+        assert row['terminal_no_derived_effects'] is True
+        titled = {**row, 'summary_title_provenance': 'server_minimum', 'data_protection_level': 'enhanced'}
+        assert summary_delivery.refusal(titled) == 'local_only'
+        assert predecessor_status_skip(row) == 'predecessor_not_completed'
+    assert validate_merge_compatibility([own_key.row('a'), own_key.row('b')])[0] is False
+
+
+@pytest.mark.parametrize('identity', ['row', 'session'])
+@pytest.mark.parametrize('shown', [False, True], ids=['first run', 'card on screen'])
+def test_a_delete_while_the_provider_refuses_the_key_wins(store, client, own_key, identity, shown):
+    if shown:
+        _send(client, 'a')
+        own_key.clock.return_value += 60
+    conversation_id = developer._from_segments_conversation_id('uid1', 'a')
+    own_key.before_answer = lambda: store.tombstones.add(conversation_id if identity == 'row' else 'a')
+
+    response = _send(client, 'a')
+
+    assert (response.status_code, response.json()['status']) == (200, 'deleted')
+    assert conversation_id not in store.rows
+
+
+def test_no_card_is_shown_while_nobody_can_tell_whether_it_was_deleted(client, own_key, monkeypatch):
+    unreadable = MagicMock(side_effect=ConnectionError('down'))
+    own_key.before_answer = lambda: monkeypatch.setattr(conversation_tombstones, 'is_deleted', unreadable)
+
+    assert _send(client, 'a').json()['detail']['code'] == 'byok_quota'
+    assert own_key.row('a')['status'] == ConversationStatus.processing
+
+
+def test_noise_does_not_become_a_conversation_while_the_account_waits(client, own_key):
+    _send(client, 'a')
+    own_key.refusal, own_key.discards = None, True
+
+    assert _send(client, 'noise', text='Um, uh.').json()['discarded'] is True
+    assert _send(client, 'b').status_code == 429
+
+
+def test_one_upload_tries_again_after_a_growing_pause(client, own_key):
+    pauses = [int(_send(client, 'a').headers['Retry-After'])]
+    for attempt in range(8):
+        own_key.clock.return_value += pauses[-1] - 1
+        assert int(_send(client, 'early').headers['Retry-After']) == 1
+        assert len(own_key.runs) == attempt + 1
+        own_key.clock.return_value += 1
+        pauses.append(int(_send(client, f'probe-{attempt}').headers['Retry-After']))
+        assert _send(client, 'late').status_code == 429
+        assert len(own_key.runs) == attempt + 2
+
+    assert pauses == [60, 120, 240, 480, 960, 1920, 3600, 3600, 3600]
+
+
+def test_nothing_joins_a_running_probe_and_its_card_stays_readable(client, own_key):
+    _send(client, 'a')
+    own_key.clock.return_value += 60
+    joined, shown = [], []
+
+    def meanwhile():
+        joined.append(_send(client, 'b'))
+        shown.append(_shown_without_notes(own_key.row('a')))
+
+    own_key.before_answer = meanwhile
+
+    _send(client, 'a')
+
+    assert [answer.status_code for answer in joined] == [429]
+    assert shown == [True]
+    assert own_key.runs == ['a', 'a']
+
+
+def test_uploads_already_running_at_the_first_refusal_count_as_one(client, own_key):
+    def refuse_another_meanwhile():
+        own_key.before_answer = lambda: None
+        assert _send(client, 'b').headers['Retry-After'] == '60'
+
+    own_key.before_answer = refuse_another_meanwhile
+
+    assert _send(client, 'a').headers['Retry-After'] == '60'
+    assert own_key.runs == ['a', 'b']
+
+
+def test_the_notes_come_on_the_same_cards_once_the_key_works(client, own_key):
+    for session in ('a', 'b', 'c'):
+        _send(client, session)
+    own_key.refusal = None
+    own_key.clock.return_value += 60
+
+    answers = [_send(client, session) for session in ('b', 'a', 'c')]
+
+    assert [answer.json().get('status') for answer in answers] == ['completed'] * 3
+    assert own_key.runs == ['a', 'b', 'a', 'c']
+    assert len(own_key.store.rows) == 3
+    for session in ('a', 'b', 'c'):
+        row = own_key.row(session)
+        assert row['structured']['overview'] == 'They said hello.'
+        assert row['own_key_refusal'] is None and row['terminal_no_derived_effects'] is None
+        assert 'own_key_refusal' not in Conversation.model_validate(row).model_dump(mode='json')
+    assert _send(client, 'a').json()['status'] == 'completed'
+    assert own_key.runs == ['a', 'b', 'a', 'c']
+
+
+def test_two_repeats_of_one_card_write_its_notes_once(client, own_key):
+    _send(client, 'a')
+    own_key.refusal = None
+    own_key.store.byok_keys = {'openai': 'replaced'}
+    joined = []
+    own_key.before_answer = lambda: joined.append(_send(client, 'a'))
+
+    assert _send(client, 'a').json()['status'] == 'completed'
+
+    assert [answer.status_code for answer in joined] == [503]
+    assert own_key.runs == ['a', 'a']
+
+
+@pytest.mark.parametrize('error', [TimeoutError('provider'), RuntimeError('bug')], ids=['timeout', 'bug'])
+def test_a_card_on_screen_outlives_any_other_failure(client, own_key, error):
+    _send(client, 'a')
+    own_key.store.byok_keys = {'openai': 'replaced'}
+    own_key.error = error
+    with TestClient(client.app, raise_server_exceptions=False) as lenient:
+        assert _send(lenient, 'a').status_code in (500, 503)
+
+    assert _shown_without_notes(own_key.row('a'))
+    own_key.error = own_key.refusal = None
+    assert _send(client, 'a').json()['status'] == 'completed'
+
+
+def test_a_refusal_never_marks_a_card_that_got_its_notes_meanwhile(client, own_key):
+    _send(client, 'a')
+    own_key.clock.return_value += 60
+
+    def finish_elsewhere():
+        own_key.row('a').update(own_key_refusal=None, structured={'title': 'Greeting', 'overview': 'They said hello.'})
+
+    own_key.before_answer = finish_elsewhere
+
+    assert _send(client, 'a').status_code == 429
+    assert own_key.row('a')['own_key_refusal'] is None
+
+
+def test_new_keys_run_at_once(store, client, own_key):
+    own_key.refusal = BYOK_INVALID_KEY_ERROR_DETAIL
+    _send(client, 'a')
+    own_key.refusal = None
+    store.byok_keys = {'openai': 'replaced'}
+
+    assert _send(client, 'a').json()['status'] == 'completed'
+    assert _send(client, 'b').json()['status'] == 'completed'
+
+
+def test_redis_does_not_show_that_two_people_use_the_same_keys(own_key, monkeypatch):
+    monkeypatch.setattr(own_key_uploads.byok, 'get_byok_keys', lambda: {'openai': 'synthetic'})
+    refused = MagicMock(side_effect=HTTPException(status_code=429, detail=BYOK_QUOTA_ERROR_DETAIL))
+
+    for uid in ('uid1', 'uid2'):
+        with pytest.raises(HTTPException):
+            own_key_uploads.OwnKeyRun(uid).run(refused)
+
+    first, second = (json.loads(redis_db.r.get(f'own_key_pause:v1:{uid}'))['keys'] for uid in ('uid1', 'uid2'))
+    assert first != second
+
+
+def test_a_run_from_before_the_refusal_does_not_end_the_pause(client, own_key):
+    def refuse_another_meanwhile():
+        own_key.before_answer, own_key.refusal = lambda: None, BYOK_QUOTA_ERROR_DETAIL
+        assert _send(client, 'b').status_code == 429
+
+    own_key.before_answer, own_key.refusal = refuse_another_meanwhile, None
+
+    assert _send(client, 'a').json()['status'] == 'completed'
+    assert _send(client, 'b').status_code == 429
+    assert own_key.runs == ['a', 'b']
+
+
+def test_a_discard_does_not_prove_that_the_key_works(client, own_key):
+    _send(client, 'a')
+    own_key.refusal, own_key.discards = None, True
+    own_key.clock.return_value += 60
+
+    assert _send(client, 'a').json()['discarded'] is True
+    assert _send(client, 'b').status_code == 429
+
+
+def test_without_redis_every_upload_runs_and_is_still_shown(client, own_key, monkeypatch):
+    monkeypatch.setattr(redis_db, 'r', MagicMock(get=MagicMock(side_effect=ConnectionError('down'))))
+
+    assert [_send(client, 'a').json()['detail']['code'] for _ in range(2)] == ['byok_quota'] * 2
+    assert own_key.runs == ['a', 'a']
+    assert _shown_without_notes(own_key.row('a'))
+
+
+def test_a_repeat_without_keys_never_runs_on_omi_keys(store, client, own_key, monkeypatch):
+    _send(client, 'a')
+    store.byok_keys = {}
+
+    repeat = _send(client, 'a')
+
+    assert (repeat.status_code, repeat.json()['detail']['code']) == (429, 'byok_quota')
+    assert own_key.runs == ['a'] and store.jobs == []
+
+    # The person went back to Omi's plan, so the plan writes the notes.
+    monkeypatch.setattr(own_key_uploads.users_db, 'is_byok_active', lambda _uid: False)
+    own_key.refusal = None
+    assert _send(client, 'a').json()['status'] == 'completed'
+    assert own_key.row('a')['own_key_refusal'] is None
+
+
+@pytest.mark.parametrize(
+    ('keys', 'uses_own_keys', 'runs'),
+    [({}, True, False), ({'openai': 'synthetic'}, True, True), ({}, False, True)],
+    ids=['no keys in the request', 'own keys', 'went back to Omi keys'],
+)
+def test_generate_summary_never_runs_on_omi_keys_while_the_person_uses_their_own(
+    client, own_key, monkeypatch, keys, uses_own_keys, runs
+):
+    _send(client, 'a')
+    released, reached = [], RuntimeError('the summary run was reached')
+    monkeypatch.setattr(conversation_routes, '_get_valid_conversation_by_id', lambda *_: own_key.row('a'))
+    monkeypatch.setattr(conversation_routes, '_release_reprocess_slot', lambda *args: released.append(args))
+    monkeypatch.setattr(conversation_routes, 'cut_view', lambda *_: None)
+    monkeypatch.setattr(conversation_routes.historical_projection, 'admit_reprocess', MagicMock(side_effect=reached))
+    monkeypatch.setattr(own_key_uploads.users_db, 'is_byok_active', lambda _uid: uses_own_keys)
+    monkeypatch.setattr(own_key_uploads.byok, 'has_byok_keys', lambda: bool(keys))
+
+    with pytest.raises(RuntimeError if runs else HTTPException) as caught:
+        conversation_routes.reprocess_conversation('a', uid='uid1', rate_limit_expiry=7)
+
+    if runs:
+        assert caught.value is reached and released == []
+    else:
+        assert (caught.value.status_code, caught.value.detail) == (429, BYOK_QUOTA_ERROR_DETAIL)
+        assert released == [('uid1', 7)]
+
+
+def test_a_card_hidden_by_the_person_stays_hidden(client, own_key):
+    _send(client, 'a')
+    own_key.row('a')['discarded'] = True
+    own_key.clock.return_value += 60
+
+    assert _send(client, 'a').json()['discarded'] is True
+    assert own_key.runs == ['a']

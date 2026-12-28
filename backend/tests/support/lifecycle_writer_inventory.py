@@ -3953,6 +3953,14 @@ FIELD_SITES = {
     'utils/conversations/minimum_derived.py': [
         ('waive_short_clip_summary_debt', 'summary_due_at', 'None', ('summary_due_at',))
     ],
+    'utils/conversations/own_key_uploads.py': [
+        (
+            'OwnKeyRun.hold',
+            'status',
+            'ConversationStatus.completed',
+            ('external_data', 'own_key_refusal', 'status', 'structured'),
+        ),
+    ],
     'utils/conversations/process_conversation.py': [
         ('_process_conversation_steps', 'status', 'ConversationStatus.completed', ('status',)),
         ('_process_conversation_steps', 'status', 'ConversationStatus.completed', ('status',)),
@@ -5171,7 +5179,9 @@ KNOWN_TERMINAL_WRITERS = {
         ('utils/conversations/lifecycle.py', 'complete'): 'owner',
         ('utils/conversations/lifecycle.py', '_finish_registered_capture'): 'owner',
         ('utils/conversations/lifecycle.py', 'fail_and_discard_processing'): 'owner',
+        ('utils/conversations/lifecycle.py', 'keep_without_notes'): 'owner',
         ('utils/conversations/lifecycle.py', 'transition'): 'owner',
+        ('utils/conversations/own_key_uploads.py', 'OwnKeyRun.hold'): 'owner',
         ('utils/conversations/process_conversation.py', '_store_budget_waiting'): 'unclassified',
         ('utils/conversations/process_conversation.py', '_store_deferred_conversation'): 'owner',
         ('utils/conversations/process_conversation.py', '_process_conversation_steps'): 'unclassified',

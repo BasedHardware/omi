@@ -40,7 +40,7 @@ func contentUnit(r rune) bool {
 // read only when a title is replaced.
 func neutralizeTitle(row map[string]any, timeZone func() (*string, error)) (map[string]any, error) {
 	if equal(row["finalization_status"], "dead_letter") || truthy(row["summary_retryable"]) ||
-		(truthy(row["user_title"]) && strip(pyStr(row["user_title"])) != "") {
+		truthy(row["own_key_refusal"]) || (truthy(row["user_title"]) && strip(pyStr(row["user_title"])) != "") {
 		return row, nil
 	}
 	structured, err := mapping(row["structured"])

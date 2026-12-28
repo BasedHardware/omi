@@ -168,6 +168,7 @@ def validate_merge_compatibility(
     - Any conversation is a soft-deleted tombstone
     - Any conversation is locked
     - Any conversation is not completed (processing/merging/in_progress)
+    - Any conversation still waits for notes on the person's own AI key
 
     Warning criteria (soft, user informed but not blocked):
     - Large time gaps between conversations (> 1 hour)
@@ -213,6 +214,8 @@ def validate_merge_compatibility(
                 f"Conversation {conv['id']} is not ready (status: {status}). Wait for it to complete.",
                 None,
             )
+        if conv.get("own_key_refusal"):  # A merge would write the notes on Omi's keys.
+            return False, f"Conversation {conv['id']} is still waiting for its summary.", None
 
     # Generate warnings for large gaps (but don't reject)
     warnings = []

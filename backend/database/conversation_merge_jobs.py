@@ -102,6 +102,7 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
             or row.get('is_locked')
             or row.get('merge_job_id')
             or source_has_merge_receipt(row)
+            or row.get('own_key_refusal')
             for row in rows
         ):
             return None

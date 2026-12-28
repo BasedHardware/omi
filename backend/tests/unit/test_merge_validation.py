@@ -312,6 +312,13 @@ class TestValidateGateChecks:
         assert "c2" in err
         assert "processing" in err
 
+    def test_rejects_a_conversation_whose_notes_wait_for_the_persons_own_key(self, merge):
+        # The merged conversation would get its notes, memories and tasks on Omi's keys.
+        waiting = {**_conv("c1"), "own_key_refusal": "byok_quota"}
+        for convs in ([waiting, {**waiting, "id": "c2"}], [_conv("c2"), waiting]):
+            ok, err, warn = merge.validate_merge_compatibility(convs)
+            assert (ok, err, warn) == (False, "Conversation c1 is still waiting for its summary.", None)
+
 
 # ---------------------------------------------------------------------------
 # validate_merge_compatibility — gap math (the regression surface)

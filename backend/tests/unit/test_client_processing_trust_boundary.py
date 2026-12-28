@@ -668,6 +668,9 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         # finalization dead-letter transaction and cleared by processing
         # persists. A bool, no client text: NOT projection-family.
         'summary_retryable',
+        # Server-authored: which refusal of the person's own provider key left the
+        # conversation without notes. Never client-authored; clients word it.
+        'own_key_refusal',
         # S1 capture evidence: server-authored internal receipt, NOT
         # projection-family. Pydantic-excluded (`Field(exclude=True)`), never
         # serialized to any client, and written only at explicit persistence

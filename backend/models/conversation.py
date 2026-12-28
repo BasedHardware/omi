@@ -587,6 +587,11 @@ class Conversation(BaseModel):
     # summarize. Successful enrichment clears it. A separate field rather than
     # a ``processing_state`` value: released clients decode that enum strictly.
     summary_retryable: Optional[bool] = None
+    # Server-authored: this saved transcript has no notes because the provider refused the person's own key.
+    # The same codes as the refused upload's answer; cleared by the notes. A separate field for the same reason.
+    own_key_refusal: SkipJsonSchema[
+        Optional[Literal['byok_quota', 'byok_invalid_key', 'byok_rate_limit', 'byok_route_unavailable']]
+    ] = None
     # Server-authored Home row contract on list reads (utils/conversations/home_step.py):
     # ready | transcribing | writing_notes | failed | noise. Omitted when unset.
     home_step: SkipJsonSchema[Optional[Literal['ready', 'transcribing', 'writing_notes', 'failed', 'noise']]] = None
@@ -694,7 +699,7 @@ class Conversation(BaseModel):
             data.pop('processing_deferred', None)
         if self.live_summary is None:
             data.pop('live_summary', None)
-        for name in ('home_step', 'transcription_wait', 'transcription_admission', 'lock_reason'):
+        for name in ('home_step', 'transcription_wait', 'transcription_admission', 'lock_reason', 'own_key_refusal'):
             if getattr(self, name) is None:
                 data.pop(name, None)
         for name in ('processing_tier', 'summary_on_open'):

@@ -60,7 +60,7 @@ func pageScan(scan docstore.GroupScan) docstore.GroupScan {
 		"episode_transcription_deadline_at", "home_transcription_pending_at", "episode_transcription_pending_at",
 		"record_projection_revision", "record_upload_failed", "finalization_status", "record_audio_closed",
 		"server_batch_audio_closed", "record_admitted_at", "home_transcription_queue_observed_at",
-		"summary_completed_at", "summary_output_present", "summary_retryable", "capture_evidence", "capture_coverage", "client_processing",
+		"summary_completed_at", "summary_output_present", "summary_retryable", "own_key_refusal", "capture_evidence", "capture_coverage", "client_processing",
 		"client_device_id", "client_platform", "call_id", "uses_custom_stt", "private_cloud_sync_enabled", "external_data",
 		"has_content", "record_audio_partial", "record_upload_sessions", "summary_due_at", "sync_content_revision",
 		"server_batch_audio_start", "server_batch_audio_end", "server_batch_audio_received",
