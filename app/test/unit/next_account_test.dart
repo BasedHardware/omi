@@ -34,7 +34,14 @@ const _kept = <String, _Owner>{
   'omiButtonActionsEnabled': _Owner.pendant,
   'companionAssociationPrompted': _Owner.phone,
   'autoSyncOfflineRecordings': _Owner.pendant,
-  'batchAudioDir': _Owner.phone,
+  'unlimitedLocalStorageEnabled': _Owner.phone,
+  'localAudioRetention': _Owner.phone,
+  'autoRemoveSyncedCopies': _Owner.phone,
+  'autoRemoveSyncedCopiesDays': _Owner.phone,
+  'autoRemoveSyncedCopiesDefaultMigrated': _Owner.phone,
+  'localAudioRetentionDefaultMigrated': _Owner.phone,
+  'recordingsAtSignOut': _Owner.phone,
+  'pendingRecordingBoundary': _Owner.phone,
   'localRecordingJobs': _Owner.phone,
   'localRecordingJobsCorrupt': _Owner.phone,
   fcmRegistrationOrderKey: _Owner.phone,
@@ -116,6 +123,14 @@ void main() {
   test('the next account gets nothing of the first, who finds their own Omi again', () async {
     final keptValues = <String, Object>{
       for (final key in _kept.keys) key: 'phone',
+      'unlimitedLocalStorageEnabled': false,
+      'localAudioRetention': 'recent',
+      'autoRemoveSyncedCopies': false,
+      'autoRemoveSyncedCopiesDays': 21,
+      'autoRemoveSyncedCopiesDefaultMigrated': true,
+      'localAudioRetentionDefaultMigrated': true,
+      'recordingsAtSignOut': 1,
+      'pendingRecordingBoundary': 1,
       'btDevice': _omi('AA:BB'),
       'btDevices': [_omi('AA:BB'), _omi('CC:DD')],
       'deviceOnboardingCompleted': true,
@@ -132,6 +147,8 @@ void main() {
     SharedPreferences.setMockInitialValues({
       ...keptValues,
       'uid': 'first',
+      'batchAudioDir': '/Documents/.capture-first',
+      originalBatchDirectoryKey: '/Documents',
       'pairedDeviceIds:first': ['AA:BB', 'CC:DD'],
     });
     await SharedPreferencesUtil.init();
@@ -149,6 +166,8 @@ void main() {
 
     await clearPreferencesForSignOut();
     final store = await SharedPreferences.getInstance();
+    expect(store.containsKey('batchAudioDir'), isFalse);
+    expect(store.containsKey(originalBatchDirectoryKey), isFalse);
     expect(store.getKeys().difference(_kept.keys.toSet()), isEmpty, reason: 'undeclared values leave with the account');
     expect(prefs.accountSavedDevice.id, isEmpty, reason: 'nobody is signed in');
     expect(prefs.accountSavedDevices, isEmpty);

@@ -16143,6 +16143,19 @@ class AppLocalizationsBn extends AppLocalizations {
   String get activityOnThisPhone => 'এই ফোনে';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'এই ফোনের $countটি রেকর্ডিং কোন অ্যাকাউন্ট থেকে করা হয়েছে তা বোঝা যায়নি। এগুলো এই ফোনেই থাকবে।',
+      many: 'এই ফোনের $countটি রেকর্ডিং কোন অ্যাকাউন্ট থেকে করা হয়েছে তা বোঝা যায়নি। এগুলো এই ফোনেই থাকবে।',
+      few: 'এই ফোনের $countটি রেকর্ডিং কোন অ্যাকাউন্ট থেকে করা হয়েছে তা বোঝা যায়নি। এগুলো এই ফোনেই থাকবে।',
+      one: 'এই ফোনের $countটি রেকর্ডিং কোন অ্যাকাউন্ট থেকে করা হয়েছে তা বোঝা যায়নি। এটি এই ফোনেই থাকবে।',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

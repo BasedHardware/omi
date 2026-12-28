@@ -5295,6 +5295,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'activityLogMoreChanges',
     'activityLogTidiedPeople',
     'activityOnThisPhoneSummary',
+    'activityUnlinkedRecordings',
     'appRatingCount',
     'billingRecurringPrice',
     'billingTrialPrice',

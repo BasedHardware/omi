@@ -12266,6 +12266,7 @@
     "homeTakingLonger": "Mas matagal kaysa karaniwan",
     "homeFinishingOpensWhenReady": "Bubuksan agad kapag handa na",
     "activityOnThisPhone": "Sa teleponong ito",
+    "activityUnlinkedRecordings": "{count, plural, one{Hindi matukoy kung aling account ang gumawa ng {count} recording sa teleponong ito. Mananatili ito sa telepono.} few{Hindi matukoy kung aling account ang gumawa ng {count} recording sa teleponong ito. Mananatili ang mga ito sa telepono.} many{Hindi matukoy kung aling account ang gumawa ng {count} recording sa teleponong ito. Mananatili ang mga ito sa telepono.} other{Hindi matukoy kung aling account ang gumawa ng {count} recording sa teleponong ito. Mananatili ang mga ito sa telepono.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 recording, nakaimbak lang sa teleponong ito} other{{count} recording, nakaimbak lang sa teleponong ito}}",
     "activityTranscribeAll": "I-transcribe ang lahat",
     "homeRowCouldNotFinish": "Hindi natapos ang “{title}”",
