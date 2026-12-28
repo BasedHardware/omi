@@ -13,7 +13,7 @@ import (
 )
 
 // DeleteAdditional checks the legacy recording exists before deleting it.
-func (p *Profile) DeleteAdditional(ctx context.Context, c apix.Call, file string) error {
+func (p *Profile) DeleteAdditional(ctx context.Context, c apix.Call, file string, allowed func(context.Context, apix.Call) error) error {
 	if p.objects == nil {
 		return speakers.ErrInvalidState
 	}
@@ -23,6 +23,9 @@ func (p *Profile) DeleteAdditional(ctx context.Context, c apix.Call, file string
 	path := c.Tenant() + "/additional_profile_recordings/" + file
 	exists, err := p.objects.Exists(ctx, path)
 	if err != nil || !exists {
+		return err
+	}
+	if err = allowed(ctx, c); err != nil {
 		return err
 	}
 	return p.objects.Delete(ctx, path)
@@ -35,12 +38,12 @@ func ownSample(owner, id, name string) bool {
 
 // DeletePaths attempts every owned object. A missing object counts as
 // deleted, so an interrupted request can repeat the entire list.
-func (p *Profile) DeletePaths(ctx context.Context, c apix.Call, id string, paths []string) error {
+func (p *Profile) DeletePaths(ctx context.Context, c apix.Call, id string, paths []string, allowed func(context.Context, apix.Call) error) error {
 	owner := c.Tenant()
-	return p.deleteMatching(ctx, c, paths, func(name string) bool { return ownSample(owner, id, name) })
+	return p.deleteMatching(ctx, c, paths, allowed, func(name string) bool { return ownSample(owner, id, name) })
 }
 
-func (p *Profile) deleteMatching(ctx context.Context, c apix.Call, paths []string, matches func(string) bool) error {
+func (p *Profile) deleteMatching(ctx context.Context, c apix.Call, paths []string, allowed func(context.Context, apix.Call) error, matches func(string) bool) error {
 	var failed error
 	for _, name := range paths {
 		if !matches(name) {
@@ -51,6 +54,9 @@ func (p *Profile) deleteMatching(ctx context.Context, c apix.Call, paths []strin
 		}
 		if err := c.Err(); err != nil {
 			return err
+		}
+		if err := allowed(ctx, c); err != nil {
+			return errors.Join(failed, err)
 		}
 		if err := p.objects.Delete(ctx, name); err != nil {
 			failed = errors.Join(failed, err)
@@ -98,6 +104,9 @@ func (s *Store) RetractProfile(ctx context.Context, c apix.Call, id, memory stri
 		return err
 	}
 	return s.docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
+		if gateErr := s.checkAccount(tx, owner); gateErr != nil {
+			return gateErr
+		}
 		update["updated_at"] = s.Clock.Now().UTC()
 		if writeErr := tx.UpdateAtVersion(ref, update, version); writeErr != nil {
 			return writeErr

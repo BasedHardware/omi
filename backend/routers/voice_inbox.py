@@ -468,8 +468,9 @@ async def wait_for_voice_prompts(
         )
     try:
         cursor, ids = await wait_for_voice_inbox(auth.uid, auth.key_id, after, wait_seconds)
-    except WaitUnavailable:
-        raise HTTPException(status_code=503, detail='Voice wake temporarily unavailable', headers={'Retry-After': '5'})
+    except WaitUnavailable as exc:
+        exc.log_refusal('voice-inbox')
+        raise HTTPException(503, 'Voice wake temporarily unavailable', headers={'Retry-After': '5'}) from None
     if ids:
         # Scope, key revocation, and deletion may change during the wait.
         current = await get_mcp_api_key_auth(request.headers.get('Authorization', ''), request, response)

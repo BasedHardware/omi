@@ -8,6 +8,7 @@
 | Settings defaults and explicit consent values | `TestSettingsDefaultsAndExplicitFalse` |
 | Pin generations, retries, and absence of receipts | `TestPinWritesNoReceiptAndRetryWritesNothing`, `TestPinPersonPublicProjection` |
 | Sample removal after person deletion and object ownership | `TestLateSampleRemovalDoesNotRecreatePerson`, `TestRetractionOnlyDeletesFromRequestedPerson` |
+| Account gate and legal hold during a removal | `TestAccountGateStopsRemoval`, `TestRemovalHoldsTheEraseGate` |
 | Deletion fence after shell admission | `TestDeletionBetweenAdmissionAndMetadataTransaction` |
 
 ## Owner writes and sample access
