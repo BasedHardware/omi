@@ -119,8 +119,6 @@ class _MessageProvider extends ChangeNotifier implements MessageProvider {
 
 class _MessagingChannelsProvider extends ChangeNotifier implements MessagingChannelsProvider {
   @override
-  void clearUserData() {}
-  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -146,8 +144,6 @@ class _PhoneCallProvider extends ChangeNotifier implements PhoneCallProvider {
 }
 
 class _ReviewProvider extends ChangeNotifier implements ReviewProvider {
-  @override
-  Future<void> clearUserData() async {}
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -190,8 +186,6 @@ class _UserProvider extends ChangeNotifier implements UserProvider {
 }
 
 class _VoiceRecorderProvider extends ChangeNotifier implements VoiceRecorderProvider {
-  @override
-  Future<void> clearUserData() async {}
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
