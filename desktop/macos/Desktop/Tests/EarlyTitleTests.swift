@@ -19,14 +19,15 @@ final class EarlyTitleTests: XCTestCase {
   private let gist = "Saturday at 3 in the park, Ben brings the cake"
 
   private func recording(
-    _ id: String, _ title: String, _ emoji: String, minutes: Int, earlier: Int = 0,
+    _ id: String, _ title: String, _ emoji: String, minutes: Int, earlier: Int = 0, listedLater: Int = 0,
     status: ConversationStatus = .completed, overview: String = "", seconds: Int = 0
   ) -> ServerConversation {
     let start = Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double(16 * 60 + 12 - earlier) * 60)
     let duration = Double(minutes * 60 + seconds)
     return ServerConversation(
       // Never in the future, whatever the hour: a row created in the last minute says "New".
-      id: id, createdAt: min(start, anHourAgo), startedAt: start, finishedAt: start.addingTimeInterval(duration),
+      id: id, createdAt: anHourAgo.addingTimeInterval(Double(listedLater - earlier) * 60), startedAt: start,
+      finishedAt: start.addingTimeInterval(duration),
       arrivalAt: status == .processing ? Date() : nil,
       structured: Structured(
         title: title, overview: overview, emoji: emoji, category: "personal",
@@ -195,6 +196,16 @@ final class EarlyTitleTests: XCTestCase {
     try await receive(ended)
     XCTAssertEqual(rows([newer] + neighbours).map(\.id), ["newer", "party"] + neighbours.map(\.id))
     XCTAssertEqual(rows([newer, finished] + neighbours), [newer, finished] + neighbours)
+  }
+
+  func testTheOpenRecordingTakesThePlaceItsFinishedRowWillHave() async throws {
+    await authority.establish(authOwnerID: "preview-a")
+    // Started before the open recording, but listed after it.
+    let late = recording("late", "Call with Ben", "", minutes: 5, earlier: 5, listedLater: 15)
+    let listed = ([late, finished] + neighbours).sorted { $0.createdAt > $1.createdAt }
+    try await receive(ended)
+    XCTAssertEqual(rows([late] + neighbours).map(\.id), listed.map(\.id))
+    XCTAssertEqual(listed.prefix(2).map(\.id), ["late", "party"])
   }
 
   func testListWinsEvenAfterDeletionAndALatePreview() async throws {

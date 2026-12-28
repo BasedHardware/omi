@@ -116,10 +116,9 @@ final class LiveRecordingPreview: ObservableObject {
     {
       return ordinary
     }
-    // Its ordinary place by start time, where the finished row will be too.
-    let start = card.row.startedAt ?? card.row.createdAt
+    // The server lists by creation time, so the finished row will take this same place.
     var rows = ordinary
-    rows.insert(card.row, at: rows.firstIndex { ($0.startedAt ?? $0.createdAt) < start } ?? rows.endIndex)
+    rows.insert(card.row, at: rows.firstIndex { $0.createdAt < card.row.createdAt } ?? rows.endIndex)
     return rows
   }
 }
