@@ -10,7 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-// AcceptanceRoute stays replay-only until post-commit device reminders are available.
+// AcceptanceRoute handles an explicit decision, including summary selection.
 func AcceptanceRoute(store CandidateCreator) apix.Route {
 	r := route(apix.EffectMutation, "POST", "/v1/candidates/{candidate_id}/accept", 1<<20, func(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
 		gen, issues := decisionHeader(in)

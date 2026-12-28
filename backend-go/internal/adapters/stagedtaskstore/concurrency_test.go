@@ -2,6 +2,8 @@ package stagedtaskstore
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,7 +29,8 @@ func (b taskBarrier) Begin(ctx context.Context, _ string) func(context.Context, 
 func (h *resolutionHarness) raceTaskWrites(write func(Promoter) (stagedtasks.Document, error)) []stagedtasks.Document {
 	h.t.Helper()
 	barrier := taskBarrier{make(chan struct{}, 2), make(chan struct{})}
-	p := Promoter{ResolutionStore: h.store, Items: barrier}
+	var sends reminderCount
+	p := Promoter{ResolutionStore: h.store, Items: barrier, Sender: &sends}
 	type result struct {
 		row stagedtasks.Document
 		err error
@@ -62,6 +65,9 @@ func (h *resolutionHarness) raceTaskWrites(write func(Promoter) (stagedtasks.Doc
 		}
 		rows = append(rows, r.row)
 	}
+	if sends.Load() != 1 {
+		h.t.Fatalf("reminders=%d, want one", sends.Load())
+	}
 	return rows
 }
 
@@ -87,4 +93,17 @@ func TestConcurrentPromoteCreatesOneTask(t *testing.T) {
 	if results[0]["candidate_id"] != results[1]["candidate_id"] {
 		t.Fatalf("different promoted candidates: %v", results)
 	}
+}
+
+type reminderCount struct{ atomic.Int32 }
+
+func (c *reminderCount) Reminder(ctx context.Context, _, _, _, _ string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("unbounded reminder")
+	}
+	c.Add(1)
+	return nil
 }
