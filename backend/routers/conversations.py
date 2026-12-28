@@ -198,6 +198,7 @@ from utils.speaker_assignment_teaching import commit_manual_assignment
 from utils.ignored_voice_markers import record_exclusion_markers, retire_exclusion_markers
 from utils.speaker_learning_jobs import schedule_reprocessed_learning
 from utils.speech_profile_deletion import has_voice_samples_taught_from
+from utils.observability.speaker_edits import observe_edit
 from utils.other import endpoints as auth
 from utils.other.request_deadline import (
     REPROCESS_REQUEST_BUDGET_SECONDS,
@@ -3669,6 +3670,7 @@ def _assign_manual_speaker(
     '/v1/conversations/{conversation_id}/segments/{segment_idx}/assign',
     response_model=Conversation,
     tags=['conversations'],
+    dependencies=[Depends(observe_edit)],
 )
 def set_assignee_conversation_segment(
     conversation_id: str,
@@ -3695,6 +3697,7 @@ def set_assignee_conversation_segment(
     operation_id='set_assignee_conversation_segment_v1_conversations__conversation_id__assign_speaker__speaker_id__patch',
     response_model=Conversation,
     tags=['conversations'],
+    dependencies=[Depends(observe_edit)],
 )
 def set_assignee_conversation_speaker(
     conversation_id: str,
@@ -3727,7 +3730,10 @@ def set_assignee_conversation_speaker(
 
 
 @router.patch(
-    '/v1/conversations/{conversation_id}/segments/assign-bulk', response_model=Conversation, tags=['conversations']
+    '/v1/conversations/{conversation_id}/segments/assign-bulk',
+    response_model=Conversation,
+    tags=['conversations'],
+    dependencies=[Depends(observe_edit)],
 )
 def assign_segments_bulk(
     conversation_id: str,

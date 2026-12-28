@@ -26,6 +26,7 @@ from models.speaker_tag_prompts import (
 )
 from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.log_sanitizer import sanitize
+from utils.observability.speaker_edits import observe_edit
 from utils.other import endpoints as auth
 from utils.other.firestore_contention import is_contention
 from utils.speaker_tag_prompts import service
@@ -69,7 +70,10 @@ def dismiss_speaker_tag_prompts(uid: str = Depends(auth.get_current_user_uid)):
 
 
 @router.post(
-    '/v1/speaker-tag-prompts/answer', tags=['speaker-tag-prompts'], response_model=SpeakerTagPromptAnswerResponse
+    '/v1/speaker-tag-prompts/answer',
+    tags=['speaker-tag-prompts'],
+    response_model=SpeakerTagPromptAnswerResponse,
+    dependencies=[Depends(observe_edit)],
 )
 def answer_speaker_tag_prompt(
     data: SpeakerTagPromptAnswerRequest,

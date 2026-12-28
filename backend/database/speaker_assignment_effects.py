@@ -254,12 +254,14 @@ def owner_confirmation_updates(
 def record_assignment_commit(uid, result, logger):
     """Best-effort observation must never turn a committed label into a failed outcome."""
     from database.people_stats_cache import invalidate_people_stats_cache
+    from utils.observability.speaker_edits import committed_edit
     from utils.observability.speaker_identification import record_speaker_review
 
     current, resolved, _, before = result
     if not resolved:
         return
     observations = (
+        lambda: committed_edit(uid, before, current['transcript_segments']),
         lambda: invalidate_people_stats_cache(uid),
         lambda: record_speaker_review(uid, current['id'], before, current['transcript_segments']),
         lambda: learning_jobs.record_speaker_learning_job_events(current.pop(learning_jobs.JOB_EVENTS_KEY, ())),

@@ -5,8 +5,6 @@ from typing import Any, Sequence
 
 from prometheus_client import Counter
 
-from utils.log_sanitizer import hash_log_identifier
-
 logger = logging.getLogger(__name__)
 SYNC_SPEAKER_DECISIONS = Counter(
     'omi_sync_speaker_decisions_total', 'Batch voice match attempts, including missing evidence.', ['outcome']
@@ -38,10 +36,4 @@ def record_speaker_review(
         new_identity = ('user', None) if new.get('is_user') else ('person', new.get('person_id'))
         outcome = 'confirmed' if old_identity == new_identity else 'corrected'
         SYNC_SPEAKER_REVIEWS.labels(outcome=outcome).inc()
-        logger.info(
-            'speaker_id_review surface=sync uid=%s conversation_hash=%s segment_hash=%s outcome=%s',
-            uid,
-            hash_log_identifier(conversation_id),
-            hash_log_identifier(old.get('id')),
-            outcome,
-        )
+        logger.info('speaker_id_review surface=sync outcome=%s', outcome)
