@@ -13709,13 +13709,10 @@ class AppLocalizationsUk extends AppLocalizations {
   String get connectChatGptTitle => 'Підключити ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Ми відкриваємо Omi у ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Натисніть «Підключити», потім увійдіть в Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Поверніться в Omi';
+  String get connectChatGptStepSend => 'Надішліть повідомлення, яке ми набрали за вас';
 
   @override
   String get openChatGpt => 'Відкрити ChatGPT';
@@ -13764,11 +13761,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get copyPrompt => 'Скопіювати запит';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name підключено';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Відкликати ключ $name?';
   }
@@ -13783,11 +13775,6 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Потрібен додатковий доступ. Підключіть знову, щоб виправити.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name ще не підключено';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Ще не підсумовано';
@@ -16314,9 +16301,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Користуєтеся іншим пристроєм? Перегляньте всі підтримувані пристрої';
 
   @override
-  String get connectAgentChatApps => 'Чат-додатки';
-
-  @override
   String get connectClaudeTitle => 'Підключити Claude';
 
   @override
@@ -16327,6 +16311,30 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Натисніть Add, потім Connect і ввійдіть в Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Назвіть його Omi і вставте те, що ми скопіювали';
+
+  @override
+  String get connectClaudeStepApi => 'Натисніть API, потім Create';
+
+  @override
+  String get connectClaudeStepToken => 'Скопіюйте токен, поверніться і вставте його';
+
+  @override
+  String get connectClaudePasteEmpty => 'Немає чого вставляти. Спочатку скопіюйте це в Claude.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Це не токен. Скопіюйте його в Claude і вставте сюди.';
+
+  @override
+  String get connectClaudeRejected => 'Claude не прийняв цей токен. Створіть новий у Claude і вставте його.';
+
+  @override
+  String get connectClaudeStepLink => 'Натисніть Done, скопіюйте посилання API, поверніться і вставте його';
+
+  @override
+  String get connectClaudeLinkMissing => 'Це не посилання API. Скопіюйте його в Claude і вставте сюди.';
 
   @override
   String get connectClaudeOpen => 'Скопіювати посилання й відкрити Claude';
@@ -16803,9 +16811,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get connectAgentKeyWhat => 'Ключ';
 
   @override
-  String get connectAgentYourAgents => 'Інші агенти';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Відключити $name?';
   }
@@ -16833,6 +16838,12 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Інше';
+
+  @override
+  String get moreAgents => 'Більше агентів';
+
+  @override
+  String get moreApps => 'Більше додатків';
 
   @override
   String get connectAgentAgents => 'Агенти';
@@ -18007,18 +18018,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Копіювати запит на налаштування голосу';
 
   @override
-  String get leadAgentStatusListening => 'Головний · Слухає';
-
-  @override
-  String get leadAgentStatusWebhook => 'Головний · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Головний · Офлайн, у черзі';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Голос готовий';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Надіслано до $name';
   }
@@ -18404,29 +18403,15 @@ class AppLocalizationsUk extends AppLocalizations {
   String get pendantButtonTitle => 'Кнопка на кулоні';
 
   @override
-  String get pendantButtonOmi => 'Omi (за замовчуванням)';
-
-  @override
   String get pendantButtonOmiDetail => 'Відповідає на кнопку вашого кулона';
 
   @override
-  String get pendantButtonLiveWebhook => 'Активний · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Активний · слухає';
-
-  @override
-  String get pendantButtonQueuing => 'Готовий · офлайн-черга';
+  String pendantButtonPressOnce(String name) {
+    return 'Натисніть один раз, щоб поговорити з $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Потрібне налаштування голосу';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Налаштуйте агента для голосу…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Торкніться агента в цьому списку, щоб підключити його або скопіювати його промпт налаштування голосу.';
 
   @override
   String get pendantButtonSendTest => 'Надіслати тест';

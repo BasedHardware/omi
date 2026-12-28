@@ -13772,13 +13772,10 @@ class AppLocalizationsTa extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPT-ஐ இணைக்கவும்';
 
   @override
-  String get connectChatGptStepOpen => 'ChatGPT-இல் Omi-ஐத் திறக்கிறோம்';
-
-  @override
   String get connectChatGptStepApprove => '\"இணை\" என்பதைத் தட்டி, பிறகு Omi-இல் உள்நுழையவும்';
 
   @override
-  String get connectChatGptStepReturn => 'Omi-க்குத் திரும்புங்கள்';
+  String get connectChatGptStepSend => 'உங்களுக்காக நாங்கள் எழுதிய செய்தியை அனுப்பவும்';
 
   @override
   String get openChatGpt => 'ChatGPT-ஐத் திறக்கவும்';
@@ -13829,11 +13826,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get copyPrompt => 'ப்ராம்ப்டை நகலெடு';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name இணைக்கப்பட்டுள்ளது';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return '$name-இன் விசையை மறுக்கவா?';
   }
@@ -13848,11 +13840,6 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'கூடுதல் அணுகல் தேவை. சரிசெய்ய மீண்டும் இணைக்கவும்.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name இன்னும் இணைக்கப்படவில்லை';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'இன்னும் சுருக்கப்படவில்லை';
@@ -16405,9 +16392,6 @@ class AppLocalizationsTa extends AppLocalizations {
       'வேறு சாதனத்தைப் பயன்படுத்துகிறீர்களா? ஆதரிக்கப்படும் எல்லா சாதனங்களையும் பார்க்கவும்';
 
   @override
-  String get connectAgentChatApps => 'அரட்டைச் செயலிகள்';
-
-  @override
   String get connectClaudeTitle => 'Claude-ஐ இணைக்கவும்';
 
   @override
@@ -16418,6 +16402,30 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'சேர் என்பதைத் தட்டி, பிறகு இணை என்பதைத் தட்டி Omi-இல் உள்நுழையவும்';
+
+  @override
+  String get connectClaudeStepRoutine => 'Omi எனப் பெயரிட்டு, நாங்கள் நகலெடுத்ததை ஒட்டவும்';
+
+  @override
+  String get connectClaudeStepApi => 'API, பிறகு உருவாக்கு என்பதைத் தட்டவும்';
+
+  @override
+  String get connectClaudeStepToken => 'டோக்கனை நகலெடுத்து, திரும்பி வந்து ஒட்டவும்';
+
+  @override
+  String get connectClaudePasteEmpty => 'ஒட்டுவதற்கு எதுவும் இல்லை. முதலில் Claude-இல் நகலெடுக்கவும்.';
+
+  @override
+  String get connectClaudeTokenMissing => 'இது டோக்கன் அல்ல. Claude-இல் நகலெடுத்து இங்கே ஒட்டவும்.';
+
+  @override
+  String get connectClaudeRejected => 'Claude இந்த டோக்கனை ஏற்கவில்லை. Claude-இல் புதியதை உருவாக்கி ஒட்டவும்.';
+
+  @override
+  String get connectClaudeStepLink => 'முடிந்தது என்பதைத் தட்டி, API இணைப்பை நகலெடுத்து, திரும்பி வந்து ஒட்டவும்';
+
+  @override
+  String get connectClaudeLinkMissing => 'இது API இணைப்பு அல்ல. Claude-இல் நகலெடுத்து இங்கே ஒட்டவும்.';
 
   @override
   String get connectClaudeOpen => 'இணைப்பை நகலெடுத்து Claude-ஐத் திறக்கவும்';
@@ -16903,9 +16911,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get connectAgentKeyWhat => 'கீ';
 
   @override
-  String get connectAgentYourAgents => 'பிற ஏஜென்டுகள்';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return '$name ஐத் துண்டிக்கவா?';
   }
@@ -16933,6 +16938,12 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'மற்றவை';
+
+  @override
+  String get moreAgents => 'மேலும் ஏஜென்ட்கள்';
+
+  @override
+  String get moreApps => 'மேலும் பயன்பாடுகள்';
 
   @override
   String get connectAgentAgents => 'ஏஜென்ட்கள்';
@@ -18121,18 +18132,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'குரல் அமைவு வழிமுறையை நகலெடுக்கவும்';
 
   @override
-  String get leadAgentStatusListening => 'முதன்மை ஏஜென்ட் · கேட்கிறது';
-
-  @override
-  String get leadAgentStatusWebhook => 'முதன்மை ஏஜென்ட் · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'முதன்மை ஏஜென்ட் · ஆஃப்லைனில் வரிசையில்';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'குரலைப் பெறத் தயார்';
-
-  @override
   String leadAgentSentTo(String name) {
     return '$name க்கு அனுப்பப்பட்டது';
   }
@@ -18518,29 +18517,15 @@ class AppLocalizationsTa extends AppLocalizations {
   String get pendantButtonTitle => 'பெண்டண்ட் பொத்தான்';
 
   @override
-  String get pendantButtonOmi => 'Omi (இயல்புநிலை)';
-
-  @override
   String get pendantButtonOmiDetail => 'உங்கள் பெண்டண்ட் பொத்தானுக்குப் பதிலளிக்கிறது';
 
   @override
-  String get pendantButtonLiveWebhook => 'நேரலை · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'நேரலை · கேட்கிறது';
-
-  @override
-  String get pendantButtonQueuing => 'தயார் · ஆஃப்லைன் வரிசையில்';
+  String pendantButtonPressOnce(String name) {
+    return '$name உடன் பேச ஒருமுறை அழுத்தவும்';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'குரல் அமைவு தேவை';
-
-  @override
-  String get pendantButtonSetUpAgent => 'குரலுக்கு ஒரு ஏஜெண்டை அமைக்கவும்…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'இந்தப் பட்டியலில் உள்ள ஒரு ஏஜெண்டைத் தட்டி அதை இணைக்கவும் அல்லது அதன் குரல் அமைவு ப்ராம்ப்டை நகலெடுக்கவும்.';
 
   @override
   String get pendantButtonSendTest => 'தேர்வை அனுப்பவும்';

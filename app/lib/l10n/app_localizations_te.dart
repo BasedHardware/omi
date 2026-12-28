@@ -13729,13 +13729,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPTని కనెక్ట్ చేయండి';
 
   @override
-  String get connectChatGptStepOpen => 'మేము ChatGPTలో Omiని తెరుస్తాము';
-
-  @override
   String get connectChatGptStepApprove => '\"కనెక్ట్ చేయండి\" నొక్కి, ఆ తర్వాత Omiకి సైన్ ఇన్ చేయండి';
 
   @override
-  String get connectChatGptStepReturn => 'Omiకి తిరిగి రండి';
+  String get connectChatGptStepSend => 'మీ కోసం మేము టైప్ చేసిన సందేశాన్ని పంపండి';
 
   @override
   String get openChatGpt => 'ChatGPTని తెరవండి';
@@ -13784,11 +13781,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get copyPrompt => 'ప్రాంప్ట్ కాపీ చేయండి';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name కనెక్ట్ అయింది';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return '$name కీని రిభోక్ చేయాలా?';
   }
@@ -13803,11 +13795,6 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'మరిన్ని యాక్సెస్ అవసరం. సరిచేయడానికి మళ్లీ కనెక్ట్ చేయండి.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name ఇంకా కనెక్ట్ కాలేదు';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'ఇంకా సారాంశం చేయలేదు';
@@ -16341,9 +16328,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get pairingHelpOtherDevices => 'మరో పరికరాన్ని ఉపయోగిస్తున్నారా? మద్దతు ఉన్న అన్ని పరికరాలను చూడండి';
 
   @override
-  String get connectAgentChatApps => 'చాట్ యాప్‌లు';
-
-  @override
   String get connectClaudeTitle => 'Claudeను కనెక్ట్ చేయండి';
 
   @override
@@ -16354,6 +16338,30 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Add నొక్కి, తర్వాత Connect నొక్కి, Omiలో సైన్ ఇన్ చేయండి';
+
+  @override
+  String get connectClaudeStepRoutine => 'దీనికి Omi అని పేరు పెట్టి, మేము కాపీ చేసినది పేస్ట్ చేయండి';
+
+  @override
+  String get connectClaudeStepApi => 'API నొక్కి, తర్వాత Create నొక్కండి';
+
+  @override
+  String get connectClaudeStepToken => 'టోకెన్‌ను కాపీ చేసి, తిరిగి వచ్చి పేస్ట్ చేయండి';
+
+  @override
+  String get connectClaudePasteEmpty => 'పేస్ట్ చేయడానికి ఏమీ లేదు. ముందుగా Claudeలో కాపీ చేయండి.';
+
+  @override
+  String get connectClaudeTokenMissing => 'ఇది టోకెన్ కాదు. Claudeలో దాన్ని కాపీ చేసి ఇక్కడ పేస్ట్ చేయండి.';
+
+  @override
+  String get connectClaudeRejected => 'Claude ఈ టోకెన్‌ను అంగీకరించలేదు. Claudeలో కొత్తది సృష్టించి పేస్ట్ చేయండి.';
+
+  @override
+  String get connectClaudeStepLink => 'Done నొక్కి, API లింక్‌ను కాపీ చేసి, తిరిగి వచ్చి పేస్ట్ చేయండి';
+
+  @override
+  String get connectClaudeLinkMissing => 'ఇది API లింక్ కాదు. Claudeలో దాన్ని కాపీ చేసి ఇక్కడ పేస్ట్ చేయండి.';
 
   @override
   String get connectClaudeOpen => 'లింక్ కాపీ చేసి Claudeను తెరవండి';
@@ -16831,9 +16839,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get connectAgentKeyWhat => 'కీ';
 
   @override
-  String get connectAgentYourAgents => 'ఇతర ఏజెంట్‌లు';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return '$nameను డిస్‌కనెక్ట్ చేయాలా?';
   }
@@ -16861,6 +16866,12 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'ఇతర';
+
+  @override
+  String get moreAgents => 'మరిన్ని ఏజెంట్లు';
+
+  @override
+  String get moreApps => 'మరిన్ని అనువర్తనాలు';
 
   @override
   String get connectAgentAgents => 'ఏజెంట్లు';
@@ -18034,18 +18045,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'వాయిస్ సెటప్ ప్రాంప్ట్‌ను కాపీ చేయండి';
 
   @override
-  String get leadAgentStatusListening => 'లీడ్ · వింటున్నది';
-
-  @override
-  String get leadAgentStatusWebhook => 'లీడ్ · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'లీడ్ · ఆఫ్‌లైన్‌లో క్యూ అవుతోంది';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'వాయిస్ సిద్ధంగా ఉంది';
-
-  @override
   String leadAgentSentTo(String name) {
     return '$nameకి పంపబడింది';
   }
@@ -18430,29 +18429,15 @@ class AppLocalizationsTe extends AppLocalizations {
   String get pendantButtonTitle => 'పెండెంట్ బటన్';
 
   @override
-  String get pendantButtonOmi => 'Omi (డిఫాల్ట్)';
-
-  @override
   String get pendantButtonOmiDetail => 'మీ పెండెంట్ బటన్‌కు స్పందిస్తుంది';
 
   @override
-  String get pendantButtonLiveWebhook => 'లైవ్ · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'లైవ్ · వింటోంది';
-
-  @override
-  String get pendantButtonQueuing => 'సిద్ధం · ఆఫ్‌లైన్‌లో క్యూ అవుతోంది';
+  String pendantButtonPressOnce(String name) {
+    return '$nameతో మాట్లాడటానికి ఒకసారి నొక్కండి';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'వాయిస్ సెటప్ అవసరం';
-
-  @override
-  String get pendantButtonSetUpAgent => 'వాయిస్ కోసం ఒక ఏజెంట్‌ను సెటప్ చేయండి…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'కనెక్ట్ చేయడానికి లేదా దాని వాయిస్ సెటప్ ప్రాంప్ట్‌ను కాపీ చేయడానికి, ఈ జాబితాలోని ఒక ఏజెంట్‌ను నొక్కండి.';
 
   @override
   String get pendantButtonSendTest => 'పరీక్ష పంపండి';

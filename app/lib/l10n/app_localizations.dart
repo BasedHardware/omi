@@ -24441,23 +24441,17 @@ abstract class AppLocalizations {
   /// **'Connect ChatGPT'**
   String get connectChatGptTitle;
 
-  /// Step 1 title in the Connect ChatGPT sheet
-  ///
-  /// In en, this message translates to:
-  /// **'We open Omi in ChatGPT'**
-  String get connectChatGptStepOpen;
-
   /// Step 2 title in the Connect ChatGPT sheet
   ///
   /// In en, this message translates to:
   /// **'Tap Connect, then sign in to Omi'**
   String get connectChatGptStepApprove;
 
-  /// Step 3 title in the Connect ChatGPT sheet
+  /// Second step of connecting ChatGPT: a chat opens with a message already typed.
   ///
   /// In en, this message translates to:
-  /// **'Come back to Omi'**
-  String get connectChatGptStepReturn;
+  /// **'Send the message we typed for you'**
+  String get connectChatGptStepSend;
 
   /// Button that opens ChatGPT
   ///
@@ -24543,12 +24537,6 @@ abstract class AppLocalizations {
   /// **'Copy Prompt'**
   String get copyPrompt;
 
-  /// Sheet title for an agent that holds an Omi key; name is the agent's product name
-  ///
-  /// In en, this message translates to:
-  /// **'{name} Is Connected'**
-  String connectAgentActiveTitle(String name);
-
   /// Confirm dialog title before deleting an agent's Omi key
   ///
   /// In en, this message translates to:
@@ -24572,12 +24560,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Needs more access. Reconnect to fix.'**
   String get chatGptNeedsReconnect;
-
-  /// Sheet title for an agent whose Omi key has never been used; name is the agent's product name such as Muse
-  ///
-  /// In en, this message translates to:
-  /// **'{name} Hasn\'t Connected Yet'**
-  String connectAgentWaitingTitle(String name);
 
   /// Title of the card shown on a conversation that has no summary yet.
   ///
@@ -28617,12 +28599,6 @@ abstract class AppLocalizations {
   /// **'Using another device? See all supported devices'**
   String get pairingHelpOtherDevices;
 
-  /// Settings › Connect an Agent: section header over the ChatGPT and Claude rows.
-  ///
-  /// In en, this message translates to:
-  /// **'Chat Apps'**
-  String get connectAgentChatApps;
-
   /// Title of the sheet that walks the user through adding Omi to Claude (the AI assistant).
   ///
   /// In en, this message translates to:
@@ -28646,6 +28622,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Tap Add, then Connect, and sign in to Omi'**
   String get connectClaudeStepApprove;
+
+  /// First step of the Claude routine: the form's Name and Instructions fields.
+  ///
+  /// In en, this message translates to:
+  /// **'Name it Omi and paste what we copied'**
+  String get connectClaudeStepRoutine;
+
+  /// Second step of the Claude routine: the trigger and the form's button.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap API, then Create'**
+  String get connectClaudeStepApi;
+
+  /// Third step of the Claude routine.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy the token, come back and paste it'**
+  String get connectClaudeStepToken;
+
+  /// No description provided for @connectClaudePasteEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing to paste yet. Copy it in Claude first.'**
+  String get connectClaudePasteEmpty;
+
+  /// No description provided for @connectClaudeTokenMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'That isn\'t the token. Copy it in Claude, then paste it here.'**
+  String get connectClaudeTokenMissing;
+
+  /// No description provided for @connectClaudeRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'Claude didn\'t accept that token. Make a new one in Claude and paste it.'**
+  String get connectClaudeRejected;
+
+  /// Last step of the Claude routine. "Done" closes Claude's token window. Its page then has a copy button next to "API".
+  ///
+  /// In en, this message translates to:
+  /// **'Tap Done, copy the API link, come back and paste it'**
+  String get connectClaudeStepLink;
+
+  /// No description provided for @connectClaudeLinkMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'That isn\'t the API link. Copy it in Claude, then paste it here.'**
+  String get connectClaudeLinkMissing;
 
   /// Primary button in the Claude setup sheet: copies the server link and opens Claude.
   ///
@@ -29439,12 +29463,6 @@ abstract class AppLocalizations {
   /// **'Key'**
   String get connectAgentKeyWhat;
 
-  /// Header of the Connect an Agent group for agents the person added by name.
-  ///
-  /// In en, this message translates to:
-  /// **'Other Agents'**
-  String get connectAgentYourAgents;
-
   /// Title of a confirmation before disconnecting an agent. {name} is the agent's name.
   ///
   /// In en, this message translates to:
@@ -29498,6 +29516,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Other'**
   String get onboardingAiToolsOther;
+
+  /// Integrations row that opens the rest of the agents.
+  ///
+  /// In en, this message translates to:
+  /// **'More Agents'**
+  String get moreAgents;
+
+  /// Integrations row that opens the rest of the apps.
+  ///
+  /// In en, this message translates to:
+  /// **'More Apps'**
+  String get moreApps;
 
   /// Connect an Agent: header of the group listing agents such as Muse, Grok Bot, Instinct, Hermes, OpenClaw
   ///
@@ -31305,30 +31335,6 @@ abstract class AppLocalizations {
   /// **'Copy Voice Setup Prompt'**
   String get leadAgentCopySetupPrompt;
 
-  /// Status under an agent's name: it is the Lead Agent and is listening for pendant voice messages now. Keep the middle dot.
-  ///
-  /// In en, this message translates to:
-  /// **'Lead · Listening'**
-  String get leadAgentStatusListening;
-
-  /// Status under an agent's name: it is the Lead Agent and receives pendant voice messages through a webhook. Keep the middle dot and the word Webhook.
-  ///
-  /// In en, this message translates to:
-  /// **'Lead · Webhook'**
-  String get leadAgentStatusWebhook;
-
-  /// Status under an agent's name: it is the Lead Agent but is offline, so voice messages wait for it. Keep the middle dot.
-  ///
-  /// In en, this message translates to:
-  /// **'Lead · Queuing offline'**
-  String get leadAgentStatusQueuing;
-
-  /// Status under a connected agent's name: it can receive pendant voice messages but is not the Lead Agent.
-  ///
-  /// In en, this message translates to:
-  /// **'Voice ready'**
-  String get leadAgentStatusVoiceReady;
-
   /// Small label under a voice message in chat: which AI agent received it. {name} is the agent's product name, such as OpenClaw.
   ///
   /// In en, this message translates to:
@@ -32001,53 +32007,23 @@ abstract class AppLocalizations {
   /// **'Pendant Button'**
   String get pendantButtonTitle;
 
-  /// The default choice for who answers the pendant button. Omi is the product name; never translate it.
-  ///
-  /// In en, this message translates to:
-  /// **'Omi (Default)'**
-  String get pendantButtonOmi;
-
   /// Line under 'Omi (Default)': Omi answers when the person presses the button on their pendant.
   ///
   /// In en, this message translates to:
   /// **'Answers your pendant button'**
   String get pendantButtonOmiDetail;
 
-  /// Short status under an agent's name: it receives pendant questions at once, through a webhook. Keep the word Webhook and the middle dot.
+  /// What one press of the pendant button does. {name} is an agent.
   ///
   /// In en, this message translates to:
-  /// **'Live · Webhook'**
-  String get pendantButtonLiveWebhook;
-
-  /// Short status under an agent's name: the agent is connected and listening for pendant questions right now. Keep the middle dot.
-  ///
-  /// In en, this message translates to:
-  /// **'Live · Listening'**
-  String get pendantButtonLiveListening;
-
-  /// Short status under an agent's name: voice is set up but the agent is not listening now, so questions wait for it. Keep the middle dot.
-  ///
-  /// In en, this message translates to:
-  /// **'Ready · Queuing offline'**
-  String get pendantButtonQueuing;
+  /// **'Press once to talk to {name}'**
+  String pendantButtonPressOnce(String name);
 
   /// Short warning status under an agent's name: it was chosen for the pendant button but cannot receive voice yet.
   ///
   /// In en, this message translates to:
   /// **'Needs voice setup'**
   String get pendantButtonNeedsSetup;
-
-  /// Last row of the sheet that chooses who answers the pendant button. Explains how to make another agent available. Ends with a single … character.
-  ///
-  /// In en, this message translates to:
-  /// **'Set up an agent for voice…'**
-  String get pendantButtonSetUpAgent;
-
-  /// Short message shown over the list of agents after tapping 'Set up an agent for voice…'.
-  ///
-  /// In en, this message translates to:
-  /// **'Tap an agent in this list to connect it or copy its voice setup prompt.'**
-  String get pendantButtonSetUpHint;
 
   /// Row that sends one test message to the agent chosen for the pendant button. Title Case.
   ///

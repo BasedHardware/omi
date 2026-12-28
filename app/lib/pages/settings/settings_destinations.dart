@@ -21,7 +21,6 @@ import 'package:omi/pages/goals/goals_page.dart';
 import 'package:omi/pages/memories/page.dart';
 import 'package:omi/pages/payments/payments_page.dart';
 import 'package:omi/pages/referral/referral_page.dart';
-import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
 import 'package:omi/pages/settings/conversation_display_settings.dart';
 import 'package:omi/pages/settings/conversation_timeout_dialog.dart';
 import 'package:omi/pages/settings/custom_vocabulary_page.dart';
@@ -137,8 +136,6 @@ Future<void> openSettingsDestination(BuildContext context, SettingsDestination d
       await routeToPage(context, const PaymentsPage());
     case SettingsDestination.developer:
       await routeToPage(context, const DeveloperSettingsPage());
-    case SettingsDestination.connectAgent:
-      await openConnectAgent(context);
     case SettingsDestination.getOmiForMac:
       const TypedEvents().emit(const SettingsGetMacTapped());
       await shareOmiForMac(context);
@@ -159,17 +156,6 @@ Future<void> openSettingsDestination(BuildContext context, SettingsDestination d
       await confirmAndSignOut(context);
   }
 }
-
-/// Connect an Agent: ChatGPT in one tap, and agents with their own computer through a prompt that
-/// carries a one-time key link.
-Future<void> openConnectAgent(BuildContext context) async {
-  PlatformManager.instance.analytics.settingsPageOpened(pageName: 'connect_agent');
-  await routeToPage(context, const ConnectAgentPage());
-}
-
-/// The web developer home: MCP and Developer API keys and their setup prompts, linked from the
-/// bottom of Connect an Agent.
-final developerHomeUrl = Uri.parse('https://app.omi.me/developers');
 
 /// The one voice-profile flow, from Settings and Home's "Teach Omi your voice" card: the same
 /// free-talk capture as first run (`TeachVoiceView`), on its own page. It records a real
