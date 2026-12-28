@@ -378,7 +378,9 @@ jobs:
           done
 
       - name: Download lifecycle packages
-        timeout-minutes: 4
+        # Slow snapshot transfers can exceed four minutes while still progressing.
+        # APT bounds idle transfers separately at 30 seconds.
+        timeout-minutes: 12
         run: |
           read -ra packages <<< "$LIFECYCLE_PACKAGES"
           sudo apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --download-only --no-remove -y "${packages[@]}"
