@@ -379,7 +379,7 @@ def purge(store, segment, conversation_id):
 
 @pytest.mark.parametrize('conversation', ['deleted', 'merged into another', 'its second one stays'])
 def test_originals_without_a_list_go_with_the_text_only_when_all_of_it_was_deleted(bucket, conversation):
-    store, paths = upload_of_two(bucket, listed=False)
+    store, paths = upload_of_two(bucket, listed=False, names='a')  # one recording in two pieces
     other = bucket.write('other', 'another-upload')
     publish(store, 'a', 'conversation', reuse_key='file-a')
     if conversation == 'its second one stays':

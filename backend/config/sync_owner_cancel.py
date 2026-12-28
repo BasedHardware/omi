@@ -27,7 +27,8 @@ def owner_cancelled(row: Mapping[str, Any]) -> bool:
     return row.get('status') == 'owner_cancelled' or owner_cancel_requested(row)
 
 
-# An operator stopped a unit that the owner had asked to delete, and left the erasure to the owner-cancel route.
+# An operator stopped a unit that the owner had asked to delete. The owner-cancel route erases it on their next
+# request; what it has to leave alone, the operator ends.
 OPERATOR_STOP_TOKEN = 'stopped-dec26'
 
 

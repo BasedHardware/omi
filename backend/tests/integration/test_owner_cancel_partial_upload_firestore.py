@@ -50,6 +50,10 @@ def upload(lane):
 
     projections = lane.projector.store
 
+    def paths_of(batch):
+        name = 'audio_omimobilebatch_opus_16000_1_fs320_'
+        return [f'raw-mobile-batch/{lane.uid}/{name}{int(item.capture_at)}.bin/digest.bin' for item in batch.items]
+
     def seed(names, *, files=1, reuse_keys=False, **kwargs):
         batch = lane.seed(names, **kwargs)
         handle = f'bp_{uuid4().hex}'
@@ -68,7 +72,7 @@ def upload(lane):
                 'content_id': batch.binding.content_id,
                 'segment_ids': list(batch.ids),
                 'total_files': files,
-                'raw_capture_paths': [],
+                'raw_capture_paths': paths_of(batch) if files > 1 else [],
                 'lane': 'fresh',
             }
         )
@@ -555,8 +559,7 @@ def originals(lane, upload, monkeypatch):
 
     def add(batch):
         handle, content = batch.binding.job_id, batch.binding.content_id
-        name = 'audio_omimobilebatch_opus_16000_1_fs320_'
-        paths = [f'raw-mobile-batch/{lane.uid}/{name}{int(item.capture_at)}.bin/digest.bin' for item in batch.items]
+        paths = upload.paths_of(batch)
         for path in paths:
             blobs[path] = _Original(blobs, path, handle.removeprefix('bp_'))
             archive_links.register(lane.uid, content, path, None, firestore_client=lane.client)

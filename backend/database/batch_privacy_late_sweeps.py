@@ -611,7 +611,7 @@ def _head_state(client, namespace, uid, receipt) -> str:
         return 'finished' if retained else 'erase'
     state = data.get('state')
     if state == 'privacy_blocked':
-        # Its owner asked to delete it, and their next request erases it (``owner_cancel``).
+        # Its owner asked to delete it. Their next request erases it (``owner_cancel``), or the operator ends it.
         return 'stopped' if sync_owner_cancel.stopped_by_operator(data) else 'erase'
     if state == 'committed':
         return 'finished' if retained else 'parked'

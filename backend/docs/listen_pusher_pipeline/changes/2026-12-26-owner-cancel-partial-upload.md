@@ -11,16 +11,19 @@ conversation are stopped and erased, and the owner is told that the request was 
   another upload of the same file is not touched.
 - **Several files.** The request does not say which recording was deleted, so it stops all that wait, and the phone sends
   the others again. If one of them could not come back, nothing is stopped or recorded: the answer is 409
-  `sync_job_processing`, the others finish as usual, and the request ends with `already_processed`. That is so
+  `sync_job_processing`, what can still finish does, and then the request ends with `already_processed`. If the rest
+  ran out of time, nothing finishes any more and the answer stays 409. That is so
   - while a piece runs, and under a legal hold;
   - if a piece has text in a conversation that would be added a second time: nothing would recognise its file for the
     next 14 days, or its conversation was deleted or merged by hand;
-  - if nothing says which original a piece with text came from: its clock or its length is not known, or its file has no
-    stored original.
-- **An upload that waited for the monthly allowance** is erased whole or not at all, as before this change. The app also
-  asks by itself, once the phone has its own text of such a recording, and the request does not say who asked. So if a
-  part has ever waited for the allowance and another part runs or has text in a conversation, nothing is stopped or
-  recorded, and the answer is 409 `sync_job_processing`.
+  - if nothing says which original a piece with text came from: its clock or its length is not known, the upload has no
+    list of originals, or neither the file of that piece nor an earlier file of the upload has a stored one.
+- **An upload of which a part has ever waited for the monthly allowance** is treated as before this change: the whole
+  upload goes, or nothing is stopped or recorded. The app also asks by itself, once the phone has its own text of such a
+  recording, and the request does not say who asked. The upload goes when nothing works on any piece and none has ended,
+  with text or without. Otherwise the answer is 409 `sync_job_processing`, or `already_processed` once the receipt of
+  the upload is `partial`, or 409 `sync_job_not_cancellable` if a piece is or was a copy of an identical file. Under a
+  legal hold nothing is stopped either.
 - **No new text.** Assignment (`ProjectionSession.persist`) reads that ledger row in the transaction that writes the
   words. Under the mark it closes the piece without text, so a running piece, a recovery, a redrive, a released hold
   or a reprojection cannot publish, and the owner's later recordings are not held up. Admission treats the mark like
@@ -44,13 +47,17 @@ conversation are stopped and erased, and the owner is told that the request was 
   counts as published in an unknown place, and so does a piece whose conversation was deleted or merged by hand before
   it: that takes the piece off the intake, but the content ledger still names it.
 - **Stopped, not erased.** Under a legal hold the request for an upload of one file is recorded and its pieces are
-  stopped, and the first request after the hold erases them.
+  stopped, and the first request after the hold erases them (not if a part waited for the allowance, see above).
 - **The same file sent again.** A stopped piece neither owns its source file (`projections/source-<key>`) nor waits for
   another owner of it. So another recording of the upload that the phone sends again is transcribed once, whichever of
-  the two copies the server takes first.
+  the two copies the server takes first. A piece's id comes from its file, so the same file under a later upload has a
+  piece of the same id, and it can have the same originals. An open request leaves both alone and stays open until the
+  rows of that later upload are gone.
 - **Originals.** A private-cloud original stays if a published piece came from it or may have: the file the piece
-  starts with and every file joined into it. A piece that starts in the middle of a file also keeps the earlier files.
-  The intake keeps the paths of the originals that stay (`raw_capture_paths`), so they can be found from it. The
+  starts with and every file joined into it. A piece that starts in the middle of a file also keeps the earlier files,
+  and so does a piece whose own file has no stored original: it cannot be told from the middle of an earlier one.
+  The intake keeps the paths of the originals that stay or may have stayed (`raw_capture_paths`), so they can be found
+  from it. The
   follow-up of an upload files all its originals under all its conversations (`final_conversation_ids`), also those of a
   recording without text there. For an original on the upload's own list that filing is no reason to stay; the filing
   under a living conversation of another upload is, unless this upload has text in the same conversation. If the owner
@@ -62,7 +69,8 @@ conversation are stopped and erased, and the owner is told that the request was 
   under are deleted, and it stays if one is left. An original that is not filed goes: nothing is filed before the upload
   is complete or partial.
 - **An upload without a list of originals** (older rows, and uploads whose files get none). The erasure takes every
-  unlinked original that names the upload, if none of its text is in a conversation; otherwise all of them stay. A file
+  unlinked original that names the upload, if none of its text is in a conversation, or none is left there. Otherwise
+  all originals of an upload of one file stay, and an upload of several files is left alone (see above). A file
   that an earlier upload stored first names that one, so nothing proves that none is left while the owner has unlinked
   originals of other uploads: `erasure` stays `pending` until they are linked. The upload's other recordings do not wait
   for it. No original names this upload any more (`owner_cancel_unproven` on the intake), so a later erasure cannot take
@@ -76,10 +84,12 @@ conversation are stopped and erased, and the owner is told that the request was 
   The same goes after the owner deletes a conversation of the upload or merges it by hand: its words would come back as
   a new one. The deletion counts from the moment it hides the conversation, not from the later purge of its pieces.
 - **Pieces stopped earlier.** `token: stopped-dec26` marks pieces that were already stopped for the same request. The
-  owner's next request takes them over and erases them. Until then the late privacy sweep of a recording setting leaves
-  them alone (`recording_job_parked`), as it does with a quarantined piece; the sweep of a deleted account erases them.
+  owner's next request takes them over and erases them, unless the upload has to be left alone (several files, or a part
+  that waited for the allowance; see above). Then they stay stopped, and whoever stopped them has to end them. The late
+  privacy sweep of a recording setting leaves them alone (`recording_job_parked`), as it does with a quarantined piece;
+  the sweep of a deleted account erases them.
 - **In the log.** The line `event=sync_owner_cancel` of a finished erasure says `asked_by=owner`, or `asked_by=unknown`
-  for an upload that waited for the allowance and for every legacy one.
+  for an upload that waited for the allowance, for one whose request is older than this change, and for every legacy one.
 
 No new switch: `SYNC_JOB_OWNER_CANCEL_ENABLED` still pauses the route. Rollback: stopped units stay stopped.
 
