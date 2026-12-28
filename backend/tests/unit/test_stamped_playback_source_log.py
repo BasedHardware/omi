@@ -163,31 +163,38 @@ def test_a_live_capture_whose_route_does_not_fit(bucket, monkeypatch, caplog, re
     assert bucket.reads == []
 
 
-def test_another_stored_format_is_read_when_the_first_is_gone(bucket, caplog):
+def test_another_stored_format_is_read_when_the_first_is_gone(bucket, monkeypatch, caplog):
     opus, pcm = PREFIX + '1000.000.opus', PREFIX + '1000.000.bin'
     bucket.objects[pcm] = b'\x01\x00'
     assert merge(pcm, opus) == b'\x01\x00'
     assert bucket.reads == [(opus, '7'), (pcm, '7')] and MESSAGE not in caplog.text
     bucket.objects[pcm] = PreconditionFailed('secret')
     assert refused(caplog, pcm, opus) == 'failed=1 of=1 pieces=1:generation_changed'
+    monkeypatch.setattr(encryption, 'decrypt_audio_file', Mock(side_effect=ValueError('secret')))
+    bucket.objects[PREFIX + '1000.000.enc'] = b'bad'
+    parts = PREFIX + '1000.000.opus.enc', PREFIX + '1000.000.enc'
+    assert refused(caplog, *parts) == 'failed=1 of=1 pieces=1:decrypt_error', 'the last of its reads'
 
 
-def test_pieces_are_numbered_by_time_whatever_is_read_first(bucket, caplog):
-    """The batch is the second in time. The last to be read is the first in time."""
-    first, batch, fourth = (PREFIX + name for name in ('1000.000.bin', '1010.000-1030.000.batch', '1050.000.bin'))
+def test_pieces_are_numbered_by_time_whatever_is_read_first(bucket, monkeypatch, caplog):
+    """The batch is the second in time. The last to be read is the first in time, and each keeps its own cause."""
+    all_read = storage.wait
+    monkeypatch.setattr(storage, 'wait', lambda futures, **_: all_read(futures))
+    monkeypatch.setattr(encryption, 'decrypt_audio_file', Mock(side_effect=ValueError('secret')))
+    first, batch, fourth = (PREFIX + name for name in ('1000.000.bin', '1010.000-1030.000.batch', '1050.000.enc'))
     later = threading.Event()
 
     def last():
         assert later.wait(5)
         return NotFound('secret')
 
-    def replaced():
+    def broken():
         later.set()
-        return PreconditionFailed('secret')
+        return b'bad'
 
-    bucket.objects = {first: last, batch: b'\x01\x00', PREFIX + '1040.000.bin': b'\x01\x00', fourth: replaced}
+    bucket.objects = {first: last, batch: b'\x01\x00', PREFIX + '1040.000.bin': b'\x01\x00', fourth: broken}
     chunks = [listed(fourth, 1050.0), listed(PREFIX + '1040.000.bin', 1040.0), listed(first), listed(batch, 1010.0)]
-    assert refused(caplog, *chunks) == 'failed=2 of=4 pieces=1:not_found,4:generation_changed'
+    assert refused(caplog, *chunks) == 'failed=2 of=4 pieces=1:not_found,4:decrypt_error'
 
 
 def test_a_batch_of_several_parts_is_one_piece_like_a_part_of_its_own(bucket, caplog):
