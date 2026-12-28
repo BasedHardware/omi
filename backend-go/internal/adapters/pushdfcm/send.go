@@ -111,13 +111,14 @@ func New(client *http.Client, tokens Tokens, clk clock.Clock, obs Observer, cfg 
 // a token read failure: a deleting owner, a failed send or a failed token cleanup is counted
 // and swallowed.
 func (s *Sender) Notify(ctx context.Context, uid, title, body string) error {
-	outcome, err := s.notify(ctx, uid, title, body)
+	body = PlainText(body)
+	key := tag(uid, title, body)
+	outcome, err := s.notify(ctx, uid, func(token string) any { return newMessage(token, key, title, body) })
 	s.obs.Notification(outcome)
 	return err
 }
 
-func (s *Sender) notify(ctx context.Context, uid, title, body string) (Outcome, error) {
-	body = PlainText(body)
+func (s *Sender) notify(ctx context.Context, uid string, messageFor func(string) any) (Outcome, error) {
 	tokens, err := s.tokens.Tokens(ctx, uid)
 	switch {
 	case ctx.Err() != nil:
@@ -131,7 +132,7 @@ func (s *Sender) notify(ctx context.Context, uid, title, body string) (Outcome, 
 	case len(tokens) > maxTokens:
 		return Aborted, nil
 	}
-	results, err := s.sendEach(ctx, uid, title, body, tokens)
+	results, err := s.sendEach(ctx, messageFor, tokens)
 	if err != nil {
 		return Cancelled, err
 	}
@@ -168,13 +169,12 @@ func (s *Sender) removed(ctx context.Context, uid string, invalid map[string]str
 }
 
 // sendEach posts every message concurrently, as send_each's thread pool does.
-func (s *Sender) sendEach(ctx context.Context, uid, title, body string, tokens []string) ([]result, error) {
-	key := tag(uid, title, body)
+func (s *Sender) sendEach(ctx context.Context, messageFor func(string) any, tokens []string) ([]result, error) {
 	results := make([]result, len(tokens))
 	var wg sync.WaitGroup
 	payloads := make([][]byte, len(tokens))
 	for i, token := range tokens {
-		payload, err := json.Marshal(newMessage(token, key, title, body))
+		payload, err := json.Marshal(messageFor(token))
 		if err != nil {
 			return nil, err
 		}
@@ -437,4 +437,19 @@ func fcmCode(errorDict map[string]any) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// Reminder sends the task's new deadline, or cancels the alarm for an empty
+// deadline. The collapse key stays the same across changes to the due time.
+func (s *Sender) Reminder(ctx context.Context, uid, id, description, due string) error {
+	data := map[string]string{"type": "action_item_delete", "action_item_id": id}
+	if due != "" {
+		data["type"] = "action_item_update"
+		data["description"] = description
+		data["due_at"] = due
+	}
+	key := tag(uid, data["type"], id)
+	outcome, err := s.notify(ctx, uid, func(token string) any { return reminderMessage(token, key, data) })
+	s.obs.Notification(outcome)
+	return err
 }

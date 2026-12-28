@@ -15,7 +15,7 @@ func candidateString(d Document, key string, loc []any, maxLen int, stable bool)
 	}
 	var issues validation
 	if v, ok := raw.(string); ok {
-		if !stable && key == "version" && v == "" {
+		if !stable && (key == "version" || key == "expression" || key == "reason" || key == "recurrence_rule" || key == "timezone" || key == "date") && v == "" {
 			return nil
 		}
 		issues.length("body", key, v, maxLen)
@@ -39,32 +39,22 @@ func proposalValueError(loc []any, value any, message string) apix.Issue {
 
 func proposalValues(d Document, loc []any) validation {
 	var issues validation
-	for _, key := range []string{"goal_id", "workstream_id", "task_id"} {
-		if d[key] != nil || key == "task_id" && d["proposed_action"] != "create" {
+	for _, key := range []string{"goal_id", "workstream_id"} {
+		if d[key] != nil {
 			issues = append(issues, candidateString(d, key, loc, 128, true)...)
 		}
 	}
+	issues = append(issues, requiredField(d, loc, "evidence_refs")...)
 	if raw, ok := d["evidence_refs"]; ok {
 		issues = append(issues, proposalEvidence(raw, append(slices.Clone(loc), "evidence_refs"))...)
 	}
+	issues = append(issues, requiredField(d, loc, "source_surface")...)
 	issues = append(issues, candidateString(d, "source_surface", loc, 64, false)...)
 	if d["compatibility"] != nil {
 		issues = append(issues, proposalMetadata(d["compatibility"], append(slices.Clone(loc), "compatibility"))...)
 	}
-	if d["subject_kind"] == "workstream" {
-		if raw, ok := d["workstream_proposal"]; ok {
-			issues = append(issues, proposalStream(raw, append(slices.Clone(loc), "workstream_proposal"))...)
-		}
-	} else if raw, ok := d["task_change"]; ok {
-		change := nested(raw)
-		where := append(slices.Clone(loc), "task_change")
-		if change == nil {
-			return append(issues, modelIssue(where, raw))
-		}
-		issues = append(issues, proposalTask(change, where, text(d["proposed_action"]))...)
-		if len(issues) == 0 {
-			issues = append(issues, proposalAction(d, change, loc)...)
-		}
+	if raw := d["reminder_origin"]; raw != nil {
+		issues = append(issues, proposalOrigin(raw, append(slices.Clone(loc), "reminder_origin"))...)
 	}
 	return issues
 }
@@ -135,16 +125,14 @@ func proposalStream(raw any, loc []any) validation {
 
 func evidenceFields(d Document, loc []any) validation {
 	var issues validation
-	for _, k := range []string{"kind", "id", "scope"} {
-		if _, ok := d[k]; !ok {
-			issues = append(issues, apix.Issue{Type: "missing", Loc: append(slices.Clone(loc), k), Input: d, Msg: "Field required"})
-		}
-	}
+	issues = append(issues, requiredField(d, loc, "kind")...)
 	issues = append(issues, taskEnum(d, loc, "kind", "conversation", "memory_item", "workstream_event", "artifact", "chat_message", "local_screen", "external")...)
+	issues = append(issues, requiredField(d, loc, "id")...)
 	issues = append(issues, candidateString(d, "id", loc, 128, true)...)
 	if d["version"] != nil {
 		issues = append(issues, candidateString(d, "version", loc, 128, false)...)
 	}
+	issues = append(issues, requiredField(d, loc, "scope")...)
 	issues = append(issues, taskEnum(d, loc, "scope", "canonical", "device_local")...)
 	if d["device_id"] != nil {
 		issues = append(issues, candidateString(d, "device_id", loc, 128, true)...)
@@ -228,34 +216,45 @@ func proposalTask(change Document, loc []any, action string) validation {
 	if action == "create" || change["description"] != nil {
 		issues = append(issues, candidateString(change, "description", loc, 4096, false)...)
 	}
-	issues = append(issues, taskEnum(change, loc, "owner", "user", "other", "unknown")...)
-	issues = append(issues, taskEnum(change, loc, "priority", "high", "medium", "low")...)
+	if action != "create" {
+		issues = append(issues, taskEnum(change, loc, "status", "active", "completed", "cancelled", "superseded")...)
+	}
+	if action == "create" || change["owner"] != nil {
+		issues = append(issues, taskEnum(change, loc, "owner", "user", "other", "unknown")...)
+	}
+	if raw := change["due"]; raw != nil {
+		issues = append(issues, proposalDue(raw, append(slices.Clone(loc), "due"))...)
+	}
+	if change["due_at"] != nil {
+		issues = append(issues, proposalTime(change, loc, "due_at")...)
+	}
 	if raw := change["due_confidence"]; raw != nil {
 		issues = append(issues, proposalNumber(change, "due_confidence", raw, loc, true)...)
 	}
+	issues = append(issues, taskEnum(change, loc, "priority", "high", "medium", "low")...)
+	for _, k := range []string{"recurrence_rule", "recurrence_parent_id", "superseded_by"} {
+		if change[k] != nil && slices.Contains(allowed, k) {
+			issues = append(issues, candidateString(change, k, loc, 128, k != "recurrence_rule")...)
+		}
+	}
 	issues = append(issues, proposalExtras(change, loc, allowed...)...)
-	return append(issues, proposalDue(change, loc)...)
+	if len(issues) == 0 {
+		return reconcileDue(change, loc)
+	}
+	return issues
 }
 
 func taskEnum(change Document, loc []any, key string, values ...string) validation {
-	raw := change[key]
-	if raw == nil || slices.Contains(values, text(raw)) {
+	raw, present := change[key]
+	if !present || raw == nil && key != "kind" && key != "scope" && key != "owner" || slices.Contains(values, text(raw)) {
 		return nil
 	}
 	expected := "'" + strings.Join(values[:len(values)-1], "', '") + "' or '" + values[len(values)-1] + "'"
-	return validation{{Type: "enum", Loc: append(slices.Clone(loc), key), Msg: "Input should be " + expected, Context: Document{"expected": expected}, Input: raw}}
-}
-
-func proposalDue(change Document, loc []any) validation {
-	if raw := change["due_at"]; raw != nil {
-		if _, naive, _ := stageDue(raw); naive {
-			return validation{{Type: "timezone_aware", Loc: append(slices.Clone(loc), "due_at"), Msg: "Input should have timezone info", Input: raw}}
-		}
-		if due := nested(change["due"]); due != nil && due["kind"] != "instant" {
-			return validation{proposalValueError(loc, change, "date/none/unresolved due cannot carry due_at")}
-		}
+	issue := literalIssue(change, loc, key, expected)
+	if key != "year_basis" && (key != "kind" || values[0] != "none") {
+		issue.Type = "enum"
 	}
-	return nil
+	return validation{issue}
 }
 
 func evidenceSource(d Document, loc []any) validation {
