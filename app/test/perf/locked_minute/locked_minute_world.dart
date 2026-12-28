@@ -274,6 +274,19 @@ Future<LockedMinuteRun> _run(
       return world.coordinator.wake(WakeTrigger.parkedUplinkBurst);
     };
 
+    // File, isolate and SQLite work runs in real time. Finish what this virtual second started before the
+    // next one begins, or a slow machine coalesces timers and saves that a fast one does not, and the two
+    // history sizes no longer do comparable work.
+    Future<void> finishRealIo() async {
+      for (var round = 0; round < 3; round++) {
+        await phone.testQueueWalIo(Future.value());
+        await batch.buffer.pending;
+        await batch.buffer.rescanIdle;
+        await WalFileManager.indexIdleForTesting();
+        await world.settle();
+      }
+    }
+
     var seq = 0;
     Future<void> stream(Duration span, void Function(int second) afterSecond) async {
       for (var second = 0; second < span.inSeconds; second++) {
@@ -294,12 +307,14 @@ Future<LockedMinuteRun> _run(
         await phone.testWalIoQuiescent;
         await world.settle();
         await world.elapse(const Duration(seconds: 1));
+        await finishRealIo();
         if (standardBatch) {
           grants.answer(world);
           await world.settle();
         }
-        await phone.testWalIoQuiescent;
-        await world.settle();
+        // The custody timer queues a SQLite write without returning its Future.
+        // Finish it before virtual time can reach the next pendant drain.
+        await PendantRingCustody.shared.pendingCheckpointWritesForTesting;
         afterSecond(second + 1);
       }
     }
@@ -329,6 +344,7 @@ Future<LockedMinuteRun> _run(
     world.coordinator.setForeground(false);
     visibility.value = const ListenClientStateSnapshot(foreground: false, transcriptVisible: false);
     await phone.testWalIoQuiescent;
+    await PendantRingCustody.shared.pendingCheckpointWritesForTesting;
     final framesBefore = await _walFrames(world);
     int? parkedAt;
     await stream(locked, (second) {
