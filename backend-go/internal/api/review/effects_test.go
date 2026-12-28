@@ -17,8 +17,9 @@ func TestMountReadOnly(t *testing.T) {
 	t.Parallel()
 
 	for _, enabled := range []bool{false, true} {
+		checkReads(t, review.ConversationEntities(nil, enabled), []string{"GET /v1/conversations/{conversation_id}/entities"})
 		for _, other := range []bool{false, true} {
-			checkReads(t, review.Unit(nil, enabled, other), []string{"GET /v1/entities", "GET /v1/review/open-loops"})
+			checkReads(t, review.Unit(nil, enabled, func() bool { return other }), []string{"GET /v1/entities", "GET /v1/review/open-loops"})
 			checkReads(t, review.ChangesUnit(journalReader{}, spaceReader{}, enabled, other), []string{"GET /v1/review/changes", "GET /v1/spaces/{sid}/changes"})
 		}
 	}

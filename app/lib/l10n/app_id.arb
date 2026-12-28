@@ -2989,6 +2989,7 @@
     "syncCardPausedOnPhone": "Audio Anda tersimpan di ponsel ini.",
     "unableToDetermineFirmwareVersion": "Tidak dapat menentukan versi firmware saat ini",
     "applyCodeToCurrentPlan": "Terapkan ke Paket Saat Ini",
+    "monthlyProCodeOnly": "Kode ini untuk paket bulanan Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Kode diterapkan ke paket Anda saat ini.} refused{Kode ini tidak dapat diterapkan. Periksa kode dan paket yang diperlukan.} conflict{Kode sudah digunakan atau paket Anda sudah mendapat diskon.} rateLimited{Terlalu banyak percobaan. Tunggu dan coba lagi nanti.} other{Kode tidak dapat diterapkan. Silakan coba lagi.}}",
     "promoCode": "Kode promo",
     "enterPromoCode": "Masukkan kode promo",
@@ -5520,5 +5521,9 @@
     "pendantButtonTestStatus": "Webhook mengembalikan {code}",
     "pendantButtonTestRateLimited": "Terlalu banyak uji. Tunggu satu menit lalu coba lagi.",
     "pendantButtonTestFailed": "Tidak dapat mengirim uji. Coba lagi.",
-    "updatePaymentMethod": "Perbarui metode pembayaran"
+    "updatePaymentMethod": "Perbarui metode pembayaran",
+    "storageDeleteAllUnconfirmedNote": "Audio tanpa cadangan yang dikonfirmasi ({duration}) dapat hilang secara permanen.",
+    "exportIncomplete": "Omi tidak dapat menyertakan semua data Anda. Tidak ada file yang dibagikan.",
+    "exportSaveFailed": "Tidak dapat menyimpan ekspor di perangkat ini. Periksa ruang penyimpanan yang tersedia dan coba lagi.",
+    "syncInvalidFile": "Omi tidak dapat mengunggah file dalam format ini. Hubungi dukungan untuk bantuan."
 }

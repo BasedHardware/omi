@@ -9221,6 +9221,9 @@ class AppLocalizationsUr extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'موجودہ پلان پر لاگو کریں';
 
   @override
+  String get monthlyProCodeOnly => 'یہ کوڈ Omi Pro کے ماہانہ پلان کے لیے ہے۔';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -18419,4 +18422,19 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'ادائیگی کا طریقہ اپڈیٹ کریں';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'تصدیق شدہ بیک اپ کے بغیر آڈیو ($duration) مستقل طور پر کھو سکتی ہے۔';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi آپ کا تمام ڈیٹا شامل نہیں کر سکا۔ کوئی فائل شیئر نہیں کی گئی۔';
+
+  @override
+  String get exportSaveFailed =>
+      'ایکسپورٹ اس ڈیوائس پر محفوظ نہیں ہو سکا۔ دستیاب اسٹوریج چیک کریں اور براہ کرم دوبارہ کوشش کریں۔';
+
+  @override
+  String get syncInvalidFile => 'Omi اس فارمیٹ کی فائل اپ لوڈ نہیں کر سکا۔ مدد کے لیے سپورٹ سے رابطہ کریں۔';
 }

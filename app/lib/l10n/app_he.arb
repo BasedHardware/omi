@@ -10282,6 +10282,7 @@
     "syncCardPausedOnPhone": "האודיו שלך שמור בטלפון הזה.",
     "unableToDetermineFirmwareVersion": "לא ניתן לקבוע את גרסת הקושחה הנוכחית",
     "applyCodeToCurrentPlan": "החל על התוכנית הנוכחית",
+    "monthlyProCodeOnly": "הקוד הזה מיועד למנוי החודשי של Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{הקוד הוחל על התוכנית הנוכחית שלך.} refused{לא ניתן להחיל קוד זה. בדוק את הקוד ואת התוכנית הנדרשת.} conflict{הקוד כבר נוצל או שכבר יש הנחה בתוכנית שלך.} rateLimited{יותר מדי ניסיונות. המתן ונסה שוב מאוחר יותר.} other{לא ניתן היה להחיל את הקוד. נסה שוב.}}",
     "promoCode": "קוד קידום",
     "enterPromoCode": "הזינו קוד קידום",
@@ -12959,5 +12960,9 @@
     "pendantButtonTestStatus": "Webhook החזיר {code}",
     "pendantButtonTestRateLimited": "יותר מדי בדיקות. המתן דקה ונסה שוב.",
     "pendantButtonTestFailed": "לא ניתן היה לשלוח את הבדיקה. נסה שוב.",
-    "updatePaymentMethod": "עדכון שיטת תשלום"
+    "updatePaymentMethod": "עדכון שיטת תשלום",
+    "storageDeleteAllUnconfirmedNote": "אודיו ללא גיבוי מאושר ({duration}) עלול ללכת לאיבוד לצמיתות.",
+    "exportIncomplete": "Omi לא הצליח לכלול את כל הנתונים שלך. לא שותף אף קובץ.",
+    "exportSaveFailed": "לא ניתן היה לשמור את הייצוא במכשיר הזה. בדוק את שטח האחסון הפנוי ונסה שוב.",
+    "syncInvalidFile": "Omi לא הצליח להעלות קובץ בפורמט הזה. פנה לתמיכה לקבלת עזרה."
 }

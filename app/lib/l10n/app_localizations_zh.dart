@@ -9056,6 +9056,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get applyCodeToCurrentPlan => '应用于当前套餐';
 
   @override
+  String get monthlyProCodeOnly => '此代码适用于 Omi Pro 月付方案。';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -18080,4 +18083,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => '更新支付方式';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return '尚未确认备份的音频（$duration）可能会永久丢失。';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi 无法包含您的所有数据。未分享任何文件。';
+
+  @override
+  String get exportSaveFailed => '无法在此设备上保存导出的文件。请检查可用存储空间，然后重试。';
+
+  @override
+  String get syncInvalidFile => 'Omi 无法上传此格式的文件。如需帮助，请联系客服。';
 }

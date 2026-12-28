@@ -191,6 +191,23 @@ scenario assumes much wider proven sink coverage and GPU connectivity.
    intents stay due and are not executed. A restricted pass pages past them, up
    to four pages of 500 rows (2,000 reads) per tick. Completed erasures cannot be
    undone. To stop the passes, roll the reconciler hosts back.
+   Dead recording heads (SCA-6348, David's SCA-9622 decision of 2026-12-17):
+   while the restriction excludes `recording_policy`, the extra token
+   `recording_policy_dead_heads` (e.g. `account_deleted,recording_policy_dead_heads`)
+   runs `recording_policy` intents in dead-heads-only mode. Each matching
+   receipt is handled by its job. A `privacy_blocked` job (any reason) or no job
+   with no retention deadline (an upload never admitted) is erased. A committed
+   job, or no job, whose receipt retention already owns (`cleanup_after` or
+   already cleaned) is kept: the capture span stays transcribed. A dead,
+   quarantined or unretained committed job gets its own receipt retry intent
+   (the scan moves on), which erases it once fenced, keeps it once retained, and
+   otherwise dead-letters as `recording_job_parked` for operator action. Any
+   other state holds the intent for 5 minutes (`waiting_for_head`, off the due
+   queue). Counts:
+   `omi_batch_pipeline_privacy_post_window_operations_total{sink=~"skipped_finished|waiting_live"}`.
+   The intent completes only after every receipt is erased or owned by retention. Kill
+   switch: remove the token; already-erased heads stay erased. Release owns the
+   rollout and brings the prod step to David.
 2. During tokenless-write qualification, raise only `bpp_tokenless_write_shadow`.
    Require a timestamped readback of six consecutive hours with evaluated
    comparisons at both `probe` and `lease` and zero `mismatch_outside_window`

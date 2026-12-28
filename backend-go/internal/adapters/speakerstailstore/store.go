@@ -9,6 +9,7 @@ import (
 	"time"
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/speakerstail"
+	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -21,21 +22,29 @@ type row = map[string]any
 
 // Store binds tenant transactions to explicitly supplied external services.
 type Store struct {
-	Docs         *docstore.Store
-	Codec        crypt.Codec
-	Redis        *redisx.Client
-	Clock        clock.Clock
-	Evidence     Evidence
-	Audio        Audio
-	Effects      Effects
-	CacheFailure func()
+	PickerRows        func(docstore.TenantReadTx, string, api.PickerQuery, string) PickerRows
+	HistoryRule       func(context.Context, apix.Call) string
+	RenameDisabled    bool
+	RepeatsDisabled   bool
+	Reveal            func(crypt.Codec, string, any, bool) (any, error)
+	StageConversation func(*docstore.Tx, finalization.Ref, docstore.Ref, map[string]any, time.Time) error
+	Codec             crypt.Codec
+	Docs              *docstore.Store
+	Redis             *redisx.Client
+	Clock             clock.Clock
+	CheckGate         func(row, string, time.Time) error
+	Scrub             func(*docstore.Tx, string, string, row) error
+	History           func(context.Context, apix.Call, string) ([]api.Match, error)
+	Evidence          Evidence
+	Audio             Audio
+	Effects           Effects
+	CacheFailure      func()
 }
 
 var _ api.Speakers = (*Store)(nil)
 
 // Evidence owns entitlement-aware ranking and binding of issued owner excerpts.
 type Evidence interface {
-	Matches(context.Context, apix.Call, string) ([]api.Match, error)
 	Select(context.Context, apix.Call, bool, []api.Conversation, State) ([]api.Prompt, error)
 	OwnerAnswer(context.Context, apix.Call, api.Answer) (api.AnswerResult, error)
 }
@@ -202,27 +211,13 @@ func (s *Store) invalidate(ctx context.Context, c apix.Call, err error) error {
 
 // Matches bounds historical voice evidence by time and result count.
 func (s *Store) Matches(ctx context.Context, c apix.Call, id string) ([]api.Match, error) {
-	uid := c.Tenant()
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	err := s.Docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
-		_, m, e := get(tx, uid, "people", id)
-		if e != nil {
-			return e
-		}
-		if len(m) == 0 || m["deleted"] == true {
-			return api.ErrMissing
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, fence(err)
-	}
-	matches, err := s.Evidence.Matches(ctx, c, id)
+	matches, err := s.History(ctx, c, id)
 	if errors.Is(err, context.DeadlineExceeded) {
 		err = nil
 	}
-	return matches[:min(len(matches), 5)], err
+	return matches[:min(len(matches), 5)], fence(err)
 }
 
 // Clip checks owner access before fetching verified audio.

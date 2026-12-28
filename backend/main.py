@@ -64,6 +64,7 @@ from utils.other.timeout import TimeoutMiddleware
 from utils.observability import log_langsmith_status
 from services.monthly_usage_shadow import install_month_shadow
 from utils.http_client import close_all_clients
+from utils.cpu_sampler import start_cpu_sampler
 from utils.device_signal_metrics import register_device_signal_metrics
 from utils.metrics import start_metrics_sidecar_server, stop_metrics_sidecar_server
 from utils.observability.sync_phases import shutdown_sync_metrics
@@ -107,24 +108,36 @@ from utils.other.local_storage import local_storage_root_from_env
 # Log LangSmith tracing status at startup
 log_langsmith_status()
 
-_auth_emulator_host = os.environ.get("FIREBASE_AUTH_EMULATOR_HOST", "").strip()
-_firebase_admin_options = firebase_admin_options()
-_verify_only_credential = firebase_verify_only_credential()
-if _verify_only_credential is not None:
-    firebase_admin.initialize_app(_verify_only_credential, options=_firebase_admin_options)
-elif _auth_emulator_host:
-    for _adc_key in ("GOOGLE_APPLICATION_CREDENTIALS", "SERVICE_ACCOUNT_JSON", "FIREBASE_AUTH_CREDENTIALS_PATH"):
-        os.environ.pop(_adc_key, None)
-    _firebase_project_id = (
-        os.environ.get("FIREBASE_AUTH_PROJECT_ID") or os.environ.get("FIREBASE_PROJECT_ID") or "demo-omi-local"
-    )
-    firebase_admin.initialize_app(options={"projectId": _firebase_project_id})  # type: ignore[reportUnknownMemberType]  # firebase_admin untyped
-elif os.environ.get("SERVICE_ACCOUNT_JSON"):
-    service_account_info = json.loads(os.environ["SERVICE_ACCOUNT_JSON"])
-    credentials = firebase_admin.credentials.Certificate(service_account_info)
-    firebase_admin.initialize_app(credentials, options=_firebase_admin_options)  # type: ignore[reportUnknownMemberType]  # firebase_admin untyped
-else:
-    firebase_admin.initialize_app(options=_firebase_admin_options)  # type: ignore[reportUnknownMemberType]  # firebase_admin untyped
+
+def _initialize_firebase_admin() -> None:
+    try:
+        firebase_admin.get_app()
+    except ValueError:
+        _auth_emulator_host = os.environ.get("FIREBASE_AUTH_EMULATOR_HOST", "").strip()
+        _firebase_admin_options = firebase_admin_options()
+        _verify_only_credential = firebase_verify_only_credential()
+        if _verify_only_credential is not None:
+            firebase_admin.initialize_app(_verify_only_credential, options=_firebase_admin_options)
+        elif _auth_emulator_host:
+            for _adc_key in (
+                "GOOGLE_APPLICATION_CREDENTIALS",
+                "SERVICE_ACCOUNT_JSON",
+                "FIREBASE_AUTH_CREDENTIALS_PATH",
+            ):
+                os.environ.pop(_adc_key, None)
+            _firebase_project_id = (
+                os.environ.get("FIREBASE_AUTH_PROJECT_ID") or os.environ.get("FIREBASE_PROJECT_ID") or "demo-omi-local"
+            )
+            firebase_admin.initialize_app(options={"projectId": _firebase_project_id})  # type: ignore[reportUnknownMemberType]  # firebase_admin untyped
+        elif os.environ.get("SERVICE_ACCOUNT_JSON"):
+            service_account_info = json.loads(os.environ["SERVICE_ACCOUNT_JSON"])
+            credentials = firebase_admin.credentials.Certificate(service_account_info)
+            firebase_admin.initialize_app(credentials, options=_firebase_admin_options)  # type: ignore[reportUnknownMemberType]  # firebase_admin untyped
+        else:
+            firebase_admin.initialize_app(options=_firebase_admin_options)  # type: ignore[reportUnknownMemberType]  # firebase_admin untyped
+
+
+_initialize_firebase_admin()
 
 # Bind private cohort resolution once at the serving composition root.
 configure_rollout_runtime()
@@ -293,6 +306,7 @@ async def startup_event():
         fast_finish.register_metrics()
     install_month_shadow()
     start_metrics_sidecar_server()
+    start_cpu_sampler(app)
     if listen_rollout.ENABLED:
         start_background_task(listen_rollout.refresh_forever(), name='listen_rollout_accounting')
     start_background_task(refresh_stt_cap_cohort_forever(), name='stt_cap_cohort_refresh')

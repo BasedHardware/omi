@@ -9202,6 +9202,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Bruk på nåværende abonnement';
 
   @override
+  String get monthlyProCodeOnly => 'Denne koden gjelder månedsabonnementet på Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -18403,4 +18406,19 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Oppdater betalingsmetode';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Lyd uten en bekreftet sikkerhetskopi ($duration) kan gå tapt permanent.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi kunne ikke inkludere alle dataene dine. Ingen fil ble delt.';
+
+  @override
+  String get exportSaveFailed =>
+      'Kunne ikke lagre eksporten på denne enheten. Sjekk tilgjengelig lagringsplass og prøv igjen.';
+
+  @override
+  String get syncInvalidFile => 'Omi kunne ikke laste opp en fil i dette formatet. Kontakt support for hjelp.';
 }

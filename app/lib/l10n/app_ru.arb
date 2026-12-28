@@ -2989,6 +2989,7 @@
     "syncCardPausedOnPhone": "Ваши записи сохранены на этом телефоне.",
     "unableToDetermineFirmwareVersion": "Не удаётся определить текущую версию прошивки",
     "applyCodeToCurrentPlan": "Применить к текущему плану",
+    "monthlyProCodeOnly": "Этот код подходит для ежемесячной подписки Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Код применён к вашему текущему плану.} refused{Невозможно применить этот код. Проверьте код и требуемый план.} conflict{Код уже использован или к плану уже применена скидка.} rateLimited{Слишком много попыток. Подождите и повторите позже.} other{Не удалось применить код. Попробуйте ещё раз.}}",
     "promoCode": "Промокод",
     "enterPromoCode": "Введите промокод",
@@ -5520,5 +5521,9 @@
     "pendantButtonTestStatus": "Webhook вернул {code}",
     "pendantButtonTestRateLimited": "Слишком много тестов. Подождите минуту и попробуйте снова.",
     "pendantButtonTestFailed": "Не удалось отправить тест. Попробуйте снова.",
-    "updatePaymentMethod": "Обновить способ оплаты"
+    "updatePaymentMethod": "Обновить способ оплаты",
+    "storageDeleteAllUnconfirmedNote": "Аудио без подтверждённой резервной копии ({duration}) может быть потеряно навсегда.",
+    "exportIncomplete": "Omi не удалось включить все ваши данные. Ни один файл не был отправлен.",
+    "exportSaveFailed": "Не удалось сохранить экспорт на этом устройстве. Проверьте доступное хранилище и попробуйте снова.",
+    "syncInvalidFile": "Omi не удалось загрузить файл в этом формате. Обратитесь в службу поддержки за помощью."
 }

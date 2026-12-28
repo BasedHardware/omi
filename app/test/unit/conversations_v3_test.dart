@@ -82,6 +82,7 @@ void main() {
       expect(read.v3, isTrue);
       expect(read.conversation?.id, 'c-live');
       expect(read.conversation?.structured.title, 'Standup');
+      expect(read.conversation?.structured.overview, isEmpty);
       expect(read.conversation?.v3?.tileState, ConversationTileState.live);
       expect(read.conversation?.transcriptSegments, isEmpty);
     });
@@ -168,6 +169,52 @@ void main() {
       expect(provider.v3, isTrue, reason: 'a holdout or rollback answer no longer selects another Home');
       final signedOut = ConversationsV3Provider(fetchLive: () async => live(true), uid: () => '');
       expect(signedOut.v3, isFalse);
+    });
+
+    test('only the current account can see a compact live gist, including across sign-out', () async {
+      var uid = 'first';
+      var reads = 0;
+      final provider = ConversationsV3Provider(
+          uid: () => uid,
+          fetchLive: () async {
+            reads++;
+            return live(true,
+                conversation: _conversationJson(extra: {
+                  'tile_state': 'live',
+                  'structured': {'title': 'Planning', 'overview': 'Meet on Tuesday', 'emoji': ''},
+                }));
+          });
+      addTearDown(provider.dispose);
+      await provider.refresh();
+      expect(provider.live?.structured.overview, 'Meet on Tuesday');
+      uid = '';
+      await provider.refresh();
+      expect(provider.live, isNull);
+      expect(reads, 1);
+      uid = 'second';
+      expect(provider.live, isNull);
+      expect(provider.openConversationId, isNull);
+    });
+
+    test('the live slot drops a deleted, writing or finished conversation', () async {
+      var fields = <String, dynamic>{};
+      final provider = ConversationsV3Provider(
+        uid: () => 'owner',
+        fetchLive: () async => live(true, conversation: _conversationJson(extra: fields)),
+      );
+      addTearDown(provider.dispose);
+      for (final change in [
+        {'deleted': true},
+        {'tile_state': 'writing', 'status': 'processing'},
+        {'tile_state': 'done', 'status': 'completed'},
+      ]) {
+        fields = {'tile_state': 'live'};
+        await provider.refresh();
+        expect(provider.live?.id, 'c1');
+        fields.addAll(change);
+        await provider.refresh();
+        expect(provider.live, isNull);
+      }
     });
 
     test('a server error or offline read keeps the last live conversation; a 404 clears it', () async {

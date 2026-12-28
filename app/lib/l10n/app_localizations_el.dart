@@ -9271,6 +9271,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Εφαρμογή στο τρέχον πρόγραμμα';
 
   @override
+  String get monthlyProCodeOnly => 'Αυτός ο κωδικός ισχύει για το μηνιαίο πρόγραμμα Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -18549,4 +18552,21 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Ενημέρωση μεθόδου πληρωμής';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Ο ήχος χωρίς επιβεβαιωμένο αντίγραφο ασφαλείας ($duration) ενδέχεται να χαθεί οριστικά.';
+  }
+
+  @override
+  String get exportIncomplete =>
+      'Το Omi δεν μπόρεσε να συμπεριλάβει όλα τα δεδομένα σας. Δεν κοινοποιήθηκε κανένα αρχείο.';
+
+  @override
+  String get exportSaveFailed =>
+      'Δεν ήταν δυνατή η αποθήκευση της εξαγωγής σε αυτή τη συσκευή. Ελέγξτε τον διαθέσιμο χώρο αποθήκευσης και δοκιμάστε ξανά.';
+
+  @override
+  String get syncInvalidFile =>
+      'Το Omi δεν μπόρεσε να ανεβάσει αρχείο σε αυτή τη μορφή. Επικοινωνήστε με την υποστήριξη για βοήθεια.';
 }

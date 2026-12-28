@@ -783,6 +783,37 @@ def test_true_vad_silence_replaces_unprotected_provisional_speech(lane, monkeypa
     assert finalizer.get().to_dict() == finalizer_receipt
 
 
+@pytest.mark.parametrize('origin', ['words', 'recording'])
+def test_a_silent_recording_keeps_uploaded_words(lane, origin):
+    from database.conversations import is_visible_conversation
+
+    item, binding, live = native(lane)
+    ref = lane.user.collection('conversations').document(live['id'])
+    # Words a client sends carry no provider scope or store.
+    for line in live['transcript_segments']:
+        for key in ('speaker_id_scope', 'provider_speaker', 'provider_segment_id'):
+            line.pop(key, None)
+    if origin == 'words':
+        live['external_data'] = {'from_segments_client_session_id': 'client-session'}
+    ref.set(lane.conversations.encode_conversation_for_write(lane.uid, dict(live), 'standard'))
+    before = active_rows(lane)[0]
+    register_recording(lane.uid, live, store=lane.store, now=0)
+    admit(lane.store, [item], binding, 0, namespace=lane.store.namespace)
+    lease = lane.queue.pull(0)[0]
+    assert lane.queue.complete(WorkResult(item.segment_id, 'gs://synthetic/silence#1', 'silence'), lease.token, 1)
+    lane.merge.commit_next(lane.uid, 2)
+    lane.projector.project(item.segment_id)
+    row = active_rows(lane)[0]
+    assert before['transcript_segments']
+    if origin == 'recording':  # The provisional words of a recording still give way to a silent result.
+        assert row['record_projection_revision'] == 1 and not row['transcript_segments']
+        return
+    words = [[(line['id'], line['text']) for line in found['transcript_segments']] for found in (before, row)]
+    assert words[0] == words[1]
+    assert row['has_content'] and row['record_projection_revision'] == 1
+    assert is_visible_conversation(row, hide_home=True, presentation=True)
+
+
 def test_native_record_preserves_real_correction_translation_and_manual_receipt(lane):
     from database import review_store
     from utils.agent_capabilities import transcripts

@@ -118,6 +118,23 @@ describe('useConversations', () => {
     expect(remounted.result.current.conversations[0]).toEqual(processing);
   });
 
+  it('says whether a refresh got an answer, also when it waits for a read in flight', async () => {
+    const { result } = renderConversations({});
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const read = async () => {
+      let answers: boolean[] = [];
+      await act(async () => {
+        answers = await Promise.all([result.current.refresh(), result.current.refresh()]);
+      });
+      return answers;
+    };
+    expect(await read()).toEqual([true, true]);
+    vi.mocked(getConversations)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'));
+    expect(await read()).toEqual([false, false]);
+  });
+
   it('does not let a pre-retry refresh resurrect a completed Activity row', async () => {
     const failed = { ...page(0, 1)[0], status: 'processing', home_step: 'failed' };
     vi.mocked(getConversations).mockResolvedValueOnce([failed] as never);
@@ -131,7 +148,7 @@ describe('useConversations', () => {
         finish = resolve;
       }),
     );
-    let pending!: Promise<void>;
+    let pending!: Promise<boolean>;
     act(() => {
       pending = result.current.refresh();
     });
@@ -350,8 +367,8 @@ describe('useConversations', () => {
       const result = await openAll();
       const answer = Promise.withResolvers<never>();
       vi.mocked(getConversations).mockClear().mockReturnValueOnce(answer.promise);
-      let first!: Promise<void>;
-      let queued!: Promise<void>;
+      let first!: Promise<boolean>;
+      let queued!: Promise<boolean>;
       act(() => {
         first = result.current.refresh();
         queued = result.current.refresh();
