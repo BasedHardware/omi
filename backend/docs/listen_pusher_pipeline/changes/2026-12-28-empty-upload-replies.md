@@ -3,7 +3,9 @@
 When both vendors answer normally with no words on an external upload with less than
 two seconds of measured speech, Go completes the piece without text or owner minutes.
 This avoids asking the phone to resend audio both providers have already processed.
-The first reply still asks the other vendor. Errors, resumed jobs, ambiguous first
+The first reply still asks the other vendor. Each must report a positive audio
+duration at most half a second shorter than the clip. A resumed Soniox job uses its
+completed status. A missing, invalid or shorter duration, errors, ambiguous first
 replies, GPU handovers and uploads with two seconds or more keep their existing behavior.
 
 The two-second test is independent of the sending minimum. The current default

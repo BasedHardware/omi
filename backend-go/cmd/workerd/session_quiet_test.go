@@ -18,13 +18,32 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-type deletingEmptyVendor struct{ during func() }
+type quietVendor struct {
+	ms     float64
+	during func()
+}
 
-func (v deletingEmptyVendor) SendReserved(context.Context, queue.Admitting, speech.Request) (speech.Transcript, error) {
+func (f *handoverFixture) finishQuiet(route session.Route, ms float64) bool {
+	f.t.Helper()
+	ctx := f.t.Context()
+	leases, err := f.gpu.claimVendor(ctx, route)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if len(leases) == 0 {
+		return false
+	}
+	if err = f.gpu.executeVendor(ctx, ctx, ctx, leases[0], quietVendor{ms: ms}); err != nil {
+		f.t.Fatal(err)
+	}
+	return true
+}
+
+func (v quietVendor) SendReserved(context.Context, queue.Admitting, speech.Request) (speech.Transcript, error) {
 	if v.during != nil {
 		v.during()
 	}
-	return speech.Transcript{}, nil
+	return speech.Transcript{AudioDurationMS: v.ms}, nil
 }
 
 func TestQuietVendorReply(t *testing.T) {
@@ -33,7 +52,9 @@ func TestQuietVendorReply(t *testing.T) {
 		seconds  float64
 		complete bool
 	}{
-		{"one", 1, true}, {"reverse", 1.25, true}, {"short", 1.9, true}, {"boundary", 2, false}, {"long", 3, false},
+		{"one", 1, true}, {"resumed-first", 1.1, true}, {"resumed-full", 1.15, true},
+		{"old-empty", 1.9, false}, {"short-first", 1.9, false}, {"short-last", 1.9, false},
+		{"exact-tolerance", 1.9, true}, {"reverse", 1.25, true}, {"short", 1.9, true}, {"boundary", 2, false}, {"long", 3, false},
 		{"first-error", 1.9, false}, {"second-error", 1.9, false}, {"invalid", 1.9, false}, {"unknown", 1.9, false}, {"resumed", 1.9, false}, {"timeout", 1.9, false}, {"deletion", 1.9, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -47,7 +68,7 @@ func TestQuietVendorReply(t *testing.T) {
 				}
 				for _, m := range families[0].Metric {
 					want := 0.0
-					if tc.complete && (tc.name == "reverse") == (m.Label[0].GetValue() == "soniox_modulate") {
+					if tc.complete && (tc.name == "reverse" || tc.name == "resumed-first") == (m.Label[0].GetValue() == "soniox_modulate") {
 						want = 1
 					}
 					if len(m.Label) != 1 || m.GetCounter().GetValue() != want {
@@ -56,13 +77,19 @@ func TestQuietVendorReply(t *testing.T) {
 				}
 			})
 			firstRoute, secondRoute := session.Modulate, session.Soniox
-			if tc.name == "reverse" {
+			if tc.name == "reverse" || tc.name == "resumed-first" {
 				firstRoute, secondRoute = secondRoute, firstRoute
 			}
 			f.admitVendor(firstRoute)
 			f.exec(fmt.Sprintf(`UPDATE session_chunks SET metadata='{"engine_epoch":1,"client_device_id":"phone","source":"omi","vendor_spans":[{"start":0,"end":%g}]}'`, tc.seconds))
-			var first sessionVendor = &countingVendor{}
+			var first sessionVendor = quietVendor{ms: 10_000}
 			switch tc.name {
+			case "short-first":
+				first = quietVendor{ms: 9400}
+			case "exact-tolerance":
+				first = quietVendor{ms: 9500}
+			case "resumed-first":
+				f.exec(`UPDATE session_chunks SET metadata=metadata||'{"vendor_job":"resumed"}'`)
 			case "first-error":
 				first = refusingVendor{}
 			case "timeout":
@@ -72,8 +99,11 @@ func TestQuietVendorReply(t *testing.T) {
 			}
 			f.fail(firstRoute, first)
 			f.want(session.Pending, secondRoute) // One provider alone never settles an empty upload.
-			if tc.name == "resumed" {
+			if tc.name == "resumed" || tc.name == "resumed-full" {
 				f.exec(`UPDATE session_chunks SET metadata=metadata||'{"vendor_job":"resumed"}'`)
+			}
+			if tc.name == "old-empty" {
+				f.exec(`UPDATE session_chunks SET metadata=metadata||'{"vendor_resend":"empty_reply"}'`)
 			}
 			if tc.name == "unknown" {
 				f.exec(`UPDATE session_chunks SET metadata=metadata||'{"vendor_resend":"no_words"}'`)
@@ -84,7 +114,7 @@ func TestQuietVendorReply(t *testing.T) {
 				if err != nil || len(leases) != 1 {
 					t.Fatal(err)
 				}
-				v := deletingEmptyVendor{during: func() {
+				v := quietVendor{ms: 10_000, during: func() {
 					if _, err := f.db.Raw.Doc("users/owner/deleted_conversations/"+leases[0].Chunk.SessionID).Set(ctx, map[string]any{"deleted": true}); err != nil {
 						t.Fatal(err)
 					}
@@ -97,7 +127,13 @@ func TestQuietVendorReply(t *testing.T) {
 				return
 			}
 			if !tc.complete {
-				var second sessionVendor = &countingVendor{}
+				var second sessionVendor = quietVendor{ms: 10_000}
+				if tc.name == "short-last" {
+					second = quietVendor{ms: 9400}
+				}
+				if tc.name == "resumed" {
+					second = quietVendor{}
+				}
 				if tc.name == "second-error" {
 					second = refusingVendor{}
 				}
@@ -105,7 +141,7 @@ func TestQuietVendorReply(t *testing.T) {
 				f.want(session.Failed, secondRoute)
 				return
 			}
-			if !f.vendor(secondRoute, &countingVendor{}) {
+			if !f.finishQuiet(secondRoute, 10_000) {
 				t.Fatal("missing second call")
 			}
 			row := f.want(session.Complete, secondRoute)
@@ -170,7 +206,7 @@ func TestQuietVendorDeletionAfterReplyCheck(t *testing.T) {
 	f := newHandoverFixture(t)
 	f.admitVendor(session.Modulate)
 	f.exec(`UPDATE session_chunks SET metadata='{"engine_epoch":1,"vendor_spans":[{"start":0,"end":1.9}]}'`)
-	f.fail(session.Modulate, &countingVendor{})
+	f.fail(session.Modulate, quietVendor{ms: 10_000})
 	sid := f.want(session.Pending, session.Soniox).SessionID
 	before := f.gpu.store.ReadDeletion
 	reads := 0
@@ -182,7 +218,7 @@ func TestQuietVendorDeletionAfterReplyCheck(t *testing.T) {
 		}
 		return gone, err
 	}
-	if !f.vendor(session.Soniox, &countingVendor{}) || reads != 2 {
+	if !f.finishQuiet(session.Soniox, 10_000) || reads != 2 {
 		t.Fatal("missed the check", reads)
 	}
 	f.gpu.store.ReadDeletion = before

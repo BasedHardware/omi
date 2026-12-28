@@ -21,8 +21,9 @@ const (
 	// VendorJobPending is a Soniox job cut off by shutdown or its deadline. The
 	// chunk can resume it without another paid send.
 	VendorJobPending VendorFailure = "job_pending"
-	// VendorEmpty distinguishes a valid empty response from unusable words.
-	VendorEmpty VendorFailure = "empty_reply"
+	// VendorEmpty proves the first provider reported enough decoded audio.
+	// A legacy "empty_reply" does not carry that proof.
+	VendorEmpty VendorFailure = "empty_full_audio"
 	// VendorNoWords is a billed reply without usable words.
 	VendorNoWords VendorFailure = "no_words"
 	// leaseExpired is a granted reservation whose worker never reported.

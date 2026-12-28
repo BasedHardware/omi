@@ -165,7 +165,8 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 			return checkErr
 		}
 		if len(transcript.Utterances) == 0 && c.Kind == session.ExternalUpload &&
-			m.GPUHandover == nil && m.VendorJob == "" && speechSeconds < emptyReplyLimitSeconds {
+			m.GPUHandover == nil && speechSeconds < emptyReplyLimitSeconds &&
+			transcript.CoversAudio(c.CaptureEnd-c.CaptureStart) {
 			switch m.VendorResend {
 			case "":
 				_, err := s.store.FailVendor(ctx, a, held, sessionstore.VendorEmpty, false)
