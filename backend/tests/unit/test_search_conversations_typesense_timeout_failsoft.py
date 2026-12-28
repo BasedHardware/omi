@@ -226,3 +226,16 @@ def test_ranked_cutoff_logs_only_closed_class(monkeypatch, caplog):
         get_client.return_value.multi_search.perform.return_value = {'results': [{'search_cutoff': True}]}
         assert conversation_search.keyword_search_conversation_ids('secret-uid', 'Acme contract') == []
     assert caplog.messages == ['ranked conversation keyword search failed error_class=search_cutoff']
+
+
+def test_ranked_per_search_408_logs_http_status_and_falls_back(monkeypatch, caplog):
+    monkeypatch.setattr(conversation_search, 'lexical_recall_enabled', lambda: True)
+    with patch.object(conversation_search, '_get_typesense_search_client') as get_client:
+        client = get_client.return_value
+        client.multi_search.perform.return_value = {'results': [{'code': 408, 'error': 'Request Timeout'}]}
+        plain = client.collections['conversations'].documents.search
+        plain.return_value = {'hits': []}
+        assert conversation_search.keyword_search_conversation_ids('secret-uid', 'Acme contract') == []
+        plain.assert_called_once()
+    assert 'ranked conversation keyword search failed error_class=http_408' in caplog.messages
+    assert 'Request Timeout' not in caplog.text
