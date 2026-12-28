@@ -804,6 +804,7 @@ def test_replacing_a_deleted_lead_agent_hands_over_the_last_hour(client, db, han
     _add_prompt(db, 'expired', key_id=OTHER_KEY, age_seconds=3700)
     _add_prompt(db, 'done', key_id=OTHER_KEY, status='delivered')
     _add_prompt(db, 'elsewhere', key_id='key-3')
+    _add_prompt(db, 'request', key_id=OTHER_KEY, routed_as_follow_up=False)
     for index in range(150):  # More chat than one inbox page.
         _add_prompt(db, f'chat-{index}', key_id=None, age_seconds=20 + index)
     assert client.delete(f'/v1/mcp/keys/{OTHER_KEY}').status_code == 204
@@ -822,6 +823,7 @@ def test_replacing_a_deleted_lead_agent_hands_over_the_last_hour(client, db, han
     assert _route(db, 'older') == _route(db, 'newer') == (KEY, 'Hermes')
     assert _route(db, 'expired')[0] == _route(db, 'done')[0] == OTHER_KEY
     assert _route(db, 'elsewhere')[0] == 'key-3'
+    assert _route(db, 'request')[0] == OTHER_KEY  # Omi passed it on with a yes that named the old agent.
     assert 'call mum' not in str(db.docs)
 
 

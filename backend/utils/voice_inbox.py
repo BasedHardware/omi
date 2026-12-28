@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from config.agent_handoff import button_to_agent_enabled
+from config.agent_handoff import DECLINED, button_to_agent_enabled
 from config.mcp_agents import APP_KEY_SUFFIX, BUTTON_AGENT_NAMES, button_agent_for_id, button_agent_id
 import database.button_agents as button_agents_db
 import database.lead_agent as lead_agent_db
@@ -219,9 +219,15 @@ def with_earlier_words(uid: str, agent_id: str, message_id: str, text: str, crea
 
     Every Claude run starts empty, so it gets the prompts that already went to it. Other agents remember those.
     What the person told Omi alone, and Omi's last answer, go along only when Omi passed the prompt on as a
-    follow-up to that.
+    follow-up to that. A request they did not want passed on never goes along, nor does Omi's answer to it.
     """
-    rows = voice_inbox_db.list_recent_chat(uid, created_at)
+    rows: List[Dict[str, Any]] = []
+    for row in voice_inbox_db.list_recent_chat(uid, created_at):
+        if row.get('delivery_error') != DECLINED:
+            rows.append(row)
+            continue
+        while rows and rows[-1].get('sender') != 'human':
+            rows.pop()
     is_follow_up = any(row.get('id') == message_id and row.get('routed_as_follow_up') for row in rows)
     starts_empty = button_agent_for_id(agent_id) == 'claude'
     said: List[str] = []

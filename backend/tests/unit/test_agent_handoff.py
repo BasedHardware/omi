@@ -378,9 +378,9 @@ def answer(db, agents, api):
     return post
 
 
-def _ask(db, message_id='m1', text='Text Anna that I am late', **turn):
+def _ask(db, message_id='m1', text='Text Anna that I am late', *, follow_up=False, **turn):
     turn = _turn(_say(db, message_id, text), **turn)
-    return asyncio.run(turn.call()), turn
+    return asyncio.run(turn.call(follow_up=follow_up)), turn
 
 
 def test_omi_asks_once_and_remembers_the_yes(db, agents, answer):
@@ -439,11 +439,61 @@ def test_a_yes_counts_only_for_the_question_that_was_asked(db, agents, answer):
     assert answer(True, asked_about).status_code == 200
 
 
-def test_disconnecting_an_agent_ends_the_yes(db, api):
-    _connect_claude()
+@pytest.mark.parametrize('chosen', [False, True])
+def test_disconnecting_an_agent_ends_the_yes(db, api, chosen):
+    _connect_claude(agreed=not chosen)
+    if chosen:
+        assert api.put('/v1/users/lead-agent', json={'key_id': CLAUDE}).status_code == 200
+    assert agent_handoff.resolve_task_agent(UID).allowed is True
     assert api.delete('/v1/users/button-agents/claude').status_code == 200
     _connect_claude(agreed=False)
     assert agent_handoff.resolve_task_agent(UID).allowed is False
+
+
+@pytest.mark.parametrize(
+    'chosen, allowed', [({'lead_agent_chosen': True}, True), ({'lead_agent_chosen': False}, False), ({}, False)]
+)
+def test_only_a_lead_agent_the_person_chose_gets_requests_unasked(db, chosen, allowed):
+    _connect_key(db, agreed=False)
+    db.docs[f'users/{UID}'] |= {'lead_agent_key_id': 'key-1', **chosen}
+    assert agent_handoff.resolve_task_agent(UID).allowed is allowed
+
+
+def test_a_yes_that_comes_late_is_not_remembered(db, agents):
+    _connect_claude()
+    db.docs[f'users/{UID}'] |= {'lead_agent_key_id': None, 'lead_agent_chosen': True}
+    assert agent_handoff.resolve_task_agent(UID).allowed is False  # They chose Omi after it.
+    lead_agent_db.agree_to_requests(UID, CHATGPT)
+    assert lead_agent_db.read_request_consent(UID).agreed == [CLAUDE]
+
+
+def test_a_yes_for_an_agent_disconnected_meanwhile_is_not_remembered(db):
+    _connect_claude()
+    agent_handoff._remember_yes(UID, CHATGPT)
+    assert lead_agent_db.read_request_consent(UID).agreed == [CLAUDE]
+
+
+def test_a_yes_that_cannot_be_saved_still_sends_the_request(db, agents, answer):
+    _connect_claude(agreed=False)
+    _ask(db)
+    db.docs[f'users/{UID}']['agent_requests_agreed'] = 5
+    assert answer(True).json()['delivery_status'] == 'delivered'
+    assert len(agents.got) == 1
+
+
+def test_a_follow_up_says_that_earlier_words_go_along_but_never_the_declined_ones(db, agents, answer):
+    _connect_claude(agreed=False)
+    _say(db, 'm0', 'Dinner is at eight', minutes_ago=4)
+    _say(db, 'a0', 'Noted.', minutes_ago=3.5, sender='ai')
+    _ask(db, 'm1', 'Text Anna my code is 4711')
+    assert answer(False).status_code == 200
+    _row(db)['created_at'] = NOW - timedelta(minutes=2)
+    _say(db, 'a1', 'Send "my code is 4711" to Claude?', minutes_ago=1, sender='ai')
+    told, _ = _ask(db, 'm2', 'Tell Bob about dinner', follow_up=True)
+    assert '"Send this and what we said just before to Claude?"' in told
+    assert answer(True, message_id='m2').status_code == 200
+    sent = agents.got[0]['text']
+    assert 'Dinner is at eight' in sent and 'Noted.' in sent and '4711' not in sent
 
 
 def test_a_client_without_the_question_is_told_where_to_choose(db, agents):

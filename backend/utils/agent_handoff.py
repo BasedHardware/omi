@@ -13,6 +13,7 @@ was written with, for an app that does not know that row by its id yet.
 """
 
 import asyncio
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from functools import partial
@@ -41,6 +42,8 @@ from utils.voice_inbox import (
     resolve_hosted_agent,
     resolve_lead_agent,
 )
+
+logger = logging.getLogger(__name__)
 
 TOOL_NAME = 'send_to_agent'
 BLOCK_TYPE = 'agentHandoff'
@@ -116,7 +119,7 @@ def resolve_task_agent(uid: str) -> Optional[TaskAgent]:
     lead = resolve_lead_agent(uid)
     if lead and consent.lead_chosen:
         return TaskAgent(lead, True)
-    for agent_id in consent.agreed:
+    for agent_id in [] if consent.chose_omi else consent.agreed:
         agreed = resolve_agent_by_id(uid, agent_id)
         if agreed:
             return TaskAgent(agreed, True)
@@ -227,14 +230,14 @@ _NO_AGENT = (
 )
 # Nothing was sent, and only the person can change that.
 _ASK = (
-    'Not passed on yet: they have to agree first. Do the part your own tools can do. For the rest say only this, '
-    'in the language they wrote in: "Send this to {name}?" The buttons for it are under your answer. Do not say that you '
-    'sent it, or what you cannot do.'
+    'Not passed on yet: they have to agree first. Do the part your own tools can do. For the rest say only this '
+    'question, whole and word for word, translated into the language of their last message: "Send {what} to {name}?" '
+    'The card under it shows the request, so do not repeat it. Do not say that you sent it, or what you cannot do.'
 )
 _CANNOT_ASK = (
     'Not passed on: they have not chosen {name} for this. Do the part your own tools can do. For the rest say only '
-    'this, in the language they wrote in: "I can pass this on to {name}. Choose {name} for the pendant button in the Omi '
-    'app, then ask me again." Do not say what you cannot do.'
+    'this, whole, translated into the language of their last message: "I can pass this on to {name}. Choose {name} for '
+    'the pendant button in the Omi app, then ask me again." Do not say what you cannot do.'
 )
 _DELETED = 'Not passed on: they deleted this message.'
 _NOT_A_REQUEST = 'Not passed on: only a request goes to the agent. Answer this yourself.'
@@ -294,7 +297,9 @@ def build_handoff_tools(
                 return _DELETED
             _OUTCOMES['asked'].inc()
             blocks.append(_question(asked, agent))
-            return _ASK.format(name=agent.name)
+            # A follow-up takes earlier messages along, and the person must know that before they agree.
+            what = 'this and what we said just before' if is_follow_up else 'this'
+            return _ASK.format(what=what, name=agent.name)
         if not await save(voice_inbox_db.route_message, agent.key_id, agent.name, is_follow_up=is_follow_up):
             return _DELETED
         gate.mark_handled(TOOL_NAME)
@@ -353,13 +358,22 @@ async def retry_handoff(uid: str, message_id: str) -> Optional[Tuple[LeadAgent, 
     return await _send(uid, *claimed) if claimed else None
 
 
+def _remember_yes(uid: str, agent_id: str) -> None:
+    try:
+        lead_agent_db.agree_to_requests(uid, agent_id)
+        if resolve_agent_by_id(uid, agent_id) is None:  # Disconnected just now, and that ends every yes.
+            lead_agent_db.withdraw_request_consent(uid, agent_id)
+    except Exception as e:  # The person wants this one sent. Omi asks again next time.
+        logger.warning('yes for an agent not saved error=%s', type(e).__name__)
+
+
 async def send_after_yes(uid: str, message_id: str, agent_id: str) -> Optional[Tuple[LeadAgent, DeliveryState]]:
     """The person tapped Send under "Send this to ChatGPT?". None when there is nothing to send."""
     agent = await run_blocking(db_executor, resolve_agent_by_id, uid, agent_id)
     claimed = await _claim(uid, message_id, agent, said_yes=True)
     if claimed is None:
         return None
-    await run_blocking(db_executor, lead_agent_db.agree_to_requests, uid, agent_id)
+    await run_blocking(db_executor, _remember_yes, uid, agent_id)
     return await _send(uid, *claimed)
 
 

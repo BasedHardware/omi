@@ -20,6 +20,7 @@ from database import (
     conversation_recorded_time,
     conversations,
     daily_summaries,
+    lead_agent,
     notifications,
     users,
 )
@@ -150,3 +151,27 @@ def test_an_app_answer_that_is_delivered_again_is_stored_once(account):
     for delivery_key in ('d1', 'd1', 'd2'):
         chat.add_app_message('hello', 'app-1', user.id, delivery_key=delivery_key)
     assert len(list(user.collection('messages').stream())) == 2
+
+
+def test_a_yes_for_an_agent_does_not_outlive_choosing_omi_at_the_same_moment(account, monkeypatch):
+    client, user, _ = account
+    user.set({'language': 'en'})
+    read, go = Event(), Event()
+    consent = lead_agent._request_consent
+
+    def held(row):
+        read.set()
+        assert go.wait(20)
+        return consent(row)
+
+    monkeypatch.setattr(lead_agent, '_request_consent', held)
+    with ThreadPoolExecutor(2) as pool:
+        agreeing = pool.submit(lead_agent.agree_to_requests, user.id, 'agent:claude', firestore_client=client)
+        assert read.wait(20), 'the yes never read the stored choice'
+        choosing = pool.submit(lead_agent.set_lead_agent_key_id, user.id, None, firestore_client=client)
+        # Without a transaction the choice would be saved by now, and the yes would land after it.
+        Event().wait(1.5)
+        go.set()
+        agreeing.result(60)
+        choosing.result(60)
+    assert user.get().to_dict()['agent_requests_agreed'] == []

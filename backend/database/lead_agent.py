@@ -2,7 +2,7 @@
 
 ``users/{uid}.lead_agent_key_id`` names the MCP API key that receives pendant prompts, or a hosted agent
 (``agent:chatgpt``, ``database/button_agents.py``). ``lead_agent_chosen`` is false when Omi picked it as that
-agent was set up; a row without the field counts as the person's choice.
+agent was set up. A row without the field keeps the button like a choice, but it is no yes to chat requests.
 ``agent_requests_agreed`` lists the agents the person let Omi pass chat requests on to, the newest yes first.
 ``mcp_api_keys/{key_id}.voice_inbox`` holds how that agent listens. The webhook signing
 secret is encrypted with the owner's key and never leaves this module through a summary.
@@ -10,7 +10,7 @@ secret is encrypted with the owner's key and never leaves this module through a 
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Literal, NamedTuple, Optional
+from typing import Any, Callable, Dict, List, Literal, NamedTuple, Optional
 
 from google.api_core.exceptions import NotFound
 from google.cloud.firestore_v1 import FieldFilter
@@ -18,7 +18,7 @@ from google.cloud.firestore_v1 import FieldFilter
 import database.button_agents as button_agents_db
 from config.mcp_agents import button_agent_for_id, key_supports_voice_inbox
 from database._client import get_firestore_client
-from database.live_account_writes import merge_user_row
+from database.live_account_writes import change_user_row, merge_user_row
 from utils import encryption
 
 logger = logging.getLogger(__name__)
@@ -93,27 +93,45 @@ def stored_lead_agent_id(uid: str, *, firestore_client: Any = None) -> Optional[
 
 
 def read_request_consent(uid: str, *, firestore_client: Any = None) -> RequestConsent:
-    pointer = _read_pointer(uid, firestore_client)
-    chosen = 'lead_agent_key_id' in pointer and pointer.get('lead_agent_chosen') is not False
-    has_lead = bool(pointer.get('lead_agent_key_id'))
-    return RequestConsent(chosen and has_lead, pointer.get('agent_requests_agreed') or [], chosen and not has_lead)
+    return _request_consent(_read_pointer(uid, firestore_client))
+
+
+def _request_consent(row: Dict[str, Any]) -> RequestConsent:
+    has_lead, chosen = bool(row.get('lead_agent_key_id')), row.get('lead_agent_chosen')
+    chose_omi = 'lead_agent_key_id' in row and not has_lead and chosen is not False
+    # Agents could take the button before the field existed, so a row without it does not name the person's choice.
+    return RequestConsent(has_lead and chosen is True, row.get('agent_requests_agreed') or [], chose_omi)
 
 
 def agree_to_requests(uid: str, agent_id: str, *, firestore_client: Any = None) -> None:
     """Remember the person's yes for this agent, unless they chose Omi itself for the button."""
-    consent = read_request_consent(uid, firestore_client=firestore_client)
-    if not consent.chose_omi and consent.agreed[:1] != [agent_id]:
-        _save_agreed(uid, [agent_id, *(other for other in consent.agreed if other != agent_id)], firestore_client)
+
+    def agree(row: Dict[str, Any]) -> Dict[str, Any]:
+        consent = _request_consent(row)
+        if consent.chose_omi or consent.agreed[:1] == [agent_id]:
+            return {}
+        return {'agent_requests_agreed': [agent_id, *(other for other in consent.agreed if other != agent_id)]}
+
+    _save_agreed(uid, agree, firestore_client)
 
 
 def withdraw_request_consent(uid: str, agent_id: str, *, firestore_client: Any = None) -> None:
-    agreed = read_request_consent(uid, firestore_client=firestore_client).agreed
-    if agent_id in agreed:
-        _save_agreed(uid, [other for other in agreed if other != agent_id], firestore_client)
+    """The person disconnected this agent: Omi asks again before it gets a chat request."""
+
+    def withdraw(row: Dict[str, Any]) -> Dict[str, Any]:
+        agreed = _request_consent(row).agreed
+        patch: Dict[str, Any] = {}
+        if agent_id in agreed:
+            patch['agent_requests_agreed'] = [other for other in agreed if other != agent_id]
+        if row.get('lead_agent_key_id') == agent_id:
+            patch['lead_agent_chosen'] = False
+        return patch
+
+    _save_agreed(uid, withdraw, firestore_client)
 
 
-def _save_agreed(uid: str, agreed: List[str], firestore_client: Any) -> None:
-    merge_user_row(uid, {'agent_requests_agreed': agreed}, client=firestore_client or get_firestore_client())
+def _save_agreed(uid: str, change: Callable[[Dict[str, Any]], Dict[str, Any]], firestore_client: Any) -> None:
+    change_user_row(uid, change, client=firestore_client or get_firestore_client())
 
 
 def get_listening_key(uid: str, key_id: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:

@@ -85,6 +85,7 @@ STRICT = {
     'pairing_marked': lambda db, uid: _pair(db, uid, True),
     'voice': lambda db, uid: voice_preferences.set_assistant_voice(uid, 'x', firestore_client=db),
     'lead_agent': lambda db, uid: lead_agent.set_lead_agent_key_id(uid, 'k', firestore_client=db),
+    'agent_yes': lambda db, uid: lead_agent.agree_to_requests(uid, 'k', firestore_client=db),
     'button_chat': lambda db, uid: button_agents.save_subscription(
         uid, 'sub_1', agent='chatgpt', url='u', secret='s', grant_id='g', expires_at=NOW, firestore_client=db
     ),

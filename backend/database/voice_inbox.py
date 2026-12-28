@@ -202,7 +202,10 @@ def reassign_recent_pending(
     window: timedelta = timedelta(hours=1),
     firestore_client: Any = None,
 ) -> List[Dict[str, Any]]:
-    """Move recent prompts still pending for ``old_key_id`` to another key. Returns them decrypted, oldest first."""
+    """Move recent presses still pending for ``old_key_id`` to another key. Returns them decrypted, oldest first.
+
+    A chat request stays: the person let Omi pass it on to the old agent, not to this one.
+    """
     client = firestore_client or get_firestore_client()
     messages = _messages(uid, client)
     query = (
@@ -216,6 +219,8 @@ def reassign_recent_pending(
             break
         message = snapshot.to_dict() or {}
         if message.get('routed_to_agent_key_id') != old_key_id or message.get('delivery_status') != 'pending':
+            continue
+        if 'routed_as_follow_up' in message:  # Every chat request has this field, a press never does.
             continue
         try:
             messages.document(snapshot.id).update(
