@@ -16,6 +16,7 @@ import 'package:omi/pages/conversations/local_storage_page.dart';
 import 'package:omi/pages/conversations/conversations_page.dart';
 import 'package:omi/pages/conversations/daily_recaps_page.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
+import 'package:omi/pages/conversations/widgets/offline_sync_storage_sheet.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/pages/conversations/home/home_locked_row.dart';
 import 'package:omi/providers/folder_provider.dart';
@@ -285,43 +286,47 @@ final conversationsScenarios = <AuditScenario>[
   ),
   AuditScenario(
     id: 'conversations-keep-audio-legacy',
-    title: 'Keep audio on phone on an upgraded install',
-    page: 'lib/pages/conversations/local_storage_page.dart (LocalStoragePage)',
-    state: 'Upgraded install still on Auto-Remove after 30 days; then Last 7 days is tapped',
+    title: 'Manual storage controls on an upgraded install',
+    page: 'lib/pages/conversations/auto_sync_page.dart (AutoSyncPage)',
+    state: 'The earlier 30-day preference is set, but the phone offers only manual cleanup',
     prefs: const {'autoRemoveSyncedCopies': true, 'autoRemoveSyncedCopiesDays': 30},
     run: (a) async {
-      await a.pump(const LocalStoragePage(), scaffold: false);
-      expect(find.byKey(const Key('keep_audio_current')), findsOneWidget);
-      await a.shot('The current 30-day setting, read-only, above the two choices');
-      await a.tap(find.byKey(const Key('keep_audio_recent')));
-      expect(find.text('Keep only the last 7 days?'), findsOneWidget);
-      await a.shot('Choosing Last 7 days asks first', step: 'confirm');
+      await a.pump(const AutoSyncPage());
+      expect(find.byType(ManageStorageRow), findsOneWidget);
+      expect(find.text('Auto-Remove Synced Copies'), findsNothing);
+      await a.shot('An old cleanup preference does not show a timer');
+      await a.tap(find.byKey(const Key('manage_storage')));
+      expect(find.byType(OfflineSyncStorageSheet), findsOneWidget);
+      expect(find.byKey(const Key('keep_audio_recent')), findsNothing);
+      await a.shot('Storage controls open without deleting audio', step: 'manage');
     },
   ),
   AuditScenario(
     id: 'conversations-offline-sync-keep-audio',
     title: 'Offline Sync storage on a new install',
     page: 'lib/pages/conversations/auto_sync_page.dart (AutoSyncPage)',
-    state: 'New install on the 7-day policy: Keep audio on phone reads Last 7 days and Auto-Remove is gone',
+    state: 'The former seven-day policy is hidden',
     prefs: const {'localAudioRetention': 'recent'},
     run: (a) async {
       await a.pump(const AutoSyncPage());
-      expect(find.text('Keep audio on phone'), findsOneWidget);
-      expect(find.text('Last 7 days'), findsOneWidget);
+      expect(find.byType(ManageStorageRow), findsOneWidget);
+      expect(find.text('Last 7 days'), findsNothing);
       expect(find.text('Auto-Remove Synced Copies'), findsNothing);
       await a.shot('Open Offline Sync on a new install');
     },
   ),
   AuditScenario(
     id: 'conversations-keep-audio-page',
-    title: 'Keep audio on phone',
-    page: 'lib/pages/conversations/local_storage_page.dart (LocalStoragePage)',
-    state: 'New install on the 7-day policy',
+    title: 'Manage storage',
+    page: 'lib/pages/conversations/local_storage_page.dart (ManageStorageRow)',
+    state: 'Open the storage sheet without offering a retention period',
     prefs: const {'localAudioRetention': 'recent'},
     run: (a) async {
-      await a.pump(const LocalStoragePage(), scaffold: false);
-      expect(find.byKey(const Key('keep_audio_recent')), findsOneWidget);
-      await a.shot('Open Keep audio on phone');
+      await a.pump(const ManageStorageRow());
+      await a.tap(find.byKey(const Key('manage_storage')));
+      expect(find.byType(OfflineSyncStorageSheet), findsOneWidget);
+      expect(find.byKey(const Key('keep_audio_current')), findsNothing);
+      await a.shot('Open Manage Storage');
     },
   ),
   AuditScenario(

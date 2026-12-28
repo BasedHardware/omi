@@ -341,6 +341,9 @@ class Wal implements CustodyIndexRow {
   @override
   final bool playbackCopy;
 
+  // Playback copies have always carried an owner. Never infer one from the next login.
+  bool isPlaybackCopyOf(String uid) => playbackCopy && uid.isNotEmpty && uid != 'legacy' && ownerUid == uid;
+
   bool _holdForUser;
   bool get holdForUser => _holdForUser;
   set holdForUser(bool value) {

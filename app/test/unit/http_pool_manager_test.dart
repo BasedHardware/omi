@@ -5,7 +5,11 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
+import 'package:omi/backend/http/api/account_deletion.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
+import 'package:omi/services/account_deletion_data.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 
 class _FakeHttpOverrides extends HttpOverrides {
   _FakeHttpOverrides(this.client);
@@ -367,6 +371,70 @@ void main() {
       expect(client.openCount, 2);
       expect(outcome.unhandled, isEmpty);
     });
+
+    test('GETs of one address under different sign-ins never share a response', () async {
+      final url = Uri.parse('http://pool-http-fake.invalid/same-address');
+      http.Request read(String signIn) => http.Request('GET', url)..headers['Authorization'] = 'Bearer $signIn';
+      final bodies = <String?>[];
+
+      final outcome = await runInGuardedZone(() async {
+        final first = HttpPoolManager.instance.send(() => read('first'), retries: 0);
+        final firstOpen = await waitForOpen(0);
+        // The first read is still running when the next sign-in asks for the same address.
+        final second = HttpPoolManager.instance.send(() => read('second'), retries: 0);
+        final secondAgain = HttpPoolManager.instance.send(() => read('second'), retries: 0);
+        final secondOpen = await waitForOpen(1);
+        // A read without a sign-in is a reader of its own too.
+        final signedOut = HttpPoolManager.instance.send(() => http.Request('GET', url), retries: 0);
+        (await waitForOpen(2)).complete(_FakeRequest(_FakeResponse(200, 'signed-out-body')));
+        secondOpen.complete(_FakeRequest(_FakeResponse(200, 'second-body')));
+        firstOpen.complete(_FakeRequest(_FakeResponse(200, 'first-body')));
+        for (final response in await Future.wait([first, second, secondAgain, signedOut])) {
+          bodies.add(response.body);
+        }
+      });
+
+      expect(outcome.harnessError, isNull);
+      expect(outcome.unhandled, isEmpty);
+      expect(bodies, ['first-body', 'second-body', 'second-body', 'signed-out-body']);
+      expect(client.openCount, 3);
+    });
+
+    for (final pending in [true, false]) {
+      test('a retried sign-in reads its own pending_deletion=$pending while the previous read is open', () async {
+        AccountDeletionApi api(String signIn) => AccountDeletionApi(
+              baseUrl: 'https://pool-http-fake.invalid',
+              send: (request) => HttpPoolManager.instance.send(
+                () => http.Request(request.method, Uri.parse(request.url))..headers['Authorization'] = 'Bearer $signIn',
+                retries: 0,
+              ),
+            );
+        _FakeRequest reply(bool value) => _FakeRequest(_FakeResponse(200, jsonEncode({'pending_deletion': value})));
+
+        final previous = readAccountDeletionForSignIn(api: api('first'));
+        final firstOpen = await waitForOpen(0);
+        var generation = 0;
+        var reads = 0;
+        final current = readForSettledSession(
+          session: () => AuthSessionSnapshot(ownerUid: 'second', generation: generation),
+          isCurrent: (snapshot) => snapshot.generation == generation,
+          read: () async {
+            if (++reads == 1) {
+              generation++;
+              return const ApiFailure<AccountDeletionStatus>(ApiProblem(ApiProblemKind.authTerminal));
+            }
+            return readAccountDeletionForSignIn(api: api('second'));
+          },
+        );
+        await flushEventQueue();
+        firstOpen.complete(reply(!pending));
+        if (client.openCount == 2) client.opens[1].complete(reply(pending));
+        expect((await previous as ApiSuccess<AccountDeletionStatus>).data.pendingDeletion, !pending);
+        expect((await current as ApiSuccess<AccountDeletionStatus>).data.pendingDeletion, pending);
+        expect(reads, 2);
+        expect(client.openCount, 2);
+      });
+    }
 
     test('a failed GET is not retained: a later identical GET issues a new request that can succeed', () async {
       final url = Uri.parse('http://pool-http-fake.invalid/get-fails-then-succeeds');

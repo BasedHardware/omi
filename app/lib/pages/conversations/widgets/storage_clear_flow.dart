@@ -1,12 +1,62 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/conversations/widgets/offline_sync_storage_sheet.dart';
+import 'package:omi/providers/device_provider.dart';
 
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
+
+/// Open the chooser without preselecting a clear, even when recording is blocked.
+Future<void> showManageStorageSheet(BuildContext context) {
+  final provider = context.read<SyncProvider>();
+  final device = context.read<DeviceProvider?>();
+  final owner = SharedPreferencesUtil().uid;
+  bool current() => context.mounted && SharedPreferencesUtil().uid == owner && context.read<SyncProvider>() == provider;
+
+  return showOfflineSyncStorageSheet(
+    context: context,
+    builder: (sheetContext) => ListenableBuilder(
+      listenable: provider,
+      builder: (_, __) {
+        if (!current()) return const SizedBox.shrink();
+        final amounts = provider.storageAmounts;
+        final history = provider.syncedHistory;
+        if (history != null && history.active && history.summary == null && !history.summaryFailed) {
+          return const OmiSpinner();
+        }
+        Future<void> clear(StorageClearScope scope) async {
+          Navigator.of(sheetContext).pop(); // omi-ux-allow: pop-before-await -- closes only the chooser
+          if (!current()) return;
+          await runStorageClear(
+            context: context,
+            provider: provider,
+            scope: scope,
+            amounts: amounts,
+            firmwareVersion: device?.currentFirmwareVersion,
+            afterClear: device?.refreshRingStorageStatus,
+            stillCurrent: current,
+          );
+        }
+
+        return OfflineSyncStorageSheet(
+          amounts: amounts,
+          onFreeUpSpace: () => clear(StorageClearScope.uploaded),
+          onDeletePendingOnPhone: () => clear(StorageClearScope.notUploadedPhone),
+          onDeletePendingOnOmi: () => clear(StorageClearScope.notUploadedOmi),
+          onDeleteSavedBackups: () => clear(StorageClearScope.savedBackups),
+          onDeleteAll: () => clear(StorageClearScope.all),
+        );
+      },
+    ),
+  );
+}
 
 /// Confirm, run and report one Manage Storage clear.
 ///
@@ -21,13 +71,14 @@ Future<void> runStorageClear({
   required StorageAmounts amounts,
   String? firmwareVersion,
   Future<void> Function()? afterClear,
+  bool Function()? stillCurrent,
 }) async {
   final l = context.l10n;
   String dur(int seconds) => OmiDuration.compact(seconds, l);
   final (title, message, confirmLabel) = switch (scope) {
     StorageClearScope.uploaded => (
         l.storageFreeUpTitle(dur(amounts.uploadedSeconds)),
-        l.storageFreeUpMessage,
+        l.thisCannotBeUndone,
         l.storageFreeUpSpace,
       ),
     StorageClearScope.notUploadedPhone => (
@@ -48,9 +99,9 @@ Future<void> runStorageClear({
     StorageClearScope.all => (
         l.storageDeleteAllTitle(dur(amounts.allSeconds)),
         [
-          amounts.unuploadedCount > 0
-              ? l.storageDeleteAllMessage(dur(amounts.unuploadedSeconds))
-              : l.storageDeleteAllUploadedMessage,
+          // A synced job or today's cloud setting says nothing about other copies of these recordings.
+          if (amounts.unuploadedCount < amounts.allCount) l.thisCannotBeUndone,
+          if (amounts.unuploadedCount > 0) l.storageDeleteAllMessage(dur(amounts.unuploadedSeconds)),
           // Backups are not "not uploaded", but a gap on-device transcription missed goes with them.
           if (amounts.savedBackupCount > 0) l.storageDeleteAllBackupsNote(dur(amounts.savedBackupSeconds)),
         ].join('\n\n'),
@@ -64,7 +115,7 @@ Future<void> runStorageClear({
     confirmLabel: confirmLabel,
     destructive: true,
   );
-  if (!confirmed || !context.mounted) return;
+  if (!confirmed || !context.mounted || stillCurrent?.call() == false) return;
 
   final progress = ValueNotifier(StorageClearProgress(
       scope == StorageClearScope.uploaded ? StorageClearPhase.deleting : StorageClearPhase.stopping));
@@ -121,7 +172,7 @@ void showStorageClearOutcome(BuildContext context, StorageClearOutcome outcome) 
     if (outcome.failed) OmiFeedback.error(context, l.storageClearFailed);
     return;
   }
-  if (outcome.remainingCount == 0) {
+  if (outcome.complete) {
     OmiFeedback.confirm(context, l.storageClearDone(dur(outcome.targetSeconds)));
   } else if (outcome.failed && outcome.deletedSeconds == 0) {
     // Sync would not stop, or a store refused: nothing was tried on the Omi,

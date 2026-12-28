@@ -47,8 +47,9 @@ class HttpPoolManager {
   final VoidCallback? _onTransportFailure;
   bool _disposed = false;
 
-  // GET deduplication: URL -> pending future
-  final Map<String, Future<http.Response>> _pendingGets = {};
+  /// Reads now running, by the sign-in that sent them and their address. An
+  /// address alone names no reader: most are the same for every account.
+  final Map<(String?, String), Future<http.Response>> _pendingGets = {};
 
   /// A retired pool is force-closed after this. It outlasts every bounded
   /// request through the pool (an upload waits up to 5 min for headers and
@@ -157,11 +158,11 @@ class HttpPoolManager {
   }) async {
     final sample = requestBuilder();
     final isGet = sample.method == 'GET';
-    final url = sample.url.toString();
+    final read = (sample.headers['Authorization'], sample.url.toString());
 
     // Deduplicate GET requests
-    if (isGet && _pendingGets.containsKey(url)) {
-      return _pendingGets[url]!;
+    if (isGet && _pendingGets.containsKey(read)) {
+      return _pendingGets[read]!;
     }
 
     final future = _pool.withResource(() async {
@@ -172,9 +173,9 @@ class HttpPoolManager {
       // Share the cleanup future with callers so request failures cannot escape
       // through a second, unobserved future (even when the caller catches them).
       final tracked = future.whenComplete(() {
-        _pendingGets.remove(url);
+        _pendingGets.remove(read);
       });
-      _pendingGets[url] = tracked;
+      _pendingGets[read] = tracked;
       return tracked;
     }
     return future;

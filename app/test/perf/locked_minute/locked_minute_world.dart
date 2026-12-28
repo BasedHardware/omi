@@ -28,6 +28,7 @@ import 'package:omi/services/devices/connectors/device_connection.dart' show Rin
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/sockets/pure_socket.dart' show PureSocketStatus;
+import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/services/wals/batch_ring_proof.dart' show BatchLiveContext;
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
@@ -47,6 +48,7 @@ import 'package:omi/utils/wal_file_manager.dart';
 
 import '../../../integration_test/perf/heavy_fixture.dart';
 import '../../support/capture/capture_replay_world.dart';
+import '../../support/capture/pendant_frame_ledger.dart';
 import '../../support/capture/scripted_device_connection.dart';
 import '../../support/capture/virtual_capture_time.dart';
 import '../../support/live_preview_fakes.dart';
@@ -189,6 +191,7 @@ Future<LockedMinuteRun> _run(
   SharedPreferencesStorePlatform.instance = _CountingPreferences(SharedPreferencesStorePlatform.instance, counts);
   router.scheduler = world.scheduler;
   world.scheduler.onFire = (timer) => counts.fire(timer.site ?? timer.label);
+  SyncHealthWatchdog.instance.resetForTesting();
   _observeWorkers(counts);
   AnalyticsManager.resetForTesting();
   AnalyticsManager.configure(_CountingAnalytics());
@@ -199,6 +202,7 @@ Future<LockedMinuteRun> _run(
   final visibility = ValueNotifier(const ListenClientStateSnapshot(foreground: true, transcriptVisible: false));
   final phone = world.wal.syncs.phone;
   if (standardBatch) ListenClientState.instance.resetForTest();
+  final vadReady = Completer<void>();
   final batch = standardBatch
       ? MobileStandardBatch(
           buffer: _CountingBatchBuffer(
@@ -222,7 +226,10 @@ Future<LockedMinuteRun> _run(
             },
             openWriter: (file) => _CountingRandomAccessFile(file.openSync(mode: FileMode.append), counts),
           ),
-          loadVad: () async => _SpeechVad(),
+          loadVad: () async {
+            await vadReady.future;
+            return _SpeechVad();
+          },
           hasCommittedIndexedEndPrefix: phone.hasCommittedIndexedEndPrefix,
           freeDiskBytes: () async => 1 << 40,
           visibility: ListenClientState.instance,
@@ -267,29 +274,58 @@ Future<LockedMinuteRun> _run(
       return world.coordinator.wake(WakeTrigger.parkedUplinkBurst);
     };
 
+    // File, isolate and SQLite work runs in real time. Finish what this virtual second started before the
+    // next one begins, or a slow machine coalesces timers and saves that a fast one does not, and the two
+    // history sizes no longer do comparable work.
+    Future<void> finishRealIo() async {
+      for (var round = 0; round < 3; round++) {
+        await phone.testQueueWalIo(Future.value());
+        await batch.buffer.pending;
+        await batch.buffer.rescanIdle;
+        await WalFileManager.indexIdleForTesting();
+        await world.settle();
+      }
+    }
+
     var seq = 0;
     Future<void> stream(Duration span, void Function(int second) afterSecond) async {
       for (var second = 0; second < span.inSeconds; second++) {
         for (var i = 0; i < packetsPerSecond; i++) {
           final n = seq++;
-          link.emitRawAudio([n & 0xFF, (n >> 8) & 0xFF, 0, ...List<int>.filled(80, 7)]);
+          link.emitRawAudio(SimulatedPendant.packetFor(n));
           // Packets arrive 20 ms apart: let the batch lane's VAD queue (32 deep) drain as it would.
           if (standardBatch && i % 8 == 7) await Future<void>.delayed(Duration.zero);
         }
+        // Keep publications and their checkpoint timers on the tick that
+        // started them. Advancing simulated time during a disk write moves
+        // a real checkpoint across the measurement boundary.
+        if (standardBatch) {
+          await batch.pendingInference;
+          await batch.buffer.pending;
+          await batch.buffer.rescanIdle;
+        }
+        await phone.testWalIoQuiescent;
+        await world.settle();
         await world.elapse(const Duration(seconds: 1));
+        await finishRealIo();
         if (standardBatch) {
           grants.answer(world);
           await world.settle();
         }
+        // The custody timer queues a SQLite write without returning its Future.
+        // Finish it before virtual time can reach the next pendant drain.
+        await PendantRingCustody.shared.pendingCheckpointWritesForTesting;
         afterSecond(second + 1);
       }
     }
 
     if (standardBatch) {
-      // The first client-state reply can admit the journal after one second, before
-      // the explicit ready message at five seconds.
+      // An earlier client-state reply may start loading. Admit frames only
+      // after the same five seconds of packets for both history sizes.
       const beforeGrant = Duration(seconds: 5);
       await stream(beforeGrant, (_) {});
+      expect(batch.eligible, isFalse);
+      vadReady.complete();
       expect(world.localPreviewRequests.last, isTrue, reason: 'The batch socket must request local preview');
       world.socket!.emitServerMessage(_batchGrant);
       await world.settle();
@@ -301,11 +337,14 @@ Future<LockedMinuteRun> _run(
       await stream(foreground, (_) {});
     }
     // Lock: what the platform sends when the screen turns off.
+    final firstLocked = seq;
     counts.reset(world, standardBatch ? lockedMinuteBatchCounters : lockedMinuteCounters);
     _stepLifecycle(binding, AppLifecycleState.paused);
     if (standardBatch) ListenClientState.instance.onLifecycle(AppLifecycleState.paused);
     world.coordinator.setForeground(false);
     visibility.value = const ListenClientStateSnapshot(foreground: false, transcriptVisible: false);
+    await phone.testWalIoQuiescent;
+    await PendantRingCustody.shared.pendingCheckpointWritesForTesting;
     final framesBefore = await _walFrames(world);
     int? parkedAt;
     await stream(locked, (second) {
@@ -327,6 +366,13 @@ Future<LockedMinuteRun> _run(
     }
     counts.scenario['wal_frames_written'] = await _walFrames(world) - framesBefore;
     if (standardBatch) counts.scenario['batch_frames_appended'] = counts.counters['batch_appends'] ?? 0;
+    // The workload is over. Close both writers before auditing the final
+    // partial files. Do not attach an upload observer to the measured path.
+    if (standardBatch) await batch.finishRecording();
+    await phone.finalizeCurrentSession();
+    await world.settle();
+    final ids = PendantFrameLedger.frameIdsOnDisk(temp);
+    counts.scenario['unique_locked_frames_on_disk'] = ids.where((id) => id >= firstLocked && id < seq).length;
     return LockedMinuteRun(
         syncedHistory, Map.of(counts.counters), Map.of(counts.timerSites), Map.of(counts.scenario), locked.inSeconds,
         batchSyncSites: Map.of(counts.batchSyncSites), listingSites: Map.of(counts.listingSites));

@@ -11,6 +11,7 @@ import 'package:omi/backend/http/api/apps.dart' as apps_api;
 import 'package:omi/backend/http/api/notifications.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
+import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/services/account_deletion_data.dart';
 import 'package:omi/env/env.dart';
@@ -21,8 +22,10 @@ import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
+import 'package:omi/utils/auth/settle_deleted_account.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -50,7 +53,10 @@ Future<ProviderLinkResult?> completeProviderLinkAndMigrate({
 }
 
 class AuthenticationProvider extends BaseProvider {
-  FirebaseAuth get _auth => FirebaseAuth.instance;
+  FirebaseAuth get _auth => firebaseAuth;
+
+  @visibleForTesting
+  FirebaseAuth get firebaseAuth => FirebaseAuth.instance;
 
   User? user;
   String? authToken;
@@ -76,36 +82,59 @@ class AuthenticationProvider extends BaseProvider {
 
   static const _pendingDeletionUidsKey = 'pendingDeletionOwnerUids';
   String _startupUid = '';
-  String? _deletionStatusUid;
-  Future<ApiResult<AccountDeletionStatus>>? _deletionStatus;
+  AccountDeletionChecks? _deletionChecks;
 
   Future<ApiResult<AccountDeletionStatus>> checkAccountDeletion({bool refresh = false}) {
-    final uid = _auth.currentUser?.uid;
-    if (refresh || uid != _deletionStatusUid || _deletionStatus == null) {
-      _deletionStatusUid = uid;
-      _deletionStatus = _readDeletionStatusForOwner(uid);
+    final uid = _auth.currentUser?.uid ?? '';
+    var checks = _deletionChecks;
+    if (checks == null || checks.uid != uid) {
+      checks = _deletionChecks = AccountDeletionChecks(
+        uid,
+        isCurrent: (checks) => identical(checks, _deletionChecks) && (_auth.currentUser?.uid ?? '') == uid,
+        onAnswer: (answer, {required repeated}) async {
+          final prefs = SharedPreferencesUtil();
+          final pending = prefs.getStringList(_pendingDeletionUidsKey).toSet();
+          final changed = opensAccount(answer) ? pending.remove(uid) : pending.add(uid);
+          if (changed) await prefs.saveStringList(_pendingDeletionUidsKey, pending.toList());
+          if (const {AccountStanding.active, AccountStanding.billingFailed}.contains(answer.standing)) {
+            // No longer being deleted, so it was restored: an answer to an earlier request to delete it is out of date.
+            if (changed) AuthService.instance.accountReturned(uid);
+            await dropPutOffDeletion(uid);
+          }
+          await settleDeletedAccount(uid, answer.standing);
+          // The account screen may already be open with an earlier answer. It opens the account only once settled.
+          if (repeated && hasListeners) notifyListeners();
+        },
+      );
     }
-    return _deletionStatus!;
+    return checks.latest(() => _readDeletionStatusForOwner(uid), refresh: refresh);
   }
 
-  Future<ApiResult<AccountDeletionStatus>> _readDeletionStatusForOwner(String? uid) async {
-    if (uid == null || uid.isEmpty) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
-    final prefs = SharedPreferencesUtil();
-    final result = await readAccountDeletionForSignIn(
-      allowCachedOfflineAccount: canUseCachedAccountOffline(
-        uid: uid,
-        startupUid: _startupUid,
-        pendingUid: prefs.getStringList(_pendingDeletionUidsKey).contains(uid) ? uid : '',
-        onboardingCompleted: prefs.onboardingCompleted,
-      ),
-    );
-    if (_auth.currentUser?.uid != uid) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
-    if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
-      final pending = prefs.getStringList(_pendingDeletionUidsKey).toSet();
-      final changed = data.pendingDeletion ? pending.add(uid) : pending.remove(uid);
-      if (changed) await prefs.saveStringList(_pendingDeletionUidsKey, pending.toList());
+  Future<({ApiResult<AccountDeletionStatus> result, bool answered})> _readDeletionStatusForOwner(String uid) async {
+    if (uid.isEmpty) {
+      const signedOut = ApiFailure<AccountDeletionStatus>(ApiProblem(ApiProblemKind.authTerminal));
+      return (result: signedOut, answered: false);
     }
-    return result;
+    final prefs = SharedPreferencesUtil();
+    final auth = AuthService.instance;
+    var assumed = false;
+    final result = await readForSettledSession(
+      read: () => readAccountDeletionForSignIn(
+        allowCachedOfflineAccount: canUseCachedAccountOffline(
+          uid: uid,
+          startupUid: _startupUid,
+          pendingUid: prefs.getStringList(_pendingDeletionUidsKey).contains(uid) ? uid : '',
+          onboardingCompleted: prefs.onboardingCompleted,
+        ),
+        fallback: (event) {
+          assumed = event.reason == ApiFallbackReason.offline;
+          recordFallback(event);
+        },
+      ),
+      session: () => auth.captureSessionSnapshot(expectedUid: uid),
+      isCurrent: auth.isSessionSnapshotCurrent,
+    );
+    return (result: result, answered: result is ApiSuccess<AccountDeletionStatus> && !assumed);
   }
 
   /// The email and given name to cache for [uid]. Firebase often has no display name (Sign in with Apple
@@ -144,10 +173,7 @@ class AuthenticationProvider extends BaseProvider {
           'DEBUG AuthProvider: authStateChanges fired - user=${user?.uid}, isAnonymous=${user?.isAnonymous}',
         );
         this.user = user;
-        if (user == null) {
-          _deletionStatus = null;
-          _deletionStatusUid = null;
-        }
+        if (user?.uid != _deletionChecks?.uid) _deletionChecks = null;
         // Only update SharedPreferences if Firebase has a user
         // Don't clear cached credentials - allows fallback for dev builds
         if (user != null) {
@@ -395,7 +421,7 @@ class AuthenticationProvider extends BaseProvider {
       }
       final deletion = await checkAccountDeletion(refresh: true);
       if (_auth.currentUser?.uid != newUid) return;
-      if (deletion case ApiSuccess<AccountDeletionStatus>(data: final status) when !status.pendingDeletion) {
+      if (deletion case ApiSuccess<AccountDeletionStatus>(data: final status) when opensAccount(status)) {
         NotificationService.instance.saveNotificationToken();
         try {
           final timeZone = (await FlutterTimezone.getLocalTimezone()).identifier;

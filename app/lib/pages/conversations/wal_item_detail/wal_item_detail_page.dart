@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/models/playback_state.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals.dart';
+import 'package:omi/services/wals/ring_storage_sync.dart' show RingAudioNotSaved;
 import 'package:omi/utils/device.dart';
 import 'package:omi/widgets/waveform_section.dart';
 import 'package:omi/ui/ui.dart';
@@ -498,6 +499,9 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
         _showConfirm(context.l10n.transferCompleteMessage);
         Navigator.of(context).pop();
       }
+    } on RingAudioNotSaved {
+      // The storage alert also reaches transfers started in the background.
+      return;
     } catch (e) {
       if (mounted) {
         _showError(context.l10n.transferFailedMessage(readableError(e)));
