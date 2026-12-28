@@ -195,7 +195,11 @@ def cancel_legacy_upload(
         return (
             CancelResult(Outcome.CANCELLED, erasure='pending') if isinstance(error, OriginalsUnproven) else unfinished
         )
-    logger.info('event=sync_owner_cancel lane=legacy outcome=cancelled erasure=complete holds=%d', len(hold_ids))
+    # Every upload here waited for the allowance, and the app also cancels those by itself.
+    logger.info(
+        'event=sync_owner_cancel lane=legacy outcome=cancelled erasure=complete asked_by=unknown holds=%d',
+        len(hold_ids),
+    )
     return CancelResult(Outcome.CANCELLED, erasure='complete')
 
 

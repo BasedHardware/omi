@@ -92,10 +92,34 @@ def upload(lane):
             assert source.get().to_dict()['segment_id'] == batch.ids[index]
             source.update({'expires_at': datetime.now(timezone.utc) + timedelta(days=45)})
 
+    def left_alone(batch, **kwargs):
+        """409: nothing of the upload was stopped, erased or recorded."""
+
+        def rows():
+            stored = [projections.ref(table, sid) for table in ('jobs', 'results') for sid in batch.ids]
+            stored += [projections.ref('intakes', batch.binding.job_id), batch.ledger]
+            return [ref.get().to_dict() for ref in stored]
+
+        before, erased = rows(), (list(objects.deleted), list(objects.archives))
+        assert cancel(batch, **kwargs).outcome is Outcome.IN_PROGRESS
+        return rows() == before and (objects.deleted, objects.archives) == erased
+
     def requeue(batch, index):
         """Put a leased unit back in the owner's queue: it is waiting, not running."""
         sid = batch.ids[index]
         assert lane.queue.defer(sid, batch.leases[sid].token, 1, retry_after=1, held_reason='retry')
+
+    def lease_again(batch, *indexes):
+        """Waiting units go back to the queue, and a machine takes them. One pull need not hand out all of them."""
+        waiting = {batch.ids[index] for index in indexes}
+        assert lane.queue.recover(100) == len(waiting)
+        for _ in range(240):
+            taken = {lease.item.segment_id: lease for lease in lane.queue.pull(100, 32)}
+            batch.leases.update(taken)
+            waiting -= taken.keys()
+            if not waiting:
+                return
+        raise AssertionError(f'{len(waiting)} units were not handed out')
 
     return SimpleNamespace(**locals())
 
@@ -328,26 +352,20 @@ def test_a_sibling_file_goes_back_to_the_phone_only_when_its_text_is_recognised(
     lane.finish(batch, 0)
     lane.projector.project(batch.ids[0])
     upload.date_source_row(batch)
-    assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS  # the other piece is still being transcribed
-    assert upload.poll(batch)['reason_code'] == 'batch_unit_held'
-    lane.finish(batch, 1)
-    lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
-    if reuse_keys:  # A silent piece owns its source file too; the erased one must give it up.
-        erased_key = upload.row('jobs', batch.ids[1])['source_reuse_key']
-        upload.projections.ref('projections', f'source-{erased_key}').set({'segment_id': batch.ids[1]})
+    assert upload.left_alone(batch)  # the other piece is still being transcribed
+    upload.requeue(batch, 1)
+    if not reuse_keys:
+        assert upload.left_alone(batch)
+        return
+    # A silent piece owns its source file too; the erased one must give it up.
+    erased_key = upload.row('jobs', batch.ids[1])['source_reuse_key']
+    upload.projections.ref('projections', f'source-{erased_key}').set({'segment_id': batch.ids[1]})
     assert upload.cancel(batch).outcome is Outcome.ALREADY_PROCESSED
     answer = upload.poll(batch)
-    if reuse_keys:
-        assert upload.row('projections', f'source-{erased_key}') is None
-        assert (answer['status'], answer['reason_code']) == ('failed', 'owner_cancelled')
-        key = upload.row('jobs', batch.ids[0])['source_reuse_key']
-        assert upload.row('projections', f'source-{key}')['segment_id'] == batch.ids[0]
-    else:
-        assert (answer['status'], answer['reason_code']) == ('processing', 'batch_unit_held')
-        # The upload closes, but its handle never expires into a 404 while the phone holds the file.
-        lane.projector.project(batch.ids[0])
-        assert batch.ledger.get().to_dict()['status'] == 'completed'
-        assert 'expires_at' not in upload.row('intakes', batch.binding.job_id)
+    assert upload.row('projections', f'source-{erased_key}') is None
+    assert (answer['status'], answer['reason_code']) == ('failed', 'owner_cancelled')
+    key = upload.row('jobs', batch.ids[0])['source_reuse_key']
+    assert upload.row('projections', f'source-{key}')['segment_id'] == batch.ids[0]
 
 
 def test_the_source_file_row_of_another_piece_stays(lane, upload):
@@ -357,6 +375,7 @@ def test_the_source_file_row_of_another_piece_stays(lane, upload):
     upload.projections.ref('projections', f'source-{key}').set({'segment_id': 'another-piece'})
     lane.finish(batch, 0)
     lane.projector.project(batch.ids[0])
+    upload.date_source_row(batch)
     upload.requeue(batch, 1)
     assert upload.cancel(batch).outcome is Outcome.ALREADY_PROCESSED
     assert upload.row('jobs', batch.ids[1]) is None
@@ -416,24 +435,21 @@ def purge_conversation(lane, conversation_id):
     purge_batch_owner(lane.uid, delete_uri=lambda uid, uri: None, **options)
 
 
-@pytest.mark.parametrize('reuse_keys', [True, False])
 @pytest.mark.parametrize('when', ['request open', 'request settled'])
-def test_the_speech_of_a_deleted_conversation_is_not_sent_again(lane, upload, when, reuse_keys):
-    batch = upload.seed(('sibling', 'deleted'), files=2, reuse_keys=reuse_keys)
+def test_the_speech_of_a_deleted_conversation_is_not_sent_again(lane, upload, when):
+    batch = upload.seed(('sibling', 'deleted'), files=2, reuse_keys=True)
     lane.finish(batch, 0)
     lane.projector.project(batch.ids[0])
     upload.date_source_row(batch)
+    upload.requeue(batch, 1)
     if when == 'request settled':
-        upload.requeue(batch, 1)
         assert upload.cancel(batch).outcome is Outcome.ALREADY_PROCESSED
-        assert upload.poll(batch)['status'] == ('failed' if reuse_keys else 'processing')
-        delete_conversation(lane)
+        assert upload.poll(batch)['status'] == 'failed'
     else:
-        assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS  # its recording is still being transcribed
-        delete_conversation(lane)
-        assert upload.row('intakes', batch.binding.job_id)['segment_ids'] == [batch.ids[1]]
-        lane.finish(batch, 1)
-        lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
+        upload.objects.fail = 1
+        assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS
+        assert upload.poll(batch)['status'] == 'processing'
+    delete_conversation(lane)
     last = upload.cancel(batch)
     assert (last.outcome, last.conversation_ids) == (Outcome.ALREADY_PROCESSED, ())
     assert upload.poll(batch)['status'] == 'processing' and text_of(lane) == []
@@ -442,7 +458,7 @@ def test_the_speech_of_a_deleted_conversation_is_not_sent_again(lane, upload, wh
 @pytest.mark.parametrize('merged', [False, True])
 def test_a_request_outlives_the_last_unit_of_its_upload(lane, upload, monkeypatch, merged):
     """The request then erases the original of the deleted text. A merge keeps the text, so its original stays."""
-    batch = upload.seed(('long',), duration_seconds=310, files=2)
+    batch = upload.seed(('long',), duration_seconds=310)
     handle, original = batch.binding.job_id, f'raw-mobile-batch/{lane.uid}/omi_opus_16000_1_1000.bin/digest.bin'
     upload.projections.ref('intakes', handle).update({'raw_capture_paths': [original]})
     stop_between_two_parts(lane, batch, monkeypatch)
@@ -477,36 +493,9 @@ def test_a_stored_transcript_that_waits_its_turn_is_never_published(lane, upload
         assert upload.cancel(batch).erasure == 'complete' and upload.row('jobs', batch.ids[0]) is None
 
 
-@pytest.mark.parametrize('name', ['a-again', 'z-again'])
-def test_a_sibling_sent_again_is_published_once_while_its_old_piece_still_runs(lane, upload, name):
-    """One recording of the upload is deleted. A second phone sends the other before the server is done with it.
-
-    Both copies start at the same moment, so their ids decide which one the server takes first.
-    """
-    old = upload.seed(('sibling', 'deleted'), files=2, reuse_keys=True)
-    assert upload.cancel(old).outcome is Outcome.IN_PROGRESS
-    assert upload.poll(old)['reason_code'] == 'batch_unit_held'  # the first phone waits
-    new = upload.seed((name,))
-    key = upload.row('jobs', old.ids[0])['source_reuse_key']
-    upload.projections.ref('jobs', new.ids[0]).update({'source_reuse_key': key})
-    lane.finish(old, 0)
-    lane.finish(old, 1)
-    lane.finish(new)
-    for _ in range(3):
-        lane.merge.commit_next(lane.uid, 3)
-    lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
-    assert len(text_of(lane)) == 1
-    assert upload.row('projections', f'source-{key}')['segment_id'] == new.ids[0]
-    assert new.ledger.get().to_dict()['status'] == 'completed'
-    assert upload.cancel(old).erasure == 'complete'
-    assert upload.row('projections', f'source-{key}')['segment_id'] == new.ids[0]
-    assert len(text_of(lane)) == 1
-
-
 @pytest.mark.parametrize('again', ['legal hold', 'storage fails'])
-@pytest.mark.parametrize('files', [1, 2])
-def test_an_open_request_keeps_no_end_date_that_completion_set_after_it(lane, upload, files, again):
-    batch = upload.seed(('runs',), files=files)
+def test_an_open_request_keeps_no_end_date_that_completion_set_after_it(lane, upload, again):
+    batch = upload.seed(('runs',))
     handle, sid = batch.binding.job_id, batch.ids[0]
     upload.cancel(batch, erase=again != 'legal hold')
     lane.finish(batch, 0)
@@ -584,13 +573,20 @@ def originals(lane, upload, monkeypatch):
     return SimpleNamespace(blobs=blobs, objects=objects, add=add, follow_up=follow_up)
 
 
+def file_under(lane, originals, batch, conversations):
+    row = archive_links.pending(lane.client, lane.uid, batch.binding.content_id)
+    row.update({'ids': conversations, 'state': 'ready', 'partial': True, 'offset': 0})
+    originals.follow_up(batch)
+    assert all(archive_links.FINAL in blob.metadata for blob in originals.blobs.values())
+
+
 def drain(lane, batch):
     lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
     lane.projector.project(batch.ids[0])
 
 
 @pytest.mark.parametrize('follow_up', [True, False])
-@pytest.mark.parametrize('why', ['the other piece ran', 'storage failed', 'the upload was filed before'])
+@pytest.mark.parametrize('why', ['storage failed', 'the upload was filed before'])
 def test_the_original_of_the_deleted_recording_goes_although_the_whole_upload_is_filed(
     lane, upload, originals, why, follow_up
 ):
@@ -598,15 +594,11 @@ def test_the_original_of_the_deleted_recording_goes_although_the_whole_upload_is
     kept, deleted = originals.add(batch)
     lane.finish(batch, 0)
     lane.projector.project(batch.ids[0])
-    if why == 'the other piece ran':
+    upload.date_source_row(batch)
+    upload.requeue(batch, 1)
+    if why == 'storage failed':
+        originals.objects.fail = 1
         assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS
-        lane.finish(batch, 1)
-    else:
-        upload.requeue(batch, 1)
-        if why == 'storage failed':
-            originals.objects.fail = 1
-            assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS
-    if why != 'the upload was filed before':
         drain(lane, batch)
     if follow_up:
         originals.follow_up(batch)
@@ -627,26 +619,6 @@ def send_again(lane, upload, key):
     lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
 
 
-def test_words_deleted_before_the_request_do_not_come_back(lane, upload, originals):
-    """The recording had joined an earlier conversation, so nothing but the upload itself says that its text is gone."""
-    earlier = upload.seed(('earlier',), capture_at=950.0)
-    lane.finish(earlier)
-    lane.projector.project(earlier.ids[0])
-    batch = upload.seed(('kept', 'deleted'), files=2, reuse_keys=True, capture_at=1000.0)
-    originals.add(batch)
-    lane.finish(batch, 0)
-    lane.projector.project(batch.ids[0])
-    assert len(active_rows(lane)) == 1 and len(text_of(lane)) == 2
-    upload.requeue(batch, 1)
-    delete_conversation(lane)
-    assert upload.row('intakes', batch.binding.job_id)['segment_ids'] == [batch.ids[1]]
-    for _ in range(2):
-        last = upload.cancel(batch)
-        assert (last.outcome, last.conversation_ids) == (Outcome.ALREADY_PROCESSED, ())
-        assert upload.poll(batch)['status'] == 'processing'  # ``failed`` would send the deleted words again
-    assert not originals.blobs
-
-
 class _Hours(float):
     """The recordings of an upload this far apart get a conversation each."""
 
@@ -654,9 +626,51 @@ class _Hours(float):
         return float(self) + other * 480
 
 
+@pytest.mark.parametrize('waits', [True, False])
+def test_words_deleted_before_the_request_do_not_come_back(lane, upload, originals, waits):
+    """The recording had joined an earlier conversation, so nothing but the upload itself says that its text is gone.
+
+    The owner deleted that conversation, then one of the upload's other two recordings on the phone.
+    """
+    earlier = upload.seed(('earlier',), capture_at=950.0)
+    lane.finish(earlier)
+    lane.projector.project(earlier.ids[0])
+    batch = upload.seed(('gone', 'second', 'third'), files=3, reuse_keys=True, capture_at=_Hours(1000.0))
+    paths = originals.add(batch)
+    lane.finish(batch, 0)
+    lane.projector.project(batch.ids[0])
+    assert len(active_rows(lane)) == 1 and len(text_of(lane)) == 2
+    upload.date_source_row(batch)
+    if waits:
+        upload.requeue(batch, 1)
+        upload.requeue(batch, 2)
+    delete_conversation(lane)
+    assert upload.row('intakes', batch.binding.job_id)['segment_ids'] == list(batch.ids[1:])
+    for _ in range(2):
+        assert upload.left_alone(batch)
+        assert upload.poll(batch)['status'] != 'failed'  # that would send the deleted words again
+    assert sorted(originals.blobs) == sorted(paths)
+
+    # The phone sends its upload again: it is still the same one, and the deleted recording is not read again.
+    content = batch.binding.content_id
+    claim = claim_sync_content(lane.uid, content, 'another-job', 'fresh', firestore_client=lane.client)
+    assert claim['outcome'] != 'claimed' and upload.row('jobs', batch.ids[0]) is None
+    if waits:
+        upload.lease_again(batch, 1, 2)
+    lane.finish(batch, 1)
+    lane.finish(batch, 2)
+    for _ in range(3):
+        lane.merge.commit_next(lane.uid, 3)
+    lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
+    left = sorted(row['id'] for row in active_rows(lane))
+    assert len(left) == len(text_of(lane)) == 2
+    last = upload.cancel(batch)
+    assert last.outcome is Outcome.ALREADY_PROCESSED and sorted(last.conversation_ids) == left
+
+
 @pytest.mark.parametrize('filed', [True, False])
-@pytest.mark.parametrize('purge', ['before the request', 'later', 'never'])
-def test_a_recording_that_is_deleted_after_its_conversation_leaves_the_text_of_another_one(
+@pytest.mark.parametrize('purge', [True, False])
+def test_a_conversation_deleted_while_the_request_waits_takes_its_original_and_no_other(
     lane, upload, originals, purge, filed
 ):
     batch = upload.seed(('gone', 'kept', 'waiting'), files=3, reuse_keys=True, capture_at=_Hours(1000.0))
@@ -669,18 +683,16 @@ def test_a_recording_that_is_deleted_after_its_conversation_leaves_the_text_of_a
     both = sorted(row['id'] for row in active_rows(lane))
     assert len(both) == 2
     if filed:
-        row = archive_links.pending(lane.client, lane.uid, batch.binding.content_id)
-        row.update({'ids': both, 'state': 'ready', 'partial': True, 'offset': 0})
-        originals.follow_up(batch)
-        assert all(archive_links.FINAL in blob.metadata for blob in originals.blobs.values())
+        file_under(lane, originals, batch, both)
+    upload.date_source_row(batch, 0)
+    upload.date_source_row(batch, 1)
+    upload.requeue(batch, 2)
+    originals.objects.fail = 1
+    assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS and len(originals.blobs) == 3
     lane.user.collection('conversations').document(conversation).set({'deleted': True}, merge=True)
     marker = lane.user.collection('deleted_conversations').document(conversation)
     marker.set({ERASES_VOICE_SAMPLES: False})
-    if purge == 'before the request':
-        purge_conversation(lane, conversation)
-    upload.requeue(batch, 2)
-    upload.cancel(batch)
-    if purge == 'later':
+    if purge:
         purge_conversation(lane, conversation)
     assert upload.cancel(batch).outcome is Outcome.ALREADY_PROCESSED
     assert set(originals.blobs) == {kept}
@@ -732,13 +744,15 @@ def test_the_original_of_a_recording_stays_while_half_of_its_words_do(lane, uplo
         lane.projector.project(batch.ids[1])
     both = [row['id'] for row in sorted(active_rows(lane), key=lambda row: row['started_at'])]
     assert len(both) == 2
-    row = archive_links.pending(lane.client, lane.uid, batch.binding.content_id)
-    row.update({'ids': both, 'state': 'ready', 'partial': True, 'offset': 0})
-    originals.follow_up(batch)
+    file_under(lane, originals, batch, both)
+    upload.date_source_row(batch, 0)
+    upload.date_source_row(batch, 1)
+    upload.requeue(batch, 2)
+    originals.objects.fail = 1
+    assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS
     lane.user.collection('conversations').document(both[deleted]).set({'deleted': True}, merge=True)
     lane.user.collection('deleted_conversations').document(both[deleted]).set({ERASES_VOICE_SAMPLES: False})
     purge_conversation(lane, both[deleted])
-    upload.requeue(batch, 2)
     for _ in range(2):
         assert upload.cancel(batch).outcome is Outcome.ALREADY_PROCESSED
     assert any(left in text for text in text_of(lane))
@@ -771,11 +785,12 @@ def test_a_piece_with_a_held_part_counts_as_deleted_before_the_purge(lane, uploa
     receipt = dict(upload.row('results', kept)['projection_parts']['0'])
     lane.projector.store.settle_deleted_output(kept, batch.binding, lane.clock(), receipt, part_index=0)
     assert upload.row('results', kept)['projection_state'] == 'quarantine_held'
-    for _ in range(2):
-        assert upload.cancel(batch).outcome is Outcome.ALREADY_PROCESSED
-        assert upload.poll(batch)['status'] == 'processing'  # ``failed`` would send the deleted words again
-    purge_conversation(lane, conversation)
-    assert upload.poll(batch)['status'] == 'processing' and text_of(lane) == []
+    for purged in (False, True):
+        if purged:
+            purge_conversation(lane, conversation)
+        assert upload.left_alone(batch)
+        assert upload.poll(batch)['status'] != 'failed'  # that would send the deleted words again
+    assert text_of(lane) == [] and len(originals.blobs) == 2
 
 
 @pytest.mark.parametrize('moment', ['nothing yet', 'a follow-up', 'half of the purge', 'after the answer'])
@@ -802,12 +817,15 @@ def test_a_deletion_counts_before_the_purge_of_the_conversation_is_done(lane, up
         lane.projector.store.settle_deleted_output(kept, binding, lane.clock(), dict(entry['projection']))
         assert upload.row('results', kept)['projection']['disposition'] == 'output_deleted'
     for _ in range(2):
-        last = upload.cancel(batch)
-        assert (last.outcome, last.conversation_ids) == (Outcome.ALREADY_PROCESSED, ())
-        assert upload.poll(batch)['status'] == 'processing'  # ``failed`` would send the deleted words again
+        if moment == 'after the answer':
+            last = upload.cancel(batch)
+            assert (last.outcome, last.conversation_ids) == (Outcome.ALREADY_PROCESSED, ())
+        else:
+            assert upload.left_alone(batch)
+        assert upload.poll(batch)['status'] != 'failed'  # that would send the deleted words again
     purge_conversation(lane, conversation)
     lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
-    assert upload.poll(batch)['status'] == 'processing' and text_of(lane) == []
+    assert upload.poll(batch)['status'] != 'failed' and text_of(lane) == []
 
 
 @pytest.mark.parametrize('ended', ['before the request', 'after the answer', None])
@@ -821,6 +839,8 @@ def test_a_recording_goes_back_only_while_its_source_row_stands(lane, upload, en
     upload.date_source_row(batch)
     if ended == 'before the request':
         source.delete()  # its end date: 45 days after the text was written
+        assert upload.left_alone(batch) and upload.poll(batch)['status'] != 'failed'
+        return
     assert upload.cancel(batch).outcome is Outcome.ALREADY_PROCESSED
     if ended == 'after the answer':
         source.delete()

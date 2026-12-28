@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import Any
 
+from config.sync_owner_cancel import OWNER_CANCEL_REQUESTED_FIELD, owner_cancelled
 from database.account_deletion_marker import account_deletion_firestore_client
 from database.support_actions import ActionContext, ActionRecord
 from utils.batch_pipeline.input_retention import artifact_missing
@@ -15,7 +16,13 @@ from utils.sync.stage import collection_name, current_stage
 MAX_UPLOADS = 10000
 MAX_PIECES = 20000
 _STATES = ('finished', 'waiting_at_gate', 'held', 'failed', 'processing', 'unknown')
-_RECEIPT_FIELDS = ('status', 'created_at', 'batch_pipeline.namespace', 'batch_pipeline.segment_ids')
+_RECEIPT_FIELDS = (
+    'status',
+    OWNER_CANCEL_REQUESTED_FIELD,
+    'created_at',
+    'batch_pipeline.namespace',
+    'batch_pipeline.segment_ids',
+)
 _JOB_FIELDS = (
     'owner_id',
     'state',
@@ -106,7 +113,7 @@ def status(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
     client = account_deletion_firestore_client()
     rows = list(_receipts(client, uid))
     truncated = len(rows) > MAX_UPLOADS
-    rows = [row for row in rows[:MAX_UPLOADS] if row.get('status') != 'owner_cancelled']
+    rows = [row for row in rows[:MAX_UPLOADS] if not owner_cancelled(row)]
     rows.sort(key=lambda row: row['created_at'], reverse=True)
     segments = [_segments(row, namespace) for row in rows]
     ids = list(dict.fromkeys(key for keys in segments for key in keys))

@@ -61,7 +61,7 @@ class FakeEraser:
         if entry is not None:  # A unit in the owner's order leaves an empty marker behind.
             self.store.rows['results', segment_id] = {'segment_id': segment_id, 'projection_state': 'erased'}
 
-    def erase_archives(self, uid, job_id, paths=(), keep=(), own=(), others=(), times=()):
+    def erase_archives(self, uid, job_id, paths=(), keep=(), own=()):
         if self.fail_archives:
             self.fail_archives -= 1
             raise RuntimeError('archive listing unavailable')
@@ -277,6 +277,7 @@ def test_a_piece_that_waits_without_a_worker_is_stopped_at_once(state, extra):
         ('leased', {'token': 'worker', 'lease_until': 220.0}),
         ('result_ready', {'merge_pending': False}),
         ('provider_pending', {'token': 'worker'}),
+        ('retry', {'token': 'stopped-dec26'}),  # the mark counts on a stopped piece only
         ('privacy_blocked', {'merge_pending': False, 'token': 'another-operator'}),
         ('provider_running', {}),
         ('record_pending', {}),

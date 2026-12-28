@@ -25,3 +25,11 @@ def owner_cancel_requested(row: Mapping[str, Any]) -> bool:
 def owner_cancelled(row: Mapping[str, Any]) -> bool:
     """The owner deleted this upload: under this receipt the same bytes are not admitted, acknowledged or redriven."""
     return row.get('status') == 'owner_cancelled' or owner_cancel_requested(row)
+
+
+# An operator stopped a unit that the owner had asked to delete, and left the erasure to the owner-cancel route.
+OPERATOR_STOP_TOKEN = 'stopped-dec26'
+
+
+def stopped_by_operator(job: Mapping[str, Any]) -> bool:
+    return job.get('state') == 'privacy_blocked' and job.get('token') == OPERATOR_STOP_TOKEN

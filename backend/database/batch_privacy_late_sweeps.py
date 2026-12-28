@@ -15,6 +15,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.base_client import _parse_batch_get  # pyright: ignore[reportPrivateUsage]
 from google.cloud.firestore_v1.field_path import FieldPath
 
+from config import sync_owner_cancel
 from database import legal_holds, rpc_deadline
 from database._client import get_data_plane_firestore_client
 from database.batch_account_authority_schema import (
@@ -597,6 +598,7 @@ def _head_state(client, namespace, uid, receipt) -> str:
     cleaned. Kept: the capture span stays transcribed.
     ``parked``: dead, quarantined, or committed without a retention deadline. The scan moves on;
     the receipt keeps a retry intent that dead-letters visibly if the job never settles.
+    ``stopped``: an operator stopped it. Handled like ``parked``, also by an unrestricted pass.
     ``live``: any other state; the intent waits 5 minutes.
     """
     retained = 'cleanup_after' in receipt or _already_cleaned(receipt, privacy_owner_key(uid))
@@ -609,7 +611,8 @@ def _head_state(client, namespace, uid, receipt) -> str:
         return 'finished' if retained else 'erase'
     state = data.get('state')
     if state == 'privacy_blocked':
-        return 'erase'
+        # Its owner asked to delete it, and their next request erases it (``owner_cancel``).
+        return 'stopped' if sync_owner_cancel.stopped_by_operator(data) else 'erase'
     if state == 'committed':
         return 'finished' if retained else 'parked'
     return 'parked' if state in PARKED_JOB_STATES else 'live'
@@ -716,19 +719,17 @@ def _run(client, event, now, origin=None, dead_heads_only=False):
                 changes = park({'execute_at': pending + PAGE_RETRY})
                 _advance(client, event.reference, authority, event, uid, reason, changes)
                 return 'waiting_for_upload'
+            head = _head_state(client, namespace, uid, receipt) if reason == 'recording_policy' else None
+            if head == 'stopped' or (dead_heads_only and head == 'parked'):
+                # Never park the owner's whole scan on one receipt, and never drop it.
+                error = PermanentSweepError('recording_job_parked')
+                return _receipt_failure(client, event, authority, uid, reason, now, snapshot, error, changed_at, origin)
             if dead_heads_only:
-                head = _head_state(client, namespace, uid, receipt)
                 if head == 'live':
                     # Wait until it is fenced or committed; acknowledging now would drop the obligation.
                     _advance(client, event.reference, authority, event, uid, reason, park({'execute_at': now + RETRY}))
                     POST_WINDOW_OPERATIONS.labels(reason, 'waiting_live').inc()
                     return 'waiting_for_head'
-                if head == 'parked':
-                    # Never park the owner's whole scan on one receipt, and never drop it.
-                    error = PermanentSweepError('recording_job_parked')
-                    return _receipt_failure(
-                        client, event, authority, uid, reason, now, snapshot, error, changed_at, origin
-                    )
                 if head == 'finished':
                     POST_WINDOW_OPERATIONS.labels(reason, 'skipped_finished').inc()
                     continue

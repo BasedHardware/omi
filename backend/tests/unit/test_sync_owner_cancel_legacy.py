@@ -129,7 +129,8 @@ def recovery_claim(store, hold_id, now, lease=1800):
     return store.run(commit)
 
 
-def test_held_legacy_upload_is_fenced_and_every_copy_erased():
+def test_held_legacy_upload_is_fenced_and_every_copy_erased(caplog):
+    caplog.set_level('INFO')
     store = MemoryLegacyStore()
     held_upload(store)
     eraser = FakeLegacyEraser(store)
@@ -148,6 +149,8 @@ def test_held_legacy_upload_is_fenced_and_every_copy_erased():
     again = FakeLegacyEraser(store)
     assert cancel(store, again, now=NOW + 5) == result
     assert store.rows == before and again.erased == [] and again.archives == []
+    # It waited for the allowance, so the app may have asked. The log counts the one erasure.
+    assert [' erasure=complete asked_by=unknown ' in line for line in caplog.messages if 'asked_by=' in line] == [True]
 
 
 def test_under_a_legal_hold_the_upload_is_stopped_and_erased_only_afterwards():
