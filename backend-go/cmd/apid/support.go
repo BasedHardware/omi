@@ -100,7 +100,7 @@ func (b *batch) configureRegistryAuth(ctx context.Context, auth apix.Authenticat
 			return err
 		}
 	}
-	b.configureMCPAuth(auth, names)
+	b.configureRouteAuth(auth, names)
 	if err := b.configureAuth(auth, project); err != nil {
 		return err
 	}

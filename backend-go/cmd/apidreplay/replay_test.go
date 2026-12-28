@@ -92,12 +92,14 @@ type outcome struct {
 	Body               any               `json:"body"`
 	SpeechObjectsAfter []string          `json:"speech_objects_after"`
 	FirestoreAfter     map[string]any    `json:"firestore_after"`
+	Effects            []any             `json:"effects"`
 	RedisChanged       map[string]any    `json:"redis_changed"`
 }
 
 // env is what a unit is built from: one emulator project and the test Redis, or an
 // unreachable one when the case has given.redis_down.
 type env struct {
+	Effects        []any
 	Project        string
 	Emulator       restEmulator
 	Raw            []byte
@@ -195,9 +197,10 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	docs.OnPrivacyCommits(privacywindow.New(served, clock.System{}, project, "").Invalidate)
 	emulator := restEmulator{base: "http://" + host, documents: "projects/" + project + "/databases/(default)/documents"}
 	emulator.seed(t, c.Given.Firestore)
+	globalKeys := seedAppKeys(t, rdb, uid, c)
 	seedReplayRedis(t, rdb, uid, project, c)
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{Project: project, Emulator: emulator, Raw: raw, historyPayload: c.Given.HistoryPayload, firebaseName: c.Given.FirebaseName, HistoryRule: c.Given.HistoryRule, IDSeed: c.Given.IDSeed, Objects: c.Given.Objects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), ProviderCall: onCall}
+	e := env{Effects: c.Then.Effects, Project: project, Emulator: emulator, Raw: raw, historyPayload: c.Given.HistoryPayload, firebaseName: c.Given.FirebaseName, HistoryRule: c.Given.HistoryRule, IDSeed: c.Given.IDSeed, Objects: c.Given.Objects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), ProviderCall: onCall}
 	configureProviders(t, e, c, uid, raw)
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
 	if supportCase(c.ID) || strings.HasPrefix(c.ID, "dream-cohort-") {
@@ -216,12 +219,16 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, redisBefore := emulator.dump(t), ownerKeys(ctx, t, rdb, uid)
+	before, redisBefore := emulator.dump(t), ownerKeys(ctx, t, rdb, uid, globalKeys...)
 	seedPublicMemories(t, rdb, uid, c, redisBefore)
 	started := clock.System{}.Now()
 	got := httptest.NewRecorder()
-	serve(kit.Handler(), got, request(t, c))
-	redisAfter := ownerKeys(ctx, t, rdb, uid)
+	req := request(t, c)
+	if strings.HasPrefix(c.ID, "app-notification-") || strings.HasPrefix(c.ID, "app-tasks-") {
+		req = integrationRequest(req)
+	}
+	serve(kit.Handler(), got, req)
+	redisAfter := ownerKeys(ctx, t, rdb, uid, globalKeys...)
 	if taskIntegrationCase(c.ID) {
 		oauthURLState(t, got, rdb, uid, c.ID, redisAfter)
 	}
@@ -230,6 +237,9 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	taskConnectionID(t, c.ID, uid, after, want)
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
+	if strings.HasPrefix(c.ID, "app-summary-") {
+		checkSummaryHeaders(t, got.Header(), want.Headers)
+	}
 	if want.SpeechObjectsAfter != nil {
 		names := []string{}
 		for key := range e.Objects {
@@ -267,6 +277,15 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		checkSignals(t, ctx, rdb, uid, redisAfter, want.RedisChanged)
 	}
 	redisDiff := redisChanges(t, redisBefore, redisAfter)
+	if strings.HasPrefix(c.ID, "app-notification-") {
+		for key, entry := range redisAfter {
+			old, persistent := asObject(redisBefore[key])["ttl"].(int64)
+			now, expiring := asObject(entry)["ttl"].(int64)
+			if persistent && old == -1 && expiring && now >= 0 {
+				redisDiff[key] = entry
+			}
+		}
+	}
 	if c.When.Path == "/v2/desktop/beta/breakglass" {
 		betaCacheJSON(t, redisDiff)
 	}

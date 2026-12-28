@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
+from .app_fixtures import configure_apps
 from .disconnect import disconnect_at
 from .emitters import chat_events, diagnostic_objects, fair_use_metrics
 from .providers import ProviderStub
@@ -190,7 +191,13 @@ def _redis_changed(run: Run):
     before = _redis_state(run.fake_redis)
 
     def finish():
-        written = redis_changes(before, _redis_state(run.fake_redis))
+        after = _redis_state(run.fake_redis)
+        written = redis_changes(before, after)
+        if run.case.get('unit') == 'app-notification':
+            # A full persistent bucket only acquires an expiry on refusal.
+            for key, old in before.items():
+                if old['ttl'] == -1 and key in after and after[key]['ttl'] >= 0:
+                    written[key] = after[key]
         return json.loads(json.dumps(written).replace(run.project, PROJECT)) if written else None
 
     return finish
@@ -399,6 +406,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         if unit == 'chat-data' and given.get('history_payload'):
             env = {**(env or {}), 'OMI_FLAGS_FIRESTORE_PROJECT': project}
         app, fake_redis = _hermetic_app(project, stub, blocked, unit, env)
+        if unit.startswith('app-'):
+            configure_apps(unit, when, clock, cost, stub)
         if unit == 'convwrite' and given.get('history_rule'):
             from utils import omi_flags
 

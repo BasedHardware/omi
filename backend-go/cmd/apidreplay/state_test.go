@@ -191,8 +191,8 @@ func changed(t *testing.T, before, after map[string]any) any {
 }
 
 // ownerKeys is every Redis key naming uid, plainly, as its sha256 or inside a base64 `cache:`
-// key, in the recorder's {type, value, ttl} shape.
-func ownerKeys(ctx context.Context, t *testing.T, rdb *redisx.Client, uid string) map[string]any {
+// key, plus any reserved global keys, in the recorder's {type, value, ttl} shape.
+func ownerKeys(ctx context.Context, t *testing.T, rdb *redisx.Client, uid string, globalKeys ...string) map[string]any {
 	t.Helper()
 	out := map[string]any{}
 	for _, key := range scanKeys(ctx, t, rdb) {
@@ -200,7 +200,7 @@ func ownerKeys(ctx context.Context, t *testing.T, rdb *redisx.Client, uid string
 		if strings.Contains(t.Name(), "/chat-data-save-") && key == chatSince {
 			chatKey = true
 		}
-		if !namesOwner(key, uid) && !chatKey {
+		if !namesOwner(key, uid) && !chatKey && !slices.Contains(globalKeys, key) {
 			continue
 		}
 		kind, err := rdb.Do(ctx, "TYPE", key)
