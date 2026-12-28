@@ -3,6 +3,7 @@
 import asyncio
 from datetime import timedelta
 from inspect import signature
+from unittest.mock import Mock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -11,6 +12,8 @@ import pytest
 from database import conversations
 from routers import conversations as routes
 from tests.integration.test_conversations_v3_locked_closure_cost_firestore import ROOT, one_pass, owner  # noqa: F401
+from utils import notification_dispatch
+from utils.conversations import merge_conversations
 
 pytestmark = pytest.mark.integration
 
@@ -21,6 +24,13 @@ def test_owner_reads_the_same_people_after_merging_two_cards_from_one_recording(
     monkeypatch.setattr(routes, 'pinecone_enabled', lambda: False)
     monkeypatch.setattr(routes, 'require_generated_compute', lambda *args: None)
     monkeypatch.setattr(routes, 'record_product_event', lambda *args, **kwargs: None)
+    # This recording has no audio objects. Keep cloud storage and push notifications
+    # outside the emulator while exercising the real merge job and claim transfer.
+    monkeypatch.setattr(merge_conversations, '_copy_audio_chunks_for_merge', lambda *args, **kwargs: [])
+    monkeypatch.setattr(merge_conversations, 'delete_conversation_audio_files', Mock())
+    monkeypatch.setattr(merge_conversations, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
+    completed = Mock()
+    monkeypatch.setattr(notification_dispatch, 'dispatch_merge_completed', completed)
     app = FastAPI()
     app.include_router(routes.router)
     app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: user.id
@@ -93,6 +103,7 @@ def test_owner_reads_the_same_people_after_merging_two_cards_from_one_recording(
     response = http.post('/v1/conversations/merge', json=dict(conversation_ids=ids, reprocess=False))
     assert response.status_code == 200
     target = response.json()['merged_conversation_id']
+    completed.assert_called_once_with(user.id, target, ids)
     stored = conversations.get_conversation(user.id, target)
     assert stored['status'] == 'completed'
     assert [(line['id'], line['person_id']) for line in stored['transcript_segments']] == before
