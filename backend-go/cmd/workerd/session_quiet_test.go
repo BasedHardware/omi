@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,8 +20,9 @@ import (
 )
 
 type quietVendor struct {
-	ms     float64
-	during func()
+	ms      float64
+	during  func()
+	release func()
 }
 
 func (f *handoverFixture) finishQuiet(route session.Route, ms float64) bool {
@@ -43,7 +45,7 @@ func (v quietVendor) SendReserved(context.Context, queue.Admitting, speech.Reque
 	if v.during != nil {
 		v.during()
 	}
-	return speech.Transcript{AudioDurationMS: v.ms}, nil
+	return speech.Transcript{AudioDurationMS: v.ms, Release: v.release}, nil
 }
 
 func TestQuietVendorReply(t *testing.T) {
@@ -114,13 +116,17 @@ func TestQuietVendorReply(t *testing.T) {
 				if err != nil || len(leases) != 1 {
 					t.Fatal(err)
 				}
-				v := quietVendor{ms: 10_000, during: func() {
+				releases := 0
+				v := quietVendor{ms: 10_000, release: func() { releases++ }, during: func() {
 					if _, err := f.db.Raw.Doc("users/owner/deleted_conversations/"+leases[0].Chunk.SessionID).Set(ctx, map[string]any{"deleted": true}); err != nil {
 						t.Fatal(err)
 					}
 				}}
 				if execErr := f.gpu.executeVendor(ctx, ctx, ctx, leases[0], v); execErr != nil {
 					t.Fatal(execErr)
+				}
+				if releases != 1 {
+					t.Fatal("deleted reply releases", releases)
 				}
 				var safe bool
 				if err := f.pool.QueryRow(ctx, "SELECT state!='complete' AND result IS NULL FROM session_chunks WHERE uid='owner'").Scan(&safe); err != nil || !safe {
@@ -250,5 +256,82 @@ func TestQuietVendorDeletionAfterReplyCheck(t *testing.T) {
 				t.Fatal("poll", res.Code, status)
 			}
 		}
+	}
+}
+
+type savedQuietJob struct {
+	store                      *sessionstore.Store
+	created, resumed, released int
+}
+
+func (v *savedQuietJob) SendReserved(ctx context.Context, a queue.Admitting, req speech.Request) (speech.Transcript, error) {
+	const job = "/transcriptions/6d644ac2-4406-4c0c-9216-f42c460f3138"
+	switch req.Job {
+	case "":
+		v.created++
+		if err := v.store.RecordVendorJob(ctx, a, req.ChunkKey, req.Reservation, job); err != nil {
+			return speech.Transcript{}, err
+		}
+	case job:
+		if v.released != 0 {
+			return speech.Transcript{}, errors.New("job already deleted")
+		}
+		v.resumed++
+	default:
+		return speech.Transcript{}, errors.New("unexpected job")
+	}
+	return speech.Transcript{AudioDurationMS: 10_000, Release: func() { v.released++ }}, nil
+}
+
+func TestQuietVendorResumesAfterWriteFailure(t *testing.T) {
+	for _, write := range []string{"FailVendor", "Settle"} {
+		t.Run(write, func(t *testing.T) {
+			f := newHandoverFixture(t)
+			ctx := t.Context()
+			first := session.Soniox
+			if write == "Settle" {
+				first = session.Modulate
+			}
+			f.admitVendor(first)
+			f.exec(`UPDATE session_chunks SET metadata='{"engine_epoch":1,"vendor_spans":[{"start":0,"end":1.5}]}'`)
+			if first == session.Modulate {
+				f.fail(first, quietVendor{ms: 10_000})
+			}
+			// Allow the grant and job pointer, then reject the transition out of reserved.
+			f.exec(`ALTER TABLE session_chunks ADD CONSTRAINT reject_reply CHECK (state='reserved') NOT VALID`)
+			v := &savedQuietJob{store: f.gpu.store}
+			f.fail(session.Soniox, v)
+			f.want(session.Reserved, session.Soniox)
+			if v.created != 1 || v.released != 0 {
+				t.Fatalf("after failed write: %+v", v)
+			}
+			f.exec("ALTER TABLE session_chunks DROP CONSTRAINT reject_reply")
+			f.expire()
+			f.want(session.Pending, session.Soniox)
+			f.exec("UPDATE session_chunks SET ready_at=now()")
+			leases, err := f.gpu.claimVendor(ctx, session.Soniox)
+			if err != nil || len(leases) != 1 {
+				t.Fatal("resume claim", err)
+			}
+			err = f.gpu.executeVendor(ctx, ctx, ctx, leases[0], v)
+			if write == "FailVendor" {
+				if !errors.Is(err, session.ErrInvalid) {
+					t.Fatal("first empty reply", err)
+				}
+				f.want(session.Pending, session.Modulate)
+				if !f.finishQuiet(session.Modulate, 10_000) {
+					t.Fatal("missing second provider")
+				}
+				f.want(session.Complete, session.Modulate)
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.want(session.Complete, session.Soniox)
+			}
+			if v.created != 1 || v.resumed != 1 || v.released != 1 {
+				t.Fatalf("after retry: %+v", v)
+			}
+		})
 	}
 }

@@ -188,17 +188,18 @@ func (s sessionGPU) checkVendorReply(ctx context.Context, a queue.Admitting, hel
 	switch m.VendorResend {
 	case "":
 		_, err := s.store.FailVendor(ctx, a, held, sessionstore.VendorEmpty, false)
-		if transcript.Release != nil {
+		// Either failed write can leave a saved Soniox job for lease recovery.
+		if err == nil && transcript.Release != nil {
 			transcript.Release()
 		}
 		return false, errors.Join(session.ErrInvalid, err)
 	case string(sessionstore.VendorEmpty):
-		if transcript.Release != nil {
-			defer transcript.Release()
-		}
 		changed, err := s.store.Settle(ctx, a, c.Key, held.Reservation(), session.Result{Paid: true})
 		if err != nil {
 			return false, err
+		}
+		if transcript.Release != nil {
+			defer transcript.Release()
 		}
 		if changed && s.observeQuiet != nil {
 			s.observeQuiet(c.Route)
