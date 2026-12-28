@@ -313,7 +313,10 @@ or `{"reserve":true}` for one fleet credit. A version 1 reply with positive `gra
 milli-dollar until that many seconds after request start on the monotonic clock. Zero, an invalid response
 or an unavailable route grants nothing. See the [daily stop](../runbooks/batch-runtime-ramp.md#pull-playback-saves-on-spare-batch-cpu).
 
-Claim the earliest outstanding staged generation per due session, falling back to receipt time for legacy
-generations. Prioritize copies due before January 7, 2027 UTC or within three days, whichever horizon is later.
-When the horizon reaches January 11 at 18:00 UTC, use seven days of retention instead of fourteen. Outside
-that window three of four slots favor recent publications and the rest favor long-owed work.
+Workerd orders `sessions` (`uid`, `session`) by oldest unsaved published copy (generation time, receipt
+time for legacy copies). Listing-only retries come last. If none expires within ten days, a batch of
+two or more may favor one publication from the past 24 hours. Count seven days of retention once that
+window reaches January 11, 2027 at 18:00 UTC, fourteen before.
+
+Each process revisits old marks within ten minutes. A short or empty batch can mean the
+[age walk](changes/2026-12-28-playback-claim-order.md) will resume on the next call.

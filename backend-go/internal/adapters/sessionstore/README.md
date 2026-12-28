@@ -49,6 +49,20 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
+In pull mode, `ClaimAudio` walks `session_audio_age` from the oldest staged copy. A page groups a recording’s
+pieces before looking up the session by primary key. The first page takes 256 pieces. After an empty page the
+next takes 8,192. Equal write times stay together. The lock step stops at the requested number of leases.
+A listing without any eligible copy comes last. See the [claim order](../../../../backend/docs/listen_pusher_pipeline/audio-custody-and-playback.md#playback-saver-claims).
+
+Each store remembers times only. It starts again at the first waiting copy, including a locked one, and
+rewinds for a retry as soon as it is due. A refresh starts after nine minutes. Concurrent claims can use
+the prior position until ten minutes. A cold walk that runs out of its 750 ms budget between pages saves
+its progress and returns what it leased, possibly nothing. The next call continues the walk.
+
+`TestAudioClaimPlan` covers a 4,000-piece recording behind 40,000 settled or deleted sessions.
+`TestAudioClaimResumesAtPageBoundary` and `TestAudioClaimRefreshDoesNotBlockOrLoseItsPlace` check the
+checkpoint and refresh. Workerd tests cover concurrent claims, retries, new marks and the retention change.
+
 A piece due for erasure (`staging_purge_at`) or without an object (erased) is never given to a save, also not after its
 owner switched storage on again. Its words can't turn the conversation's cloud sync on either, whatever a save that was
 still out answers. The erasure settles it as `sync_off` (`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in
