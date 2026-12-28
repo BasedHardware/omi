@@ -14,9 +14,10 @@ import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/capture/capture_stall_ledger.dart';
 import 'package:omi/services/experiments/device_dropoff_telemetry.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
-import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart' show AnalyticsManager;
 import 'package:omi/utils/analytics/device_dropoff_signals.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/analytics/secure_link_telemetry.dart';
 import 'package:omi/utils/device.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -63,7 +64,10 @@ class DeviceHealthTelemetry {
   }
 
   static void observeCharging(BtDevice? device, bool charging, {required DateTime at}) {
-    if (_isCv1(device)) _health(device!.id)?.session.charging(charging, at);
+    if (!_isCv1(device)) return;
+    final health = _health(device!.id);
+    health?.day(at);
+    health?.session.charging(charging, at);
   }
 
   static void observeBattery(BtDevice? device, int level, {required DateTime at}) {
@@ -345,7 +349,9 @@ class DeviceHealthTelemetry {
             // preferences cache synchronously, including on platform failure.
             final health = _cv1[pendingKey];
             if (health != null && health.epoch == epoch && health.days.isNotEmpty) {
-              record['cv1_days'] = health.mergedDays(record['cv1_days'], pending.last.at);
+              record['cv1_days'] = health
+                  .mergedDays(record['cv1_days'], pending.last.at)
+                  .map((key, event) => MapEntry(key, event.properties));
               encoded = jsonEncode(record);
               health.days.clear();
             }
@@ -897,8 +903,7 @@ class DeviceHealthTelemetry {
           identityEpoch == AnalyticsManager.identityEpoch) {
         final secureLinkDay = SecureLinkTelemetry.readDay(prefs, device.id, day, identityEpoch);
         Map<String, dynamic>? daily;
-        final cv1Day = cv1Days?[day.millisecondsSinceEpoch.toString()];
-        if (hasObservation(diagnostics, day) || cv1Day != null) {
+        if (hasObservation(diagnostics, day)) {
           daily = rollup(diagnostics, day, dropoff: dropoff);
         } else if (recordingSince != null && day.millisecondsSinceEpoch >= recordingSince) {
           final candidate = rollup(diagnostics, day, dropoff: dropoff);
@@ -922,7 +927,6 @@ class DeviceHealthTelemetry {
         final dayBuild = daily['day_app_build'] as List?;
         final properties = {
           ...daily,
-          ...(cv1Day ?? _Cv1Day().properties()),
           'firmware': dayFirmware?.length == 1 ? dayFirmware!.single : null,
           'hardware_revision': device.hardwareRevision,
           'app_version': dayBuild?.length == 1 ? dayBuild!.single : null,
@@ -941,6 +945,18 @@ class DeviceHealthTelemetry {
           emit(eventName, properties);
         } else {
           PlatformManager.instance.analytics.track(eventName, properties: properties);
+        }
+        // Share the existing daily cursor without changing legacy row eligibility
+        // or its wire shape. A missing observation must not look like a healthy day.
+        final cv1Day = cv1Days?[day.millisecondsSinceEpoch.toString()];
+        if (cv1Day != null &&
+            AnalyticsManager.deviceHealthRecordingEnabled &&
+            identityEpoch == AnalyticsManager.identityEpoch) {
+          if (emit != null) {
+            emit(cv1Day.wireName, cv1Day.properties);
+          } else {
+            const TypedEvents().emit(cv1Day);
+          }
         }
         await prefs.setString(key, properties['day'] as String);
         day = DateTime(day.year, day.month, day.day + 1);
@@ -981,15 +997,15 @@ class _Cv1Health {
     return days.putIfAbsent(key, _Cv1Day.new);
   }
 
-  Map<String, Map<String, Object>> mergedDays(Object? stored, int now) {
-    final merged = <String, Map<String, Object>>{};
+  Map<String, MobileCv1ChargingHealthDaily> mergedDays(Object? stored, int now) {
+    final merged = <String, MobileCv1ChargingHealthDaily>{};
     if (stored is Map) {
       for (final entry in stored.entries) {
-        if (entry.key is String && entry.value is Map) merged[entry.key] = _Cv1Day().properties(entry.value);
+        if (entry.key is String && entry.value is Map) merged[entry.key] = _Cv1Day().event(entry.value);
       }
     }
     for (final entry in days.entries) {
-      merged[entry.key] = entry.value.properties(merged[entry.key]);
+      merged[entry.key] = entry.value.event(merged[entry.key]?.properties);
     }
     final cutoff = now - 8 * Duration.millisecondsPerDay;
     merged.removeWhere((key, _) => (int.tryParse(key) ?? 0) < cutoff);
@@ -1007,7 +1023,7 @@ class _Cv1Health {
         (at.isBefore(previous) || at.difference(previous).inMilliseconds > DeviceDropoffSignals.lowSpanMaxMs)) {
       session = _BatterySession();
     }
-    session.sample(level, at, () => day(at));
+    session.sample(level, at, day(at));
   }
 }
 
@@ -1018,19 +1034,19 @@ class _Cv1Day {
   int disconnects = 0;
   bool legacyWifi = false;
 
-  Map<String, Object> properties([Map? stored]) {
+  MobileCv1ChargingHealthDaily event(Map? stored) {
     int count(String key, int delta) {
       final n = stored?[key];
       return ((n is int ? n : 0) + delta).clamp(0, 65535);
     }
 
-    return {
-      'charging_soc_drop_count': count('charging_soc_drop_count', chargingDrops),
-      'rapid_soc_drop_count': count('rapid_soc_drop_count', rapidDrops),
-      'stuck_low_while_charging_count': count('stuck_low_while_charging_count', stuckLow),
-      'disconnect_soon_after_undock_count': count('disconnect_soon_after_undock_count', disconnects),
-      'legacy_wifi_char_present': legacyWifi || stored?['legacy_wifi_char_present'] == true,
-    };
+    return MobileCv1ChargingHealthDaily(
+      chargingSocDropCount: count('charging_soc_drop_count', chargingDrops),
+      rapidSocDropCount: count('rapid_soc_drop_count', rapidDrops),
+      stuckLowWhileChargingCount: count('stuck_low_while_charging_count', stuckLow),
+      disconnectSoonAfterUndockCount: count('disconnect_soon_after_undock_count', disconnects),
+      legacyWifiCharPresent: legacyWifi || stored?['legacy_wifi_char_present'] == true,
+    );
   }
 }
 
@@ -1056,24 +1072,27 @@ class _BatterySession {
     _onDock.clear();
   }
 
-  void sample(int level, DateTime at, _Cv1Day Function() day) {
+  void sample(int level, DateTime at, _Cv1Day day) {
     if (lastAt == at) return;
-    if (_lastLevel == null || level >= _lastLevel!) _rapidDropReported = false;
+    // Repeated BAS notifications still measure time at low charge. Only a
+    // strict rise ends a decline or rearms a reported collapse.
+    final rising = _lastLevel != null && level > _lastLevel!;
+    if (rising) _rapidDropReported = false;
     if (_rapid.dropped(level, at) && !_rapidDropReported) {
-      day().rapidDrops++;
+      day.rapidDrops++;
       _rapidDropReported = true;
     }
     if (_charging == true) {
-      if (_onDock.isEmpty || level >= _lastLevel!) {
+      if (_onDock.isEmpty || rising) {
         _declines = 0;
         _chargingDropReported = false;
-      } else {
+      } else if (level < _lastLevel!) {
         _declines++;
       }
       // Count a run once, even if it meets both charging criteria.
       final sharp = _onDock.dropped(level, at);
       if (!_chargingDropReported && (sharp || _declines >= 2)) {
-        day().chargingDrops++;
+        day.chargingDrops++;
         _chargingDropReported = true;
       }
       if (level > 5) {
@@ -1081,7 +1100,7 @@ class _BatterySession {
       } else {
         _lowSince ??= at;
         if (at.difference(_lowSince!) >= const Duration(minutes: 5)) {
-          day().stuckLow++;
+          day.stuckLow++;
           _lowSince = at;
         }
       }

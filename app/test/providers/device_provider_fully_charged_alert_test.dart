@@ -138,7 +138,7 @@ void main() {
     provider.updateBatteryLevelForTesting(42, now: day);
     provider.updateBatteryLevelForTesting(1, now: day.add(const Duration(seconds: 10)));
     expect(transport.batteryReads, 0);
-    final rows = <Map<String, dynamic>>[];
+    final rows = <String, Map<String, dynamic>>{};
     await DeviceHealthTelemetry.maybeEmit(
       device,
       now: DateTime(day.year, day.month, day.day + 1),
@@ -148,11 +148,17 @@ void main() {
           {'ts': day.millisecondsSinceEpoch, 'level': 42}
         ],
       }),
-      emit: (_, row) => rows.add(row),
+      emit: (name, row) => rows[name] = row,
     );
-    expect(rows.single['charging_soc_drop_count'], 1);
-    expect(rows.single['rapid_soc_drop_count'], 1);
-    expect(rows.single['legacy_wifi_char_present'], true);
+    expect(rows.keys, unorderedEquals(['Mobile Device Health Daily', 'Mobile CV1 Charging Health Daily']));
+    expect(rows['Mobile Device Health Daily'], isNot(contains('charging_soc_drop_count')));
+    expect(rows['Mobile CV1 Charging Health Daily'], {
+      'charging_soc_drop_count': 1,
+      'rapid_soc_drop_count': 1,
+      'stuck_low_while_charging_count': 0,
+      'disconnect_soon_after_undock_count': 0,
+      'legacy_wifi_char_present': true,
+    });
   });
 
   group('battery display guard', _batteryDisplayGuardTests);

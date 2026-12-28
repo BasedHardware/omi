@@ -56,24 +56,81 @@ void main() {
         ],
         at: at(seconds));
 
-    Future<Map<String, dynamic>> emit({int day = 0, BtDevice? target}) async {
-      final rows = <Map<String, dynamic>>[];
-      await DeviceHealthTelemetry.maybeEmit(
-        target ?? device,
-        now: DateTime(start.year, start.month, start.day + day + 1),
-        emissionContext: {},
-        loadDiagnostics: (_) async => jsonEncode({
-          'battery_history_v2': [
-            {'ts': at(day * 86400).millisecondsSinceEpoch, 'level': 60},
-          ],
-        }),
-        emit: (_, row) => rows.add(row),
-      );
-      expect(jsonEncode(rows), isNot(contains('local-only')));
-      expect(jsonEncode(rows), isNot(contains('private-unit')));
-      expect(jsonEncode(rows), isNot(contains('30295783')));
-      return {for (final key in zero.keys) key: rows.single[key]};
+    Future<Map<String, dynamic>?> emit({int day = 0, BtDevice? target}) async {
+      final legacy = <Map<String, dynamic>>[];
+      final charging = <Map<String, dynamic>>[];
+      Future<void> tick() => DeviceHealthTelemetry.maybeEmit(
+            target ?? device,
+            now: DateTime(start.year, start.month, start.day + day + 1),
+            emissionContext: {},
+            loadDiagnostics: (_) async => jsonEncode({
+              'battery_history_v2': [
+                {'ts': at(day * 86400).millisecondsSinceEpoch, 'level': 60},
+              ],
+            }),
+            emit: (name, row) {
+              expect(name, isIn(['Mobile Device Health Daily', 'Mobile CV1 Charging Health Daily']));
+              (name == 'Mobile Device Health Daily' ? legacy : charging).add(row);
+            },
+          );
+      await tick();
+      await tick();
+      expect(legacy.single.keys.toSet().intersection(zero.keys.toSet()), isEmpty);
+      if (charging.isEmpty) return null;
+      expect(charging.single.keys, unorderedEquals(zero.keys));
+      expect(jsonEncode(charging), isNot(contains('local-only')));
+      expect(jsonEncode(charging), isNot(contains('private-unit')));
+      expect(jsonEncode(charging), isNot(contains('30295783')));
+      return charging.single;
     }
+
+    test('a daily row without live CV1 observations emits no charging event', () async {
+      expect(await emit(), isNull);
+    });
+
+    test('CV1 evidence alone does not create or advance the legacy daily row', () async {
+      battery(1, 42);
+      battery(11, 1);
+      final names = <String>[];
+      await DeviceHealthTelemetry.maybeEmit(
+        device,
+        now: at(86400),
+        emissionContext: {},
+        loadDiagnostics: (_) async => '{}',
+        emit: (name, _) => names.add(name),
+      );
+      expect(names, isEmpty);
+      expect(await emit(), {...zero, 'rapid_soc_drop_count': 1});
+    });
+
+    Future<Map> persisted() async {
+      await DeviceHealthTelemetry.recordOutage(device.id, at: at(60));
+      final prefs = await SharedPreferences.getInstance();
+      final stored = jsonDecode(prefs.getString(DeviceHealthTelemetry.outageKey(device.id))!) as Map;
+      return (stored['cv1_days'] as Map?)?.values.single ?? {};
+    }
+
+    test('equal BAS notifications preserve a charging decline streak', () async {
+      charging(0, true);
+      battery(1, 42);
+      battery(6, 41);
+      battery(11, 41);
+      battery(16, 40);
+      expect((await persisted())['charging_soc_drop_count'] ?? 0, 1);
+      expect(await emit(), {...zero, 'charging_soc_drop_count': 1});
+    });
+
+    test('equal BAS notifications cannot rearm the same collapse', () async {
+      charging(0, true);
+      battery(1, 42);
+      battery(6, 31);
+      battery(11, 22);
+      battery(16, 22);
+      battery(21, 1);
+      final counts = await persisted();
+      expect([counts['charging_soc_drop_count'], counts['rapid_soc_drop_count']], [1, 1]);
+      expect(await emit(), {...zero, 'charging_soc_drop_count': 1, 'rapid_soc_drop_count': 1});
+    });
 
     test('normal charging, isolated jitter, recovery and ordinary discharge stay quiet', () async {
       discover(0, '30295782-4301-eabd-2904-2849adfeae43');
@@ -171,7 +228,7 @@ void main() {
       expect(await emit(),
           {...zero, 'legacy_wifi_char_present': true, 'charging_soc_drop_count': 1, 'rapid_soc_drop_count': 1});
       expect(await emit(day: 1), {...zero, 'disconnect_soon_after_undock_count': 1});
-      expect(await emit(day: 2), zero);
+      expect(await emit(day: 2), isNull);
     });
 
     test('disconnect and identity retirement discard session baselines and pending data', () async {
@@ -187,7 +244,7 @@ void main() {
       expect(await emit(), zero);
     });
 
-    test('non-CV1 and unidentified devices default to zero even with positive discovery', () async {
+    test('non-CV1 and unidentified devices emit no charging event even with positive discovery', () async {
       for (final other in [
         BtDevice(id: 'devkit', type: DeviceType.omi, name: 'Omi', modelNumber: 'Omi DevKit 2', rssi: -45),
         BtDevice(id: 'unknown', type: DeviceType.omi, name: '', rssi: -45),
@@ -201,7 +258,7 @@ void main() {
             at: start);
         DeviceHealthTelemetry.observeBattery(other, 85, at: at(1));
         DeviceHealthTelemetry.observeBattery(other, 1, at: at(2));
-        expect(await emit(target: other), zero);
+        expect(await emit(target: other), isNull);
       }
     });
 
@@ -237,7 +294,7 @@ void main() {
       discover(12, '30295783-4301-eabd-2904-2849adfeae43');
       AnalyticsManager().bindIdentity('second');
       await DeviceHealthTelemetry.policySettled;
-      expect(await emit(), zero);
+      expect(await emit(), isNull);
     });
 
     test('only existing outage writes persist aggregates and live deltas are added once', () async {
