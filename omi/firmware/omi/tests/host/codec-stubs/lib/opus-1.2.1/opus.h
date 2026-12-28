@@ -6,6 +6,12 @@ typedef struct {
 typedef int opus_int32;
 #define OPUS_OK 0
 #define OPUS_APPLICATION_RESTRICTED_LOWDELAY 2051
+#define OPUS_APPLICATION_VOIP 2048
+#ifdef CONFIG_OMI_CODEC_OPUS_SILK
+#define EXPECTED_APPLICATION OPUS_APPLICATION_VOIP
+#else
+#define EXPECTED_APPLICATION OPUS_APPLICATION_RESTRICTED_LOWDELAY
+#endif
 #define OPUS_SIGNAL_VOICE 3001
 #define OPUS_SET_BITRATE(x) 1, x
 #define OPUS_SET_VBR(x) 2, x
@@ -26,7 +32,7 @@ static inline int opus_encoder_get_size(int c)
 static inline int opus_encoder_init(OpusEncoder *e, int rate, int c, int a)
 {
     (void) e;
-    assert(rate == 16000 && c == 1 && a == 2051);
+    assert(rate == 16000 && c == 1 && a == EXPECTED_APPLICATION);
     ++init_calls;
     return init_result;
 }
