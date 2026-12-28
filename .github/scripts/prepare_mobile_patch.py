@@ -60,6 +60,7 @@ RECORDS = (
 RELEASE_TOOLING = (
     "codemagic.yaml",
     ".github/scripts/fixtures/codemagic_workflow_contract/v1.json",
+    ".github/scripts/check-release-process-guards.py",
     ".github/scripts/test_check_release_process_guards.py",
     ".github/scripts/collect_mobile_release_admission.py",
     ".github/scripts/verify_mobile_release_admission.py",
