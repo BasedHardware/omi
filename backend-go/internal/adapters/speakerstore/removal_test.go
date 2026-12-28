@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -36,12 +37,14 @@ func TestLateSampleRemovalDoesNotRecreatePerson(t *testing.T) {
 	}
 }
 
+func free(context.Context, apix.Call) error { return nil }
+
 func TestRetractionOnlyDeletesFromRequestedPerson(t *testing.T) {
 	objects := &fakeObjects{}
 	p := NewProfile(objects, nil)
 	call := apitest.CallForTest(t, owner)
 	for _, name := range []string{"other/people_profiles/person/one.wav", owner + "/people_profiles/person2/one.wav"} {
-		if err := p.DeletePaths(t.Context(), call, "person", []string{name}); err != nil || len(objects.calls) != 0 {
+		if err := p.DeletePaths(t.Context(), call, "person", []string{name}, free); err != nil || len(objects.calls) != 0 {
 			t.Fatal("unexpected object access")
 		}
 	}
@@ -78,6 +81,12 @@ func sampleKit(t *testing.T, b docstoretest.Bench, objects *sampleObjects, paths
 	seed(t, b, personPath, fields{"speech_samples": paths, "speech_sample_source": fields{"conversation_id": "c", "segment_ids": []string{"s"}}})
 	s := New(b.Store, true)
 	s.Clock = clock.Fixed{T: frozenTime()}
+	s.CheckGate = func(gate map[string]any, _ string, _ time.Time) error {
+		if gate["state"] == "running" {
+			return errors.New("held")
+		}
+		return nil
+	}
 	return apitest.Open(t, speakers.Mounted(s, NewProfile(objects, nil), s.Clock), apitest.Deps{
 		Clock: s.Clock, Gate: emulatorGate{b.Store}, Limiter: apitest.Unlimited{}, ActivityHook: apitest.IgnoreActivity,
 	})
@@ -100,6 +109,92 @@ func TestRetractSampleOrder(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// An account-wide deletion can take the account before or during a removal. Nothing more is
+// deleted from then on, and the request succeeds once the account is free again.
+func TestAccountGateStopsRemoval(t *testing.T) {
+	gate := "legal_hold_deletion_gates/" + owner
+	for _, tc := range []struct {
+		name, url string
+		status    int
+	}{
+		{"profile", retractURL, 200},
+		{"single", "/v1/users/people/person/speech-samples/0", 200},
+		{"person", "/v1/users/people/person", 204},
+	} {
+		for _, during := range []bool{false, true} {
+			t.Run(tc.name+map[bool]string{false: " before", true: " during"}[during], func(t *testing.T) {
+				b := docstoretest.Open(t)
+				objects := &sampleObjects{}
+				kit := sampleKit(t, b, objects, []string{firstSample, lastSample})
+				deleted := 0
+				if during {
+					deleted = 1
+					objects.after = func(name string) {
+						if name == firstSample {
+							seed(t, b, gate, fields{"state": "running"})
+						}
+					}
+				} else {
+					seed(t, b, gate, fields{"state": "running"})
+				}
+				got := request(t, kit, "DELETE", tc.url, "")
+				if got.Code != 409 || got.Header().Get("Retry-After") != "2" {
+					t.Fatalf("removal under the gate returned %d %s", got.Code, got.Body)
+				}
+				if len(objects.samples) != 2-deleted || !slices.Contains(objects.samples, lastSample) {
+					t.Fatalf("remaining objects %v", objects.samples)
+				}
+				if row := stored(t, b, personPath); len(field[[]any](row, "speech_samples")) != 2 {
+					t.Fatalf("the row lost its retry record: %v", row)
+				}
+				objects.after = nil
+				seed(t, b, gate, fields{"state": "completed"})
+				if got = request(t, kit, "DELETE", tc.url, ""); got.Code != tc.status || slices.Contains(objects.samples, firstSample) {
+					t.Fatalf("retry returned %d, remaining %v", got.Code, objects.samples)
+				}
+			})
+		}
+	}
+}
+
+// The removal holds the erase gate from its first object to its last write, so a legal hold
+// cannot land in between. It waits its turn, refuses under a hold and always lets go.
+func TestRemovalHoldsTheEraseGate(t *testing.T) {
+	const gate, hold = "go_session_erase_gates/" + owner, "legal_holds/" + owner
+	for name, url := range map[string]string{"profile": retractURL, "single": "/v1/users/people/person/speech-samples/0", "person": "/v1/users/people/person"} {
+		t.Run(name, func(t *testing.T) {
+			b := docstoretest.Open(t)
+			var held, open int
+			objects := &sampleObjects{after: func(string) {
+				if b.Exists(t, gate) && stored(t, b, gate)["state"] == "running" {
+					held++
+				} else {
+					open++
+				}
+			}}
+			kit := sampleKit(t, b, objects, []string{firstSample, lastSample})
+			seed(t, b, gate, fields{"token": "other", "state": "running", "expires_at": frozenTime().Add(10 * time.Second)})
+			if got := request(t, kit, "DELETE", url, ""); got.Code != 409 || len(objects.calls) != 0 || stored(t, b, gate)["token"] != "other" {
+				t.Fatalf("another removal's gate: %d, calls %v", got.Code, objects.calls)
+			}
+			seed(t, b, gate, fields{"token": "other", "state": "running", "expires_at": frozenTime().Add(-time.Second)})
+			seed(t, b, hold, fields{"active": true, "schema_version": "legal_hold.v1", "issuer": "admin"})
+			if got := request(t, kit, "DELETE", url, ""); got.Code != 409 || len(objects.calls) != 0 {
+				t.Fatalf("an active hold: %d, calls %v", got.Code, objects.calls)
+			}
+			seed(t, b, hold, fields{"active": false, "schema_version": "legal_hold.v1", "issuer": "admin"})
+			objects.fail = firstSample
+			if got := request(t, kit, "DELETE", url, ""); got.Code != 500 || b.Exists(t, gate) {
+				t.Fatalf("a failed removal returned %d or kept the gate", got.Code)
+			}
+			objects.fail, held = "", 0
+			if got := request(t, kit, "DELETE", url, ""); got.Code >= 300 || held == 0 || open != 0 || b.Exists(t, gate) {
+				t.Fatalf("removal returned %d with %d deletes under the gate and %d outside", got.Code, held, open)
+			}
+		})
 	}
 }
 
@@ -195,7 +290,7 @@ func TestRetractCanceledBeforeCommit(t *testing.T) {
 	call := apitest.CallForTest(t, owner)
 	profile := NewProfile(objects, nil)
 	err := s.RetractProfile(ctx, call, "person", "c", func(active apix.Call, paths []string) error {
-		if e := profile.DeletePaths(ctx, active, "person", paths); e != nil {
+		if e := profile.DeletePaths(ctx, active, "person", paths, free); e != nil {
 			return e
 		}
 		cancel()

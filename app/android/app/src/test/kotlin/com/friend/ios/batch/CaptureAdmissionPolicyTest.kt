@@ -15,6 +15,7 @@ class CaptureAdmissionPolicyTest {
         override fun string(key: String, defaultValue: String): String = values[key] as? String ?: defaultValue
         override fun boolean(key: String, defaultValue: Boolean): Boolean = values[key] as? Boolean ?: defaultValue
         override fun integer(key: String, defaultValue: Int): Int = values[key] as? Int ?: defaultValue
+        override fun long(key: String, defaultValue: Long): Long = (values[key] as? Number)?.toLong() ?: defaultValue
         override fun contains(key: String): Boolean = values.containsKey(key)
     }
 
