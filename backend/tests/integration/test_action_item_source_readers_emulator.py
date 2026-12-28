@@ -166,7 +166,10 @@ def test_reminders_of_tasks_left_without_a_source(person, delete, cancelled, cas
     assert user.collection('action_items').document('task').get().exists
 
 
-@pytest.mark.parametrize('fields', [{}, {'completed': True, 'status': 'completed', 'due_at': NOW + timedelta(days=1)}])
+@pytest.mark.parametrize(
+    'fields',
+    [{}, {'due_at': None}, {'completed': True, 'status': 'completed', 'due_at': NOW + timedelta(days=1)}],
+)
 def test_nothing_to_cancel(person, delete, cancelled, fields):
     _, user, _ = person
     add(user, 'a', **fields)
