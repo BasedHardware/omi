@@ -605,6 +605,26 @@ static void test_suspect_rotation_keeps_audio(void)
     printf("suspect_rotation ok\n");
 }
 
+static void test_mount_repair_sync_backoff(void)
+{
+    disk_reset();
+    ram_reset();
+    write_v2_meta(0, 10, 0, 36, 0xAULL, 0xBULL);
+    write_batch(0, RAW_BATCH_VERSION, 9, 36, 0xBULL, 0x66);
+    write_batch(36, RAW_BATCH_VERSION, 11, 36, 0xBULL, 0x77);
+    z_sync_fail_remaining = 1;
+    CHECK(sd_mount_gated(false) == -EIO);
+    CHECK(!is_mounted && !sd_enabled && !pending_commit_valid);
+    CHECK(sd_mount_gated(false) == -EAGAIN && z_sync_call_count == 1);
+    z_stub_now_ms = sd_mount_retry_at_ms;
+    CHECK(sd_mount_gated(false) == 0 && ring_state.write_seq == 72);
+    uint8_t buf[RAW_AUDIO_PACKET_BYTES];
+    uint32_t bytes = 0, packets = 0;
+    CHECK(read_packets_internal(36, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 1 && buf[4] == 0x77);
+    printf("mount_repair_sync_backoff ok\n");
+}
+
 static void test_data_ahead_of_metadata(void)
 {
     disk_reset();
@@ -1547,6 +1567,7 @@ int main(void)
     test_pending_meta_sync_clear();
     test_pending_retry();
     test_suspect_rotation_keeps_audio();
+    test_mount_repair_sync_backoff();
     test_data_ahead_of_metadata();
     test_torn_newer_data_ahead();
     test_transient_tail_read();

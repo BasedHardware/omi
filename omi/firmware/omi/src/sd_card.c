@@ -601,6 +601,11 @@ static int commit_ring_state(const sd_ring_info_t *state, uint64_t data_id, bool
     ret = sync_media();
     if (ret != 0) {
         LOG_ERR("metadata media sync failed: %d", ret);
+        /* A failed mount powers the card down. Let the next gated mount
+         * recover from its journal instead of syncing an unpowered card. */
+        if (!is_mounted) {
+            return -EIO;
+        }
         pending_commit_state = *state;
         pending_commit_data_id = data_id;
         pending_commit_clear = is_clear;
