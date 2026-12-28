@@ -1167,8 +1167,8 @@ async def transcribe_voice_message_stream(
                     journey_attempt.succeed()
             except asyncio.TimeoutError:
                 continue
-            except Exception as e:
-                logger.warning(f'transcribe-stream: segment_sender error uid={uid}: {e}')
+            except Exception as error:
+                logger.warning('transcribe-stream: segment_sender error_type=%s', type(error).__name__)
                 client_disconnected = True
                 websocket_active = False
                 break
@@ -1265,8 +1265,8 @@ async def transcribe_voice_message_stream(
             else:
                 hop.note_failure(None)
                 return False
-        except Exception:
-            logger.exception('transcribe-stream: STT failover connect raised')
+        except Exception as error:
+            logger.error('transcribe-stream: STT failover connect error_type=%s', type(error).__name__)
             hop.note_failure(None)
             return False
         if socket is None:
@@ -1534,8 +1534,8 @@ async def transcribe_voice_message_stream(
 
     except WebSocketDisconnect:
         client_disconnected = True
-    except Exception as e:
-        logger.error(f'transcribe-stream: error uid={uid}: {e}')
+    except Exception as error:
+        logger.error('transcribe-stream: error_type=%s', type(error).__name__)
         await close_stt_failure()
     finally:
         websocket_active = False
