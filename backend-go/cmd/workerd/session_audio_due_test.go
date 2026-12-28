@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 )
 
 // owned asks whether the pieces may turn the conversation's cloud sync on.
@@ -85,6 +86,83 @@ func TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain(t *testing.T) {
 	f.publish("bss_a", 5)
 	if got := f.unsaved(); len(*sent) != 1 || !slices.Equal(got, []string{key}) {
 		t.Fatalf("sent = %+v, unsaved = %v, want only %s", *sent, got, key)
+	}
+}
+
+func TestAudioFromBeforeStorageWentOffIsSavedOnceItIsOnAgain(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	f.seed("owner", "bss_a", "conv-a", 2)
+	f.seed("other", "bss_b", "conv-b", 1)
+	f.exec("UPDATE sessions SET audio_retry_at=$1", f.now)
+	keys := f.unsaved()
+	privacy := sessionprivacy.New(f.pool)
+	switched := f.now.Add(time.Hour)
+	set := func(on bool) {
+		t.Helper()
+		switched = switched.Add(time.Second)
+		if err := privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Revision: switched, PurgeStaging: !on}); err != nil {
+			t.Fatal(err)
+		}
+		f.erase(privacy)
+	}
+	claim := func(at time.Time) (ids []string) {
+		t.Helper()
+		targets, err := f.s.ClaimAudio(t.Context(), at, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range targets {
+			ids = append(ids, target.ID)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	// While it is off nothing asks for a save, others are not held back, and nothing counts as overdue.
+	set(false)
+	if got := claim(f.now); !slices.Equal(got, []string{"bss_b"}) {
+		t.Fatalf("claimed %v with storage off", got)
+	}
+	if n, _, err := f.s.OwedAudio(t.Context()); err != nil || n != 1 {
+		t.Fatalf("owed = %d, %v", n, err)
+	}
+	// A save that was out when the switch came answers with a refusal. That must not be the last word.
+	sent := f.offers()
+	f.settle("sync_off", true, keys...)
+	if retry := f.slot(); retry == nil || !retry.After(f.now) || len(*sent) != 0 {
+		t.Fatalf("the refused save is due at %v, offers %v", retry, *sent)
+	}
+	for _, on := range []bool{true, false, true, false} {
+		set(on)
+	}
+	later := f.now.Add(time.Hour)
+	if overdue, err := f.s.OverdueAudio(t.Context(), later); err != nil || slices.ContainsFunc(overdue, func(a sessionstore.AudioTarget) bool { return a.UID == "owner" }) {
+		t.Fatalf("overdue = %+v, %v with storage off", overdue, err)
+	}
+	set(true)
+	if got := claim(later.Add(time.Hour)); !slices.Equal(got, []string{"bss_a", "bss_b"}) {
+		t.Fatalf("claimed %v with storage on again", got)
+	}
+	if got := f.unsaved(); !slices.Equal(got, keys) || !f.owned(keys...) {
+		t.Fatalf("unsaved = %v, want %v", got, keys)
+	}
+	// Once saved, no later switch asks for a second save.
+	f.settle("saved", true, keys...)
+	set(false)
+	set(true)
+	if got := f.unsaved(); len(got) != 0 || f.slot() != nil {
+		t.Fatalf("unsaved = %v, slot %v after a save", got, f.slot())
+	}
+}
+
+// With the copies expired there is nothing left to wait for.
+func TestARefusedSaveOfExpiredAudioIsFinal(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	f.seed("owner", "bss_a", "conv-a", 1)
+	keys := f.unsaved()
+	f.expire(keys[0])
+	f.settle("sync_off", true, keys...)
+	if got := f.unsaved(); len(got) != 0 || f.slot() != nil {
+		t.Fatalf("unsaved = %v, slot %v", got, f.slot())
 	}
 }
 
