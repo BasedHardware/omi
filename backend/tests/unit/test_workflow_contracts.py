@@ -3851,6 +3851,66 @@ def _blobless_checkout_recovery_gaps(document: dict) -> list[str]:
     return gaps
 
 
+def _checkout_recovery_lock_cleanup_gaps(document: dict) -> list[str]:
+    """Reasons a checkout recovery step cannot clear locks left by a timed-out checkout."""
+    gaps: list[str] = []
+    for job_name, job in document.get("jobs", {}).items():
+        if not isinstance(job, dict):
+            continue
+        for step in job.get("steps", []) or []:
+            if not isinstance(step, dict):
+                continue
+            name = str(step.get("name", ""))
+            if not name.startswith("Recover checkout"):
+                continue
+            script = str(step.get("run", ""))
+            clears_locks = any(
+                "rm -f" in line and "index.lock" in line and "shallow.lock" in line for line in script.splitlines()
+            )
+            if not clears_locks:
+                gaps.append(f"{job_name} {name} does not clear stale index and shallow fetch locks")
+    return gaps
+
+
+def test_every_checkout_recovery_clears_stale_index_and_shallow_fetch_locks():
+    """SCA-11432: a timed-out shallow fetch's shallow.lock must not wedge every recovery retry.
+
+    Web Checks run 52225501503 attempt 1 (Frontend Lint, PR 31323) timed out its
+    depth-1 actions/checkout fetch after 10 minutes, leaving .git/shallow.lock
+    behind. The recovery cleared only index.lock, so all 16 attempts failed with
+    "Unable to create .../.git/shallow.lock: File exists"; attempt 2 of the same
+    commit passed. Every checkout recovery must clear both stale locks before
+    retrying.
+    """
+    workflows = sorted((BACKEND_DIR.parent / ".github/workflows").glob("*.yml"))
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    gaps: list[str] = []
+    checked = 0
+    for path in workflows:
+        text = path.read_text(encoding="utf-8")
+        if "Recover checkout" not in text:
+            continue
+        document = yaml.load(text, Loader=loader)
+        if not isinstance(document, dict):
+            continue
+        recovered = sum(
+            1
+            for job in document.get("jobs", {}).values()
+            if isinstance(job, dict)
+            for step in job.get("steps", []) or []
+            if isinstance(step, dict) and str(step.get("name", "")).startswith("Recover checkout")
+        )
+        if recovered:
+            checked += recovered
+            gaps.extend(f"{path.name}: {gap}" for gap in _checkout_recovery_lock_cleanup_gaps(document))
+    assert checked >= 1, "no checkout recovery steps found to sweep"
+    assert gaps == [], "\n".join(gaps)
+
+    web_checks = (BACKEND_DIR.parent / ".github/workflows/web-checks.yml").read_text(encoding="utf-8")
+    tampered = yaml.load(web_checks.replace(" .git/shallow.lock", ""), Loader=loader)
+    assert _checkout_recovery_lock_cleanup_gaps(tampered), "dropping shallow.lock cleanup must fail the sweep"
+
+
 def test_blobless_checkouts_retry_their_hydration():
     """A truncated blob pack must not red a merge gate on a clean commit.
 
@@ -4044,6 +4104,52 @@ def test_checkout_recovery_uses_its_deadline_instead_of_sleeping_it_away(tmp_pat
     attempts = [int(line) for line in attempt_log.read_text(encoding="utf-8").splitlines()]
     assert len(attempts) > 3
     assert deadline - 1 <= attempts[-1] <= deadline + 2, attempts
+
+
+def test_shallow_checkout_recovery_removes_stale_locks_before_retrying(tmp_path):
+    """A timed-out shallow fetch's lock files must be gone before the retry fetches.
+
+    Web Checks run 52225501503 attempt 1 left .git/shallow.lock after its
+    depth-1 checkout timed out; the recovery removed only index.lock and failed
+    all 16 attempts on the stale shallow lock. Run the real recovery script
+    against a tree carrying both locks and fail its fetch if either survives.
+    """
+    workflow = BACKEND_DIR.parent / ".github/workflows/web-checks.yml"
+    document = yaml.load(workflow.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+    recovery = next(
+        step
+        for step in document["jobs"]["frontend-lint"]["steps"]
+        if step.get("name") == "Recover checkout after a truncated fetch"
+    )
+    script = recovery["run"]
+    git_dir = tmp_path / ".git"
+    git_dir.mkdir()
+    (git_dir / "index.lock").write_text("", encoding="utf-8")
+    (git_dir / "shallow.lock").write_text("", encoding="utf-8")
+    call_log = tmp_path / "calls.log"
+    harness = (
+        "SECONDS=0\n"
+        "git() {\n"
+        '  case "$*" in\n'
+        '    *"rev-parse --absolute-git-dir"*) printf "%s\\n" "$PWD/.git" ;;\n'
+        '    *" fetch "*) { [ ! -e .git/index.lock ] && [ ! -e .git/shallow.lock ]; } || return 1; printf "fetch\\n" >> "$CALL_LOG" ;;\n'
+        "    *) return 0 ;;\n"
+        "  esac\n"
+        "}\n"
+        "sleep() { SECONDS=$(( SECONDS + $1 )); }\n"
+        f"{script}\n"
+    )
+    env = dict(os.environ, TARGET_SHA="0" * 40, CALL_LOG=str(call_log))
+    result = subprocess.run(
+        ["bash", "-e", "-c", harness],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    assert call_log.read_text(encoding="utf-8").splitlines() == ["fetch"]
 
 
 def test_blobless_sweep_still_parses_a_workflow_that_declares_one(tmp_path):

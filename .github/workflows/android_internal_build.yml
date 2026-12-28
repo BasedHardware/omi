@@ -97,9 +97,9 @@ jobs:
           while :; do
             attempt=$(( attempt + 1 ))
             echo "::notice::checkout hydration attempt ${attempt}"
-            # A failed checkout can leave its index lock behind; no git process
-            # holds it once the checkout step has ended.
-            rm -f .git/index.lock
+            # A failed or timed-out checkout can leave its index lock or shallow
+            # fetch lock behind, blocking every retry until it is removed.
+            rm -f .git/index.lock .git/shallow.lock
             # The ref is its own refspec; the all-refs refspec keeps the full
             # history the source-pin ancestry check below reads, and re-creates
             # the local main branch this checkout names.
