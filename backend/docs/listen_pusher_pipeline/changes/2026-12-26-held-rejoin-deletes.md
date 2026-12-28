@@ -27,6 +27,8 @@ conversation of their own.
   (`batch_pipeline_recovery.retire_deleted_held_units`), also when the recording is gone and the owner's mark is later than
   the beginning of every line. A mark without a date counts from the moment it was written. The units leave the held list,
   so the phone does not send them again. A late copy of the request gets 409 `unit_not_held`.
+  The same transaction asks for the erasure of their staged sound (`erasure_requested` on its artifact rows). The next
+  artifact cleanup takes it, or the first one after a legal hold ends. The sound of the recording itself is not touched.
 - **Not the owner's delete.** `recording_cuts.written_by_merge` tells the mark of a merge. An interval whose conversation
   a merge took in is not cut, and units of a recording that a merge took away stay held (409). A backfill donor is never
   deleted whole, because undo can restore it.
