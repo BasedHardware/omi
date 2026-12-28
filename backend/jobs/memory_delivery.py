@@ -1,3 +1,4 @@
+# pyright: reportPrivateUsage=false
 """One serial backlog pass. See docs/runbooks/canonical-memory-outbox-drain.md."""
 
 import argparse
@@ -8,6 +9,7 @@ import json
 import logging
 import os
 import time
+from typing import Any, Optional
 from uuid import uuid4
 
 if __name__ == "__main__":
@@ -107,7 +109,16 @@ def reserve(state, size, stamp, extra_reads=0):
     state['reserved'] = hold
 
 
-def discover(client, *, status=WAITING, kind="projection_sync", count=False, after=None, before=None, limit=PAGE):
+def discover(
+    client,
+    *,
+    status: Any = WAITING,
+    kind: Optional[str] = "projection_sync",
+    count: bool = False,
+    after: Any = None,
+    before: Any = None,
+    limit: int = PAGE,
+) -> Any:
     # Bound the group to the users namespace, including missing parent docs.
     query = (
         client.collection_group("memory_outbox")
@@ -135,7 +146,7 @@ def dry(client):
     for status in MemoryOutboxStatus:
         by_type = {}
         for kind in [None, *MemoryOutboxEventType]:
-            n = discover(client, status=[status.value], kind=kind and kind.value, count=True)
+            n = discover(client, status=[status.value], kind=kind.value if kind else None, count=True)
             reads += max(1, (n + 999) // 1000)
             by_type[kind.value if kind else "all"] = n
         totals[status.value] = by_type
@@ -408,7 +419,8 @@ class Run:
             return True
         return False
 
-    def owned(self, tx, ref=None):
+    def owned(self, tx, ref=None) -> Any:
+        row = None
         if ref:
             control, row = batch(tx, [self.ref, ref])
             state = control.to_dict() or {}
@@ -445,7 +457,7 @@ class Run:
         if rows == FIRST and not state.get("projection") and state.get("reserved"):
             state['unknown'] = dict(Counter(state.get('unknown', {})) + Counter(state.pop('reserved')))
             seal(state)
-            state.update(owner=None, cursor=None, leased=None)
+            state.update(owner=None, cursor=None, leased=None, ranges=None)
             tx.set(self.ref, state)
             return 0, report(state)
         ceiling = FIRST
@@ -487,13 +499,17 @@ class Run:
             raise Deferred
         epoch = row.get("lease_epoch", 0) + 1
         if row["status"] == "processing":
+            if vector:
+                # Release every expired one, so the next launch reaches the rows after it.
+                tx.update(snap.reference, release(stamp + timedelta(seconds=30), epoch))
+                return "vector_left"
             try:
                 with external_write_fence(event.uid, firestore_client=self.client, transaction=tx):
                     pass
             except DestructiveOperationInProgress:
                 # Account purge waits for every processing lease to drain.
                 tx.update(snap.reference, release(stamp + timedelta(seconds=30), epoch))
-                return "vector_left" if vector else "released"
+                return "released"
         if vector:
             return "vector_left"
         if not event.memory_id:
@@ -750,7 +766,7 @@ class Run:
                         self.atomic(self.claim, vector)
                     except (Deferred, ValueError):
                         continue
-            bounds = self.ranges[0] if self.ranges else dict(after=after)
+            bounds: dict[str, Any] = self.ranges[0] if self.ranges else dict(after=after)
             self.meter.remaining = Counter(reads=size)
             page = discover(self.client, limit=size, **bounds)
             previous = (bounds["after"] or "/").split("/")[1]
@@ -826,7 +842,8 @@ def main():
             print(json.dumps(result), flush=True)
             if proof.get("nanodollars", 0) >= TOTAL:
                 raise Stop("projected_cost")
-            if run.counts["failed"]:
+            # A sample also answers for the failures of its earlier launches.
+            if run.counts["failed"] or (args.first and counts.get("failed")):
                 raise Stop("delivery_failed")
             if result["rows"] < FIRST:
                 raise Stop("sample_incomplete")
