@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#define OMI_DIAGNOSTICS_SIZE 38U
+#define OMI_DIAGNOSTICS_SIZE 44U
 
 struct omi_diagnostics_snapshot {
     uint32_t reset_cause;
@@ -18,6 +18,11 @@ struct omi_diagnostics_snapshot {
     uint16_t conn_timeout; /* 10 ms units */
     uint8_t tx_phy;        /* Zephyr BT_GAP_LE_PHY_*: 1=1M, 2=2M, 4=Coded; UINT8_MAX unknown */
     uint8_t rx_phy;
+    /* Signed die readings. Minimum representable value means unavailable. */
+    int16_t imu_temp_c_x10;
+    int16_t imu_temp_max_c_x10;
+    int8_t soc_temp_c;
+    int8_t soc_temp_max_c;
 };
 
 /* Pure wire encoder: no Zephyr types or host byte-order assumptions. */
@@ -26,6 +31,7 @@ void omi_diagnostics_pack(uint8_t out[OMI_DIAGNOSTICS_SIZE], const struct omi_di
 void omi_diagnostics_set_reset_cause(uint32_t cause);
 void omi_diagnostics_set_battery_mv(uint16_t millivolts);
 void omi_diagnostics_set_charging(uint8_t charging);
+void omi_diagnostics_set_temperatures(int16_t imu_c_x10, int8_t soc_c);
 void omi_diagnostics_inc_mic_overrun(void);
 void omi_diagnostics_inc_ble_tx_drop(void);
 void omi_diagnostics_inc_storage_error(void);
