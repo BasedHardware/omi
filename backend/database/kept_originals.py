@@ -118,6 +118,8 @@ def forward(uid, source, target, ancestors):
             return
         client = get_firestore_client()
         # Bound work for this source. Unrecorded steps confer no permission after job expiry.
+        if len(ids) > 64:
+            KEPT.labels('uncounted').inc(len(ids) - 64)
         refs = [jobs.originals_ref(client, uid, cid) for cid in ids[:64]]
 
         def write(tx):
