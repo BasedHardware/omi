@@ -706,7 +706,7 @@ async def run_blocking(executor: ThreadPoolExecutor, fn: Callable[P, T], *args: 
     """Offload *fn* to *executor*, propagating ContextVars."""
     loop = asyncio.get_running_loop()
     # Retain the submission time in the traceback for failed sync intake diagnostics.
-    blocking_started = loop.time()
+    blocking_started = loop.time()  # pyright: ignore[reportUnusedVariable]
     callbacks: list[Callable[[], Coroutine[Any, Any, Any]]] = []
     token = _after_db.set(callbacks) if executor is db_executor else None
     ctx = contextvars.copy_context()
