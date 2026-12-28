@@ -43,14 +43,14 @@ class _Sync extends ChangeNotifier implements SyncProvider {
   @override
   Wal? getWalById(String id) => null;
   @override
-  Future<List<double>?> getWaveformForWal(String id) {
+  Future<List<double>?> getWaveformForWal(Wal wal) {
     final request = Completer<List<double>?>();
     requests.add(request);
     return request.future;
   }
 
   @override
-  bool isWalPlaying(String id) => false;
+  bool isWalPlaying(Wal wal) => false;
   @override
   bool get isProcessingAudio => false;
   @override

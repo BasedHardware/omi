@@ -32,19 +32,11 @@ class LiveRunningLength extends StatelessWidget {
         }) ??
         conversation;
     final localStart = context.select<CaptureProvider?, DateTime?>((capture) {
-      if (capture == null || capture.liveCaptureSource == null) return null;
+      if (capture == null || !capture.capturesLiveWindow(live)) return null;
       // The window's start, not the recording's: one pendant recording carries every conversation it
       // streams through, so its own start would count the earlier ones too.
       final start = capture.liveWindowStartedAt;
       if (start == null) return null;
-      final sources = live.v3?.recordingIds ?? const <String>[];
-      final verified = capture.verifiedLiveServerRecordingId;
-      // A verified Listen ID takes precedence over a client ID. A window may
-      // still reference the just-closed recording while Listen rotates it.
-      final recording = verified ?? capture.activeRecordingId;
-      if (recording == null || capture.hasClosedServerRecording(recording) || !sources.contains(recording)) {
-        return null;
-      }
       // After a close, the server may roll empty windows without telling the phone; the conversation
       // in progress then starts at its own server start, never before the last close the phone saw.
       // The first window keeps the recording's start, which the server's start can trail.

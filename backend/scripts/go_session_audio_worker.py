@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""One save at a time per pod, no faster than its budget. Only workerd decides when a claim can be retried."""
+"""Bounded parallel saves sharing one pod budget. Only workerd decides when a claim can be retried."""
 
+from concurrent.futures import FIRST_COMPLETED, wait
+from contextlib import nullcontext
+from contextvars import Context
 import os
 from pathlib import Path
 from random import uniform
@@ -20,6 +23,8 @@ from prometheus_client import Counter, Gauge, start_http_server
 from utils.batch_pipeline import audio_saver_budget, go_session, go_session_audio
 from utils.batch_pipeline.audio_saver_budget import Budget
 from utils.batch_pipeline.record_seal_cluster_repair import silent_dependencies
+from utils.executors import MonitoredThreadPoolExecutor
+from utils.other import storage
 
 SPENT = Counter(
     'omi_go_audio_saver_spent_usd', 'Estimated Google Cloud cost of playback saves, at list prices.', ['kind']
@@ -34,48 +39,103 @@ FAILURES = Counter('omi_go_audio_saver_save_errors', 'Save calls that raised.', 
 
 def _paid(stop: Event, budget: Budget) -> bool:
     """Wait until the saves so far are paid for. False once the pod must not start another."""
-    if budget.exhausted():
-        stop.wait(60)  # The last scrapes of what the trial spent.
-        return False
-    if wait := budget.wait_seconds():
-        stop.wait(wait)
-    return not stop.is_set()
+    while not stop.is_set():
+        delay = budget.wait_seconds()  # Also counts compute since the last call, so ask it before the limit.
+        if budget.exhausted():
+            stop.wait(60)  # The last scrapes of what the trial spent.
+            return False
+        if delay <= 0.000001:
+            return True
+        stop.wait(delay)
+    return False
 
 
-def run(stop: Event, budget: Budget):
-    while _paid(stop, budget):
-        CLAIMS.inc()
-        started = monotonic()
-        try:
-            claims = go_session.claim_audio()
-        except Exception as error:
-            ERRORS.labels(type(error).__name__).inc()
-            stop.wait(60 + uniform(0, 10))
+def _save(budget, uid, session):
+    writes = budget.writes
+    try:
+        result = go_session_audio.save(
+            uid, session, before_hand_back=lambda: budget.charge('handed_back', audio_saver_budget.HANDED_BACK)
+        )
+    except Exception as error:
+        FAILURES.labels(type(error).__name__).inc()
+        return 1
+    if result.get('stored') and budget.writes == writes:
+        raise RuntimeError('a save wrote audio that the budget did not see')
+    if result.get('saved') and not any(result.get(state) for state in go_session_audio.OWED):
+        SAVES.inc()
+        SUCCESS.set_to_current_time()
+    return 0
+
+
+def _batch(stop, budget, claims, started, pool, parallel):
+    # Only the coordinator admits work. No queued futures or concurrent saves
+    # for an owner whose recordings may have merged into a single target.
+    pending, active, raised = list(claims), {}, 0
+    while pending or active:
+        available = next((pair for pair in pending if pair[0] not in active.values()), None)
+        if active and (not available or len(active) >= parallel):
+            for future in wait(active, return_when=FIRST_COMPLETED).done:
+                del active[future]
+                raised += future.result()
             continue
-        raised = 0
-        for uid, session in claims:
-            if not _paid(stop, budget):
-                return
-            if monotonic() - started >= 600:
-                break
+        if not _paid(stop, budget) or monotonic() - started >= 600:
+            pending.clear()
+            continue
+        uid, session = available
+        pending.remove(available)
+        try:
             budget.charge('save', audio_saver_budget.SAVE)
-            requests = budget.requests
+        except go_session.GoAdmissionUnavailable:
+            for future in active:
+                future.result()
+            raise
+        if stop.is_set():
+            pending.clear()
+            continue
+        if pool is None:
+            raised += _save(budget, uid, session)
+        else:
+            active[pool.submit(Context().run, _save, budget, uid, session)] = uid
+    return raised
+
+
+def run(stop: Event, budget: Budget, parallel: int = 1):
+    if not 1 <= parallel <= 8:
+        raise ValueError('invalid audio saver parallelism')
+    # Even a single owner can drain this many 45 s saves inside a 15 min lease.
+    limit = 8
+    with (
+        MonitoredThreadPoolExecutor(
+            name='audio_saver',
+            max_workers=parallel,
+            thread_name_prefix='audio_saver',
+            initializer=storage.isolate_worker_storage,
+        )
+        if parallel > 1
+        else nullcontext()
+    ) as pool:
+        while _paid(stop, budget):
             try:
-                result = go_session_audio.save(uid, session)
+                budget.ensure_credit()
+                if stop.is_set():
+                    return
+                CLAIMS.inc()
+                started = monotonic()
+                claims = go_session.claim_audio(limit)
             except Exception as error:
-                FAILURES.labels(type(error).__name__).inc()
-                raised += 1
+                ERRORS.labels(type(error).__name__).inc()
+                stop.wait(60 + uniform(0, 10))
                 continue
-            if result.get('stored') and budget.requests == requests:
-                raise RuntimeError('a save wrote audio that the budget did not see')
-            if result.get('handed_back'):
-                budget.charge('handed_back', audio_saver_budget.HANDED_BACK)
-            if result.get('saved') and not any(result.get(state) for state in go_session_audio.OWED):
-                SAVES.inc()
-                SUCCESS.set_to_current_time()
-        # A full batch that only raised is an outage: claiming on would scan the table in a tight loop.
-        if len(claims) < go_session.AUDIO_CLAIM_LIMIT or raised == len(claims):
-            stop.wait(60 + uniform(0, 10))
+            try:
+                raised = _batch(stop, budget, claims, started, pool, parallel)
+            except go_session.GoAdmissionUnavailable as error:
+                ERRORS.labels(type(error).__name__).inc()
+                stop.wait(60 + uniform(0, 10))
+                continue
+            if stop.is_set():
+                return
+            if len(claims) < limit or raised == len(claims):
+                stop.wait(60 + uniform(0, 10))
 
 
 def main():
@@ -85,11 +145,12 @@ def main():
         int(os.environ['GO_BATCH_AUDIO_SAVER_REPLICAS']),
         float(os.environ.get('GO_BATCH_AUDIO_SAVER_STOP_USD') or 0) or None,
         lambda kind, usd: SPENT.labels(kind).inc(usd),
+        reserve=go_session.reserve_audio,
     )
     spending.meter_storage()
     with silent_dependencies():
         start_http_server(8080)
-        run(stopped, spending)
+        run(stopped, spending, int(os.environ.get('GO_BATCH_AUDIO_SAVER_PARALLEL', '1')))
 
 
 if __name__ == '__main__':

@@ -1,7 +1,7 @@
 """``search_transcripts``: literal words in saved transcripts, located to the segment.
 
 Reuses the bounded owner/query-bound scan that chat transcript recall uses
-(``database.transcript_search``): no derived index, fifty records per call,
+(``database.transcript_search``): no derived index, up to 25 conversations per call,
 newest first, and a signed cursor that resumes after the last record examined,
 including invisible ones. Hits carry ``segment_index`` so an agent can read
 around them with ``get_conversation_by_id`` ``offset``.
@@ -77,6 +77,7 @@ def search_transcripts(
             raise ToolExecutionError('A paid plan is required to access this conversation.', code=-32002)
         require_available_transcript(row)
         entries: List[tuple] = [(row, None)]
+        row_unreadable: List[bool] = []
         exhausted, unreadable = True, 0
     else:
         budget = ListReadBudget.for_request(
@@ -125,6 +126,7 @@ def search_transcripts(
         # A hidden conversation still counts as examined: its cursor moves the scan on.
         entries = [(entry.conversation, entry.cursor) for entry in page.rows]
         exhausted, unreadable = page.exhausted, page.unreadable
+        row_unreadable = [entry.unreadable for entry in page.rows]
 
     matches: List[Dict[str, Any]] = []
     examined = 0
@@ -158,6 +160,9 @@ def search_transcripts(
         examined += 1
         next_cursor = row_cursor or next_cursor
 
+    if not conversation_id and stopped_early:
+        # A prefetched failure beyond the cursor belongs to the next call.
+        unreadable -= sum(row_unreadable[examined:])
     if unreadable:
         _record_partial('other')
     complete = exhausted and not stopped_early

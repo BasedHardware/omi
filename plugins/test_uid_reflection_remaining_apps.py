@@ -6,9 +6,9 @@ suite pins the rest (issue class: FC-client-param-reflected-into-html-markup):
 
   app                site driven                        context
   omi-dropbox-app    GET / (both branches), GET /disconnect   form action, hrefs, redirect
-  omi-google-calendar-app  GET / (unconnected), GET /disconnect, POST /update-calendar, callback error page
-  omi-hive-app       POST /disconnect/hive                   redirect
-  omi-linear-app     GET /, GET /disconnect/linear           JSON oauth_url, redirect
+
+The google-calendar, hive and linear cases that were also pinned here were
+retired with those apps on 2026-12-27.
 
 A uid containing a double quote breaks out of an HTML attribute (reflected
 XSS); a bare `&` or `#` corrupts the query handed to the next hop.
@@ -192,63 +192,6 @@ def test_dropbox_disconnect_redirect_encodes_uid():
     module.delete_dropbox_tokens = lambda uid: deleted.append(uid)
     response = asyncio.run(module.disconnect(request=REQUEST, uid=HOSTILE_UID))
     assert_encoded(response.url, 'dropbox disconnect redirect')
-
-
-def test_gcal_pages_encode_uid():
-    module = load_app('omi-google-calendar-app')
-    with mock.patch.object(module, 'get_google_tokens', lambda uid: None):
-        html = asyncio.run(module.root(request=REQUEST, uid=HOSTILE_UID))
-    assert_encoded(html, 'gcal connect page')
-    assert '/auth/google?uid=' in html
-
-    module.delete_google_tokens = lambda uid: None
-    response = asyncio.run(module.disconnect(request=REQUEST, uid=HOSTILE_UID))
-    assert_encoded(response.url, 'gcal disconnect redirect')
-
-    async def fake_form():
-        return {'uid': HOSTILE_UID, 'calendar_id': 'cal-1'}
-
-    response = asyncio.run(module.update_calendar(
-        request=types.SimpleNamespace(form=fake_form)))
-    assert_encoded(response.url, 'gcal update-calendar redirect')
-
-
-def test_gcal_callback_error_page_escapes_error():
-    module = load_app('omi-google-calendar-app')
-    html = asyncio.run(module.google_callback(request=REQUEST, code=None, state=None, error='<b>oops</b> & things'))
-    assert '<b>oops</b>' not in html, 'client-controlled error reflected raw'
-    assert '&lt;b&gt;oops&lt;/b&gt;' in html, 'error not html-escaped'
-
-
-def test_hive_disconnect_redirect_encodes_uid():
-    module = load_app('omi-hive-app')
-    module.delete_hive_api_key = lambda uid: True
-    response = asyncio.run(module.disconnect_hive(request=REQUEST, uid=HOSTILE_UID))
-    assert_encoded(response.url, 'hive disconnect redirect')
-
-
-def test_linear_pages_encode_uid():
-    module = load_app('omi-linear-app')
-
-    captured = {}
-
-    class FakeTemplates:
-        def TemplateResponse(self, name, ctx):
-            captured['context'] = ctx
-            return types.SimpleNamespace(template=name, context=ctx)
-
-    module.templates = FakeTemplates()
-
-    async def fake_json():
-        return {}
-
-    asyncio.run(module.home(request=types.SimpleNamespace(json=fake_json, cookies={}), uid=HOSTILE_UID))
-    oauth_url = captured['context']['oauth_url']
-    assert_encoded(oauth_url, 'linear home oauth_url')
-
-    module.delete_linear_tokens = lambda uid: True
-    response = asyncio.run(module.disconnect_linear(request=REQUEST, uid=HOSTILE_UID))
-    assert_encoded(response.url, 'linear disconnect redirect')
 
 
 if __name__ == '__main__':

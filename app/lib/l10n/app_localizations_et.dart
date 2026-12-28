@@ -9200,6 +9200,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Rakenda praegusele paketile';
 
   @override
+  String get monthlyProCodeOnly => 'See kood on Omi Pro kuupaketi jaoks.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -16145,6 +16148,19 @@ class AppLocalizationsEt extends AppLocalizations {
   String get activityOnThisPhone => 'Selles telefonis';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Me ei tuvastanud, millise kontoga tehti selles telefonis $count salvestist. Need jäävad telefoni.',
+      many: 'Me ei tuvastanud, millise kontoga tehti selles telefonis $count salvestist. Need jäävad telefoni.',
+      few: 'Me ei tuvastanud, millise kontoga tehti selles telefonis $count salvestist. Need jäävad telefoni.',
+      one: 'Me ei tuvastanud, millise kontoga tehti selles telefonis $count salvestis. See jääb telefoni.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18404,4 +18420,20 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Uuenda makseviisi';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Audio ilma kinnitatud varukoopiata ($duration) võib jäädavalt kaduda.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi ei saanud kõiki andmeid kaasata. Ühtegi faili ei jagatud.';
+
+  @override
+  String get exportSaveFailed =>
+      'Ekspordi salvestamine sellesse seadmesse ebaõnnestus. Kontrollige saadaolevat salvestusruumi ja proovige uuesti.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi ei saanud sellises vormingus faili üles laadida. Abi saamiseks võtke ühendust toega.';
 }

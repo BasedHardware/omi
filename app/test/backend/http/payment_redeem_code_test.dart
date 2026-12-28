@@ -46,6 +46,13 @@ void main() {
     });
   }
 
+  test('only the known monthly plan refusal becomes a bounded reason on both paths', () async {
+    const body = '{"detail":"This code is for the monthly Omi Pro plan."}';
+    final result = await redeemSubscriptionCode('SYNTHETIC', send: (_) async => http.Response(body, 400));
+    expect((result as ApiFailure<bool>).problem.detail, 'monthly_only');
+    expect(paymentErrorFromBody(400, body)['code'], 'monthly_only');
+  });
+
   test('transport failures remain failures', () async {
     for (final error in [const SocketException('offline'), TimeoutException('offline')]) {
       final result = await redeemSubscriptionCode('SYNTHETIC', send: (_) async => throw error);

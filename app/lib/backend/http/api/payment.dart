@@ -141,6 +141,10 @@ Map<String, dynamic> paymentErrorFromBody(int statusCode, String body) {
     // Not JSON: the caller shows its own text.
   }
   message = message?.trim();
+  if (message == monthlyProCodeDetail) {
+    code = 'monthly_only';
+    message = null;
+  }
   if (message != null && _bareCode.hasMatch(message)) {
     code ??= message;
     message = null;

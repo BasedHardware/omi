@@ -9205,6 +9205,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Käytä nykyiseen tilaukseen';
 
   @override
+  String get monthlyProCodeOnly => 'Tämä koodi on tarkoitettu Omi Pron kuukausitilaukseen.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -16155,6 +16158,19 @@ class AppLocalizationsFi extends AppLocalizations {
   String get activityOnThisPhone => 'Tässä puhelimessa';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Emme tunnistaneet, millä tilillä tämän puhelimen $count tallennetta tehtiin. Ne säilyvät puhelimessa.',
+      many: 'Emme tunnistaneet, millä tilillä tämän puhelimen $count tallennetta tehtiin. Ne säilyvät puhelimessa.',
+      few: 'Emme tunnistaneet, millä tilillä tämän puhelimen $count tallennetta tehtiin. Ne säilyvät puhelimessa.',
+      one: 'Emme tunnistaneet, millä tilillä tämän puhelimen $count tallenne tehtiin. Se säilyy puhelimessa.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18422,4 +18438,19 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Päivitä maksutapa';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Ääni ilman vahvistettua varmuuskopiota ($duration) voi kadota pysyvästi.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi ei voinut sisällyttää kaikkia tietojasi. Tiedostoa ei jaettu.';
+
+  @override
+  String get exportSaveFailed =>
+      'Vientiä ei voitu tallentaa tälle laitteelle. Tarkista käytettävissä oleva tallennustila ja yritä uudelleen.';
+
+  @override
+  String get syncInvalidFile => 'Omi ei voinut ladata tiedostoa tällaisessa muodossa. Ota yhteyttä tukeen.';
 }

@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Váš zvuk je uložený v tomto telefóne.",
     "unableToDetermineFirmwareVersion": "Nedá sa určiť aktuálna verzia firmvéru",
     "applyCodeToCurrentPlan": "Použiť na aktuálny program",
+    "monthlyProCodeOnly": "Tento kód je určený pre mesačný plán Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Kód bol použitý na váš aktuálny program.} refused{Tento kód sa nedá použiť. Skontrolujte kód a požadovaný program.} conflict{Kód už bol použitý alebo váš program už má zľavu.} rateLimited{Priveľa pokusov. Počkajte a skúste to neskôr.} other{Kód sa nepodarilo použiť. Skúste to znova.}}",
     "promoCode": "Promo kód",
     "enterPromoCode": "Zadajte promo kód",
@@ -4791,6 +4792,7 @@
     "homeTakingLonger": "Trvá to dlhšie ako zvyčajne",
     "homeFinishingOpensWhenReady": "Otvorí sa hneď, ako bude hotová",
     "activityOnThisPhone": "V tomto telefóne",
+    "activityUnlinkedRecordings": "{count, plural, one{Nepodarilo sa zistiť, z ktorého účtu vznikla {count} nahrávka v tomto telefóne. Zostáva v telefóne.} few{Nepodarilo sa zistiť, z ktorého účtu vznikli {count} nahrávky v tomto telefóne. Zostávajú v telefóne.} many{Nepodarilo sa zistiť, z ktorého účtu vzniklo {count} nahrávok v tomto telefóne. Zostávajú v telefóne.} other{Nepodarilo sa zistiť, z ktorého účtu vzniklo {count} nahrávok v tomto telefóne. Zostávajú v telefóne.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 nahrávka, uložená len v tomto telefóne} other{{count} nahrávok, uložených len v tomto telefóne}}",
     "activityTranscribeAll": "Transkribovať všetko",
     "homeRowCouldNotFinish": "Nepodarilo sa dokončiť „{title}“",
@@ -5485,5 +5487,9 @@
     "pendantButtonTestStatus": "Webhook vrátil {code}",
     "pendantButtonTestRateLimited": "Priveľa testov. Počkajte minútu a skúste to znova.",
     "pendantButtonTestFailed": "Test sa nepodarilo odoslať. Skúste to znova.",
-    "updatePaymentMethod": "Aktualizovať platobnú metódu"
+    "updatePaymentMethod": "Aktualizovať platobnú metódu",
+    "storageDeleteAllUnconfirmedNote": "Audio bez potvrdenej zálohy ({duration}) môže byť natrvalo stratené.",
+    "exportIncomplete": "Omi sa nepodarilo zahrnúť všetky vaše údaje. Nebol zdieľaný žiadny súbor.",
+    "exportSaveFailed": "Nepodarilo sa uložiť export na tomto zariadení. Skontrolujte dostupné úložisko a skúste to znova.",
+    "syncInvalidFile": "Omi sa nepodarilo nahrať súbor v tomto formáte. Pre pomoc kontaktujte podporu."
 }

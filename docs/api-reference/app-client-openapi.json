@@ -56089,6 +56089,53 @@
         "summary": "Get Live Conversation"
       }
     },
+    "/v1/conversations/live/preview": {
+      "get": {
+        "operationId": "get_live_preview_v1_conversations_live_preview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationsLiveResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Live Preview"
+      }
+    },
     "/v1/conversations/merge": {
       "post": {
         "description": "Admit completed sources, merge into a new ID asynchronously, then notify the client.",

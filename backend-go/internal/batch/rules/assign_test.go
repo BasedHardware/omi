@@ -386,3 +386,14 @@ func TestAssignmentLeavesSavedPhoneAudioInPlace(t *testing.T) {
 		})
 	}
 }
+
+func TestAssignmentNestedWordClock(t *testing.T) {
+	rows, err := BuildAssignmentSegments(AssignmentBuildInput{
+		Media: AssignmentMedia{Duration: 5, AudioSeconds: 5, RecoveryVersion: 1,
+			Words: []AssignmentWord{{Text: "hold", Start: 0, End: 5}, {Text: "on", Start: 1, End: 2}}},
+		UUIDv5URL: func(s string) string { return s },
+	})
+	if err != nil || len(rows) != 1 || rows[0]["text"] != "Hold on" || assignNumber(rows[0], "end") != 5 {
+		t.Fatalf("nested word shortened segment: %v, %v", rows, err)
+	}
+}

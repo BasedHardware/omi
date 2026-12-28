@@ -9250,6 +9250,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Aplică planului actual';
 
   @override
+  String get monthlyProCodeOnly => 'Acest cod este pentru abonamentul lunar Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -16221,6 +16224,19 @@ class AppLocalizationsRo extends AppLocalizations {
   String get activityOnThisPhone => 'Pe acest telefon';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nu am putut stabili din ce cont s-au făcut $count de înregistrări pe acest telefon. Rămân pe telefon.',
+      many: 'Nu am putut stabili din ce cont s-au făcut $count de înregistrări pe acest telefon. Rămân pe telefon.',
+      few: 'Nu am putut stabili din ce cont s-au făcut $count înregistrări pe acest telefon. Rămân pe telefon.',
+      one: 'Nu am putut stabili din ce cont s-a făcut $count înregistrare pe acest telefon. Rămâne pe telefon.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18486,4 +18502,20 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Actualizați metoda de plată';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Audio fără o copie de rezervă confirmată ($duration) se poate pierde definitiv.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi nu a putut include toate datele tale. Nu a fost partajat niciun fișier.';
+
+  @override
+  String get exportSaveFailed =>
+      'Nu s-a putut salva exportul pe acest dispozitiv. Verifică spațiul de stocare disponibil și încearcă din nou.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi nu a putut încărca un fișier în acest format. Contactează echipa de suport pentru ajutor.';
 }

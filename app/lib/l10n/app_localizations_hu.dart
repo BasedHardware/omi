@@ -9244,6 +9244,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Alkalmazás a jelenlegi csomagra';
 
   @override
+  String get monthlyProCodeOnly => 'Ez a kód a havi Omi Pro előfizetéshez használható.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -16208,6 +16211,23 @@ class AppLocalizationsHu extends AppLocalizations {
   String get activityOnThisPhone => 'Ezen a telefonon';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Nem tudtuk megállapítani, hogy melyik fiókkal készült $count felvétel ezen a telefonon. A felvételek a telefonon maradnak.',
+      many:
+          'Nem tudtuk megállapítani, hogy melyik fiókkal készült $count felvétel ezen a telefonon. A felvételek a telefonon maradnak.',
+      few:
+          'Nem tudtuk megállapítani, hogy melyik fiókkal készült $count felvétel ezen a telefonon. A felvételek a telefonon maradnak.',
+      one:
+          'Nem tudtuk megállapítani, hogy melyik fiókkal készült $count felvétel ezen a telefonon. A felvétel a telefonon marad.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18477,4 +18497,19 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Fizetési mód frissítése';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'A megerősített biztonsági mentés nélküli hang ($duration) véglegesen elveszhet.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi nem tudta belefoglalni az összes adatodat. Egy fájl sem lett megosztva.';
+
+  @override
+  String get exportSaveFailed =>
+      'Az exportálást nem sikerült menteni ezen az eszközön. Ellenőrizd az elérhető tárhelyet, és próbáld újra.';
+
+  @override
+  String get syncInvalidFile => 'Omi nem tudott ilyen formátumú fájlt feltölteni. Segítségért fordulj a támogatáshoz.';
 }

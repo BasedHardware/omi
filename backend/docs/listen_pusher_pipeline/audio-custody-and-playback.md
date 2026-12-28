@@ -300,3 +300,20 @@ Run `python scripts/join_custody_mirrors.py listen.txt pushd.jsonl` from backend
 messages and pushd JSON). Invalid, duplicate, incomplete or unequal evidence fails closed; equal empty pairs are reported separately.
 Require 500 matched nonempty sockets, 50 with opcode 103 and 13 successful reconnects. A match compares accepted windows only and says
 nothing about persistence or playback.
+
+### Playback saver claims
+
+`GO_BATCH_AUDIO_SAVER_PARALLEL` (chart `audioSaver.parallel`, 1–8, default 1) limits active saves per pod.
+The pod leases eight sessions for 15 minutes, starts none after ten minutes or SIGTERM, and drains active saves.
+Sessions of one owner run serially within a pod. Across pods the existing create-only writes, generation checks,
+privacy fences and transactional publication still apply. No name, policy or deletion decision is shared across writes.
+
+The signed empty-owner POST to `/internal/batch/session-audio-claim` accepts either `{"limit":8}` for leases
+or `{"reserve":true}` for one fleet credit. A version 1 reply with positive `grant_seconds` grants one
+milli-dollar until that many seconds after request start on the monotonic clock. Zero, an invalid response
+or an unavailable route grants nothing. See the [daily stop](../runbooks/batch-runtime-ramp.md#pull-playback-saves-on-spare-batch-cpu).
+
+Claim the earliest outstanding staged generation per due session, falling back to receipt time for legacy
+generations. Prioritize copies due before January 7, 2027 UTC or within three days, whichever horizon is later.
+When the horizon reaches January 11 at 18:00 UTC, use seven days of retention instead of fourteen. Outside
+that window three of four slots favor recent publications and the rest favor long-owed work.

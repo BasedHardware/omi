@@ -23,7 +23,7 @@ func admit(found bool, fields rules.Fields) error {
 }
 
 func (u unit) get(ctx context.Context, call apix.Call, id string) (apix.Output, error) {
-	fields, found, err := u.p.Reader.Get(ctx, call, id)
+	fields, found, err := u.p.Reader.Get(ctx, call, id, true)
 	if err != nil {
 		return apix.Output{}, known(err)
 	}

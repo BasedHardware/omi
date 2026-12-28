@@ -15,6 +15,8 @@ covers:
   - desktop/macos/Desktop/Sources/MainWindow/Pages/ConversationDetailRequestIdentity.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/ConversationAppSelectorSheet.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/ConversationSummarySelection.swift
+  # This flow opens the list it adds a row to. The row's states live in EarlyTitleTests.
+  - desktop/macos/Desktop/Sources/MainWindow/Conversations/LiveRecordingPreview.swift
   # Read-time section presentation; exact citation vectors live in NoteCitationContractTests.
   - desktop/macos/Desktop/Sources/MainWindow/Pages/NoteCitationContract.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/ConversationSummaryProvenanceState.swift

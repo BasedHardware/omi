@@ -8,6 +8,7 @@ the original. A receipt exists only after BOTH immutable objects commit.
 
 import hashlib
 import json
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -91,12 +92,17 @@ def commit_capture(
         framed = metadata.get('frame_schema') == FRAME_SCHEMA
         digest = hashlib.sha256(raw).hexdigest()
         suffix = '.enc' if protection == 'enhanced' else ''
+        media_path = f'raw-live/{uid}/{name}/{digest}.bin{suffix}'
+        if observation is not None:
+            # A storage thread can outlive its caller. Identify the expected
+            # route before the first write, even if the receipt never returns.
+            with suppress(Exception):
+                observation.expect_path(media_path)
         private = storage.get_private_cloud_sync_bucket()
         bucket = private
         cid = metadata.get('conversation_id')
         prior = None
         if cid and raw_live_regional_bucket():
-            media_path = f'raw-live/{uid}/{name}/{digest}.bin{suffix}'
 
             def choose_bucket():
                 regional = new_raw_live_route(uid)

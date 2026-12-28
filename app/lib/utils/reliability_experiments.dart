@@ -99,10 +99,6 @@ class ReliabilityExperiments {
         'Ask Omi and, where it applies, End Conversation; a tap on a transcript line does not seek, and no audio '
         'is loaded for it. The player comes back when the conversation ends. Off: the Transcript tab shows the '
         'player over the audio saved so far.',
-    'title_at_end': 'A conversation still in progress reads "Listening" on Home and on its page, whatever name '
-        'the server holds for it; its name shows once it has ended. With the server\'s experiment of the same name '
-        'no name is made before the end at all. Off: a name the server made from the first minutes shows while '
-        'the conversation is still open.',
     'live_words_cascade': 'Needs vendor_recognizer_on_opened_app; alone it does nothing. Parts 2 and 3 also need '
         'end_open_conversation (the End instant comes from it). (1) The merged live words '
         'put the vendor first: per stretch of audio time the list shows the vendor\'s words where it has them and '

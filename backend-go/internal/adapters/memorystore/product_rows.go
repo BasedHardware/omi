@@ -2,7 +2,6 @@ package memorystore
 
 import (
 	"cmp"
-	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -133,7 +132,14 @@ func (s *Product) listLegacy(w *listWalk, at memoryPoint, f fields) (productRow,
 	if uid, exists := f["uid"]; exists && uid != w.uid {
 		return nil, nil
 	}
-	if !indexVisible(f) {
+	if f["invalid_at"] != nil || f["user_review"] == false {
+		return nil, nil
+	}
+	return s.readLegacy(w, at, f)
+}
+
+func (s *Product) readLegacy(w *listWalk, at memoryPoint, f fields) (productRow, []string) {
+	if f["hidden"] == true || f["suppressed"] == true || f["pre_pairing_quarantined"] == true || f["home_hidden_reason"] == "pre_account_untrusted_capture" {
 		return nil, nil
 	}
 	if _, ok := f["visibility"]; !ok {
@@ -146,20 +152,8 @@ func (s *Product) listLegacy(w *listWalk, at memoryPoint, f fields) (productRow,
 	if !ok {
 		return nil, nil
 	}
-	if f["data_protection_level"] == "enhanced" {
-		b, err := s.Codec.Open(w.uid, f.text("content"))
-		if err != nil {
-			return nil, nil
-		}
-		f["content"] = string(b)
-		if encoded, ok := f["evidence"].(string); ok {
-			raw, openErr := s.Codec.Open(w.uid, encoded)
-			var evidence []any
-			if openErr != nil || json.Unmarshal(raw, &evidence) != nil {
-				return nil, nil
-			}
-			f["evidence"] = evidence
-		}
+	if !DecodeStoredMemory(s.Codec, w.uid, f) {
+		return nil, nil
 	}
 	if !matchesDevice(f, w.q, true) {
 		return nil, nil
@@ -168,9 +162,6 @@ func (s *Product) listLegacy(w *listWalk, at memoryPoint, f fields) (productRow,
 }
 
 func legacyWire(uid string, at memoryPoint, f fields, created time.Time) (productRow, []string) {
-	if !validLegacy(f) {
-		return nil, nil
-	}
 	if f["updated_at"] == nil {
 		at.Stamp = created
 	}

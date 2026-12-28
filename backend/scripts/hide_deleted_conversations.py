@@ -1,19 +1,8 @@
 #!/usr/bin/env python3
-"""Set ``deleted: true`` on conversation rows that have a deletion tombstone and no flag.
+"""Count conversations with a delete record.
 
-A delete commits both together, so the script brings every row to that state. It erases nothing and never
-prints an ID. In the same commit it puts ``erase_owed: true`` on the tombstone, which
-``complete_half_deleted_conversations.py`` counts as ``conversation_erase_owed``. A recording that
-started after its tombstone is not what the delete covered: its row is left alone, counted ``newer`` and never
-marked for erasure.
-
-Run it once every service that deletes conversations commits both together. Then repeat the dry run:
-``to_hide`` and ``too_large`` must both be 0 before a reader drops its lookup. A row counted ``too_large``
-has no room for the flag; repeating its delete hides it.
-
-    python scripts/hide_deleted_conversations.py                                  # count only (default)
-    python scripts/hide_deleted_conversations.py --checkpoint /tmp/hide.json      # count, resumable
-    python scripts/hide_deleted_conversations.py --apply --checkpoint /tmp/a.json # hide, resumable
+    python scripts/hide_deleted_conversations.py
+    python scripts/hide_deleted_conversations.py --checkpoint /tmp/hide.json
 
 A run that stops continues from its checkpoint when the same command is repeated. The checkpoint holds a
 document path, so keep it private; a finished run removes it. Without one, a repeat starts over, which is safe.
@@ -37,6 +26,7 @@ from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.conversation_tombstones import COLLECTION, hide_row
 
 PAGE = 300
+APPLY_READY = False
 
 
 def _newer(row, mark):
@@ -129,11 +119,14 @@ def _save(path, state):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--apply', action='store_true', help='hide the rows; the default only counts them')
+    parser.add_argument('--apply', action='store_true', help='applying is turned off until merged sources are handled')
     parser.add_argument('--checkpoint', help='private file that keeps the position and totals between runs')
     parser.add_argument('--limit', type=int, default=0, help='stop after this many tombstones')
     parser.add_argument('--max-per-minute', type=int, default=600, help='ceiling for rows hidden per minute')
     args = parser.parse_args(argv)
+    if args.apply and not APPLY_READY:
+        print('applying is turned off until merged sources are handled', file=sys.stderr)
+        return 2
 
     client = get_firestore_client()
     scope = _scope(client, args.apply)

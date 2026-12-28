@@ -50,7 +50,8 @@ def test_store_calendar_meeting_rejects_end_time_not_after_start_time():
     assert exc_info.value.status_code == 422
 
 
-def test_list_meetings_applies_where_filters_in_utc_before_limit(monkeypatch):
+@pytest.mark.parametrize('newest_first', [True, False])
+def test_list_meetings_applies_where_filters_in_utc_before_limit(monkeypatch, newest_first):
     calls = []
 
     class FakeQuery:
@@ -61,7 +62,7 @@ def test_list_meetings_applies_where_filters_in_utc_before_limit(monkeypatch):
             return self
 
         def order_by(self, field, direction=None):
-            calls.append(('order_by', field))
+            calls.append(('order_by', field, direction))
             return self
 
         def limit(self, count):
@@ -78,11 +79,13 @@ def test_list_meetings_applies_where_filters_in_utc_before_limit(monkeypatch):
 
     naive_start = datetime(2026, 9, 24, 9, 0, 0)
     naive_end = datetime(2026, 9, 24, 18, 0, 0)
-    items = calendar_db.list_meetings('uid-1', start_date=naive_start, end_date=naive_end, limit=10)
+    items = calendar_db.list_meetings(
+        'uid-1', start_date=naive_start, end_date=naive_end, limit=10, newest_first=newest_first
+    )
     assert len(items) == 1
     assert calls[0] == ('where', 'start_time', '>=', datetime(2026, 9, 24, 9, 0, 0, tzinfo=timezone.utc))
     assert calls[1] == ('where', 'start_time', '<=', datetime(2026, 9, 24, 18, 0, 0, tzinfo=timezone.utc))
-    assert calls[2] == ('order_by', 'start_time')
+    assert calls[2] == ('order_by', 'start_time', 'DESCENDING' if newest_first else 'ASCENDING')
     assert calls[3] == ('limit', 10)
 
 

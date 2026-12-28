@@ -646,7 +646,7 @@ Future<ForegroundRun> runRetentionSweep({required int recordings, required int d
     return ForegroundRun('retention_sweep', recordings, counts.counters, {'rows': recordings, 'doomed': doomed});
   } finally {
     walSqliteStoreOverride = sqliteBefore;
-    WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.resetIndexStoreForTesting();
     await documents.delete(recursive: true);
   }
 }

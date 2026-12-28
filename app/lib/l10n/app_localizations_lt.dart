@@ -9217,6 +9217,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Taikyti dabartiniam planui';
 
   @override
+  String get monthlyProCodeOnly => 'Šis kodas skirtas mėnesiniam „Omi Pro“ planui.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -16174,6 +16177,19 @@ class AppLocalizationsLt extends AppLocalizations {
   String get activityOnThisPhone => 'Šiame telefone';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nepavyko nustatyti, su kuria paskyra šiame telefone padaryta $count įrašų. Jie lieka telefone.',
+      many: 'Nepavyko nustatyti, su kuria paskyra šiame telefone padaryta $count įrašų. Jie lieka telefone.',
+      few: 'Nepavyko nustatyti, su kuria paskyra šiame telefone padaryti $count įrašai. Jie lieka telefone.',
+      one: 'Nepavyko nustatyti, su kuria paskyra šiame telefone padarytas $count įrašas. Jis lieka telefone.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18437,4 +18453,20 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Atnaujinti mokėjimo būdą';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Garso įrašas be patvirtintos atsarginės kopijos ($duration) gali būti prarastas visam laikui.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi nepavyko įtraukti visų jūsų duomenų. Joks failas nebuvo bendrintas.';
+
+  @override
+  String get exportSaveFailed =>
+      'Nepavyko išsaugoti eksporto šiame įrenginyje. Patikrinkite laisvą saugyklos vietą ir bandykite dar kartą.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi nepavyko įkelti šio formato failo. Jei reikia pagalbos, susisiekite su pagalbos centru.';
 }
