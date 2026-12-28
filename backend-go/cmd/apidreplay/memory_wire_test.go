@@ -39,11 +39,11 @@ func memoryCase(id string) bool {
 
 // The SDK's implicit emulator connection bypasses accounting. Keep the
 // explicit loopback endpoint supplied to docstore.Open.
-func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
+func memoryCosts(t *testing.T, c parityCase, raw []byte) []docstore.Accounting {
 	t.Helper()
 	id := c.ID
 	support := supportCase(id) || strings.HasPrefix(id, "dream-cohort-syntax-")
-	if !memoryCase(id) && !appCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !support {
+	if !captureCase(id) && !memoryCase(id) && !appCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !support {
 		return nil
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
@@ -52,6 +52,11 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 		t.Fatal("conversation actions must match Python")
 	}
 	var reads, writes atomic.Int64
+	if strings.HasPrefix(id, "synchttp-capture-upload-") {
+		if control := intakeControl(t, raw); control != nil {
+			reads.Add(int64(control.Then.Cost.Reads))
+		}
+	}
 	budget := int64(c.Then.Cost.Reads + removalChecks(id))
 	t.Cleanup(func() {
 		if (support || appCase(id) || strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || chatCase(id) || taskIntegrationCase(id) || desktopCase(id)) && reads.Load() > budget {
@@ -59,6 +64,13 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 		}
 		if strings.HasPrefix(id, "convwrite-") && writes.Load() != int64(wantWrites) {
 			t.Errorf("commit count mismatch: %d writes, want %d", writes.Load(), wantWrites)
+		}
+		if captureCase(id) {
+			t.Logf("CAPTURE-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
+			if reads.Load() > int64(c.Then.Cost.Reads) {
+				t.Error("capture exceeded recorded Firestore reads")
+			}
+			return
 		}
 		if strictCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
 			t.Errorf("Firestore reads exceed Python")
@@ -85,7 +97,7 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 // headers and decoding both JSON responses through float64.
 func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.ResponseRecorder, want *outcome, in window) {
 	t.Helper()
-	if !memoryCase(id) && !appCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !supportCase(id) {
+	if !captureCase(id) && !memoryCase(id) && !appCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !supportCase(id) {
 		return
 	}
 	if appCase(id) {
@@ -96,6 +108,18 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 			key := strings.ToLower(name)
 			if key != "content-length" && (len(values) != 1 || want.Headers[key] != values[0]) {
 				t.Errorf("unexpected header %s", name)
+			}
+		}
+	}
+	if captureCase(id) {
+		for name := range got.Header() {
+			h := strings.ToLower(name)
+			switch h {
+			case "content-length", "content-encoding", "vary", "date", "server", "connection", "transfer-encoding", "keep-alive":
+				continue
+			}
+			if _, expected := want.Headers[h]; !expected && len(got.Header().Values(h)) > 0 {
+				t.Errorf("unexpected header %s", h)
 			}
 		}
 	}
@@ -140,6 +164,10 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	if !same(t, in.mask(body), expected.Body) {
 		t.Errorf("wire body\n  go: %s\n  expected: %s", compact(t, in.mask(body)), compact(t, expected.Body))
 	}
+}
+
+func captureCase(id string) bool {
+	return strings.HasPrefix(id, "synchttp-capture-") || strings.HasPrefix(id, "synchttp-audio-")
 }
 
 func strictCase(id string) bool {
