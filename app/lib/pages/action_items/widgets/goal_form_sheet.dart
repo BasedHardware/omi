@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'package:intl/intl.dart';
+import 'package:intl/number_symbols_data.dart' show numberFormatSymbols;
 
 import 'package:omi/backend/http/api/goals.dart';
 import 'package:omi/providers/goals_provider.dart';
@@ -70,35 +71,54 @@ Future<void> deleteGoalWithUndo(
   );
 }
 
-/// Digits in thousands groups (`1,000`, `1.000.000`, `1,00,000`), then an optional fraction after the
-/// other separator (`1.000,5`). A leading zero is never a group: `0,125` is a decimal.
-final _groupedNumber = RegExp(r'^([+-]?[1-9]\d{0,2}([.,])(?:\d{2,3}\2)*\d{3})(?:(?!\2)[.,](\d*))?$');
+/// Validate the entire number before removing separators. A space in a fraction or a mix of
+/// three- and two-digit groups is not a valid thousands separator.
+final _groupedNumber = RegExp(r'^([+-]?[1-9]\d{0,2}([., ])(?:\d{3}\2)*\d{3})(?:(?!\2)[.,](\d*))?$');
+final _indianNumber = RegExp(r'^[+-]?[1-9]\d?(?:,\d{2})+,\d{3}(?:\.\d*)?$');
+final _nonBreakingSpace = RegExp(r'[\u00a0\u202f]');
 
-/// `42,195`: 42.195 or 42195, only the reader's region can tell.
+/// A leading zero is never a group: `0,125` is always a decimal.
 final _ambiguousComma = RegExp(r'^[+-]?[1-9]\d{0,2},\d{3}$');
 
-/// A space (also a non-breaking one) between thousands groups.
-final _groupSpace = RegExp(r'(?<=\d)\s(?=\d{3}(?!\d))');
+/// The keypad follows the phone, not the app language. If intl falls back from en_DE to en,
+/// guessing that the comma groups thousands would turn 42,195 into 42195.
+bool? _phoneUsesDecimalComma() {
+  final device = WidgetsBinding.instance.platformDispatcher.locale;
+  final region = device.countryCode;
+  final requested = region == null ? device.toString() : '${device.languageCode}_$region';
+  final locale = Intl.verifiedLocale(requested, NumberFormat.localeExists, onFailure: (_) => 'en');
+  final isComma = NumberFormat.decimalPattern(locale).symbols.DECIMAL_SEP == ',';
+  if (region == null || locale == requested) return isComma;
 
-/// Whether the phone's own locale writes decimals with a comma. Not the app language: the keypad's
-/// decimal sign follows the phone.
-bool _phoneUsesDecimalComma() {
-  final device = WidgetsBinding.instance.platformDispatcher.locale.toString();
-  final locale = Intl.verifiedLocale(device, NumberFormat.localeExists, onFailure: (_) => 'en');
-  return NumberFormat.decimalPattern(locale).symbols.DECIMAL_SEP == ',';
+  // A language-only fallback is unsafe for grouping (en_DE). Keep decimal-comma defaults
+  // such as de_DE, unless the region has a conflicting format (fr_US or de_GB).
+  if (!isComma) return null;
+  final conflicts = numberFormatSymbols.entries.any(
+    (entry) => entry.key.endsWith('_$region') && entry.value.DECIMAL_SEP != ',',
+  );
+  return conflicts ? null : true;
 }
 
-/// Reads a number as typed; null when it is none. A lone point is always the decimal sign.
+/// Reads a number as typed; null when it is invalid or ambiguous. A lone point remains decimal.
 double? _parseTypedNumber(String text) {
-  final typed = text.trim().replaceAll(_groupSpace, '');
-  var value = double.tryParse(typed);
-  if (value == null) {
-    final decimalComma = _ambiguousComma.hasMatch(typed) && _phoneUsesDecimalComma();
-    final grouped = decimalComma ? null : _groupedNumber.firstMatch(typed);
-    value = double.tryParse(
-      grouped == null ? typed.replaceFirst(',', '.') : '${grouped[1]!.replaceAll(grouped[2]!, '')}.${grouped[3] ?? ''}',
-    );
+  final typed = text.trim().replaceAll(_nonBreakingSpace, ' ');
+  final plain = double.tryParse(typed);
+  if (plain != null) return plain.isFinite ? plain : null;
+
+  String normalized;
+  if (_ambiguousComma.hasMatch(typed)) {
+    final decimalComma = _phoneUsesDecimalComma();
+    if (decimalComma == null) return null;
+    normalized = typed.replaceFirst(',', decimalComma ? '.' : '');
+  } else if (_indianNumber.hasMatch(typed)) {
+    normalized = typed.replaceAll(',', '');
+  } else {
+    final grouped = _groupedNumber.firstMatch(typed);
+    normalized = grouped == null
+        ? typed.replaceFirst(',', '.')
+        : '${grouped[1]!.replaceAll(grouped[2]!, '')}.${grouped[3] ?? ''}';
   }
+  final value = double.tryParse(normalized);
   return value != null && value.isFinite ? value : null;
 }
 

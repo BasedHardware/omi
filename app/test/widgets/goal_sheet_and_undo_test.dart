@@ -145,6 +145,8 @@ void main() {
     ('1,000,000', 1000000.0),
     ('1.000.000', 1000000.0),
     ('1,00,000', 100000.0),
+    ('12,34,56,789.25', 123456789.25),
+    ('1 234 567,89', 1234567.89),
     ('10 000', 10000.0),
     // Both: the last separator is the decimal sign.
     ('1.000,5', 1000.5),
@@ -162,6 +164,10 @@ void main() {
   // One comma before exactly three digits: the phone's region decides, not the app language (English here).
   for (final (device, typed, expected) in [
     (const Locale('en', 'US'), '42,195', 42195.0),
+    (const Locale.fromSubtags(languageCode: 'en', scriptCode: 'Latn', countryCode: 'US'), '42,195', 42195.0),
+    (const Locale('en', 'DE'), '82,5', 82.5),
+    (const Locale('en', 'DE'), '0,125', 0.125),
+    (const Locale('en', 'DE'), '1.000,50', 1000.5),
     (const Locale('de', 'DE'), '42,195', 42.195),
     (const Locale('pt', 'BR'), '1,000', 1.0),
     (const Locale.fromSubtags(languageCode: 'sr', scriptCode: 'Latn', countryCode: 'RS'), '-1,234', -1.234),
@@ -178,7 +184,26 @@ void main() {
     });
   }
 
-  for (final typed in ['1,2,3', '1.5,3', '1 5', 'abc', 'NaN', '1e999']) {
+  for (final (device, typed, corrected) in [
+    (const Locale('en', 'DE'), '42,195', '42.195'),
+    (const Locale('en', 'FR'), '1,000', '1000'),
+    (const Locale('fr', 'US'), '1,000', '1000'),
+    (const Locale('de', 'GB'), '42,195', '42195'),
+  ]) {
+    testWidgets('ambiguous "$typed" on $device waits for an unambiguous value', (tester) async {
+      tester.platformDispatcher.localeTestValue = device;
+      addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+      expect(await saveTyped(tester, '0', typed), isNull);
+      expect(find.byKey(const Key('goal_save_failed')), findsOneWidget);
+      expect(find.text(typed), findsOneWidget);
+      await tester.enterText(find.byType(TextField).at(2), corrected);
+      await tester.tap(find.byKey(const Key('goal_save_button')));
+      await tester.pumpAndSettle();
+      expect(find.byType(GoalFormSheet), findsNothing);
+    });
+  }
+
+  for (final typed in ['1,2,3', '1.5,3', '1 5', '1.2 345', '1,234,56,789', '1 234,567.8', 'abc', 'NaN', '1e999']) {
     testWidgets('"$typed" is no number: nothing is saved and the sheet says so', (tester) async {
       expect(await saveTyped(tester, '0', typed), isNull);
       expect(find.byKey(const Key('goal_save_failed')), findsOneWidget);
