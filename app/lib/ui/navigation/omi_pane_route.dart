@@ -9,6 +9,9 @@ abstract interface class OmiPanePage {
 
   /// What the page shows (a conversation id), so the row that opened it can mark itself.
   Object? get paneKey;
+
+  /// Whether the page puts its controls in iPhone Duo's side strip ([OmiSideRail]).
+  bool get sideRail;
 }
 
 /// A route that is one step of the path and can stand in a pane. Built by `omiPageRoute`; the chat
@@ -29,6 +32,9 @@ mixin OmiPaneRoute<T> on PageRoute<T> {
 
   Object? get paneGroup => null;
   Object? get paneKey => null;
+
+  /// The page builds its own [OmiSideRail], so it gets the side strip instead of an inset.
+  bool get sideRail => false;
 
   /// The chat sheet. Home drops its own resting chat while one is open.
   bool get isChat => false;

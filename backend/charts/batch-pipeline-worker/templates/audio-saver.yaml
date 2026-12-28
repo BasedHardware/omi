@@ -97,8 +97,11 @@ spec:
             # Replica count sets local pacing. Workerd enforces the shared daily limit.
             - {name: GO_BATCH_AUDIO_SAVER_PARALLEL, value: {{ $s.parallel | quote }}}
             - {name: GO_BATCH_AUDIO_SAVER_REPLICAS, value: {{ $s.replicas | quote }}}
+            - {name: GO_BATCH_AUDIO_SAVER_STOP_SAVES, value: {{ $s.stopSaves | quote }}}
+            - {name: GO_BATCH_AUDIO_SAVER_CHECK_SHARE, value: {{ $s.checkShare | quote }}}
             {{- with $s.stopUsd }}
             - {name: GO_BATCH_AUDIO_SAVER_STOP_USD, value: {{ . | quote }}}
+            - {name: GO_BATCH_AUDIO_SAVER_TRIAL, value: "true"}
             {{- end }}
             - name: GO_BATCH_AUDIO_SAVER_KEY
               valueFrom:

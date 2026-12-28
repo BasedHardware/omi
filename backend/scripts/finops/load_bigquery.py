@@ -1349,6 +1349,9 @@ def refresh_settled_plan_allocations(dates: list[str], bq_fn, load_replace_fn) -
 
 
 def main() -> None:
+    # Only the serial loader needs the lease slot. Independent pulls are read-only.
+    if AUTH_MODE == "cloudrun" and os.getenv("FINOPS_PRODUCER_LEASE"):
+        os.environ["FINOPS_LOADER_LEASE"] = os.environ["FINOPS_PRODUCER_LEASE"]
     ap = argparse.ArgumentParser()
     ap.add_argument("--derived", default=None, help="required except with --book-only")
     ap.add_argument("--raw", required=True)

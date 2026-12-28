@@ -124,6 +124,9 @@ class ConversationBottomBar extends StatefulWidget {
   /// Ask Omi is already open in the pane beside this page: the bar keeps the player and End only.
   final bool askOmiBeside;
 
+  /// Pause is in the page's side rail.
+  final bool pauseBeside;
+
   /// Experimental design: Ask Omi drawn as shown-but-not-usable-yet (the Listening layout's look).
   /// The page that replaced the Listening layout starts with it and drops it, so the button fades
   /// to usable in place.
@@ -158,6 +161,7 @@ class ConversationBottomBar extends StatefulWidget {
     this.onAudioInteraction,
     this.onAskOmi,
     this.askOmiBeside = false,
+    this.pauseBeside = false,
     this.askDimmed = false,
     this.fetchAudioUrls,
     this.playbackController,
@@ -1335,7 +1339,8 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
         child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          if (exp && !widget.liveEndKept) LiveConversationPauseButton(conversation: widget.conversation!),
+          if (exp && !widget.liveEndKept && !widget.pauseBeside)
+            LiveConversationPauseButton(conversation: widget.conversation!),
           if (showPlayer) ...[
             Expanded(child: KeyedSubtree(key: const ValueKey('detail_audio_player'), child: _buildPlayer())),
             if (!widget.askOmiBeside) ...[const SizedBox(width: 10), _buildAskButton(context)],

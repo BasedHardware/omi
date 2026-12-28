@@ -169,7 +169,29 @@ func registerSamplers(registry *prometheus.Registry, store *sessionstore.Store, 
 	return sampler, ages, failures, nil
 }
 
+func quietUploads(registry *prometheus.Registry) func(session.Route) {
+	count := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_go_batch_quiet_uploads_total",
+		Help: "Upload pieces below two seconds of speech settled after two successful empty replies.",
+	}, []string{"pair"})
+	registry.MustRegister(count)
+	modulateFirst := count.WithLabelValues("modulate_soniox")
+	sonioxFirst := count.WithLabelValues("soniox_modulate")
+	return func(last session.Route) {
+		switch last {
+		case session.Soniox:
+			modulateFirst.Inc()
+		case session.Modulate:
+			sonioxFirst.Inc()
+		case session.GPU:
+			return
+		}
+	}
+}
+
 func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, sampler *leader, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
+	gpu.observeQuiet = quietUploads(registry)
+	gpu.observeEmpty = emptyReplyLengths(registry)
 	gpu.store.ObserveDeletion = newDeletionMetrics(registry)
 	gpu.store.ObserveServerText = newServerTextMetrics(registry)
 	var count429 map[session.Route]func()

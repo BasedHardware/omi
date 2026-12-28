@@ -54,13 +54,12 @@ def slices(wav: bytes, start: float, parts: list[tuple[float, float]] | None) ->
     return [(start + a, cut) for a, b in parts if (cut := pcm16_16k_slice(pcm, a, b))]
 
 
-def compare(bucket, name: str, timestamp: float, samples: int, pcm: bytes | None = None) -> str | int | None:
+def compare(blob, timestamp: float, samples: int, pcm: bytes | None = None) -> str | int | None:
     """A match, a conflict, the number of samples to skip, or None for a free name.
 
     Audio is skipped only when its hash is the stored object's. A stored object that is longer, or has
     no hash of its samples, proves nothing. A dry run has no audio and estimates from start and length.
     """
-    blob = bucket.blob(name)
     try:
         blob.reload(timeout=10, retry=None)
     except NotFound:
@@ -99,10 +98,15 @@ def store(
     level: str,
     on_created: Callable[[Any], None],
     most_beside: int = BESIDE,
+    *,
+    on_match: Callable[[Any, bytes, int, int], None] | None = None,
+    before_write: Callable[[], None] | None = None,
 ) -> str:
     """``stored``, ``present`` or ``conflict``. An existing object is never overwritten, patched or deleted.
 
     ``on_created`` gets the object this call wrote, with its generation, and never one that was already there.
+    Outside the write fence, ``on_match`` gets the created or matching generation, our encoding,
+    skipped prefix samples and collision shift in ms.
     """
     bucket = storage.get_private_cloud_sync_bucket()
     offset = beside = 0
@@ -111,12 +115,16 @@ def store(
     )
     while True:
         at = timestamp + offset / 16000 + beside / 1000
-        result = _store_at(bucket, uid, conversation_id, at, pcm[2 * offset :], encode(offset), level, on_created)
+        result, blob = _store_at(
+            bucket, uid, conversation_id, at, pcm[2 * offset :], encode(offset), level, on_created, before_write
+        )
         if isinstance(result, int):
             offset += result
             if f'{timestamp + offset / 16000 + beside / 1000:.3f}' != f'{at:.3f}':
                 continue
             result = 'conflict'  # Under a millisecond further on is the same name: the object would prove itself twice.
+        if result in ('stored', 'present') and on_match is not None:
+            on_match(blob, encode(offset), offset, beside)
         if result != 'conflict' or beside == most_beside:
             return result
         beside += 1
@@ -126,7 +134,7 @@ def would_store(bucket, uid: str, conversation_id: str, timestamp: float, sample
     """What ``store`` would answer, estimated from start and length, without reading audio."""
     for beside in range(BESIDE + 1):
         at = timestamp + beside / 1000
-        found = [compare(bucket, name, at, samples) for name in names(uid, conversation_id, at, level)]
+        found = [compare(bucket.blob(name), at, samples) for name in names(uid, conversation_id, at, level)]
         if (result := next((f for f in found if f), 'stored')) != 'conflict':
             return str(result)
     return 'conflict'
@@ -141,11 +149,13 @@ def _store_at(
     opus: bytes,
     level: str,
     on_created: Callable[[Any], None],
-) -> str | int:
+    before_write: Callable[[], None] | None,
+) -> tuple[str | int, Any]:
     samples = len(pcm) // 2
     name, other = names(uid, conversation_id, timestamp, level)
-    if (found := compare(bucket, other, timestamp, samples, pcm)) is not None:
-        return found
+    alternate = bucket.blob(other)
+    if (found := compare(alternate, timestamp, samples, pcm)) is not None:
+        return found, alternate
     blob = bucket.blob(name)
     blob.metadata = {
         **storage.span_blob_metadata({'start': timestamp, 'samples': samples, 'sample_rate': 16000}),
@@ -156,15 +166,18 @@ def _store_at(
         'pcm_sha256': hashlib.sha256(pcm).hexdigest(),
     }
     payload = encryption.encrypt_audio_chunk(opus, uid) if level == 'enhanced' else opus
+    if before_write is not None:
+        before_write()
     with storage.owner_storage_write_gate(uid, bucket):
         try:
             blob.upload_from_string(payload, content_type='application/octet-stream', if_generation_match=0)
             on_created(blob)
-            return 'stored'
+            return 'stored', blob
         except PreconditionFailed:
             pass
     # Refused because the name exists: that alone never counts as saved. One that vanished since is retried.
-    found = compare(bucket, name, timestamp, samples, pcm)
+    blob = bucket.blob(name)
+    found = compare(blob, timestamp, samples, pcm)
     if found is None:
         raise ConnectionError('stored piece vanished during its write')
-    return found
+    return found, blob
