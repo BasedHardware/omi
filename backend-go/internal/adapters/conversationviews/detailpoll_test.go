@@ -554,3 +554,59 @@ func TestDetailUnreadableMultipart(t *testing.T) {
 		t.Errorf("other owner: %d %s", res.Code, res.Body)
 	}
 }
+
+func TestDetailPreviewDisclosure(t *testing.T) {
+	raw, err := os.ReadFile("testdata/transcript_preview.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name    string                    `json:"name"`
+		Preview bool                      `json:"preview"`
+		Card    map[string]any            `json:"card"`
+		Docs    map[string]map[string]any `json:"docs"`
+		Markers []string                  `json:"markers"`
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) == 0 {
+		t.Fatalf("preview cases: %v", err)
+	}
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+			at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			for id, doc := range tc.Docs {
+				f.seed("conversations/"+id, doc)
+			}
+			for _, id := range tc.Markers {
+				f.seed("deleted_conversations/"+id, map[string]any{"id": id})
+			}
+			maps.Copy(tc.Card, map[string]any{
+				"status": "completed", "v3_derived": true, "data_protection_level": "standard", "finished_at": at.Add(10 * time.Second),
+				"structured": map[string]any{"title": "Herb beds", "overview": "Window garden",
+					"action_items": []any{map[string]any{"description": "Buy basil"}}},
+				"transcript_segments": map[string]any{
+					"format": multipartFormat, "conversation_id": "visible",
+					"parts": []any{strings.Repeat("0", 64)}, "tail": multipartBlob(t, "must not be returned"),
+				},
+			})
+			f.capture("visible", at, tc.Card)
+			res := f.detail("visible", "", http.Header{"X-Omi-Transcript-Preview": {"1"}})
+			const bare = `{"detail":"transcript_unavailable"}`
+			body := res.Body.String()
+			if res.Code != http.StatusServiceUnavailable || !strings.Contains(body, `"detail":"transcript_unavailable"`) {
+				t.Fatalf("preview: %d %s", res.Code, body)
+			}
+			if tc.Preview {
+				if res.Header().Get("Cache-Control") != "no-store" || !strings.Contains(body, "Herb beds") ||
+					!strings.Contains(body, "Window garden") || !strings.Contains(body, "Buy basil") {
+					t.Errorf("missing note: %s", body)
+				}
+			} else if body != bare {
+				t.Errorf("disclosed note: %s", body)
+			}
+			if old := f.detail("visible", ""); old.Code != http.StatusServiceUnavailable || old.Body.String() != bare {
+				t.Errorf("without opt-in: %d %s", old.Code, old.Body)
+			}
+		})
+	}
+}

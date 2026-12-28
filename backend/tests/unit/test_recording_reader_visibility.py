@@ -4,6 +4,7 @@ import asyncio
 import json
 import zlib
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -741,3 +742,42 @@ def test_detail_transcript_read_failure(store, monkeypatch, case, status):
         assert answer.json() == {'detail': 'A paid plan is required to access this conversation.'}
     else:
         assert 'transcript_unavailable' not in answer.text
+
+
+_PREVIEW_CASES = (
+    Path(__file__).resolve().parents[3]
+    / 'backend-go/internal/adapters/conversationviews/testdata/transcript_preview.json'
+)
+
+
+@pytest.mark.parametrize('case', json.loads(_PREVIEW_CASES.read_text()), ids=lambda case: case['name'])
+def test_detail_preview_disclosure(store, case):
+    row = store._rows['visible']
+    row.update(case['card'])
+    row['structured'] = {
+        'title': 'Herb beds',
+        'overview': 'Window garden',
+        'action_items': [{'description': 'Buy basil'}],
+    }
+    row['transcript_segments'] = {'format': transcript_multipart.FORMAT, 'parts': []}
+    store._rows.update({cid: dict(id=cid, **doc) for cid, doc in case['docs'].items()})
+    store.tombstones.update(case['markers'])
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: UID
+    with TestClient(app) as http:
+        url = '/v1/conversations/visible'
+        answer = http.get(url, headers={'X-Omi-Transcript-Preview': '1'})
+        legacy = http.get(url)
+    assert answer.status_code == 503
+    assert answer.json()['detail'] == 'transcript_unavailable'
+    if case['preview']:
+        assert answer.headers['cache-control'] == 'no-store'
+        note = answer.json()['conversation']['structured']
+        assert note['title'] == 'Herb beds'
+        assert note['overview'] == 'Window garden'
+        assert note['action_items'][0]['description'] == 'Buy basil'
+    else:
+        assert answer.json() == {'detail': 'transcript_unavailable'}
+    assert legacy.status_code == 503
+    assert legacy.json() == {'detail': 'transcript_unavailable'}
