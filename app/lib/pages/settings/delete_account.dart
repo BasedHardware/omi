@@ -326,26 +326,38 @@ class _DeleteConfirmStepState extends State<_DeleteConfirmStep> {
     setState(() => _isDeleting = true);
     final details = _flow.detailsText;
 
+    AccountToDelete asked = (uid: '', signIn: 0);
+    // The page speaks only to the account that asked, and that one can be gone when the answer comes.
+    bool stillHere() => mounted && !accountToDeleteReplaced(asked);
     try {
-      final ok = await deleteAccount(reason: _flow.reason, reasonDetails: details);
+      asked = accountToDelete();
+      final token = await tokenToDelete();
+      if (accountToDelete().uid != asked.uid) return;
+      asked = accountToDelete(); // Getting the token can be what makes this sign-in known.
+      DateTime? wipeAt;
+      final ok = await deleteAccount(reason: _flow.reason, reasonDetails: details, onAccepted: (date) => wipeAt = date);
       if (!mounted) return;
       if (!ok) {
+        if (!stillHere()) return;
         OmiFeedback.error(context, context.l10n.deleteAccountFailed);
         setState(() => _isDeleting = false);
         return;
       }
-      PlatformManager.instance.analytics.deleteAccountConfirmed();
-      PlatformManager.instance.analytics.deleteAccountFeedbackSubmitted(
-        reason: _flow.reason ?? 'unspecified',
-        details: details,
-      );
-      PlatformManager.instance.analytics.deleteUser();
+      if (stillHere()) {
+        PlatformManager.instance.analytics.deleteAccountConfirmed();
+        PlatformManager.instance.analytics.deleteAccountFeedbackSubmitted(
+          reason: _flow.reason ?? 'unspecified',
+          details: details,
+        );
+      }
       _flow.exit.finished = true;
-      await clearFinishedDeletion(context);
-      if (!mounted) return;
-      routeToPage(context, const AppShell(), replace: true);
+      await clearFinishedDeletion(context, asked,
+          token: token, wipeAt: wipeAt, onConfirmed: PlatformManager.instance.analytics.deleteUser);
+      if (!mounted || !stillHere()) return;
+      // Nothing stays open below: a deletion that was put off starts the app again with the account signed in.
+      Navigator.of(context).pushAndRemoveUntil(omiPageRoute<void>(builder: (_) => const AppShell()), (_) => false);
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || !stillHere()) return;
       OmiFeedback.error(context, context.l10n.deleteAccountFailed);
       setState(() => _isDeleting = false);
     }

@@ -88,6 +88,21 @@ extension FreeDiskProbeTesting on LocalWalSyncImpl {
   Future<int?> freeDiskBytesForTesting() => _freeDiskBytes();
 }
 
+extension PhoneRecordingStorage on LocalWalSyncImpl {
+  int get _reservedBytes => _spoolReservations.values.fold(
+        _admissionReservations.fold<int>(0, (a, b) => a + b),
+        (a, b) => a + b,
+      );
+
+  // Observe the recording volume without reserving bytes or changing a transfer's state.
+  Future<int?> microphoneHeadroom() async {
+    final generation = sessionGeneration;
+    final free = await _freeDiskBytes();
+    if (!_isCurrent(generation) || free == null || free < 0) return null;
+    return free - _reservedBytes - minFreeDiskReserveBytes;
+  }
+}
+
 extension _WalStorageAdmission on LocalWalSyncImpl {
   Future<bool> _checkStorageAdmissionLocked({
     required int bytes,
@@ -109,11 +124,7 @@ extension _WalStorageAdmission on LocalWalSyncImpl {
         unknownSpaceDiagnostic = true;
       }
     } else {
-      final reserved = _spoolReservations.values.fold(
-        _admissionReservations.fold<int>(0, (a, b) => a + b),
-        (a, b) => a + b,
-      );
-      if (free - reserved - bytes < minFreeDiskReserveBytes) {
+      if (free - _reservedBytes - bytes < minFreeDiskReserveBytes) {
         blockReason = 'disk_reserve';
       }
     }

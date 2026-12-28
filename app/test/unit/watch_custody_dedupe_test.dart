@@ -291,8 +291,11 @@ void main() {
 
     await ledger.recordCustodyReceipt(audioReceipt(0, 100), owner: 'owner');
     expect(live.audioEvidence, WalAudioEvidence.serverAudio);
-    // Even if the user frees up the confirmed live WAL before the Watch copy arrives, v3 proof stays.
     await ledger.deleteAllSyncedWals();
+    expect(await ledger.getAllWals(), contains(live));
+    expect(await File('${dir.path}/${live.filePath}').exists(), isTrue);
+    // Even if the owner explicitly deletes the live recording, the Watch coverage record survives.
+    await ledger.deleteWal(live);
     expect(await ledger.getAllWals(), isEmpty);
 
     await openIntake(ledger).scan();

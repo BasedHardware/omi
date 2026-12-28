@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:omi/utils/share_sheet.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/utils/audio/wal_wav_worker.dart';
@@ -51,7 +52,11 @@ class AudioPlayerUtils extends ChangeNotifier {
   Duration _totalDuration = Duration.zero;
   StreamSubscription<PlaybackDisposition>? _positionSubscription;
 
-  final Map<String, String> _audioFileCache = {};
+  final Map<Object, String> _audioFileCache = {};
+
+  bool _allowed(Wal wal) => !wal.playbackCopy || wal.isPlaybackCopyOf(SharedPreferencesUtil().uid);
+
+  Object _cacheKey(Wal wal) => wal.playbackCopy ? (wal.ownerUid, wal.filePath, wal.id) : wal.id;
   String? _lastWorkerIsolateName;
 
   @visibleForTesting
@@ -84,6 +89,7 @@ class AudioPlayerUtils extends ChangeNotifier {
   bool isPlaying(String id) => _currentPlayingId == id;
 
   bool canPlayOrShare(Wal wal) {
+    if (!_allowed(wal)) return false;
     if (wal.storage == WalStorage.sdcard && wal.fileNum == -1) {
       return false;
     }
@@ -93,6 +99,7 @@ class AudioPlayerUtils extends ChangeNotifier {
   }
 
   Future<void> togglePlayback(Wal wal) async {
+    if (!_allowed(wal)) return;
     if (!canPlayOrShare(wal)) {
       Logger.error('AudioPlayerUtils: Audio file not available for playback, WAL ${wal.id}');
       AppSnackbar.showSnackbarError(
@@ -134,7 +141,7 @@ class AudioPlayerUtils extends ChangeNotifier {
       if (attempt != _playbackAttempt) return;
       if (path == null) throw StateError('No playable audio file');
       if (Platform.isIOS) _releaseIosSession = await acquireWalPlaybackSession(AVAudioSession());
-      if (attempt != _playbackAttempt) return;
+      if (attempt != _playbackAttempt || !_allowed(wal)) return;
       await _audioPlayer!.startPlayer(
         fromURI: path,
         whenFinished: () {
@@ -225,6 +232,7 @@ class AudioPlayerUtils extends ChangeNotifier {
       }
 
       String label(Wal wal) => DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000).toString().split('.')[0];
+      if (!wals.every(_allowed)) throw StateError('Playback copy no longer available');
       final result = await SharePlus.instance.share(ShareParams(
         files: files,
         text:
@@ -321,6 +329,7 @@ class AudioPlayerUtils extends ChangeNotifier {
       }
       if (built.isEmpty) throw Exception('No audio on this phone could be saved');
 
+      if (!wals.every(_allowed)) throw StateError('Playback copy no longer available');
       final result = await SharePlus.instance.share(ShareParams(
         files: built,
         text: built.length == 1 ? 'Omi Audio Recording' : 'Omi Audio Recordings (${built.length})',
@@ -457,7 +466,7 @@ class AudioPlayerUtils extends ChangeNotifier {
       await shareDir.delete(recursive: true);
       rethrow;
     }
-    if (file == null) {
+    if (file == null || !wals.every(_allowed)) {
       await shareDir.delete(recursive: true);
       throw Exception('No audio on this phone for this recording');
     }
@@ -474,7 +483,8 @@ class AudioPlayerUtils extends ChangeNotifier {
     bool forSharing = false,
     String? outputPath,
   }) async {
-    final cacheKey = forSharing ? '${wal.id}_share' : wal.id;
+    if (!_allowed(wal)) return null;
+    final cacheKey = _cacheKey(wal);
 
     if (!forSharing && _audioFileCache.containsKey(cacheKey)) {
       final cachedPath = _audioFileCache[cacheKey]!;
@@ -486,7 +496,7 @@ class AudioPlayerUtils extends ChangeNotifier {
     // Sharing reuses the already-decoded playback file (e.g. the one produced when
     // the waveform loaded) instead of decoding the whole recording again.
     if (forSharing) {
-      final playbackCached = _audioFileCache[wal.id];
+      final playbackCached = _audioFileCache[cacheKey];
       if (playbackCached != null && await File(playbackCached).exists()) {
         return WalWavWorkItem.cached(walId: wal.id, cachedWavPath: playbackCached);
       }
@@ -520,10 +530,11 @@ class AudioPlayerUtils extends ChangeNotifier {
   /// [outputPath] names a saved copy; without it the WAV gets a unique temporary name.
   Future<String?> _getOrCreateAudioFile(Wal wal,
       {bool forSharing = false, Directory? tempDir, String? outputPath}) async {
-    final cacheKey = forSharing ? '${wal.id}_share' : wal.id;
+    if (!_allowed(wal)) return null;
+    final cacheKey = _cacheKey(wal);
     tempDir ??= await getTemporaryDirectory();
     final item = await _prepareWalWavWorkItem(wal, tempDir: tempDir, forSharing: forSharing, outputPath: outputPath);
-    if (item == null) return null;
+    if (item == null || !_allowed(wal)) return null;
     final cached = item.cachedWavPath;
     if (cached != null) {
       // A saved copy gets its own name and is deleted with its save; the playback file stays.
@@ -536,6 +547,7 @@ class AudioPlayerUtils extends ChangeNotifier {
       debugLabel: 'decodeWalAudio',
     );
     _lastWorkerIsolateName = result.isolateName;
+    if (!_allowed(wal)) return null;
     final processedFilePath = result.path;
 
     if (processedFilePath != null && !forSharing) {
@@ -569,15 +581,16 @@ class AudioPlayerUtils extends ChangeNotifier {
     }
   }
 
-  String? getCachedAudioPath(String id) => _audioFileCache[id];
+  String? getCachedAudioPath(Wal wal) => _allowed(wal) ? _audioFileCache[_cacheKey(wal)] : null;
 
   Future<String?> ensureAudioFileExists(Wal wal) async {
-    final cacheKey = wal.id;
+    if (!_allowed(wal)) return null;
+    final cacheKey = _cacheKey(wal);
 
     if (_audioFileCache.containsKey(cacheKey)) {
       final cachedPath = _audioFileCache[cacheKey]!;
       if (await File(cachedPath).exists()) {
-        return cachedPath;
+        return _allowed(wal) ? cachedPath : null;
       }
     }
 

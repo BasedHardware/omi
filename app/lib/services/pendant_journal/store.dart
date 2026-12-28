@@ -206,7 +206,7 @@ class PendantJournalStore {
     JOIN frames ON sources.id=frames.source WHERE owner=? AND stored=0''', [owner]).single['n'] as int;
 
   /// The account boundary and generation tombstone commit with the deletion.
-  /// A generation can be admitted again only via a fresh server enrollment.
+  /// A generation can be admitted again only via a fresh server enrollment, or once the account is restored.
   void erase(String owner, {required bool pendingOnly}) => _transaction(() {
         if (!pendingOnly) {
           _db.execute('''INSERT INTO erased(owner,generation) SELECT owner,max(generation) FROM sources WHERE owner=?
@@ -220,6 +220,9 @@ class PendantJournalStore {
           _db.execute('DELETE FROM sources WHERE owner=?', [owner]);
         }
       });
+
+  /// Ends the generation tombstone of an account the server says is active again.
+  void accountRestored(String owner) => _db.execute('DELETE FROM erased WHERE owner=?', [owner]);
 
   void dispose() => _db.dispose();
 }
