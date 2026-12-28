@@ -297,7 +297,13 @@ def summarize(cards: list[Card], *, summary: Mapping[str, Any] | None = None, hi
     }
 
 
-_TITLE = {'conversation_v3_live_title', 'conversation_v3_end_title', 'conversation_v3_preview', 'v3_title'}
+_TITLE = {
+    'conversation_v3_early_name',
+    'conversation_v3_live_title',
+    'conversation_v3_end_title',
+    'conversation_v3_preview',
+    'v3_title',
+}
 _OUTLINE = {'conversation_v3_outline', 'v3_outline'}
 _NOTES = {
     'conversation_v3_summary',
