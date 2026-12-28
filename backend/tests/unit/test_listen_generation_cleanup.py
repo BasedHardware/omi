@@ -458,9 +458,10 @@ async def test_losing_split_retires_only_its_unused_successor(monkeypatch, arriv
     host.persistence.call = persist
     await controller.lifecycle_loop()
     await finish_cleanup()
-    assert not host.state.active and host.state.close_code == 1013
+    # The socket stays: closing it would send the phone back to the original row, which splits and loses again.
+    assert host.state.active and not hasattr(host.state, 'close_code')
     assert host.state.current_conversation_id == current and not sealed
-    assert host.wait.await_count == 1
+    assert controller._rotation_retry_at > controller.clock()
     assert len(written) == 1 and len(attempts) == (2 if arrived == 'retry' else 1)
     assert root['live_continuation'] == winner and harness.pointer == 'winner'
     assert db.rows[winner_key] == original
@@ -550,3 +551,26 @@ async def test_cancel_split_during_admission_or_publication(monkeypatch, stage):
         await finish_cleanup()
     assert host.state.current_conversation_id == current
     assert harness.deleted == ([] if stage in ('pointer', 'retry', 'uncertain') else [row['id'] for row in written])
+
+
+@pytest.mark.parametrize('error', [ValueError(), WebSocketException(code=1013, reason='taken')])
+async def test_failed_split_names_its_first_error_and_the_slow_step(monkeypatch, caplog, error):
+    controller, current, _, _, written, _ = await timeout_split(monkeypatch)
+    controller._batch_producer_tokens[current] = 'holder'
+    call = controller.host.persistence.call
+
+    async def persist(fn, *args, **kwargs):
+        if fn is lifecycle.open_live_recording_session:
+            await asyncio.sleep(0.1)
+            raise error
+        return await call(fn, *args, **kwargs)
+
+    controller.host.persistence.call = persist
+    if isinstance(error, WebSocketException):  # Lost ownership still closes the socket, not a retry.
+        with pytest.raises(WebSocketException):
+            await controller._rotate_recording(current)
+    else:
+        await controller._rotate_recording(current)
+    assert f'outcome=create_failed type={type(error).__name__} seconds=' in caplog.text
+    assert controller._split_seconds['binding'] >= 0.1 and not written
+    assert controller.host.state.current_conversation_id == current

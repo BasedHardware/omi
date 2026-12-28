@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 import uuid
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -158,6 +159,7 @@ class LiveConversationController:
         self._rotation_task: asyncio.Task[Any] | None = None
         self._rotation_successor: str | None = None
         self._rotation_bounded = False
+        self._split_seconds: dict[str, float] = {}
         self._batch_producer_tokens: dict[str, str] = {}
         self._batch_renewed_at: datetime | None = None
         self._epoch: lifecycle_epoch.EpochState | None = None
@@ -892,6 +894,13 @@ class LiveConversationController:
                 raise WebSocketException(code=1013, reason='Recording unavailable; reconnect')
             raise RuntimeError('Recording generation attempt limit reached')
 
+    async def _timed(self, step: str, work: Awaitable[Any]) -> Any:
+        started = time.monotonic()
+        try:
+            return await work
+        finally:
+            self._split_seconds[step] = round(time.monotonic() - started, 1)
+
     async def _speaker_carry(self, carry_from: tuple[str, str] | None) -> tuple[dict[str, Any], dict[str, Any] | None]:
         if not carry_from:
             return {}, None
@@ -949,10 +958,13 @@ class LiveConversationController:
         if cleanup.deadline.when() is not None:
             # These lookups use the previous recording and the socket, never the new binding.
             # Join them inside the same deadline, including cancellation and binding refusal.
-            async with asyncio.TaskGroup() as group:
-                meeting_task = group.create_task(self._active_calendar_meeting())
-                carry_task = group.create_task(self._speaker_carry(carry_from))
-                binding = await opening
+            try:
+                async with asyncio.TaskGroup() as group:
+                    meeting_task = group.create_task(self._timed('calendar', self._active_calendar_meeting()))
+                    carry_task = group.create_task(self._timed('speakers', self._speaker_carry(carry_from)))
+                    binding = await self._timed('binding', opening)
+            except ExceptionGroup as failed:
+                raise failed.exceptions[0]  # Its own type decides whether the socket closes, and names the cause.
         else:
             binding = await opening
         if binding['requires_rollover']:
@@ -1107,7 +1119,9 @@ class LiveConversationController:
             **({'v3_continuation': True} if supersede and self._supersede_continues_v3 else {}),
             **batch_options,
         )
-        created = await cleanup.create(conversation_id, self.host.recording_session_id, write) if fresh else await write
+        if fresh:
+            write = cleanup.create(conversation_id, self.host.recording_session_id, write)
+        created = await (self._timed('create', write) if meeting_task else write)
         if created or not idempotent_create:
             self.host.batch_record_capture = capture_snapshot(payload)
         else:
@@ -1233,10 +1247,6 @@ class LiveConversationController:
                         'event=v3_recording_rotation continuation=not_confirmed outcome=%s',
                         'not_moved' if known_not_moved else 'unknown',
                     )
-                if moved == 'other_owner' and self._rotation_bounded and self._rotation_task is asyncio.current_task():
-                    # Match a fenced producer. An unwritable-row rollover can still adopt the winner.
-                    self.host.state.close_code = 1013
-                    self.host.state.active = False
                 return False if known_not_moved else None
             self._rotation_pointer_confirmed = True
         elif supersede:
@@ -1599,13 +1609,18 @@ class LiveConversationController:
         self._rotation_pointer_confirmed = False
         self._rotation_pointer_attempted = False
         self._rotation_pointer_uncertain = False
+        self._split_seconds = {}
         try:
             await self.create_new_in_progress_conversation(rollover=True, supersede=previous_id)
         except asyncio.CancelledError:
             raise
         except Exception as error:
             failed = error
-            logger.warning('event=v3_recording_rotation outcome=create_failed type=%s', type(error).__name__)
+            logger.warning(
+                'event=v3_recording_rotation outcome=create_failed type=%s seconds=%s',
+                type(error).__name__,
+                self._split_seconds,
+            )
         successor = self.host.state.current_conversation_id
         if not self._rotation_pointer_confirmed:
             # Never infer success from an in-memory id change. A failed or ambiguous pointer write
