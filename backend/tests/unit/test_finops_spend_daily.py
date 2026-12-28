@@ -850,7 +850,7 @@ def test_backfill_lease_contention_is_incomplete_until_owner_finishes(modules, m
         return present
 
     monkeypatch.setattr(entry, 'load_present_days', discover)
-    monkeypatch.setattr(entry, 'subprocess_run', lambda date: runs.append(date) or 0)
+    monkeypatch.setattr(entry, 'subprocess_run', lambda date, **kwargs: runs.append(date) or 0)
     monkeypatch.setattr(entry, 'release_lease', releases.append)
     assert entry.main() != 0
     assert reads == [(day, day)]

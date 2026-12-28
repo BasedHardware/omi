@@ -25,7 +25,7 @@ Contract (matches the laptop cron shim, minus laptop-only paths):
               with a generation precondition; a second concurrent run loses the race
               verifies completion before skipping that date. An active lease
               without completed output returns nonzero so Cloud Run retries.
-              A failed run releases its lease so a retry can acquire it.
+              A failed run releases its lease only after local and BigQuery writers stop.
   * auth    = ADC of the job's runtime service account (FINOPS_AUTH=cloudrun).
   * failure = non-zero exit so Cloud Run Job reports the execution as failed.
               Child pull stderr is copied onto this process's stderr (Cloud Logging).
@@ -57,6 +57,7 @@ import uuid
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import bq_stub  # noqa: E402
 import cloudrun  # noqa: E402
 import finops_config  # noqa: E402
 
@@ -116,6 +117,16 @@ def acquire_lease(date: str) -> int | None:
     return write_lease(lease_blob(date), date, 0)
 
 
+def loader_stopped(date: str, generation: int) -> bool:
+    try:
+        if bq_stub.drain_loader(f"{date}.{generation}"):
+            return True
+    except Exception as error:  # noqa: BLE001
+        sys.stderr.write("BigQuery cleanup failed for %s: %s\n" % (date, type(error).__name__))
+    sys.stderr.write("retaining lease for %s until BigQuery completion is confirmed\n" % date)
+    return False
+
+
 def takeover_if_stale(date: str) -> int | None:
     blob = lease_blob(date)
     try:
@@ -123,7 +134,7 @@ def takeover_if_stale(date: str) -> int | None:
     except Exception:  # noqa: BLE001
         return acquire_lease(date)
     age_h = (dt.datetime.now(dt.timezone.utc) - blob.updated).total_seconds() / 3600.0
-    if age_h < LOCK_TTL_HOURS:
+    if age_h < LOCK_TTL_HOURS or not loader_stopped(date, blob.generation):
         return None
     return write_lease(blob, date, blob.generation)
 
@@ -140,11 +151,15 @@ def reclaim_previous_attempt(date: str) -> int | None:
     execution, index, attempt = current
     if payload.get("task_attempt") != [execution, index, attempt - 1]:
         return None
+    if not loader_stopped(date, generation):
+        return None
     return write_lease(blob, date, generation)
 
 
 def release_lease(date: str, generation: int) -> None:
-    """Never delete a replacement owner's lease."""
+    """Never delete a replacement owner's lease or abandon a live remote writer."""
+    if not loader_stopped(date, generation):
+        return
     try:
         lease_blob(date).delete(if_generation_match=generation)
     except Exception as e:  # noqa: BLE001
@@ -319,7 +334,7 @@ def run_spend_backfill(start: str, end: str) -> int:
         sys.stderr.write("another spend backfill owns the lease; retry required\n")
         return 1
     try:
-        return subprocess_run(end, backfill_from=start, spend_only=True)
+        return subprocess_run(end, backfill_from=start, spend_only=True, lease=f"{SPEND_BACKFILL_LEASE}.{generation}")
     finally:
         release_lease(SPEND_BACKFILL_LEASE, generation)
 
@@ -344,7 +359,7 @@ def run_one(date: str) -> int:
             return 1
         sys.stderr.write("reclaimed previous attempt's lease for %s\n" % date)
     try:
-        rc = subprocess_run(date)
+        rc = subprocess_run(date, lease=f"{date}.{generation}")
     except subprocess.TimeoutExpired:
         release_lease(date, generation)
         raise
@@ -395,10 +410,13 @@ def _run_producer(argv: list[str], env: dict[str, str]) -> subprocess.CompletedP
             return subprocess.CompletedProcess(argv, rc, stdout.read(), stderr.read())
 
 
-def subprocess_run(date: str, backfill_from: str = "", spend_only: bool = False, book_only: bool = False) -> int:
+def subprocess_run(
+    date: str, backfill_from: str = "", spend_only: bool = False, book_only: bool = False, lease: str = ""
+) -> int:
     entry = HERE / "run_unit_cost.py"
     env = dict(os.environ)
     env["FINOPS_AUTH"] = "cloudrun"
+    env["FINOPS_PRODUCER_LEASE"] = lease
     argv = [sys.executable, str(entry), "--date", date, "--load"]
     if backfill_from:
         argv += ["--backfill-from", backfill_from]
