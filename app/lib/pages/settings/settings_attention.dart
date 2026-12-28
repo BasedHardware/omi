@@ -106,9 +106,11 @@ class SettingsAttentionBuilder extends StatelessWidget {
 /// Home's Settings gear with its dot: orange when something in Settings needs the reader, accent for
 /// an update, none otherwise. The screen reader hears the same.
 class SettingsGearButton extends StatelessWidget {
-  const SettingsGearButton({super.key, this.fill, required this.onTap, this.store, this.appUpdate});
+  const SettingsGearButton(
+      {super.key, this.fill, this.diameter = kHeaderCircleDiameter, required this.onTap, this.store, this.appUpdate});
 
   final Color? fill;
+  final double diameter;
   final VoidCallback onTap;
   final PendingWorkStore? store;
   final AppUpdateNotice? appUpdate;
@@ -127,6 +129,7 @@ class SettingsGearButton extends StatelessWidget {
         };
         return HeaderCircleButton(
           color: fill,
+          diameter: diameter,
           semanticLabel: note == null ? l10n.settings : '${l10n.settings}, $note',
           showDot: attention != SettingsAttention.none,
           dotColor: attention == SettingsAttention.action ? OmiColors.warning : null,

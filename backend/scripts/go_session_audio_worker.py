@@ -30,7 +30,8 @@ SPENT = Counter(
     'omi_go_audio_saver_spent_usd', 'Estimated Google Cloud cost of playback saves, at list prices.', ['kind']
 )
 CLAIMS = Counter('omi_go_audio_saver_claims', 'Claim attempts, including empty and failed requests.')
-SAVES = Counter('omi_go_audio_saver_saves', 'Completed save calls with saved playback.')
+SAVES = Counter('omi_go_audio_saver_saves_total', 'Completed save calls with saved playback.')
+STOPPED = Gauge('omi_go_audio_saver_stopped', 'Pod stopped taking playback claims.', ['reason'])
 SUCCESS = Gauge('omi_go_audio_saver_last_success_seconds', 'Unix time of the last successful save.')
 # Logs are off here (``silent_dependencies``), so the exception's type is the only clue to a cause.
 ERRORS = Counter('omi_go_audio_saver_claim_errors', 'Failed claim requests.', ['exception_type'])
@@ -42,7 +43,6 @@ def _paid(stop: Event, budget: Budget) -> bool:
     while not stop.is_set():
         delay = budget.wait_seconds()  # Also counts compute since the last call, so ask it before the limit.
         if budget.exhausted():
-            stop.wait(60)  # The last scrapes of what the trial spent.
             return False
         if delay <= 0.000001:
             return True
@@ -50,11 +50,14 @@ def _paid(stop: Event, budget: Budget) -> bool:
     return False
 
 
-def _save(budget, uid, session):
+def _save(budget, uid, session, guard):
     writes = budget.writes
     try:
         result = go_session_audio.save(
-            uid, session, before_hand_back=lambda: budget.charge('handed_back', audio_saver_budget.HANDED_BACK)
+            uid,
+            session,
+            guard=guard,
+            before_hand_back=lambda: budget.charge('handed_back', audio_saver_budget.HANDED_BACK),
         )
     except Exception as error:
         FAILURES.labels(type(error).__name__).inc()
@@ -67,7 +70,7 @@ def _save(budget, uid, session):
     return 0
 
 
-def _batch(stop, budget, claims, started, pool, parallel):
+def _batch(stop, budget, claims, started, pool, parallel, guard):
     # Only the coordinator admits work. No queued futures or concurrent saves
     # for an owner whose recordings may have merged into a single target.
     pending, active, raised = list(claims), {}, 0
@@ -78,9 +81,10 @@ def _batch(stop, budget, claims, started, pool, parallel):
                 del active[future]
                 raised += future.result()
             continue
-        if not _paid(stop, budget) or monotonic() - started >= 600:
+        if guard.reason or not _paid(stop, budget) or monotonic() - started >= 600:
             pending.clear()
             continue
+        assert available is not None  # With no active saves, any pending owner is available.
         uid, session = available
         pending.remove(available)
         try:
@@ -89,21 +93,26 @@ def _batch(stop, budget, claims, started, pool, parallel):
             for future in active:
                 future.result()
             raise
-        if stop.is_set():
+        if stop.is_set() or guard.reason:
             pending.clear()
             continue
         if pool is None:
-            raised += _save(budget, uid, session)
+            raised += _save(budget, uid, session, guard)
         else:
-            active[pool.submit(Context().run, _save, budget, uid, session)] = uid
+            active[pool.submit(Context().run, _save, budget, uid, session, guard)] = uid
     return raised
 
 
-def run(stop: Event, budget: Budget, parallel: int = 1):
+def run(stop: Event, budget: Budget, parallel: int = 1, *, stop_saves=0, check_share=0.01, trial=False):
     if not 1 <= parallel <= 8:
         raise ValueError('invalid audio saver parallelism')
-    # Even a single owner can drain this many 45 s saves inside a 15 min lease.
-    limit = 8
+    guard = go_session_audio.SaverGuard(
+        stop_saves,
+        check_share,
+        retry_credit=lambda: not stop.wait(60 + uniform(0, 10)),
+        before_check=lambda: budget.charge('save', audio_saver_budget.ALLOW),
+    )
+    credit_denied = False
     with (
         MonitoredThreadPoolExecutor(
             name='audio_saver',
@@ -114,35 +123,67 @@ def run(stop: Event, budget: Budget, parallel: int = 1):
         if parallel > 1
         else nullcontext()
     ) as pool:
-        while _paid(stop, budget):
+        while not guard.reason and _paid(stop, budget):
+            # Even a single owner can drain eight 45 s saves inside a 15 min lease.
+            limit = min(8, stop_saves - guard.stored) if stop_saves else 8
             try:
                 budget.ensure_credit()
+                if credit_denied:
+                    STOPPED.labels('usd').set(0)
+                    credit_denied = False
                 if stop.is_set():
                     return
                 CLAIMS.inc()
                 started = monotonic()
                 claims, more = go_session.claim_audio(limit)
+            except audio_saver_budget.DailyStop:
+                # Zero also means pull is off. Stay idle until a fresh grant, including across UTC midnight.
+                if credit_denied:
+                    STOPPED.labels('usd').set(1)
+                credit_denied = True
+                stop.wait(60 + uniform(0, 10))
+                continue
             except Exception as error:
                 ERRORS.labels(type(error).__name__).inc()
                 stop.wait(60 + uniform(0, 10))
                 continue
             try:
-                raised = _batch(stop, budget, claims, started, pool, parallel)
+                raised = _batch(stop, budget, claims, started, pool, parallel, guard)
             except go_session.GoAdmissionUnavailable as error:
                 ERRORS.labels(type(error).__name__).inc()
                 stop.wait(60 + uniform(0, 10))
                 continue
             if stop.is_set():
                 return
+            if guard.reason or budget.exhausted():
+                break
             if more and (not claims or raised < len(claims)):
                 stop.wait(1)
             elif len(claims) < limit or raised == len(claims):
                 stop.wait(60 + uniform(0, 10))
 
+    if not stop.is_set():
+        STOPPED.labels(guard.reason or 'usd').set(1)
+        # Keep serving metrics. Exiting a Deployment would restart it with fresh limits.
+        stop.wait(60 if trial else None)
+
 
 def main():
     stopped = Event()
-    signal.signal(signal.SIGTERM, lambda *_: stopped.set())
+    stop_saves = int(os.environ.get('GO_BATCH_AUDIO_SAVER_STOP_SAVES') or 0)
+    trial = os.environ.get('GO_BATCH_AUDIO_SAVER_TRIAL') == 'true'
+    armed = Event()
+
+    def terminate(*_):
+        stopped.set()
+        armed.set()
+
+    signal.signal(signal.SIGTERM, terminate)
+    if stop_saves > 0 and not trial:
+        # The operator arms just this process. A replacement has no inherited permission to start a new batch.
+        signal.signal(signal.SIGUSR1, lambda *_: armed.set())
+    else:
+        armed.set()
     spending = Budget(
         int(os.environ['GO_BATCH_AUDIO_SAVER_REPLICAS']),
         float(os.environ.get('GO_BATCH_AUDIO_SAVER_STOP_USD') or 0) or None,
@@ -152,7 +193,17 @@ def main():
     spending.meter_storage()
     with silent_dependencies():
         start_http_server(8080)
-        run(stopped, spending, int(os.environ.get('GO_BATCH_AUDIO_SAVER_PARALLEL', '1')))
+        armed.wait()
+        if stopped.is_set():
+            return
+        run(
+            stopped,
+            spending,
+            int(os.environ.get('GO_BATCH_AUDIO_SAVER_PARALLEL', '1')),
+            stop_saves=stop_saves,
+            check_share=float(os.environ.get('GO_BATCH_AUDIO_SAVER_CHECK_SHARE') or '0.01'),
+            trial=trial,
+        )
 
 
 if __name__ == '__main__':

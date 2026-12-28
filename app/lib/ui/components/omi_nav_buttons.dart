@@ -23,9 +23,16 @@ import 'package:omi/ui/navigation/omi_panes.dart';
 class OmiBackButton extends StatelessWidget {
   const OmiBackButton({super.key, this.onPressed, this.color})
       : circled = false,
-        fillColor = null;
+        fillColor = null,
+        diameter = kOmiIconCircleDiameter;
 
-  const OmiBackButton.circled({super.key, this.onPressed, this.color, this.fillColor}) : circled = true;
+  const OmiBackButton.circled({
+    super.key,
+    this.onPressed,
+    this.color,
+    this.fillColor,
+    this.diameter = kOmiIconCircleDiameter,
+  }) : circled = true;
 
   /// Overrides the default [omiMaybePop]. Use it to step back inside a multi-step flow.
   final VoidCallback? onPressed;
@@ -35,6 +42,9 @@ class OmiBackButton extends StatelessWidget {
 
   /// Circle colour for [OmiBackButton.circled].
   final Color? fillColor;
+
+  /// The circle's diameter; [kOmiMinTapTarget] in the side rail.
+  final double diameter;
 
   final bool circled;
 
@@ -49,6 +59,7 @@ class OmiBackButton extends StatelessWidget {
         onPressed: pressed,
         color: color,
         fillColor: fillColor,
+        diameter: diameter,
       );
     }
     return OmiIconButton(icon: const BackButtonIcon(), label: label, onPressed: pressed, color: color);
@@ -63,9 +74,16 @@ class OmiBackButton extends StatelessWidget {
 class OmiCloseButton extends StatelessWidget {
   const OmiCloseButton({super.key, this.onPressed, this.color})
       : circled = false,
-        fillColor = null;
+        fillColor = null,
+        diameter = kOmiIconCircleDiameter;
 
-  const OmiCloseButton.circled({super.key, this.onPressed, this.color, this.fillColor}) : circled = true;
+  const OmiCloseButton.circled({
+    super.key,
+    this.onPressed,
+    this.color,
+    this.fillColor,
+    this.diameter = kOmiIconCircleDiameter,
+  }) : circled = true;
 
   /// Overrides the default [omiMaybePop].
   final VoidCallback? onPressed;
@@ -75,6 +93,9 @@ class OmiCloseButton extends StatelessWidget {
 
   /// Circle colour for [OmiCloseButton.circled].
   final Color? fillColor;
+
+  /// The circle's diameter; [kOmiMinTapTarget] in the side rail.
+  final double diameter;
 
   final bool circled;
 
@@ -89,6 +110,7 @@ class OmiCloseButton extends StatelessWidget {
         onPressed: pressed,
         color: color,
         fillColor: fillColor,
+        diameter: diameter,
       );
     }
     return OmiIconButton(icon: const Icon(Icons.close), label: label, onPressed: pressed, color: color);

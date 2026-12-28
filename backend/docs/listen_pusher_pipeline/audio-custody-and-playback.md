@@ -308,17 +308,15 @@ The pod leases eight sessions for 15 minutes, starts none after ten minutes or S
 Sessions of one owner run serially within a pod. Across pods the existing create-only writes, generation checks,
 privacy fences and transactional publication still apply. No name, policy or deletion decision is shared across writes.
 
+`GO_BATCH_AUDIO_SAVER_STOP_SAVES` caps new files; `GO_BATCH_AUDIO_SAVER_CHECK_SHARE` samples read-backs. A failed
+check leaves the piece owed and off the playback list. See the [first run](../runbooks/batch-runtime-ramp.md#standalone-saver-deployment).
+
 The signed empty-owner POST to `/internal/batch/session-audio-claim` accepts either `{"limit":8}` for leases
 or `{"reserve":true}` for one fleet credit. A version 1 reply with positive `grant_seconds` grants one
 milli-dollar until that many seconds after request start on the monotonic clock. Zero, an invalid response
 or an unavailable route grants nothing. See the [daily stop](../runbooks/batch-runtime-ramp.md#pull-playback-saves-on-spare-batch-cpu).
 
-Workerd orders `sessions` (`uid`, `session`) by oldest unsaved published copy (generation time, receipt
-time for legacy copies). Listing-only retries come last. If none expires within ten days, a batch of
-two or more may favor one publication from the past 24 hours. Count seven days of retention once that
-window reaches January 11, 2027 at 18:00 UTC, fourteen before.
-
-Each process revisits old marks within an hour. Owners with storage off, deletion in progress or a
-pending staging purge keep their marks and get no leases. A reply with `"more": true` means the
-[age walk](changes/2026-12-28-playback-claim-order.md) has more to read: the saver asks again after one
-second instead of its usual 60–70.
+Workerd leases `sessions` (`uid`, `session`) in order of their oldest unsaved published copy. The
+[claim order](changes/2026-12-28-playback-claim-order.md) note has the exceptions and limits. Owners with
+storage off, deletion in progress or a pending staging purge keep their marks and get no leases. A reply
+with `"more": true` means the walk is not finished: the saver asks again after one second, not 60–70.
