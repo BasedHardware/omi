@@ -160,4 +160,19 @@ class AndroidBackgroundBatchJournalTest {
         assertEquals(3, ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).int)
         assertEquals(1.toByte(), bytes[4])
     }
+
+    @Test fun frozenHandoverFixturesMatchLiveAndroidWriterByteForByte() {
+        val generated = AndroidBatchJournalHandoverFixtures.generateAll(temp.newFolder())
+        val fixtureFile = AndroidBatchJournalHandoverFixtures.fixtureFile()
+        if (System.getenv("OMI_UPDATE_HANDOVER_FIXTURES") == "1") {
+            fixtureFile.parentFile?.mkdirs()
+            fixtureFile.writeText(generated.toString(2) + "\n")
+        }
+        assertTrue("Missing frozen handover fixture at ${fixtureFile.path}", fixtureFile.isFile)
+        val committed = JSONObject(fixtureFile.readText())
+        assertEquals(
+            AndroidBatchJournalHandoverFixtures.canonicalize(committed),
+            AndroidBatchJournalHandoverFixtures.canonicalize(generated),
+        )
+    }
 }
