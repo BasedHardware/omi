@@ -69,7 +69,7 @@ flushes an older projection, keeping its archived bytes. Raw capacity/upload fai
 opt-in pusher opcode 203) are audio receipts. On opted-in mono Listen sockets, `capture_committed.audio_custody` can carry the matching
 subset of a committed manifest's frames, with the original and manifest pins; `audio_custody.recording_session_id`, when available, names
 the recording bound to the pack's conversation. A bare transcript range releases no audio.
-`AUDIO_DURABLE_OUTBOX_ENABLED=false` is the emergency legacy rollback.
+`AUDIO_DURABLE_OUTBOX_ENABLED=false` is not an approved rollback. See `../runbooks/audio-durable-outbox.md`.
 
 `AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED` defaults to `true`; only literal `true` enables lossless FLAC for new mono PCM16 custody writes, and
 other values retain PCM. Both keep the same decoded samples and frame positions; media hashes pin stored plaintext, while `pcm_sha256` pins

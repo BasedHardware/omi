@@ -45,6 +45,7 @@ for _outcome in ('erased', 'listed', 'passed_on', 'waiting'):
     for _reason in BROKEN:
         SOURCES.labels(_outcome, _reason)
 FIELDS = (
+    'claims',
     'deleted',
     'sync_merged_into',
     'sync_merged_from',
@@ -59,6 +60,7 @@ LISTS = (
     UNRESOLVED_SOURCES,
     'v3_recording_ids',
     'external_data.merge_metadata.source_conversation_ids',
+    'external_data.merge_metadata.joined_source_ids',
     'external_data.merge_metadata.earlier_source_ids',
 )
 _LISTING_PAGE = 20
@@ -73,7 +75,28 @@ def named_by(row: Mapping[str, Any]) -> list[Any]:
     return [cid for field in NAMES for cid in tombstones.source_list(row.get(field))]
 
 
-def _open_merge(client: Any, uid: str, source: str, tx: Any) -> bool:
+def erased_with(uid: str, conversation_id: str) -> list[str]:
+    """The sources that a delete of this conversation has marked. Their list outlives the conversation's row."""
+    marks = _client.db.collection('users').document(uid).collection(TOMBSTONES)
+    query = marks.where(filter=firestore.FieldFilter(ERASED_WITH, '==', conversation_id)).select(['kept_by_merge'])
+    return [mark.id for mark in query.stream() if not (mark.to_dict() or {}).get('kept_by_merge')]
+
+
+def merged_from(uid: str, conversation_id: str) -> list[str]:
+    """What a deleted conversation was merged from, by its deletion record. Empty once the merge's job has expired."""
+    from database.conversation_merge_jobs import COLLECTION
+    from database.conversation_merge_policy import TARGET_JOB
+
+    client = _client.get_firestore_client()
+    job_id = (tombstones.deletion_of(client, uid, conversation_id) or {}).get(TARGET_JOB)
+    if not job_id:
+        return []
+    job = client.collection(COLLECTION).document(job_id).get().to_dict() or {}
+    ours = job.get('uid') == uid and job.get('merge_target_id') == conversation_id
+    return list(job.get('conversation_ids') or []) if ours else []
+
+
+def _open_merge(client: Any, uid: str, source: str, tx: Any, **limits: Any) -> bool:
     """Whether a merge of this source can still move it. A finished merge and one that gave up cannot."""
     from database.conversation_merge_jobs import COLLECTION, KIND
 
@@ -83,38 +106,62 @@ def _open_merge(client: Any, uid: str, source: str, tx: Any) -> bool:
         .where(filter=firestore.FieldFilter('uid', '==', uid))
         .where(filter=firestore.FieldFilter('kind', '==', KIND))
     )
-    if list(jobs.where(filter=firestore.FieldFilter('phase', '==', 'held')).limit(1).stream(transaction=tx)):
+    held = jobs.where(filter=firestore.FieldFilter('phase', '==', 'held'))
+    if list(held.limit(1).stream(transaction=tx, **limits)):
         raise tombstones.HeldMerge('a merge awaits a decision')
     for status in ('queued', 'leased'):
-        if list(jobs.where(filter=firestore.FieldFilter('status', '==', status)).limit(1).stream(transaction=tx)):
+        at_work = jobs.where(filter=firestore.FieldFilter('status', '==', status))
+        if list(at_work.limit(1).stream(transaction=tx, **limits)):
             return True
     return False
 
 
 def listed_by_a_living(
-    client: Any, uid: str, source: str, besides: str, tx: Any = None, lists: Any = LISTS, *, into: str | None = None
+    client: Any,
+    uid: str,
+    source: str,
+    besides: str,
+    tx: Any = None,
+    lists: Any = LISTS,
+    *,
+    into: str | None = None,
+    charge: Any = None,
+    **limits: Any
 ) -> bool:
-    """Whether a conversation that lives on names this source. Raises while a merge can still change the answer."""
-    if _open_merge(client, uid, source, tx):
+    """Whether a conversation that lives on names this source. Raises while a merge can still change the answer.
+    ``limits`` go to each read."""
+    if charge:
+        charge(3)
+    if _open_merge(client, uid, source, tx, **limits):
         raise tombstones.SourcesUndecided('a merge of the source is open')
     conversations = client.collection('users').document(uid).collection('conversations')
 
     def read(cid: str) -> dict[str, Any]:
-        found = conversations.document(cid).get(field_paths=['deleted', 'sync_merged_into'], transaction=tx)
+        if charge:
+            charge(1)
+        fields = ['deleted', 'sync_merged_into']
+        found = conversations.document(cid).get(field_paths=fields, transaction=tx, **limits)
         return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
 
     for field in lists:
         query = conversations.where(filter=firestore.FieldFilter(field, 'array_contains', source))
         query = query.select(['deleted', 'sync_merged_into', 'merge_job_id']).limit(_LISTING_PAGE)
         for _ in range(_LISTING_PAGES):
-            page = list(query.stream(transaction=tx))
+            if charge:
+                charge(_LISTING_PAGE)
+            page = list(query.stream(transaction=tx, **limits))
+            if charge:
+                # Release unused capacity. An empty query still costs one read.
+                charge(max(1, len(page)) - _LISTING_PAGE)
             for snapshot in page:
                 row = {'deleted': False, **(snapshot.to_dict() or {})}
                 if snapshot.id in (source, besides, into):
                     continue
                 if merge_end(snapshot.id, row, read, stop=besides) not in (None, besides, into):
                     return True
-                if row.get('merge_job_id') and _open_merge(client, uid, snapshot.id, tx):
+                if charge and row.get('merge_job_id'):
+                    charge(3)
+                if row.get('merge_job_id') and _open_merge(client, uid, snapshot.id, tx, **limits):
                     raise tombstones.SourcesUndecided('a merge of a conversation that lists the source is open')
             if len(page) < _LISTING_PAGE:
                 break
@@ -140,9 +187,11 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
     listed = [cid for cid in dict.fromkeys(tombstones.source_list(list(source_ids))) if cid != conversation_id]
     if not listed:
         return []
+    client = _client.db
+    scope = tombstones.NOT_BY_PERSON if merging else tombstones.recorded_scope(client, uid, conversation_id)
     claimed = []
     for source in listed:
-        outcome, _ = _claim_one(_client.db, uid, conversation_id, source, merging=merging)
+        outcome, _ = _claim_one(client, uid, conversation_id, source, scope, merging=merging)
         if outcome == 'erased':
             claimed.append(source)
     return claimed
@@ -157,7 +206,11 @@ def recheck(debt: Any) -> str:
     return reason if outcome == 'kept' else outcome
 
 
-def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None):
+def _claim_one(client, uid, conversation_id, source, scope=None, *, merging=None, debt=None):
+    """``scope``: what the conversation's deletion record covers. The record of a claimed source says the same.
+
+    For a ``debt`` it is read once the source goes: most checks only find that it still has to wait.
+    """
     user = client.collection('users').document(uid)
     check_reason: Optional[str] = None
 
@@ -169,7 +222,8 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
         elif debt is None:
             from database.conversation_batch_purge_jobs import owe_source
 
-            owe_source(tx, client, uid, conversation_id, source)
+            covers = tombstones.owner_scope(uid, conversation_id, firestore_client=client)
+            owe_source(tx, client, uid, conversation_id, source, scope=covers)
         return 'listed', reason
 
     @firestore.transactional
@@ -190,13 +244,17 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
         def read(cid: str) -> dict[str, Any]:
             fields: list[str] = list(FIELDS)
             if debt is not None:
-                fields.extend([UNRESOLVED_SOURCES, 'claims', 'v3_pending', 'v3_backfill_run'])
+                fields.extend([UNRESOLVED_SOURCES, 'v3_pending', 'v3_backfill_run'])
             found = user.collection('conversations').document(cid).get(field_paths=fields, transaction=tx)
             return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
 
         ref = user.collection(TOMBSTONES).document(source)
-        row, own = read(source), ref.get(transaction=tx)
-        with_this = (own.to_dict() or {}).get(ERASED_WITH) == conversation_id
+        row = read(source)
+        # A retry with a row follows that row and must prove the listings again regardless of
+        # the mark. Only read the mark if the decision needs it, still before the first write.
+        own = ref.get(transaction=tx) if debt is None or not row else None
+        mark = (own.to_dict() or {}) if own is not None else {}
+        with_this = mark.get(ERASED_WITH) == conversation_id
         row = row or moved_by_its_mark(own)
         try:
             end, reason = follow_merge(source, row, read, stop=None if debt is not None else conversation_id)
@@ -237,7 +295,11 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
             return 'waiting', 'held_merge' if isinstance(error, tombstones.HeldMerge) else check_reason
         if listed:
             return retain(tx, check_reason)
+        covers = scope if debt is None else tombstones.recorded_scope(client, uid, conversation_id)
+        wider = {} if merging else tombstones.scope_fields(covers, mark)
         if (with_this and debt is None) or (merging and row.get(GO_SESSION_BINDING)):
+            if wider:
+                tx.update(ref, wider)
             return None
         covered = None
         if reason is not None or debt is not None:
@@ -246,11 +308,14 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
             covered = covered_by_delete(tx, client, uid, source)
         # Earlier audio workers recheck listings only on marks with this field.
         fields = {ERASED_WITH: conversation_id, UNLISTED: True}
+        if own is None:
+            own = ref.get(transaction=tx)
+            wider = {} if merging else tombstones.scope_fields(covers, own.to_dict() or {})
         if own.exists:
-            tx.update(ref, fields)
+            tx.update(ref, {**fields, **wider})
         else:
             payload = tombstones._tombstone_payload(  # pyright: ignore[reportPrivateUsage]  # the delete's own mark
-                source, row, voice_samples_too=None, kept_by_merge=bool(merging)
+                source, row, voice_samples_too=None, kept_by_merge=bool(merging), scope=covers
             )
             payload.pop('open_at_delete', None)  # The recordings are not read here, so nothing is said about them.
             tx.create(ref, {**payload, **fields})

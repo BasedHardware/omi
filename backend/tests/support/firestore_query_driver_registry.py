@@ -229,9 +229,9 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.merged_sources._claim_one': '74cb2a4fe3aab837ddbeee5ff769dba5264df33088e4d977c1ecf499160c5a36',
+    'database.merged_sources._claim_one': '48e460936404f42ac6c091be223adc9c4751f753fb062e40ab31e6ab9ff04530',
     'database.merged_sources.recheck': '60b2d16683b758836fa5b50c3f2f4047a5cdf8fc293bd242c3f9459d79959c66',
-    'database.merged_sources.claim': 'ed2e9b18aac894f7aa73d6b28b95677e779c372d5f6fbac40b174a1eed1c58f8',
+    'database.merged_sources.claim': 'f06d37186368b34b923ce20a9b2ae8b682e22121d934f4742eef4293e4dbca31',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
     'database.conversations_v3.commit_projection': 'e91485839d6d401b0935adb136096e349cabec79d2d2e5b605f05f65e07b6cfd',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
@@ -660,6 +660,8 @@ _add(
         base={'collection': ref_collection('session_audio_purge_jobs'), 'now': T0},
     )
 )
+_add(DriverEntry('database.session_audio_purge_jobs.shared_originals', base={'uid': UID}))
+_add(DriverEntry('database.session_audio_purge_jobs.shared_page', base={'now': T0}))
 # Deletes that still owe their erasure: one single-field ``accepted_at`` range in their queue.
 _add(
     DriverEntry(
@@ -5559,6 +5561,15 @@ def _seed_canonical_status_pairs(client, combo, trial):
 
 _add(
     DriverEntry(
+        'utils.memory.compatibility_reads.developer_status_snapshots',
+        base={'uid': UID, 'memory_ids': _WQ7_IDS},
+        neutrals={'budget': _BUDGET},
+    )
+)
+
+
+_add(
+    DriverEntry(
         'utils.memory.memory_service.MemoryService._canonical_statuses_by_query',
         base={'self': _WQ7MemoryService(), 'uid': UID},
         domains={'memory_ids': [['mem-1'], _WQ7_IDS], 'search_receipts': [False, True]},
@@ -5966,16 +5977,24 @@ for _entry in (
     DriverEntry(
         'database.archive_links.resolve',
         base={'uid': UID, 'cid': 'conv-1'},
-        domains={'tx': [None, ref_transaction()]},
-        neutrals={'edges': (None, 'remembered destinations affect resolution only after the same lookup')},
+        domains={'tx': [None, ref_transaction()], 'manual': [True, False]},
+        neutrals={
+            'charge': _BUDGET,
+            'edges': (None, 'remembered destinations affect resolution only after the same lookup'),
+        },
     ),
     DriverEntry(
         'database.archive_links.manual_target',
         base={'uid': UID, 'cid': 'conv-1', 'tx': ref_transaction()},
+        neutrals={'sure': (True, 'what an unclear answer means, after the same lookup')},
     ),
     DriverEntry(
         'database.conversation_merge_jobs.merged_away',
         base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
+    ),
+    DriverEntry(
+        'database.merged_sources.erased_with',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
     ),
     DriverEntry(
         'database.merged_sources._open_merge',
@@ -5984,6 +6003,7 @@ for _entry in (
     DriverEntry(
         'database.merged_sources.listed_by_a_living',
         base={'uid': UID, 'source': 'conv-1', 'besides': 'conv-2'},
+        neutrals={'charge': _BUDGET},
         domains={
             'tx': [None, ref_transaction()],
             'lists': [merged_sources.LISTS, merged_sources.NAMES],
@@ -6004,3 +6024,68 @@ for _entry in (
     ),
 ):
     _add(_entry)
+
+
+class _RefreshRun:
+    """Construct the maintenance job only once the query recorder is installed."""
+
+    def __deepcopy__(self, memo):
+        job = importlib.import_module('jobs.memory_search_refresh')
+        run = job.Run(job.get_data_plane_firestore_client())
+        run.state = {}
+        run.charge = lambda *args, **kwargs: None  # No lease or control writes in shape discovery.
+        return run
+
+
+def _refresh_rows(client, combo, trial):
+    client.documents[f'users/{UID}'] = {'data_protection_level': 'enhanced'}
+    client.documents[f'users/{UID}/memory_state/apply_control'] = dict(
+        uid=UID, head_commit_id='head', account_generation=1, source_generation=1
+    )
+    if combo.get('sample'):
+        row = dict(
+            uid=UID,
+            event_id='evt',
+            event_type='projection_sync',
+            status='pending',
+            commit_id='c',
+            parent_commit_id='p',
+            commit_sequence=1,
+            operation_id='o',
+            memory_id='m',
+            account_generation=1,
+            source_generation=1,
+            available_at=T0,
+            payload=dict(action='upsert', memory_id='m', item_revision=1, content_hash='h'),
+        )
+        client.queue_results([client.snapshot(f'users/{UID}/memory_outbox/evt', row)])
+
+
+def _refresh_read_time(client):
+    return unittest.mock.patch.object(type(client.snapshot('users/test')), 'read_time', T0, create=True)
+
+
+_add(
+    DriverEntry(
+        'jobs.memory_search_refresh.Run.work',
+        base={'self': _RefreshRun(), 'enabled': True},
+        domains={'sample': [0, 100]},
+        setup=_refresh_rows,
+    )
+)
+_add(
+    DriverEntry(
+        'jobs.memory_search_refresh.Run.project',
+        base={'self': _RefreshRun(), 'user': ref_document(f'users/{UID}')},
+        setup=_refresh_rows,
+        patchers=(_refresh_read_time,),
+    )
+)
+for helper in ('page', 'count'):
+    _add(
+        CoveredByEntry(
+            f'jobs.memory_search_refresh.Run.{helper}',
+            ('jobs.memory_search_refresh.Run.work',),
+            'Queue discovery and the sampled owner count run in work.',
+        )
+    )

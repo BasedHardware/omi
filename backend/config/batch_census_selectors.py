@@ -149,7 +149,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'once per owner delete with a matching original, and per later check of a kept original',
         date(2027, 3, 1),
         'Replace with a keyed read once each original records every pending owner',
-        'ccee55dd3b157719f386ad8b179f58e2b1a0d223dcac8d33246f7074c76d9d18',
+        'cee8e1bbaf9674d7f644ff465669ac6db4fed7eaa14696ea1ed7d4eda8b42275',
     ),
     'database.late_upload_receipts.has_deciding_receipt': SelectorException(
         'sync intake / SCA-3376',
