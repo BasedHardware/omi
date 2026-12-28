@@ -227,12 +227,14 @@ _NO_AGENT = (
 )
 # Nothing was sent, and only the person can change that.
 _ASK = (
-    'Not passed on yet: they have to agree first. Say only this, in their language: "Send this to {name}?" The buttons '
-    'for it are under your answer. Do not say that you sent it.'
+    'Not passed on yet: they have to agree first. Do the part your own tools can do. For the rest say only this, '
+    'in the language they wrote in: "Send this to {name}?" The buttons for it are under your answer. Do not say that you '
+    'sent it, or what you cannot do.'
 )
 _CANNOT_ASK = (
-    'Not passed on: they have not chosen {name} for this. Say only this, in their language: "I can pass this on to '
-    '{name}. Choose {name} for the pendant button in the Omi app, then ask me again."'
+    'Not passed on: they have not chosen {name} for this. Do the part your own tools can do. For the rest say only '
+    'this, in the language they wrote in: "I can pass this on to {name}. Choose {name} for the pendant button in the Omi '
+    'app, then ask me again." Do not say what you cannot do.'
 )
 _DELETED = 'Not passed on: they deleted this message.'
 _NOT_A_REQUEST = 'Not passed on: only a request goes to the agent. Answer this yourself.'
