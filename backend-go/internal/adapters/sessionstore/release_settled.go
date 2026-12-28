@@ -61,7 +61,7 @@ func (s *Store) releaseFitting(ctx context.Context, a queue.Admitting, period st
 	if err != nil || !fits {
 		return err
 	}
-	recorded, err := s.recordedSeconds(ctx, a, nil) // reads Firestore, so outside the lock
+	recorded, err := s.recordedSeconds(ctx, a, nil, &recordingLook{limit: recordedReads}) // reads Firestore, so outside the lock
 	if errors.Is(err, errReadTaken) {
 		return nil // the next settlement or upload tries again
 	}

@@ -13,7 +13,20 @@ import (
 )
 
 func ownerCase(id string) bool {
-	return strings.HasPrefix(id, "speakers-") || strings.HasPrefix(id, "owner-recaps-") || strings.HasPrefix(id, "owner-people-")
+	return strings.HasPrefix(id, "owner-recap-writes-") || strings.HasPrefix(id, "speakers-") || strings.HasPrefix(id, "owner-recaps-") || strings.HasPrefix(id, "owner-people-")
+}
+
+// removalChecks is what a removal route may read beyond Python: Go looks at the owner's
+// deletion marker and account gate before each stored object (at most four in these cases),
+// and at the gate again in the final write. Holding the erase gate reads the legal hold and
+// the gate, then the gate again on release.
+func removalChecks(id string) int {
+	for _, prefix := range []string{"speakers-sample-", "speakers-delete-", "speakers-unexpand-"} {
+		if strings.HasPrefix(id, prefix) {
+			return 2*4 + 1 + 3
+		}
+	}
+	return 0
 }
 
 func chatCase(id string) bool {
@@ -30,7 +43,7 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 	t.Helper()
 	id := c.ID
 	support := supportCase(id) || strings.HasPrefix(id, "dream-cohort-syntax-")
-	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !support {
+	if !memoryCase(id) && !appCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !support {
 		return nil
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
@@ -39,9 +52,10 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 		t.Fatal("conversation actions must match Python")
 	}
 	var reads, writes atomic.Int64
+	budget := int64(c.Then.Cost.Reads + removalChecks(id))
 	t.Cleanup(func() {
-		if (support || strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || chatCase(id) || taskIntegrationCase(id) || desktopCase(id)) && reads.Load() > int64(c.Then.Cost.Reads) {
-			t.Errorf("read budget exceeded on %s: %d > %d", id, reads.Load(), c.Then.Cost.Reads)
+		if (support || appCase(id) || strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || chatCase(id) || taskIntegrationCase(id) || desktopCase(id)) && reads.Load() > budget {
+			t.Errorf("read budget exceeded on %s: %d > %d", id, reads.Load(), budget)
 		}
 		if strings.HasPrefix(id, "convwrite-") && writes.Load() != int64(wantWrites) {
 			t.Errorf("commit count mismatch: %d writes, want %d", writes.Load(), wantWrites)
@@ -55,7 +69,12 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 	return []docstore.Accounting{{
 		Enabled: func(context.Context) bool { return true },
 		Read:    func(_, _, _ string, n int) { reads.Add(int64(n)) },
-		Write:   func(_, _, _ string) { writes.Add(1) },
+		ReadEstimate: func(_ string, n int) {
+			if strings.HasPrefix(id, "app-tasks-") {
+				reads.Add(int64(n))
+			}
+		},
+		Write: func(_, _, _ string) { writes.Add(1) },
 	}}
 }
 
@@ -63,8 +82,11 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 // headers and decoding both JSON responses through float64.
 func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.ResponseRecorder, want *outcome, in window) {
 	t.Helper()
-	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !supportCase(id) {
+	if !memoryCase(id) && !appCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !supportCase(id) {
 		return
+	}
+	if appCase(id) {
+		checkSummaryHeaders(t, got.Header(), want.Headers)
 	}
 	if chatCase(id) {
 		checkChatHeaders(t, got, want)
@@ -141,4 +163,13 @@ func checkChatHeaders(t *testing.T, got *httptest.ResponseRecorder, want *outcom
 			t.Errorf("unexpected response header %s: %q", name, values)
 		}
 	}
+}
+
+func appCase(id string) bool {
+	for _, prefix := range []string{"app-installs-", "app-keys-", "app-notification-", "app-oauth-", "app-personas-", "app-reauthorize-", "app-removal-", "app-tasks-"} {
+		if strings.HasPrefix(id, prefix) {
+			return true
+		}
+	}
+	return false
 }

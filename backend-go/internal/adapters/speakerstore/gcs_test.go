@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -130,5 +131,52 @@ func TestConversationVisibilityUsesDefaultPythonFlags(t *testing.T) {
 	}
 	if !New(nil, false).visible(fields{"status": "completed", "summary_blocked_reason": "content_below_floor"}, now) {
 		t.Fatal("visibility did not honor the configured settling flag")
+	}
+}
+
+func TestSampleDeleteRetry(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete || r.URL.Path != "/b/test/o/person/sample.wav" {
+			t.Error("unexpected request")
+		}
+		switch calls.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case 2:
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	defer server.Close()
+	client, err := storage.NewService(t.Context(), option.WithEndpoint(server.URL+"/"), option.WithoutAuthentication())
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects := GCSObjects{Bucket: "test", Storage: client, Clock: clock.Fixed{}}
+	if err = objects.Delete(t.Context(), "person/sample.wav"); err != nil || calls.Load() != 2 {
+		t.Fatalf("retry: %v (%d attempts)", err, calls.Load())
+	}
+	if err = objects.Delete(t.Context(), "person/sample.wav"); err == nil || calls.Load() != 3 {
+		t.Fatal("expected permanent failure")
+	}
+}
+
+func TestRetractionAfterSourceChanged(t *testing.T) {
+	for _, pool := range []any{nil, []any{}} {
+		row := fields{"speech_samples": []any{"current.wav"}, "person_voice_confirmations": pool, "speech_sample_source": fields{"conversation_id": "new", "segment_ids": []any{"a"}}}
+		update := fields{}
+		paths, err := retract(row, "old", map[string]bool{"a": true}, update)
+		if err != nil || len(paths) != 0 || len(update) != 0 {
+			t.Fatalf("changed source: %v %v %v", paths, update, err)
+		}
+	}
+}
+
+func TestVoiceBinding(t *testing.T) {
+	got := voiceAAD("speaker-recurring-voice", "u<&>", "a\x7f\x01é😀\n")
+	if string(got) != `["speaker-recurring-voice",1,"u<&>","a\u007f\u0001\u00e9\ud83d\ude00\n"]` {
+		t.Fatalf("unexpected binding %s", got)
 	}
 }

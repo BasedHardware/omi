@@ -5486,5 +5486,9 @@
     "pendantButtonTestStatus": "Webhook trả về {code}",
     "pendantButtonTestRateLimited": "Quá nhiều lần thử. Hãy đợi một phút rồi thử lại.",
     "pendantButtonTestFailed": "Không gửi được tin nhắn thử. Hãy thử lại.",
-    "updatePaymentMethod": "Cập nhật phương thức thanh toán"
+    "updatePaymentMethod": "Cập nhật phương thức thanh toán",
+    "storageDeleteAllUnconfirmedNote": "Bản ghi âm chưa có bản sao lưu đã xác nhận ({duration}) có thể bị mất vĩnh viễn.",
+    "exportIncomplete": "Omi không thể bao gồm tất cả dữ liệu của bạn. Không có tệp nào được chia sẻ.",
+    "exportSaveFailed": "Không thể lưu tệp đã xuất trên thiết bị này. Kiểm tra dung lượng khả dụng và thử lại.",
+    "syncInvalidFile": "Omi không thể tải lên tệp ở định dạng này. Hãy liên hệ bộ phận hỗ trợ để được trợ giúp."
 }

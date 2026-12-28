@@ -282,6 +282,67 @@ void main() {
       await Future.wait([first, second]);
       expect(calls, 1);
     });
+
+    test('only an answered read that reaches back far enough speaks for a closed conversation', () async {
+      var ok = false;
+      var items = <ServerConversation>[];
+      final provider = ConversationProvider(
+        conversationListFetcher: () async => (items: items, ok: ok),
+        isSignedIn: () => true,
+      );
+      addTearDown(provider.dispose);
+      final opened = DateTime.utc(2026, 12, 5, 9);
+      final row = ServerConversation(id: 'closed', createdAt: opened, structured: Structured('', ''));
+      bool answered(DateTime closedAt) => provider.listAnsweredFor(row, since: closedAt);
+      final closedAt = DateTime.now();
+      await provider.refreshRecentConversations(opened.subtract(const Duration(minutes: 2)));
+      expect(answered(closedAt), isFalse, reason: 'the read failed');
+      ok = true;
+      await provider.refreshRecentConversations(opened.add(const Duration(minutes: 2)));
+      expect(answered(closedAt), isFalse, reason: 'the read started after the conversation');
+      await provider.refreshRecentConversations(opened.subtract(const Duration(minutes: 2)));
+      expect(answered(closedAt), isTrue);
+      final later = DateTime.now().add(const Duration(seconds: 1));
+      expect(answered(later), isFalse, reason: 'it closed after the read');
+      items = [row];
+      await provider.refreshRecentConversations(opened.subtract(const Duration(minutes: 2)));
+      expect(answered(later), isTrue, reason: 'the list has it');
+    });
+
+    test('a page with more rows after it speaks only down to its oldest row', () async {
+      final opened = DateTime.utc(2026, 12, 5, 9);
+      ServerConversation row(String id, int minutes) =>
+          ServerConversation(id: id, createdAt: opened.add(Duration(minutes: minutes)), structured: Structured('', ''));
+      var items = [for (var i = 1; i <= 50; i++) row('page-$i', i)];
+      final provider = ConversationProvider(
+        conversationListFetcher: () async => (items: items, ok: true),
+        isSignedIn: () => true,
+      );
+      addTearDown(provider.dispose);
+      final closedAt = DateTime.now();
+      bool answered() => provider.listAnsweredFor(row('closed', 0), since: closedAt);
+      await provider.fetchConversations();
+      expect(answered(), isFalse);
+      await provider.refreshRecentConversations(opened.subtract(const Duration(minutes: 2)));
+      expect(answered(), isFalse);
+      items = items.sublist(0, 49);
+      await provider.refreshRecentConversations(opened.subtract(const Duration(minutes: 2)));
+      expect(answered(), isTrue);
+    });
+
+    test('a full list read speaks for a closed conversation too', () async {
+      final provider = ConversationProvider(
+        conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
+        isSignedIn: () => true,
+      );
+      addTearDown(provider.dispose);
+      final row =
+          ServerConversation(id: 'closed', createdAt: DateTime.utc(2026, 12, 3), structured: Structured('', ''));
+      final closedAt = DateTime.now();
+      expect(provider.listAnsweredFor(row, since: closedAt), isFalse);
+      await provider.fetchConversations();
+      expect(provider.listAnsweredFor(row, since: closedAt), isTrue);
+    });
   });
 
   group('analytics delivery', () {

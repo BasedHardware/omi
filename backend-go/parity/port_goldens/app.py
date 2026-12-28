@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import os
 import re
 import threading
 import time
@@ -19,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
+from .app_fixtures import configure_apps
 from .disconnect import disconnect_at
 from .emitters import chat_events, diagnostic_objects, fair_use_metrics
 from .providers import ProviderStub
@@ -78,12 +80,42 @@ def _seed_side_stores(given: dict, fake_redis, project: str) -> None:
             fake_redis.zadd(key, scores)
     for key, entries in (given.get('redis_hashes') or {}).items():
         fake_redis.hset(key, mapping=entries)
+    if (given.get('env') or {}).get('BUCKET_SPEECH_PROFILES'):
+        # Keep the SDK's blob name validation even with a local signer.
+        from fakes.storage import FakeBucket
+        from google.cloud.storage.blob import Blob
+
+        original_blob = FakeBucket.blob
+
+        def speech_blob(bucket, name):
+            return original_blob(bucket, Blob(name, bucket).name)
+
+        FakeBucket.blob = speech_blob
+    if (given.get('env') or {}).get('BUCKET_PRIVATE_CLOUD_SYNC') == 'voice-fixture':
+        from fakes.storage import FakeBlob
+        from google.cloud.exceptions import NotFound
+
+        download = FakeBlob.download_as_bytes
+
+        def cache_bytes(blob, *args, **kwargs):
+            try:
+                return download(blob, *args, **kwargs)
+            except FileNotFoundError as error:
+                raise NotFound(blob.name) from error
+
+        FakeBlob.download_as_bytes = cache_bytes
     if given.get('objects'):
         from fakes.storage import FakeStorageClient
 
         for name, body in given['objects'].items():
             bucket, _, blob = name.partition('/')
-            FakeStorageClient().bucket(bucket).blob(blob).upload_from_string(body.get('text', ''))
+            if 'base64' in body:
+                import base64
+
+                data = base64.b64decode(body['base64'], validate=True)
+            else:
+                data = body.get('text', '')
+            FakeStorageClient().bucket(bucket).blob(blob).upload_from_string(data)
 
 
 # Emitters: each adds one field to `then`. An emitter is one function, registered with
@@ -159,10 +191,26 @@ def _redis_changed(run: Run):
     before = _redis_state(run.fake_redis)
 
     def finish():
-        written = redis_changes(before, _redis_state(run.fake_redis))
+        after = _redis_state(run.fake_redis)
+        written = redis_changes(before, after)
+        if run.case.get('unit') == 'app-notification':
+            # A full persistent bucket only acquires an expiry on refusal.
+            for key, old in before.items():
+                if old['ttl'] == -1 and key in after and after[key]['ttl'] >= 0:
+                    written[key] = after[key]
         return json.loads(json.dumps(written).replace(run.project, PROJECT)) if written else None
 
     return finish
+
+
+@emitter('speech_objects_after')
+def _speech_objects_after(run: Run):
+    if run.case.get('unit') not in ('speakers-delete', 'speakers-sample', 'speakers-unexpand'):
+        return lambda: None
+    from fakes.storage import FakeStorageClient
+
+    bucket = FakeStorageClient().bucket(run.case['given']['env']['BUCKET_SPEECH_PROFILES'])
+    return lambda: sorted(blob.name for blob in bucket.list_blobs())
 
 
 @emitter('redis_after')
@@ -358,6 +406,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         if unit == 'chat-data' and given.get('history_payload'):
             env = {**(env or {}), 'OMI_FLAGS_FIRESTORE_PROJECT': project}
         app, fake_redis = _hermetic_app(project, stub, blocked, unit, env)
+        if unit.startswith('app-'):
+            configure_apps(unit, when, clock, cost, stub)
         if unit == 'convwrite' and given.get('history_rule'):
             from utils import omi_flags
 
@@ -365,6 +415,28 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
             flag = omi_flags.FlagRule(key, active=True, rollout_percentage=100, payload=given['history_rule'])
             omi_flags.snapshot = lambda: omi_flags.Snapshot(1, {key: flag})
             omi_flags.snapshot_age_seconds = lambda: 0.0
+
+        if unit == 'speakers-picker' and (payload := given.get('env', {}).get('PICKER_HISTORY_FIXTURE')):
+            # One process per case. Supply only the cached flag snapshot.
+            from utils import omi_flags
+
+            key = 'free-history-30d'
+            rule = omi_flags.FlagRule(key, active=True, rollout_percentage=100, payload=payload)
+            omi_flags.snapshot = lambda: omi_flags.Snapshot(1, {key: rule})
+            omi_flags.snapshot_age_seconds = lambda: 0.0
+
+        if edit := (given.get('env') or {}).get('PARITY_TASK_EDIT'):
+            from .task_edits import install
+
+            install(edit)
+
+        if any(row['lane'] == 'reminder.fcm' for row in stub.rows):
+            from firebase_admin import _http_client, messaging
+            from google.auth.credentials import AnonymousCredentials
+
+            service = messaging._get_messaging_service(None)
+            service._fcm_url = stub.url + '/v1/projects/demo-tasks/messages:send'
+            service._client = _http_client.JsonHttpClient(credential=AnonymousCredentials())
 
         if (
             unit in ('memory-list', 'convwrite') and ['Authorization', 'Bearer synthetic-owner'] in when['headers']
@@ -431,6 +503,14 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
                     return await check_token(*args, **kwargs)
 
                 stack.enter_context(patch.object(task_integrations_ops, 'ensure_valid_oauth_token', delete_then_check))
+            if unit in ('speakers-delete', 'speakers-restore', 'speakers-settings'):
+                # Only the synthetic fixture's nonce source changes. Keep the real
+                # sealing, token and receipt code, and leave process randomness alone.
+                from random import Random
+
+                module = 'database.recurring_voices' if unit == 'speakers-delete' else 'utils.encryption'
+                fixture_os = stack.enter_context(patch(f'{module}.os', wraps=os))
+                fixture_os.urandom.side_effect = Random(case['id']).randbytes
             if unit == 'x-account':
                 random = stack.enter_context(patch('utils.x_connector.secrets'))
                 random.token_bytes.side_effect = bytes
@@ -456,6 +536,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
             emitted = {field: finish() for field, finish in finishers.items()}
         finished = time.time()
         after = emulator.dump()
+        if stub.calls and all(call['lane'] == 'reminder.fcm' for call in stub.calls):
+            stub.calls.sort(key=lambda call: call['body_sha256'])
     finally:
         stub.close()
 

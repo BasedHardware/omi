@@ -89,8 +89,17 @@ func (t *Tx) HasChildren(parent Ref, collection string) (bool, error) {
 
 // Delete removes a document as part of the current fenced transaction.
 func (t *Tx) Delete(ref Ref) error {
+	return t.DeleteAtVersion(ref, time.Time{})
+}
+
+// DeleteAtVersion requires the document to have the observed server version.
+// A zero version keeps Delete's unconditional behavior.
+func (t *Tx) DeleteAtVersion(ref Ref, version time.Time) error {
 	if err := t.notePrivacyWrite(ref, true, false, nil); err != nil {
 		return err
 	}
-	return t.tx.Delete(t.store.client.Doc(ref.path))
+	if version.IsZero() {
+		return t.tx.Delete(t.store.client.Doc(ref.path))
+	}
+	return t.tx.Delete(t.store.client.Doc(ref.path), firestore.LastUpdateTime(version))
 }

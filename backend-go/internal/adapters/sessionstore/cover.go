@@ -224,7 +224,7 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 	if err != nil {
 		return out, err
 	}
-	recorded, err := s.recordedSeconds(ctx, a, copies)
+	recorded, err := s.recordedSeconds(ctx, a, copies, &recordingLook{limit: recordedReads})
 	if err != nil {
 		return out, err
 	}
