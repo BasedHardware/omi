@@ -577,9 +577,13 @@ class WalSqliteStore {
     } else {
       // Seek both ranges and order only keys. Scanning in sequence order
       // would visit all retired history, even on a small active ledger.
+      // The first released stores lacked this index, and a read-only connection cannot add it.
+      const index = 'wals_terminal_recent';
+      final indexed = _db.select("SELECT 1 FROM sqlite_master WHERE type='index' AND name='$index'").isNotEmpty;
+      final from = indexed ? 'wals INDEXED BY $index' : 'wals';
       final keys = _db.prepare(
-        'SELECT row_key, seq FROM wals INDEXED BY wals_terminal_recent WHERE resident=1 '
-        'UNION ALL SELECT row_key, seq FROM wals INDEXED BY wals_terminal_recent '
+        'SELECT row_key, seq FROM $from WHERE resident=1 '
+        'UNION ALL SELECT row_key, seq FROM $from '
         'WHERE resident=0 AND timer_start >= ? ORDER BY seq, row_key',
       );
       try {

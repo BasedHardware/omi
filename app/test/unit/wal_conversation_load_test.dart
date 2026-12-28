@@ -1,12 +1,17 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/recording_inventory.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
+import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
+import 'package:omi/utils/wal_file_manager.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
@@ -72,6 +77,76 @@ void main() {
       expect(() => lists[0].single['text'] = 'updated', throwsUnsupportedError);
       expect(snapshot(), original);
     }
+  });
+  group('a list saved before the history index existed', () {
+    // Android 1.0.614 and 1.0.615 and the iOS 1.0.613 beta created the store without it.
+    late List<String> stored;
+    late List<String?> warm;
+    List<String?> names(List<Wal> wals) => [for (final wal in wals) wal.filePath];
+    List<Object?> index() {
+      final db = sqlite3.open(path, mode: OpenMode.readOnly);
+      try {
+        return db.select("SELECT name FROM sqlite_master WHERE name='wals_terminal_recent'");
+      } finally {
+        db.dispose();
+      }
+    }
+
+    setUp(() {
+      final history = [
+        for (var start = 1000; start < 1260; start++)
+          Wal(
+            timerStart: start,
+            seconds: 60,
+            codec: BleAudioCodec.opus,
+            ownerUid: 'a',
+            storage: WalStorage.disk,
+            status: WalStatus.synced,
+            filePath: 'audio_$start.bin',
+          ).toJson()
+            ..['synced_at'] = 5000,
+      ];
+      withWalSqliteStore(path, (store) {
+        store.migrateFromJson([for (final wal in load()) wal.toJson(), ...history]);
+      });
+      warm = names(load());
+      // Old history stays on disk only, so this load does need both ranges.
+      expect(warm, hasLength(204));
+      final db = sqlite3.open(path);
+      db.execute('DROP INDEX wals_terminal_recent');
+      db.dispose();
+      stored = snapshot();
+      expect(stored, hasLength(264));
+    });
+
+    test('opens read-only with the same rows', () {
+      expect(names(load()), warm);
+      expect(index(), isEmpty);
+      expect(snapshot(), stored);
+    });
+
+    test('opens on the first start after an update', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('plugins.flutter.io/path_provider');
+      messenger.setMockMethodCallHandler(channel, (_) async => directory.path);
+      final delay = WalFileManager.liveWalReceiptMaintenanceDelay;
+      WalFileManager.liveWalReceiptMaintenanceDelay = const Duration(days: 1);
+      walSqliteStoreOverride = true;
+      addTearDown(() async {
+        WalFileManager.cancelLiveWalReceiptMaintenanceForTesting();
+        WalFileManager.liveWalReceiptMaintenanceDelay = delay;
+        await WalFileManager.resetIndexStoreForTesting();
+        walSqliteStoreOverride = null;
+        messenger.setMockMethodCallHandler(channel, null);
+      });
+      SharedPreferences.setMockInitialValues({'uid': 'a'});
+      await SharedPreferencesUtil.init();
+      await WalFileManager.resetIndexStoreForTesting();
+      await WalFileManager.init();
+      expect(names(await WalFileManager.loadWals()), warm);
+      expect(snapshot(), stored);
+    });
   });
   test('retry-only save keeps the last conversation value like Dart JSON decoding', () {
     final payload = snapshot().first;
