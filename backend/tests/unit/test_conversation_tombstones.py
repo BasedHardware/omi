@@ -240,7 +240,8 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     tombstones.record_deletion('u', 'c')
     row = store.rows['users/u/deleted_conversations/c']
     times = {'deleted_at', 'created_at', 'started_at'}
-    assert set(row) == {'conversation_id', 'client_session_id', 'erases_voice_samples', 'recording_claimants', *times}
+    fields = {'conversation_id', 'client_session_id', 'erases_voice_samples', 'delete_scope', 'recording_claimants'}
+    assert set(row) == fields | times
     assert row['recording_claimants'] == []
     assert row['started_at'] == 'original-start'
     assert row['client_session_id'] == 'session'
@@ -280,6 +281,32 @@ def test_recorded_delete_hides_a_row_at_the_size_ceiling(store, segments):
     row = store.rows['users/u/conversations/c']
     assert row['deleted'] is True and 'structured' not in row
     assert row.get('transcript_segments') == (segments if isinstance(segments, dict) else None)
+
+
+SCOPES = list(tombstones.DeleteScope)
+
+
+@pytest.mark.parametrize('first', [None, *SCOPES])
+@pytest.mark.parametrize('second', [None, *SCOPES])
+def test_a_repeated_delete_never_narrows_its_scope(store, first, second):
+    def said():
+        return store.rows['users/u/deleted_conversations/c'].get('delete_scope')
+
+    order = [None, tombstones.DeleteScope.CONVERSATION, tombstones.DeleteScope.WITH_MEMORIES, SCOPES[0]]
+    value = {None: 'not_by_person', **{scope: scope.value for scope in SCOPES}}
+    tombstones.record_deletion('u', 'c', owes=first)
+    assert said() == value[first]
+    tombstones.record_deletion('u', 'c', owes=second)
+    assert said() == value[max(first, second, key=order.index)]
+
+
+@pytest.mark.parametrize('scope', [None, *SCOPES])
+def test_a_record_without_a_scope_can_only_get_the_widest(store, scope):
+    tombstones.record_deletion('u', 'c')
+    del store.rows['users/u/deleted_conversations/c']['delete_scope']
+    tombstones.record_deletion('u', 'c', owes=scope)
+    said = store.rows['users/u/deleted_conversations/c'].get('delete_scope')
+    assert said == ('everything' if scope is tombstones.DeleteScope.EVERYTHING else None)
 
 
 @pytest.mark.parametrize('with_row', [True, False])

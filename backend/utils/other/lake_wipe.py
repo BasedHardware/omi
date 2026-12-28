@@ -7,7 +7,7 @@ from google.cloud import firestore
 from config import object_lake as config
 from database import users as users_db
 from database.account_deletion_policy import account_deletion_blocks_access
-from database.conversation_tombstones import ERASED_WITH
+from database.conversation_tombstones import ERASED_WITH, NOT_BY_PERSON, scope_fields
 from utils.other import object_lake, space_keys
 
 
@@ -66,7 +66,11 @@ def _fence_conversation_uploads(uid: str, conversation_id: str, erased_with: str
         @firestore.transactional
         def fence(transaction):
             if not tombstone.get(transaction=transaction).exists:
-                mark = {'conversation_id': conversation_id, 'deleted_at': datetime.now(timezone.utc)}
+                mark = {
+                    'conversation_id': conversation_id,
+                    'deleted_at': datetime.now(timezone.utc),
+                    **scope_fields(NOT_BY_PERSON),
+                }
                 if erased_with not in ('', conversation_id):
                     mark[ERASED_WITH] = erased_with  # Its row goes next, and only that says where it was merged.
                 transaction.create(tombstone, mark)

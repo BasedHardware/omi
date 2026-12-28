@@ -289,14 +289,17 @@ def _accept_owner_delete(owner: str, cid: str, target: str) -> None:
     from database import conversation_tombstones
     from database.legal_holds import LegalHoldActive
 
-    owes = conversation_tombstones.owner_scope(owner, target)
-    if owes is None:
-        logger.info('event=conversation_merge outcome=source_delete_scope_unknown')
-        owes = conversation_tombstones.DeleteScope.CONVERSATION
+    scope = conversation_tombstones.owner_scope(owner, target)
+    if scope is None:
+        logger.warning('event=conversation_merge outcome=source_delete_scope_unknown')
+    covers: dict[str, Any] = {
+        'owes': scope or conversation_tombstones.DeleteScope.CONVERSATION,
+        'follows': () if scope else (target,),  # Its record is all that the source's record can say then.
+    }
     try:
-        conversation_tombstones.accept_deletion(owner, cid, owes=owes)
+        conversation_tombstones.accept_deletion(owner, cid, **covers)
     except LegalHoldActive:
-        conversation_tombstones.accept_deletion(owner, cid, legal_hold_deferred=True, owes=owes)
+        conversation_tombstones.accept_deletion(owner, cid, legal_hold_deferred=True, **covers)
 
 
 def resume_source_cleanup(job: dict) -> bool:
