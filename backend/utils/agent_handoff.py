@@ -62,8 +62,12 @@ OMI_CHAT_AGENT_HANDOFF_TOTAL = reuse_or_create(
     Counter, 'omi_chat_agent_handoff_total', 'Requests Omi passed on to a connected agent, by outcome', ['outcome']
 )
 _OUTCOMES = {
-    outcome: OMI_CHAT_AGENT_HANDOFF_TOTAL.labels(outcome=outcome)
-    for outcome in ('delivered', 'waiting', 'failed', 'no_agent', 'asked', 'declined')
+    'delivered': OMI_CHAT_AGENT_HANDOFF_TOTAL.labels(outcome='delivered'),
+    'waiting': OMI_CHAT_AGENT_HANDOFF_TOTAL.labels(outcome='waiting'),
+    'failed': OMI_CHAT_AGENT_HANDOFF_TOTAL.labels(outcome='failed'),
+    'no_agent': OMI_CHAT_AGENT_HANDOFF_TOTAL.labels(outcome='no_agent'),
+    'asked': OMI_CHAT_AGENT_HANDOFF_TOTAL.labels(outcome='asked'),
+    'declined': OMI_CHAT_AGENT_HANDOFF_TOTAL.labels(outcome='declined'),
 }
 
 _TOOL_DESCRIPTION = (
