@@ -458,8 +458,9 @@ class StrictFirestoreDocument:
                 ],
                 # session_audio_purge_jobs.split_sources: the same, and what earlier merges passed on.
                 ['deleted', 'sync_merged_into', 'unresolved_source_ids'],
-                # merged_sources.claim: where a listed merge source now belongs.
+                # merged_sources.claim: where a listed merge source now belongs, and which recordings' use it proves.
                 [
+                    'claims',
                     'deleted',
                     'sync_merged_into',
                     'sync_merged_from',
