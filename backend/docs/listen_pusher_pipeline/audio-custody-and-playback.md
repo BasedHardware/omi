@@ -308,6 +308,10 @@ The pod leases eight sessions for 15 minutes, starts none after ten minutes or S
 Sessions of one owner run serially within a pod. Across pods the existing create-only writes, generation checks,
 privacy fences and transactional publication still apply. No name, policy or deletion decision is shared across writes.
 
+`GO_BATCH_AUDIO_SAVER_STOP_SAVES` caps new files (0 disables). Capped Deployment processes require SIGUSR1.
+`GO_BATCH_AUDIO_SAVER_CHECK_SHARE` samples new generations (0–1, default 0.01). See the
+[first run](../runbooks/batch-runtime-ramp.md#standalone-saver-deployment).
+
 The signed empty-owner POST to `/internal/batch/session-audio-claim` accepts either `{"limit":8}` for leases
 or `{"reserve":true}` for one fleet credit. A version 1 reply with positive `grant_seconds` grants one
 milli-dollar until that many seconds after request start on the monotonic clock. Zero, an invalid response

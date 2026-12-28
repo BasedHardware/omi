@@ -99,10 +99,14 @@ def store(
     level: str,
     on_created: Callable[[Any], None],
     most_beside: int = BESIDE,
+    *,
+    on_stored: Callable[[bytes, int, int], None] | None = None,
+    before_write: Callable[[], None] | None = None,
 ) -> str:
     """``stored``, ``present`` or ``conflict``. An existing object is never overwritten, patched or deleted.
 
     ``on_created`` gets the object this call wrote, with its generation, and never one that was already there.
+    After the write fence, ``on_stored`` gets the encoding, skipped prefix samples and collision shift in ms.
     """
     bucket = storage.get_private_cloud_sync_bucket()
     offset = beside = 0
@@ -111,12 +115,16 @@ def store(
     )
     while True:
         at = timestamp + offset / 16000 + beside / 1000
-        result = _store_at(bucket, uid, conversation_id, at, pcm[2 * offset :], encode(offset), level, on_created)
+        result = _store_at(
+            bucket, uid, conversation_id, at, pcm[2 * offset :], encode(offset), level, on_created, before_write
+        )
         if isinstance(result, int):
             offset += result
             if f'{timestamp + offset / 16000 + beside / 1000:.3f}' != f'{at:.3f}':
                 continue
             result = 'conflict'  # Under a millisecond further on is the same name: the object would prove itself twice.
+        if result == 'stored' and on_stored is not None:
+            on_stored(encode(offset), offset, beside)
         if result != 'conflict' or beside == most_beside:
             return result
         beside += 1
@@ -141,6 +149,7 @@ def _store_at(
     opus: bytes,
     level: str,
     on_created: Callable[[Any], None],
+    before_write: Callable[[], None] | None,
 ) -> str | int:
     samples = len(pcm) // 2
     name, other = names(uid, conversation_id, timestamp, level)
@@ -156,6 +165,8 @@ def _store_at(
         'pcm_sha256': hashlib.sha256(pcm).hexdigest(),
     }
     payload = encryption.encrypt_audio_chunk(opus, uid) if level == 'enhanced' else opus
+    if before_write is not None:
+        before_write()
     with storage.owner_storage_write_gate(uid, bucket):
         try:
             blob.upload_from_string(payload, content_type='application/octet-stream', if_generation_match=0)
