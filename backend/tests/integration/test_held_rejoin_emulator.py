@@ -419,6 +419,7 @@ def test_a_deleted_part_does_not_return_and_the_rest_is_not_lost(recording, expl
         ([(100, 130)], [(30, 31), (165, 170)], ['30 to 31', '165 to 170']),
         # Deleted wherever it was spoken within those 30 seconds.
         ([(100, 170)], [(30, 31), (135, 140), (200, 205)], ['30 to 31', '200 to 205']),
+        ([(100, 170), (300, 380)], [(30, 31), (135, 140), (340, 345), (500, 505)], ['30 to 31', '500 to 505']),
         # One of two deleted parts at either end, and nothing deleted between them.
         ([(100, 106), (130, 140)], [(30, 31), (133, 134), (200, 205)], None),
     ],
