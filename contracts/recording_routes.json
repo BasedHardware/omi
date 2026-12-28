@@ -97,5 +97,5 @@
   "PUT /v2/sync-local-files": {"python": "an upload: the answer is about the sent audio, not about the stored recording", "go": "an upload: the answer is about the sent audio, not about the stored recording"},
   "POST /v2/sync-local-files/held-audio/commit": {"python": "an upload: the answer is about the sent audio, not about the stored recording", "go": "an upload: the answer is about the sent audio, not about the stored recording"},
   "POST /v2/sync-local-files/privacy-check": {"python": "an upload: the answer is about the sent audio, not about the stored recording", "go": "an upload: the answer is about the sent audio, not about the stored recording"},
-  "DELETE /v3/speech-profile/expand": {"python": "deletes one of the owner's voice samples and reads no recording", "go": "not served"}
+  "DELETE /v3/speech-profile/expand": {"python": "deletes one of the owner's voice samples and reads no recording", "go": "deletes an owner voice sample without returning recording data"}
 }

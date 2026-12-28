@@ -1,6 +1,7 @@
 // The phone ledger owns unconfirmed audio. Producers use addExternalWal and never upload or delete
 // audio themselves (CUSTODY.md). Accepted deletion clears the owner's ledger, server-held replay
 // staging and legacy pendant recordings.
+import 'package:omi/utils/wal_sync_upload.dart';
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
@@ -3502,7 +3503,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
                       wal.filePath!.split('/').last),
         )
         .singleOrNull;
-    if (target == null) {
+    if (target == null || target.isRingMarker) {
       _notifyUpdated(generation);
       return null;
     }
@@ -3529,7 +3530,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   @override
   Future<List<Wal>> getMissingWals() async {
-    return _wals.where((w) => w.status == WalStatus.miss).toList();
+    return _wals.where((w) => w.status == WalStatus.miss && !w.isRingMarker).toList();
   }
 
   /// Returns unsynced WALs whose timerStart falls within [sessionStartSeconds, now].
@@ -3551,7 +3552,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       _sessionUnsyncedKey = key;
       _sessionUnsyncedCandidates = [
         for (final w in _activeWals)
-          if (w.status == WalStatus.miss && w.storage == WalStorage.disk && w.timerStart >= sessionStartSeconds) w,
+          if (w.status == WalStatus.miss &&
+              w.storage == WalStorage.disk &&
+              w.timerStart >= sessionStartSeconds &&
+              !w.isRingMarker)
+            w,
       ];
     }
     return [
@@ -3570,7 +3575,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final now = _now().millisecondsSinceEpoch ~/ 1000;
     return _wals
         .where(
-          (w) => w.storage == WalStorage.disk && w.timerStart >= sessionStartSeconds && w.timerStart <= now,
+          (w) =>
+              w.storage == WalStorage.disk &&
+              w.timerStart >= sessionStartSeconds &&
+              w.timerStart <= now &&
+              !w.isRingMarker,
         )
         .toList();
   }
@@ -3795,11 +3804,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final matchRecording = recordingId != null && recordingId.isNotEmpty;
     int stamped = 0;
     for (final wal in _wals) {
-      // Transport-only synced copies (socket sends, never server-confirmed)
-      // must bind to the conversation so confirmSessionTranscription can judge
-      // them: covered → synced retention, uncovered → repair upload.
-      final transportSynced = wal.status == WalStatus.synced && wal.syncedAt == 0 && !wal.playbackCopy;
-      if ((wal.status != WalStatus.miss && !transportSynced) || wal.conversationId != null) continue;
+      if (!_canStampConversationWal(wal)) continue;
       final walRecording = wal.recordingSessionId;
       final foreignRecording = walRecording != null && walRecording.isNotEmpty && walRecording != recordingId;
       if (foreignRecording) continue;
@@ -4019,8 +4024,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       await _hydrateCold(WalColdQuery(owners: _sessionOwners, statuses: const ['synced']));
       if (!_isCurrent(generation)) return;
     }
-    final syncedWals =
-        _wals.where((w) => w.status == WalStatus.synced && (includeUnconfirmed || walSafeForFreeUpSpace(w))).toList();
+    // Only Delete everything includes custody receipts, even if an old build marked one missing.
+    final syncedWals = _wals.where((w) {
+      if (w.isRingMarker) return includeUnconfirmed && (w.status == WalStatus.synced || w.status == WalStatus.miss);
+      return w.status == WalStatus.synced && (includeUnconfirmed || walSafeForFreeUpSpace(w));
+    }).toList();
     await _refreshWatchCoverageFor(syncedWals);
     await _deleteEach(syncedWals, generation, onProgress, confirmedOnly: !includeUnconfirmed);
     await _saveWalsToFile(generation);
@@ -4040,6 +4048,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final pendingWals = _wals
         .where((w) =>
             (w.status == WalStatus.miss || (includeAccepted && w.status == WalStatus.uploaded && w.syncedAt == 0)) &&
+            !w.isRingMarker &&
             (where?.call(w) ?? true))
         .toList();
     await _deleteEach(pendingWals, generation, onProgress);
@@ -5104,9 +5113,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             'transient': isTransientNetworkError(e),
           },
         );
-        // Upload failed: clear the transient flag, leave status `miss` so the
-        // batch is retried on the next sync.
+        // A name rejection happens before dispatch. Retain the bad file and
+        // leave valid siblings eligible without spending their retry budgets.
         for (final wal in batchWals) {
+          if (e is InvalidWalContainer && !wal.isRingMarker && !isFramedWalSyncFileName(wal.filePath ?? '')) {
+            wal.markUnsupportedAudio();
+          }
           wal.isSyncing = false;
           wal.syncStartedAt = null;
           wal.syncEtaSeconds = null;
@@ -5157,7 +5169,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     required Wal wal,
     IWalSyncProgressListener? progress,
   }) async {
-    if (wal.isSyncing || wal.status == WalStatus.uploaded || wal.status == WalStatus.synced) return null;
+    if (wal.isRingMarker || wal.isSyncing || wal.status == WalStatus.uploaded || wal.status == WalStatus.synced) {
+      return null;
+    }
     final held = wal.holdForUser;
     final generation = _sessionGeneration;
     final session = SharedPreferencesUtil().accountSession;
@@ -5470,7 +5484,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       UploadHealth.instance.recordFailure(
         isTransientNetworkError(e) ? UploadFailureKind.network : UploadFailureKind.server,
       );
-      walToSync.retryCount++;
+      if (e is InvalidWalContainer) {
+        walToSync.markUnsupportedAudio();
+      } else {
+        walToSync.retryCount++;
+      }
       Logger.debug('Single WAL upload failed: $e');
       DebugLogManager.logError(
         e,

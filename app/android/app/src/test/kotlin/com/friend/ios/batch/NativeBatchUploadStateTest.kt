@@ -61,4 +61,20 @@ class NativeBatchUploadStateTest {
         assertFalse(AndroidBackgroundBatchUploadWorker.uploadPermitted(prefs(expiredGrantMs), "owner-a", "owner-a", token, nowMs))
         assertFalse(AndroidBackgroundBatchUploadWorker.uploadPermitted(prefs(nowMs), "owner-a", "owner-a", token, nowMs))
     }
+
+    @Test fun `frozen persisted-job handover fixtures preserve job identity before polling without inferring completion`() {
+        val fixtureFile = AndroidBatchJournalHandoverFixtures.fixtureFile()
+        assertTrue("Missing frozen handover fixture at ${fixtureFile.path}", fixtureFile.isFile)
+        val cases = JSONObject(fixtureFile.readText()).getJSONObject("cases")
+        for (caseId in listOf("opus_fs160_persisted_job", "opus_fs320_persisted_job")) {
+            val journal = cases.getJSONObject(caseId).getJSONObject("journal")
+            val persisted = NativeBatchUploadState.persistedJob(journal)
+            assertTrue("Expected non-blank job id for $caseId", persisted.isNotBlank())
+            assertEquals(persisted, journal.getString("job_id"))
+            assertEquals(persisted, journal.getString("syncJobId"))
+            assertEquals("uploaded", journal.getString("status"))
+            assertTrue(journal.getLong("uploaded_at") > 0L)
+            assertFalse(NativeBatchUploadState.mayDelete(journal.getString("status")))
+        }
+    }
 }

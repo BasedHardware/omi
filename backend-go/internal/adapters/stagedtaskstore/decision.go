@@ -4,11 +4,13 @@ import (
 	"context"
 	"maps"
 	"strconv"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/stagedtasks"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 )
 
 type taskLinks struct{ goal, stream any }
@@ -24,42 +26,45 @@ func (l taskLinks) override(d document) taskLinks {
 	return l
 }
 
-func (p Promoter) preflight(ctx context.Context, c apix.Call, gen int64, id string) (document, taskLinks, error) {
-	var d document
-	var prior taskLinks
-	err := New(p.docs).read(ctx, c, func(tx docstore.TenantReadTx, current int64) error {
-		if current != gen {
-			return stagedtasks.ErrResolutionGeneration
-		}
-		var raw document
-		if _, err := tx.Get([]string{"candidates", id}, &raw); err != nil {
-			return err
-		}
-		g, _ := storedInt(raw["account_generation"])
-		d = candidateDocument(raw, g)
-		if d == nil {
-			return stagedtasks.ErrResolutionMissing
-		}
-		if d["subject_kind"] == "workstream" {
-			return nil
-		}
-		if d["proposed_action"] != "create" {
-			var task document
-			found, err := tx.Get([]string{"action_items", stringField(d, "task_id")}, &task)
-			if err != nil {
-				return err
-			}
-			if !found || rules.Fields(task).Hidden() || rules.Fields(task).Deleted() {
-				return stagedtasks.ErrResolutionMissing
-			}
-			prior = links(task)
-		}
-		return prior.override(d).check(tx)
-	})
-	return d, prior, err
+func (w *promotionWrite) readDecision(gen int64, id string, selection document) (document, document, taskLinks, error) {
+	if gen != w.gen {
+		return nil, nil, taskLinks{}, stagedtasks.ErrResolutionGeneration
+	}
+	raw, err := w.get("candidates", id)
+	if err != nil {
+		return nil, nil, taskLinks{}, err
+	}
+	g, _ := storedInt(raw["account_generation"])
+	d := candidateDocument(raw, g)
+	if d == nil {
+		return nil, nil, taskLinks{}, stagedtasks.ErrResolutionMissing
+	}
+	if d["subject_kind"] == "workstream" && selection != nil {
+		return nil, nil, taskLinks{}, stagedtasks.ResolutionConflictError("Summary promotion requires a task-create Candidate")
+	}
+	prior, err := w.preflight(d)
+	return raw, d, prior, err
 }
 
-func (l taskLinks) check(tx docstore.TenantReadTx) error {
+func (w *promotionWrite) preflight(d document) (taskLinks, error) {
+	var prior taskLinks
+	if d["subject_kind"] == "workstream" {
+		return prior, nil
+	}
+	if d["proposed_action"] != "create" {
+		task, err := w.get("action_items", stringField(d, "task_id"))
+		if err != nil {
+			return prior, err
+		}
+		if task == nil || rules.Fields(task).Hidden() || rules.Fields(task).Deleted() {
+			return prior, stagedtasks.ErrResolutionMissing
+		}
+		prior = links(task)
+	}
+	return prior, prior.override(d).check(w.get)
+}
+
+func (l taskLinks) check(get func(...string) (document, error)) error {
 	for _, key := range []string{"goal", "workstream"} {
 		v := l.goal
 		if key == "workstream" {
@@ -72,12 +77,11 @@ func (l taskLinks) check(tx docstore.TenantReadTx) error {
 		if !ok {
 			return stagedtasks.ResolutionConflictError(key + " does not exist")
 		}
-		var linked document
-		found, err := tx.Get([]string{key + "s", id}, &linked)
+		linked, err := get(key+"s", id)
 		if err != nil {
 			return err
 		}
-		if !found {
+		if linked == nil {
 			return stagedtasks.ResolutionConflictError(key + " does not exist")
 		}
 		if key == "workstream" && linked["goal_id"] != l.goal {
@@ -90,47 +94,58 @@ func (l taskLinks) check(tx docstore.TenantReadTx) error {
 // AcceptCandidate resolves one explicit gesture. The summary link, if supplied,
 // shares the task and Candidate transaction, including on receipt replays.
 func (p Promoter) AcceptCandidate(ctx context.Context, c apix.Call, gen int64, id string, selection stagedtasks.Document) (stagedtasks.Document, error) {
-	d, prior, err := p.preflight(ctx, c, gen, id)
-	if err != nil {
+	if err := c.Err(); err != nil {
 		return nil, err
 	}
-	stream := d["subject_kind"] == "workstream"
-	if stream && selection != nil {
-		return nil, stagedtasks.ResolutionConflictError("Summary promotion requires a task-create Candidate")
-	}
-	var receipt document
-	finish := p.beginCandidateWrite(ctx, c.Tenant())
-	release := p.Items.Begin(ctx, c.Tenant())
-	err = p.write(ctx, c, gen, func(w *promotionWrite) error {
-		var e error
-		receipt, e = w.decide(id, selection, prior)
-		return e
-	})
-	release(ctx, err == nil && (!stream || receipt["newly_resolved"] == true))
-	finish()
-	if err != nil {
-		return nil, err
-	}
-	if d["proposed_action"] == "create" {
-		if err = p.finishLocal(ctx, c, gen, id); err != nil {
-			return nil, err
+	commit, cancel := pg.Cleanup(ctx, 10*time.Second)
+	defer cancel()
+	var receipt, staged document
+	var finish func()
+	var release func(context.Context, bool)
+	var stream, create bool
+	attempt := versionToken()
+	err := p.writeCurrent(commit, apix.AccountingCall(commit, c), func(w *promotionWrite) error {
+		raw, d, prior, err := w.readDecision(gen, id, selection)
+		if err != nil {
+			return err
 		}
+		stream, create = d["subject_kind"] == "workstream", d["proposed_action"] == "create"
+		// Preflight and resolution share a snapshot. Open the cache brackets
+		// once, only after validation, and hold them across transaction retries.
+		if finish == nil {
+			finish = p.beginCandidateWrite(commit, w.uid)
+			release = p.Items.Begin(commit, w.uid)
+		}
+		if d["account_generation"] != gen || d["candidate_id"] != id {
+			return stagedtasks.ErrResolutionGeneration
+		}
+		receipt, err = w.decide(id, selection, prior, raw, d)
+		if err != nil || p.Sender == nil || receipt["newly_resolved"] != true {
+			return err
+		}
+		staged = receipt
+		return w.markReminder(id, stringField(receipt, "task_id"), attempt)
+	})
+	// A lost reply may exhaust the SDK retries or rerun as a replay.
+	if staged != nil && (err != nil || receipt["newly_resolved"] != true) && p.committedReminder(ctx, c, gen, id, attempt) {
+		receipt, err = staged, nil
+	}
+	if finish != nil {
+		release(commit, err == nil && (!stream || receipt["newly_resolved"] == true))
+		finish()
+	}
+	if err != nil {
+		return nil, err
+	}
+	taskID := stringField(receipt, "task_id")
+	if err = p.afterDecision(ctx, c, gen, id, taskID, create); err != nil {
+		return nil, err
 	}
 	return receipt, nil
 }
 
-func (w *promotionWrite) decide(id string, selection document, prior taskLinks) (document, error) {
-	raw, err := w.get("candidates", id)
-	if err != nil {
-		return nil, err
-	}
-	if raw == nil {
-		return nil, stagedtasks.ErrResolutionMissing
-	}
-	d := candidateDocument(raw, w.gen)
-	if d == nil || d["candidate_id"] != id {
-		return nil, stagedtasks.ErrResolutionGeneration
-	}
+func (w *promotionWrite) decide(id string, selection document, prior taskLinks, raw, d document) (document, error) {
+	var err error
 	var summary *summaryLink
 	if selection != nil {
 		summary, err = w.readSelection(selection, d)

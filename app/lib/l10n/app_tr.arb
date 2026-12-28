@@ -5521,5 +5521,9 @@
     "pendantButtonTestStatus": "Webhook {code} döndürdü",
     "pendantButtonTestRateLimited": "Çok fazla test yapıldı. Bir dakika bekleyip tekrar deneyin.",
     "pendantButtonTestFailed": "Test gönderilemedi. Tekrar deneyin.",
-    "updatePaymentMethod": "Ödeme yöntemini güncelle"
+    "updatePaymentMethod": "Ödeme yöntemini güncelle",
+    "storageDeleteAllUnconfirmedNote": "Onaylanmış yedeği olmayan ses kaydı ({duration}) kalıcı olarak kaybolabilir.",
+    "exportIncomplete": "Omi, verilerinizin tamamını dahil edemedi. Hiçbir dosya paylaşılmadı.",
+    "exportSaveFailed": "Dışa aktarılan dosya bu cihaza kaydedilemedi. Kullanılabilir depolama alanını kontrol edin ve tekrar deneyin.",
+    "syncInvalidFile": "Omi bu biçimdeki bir dosyayı yükleyemedi. Yardım için destek ekibiyle iletişime geçin."
 }

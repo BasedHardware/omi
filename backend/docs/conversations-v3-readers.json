@@ -1289,7 +1289,7 @@
   },
   "backend/utils/speech_profile_deletion.py:collection": {
     "policy": "both",
-    "reason": "Owner-scoped by-id read of only the deletion and merge fields of a merged source. Decides whether a voice sample cut from it is forgotten with the merged conversation. Never returned on product reads."
+    "reason": "Owner-scoped by-id read of deletion, merge and recording claim fields of a voice source. Decides whether a voice sample cut from it is forgotten with the merged conversation. Never returned on product reads."
   },
   "backend/database/conversation_sources.py:collection": {
     "policy": "both",

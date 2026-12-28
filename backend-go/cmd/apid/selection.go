@@ -65,10 +65,9 @@ func registeredUnits() registry {
 		// Sorted by unit name (TestRegistrySorted): a unit added on another branch lands on another line.
 		readUnit(userstail.AccountReadsDeclaration(), (*batch).accountReads),
 		mixed((*batch).actionItems),
-		readUnit(catalog, (*batch).catalog,
-			"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
-			"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}"),
+		readUnit(catalog, (*batch).catalog, catalogCachePaths()...),
 		full((*batch).sessions),
+		full((*batch).acceptCandidate),
 		full((*batch).createCandidate),
 		mixed((*batch).chatData, "/v2/messages"),
 		mixed((*batch).chats, "/v2/desktop/messages", "/v2/desktop/messages/reconcile"),
@@ -104,8 +103,10 @@ func registeredUnits() registry {
 		reads((*batch).review),
 		full((*batch).screenAdmission),
 		mixed((*batch).frames, "/v1/conversations/{conversation_id}/shared/screenshots"),
-		mixed((*batch).speakers, "/v3/speech-profile/status"),
+		mixed((*batch).speakers, "/v3/speech-profile/status", "/v4/speech-profile"),
+		full((*batch).speakerTail),
 		readUnit(transcribehttp.AvailabilityDeclaration(), (*batch).sttAvailability),
+		full((*batch).promoteStaged),
 		mixed((*batch).tasks, "/v1/staged-tasks"),
 		full((*batch).staging),
 		reads((*batch).heldManifest),
@@ -123,10 +124,7 @@ func registeredUnits() registry {
 		full((*batch).taskProvider),
 		full((*batch).taskSettings),
 		mixed((*batch).telemetry),
-		readUnit(updates.Declaration(), (*batch).updates,
-			"/v2/firmware/latest", "/v2/firmware/stable", "/v2/firmware/version",
-			"/v2/desktop/appcast.xml", "/v2/desktop/download/latest", "/v2/desktop/download/beta",
-			"/v2/desktop/update-feed/windows", "/v2/desktop/download/windows"),
+		readUnit(updates.Declaration(), (*batch).updates, updatesCachePaths()...),
 		readUnit(userstail.UsageQuotaDeclaration(), (*batch).usageQuota),
 		mixed((*batch).content),
 		full((*batch).userMigration),
@@ -139,6 +137,21 @@ func registeredUnits() registry {
 		full((*batch).workstreamDetail),
 		full((*batch).workstreams),
 		full((*batch).xAccount),
+	}
+}
+
+func catalogCachePaths() []string {
+	return []string{
+		"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
+		"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}",
+	}
+}
+
+func updatesCachePaths() []string {
+	return []string{
+		"/v2/firmware/latest", "/v2/firmware/stable", "/v2/firmware/version",
+		"/v2/desktop/appcast.xml", "/v2/desktop/download/latest", "/v2/desktop/download/beta",
+		"/v2/desktop/update-feed/windows", "/v2/desktop/download/windows",
 	}
 }
 

@@ -99,10 +99,13 @@ func profileStatus(profile ProfileStatus) apix.HandlerFunc {
 func markShown(metadata Metadata, emit ProductEvent, clk clock.Clock) apix.HandlerFunc {
 	return apix.Typed(decodeShown, func(ctx context.Context, call apix.Call, req shownRequest) (map[string]bool, error) {
 		first, err := metadata.MarkShown(ctx, call, clk.Now().UTC(), req.ids, req.setShown)
+		if errors.Is(err, ErrInvalidState) {
+			return nil, internalError("invalid_state")
+		}
 		if err != nil {
 			return nil, err
 		}
-		if req.setShown {
+		if req.setShown && emit != nil {
 			emit(ctx, call, "Speaker Tag Prompts Shown", map[string]any{"prompt_count": len(req.ids), "first_time": first})
 		}
 		return map[string]bool{"first_time": req.setShown && first}, nil

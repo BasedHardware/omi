@@ -10,12 +10,14 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -85,11 +87,12 @@ type outcome struct {
 		Reads  int `json:"firestore_reads"`
 		Writes int `json:"firestore_writes"`
 	} `json:"cost"`
-	Status         int               `json:"status"`
-	Headers        map[string]string `json:"headers"`
-	Body           any               `json:"body"`
-	FirestoreAfter map[string]any    `json:"firestore_after"`
-	RedisChanged   map[string]any    `json:"redis_changed"`
+	Status             int               `json:"status"`
+	Headers            map[string]string `json:"headers"`
+	Body               any               `json:"body"`
+	SpeechObjectsAfter []string          `json:"speech_objects_after"`
+	FirestoreAfter     map[string]any    `json:"firestore_after"`
+	RedisChanged       map[string]any    `json:"redis_changed"`
 }
 
 // env is what a unit is built from: one emulator project and the test Redis, or an
@@ -227,6 +230,16 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	taskConnectionID(t, c.ID, uid, after, want)
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
+	if want.SpeechObjectsAfter != nil {
+		names := []string{}
+		for key := range e.Objects {
+			names = append(names, strings.TrimPrefix(key, "speaker-fixture/"))
+		}
+		sort.Strings(names)
+		if !same(t, names, want.SpeechObjectsAfter) {
+			t.Errorf("speech objects %v, Python %v", names, want.SpeechObjectsAfter)
+		}
+	}
 	checkMemoryWire(t, c.ID, raw, got, want, in)
 	checkProductContent(t, c.ID, got.Body.String())
 	checkReplayResponse(t, got, want, in)
@@ -240,7 +253,16 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		taskSourceVersions(actualDocs)
 		taskSourceVersions(wantDocs)
 	}
-	diffKeyed(t, "document", opaqueTokens(actionTokens(t, c.ID, actualDocs)), opaqueTokens(actionTokens(t, c.ID, wantDocs)), nil)
+	actualDocs, wantDocs = opaqueTokens(actionTokens(t, c.ID, actualDocs)), opaqueTokens(actionTokens(t, c.ID, wantDocs))
+	if strings.HasPrefix(c.ID, "speakers-delete-") || strings.HasPrefix(c.ID, "speakers-restore-") ||
+		strings.HasPrefix(c.ID, "speakers-settings-") || strings.HasPrefix(c.ID, "speakers-shown-") || strings.HasPrefix(c.ID, "speakers-extra-") {
+		speakerDocuments(t, uid, actualDocs)
+		speakerDocuments(t, caseUID, wantDocs)
+	}
+	// Keep int64 and float64 distinct after opening compressed fields.
+	diffKeyed(t, "document", actualDocs, wantDocs, func(_ *testing.T, a, b any) bool {
+		return sameStored(a, b)
+	})
 	if strings.HasPrefix(c.ID, "convwrite-") {
 		checkSignals(t, ctx, rdb, uid, redisAfter, want.RedisChanged)
 	}
@@ -272,7 +294,7 @@ func request(t *testing.T, c parityCase) *http.Request {
 	for _, pair := range c.When.Query {
 		q.Add(pair[0], pair[1])
 	}
-	target := c.When.Path
+	target := strings.ReplaceAll(c.When.Path, " ", "%20")
 	if len(q) > 0 {
 		target += "?" + q.Encode()
 	}
@@ -379,6 +401,21 @@ func opaqueTokens(v any) any {
 		}
 	}
 	return v
+}
+
+// sameStored compares decoded JSON directly. Marshaling would turn a
+// whole float64 into the same token as an int64.
+func sameStored(a, b any) bool {
+	switch v := a.(type) {
+	case map[string]any:
+		w, ok := b.(map[string]any)
+		return ok && maps.EqualFunc(v, w, sameStored)
+	case []any:
+		w, ok := b.([]any)
+		return ok && slices.EqualFunc(v, w, sameStored)
+	default:
+		return a == b
+	}
 }
 
 // same compares two JSON-shaped values by their canonical encoding (sorted keys).

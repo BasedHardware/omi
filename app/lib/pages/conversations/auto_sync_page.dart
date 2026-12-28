@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/conversations/widgets/sync_error_card.dart';
 import 'package:omi/pages/conversations/wal_server_delete_copy.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/sync_state.dart';
@@ -435,42 +436,14 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   // ─────────────────────────────────────────
 
   Widget _buildErrorCard(SyncState syncState, SyncProvider syncProvider) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: OmiColors.danger.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: OmiColors.danger.withValues(alpha: 0.2)),
-      ),
-      child: Row(
-        children: [
-          FaIcon(FontAwesomeIcons.circleExclamation, color: OmiColors.danger, size: 16),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              SyncProvider.isPendingUploadError(syncState.errorMessage)
-                  ? context.l10n.syncStatusFailed
-                  : syncState.errorMessage ?? context.l10n.syncFailed,
-              style: TextStyle(color: OmiColors.danger, fontSize: 13),
-            ),
-          ),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: () => syncProvider.retrySync(),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              decoration: BoxDecoration(
-                color: OmiColors.danger.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(100),
-              ),
-              child: Text(
-                context.l10n.retry,
-                style: TextStyle(color: OmiColors.danger, fontSize: 13, fontWeight: FontWeight.w500),
-              ),
-            ),
-          ),
-        ],
-      ),
+    final invalid = syncState.errorMessage == SyncProvider.invalidSyncFileCode;
+    return SyncErrorCard(
+      message: invalid
+          ? context.l10n.syncInvalidFile
+          : SyncProvider.isPendingUploadError(syncState.errorMessage)
+              ? context.l10n.syncStatusFailed
+              : syncState.errorMessage ?? context.l10n.syncFailed,
+      onRetry: invalid ? null : () => syncProvider.retrySync(),
     );
   }
 
