@@ -466,6 +466,7 @@ class SimStore:
                 'token': '',
                 'lease_until': 0.0,
                 'privacy_blocked_at': now,
+                'privacy_blocked_reason': error.reason.value,
                 'merge_pending': False,
             }
             self.apply(('jobs', segment_id), revoked)

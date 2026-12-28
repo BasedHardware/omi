@@ -1159,6 +1159,24 @@ FIELD_SITES = {
             ('dead_letter_reason', 'input_expiring_at', 'input_expiring_leg', 'merge_pending', 'state'),
         ),
     ],
+    # Where a pass over an account's stopped units ran out of time, and the restart of one unit.
+    'database/batch_pipeline_deletion_restart.py': [
+        ('move', 'state', 'after[0]', ('capture_at', 'segment_id', 'state')),
+    ],
+    'utils/batch_pipeline/deletion_restart.py': [
+        (
+            'OwnerRestart._to_vendor',
+            'state',
+            "'provider_running' if under_way else PENDING",
+            ('merge_pending', 'state'),
+        ),
+        (
+            'OwnerRestart._write',
+            'state',
+            "CLOSED; literal aliases=[('CLOSED', ('privacy_blocked',))]",
+            ('lease_until', 'merge_pending', 'state', 'token'),
+        ),
+    ],
     'database/batch_pipeline_recovery.py': [
         (
             'deleted_head_update',
@@ -1170,7 +1188,7 @@ FIELD_SITES = {
             'quarantine_fenced.revoke',
             'state',
             "'privacy_blocked'",
-            ('lease_until', 'merge_pending', 'privacy_blocked_at', 'state', 'token'),
+            ('lease_until', 'merge_pending', 'privacy_blocked_at', 'privacy_blocked_reason', 'state', 'token'),
         ),
     ],
     'database/batch_pipeline_shadow.py': [

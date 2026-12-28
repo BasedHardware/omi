@@ -51,8 +51,9 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
         except BatchPrivacyBlocked as error:
             if awaits_link(job, error):
                 return False
-            # privacy_blocked is terminal (nothing resurrects a fenced unit), so every fenced
-            # unit leaves the owner's merge, as provider fences, owner cancel and purge do.
+            # Every fenced unit leaves the owner's merge, as provider fences, owner cancel and purge do.
+            # Only a unit that an account deletion ended comes back, when the owner takes the deletion
+            # back (utils/batch_pipeline/deletion_restart.py), so the row says what ended it.
             # A GPU unit that kept merge_pending stayed the owner's head forever: OrderedMerge
             # never skips privacy_blocked, so every later capture, fresh ones included, waited
             # behind it (2026-12-03: 1,167 such heads across 65 owners, 9-28 days old).
@@ -61,6 +62,7 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
                 'token': '',
                 'lease_until': 0.0,
                 'privacy_blocked_at': now,
+                'privacy_blocked_reason': error.reason.value,
                 'merge_pending': False,
             }
             flow.stage_job(transaction, job, {**job, **update})

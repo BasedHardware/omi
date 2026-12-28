@@ -1,0 +1,844 @@
+"""Taking an account deletion back restarts the units it had stopped, once, and nothing else.
+
+Real deletion marker, privacy fence, store, scheduler, vendor outbox and reconciler step on the Firestore emulator.
+Skipped without a loopback emulator unless ``OMI_REQUIRE_STORE_BACKENDS`` names it.
+"""
+
+import hashlib
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import fakeredis
+import pytest
+from google.cloud.firestore import DELETE_FIELD
+
+from config.policy import BatchUnitPolicy
+from database import _client, account_deletion_grace, fsr_read_cache, legal_holds
+from database import batch_pipeline_deletion_restart as restarts
+from database.batch_pipeline_intake import admit
+from database.batch_pipeline_privacy import privacy_owner_key
+from database.batch_pipeline_store import FirestoreStore
+from database.outbox import Claim, Outcome
+from database.outbox_provider_stt import FirestoreProviderSttOutbox
+from testing.store_fixtures import BackendUnavailable, make_emulator, required_backends
+from utils.batch_pipeline import backlog_release_checks, deletion_restart
+from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem, WorkResult
+from utils.batch_pipeline.provider_stt import ProviderSttStore
+from utils.batch_pipeline.provider_stt_admission import ELIGIBILITY_SOURCE_REDRIVE, SttRoute, provider_enqueue
+from utils.batch_pipeline.scheduler import Scheduler, owner_key
+from utils.batch_pipeline.vendor_route_contracts import VendorAttemptOutcome
+
+pytestmark = pytest.mark.integration
+NAMESPACE = 'batch_pipeline_dev'
+VENDOR = SttRoute('provider', 'unsupported_language', 'modulate', 'ta')
+
+
+class Storage:
+    """The stored sound of every unit, with the holds an object can carry."""
+
+    def __init__(self):
+        self.blob = SimpleNamespace(temporary_hold=False, event_based_hold=False)
+        self.held: set[str] = set()
+        self.asked: list[str] = []
+
+    def bucket(self, name):
+        return self
+
+    def get_blob(self, name, **kwargs):
+        unit = name.removesuffix('.enc')
+        self.asked.append(unit)
+        return SimpleNamespace(temporary_hold=True, event_based_hold=False) if unit in self.held else self.blob
+
+
+class Account:
+    """One synthetic account with real admissions, and the real request and restore of its deletion."""
+
+    def __init__(self, client, storage, wakes):
+        self.client, self.storage, self.wakes = client, storage, wakes
+        self.uid = f'restart-{uuid.uuid4().hex}'
+        self.user = client.document(f'users/{self.uid}')
+        self.user.set({'data_protection_level': 'standard', 'private_cloud_sync_enabled': True})
+        self.marker = client.document(f'account_deletions/{self.uid}')
+        self.store = FirestoreStore(NAMESPACE, firestore_client=client)
+        self.outbox = FirestoreProviderSttOutbox(client)
+        self.now = time.time()
+        self.made: list[str] = []
+
+    def admit(self, *offsets, seconds=30.0, device='pendant', vendor=False, native=None, trust=None):
+        """One upload with a piece per offset, in seconds before now. Returns the units."""
+        content = uuid.uuid4().hex
+        units = [hashlib.sha256(f'{content}{index}'.encode()).hexdigest() for index in range(len(offsets))]
+        items = [
+            WorkItem(
+                unit,
+                self.uid,
+                self.now - offset,
+                f'gs://synthetic/{unit}.enc',
+                seconds,
+                Priority.FRESH,
+                conversation_id=native,
+                privacy_generation=0,
+                capture_time_trust=trust,
+            )
+            for unit, offset in zip(units, offsets)
+        ]
+        binding = ProjectionBinding(
+            self.uid,
+            f'bp_{content}',
+            content,
+            tuple(units),
+            client_device_id=device,
+            target_conversation_id=native,
+            native_record=native is not None,
+        )
+        options: dict = {'policy': BatchUnitPolicy(batch_enabled=True)}
+        if vendor:
+            options['enqueue'] = provider_enqueue(VENDOR, self.outbox, {})
+        admit(self.store, items, binding, self.now, namespace=NAMESPACE, intake=self._intake(units), **options)
+        self.made += units
+        return units if len(units) > 1 else units[0]
+
+    def _intake(self, units):
+        return {'owner_id': self.uid, 'lane': 'backfill', 'segment_ids': list(units)}
+
+    def job(self, unit):
+        return self.client.document(f'{NAMESPACE}_jobs/{unit}').get().to_dict()
+
+    def change(self, unit, **fields):
+        self.client.document(f'{NAMESPACE}_jobs/{unit}').update(fields)
+
+    def row(self, unit):
+        return self.client.document(f'{NAMESPACE}_provider_stt_outbox/{unit}').get().to_dict()
+
+    def request(self):
+        due = datetime.now(timezone.utc) + timedelta(days=14)
+        intent = account_deletion_grace.mark_user_deletion_grace_intent(self.uid, due)
+        assert account_deletion_grace.mark_user_deletion_grace_actions_complete(self.uid, intent['wipe_job_id'])
+
+    def stop(self, *units):
+        """The deletion is requested and the workers' own fence ends the units."""
+        for unit in units:
+            self.change(unit, state='retry')
+        self.request()
+        for unit in units:
+            assert self.store.quarantine_fenced(unit, time.time())
+            row = self.job(unit)
+            assert (row['state'], row['merge_pending']) == ('privacy_blocked', False)
+            assert row['privacy_blocked_reason'] == 'account_deleted'
+
+    def take_back(self):
+        assert account_deletion_grace.restore_user_deletion(self.uid) == 'restored'
+
+    def restored(self):
+        self.take_back()
+        deletion_restart.restart_owner(self.uid)
+
+    def run(self, *, facts=None, clock=time.time, seconds=60.0):
+        """One pass over this account alone. Returns what became of its units."""
+        facts = facts or backlog_release_checks.LiveFacts(firestore_client=self.client, storage_client=self.storage)
+        outbox = deletion_restart.outbox_for(None)
+        owner = deletion_restart.OwnerRestart(
+            self.client, 'dev', store=self.store, outbox=outbox, facts=facts, clock=clock
+        )
+        return dict(owner.run(self.uid, time.time() + seconds))
+
+    def due(self):
+        """In how many seconds the next pass is due."""
+        return self.mark()['dev']['due_at'].timestamp() - time.time()
+
+    def mark(self):
+        return self.marker.get().to_dict().get(restarts.FIELD, {})
+
+    def later(self, seconds=3600):
+        """The reconciler's step, that long after the restore: every time on the marker moves back instead."""
+        marker, past = self.marker.get().to_dict(), timedelta(seconds=seconds)
+        moved = {name: marker[name] - past for name in ('wipe_intent_at', 'wipe_restored_at')}
+        moved |= {f'{restarts.FIELD}.{stage}.due_at': mark['due_at'] - past for stage, mark in self.mark().items()}
+        self.marker.update(moved)
+        deletion_restart.restart_due()
+
+    def recording(self, name, start, seconds, **fields):
+        begun = datetime.fromtimestamp(start, timezone.utc)
+        row = {'started_at': begun, 'finished_at': begun + timedelta(seconds=seconds), 'source': 'omi'}
+        self.user.collection('conversations').document(name).set({**row, 'client_device_id': 'pendant', **fields})
+
+    def delete_by_hand(self, name, *, started, created=None):
+        at = lambda moment: datetime.fromtimestamp(moment, timezone.utc)
+        self.user.collection('deleted_conversations').document(name).set(
+            {'deleted_at': at(self.now), 'started_at': at(started), 'created_at': at(created or started)}
+        )
+
+    def close(self):
+        for table in ('jobs', 'provider_stt_outbox', 'results'):
+            for unit in self.made:
+                self.client.document(f'{NAMESPACE}_{table}/{unit}').delete()
+        for table in ('owners', 'allowance_holds'):
+            self.client.document(f'{NAMESPACE}_{table}/{owner_key(self.uid)}').delete()
+        self.marker.delete()
+
+
+@pytest.fixture(params=['true', 'false'], ids=['authority-writer', 'plain-writer'])
+def account(request, monkeypatch):
+    try:
+        harness = make_emulator()
+    except BackendUnavailable as exc:
+        if 'emulator' in required_backends():
+            pytest.fail(f'required store backend emulator unavailable: {exc}')
+        pytest.skip(f'emulator unavailable: {exc}')
+    client, storage, wakes = harness.customer.client, Storage(), []
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setenv('BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', request.param)
+    monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(deletion_restart, 'get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(
+        deletion_restart,
+        'outbox_for',
+        lambda kind: FirestoreProviderSttOutbox(client, create_wake=lambda unit, token, at: wakes.append(unit)),
+    )
+    monkeypatch.setattr(deletion_restart, 'FirestoreStore', lambda name: FirestoreStore(name, firestore_client=client))
+    monkeypatch.setattr(backlog_release_checks, 'create_storage_client', lambda: storage)
+    monkeypatch.setattr(fsr_read_cache, '_redis', lambda redis=fakeredis.FakeRedis(): redis)
+    made = Account(client, storage, wakes)
+    yield made
+    made.close()
+    harness.close()
+
+
+def test_a_stopped_unit_goes_on_at_its_place_and_gets_one_text(account):
+    unit = account.admit(14 * 86400.0)
+    before = account.job(unit)
+    account.stop(unit)
+    account.restored()
+
+    row = account.job(unit)
+    assert (row['state'], row['merge_pending'], row['token']) == ('retry', True, '')
+    assert 'privacy_blocked_at' not in row and 'privacy_blocked_reason' not in row and 'retry_started_at' not in row
+    assert (row['priority'], row['admitted_priority']) == (int(Priority.DEEP), int(Priority.FRESH))
+    kept = ('capture_at', 'audio_uri', 'duration_seconds', 'projection_binding', 'enqueued_at', 'policy')
+    assert {key: row[key] for key in kept} == {key: before[key] for key in kept}
+    assert account.client.document(f'{NAMESPACE}_owners/{row["owner_key"]}').get().to_dict()['revision'] > 1
+
+    # The ordinary recovery puts it back in its queue, a worker takes it, and its words come once.
+    deletion_restart.restart_owner(account.uid)
+    assert account.job(unit) == row
+    queue = Scheduler(account.store)
+    assert queue.recover(time.time() + 1) == 1
+    lease = next(lease for lease in queue.pull(time.time() + 2, limit=8) if lease.item.segment_id == unit)
+    assert queue.complete(WorkResult(unit, 'gs://synthetic/result'), lease.token, time.time() + 3)
+    done = account.job(unit)
+    assert done['state'] == 'result_ready'
+    deletion_restart.restart_owner(account.uid)
+    assert account.job(unit) == done
+
+
+def test_request_and_restore_leave_the_privacy_generation_alone(account):
+    ref = account.client.document(f'batch_pipeline_privacy/{privacy_owner_key(account.uid)}')
+    ref.set({'generation': 0}, merge=True)
+    account.request()
+    account.take_back()
+    row = ref.get().to_dict()
+    assert row['generation'] == 0 and not row.get('blocked') and not row.get('purging')
+
+
+def test_the_reconciler_finishes_a_restart_that_never_started(account):
+    unit = account.admit(3600.0)
+    account.stop(unit)
+    account.take_back()  # And the process is gone.
+    assert set(account.mark()) == {'prod', 'dev'}
+    assert account.job(unit)['state'] == 'privacy_blocked'
+
+    deletion_restart.restart_due()
+    assert account.job(unit)['state'] == 'retry'
+    assert 'dev' in account.mark(), 'a vendor row may still be closed by a check that began before the restore'
+    account.later()
+    assert set(account.mark()) == {'prod'}, "the other stage's restart is not this one's to end"
+
+
+def test_a_pass_that_runs_out_of_time_goes_on_where_it_stopped(account):
+    units = [account.admit(7200.0 - 600 * index) for index in range(3)]
+    account.stop(*units)
+    account.take_back()
+    account.run(clock=iter([time.time() + at for at in (0, 0, 0, 100, 100, 100)]).__next__, seconds=50)
+    assert [account.job(unit)['state'] for unit in units] == ['retry', 'privacy_blocked', 'privacy_blocked']
+    after = account.mark()['dev']['after']
+    assert (after['state'], after['segment_id']) == ('privacy_blocked', units[0])
+    deletion_restart.restart_due()
+    assert [account.job(unit)['state'] for unit in units] == ['retry'] * 3
+    account.later()
+    assert 'dev' not in account.mark()
+
+
+@pytest.mark.parametrize('when', ['before the request', 'after the restore'])
+def test_a_conversation_deleted_by_hand_stays_deleted(account, when):
+    target = f'talk-{uuid.uuid4().hex}'
+    recording = {'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': True}
+    account.recording(target, account.now - 3600, 30.0, **recording)
+    unit, other = account.admit(3600.0, native=target), account.admit(9000.0)
+    if when == 'before the request':
+        account.delete_by_hand(target, started=account.now - 3600)
+        account.stop(unit, other)
+        account.take_back()
+    else:
+        account.stop(unit, other)
+        account.take_back()
+        account.delete_by_hand(target, started=account.now - 3600)
+    deletion_restart.restart_owner(account.uid)
+    row = account.job(unit)
+    assert (row['state'], row['merge_pending']) == ('privacy_blocked', False)
+    assert row['privacy_blocked_reason'] == 'conversation_deleted'
+    assert account.job(other)['state'] == 'retry'
+    account.later()
+    assert account.job(unit) == row
+
+
+def test_sound_that_may_have_been_in_a_deleted_conversation_stays_closed(account):
+    beside, inside = account.admit(9000.0), account.admit(3600.0)
+    undated = account.admit(600.0, trust='untrusted')
+    account.stop(beside, inside, undated)
+    account.delete_by_hand('neighbour', started=account.now - 3605)
+    account.restored()
+    assert account.job(beside)['state'] == 'retry'
+    assert account.job(inside)['state'] == 'privacy_blocked'
+    assert account.job(undated)['state'] == 'privacy_blocked', 'its time says nothing about when it was recorded'
+
+
+def test_an_undated_unit_goes_on_when_nothing_was_deleted_by_hand(account):
+    unit = account.admit(600.0, trust='untrusted')
+    account.stop(unit)
+    account.restored()
+    assert account.job(unit)['state'] == 'retry'
+
+
+def test_what_the_owner_ended_by_hand_or_another_rule_ended_is_not_touched(account):
+    names = ('owner_cancelled', 'conversation_deleted', 'recording_privacy_changed', 'unknown')
+    units = {name: account.admit(3600.0 + 600 * index) for index, name in enumerate(names)}
+    erased, cancelled = account.admit(7200.0), account.admit(7800.0)
+    account.stop(erased, cancelled)
+    for name, unit in units.items():
+        account.change(unit, state='privacy_blocked', merge_pending=False, privacy_blocked_reason=name)
+    account.change(erased, audio_erased_at=time.time())
+    account.change(cancelled, owner_cancelled_at=time.time())
+    before = {unit: account.job(unit) for unit in (*units.values(), erased, cancelled)}
+    account.restored()
+    assert {unit: account.job(unit) for unit in before} == before
+
+
+def test_a_row_without_a_reason_goes_on_only_if_it_ended_while_the_deletion_was_pending(account):
+    during, earlier = account.admit(3600.0), account.admit(7200.0)
+    account.stop(during, earlier)
+    account.change(during, privacy_blocked_reason=DELETE_FIELD)
+    account.change(earlier, privacy_blocked_reason=DELETE_FIELD, privacy_blocked_at=time.time() - 60)
+    account.restored()
+    assert account.job(during)['state'] == 'retry'
+    assert account.job(earlier)['state'] == 'privacy_blocked'
+
+
+def test_sound_that_already_has_words_gets_no_second_text(account):
+    told, resent, free = account.admit(9000.0), account.admit(6000.0), account.admit(3000.0)
+    pieces = account.admit(1200.0, 1190.0, seconds=12.0)
+    account.stop(told, resent, free, *pieces)
+    closed = account.job(resent)
+    account.recording('other-engine', account.now - 9010, 60.0)
+    account.recording('other-device', account.now - 3010, 60.0, client_device_id='phone')
+    account.take_back()
+    again = account.admit(6000.0)  # The phone sent the same sound again under another name.
+    account.change(again, state='committed', merge_pending=False)
+    deletion_restart.restart_owner(account.uid)
+    states = [account.job(unit)['state'] for unit in (told, resent, free, *pieces)]
+    assert states == ['privacy_blocked', 'privacy_blocked', 'retry', 'retry', 'retry']
+    assert account.job(resent) == closed
+
+
+def test_a_unit_with_a_result_row_or_a_finished_upload_stays_closed(account):
+    answered, finished = account.admit(3600.0), account.admit(7200.0)
+    account.stop(answered, finished)
+    account.client.document(f'{NAMESPACE}_results/{answered}').set({'segment_id': answered})
+    content = account.job(finished)['projection_binding']['content_id']
+    account.user.collection('sync_content_ledger_dev').document(content).update({'status': 'completed'})
+    account.restored()
+    assert [account.job(unit)['state'] for unit in (answered, finished)] == ['privacy_blocked'] * 2
+
+
+def test_a_missing_sound_stays_closed_and_a_held_one_waits(account):
+    unit = account.admit(3600.0)
+    account.stop(unit)
+    account.storage.blob = SimpleNamespace(temporary_hold=True, event_based_hold=False)
+    account.restored()
+    assert account.job(unit)['state'] == 'privacy_blocked'
+    account.later(600)
+    assert account.due() == pytest.approx(deletion_restart.RETRY_SECONDS, abs=60), 'the hold may be lifted'
+    account.storage.blob = None
+    account.later(7200)
+    assert account.job(unit)['state'] == 'privacy_blocked' and 'dev' not in account.mark()
+
+
+def test_nothing_under_a_legal_hold_is_touched_until_it_is_lifted(account):
+    unit, vendor = account.admit(3600.0), account.admit(7200.0, vendor=True)
+    account.stop(unit)
+    account.outbox.sweep(now=time.time())
+    legal_holds.place_legal_hold(account.uid, issuer='admin', firestore_client=account.client)
+    before = [account.job(unit), account.job(vendor), account.row(vendor)]
+    account.restored()
+    account.later()
+    assert [account.job(unit), account.job(vendor), account.row(vendor)] == before
+    assert account.due() > deletion_restart.HOLD_SECONDS - 60
+    account.client.document(f'legal_holds/{account.uid}').update({'active': False})
+    account.later(9000)
+    assert account.job(unit)['state'] == 'retry' and account.row(vendor)['state'] == 'open'
+
+
+def test_a_new_deletion_wins_over_the_restart(account, monkeypatch):
+    unit = account.admit(3600.0)
+    account.stop(unit)
+    account.take_back()
+    before, mark = account.job(unit), account.mark()
+    read = backlog_release_checks.LiveFacts.input_refusal
+
+    def deleted_meanwhile(facts, uri):
+        account.request()  # Between the last read and the unit's own transaction.
+        return read(facts, uri)
+
+    monkeypatch.setattr(backlog_release_checks.LiveFacts, 'input_refusal', deleted_meanwhile)
+    assert account.run() == {'deleted_again': 1}
+    assert (account.job(unit), account.mark()) == (before, mark)
+    assert account.run() == {}
+    assert account.job(unit) == before and 'dev' not in account.mark()
+
+
+def test_a_running_wipe_is_not_touched(account):
+    unit = account.admit(3600.0)
+    account.stop(unit)
+    account.take_back()
+    before = account.job(unit)
+    account.marker.update({'wipe_status': 'running'})
+    deletion_restart.restart_owner(account.uid)
+    assert account.job(unit) == before
+
+
+def test_a_vendor_unit_whose_wake_was_closed_is_sent_once(account):
+    unit = account.admit(3600.0, vendor=True)
+    token = account.row(unit)['task_token']
+    account.request()
+    assert account.outbox.claim_key(unit, token, 1800.0, now=time.time()) is Outcome.DISCARDED
+    assert account.job(unit)['state'] == 'provider_pending' and account.row(unit)['closed_reason'] == 'privacy_blocked'
+    account.restored()
+    assert account.wakes == [unit]
+    row, job = account.row(unit), account.job(unit)
+    assert (row['state'], job['state']) == ('open', 'provider_pending')
+    assert (
+        job['provider_eligible_at'] > account.now and job['provider_eligibility_source'] == ELIGIBILITY_SOURCE_REDRIVE
+    )
+    assert row['task_token'] != token
+    deletion_restart.restart_owner(account.uid)
+    assert account.wakes == [unit] and account.row(unit) == row
+    assert isinstance(account.outbox.claim_key(unit, row['task_token'], 1800.0, now=time.time()), Claim)
+
+
+def test_a_wake_closed_just_after_the_first_pass_is_opened_by_the_next(account):
+    unit = account.admit(3600.0, vendor=True)
+    account.request()
+    account.restored()
+    assert account.outbox._discard_blocked(unit, time.time())  # A check from before the restore lands now.
+    account.later(600)
+    assert account.row(unit)['state'] == 'open' and account.wakes == [unit]
+
+
+@pytest.mark.parametrize('settled', [False, True], ids=['call-under-way', 'call-settled'])
+def test_a_vendor_unit_ended_by_the_fence_never_pays_an_open_call_twice(account, settled):
+    unit = account.admit(3600.0, vendor=True)
+    protocol = ProviderSttStore(account.store)
+    assert protocol.start(unit, 'a' * 32, time.time(), 'modulate')
+    if settled:
+        refused = VendorAttemptOutcome.ERROR_5XX
+        failure = {'stage': 'provider', 'reason': 'provider_failed'}
+        settled_as = protocol.settle(
+            unit, 'a' * 32, time.time(), failure=failure, attempt_outcome=refused, failover_to=('soniox',)
+        )
+        assert settled_as == 'failover'
+    account.request()
+    account.outbox.sweep(now=time.time())
+    assert account.store.quarantine_fenced(unit, time.time())
+    attempts = account.job(unit)['provider_attempts']
+    account.restored()
+    job = account.job(unit)
+    assert job['state'] == ('provider_pending' if settled else 'provider_running')
+    assert job['merge_pending'] and job['provider_attempts'] == attempts and 'privacy_blocked_reason' not in job
+    assert account.row(unit)['state'] == 'open'
+
+
+def test_a_refused_vendor_unit_leaves_the_owners_merge(account):
+    unit, free = account.admit(3600.0, vendor=True), account.admit(9000.0, vendor=True)
+    account.request()
+    account.outbox.sweep(now=time.time())
+    account.take_back()
+    account.recording('other-engine', account.now - 3610, 60.0)
+    deletion_restart.restart_owner(account.uid)
+    job = account.job(unit)
+    assert (job['state'], job['merge_pending']) == ('privacy_blocked', False)
+    assert job['privacy_blocked_reason'] == 'account_deleted'
+    assert account.row(unit)['state'] == 'closed' and account.job(free)['state'] == 'provider_pending'
+
+
+def test_a_unit_that_waited_for_allowance_is_judged_again(account):
+    unit = account.admit(3600.0)
+    queue = Scheduler(account.store)
+    lease = next(lease for lease in queue.pull(time.time(), limit=8) if lease.item.segment_id == unit)
+    held = queue.defer(unit, lease.token, time.time(), held_reason='allowance_exhausted', admission_refused=True)
+    assert held and account.job(unit)['state'] == 'allowance_held'
+    account.request()
+    assert account.store.quarantine_fenced(unit, time.time())
+    account.restored()
+    row = account.job(unit)
+    assert row['state'] == 'retry' and row['compute_decision'] == {'outcome': 'unattempted'}
+    assert queue.recover(time.time() + 1) == 1
+    lease = next(lease for lease in queue.pull(time.time() + 2, limit=8) if lease.item.segment_id == unit)
+    assert queue.defer(unit, lease.token, time.time() + 3, held_reason='allowance_exhausted', admission_refused=True)
+    assert account.job(unit)['state'] == 'allowance_held'
+
+
+def test_an_old_unit_joins_the_class_of_its_age_and_a_fresh_one_keeps_its_own(account):
+    old, fresh = account.admit(14 * 86400.0), account.admit(60.0)
+    account.stop(old, fresh)
+    account.change(old, priority=0, admitted_priority=DELETE_FIELD, retry_started_at=account.now - 86400)
+    account.change(fresh, admitted_priority=DELETE_FIELD)
+    account.restored()
+    row = account.job(old)
+    assert (row['priority'], row['admitted_priority']) == (int(Priority.DEEP), 0)
+    assert 'retry_started_at' not in row, 'the wait for its owner is not a retry that lasts'
+    assert account.job(fresh)['priority'] == 0 and 'admitted_priority' not in account.job(fresh)
+
+
+def test_a_later_pass_goes_on_at_the_cursor_and_then_looks_again_at_what_had_to_wait(account):
+    held, *others = units = [account.admit(7200.0 - 600 * index) for index in range(3)]
+    account.stop(*units)
+    account.storage.held = {held}
+    account.take_back()
+    assert account.run(clock=iter([time.time() + at for at in (0, 0, 100, 100, 100)]).__next__, seconds=50) == {
+        'later': 1
+    }
+    assert account.mark()['dev']['again'] is True
+    account.storage.asked.clear()
+    account.later()
+    assert account.storage.asked == others, 'the pass goes on where the first one stopped'
+    account.storage.held = set()
+    account.later(7200)
+    assert [account.job(unit)['state'] for unit in units] == ['retry'] * 3
+
+
+def test_a_pass_that_stopped_among_the_vendor_units_does_not_begin_again_at_the_closed_ones(account):
+    first, second = account.admit(7200.0, vendor=True), account.admit(5400.0, vendor=True)
+    closed = account.admit(3600.0)
+    account.stop(closed)
+    account.outbox.sweep(now=time.time())
+    account.storage.held = {closed}
+    account.take_back()
+    account.run(clock=lambda: time.time() + (100 if first in account.storage.asked else 0), seconds=50)
+    assert account.mark()['dev']['after']['segment_id'] == first
+    account.storage.asked.clear()
+    account.later()
+    assert account.storage.asked == [second]
+
+
+def test_every_page_is_read_also_behind_units_that_stay_closed(account, monkeypatch):
+    monkeypatch.setattr(deletion_restart, 'PAGE', 1)
+    monkeypatch.setattr(deletion_restart, 'PASS_SECONDS', 10.0)
+    units = [account.admit(7200.0 - 600 * index) for index in range(3)]
+    account.stop(*units)
+    account.change(units[0], owner_cancelled_at=time.time())
+    account.restored()
+    assert [account.job(unit)['state'] for unit in units] == ['privacy_blocked', 'retry', 'retry']
+
+
+def test_units_that_cannot_be_judged_are_given_up_after_a_day(account):
+    unit = account.admit(3600.0)
+    account.stop(unit)
+    account.storage.held = {unit}
+    account.restored()
+    account.later(80000)
+    assert 'dev' in account.mark()
+    account.later(10000)
+    assert 'dev' not in account.mark() and account.job(unit)['state'] == 'privacy_blocked'
+
+
+def test_one_failed_read_stops_neither_the_other_units_nor_the_other_accounts(account, monkeypatch):
+    broken, fine = account.admit(7200.0), account.admit(3600.0)
+    account.stop(broken, fine)
+    read = backlog_release_checks.LiveFacts.deletions
+
+    def failing(facts, uid, limit):
+        if account.storage.asked[-1] == broken:
+            raise TimeoutError
+        return read(facts, uid, limit)
+
+    monkeypatch.setattr(backlog_release_checks.LiveFacts, 'deletions', failing)
+    account.take_back()
+    assert account.run() == {'later': 1, 'restarted': 1}
+    assert (account.job(broken)['state'], account.job(fine)['state']) == ('privacy_blocked', 'retry')
+
+    seen = []
+    monkeypatch.setattr(
+        deletion_restart.OwnerRestart, 'run', lambda self, uid, deadline: seen.append(uid) or {}[f'{uid} fails']
+    )
+    deletion_restart._restart(['one', 'two'], account.client, 'dev')
+    assert seen == ['one', 'two']
+
+
+def test_a_stage_restarts_only_its_own_units(account, monkeypatch):
+    unit = account.admit(3600.0)
+    account.stop(unit)
+    account.take_back()
+    for stage in ('local', 'unknown'):
+        monkeypatch.setenv('OMI_ENV_STAGE', stage)
+        deletion_restart.restart_owner(account.uid)
+        deletion_restart.restart_due()
+        assert account.job(unit)['state'] == 'privacy_blocked' and set(account.mark()) == {'prod', 'dev'}
+
+
+def test_the_mark_of_a_later_restore_is_not_moved_and_a_finished_one_not_brought_back(account):
+    account.request()
+    account.take_back()
+    first = restarts.read(account.client, account.uid, 'dev')
+    account.request()
+    account.take_back()
+    before = account.mark()
+    assert not restarts.move(account.client, first, 'dev', None) and account.mark() == before
+    second = restarts.read(account.client, account.uid, 'dev')
+    assert restarts.move(account.client, second, 'dev', None) and set(account.mark()) == {'prod'}
+    assert not restarts.move(account.client, second, 'dev', time.time()) and set(account.mark()) == {'prod'}
+    assert restarts.read(account.client, account.uid, 'dev') is None and account.run() == {}
+
+
+def test_the_reads_are_bounded_and_of_one_state(account):
+    first, second, waiting = account.admit(7200.0), account.admit(3600.0), account.admit(1800.0)
+    account.stop(first, second)
+    account.take_back()
+    key = owner_key(account.uid)
+    page = restarts.units_in_state(account.client, NAMESPACE, key, 'privacy_blocked', 10)
+    assert [job['segment_id'] for job in page] == [first, second] and waiting not in page
+    assert len(restarts.units_in_state(account.client, NAMESPACE, key, 'privacy_blocked', 1)) == 1
+    other = account.client.collection('account_deletions').document(f'{account.uid}-other')
+    other.set({restarts.FIELD: {'dev': {'due_at': datetime.now(timezone.utc)}}})
+    try:
+        assert len(restarts.due_owners(account.client, 'dev', datetime.now(timezone.utc), 1)) == 1
+    finally:
+        other.delete()
+
+
+def test_an_undated_unit_stays_closed_only_beside_a_deletion_that_may_have_held_it(account):
+    dated, undated = account.admit(600.0), account.admit(605.0, trust='untrusted')
+    reset, earlier = account.admit(610.0), account.admit(90000.0, trust='untrusted')
+    account.stop(dated, undated, reset, earlier)
+    account.change(reset, capture_clock_reset=True)
+    account.delete_by_hand('long ago', started=account.now - 80000)
+    account.restored()
+    states = [account.job(unit)['state'] for unit in (dated, undated, reset, earlier)]
+    assert states == ['retry', 'privacy_blocked', 'privacy_blocked', 'retry']
+
+
+def test_an_undated_unit_stays_closed_beside_a_marker_without_a_start(account):
+    unit = account.admit(600.0, trust='untrusted')
+    account.stop(unit)
+    account.user.collection('deleted_conversations').document('old').set({'deleted_at': datetime.now(timezone.utc)})
+    account.restored()
+    assert account.job(unit)['state'] == 'privacy_blocked'
+
+
+def test_deleted_time_inside_a_kept_recording_stays_deleted(account):
+    target = f'talk-{uuid.uuid4().hex}'
+    at = lambda moment: datetime.fromtimestamp(moment, timezone.utc)
+    lane = {'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': True}
+    account.recording(target, account.now - 3600, 600.0, **lane)
+    cut, kept = account.admit(3600.0, native=target), account.admit(3300.0, native=target)
+    account.stop(cut, kept)
+    spans = [{'start': at(account.now - 3601), 'end': at(account.now - 3500)}]
+    account.recording(target, account.now - 3600, 600.0, deleted_spans=spans, **lane)
+    account.restored()
+    assert [account.job(unit)['state'] for unit in (cut, kept)] == ['privacy_blocked', 'retry']
+
+
+def test_a_unit_whose_recording_cannot_be_read_waits_for_it(account):
+    target = f'talk-{uuid.uuid4().hex}'
+    account.recording(target, account.now - 3600, 30.0)
+    unit = account.admit(3600.0, native=target)
+    account.stop(unit)
+    account.user.collection('conversations').document(target).delete()
+    account.take_back()
+    assert account.run() == {'later': 1}
+    account.recording(target, account.now - 3600, 30.0)
+    assert account.run() == {'restarted': 1}
+
+
+def test_a_protection_change_under_way_only_delays_the_restart(account):
+    unit = account.admit(3600.0)
+    account.stop(unit)
+    account.take_back()
+    before = account.job(unit)
+    account.user.update({'migration_status': {'target_level': 'enhanced'}})
+    assert account.run() == {'later': 1} and account.job(unit) == before
+    account.user.update({'migration_status': None})
+    assert account.run() == {'restarted': 1}
+
+
+def test_other_units_beside_it_count_only_when_they_give_the_same_sound_words(account):
+    cases = {
+        'waiting': (dict(offset=0.0), {}, False),
+        'began a little earlier': (dict(offset=20.0), {'state': 'committed', 'merge_pending': False}, False),
+        'another phone': (dict(offset=0.0, device='phone'), {'state': 'committed', 'merge_pending': False}, True),
+        'undated': (dict(offset=0.0, trust='untrusted'), {'state': 'committed', 'merge_pending': False}, True),
+        'ended without words': (dict(offset=0.0), {'state': 'dead', 'merge_pending': False}, True),
+    }
+    units = {name: account.admit(3600.0 * (index + 2)) for index, name in enumerate(cases)}
+    account.stop(*units.values())
+    account.take_back()
+    for index, (how, then, _) in enumerate(cases.values()):
+        offset = how.pop('offset')
+        beside = account.admit(3600.0 * (index + 2) + offset, **how)
+        if then:
+            account.change(beside, **then)
+    deletion_restart.restart_owner(account.uid)
+    went = {name: account.job(unit)['state'] == 'retry' for name, unit in units.items()}
+    assert went == {name: expected for name, (_, _, expected) in cases.items()}
+
+
+def test_of_two_stopped_copies_of_one_sound_one_goes_on(account):
+    copies = [account.admit(3600.0), account.admit(3600.0)]
+    account.stop(*copies)
+    account.restored()
+    assert sorted(account.job(unit)['state'] for unit in copies) == ['privacy_blocked', 'retry']
+
+
+def test_too_many_units_beside_it_to_read_rule_a_restart_out(account, monkeypatch):
+    unit = account.admit(3600.0)
+    account.admit(3650.0, seconds=20.0)
+    account.stop(unit)
+    monkeypatch.setattr(deletion_restart, 'NEIGHBOURS', 1)
+    account.restored()
+    assert account.job(unit)['state'] == 'privacy_blocked'
+
+
+def test_a_unit_that_changed_after_it_was_read_is_left_to_that_change(account, monkeypatch):
+    unit = account.admit(3600.0)
+    account.stop(unit)
+    account.take_back()
+    read = backlog_release_checks.LiveFacts.input_refusal
+
+    def cancelled_meanwhile(facts, uri):
+        account.change(unit, owner_cancelled_at=1.0)
+        return read(facts, uri)
+
+    monkeypatch.setattr(backlog_release_checks.LiveFacts, 'input_refusal', cancelled_meanwhile)
+    before = account.job(unit)
+    assert account.run() == {}
+    assert account.job(unit) == {**before, 'owner_cancelled_at': 1.0}
+
+
+def test_units_that_something_else_ended_cost_no_reads(account):
+    late, answered, cancelled = account.admit(3600.0), account.admit(7200.0), account.admit(10800.0)
+    account.stop(late, answered, cancelled)
+    account.change(late, privacy_blocked_reason=DELETE_FIELD, privacy_blocked_at=time.time() + 3600)
+    account.change(answered, result={'outcome': 'success'})
+    account.change(cancelled, owner_cancelled_at=time.time())
+    before = [account.job(unit) for unit in (late, answered, cancelled)]
+    account.take_back()
+    assert account.run() == {} and account.storage.asked == []
+    assert [account.job(unit) for unit in (late, answered, cancelled)] == before
+
+
+def test_a_unit_that_does_not_say_its_generation_stays_closed(account):
+    neither, one = account.admit(3600.0), account.admit(7200.0)
+    account.stop(neither, one)
+    account.change(neither, privacy_generation=None, **{'projection_binding.privacy_generation': None})
+    account.change(one, privacy_generation=None)
+    account.restored()
+    assert account.job(neither)['state'] == account.job(one)['state'] == 'privacy_blocked'
+
+
+def test_the_true_reason_is_written_only_on_a_unit_the_deletion_stopped(account, monkeypatch):
+    unit, waiting = account.admit(3600.0), account.admit(7200.0)
+    account.stop(unit)
+    mirrored = []
+    monkeypatch.setattr(restarts, 'mirror_refresh', lambda namespace, keys: mirrored.append((namespace, keys)))
+    deleted = restarts.BatchPrivacyReason.CONVERSATION_DELETED
+    assert not restarts.state_refusal(account.client, NAMESPACE, waiting, deleted)
+    assert 'privacy_blocked_reason' not in account.job(waiting)
+    assert restarts.state_refusal(account.client, NAMESPACE, unit, deleted)
+    assert mirrored == [(NAMESPACE, [('jobs', unit)])]
+    assert not restarts.state_refusal(account.client, NAMESPACE, unit, restarts.BatchPrivacyReason.UNKNOWN)
+    assert account.job(unit)['privacy_blocked_reason'] == 'conversation_deleted' and len(mirrored) == 1
+
+
+def test_a_vendor_unit_is_woken_only_when_the_deletion_closed_its_wake(account):
+    done, gone, passed = (account.admit(at, vendor=True) for at in (3600.0, 7200.0, 10800.0))
+    account.request()
+    account.outbox.sweep(now=time.time())
+    outbox = account.client.collection(f'{NAMESPACE}_provider_stt_outbox')
+    outbox.document(done).update({'closed_reason': 'processed'})
+    outbox.document(gone).delete()
+    account.change(passed, merge_pending=False)
+    account.take_back()
+    assert account.run() == {'restarted': 1}
+    assert account.wakes == [gone] and account.row(gone)['state'] == 'open'
+    assert account.row(done)['state'] == account.row(passed)['state'] == 'closed'
+
+
+def test_a_lost_wake_is_left_to_the_outbox_sweep(account, monkeypatch):
+    unit = account.admit(3600.0, vendor=True)
+    account.request()
+    account.outbox.sweep(now=time.time())
+    account.take_back()
+
+    def refused(*args):
+        raise ConnectionError
+
+    monkeypatch.setattr(
+        deletion_restart, 'outbox_for', lambda kind: FirestoreProviderSttOutbox(account.client, create_wake=refused)
+    )
+    assert account.run() == {'restarted': 1}
+    assert account.row(unit)['state'] == 'open'
+
+
+def test_a_vendor_unit_that_has_to_wait_stays_as_it_is(account):
+    unit = account.admit(3600.0, vendor=True)
+    account.request()
+    account.outbox.sweep(now=time.time())
+    account.take_back()
+    account.storage.held = {unit}
+    before = account.job(unit)
+    assert account.run() == {'later': 1}
+    assert account.job(unit) == before and account.row(unit)['state'] == 'closed'
+
+
+def test_a_vendor_unit_that_can_never_go_on_gets_its_own_end(account):
+    lane = {'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': True}
+    names = {name: f'{name}-{uuid.uuid4().hex}' for name in ('deleted', 'retained')}
+    for index, name in enumerate(names.values()):
+        account.recording(name, account.now - 90000 * (index + 1), 30.0, **lane)
+    deleted = account.admit(90000.0, vendor=True, native=names['deleted'])
+    retained = account.admit(180000.0, vendor=True, native=names['retained'])
+    finished = account.admit(3600.0, vendor=True)
+    account.request()
+    account.outbox.sweep(now=time.time())
+    account.take_back()
+    before = account.job(retained)
+    kept = account.user.collection('conversations').document(names['retained'])
+    kept.update({'retained_without_transcription_at': datetime.now(timezone.utc)})
+    # The marker names the conversation and an older time: only the unit's own link says that this was deleted.
+    account.delete_by_hand(names['deleted'], started=account.now - 900000)
+    live = backlog_release_checks.LiveFacts(firestore_client=account.client, storage_client=account.storage)
+    moments_before = SimpleNamespace(
+        deleted_time=lambda job: None,
+        input_refusal=live.input_refusal,
+        deletions=live.deletions,
+        recordings=live.recordings,
+    )
+    content = account.job(finished)['projection_binding']['content_id']
+    account.user.collection('sync_content_ledger_dev').document(content).update({'status': 'completed'})
+    assert account.run(facts=moments_before) == {'conversation_deleted': 1, 'retained': 1, 'superseded': 1}
+    row = account.job(deleted)
+    assert (row['state'], row['merge_pending']) == ('privacy_blocked', False)
+    assert row['privacy_blocked_reason'] == 'conversation_deleted'
+    assert account.job(retained) == before
+    row = account.job(finished)
+    assert (row['state'], row['merge_pending']) == ('provider_superseded', False)

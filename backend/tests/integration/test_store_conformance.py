@@ -25,7 +25,7 @@ from config.batch_pipeline import scheduler_control_key
 from config.batch_pipeline_vendor_health import HealthSettings, Thresholds
 from config.policy import BatchUnitPolicy
 from database import batch_pipeline_intake
-from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database import batch_pipeline_projection_outbox as projection_outbox
 from database.batch_pipeline_store import AGED_READY_SCAN_LIMIT
 from database.jobstore.outbox_pg import PostgresOutbox
@@ -583,6 +583,7 @@ def test_quarantine_fenced_revokes_only_fenced_leases_and_retries(h):
     revoked = h.store.run(lambda tx: tx.get('jobs', 'leased'))
     assert revoked['state'] == 'privacy_blocked' and revoked['token'] == '' and revoked['lease_until'] == 0.0
     assert revoked['privacy_blocked_at'] == 10.0 and revoked['owner_id'] == h.uid('o')  # identity untouched
+    assert revoked['privacy_blocked_reason'] in {reason.value for reason in BatchPrivacyReason}
     assert revoked['merge_pending'] is False  # a fenced unit must not hold the owner's merge FIFO
     assert h.store.quarantine_fenced('retry', 11.0) is True
     assert h.store.run(lambda tx: tx.get('jobs', 'retry'))['merge_pending'] is False
@@ -1369,7 +1370,7 @@ def test_merge_poll_preserves_recovery_and_durable_terminal_transitions(h, monke
     h.customer.block_privacy(h.uid('p'))
     assert h.store.quarantine_fenced('fenced', 152)
     fenced = h.store.run(lambda tx: tx.get('jobs', 'fenced'))
-    # A privacy-fenced unit leaves the owner's merge FIFO: nothing ever moves it out of privacy_blocked, so a
+    # A privacy-fenced unit leaves the owner's merge FIFO: only a taken-back account deletion restarts it, so a
     # merge_pending head would wedge every later recording of that owner (2026-12-03: 1,167 wedged units).
     assert fenced['state'] == 'privacy_blocked' and fenced['merge_pending'] is False
     pending = h.store.run(lambda tx: tx.first_pending(fenced['owner_key']))

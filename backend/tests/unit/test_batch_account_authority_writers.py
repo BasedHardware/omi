@@ -39,6 +39,11 @@ KNOWN_RAW = {
         'Automatic grace after a declined charge: one grant key of support_transcription_credit, in a transaction '
         'that rereads the account and refuses a deleting account or any credit already on record.',
     ),
+    ('database/batch_pipeline_deletion_restart.py', 'move.write', 'account_deletions', 'update'): (
+        1,
+        'Writes only this stage\'s stopped_units_restart entry on a marker that exists: the transaction rereads the row '
+        'and does nothing when the entry is gone or the account was restored anew; never touches wipe_status.',
+    ),
     ('database/account_deletion_analytics.py', '_settle._write', 'account_deletions', 'update'): (
         1,
         'Writes only analytics_erase_* fields on a row whose wipe has completed: the transaction rereads the row and '

@@ -326,7 +326,7 @@ class FencedStore(MemoryStore):
 
     def quarantine_fenced(self, segment_id, now):
         # FirestoreStore's disposition (store conformance): detach the retry, keep its identity, and
-        # release the owner's merge (privacy_blocked is terminal; nothing resurrects it).
+        # release the owner's merge (only a taken-back account deletion starts such a unit again).
         self.fenced.append(segment_id)
         self.rows['jobs', segment_id].update(
             state='privacy_blocked', token='', lease_until=0.0, privacy_blocked_at=now, merge_pending=False

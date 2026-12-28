@@ -1,8 +1,8 @@
 """quarantine_fenced: a fenced unit becomes terminal privacy_blocked and leaves the owner's merge.
 
 Regression (2026-12-03): GPU leased/retry units fenced by privacy kept merge_pending=True. OrderedMerge never
-skips a privacy_blocked head and nothing resurrects one, so each such head held every later capture of its
-owner, fresh ones included, for weeks (1,167 heads across 65 owners, 9-28 days old).
+skips a privacy_blocked head, so each such head held every later capture of its owner, fresh ones included, for
+weeks (1,167 heads across 65 owners, 9-28 days old).
 """
 
 from types import SimpleNamespace
@@ -48,7 +48,8 @@ def plain_transactions(monkeypatch):
     'state', ['leased', 'retry', 'allowance_held', 'provider_pending', 'provider_running', 'vendor_held']
 )
 def test_every_fenced_state_leaves_the_owner_merge(monkeypatch, state):
-    monkeypatch.setattr(recovery, 'assert_batch_write_allowed', Mock(side_effect=BatchPrivacyBlocked('fenced')))
+    fenced = Mock(side_effect=BatchPrivacyBlocked('account_deleted'))
+    monkeypatch.setattr(recovery, 'assert_batch_write_allowed', fenced)
     client = _Client({'state': state, 'owner_id': 'u', 'merge_pending': True, 'token': 't', 'lease_until': 9.0})
     assert recovery.quarantine_fenced(client, 'batch_pipeline_dev', 'j', 5.0) is True
     (reference, update), _ = client.tx.update.call_args
@@ -58,6 +59,8 @@ def test_every_fenced_state_leaves_the_owner_merge(monkeypatch, state):
         'token': '',
         'lease_until': 0.0,
         'privacy_blocked_at': 5.0,
+        # What a restored account restarts by (utils/batch_pipeline/deletion_restart.py).
+        'privacy_blocked_reason': 'account_deleted',
         'merge_pending': False,
     }
 
@@ -102,6 +105,8 @@ def test_a_broken_link_never_ends_a_vendor_unit(monkeypatch, state, vendor, reas
     tx = Mock(get=Mock(return_value=job), check_privacy=refusal)
     assert PostgresStore.quarantine_fenced(SimpleNamespace(run=lambda revoke: revoke(tx)), 'j', 5.0) is ended
     assert tx.store.write_doc.called is ended
+    if ended:
+        assert tx.store.write_doc.call_args.args[-1]['privacy_blocked_reason'] == f'conversation_{reason}'
 
 
 def test_an_unfenced_unit_is_not_written(monkeypatch):

@@ -1486,6 +1486,32 @@ def test_restore_grace_deletion_keeps_billing_cancelled_and_restores_access(monk
     enable_auth_user.assert_not_called()
 
 
+@pytest.mark.parametrize('outcome', ['restored', 'window_expired'])
+@pytest.mark.parametrize('refused', [None, RuntimeError('executor is shutting down')])
+def test_restore_starts_the_restart_of_stopped_units_and_never_waits_for_it(monkeypatch, outcome, refused):
+    marker = {'wipe_status': 'pending_deletion', 'grace_actions_complete': True}
+    monkeypatch.setattr(account_deletion.deletion_marker_db, 'read_account_deletion_marker', lambda _uid: marker)
+    monkeypatch.setattr(account_deletion.deletion_grace_db, 'restore_user_deletion', lambda _uid: outcome)
+    submit = MagicMock(side_effect=refused)
+    monkeypatch.setattr(account_deletion, 'submit_with_context', submit)
+
+    assert account_deletion.restore_account_deletion('uid1')['status'] == outcome
+    started = call(account_deletion.cleanup_executor, account_deletion.deletion_restart.restart_owner, 'uid1')
+    assert submit.mock_calls == ([started] if outcome == 'restored' else [])
+
+
+@pytest.mark.parametrize('failure', [None, RuntimeError('firestore')])
+def test_the_reconciler_finishes_restarts_and_a_failing_one_stops_nothing(monkeypatch, failure):
+    restart, monitoring = MagicMock(side_effect=failure), MagicMock()
+    monkeypatch.setattr(account_deletion.deletion_restart, 'restart_due', restart)
+    monkeypatch.setattr(account_deletion.account_deletion_recheck, 'run_monitoring_pass', monitoring)
+    monkeypatch.setattr(account_deletion.users_db, 'get_pending_deletion_wipes', MagicMock(return_value=[]))
+
+    assert account_deletion.reconcile_pending_deletion_wipes() == {'requeued': 0, 'skipped': 0}
+    restart.assert_called_once_with()
+    monitoring.assert_called_once_with()
+
+
 def test_account_deletion_status_includes_pending_deadline_and_loss_counts(monkeypatch):
     from datetime import datetime, timedelta, timezone
 

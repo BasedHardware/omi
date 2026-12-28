@@ -671,7 +671,8 @@ class PostgresStore:
                     'token': '',
                     'lease_until': 0.0,
                     'privacy_blocked_at': now,
-                    # Terminal: every fenced unit leaves the owner's merge (Firestore parity).
+                    'privacy_blocked_reason': error.reason.value,
+                    # Every fenced unit leaves the owner's merge (Firestore parity).
                     'merge_pending': False,
                 }
                 tx.store.write_doc(tx.conn, 'jobs', segment_id, revoked)

@@ -178,6 +178,7 @@ batch:
   - backend/database/batch_pipeline_coalescing.py
   - backend/database/batch_pipeline_coalescing_completion.py
   - backend/database/batch_pipeline_conversation_purge.py
+  - backend/database/batch_pipeline_deletion_restart.py
   - backend/database/batch_pipeline_delivered_share.py
   - backend/database/batch_pipeline_intake.py
   - backend/database/batch_pipeline_paid_attempt.py
@@ -241,6 +242,7 @@ batch:
   - backend/utils/batch_pipeline/contracts.py
   - backend/utils/batch_pipeline/control.py
   - backend/utils/batch_pipeline/correctness_metrics.py
+  - backend/utils/batch_pipeline/deletion_restart.py
   - backend/utils/batch_pipeline/enrichment.py
   - backend/utils/batch_pipeline/errors.py
   - backend/utils/batch_pipeline/future_capture_decode.py

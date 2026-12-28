@@ -67,6 +67,28 @@ revoked at admission, so a client may need to sign in again before restoring.
   all wipes in a process. Without an active rule, or when the flag store cannot be
   read, files go one at a time. A running wipe follows a change from its next page.
 
+## What a restore restarts
+
+The pending deletion ends the owner's transcription units that a worker, a retry or an allowance check touches
+(`privacy_blocked`, `privacy_blocked_reason=account_deleted`) and closes the wake row of units that wait for a
+vendor. `utils/batch_pipeline/deletion_restart.py` restarts exactly those after a restore:
+
+- The restore writes `stopped_units_restart.{prod,dev}.due_at` on the marker in its own transaction and starts the
+  first pass. The reconciler finishes it and removes its stage's entry after a full pass that began two minutes or
+  more after the restore. A pass is bounded to 45 seconds and saves its place in the entry.
+- Each unit is read again and written in its own transaction behind the ordinary privacy fence, so its generation,
+  its conversation and the account's state are checked at that moment. Fields other than its state, clocks, service
+  class and allowance decision stay. Its words land at the time it was recorded.
+- A unit stays closed when its conversation or part of its time was deleted by hand, or when a deletion marker
+  cannot rule that out (`backlog_release_checks.deleted`), when its sound has a result, is in another recording or
+  in another unit of the same source and device, or when its stored input is gone. A refusal by the fence replaces
+  the reason on the row.
+- An active legal hold stops the pass; it looks again every hour. A later deletion removes the entry, and its own
+  restore writes a new one. Units that could not be judged are tried for a day, then logged as
+  `event=deletion_restart outcome=gave_up`.
+
+Each pass logs `event=deletion_restart outcome=pass` with counts per outcome.
+
 ## Audio custody audit
 
 The account wipe is the only account-wide owner-prefix erasure and now runs only
