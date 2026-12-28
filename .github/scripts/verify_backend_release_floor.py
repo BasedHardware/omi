@@ -91,6 +91,21 @@ def stored_image(revision):
 def workerd_sha(image):
     if not isinstance(image, str) or not re.fullmatch(r'gcr[.]io/based-hardware/workerd@sha256:[0-9a-f]{64}', image):
         raise ValueError('Expected a digest-pinned production workerd image.')
+    return image_label(image)
+
+
+def listen_sha(image):
+    if not isinstance(image, str):
+        raise ValueError('Expected a production Listen image.')
+    if re.fullmatch(r'gcr[.]io/based-hardware/backend@sha256:[0-9a-f]{64}', image):
+        return image_label(image)
+    tag = re.fullmatch(r'gcr[.]io/based-hardware/backend:([0-9a-f]{7,40})', image)
+    if not tag:
+        raise ValueError('Expected a Listen digest or commit tag.')
+    return subprocess.check_output(['git', 'rev-parse', '--verify', tag[1] + '^{commit}'], text=True).strip()
+
+
+def image_label(image):
     return subprocess.check_output(
         ['docker', 'buildx', 'imagetools', 'inspect', image, '--format',
          '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}'], text=True
@@ -102,6 +117,8 @@ def main():
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument('--sha')
     target.add_argument('--revision')
+    target.add_argument('--listen-image')
+    target.add_argument('--listen-revision')
     target.add_argument('--workerd-sha')
     target.add_argument('--workerd-image')
     target.add_argument('--workerd-revision')
@@ -110,12 +127,16 @@ def main():
     args = parser.parse_args()
     if args.revision and (not args.project or not args.region):
         parser.error('--revision requires --project and --region')
-    workerd = args.sha is None and args.revision is None
+    workerd = any(value is not None for value in (args.workerd_sha, args.workerd_image, args.workerd_revision))
     service = 'Workerd' if workerd else 'Backend'
     floor = sha = None
     try:
         floor = read_floor(workerd)
-        if args.workerd_revision is not None:
+        if args.listen_revision is not None:
+            sha = listen_sha(stored_image(args.listen_revision))
+        elif args.listen_image is not None:
+            sha = listen_sha(args.listen_image)
+        elif args.workerd_revision is not None:
             sha = workerd_sha(stored_image(args.workerd_revision))
         elif args.workerd_image is not None:
             sha = workerd_sha(args.workerd_image)
