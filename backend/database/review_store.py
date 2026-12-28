@@ -20,6 +20,8 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from database._client import get_firestore_client
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database import review_queries
+from database.conversation_markers import linked_deleted_in
+from utils.action_item_visibility import task_sources, task_visible
 from models.review import ReviewItem, ReviewItemV2, ReviewAnswerReceipt
 from models.review_context import enrich_spelling
 
@@ -267,6 +269,12 @@ def begin_answer(uid: str, item_id: str, answer_hash: str, now: datetime | None 
         data = decode_doc(uid, ref.get(transaction=tx).to_dict())
         if not data:
             raise ReviewNotFound('Review item was not offered')
+        if item_id.startswith('task:'):
+            source = data['source']
+            merged = set()
+            removed = {key for key in set(task_sources(source)) if linked_deleted_in(tx, user(uid), key, merged=merged)}
+            if not task_visible(source, removed, merged):
+                raise ReviewNotFound('Review item was not offered')
         if data['state'] in {'answered', 'uncertain'}:
             if data.get('answer_hash') != answer_hash:
                 raise ReviewConflict('Review item already answered')
