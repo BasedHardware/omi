@@ -23,7 +23,7 @@ from routers import voice_inbox as routes
 from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from tests.unit.test_chat_app_personality import _app
 from tests.unit.test_voice_inbox import UID, _Firestore, _key_doc
-from utils import agent_handoff, http_client, omi_flags, voice_inbox
+from utils import agent_handoff, encryption, http_client, omi_flags, voice_inbox
 from utils.device_tools import DeviceToolGate
 from utils.other import endpoints as auth_endpoints
 from utils.retrieval import agentic
@@ -88,10 +88,15 @@ def retry(api):
     return lambda: api.post('/v1/users/lead-agent/retry', json={'message_id': 'm1'})
 
 
+def _agree(agent_id):
+    choice = lead_agent_db.read_request_consent(UID).choice
+    return lead_agent_db.agree_to_requests(UID, agent_id, choice=choice)
+
+
 def _connect_claude(*, agreed=True):
     button_agents_db.save_routine(UID, 'trig_01AbCdEfGhIjKlMn', 'sk-ant-oat01-' + 'a' * 60)
     if agreed:
-        lead_agent_db.agree_to_requests(UID, CLAUDE)
+        _agree(CLAUDE)
 
 
 def _connect_chatgpt(*, agreed=True):
@@ -105,14 +110,18 @@ def _connect_chatgpt(*, agreed=True):
         expires_at=NOW + timedelta(days=1),
     )
     if agreed:
-        lead_agent_db.agree_to_requests(UID, CHATGPT)
+        _agree(CHATGPT)
 
 
 def _connect_key(db, *, seen_ago=timedelta(0), agreed=True):
     inbox = {'mode': 'long_poll', 'last_seen_at': datetime.now(timezone.utc) - seen_ago}
     db.docs['mcp_api_keys/key-1'] = {**_key_doc('key-1', name='Hermes'), 'voice_inbox': inbox}
     if agreed:
-        lead_agent_db.agree_to_requests(UID, 'key-1')
+        _agree('key-1')
+
+
+def _webhook(url):
+    return {'mode': 'webhook', 'webhook_url': url, 'webhook_secret': encryption.encrypt('whsec_' + 'a' * 64, UID)}
 
 
 def _say(db, message_id, text, *, minutes_ago=0.0, sender='human', **fields):
@@ -229,14 +238,14 @@ def test_who_gets_a_request_and_who_must_be_asked_about(db):
     assert found() == (CLAUDE, False)
     lead_agent_db.switch_lead_agent(UID, 'key-1', keep='chosen')
     assert found() == ('key-1', False)  # Omi picked it for the button, not the person.
-    lead_agent_db.agree_to_requests(UID, CLAUDE)
+    _agree(CLAUDE)
     assert found() == (CLAUDE, True)
     lead_agent_db.set_lead_agent_key_id(UID, 'key-1')
     assert found() == ('key-1', True)
     lead_agent_db.set_lead_agent_key_id(UID, None)  # They want Omi to answer, which also ends an earlier yes.
     assert found() == (CLAUDE, False)
-    lead_agent_db.agree_to_requests(UID, CLAUDE)
-    assert found() == (CLAUDE, False)
+    assert _agree(CLAUDE) is True
+    assert found() == (CLAUDE, True)
 
 
 @pytest.mark.asyncio
@@ -441,39 +450,120 @@ def test_a_no_sends_nothing_and_the_next_request_is_asked_about_again(db, agents
     assert not agents.got
 
 
-def test_a_yes_gives_the_agent_the_button_that_omi_had(db, api, agents, answer):
+@pytest.fixture
+def choose(api):
+    """The choice for the pendant button on the Integrations screen."""
+
+    def put(key_id):
+        assert api.put('/v1/users/lead-agent', json={'key_id': key_id}).status_code == 200
+
+    return put
+
+
+def _button():
+    return lead_agent_db.stored_lead_agent_id(UID)
+
+
+def test_a_yes_gives_the_agent_the_button_that_omi_had(db, agents, answer, choose):
     _connect_claude()
-    choose = lambda key_id: api.put('/v1/users/lead-agent', json={'key_id': key_id}).status_code
-    for message_id in ('m1', 'm3'):
-        assert choose(None) == 200
-        assert lead_agent_db.read_request_consent(UID).agreed == []  # Choosing Omi ends every yes.
-        [block] = _ask(db, message_id)[1].blocks
-        assert (block['type'], block['takesButton']) == ('askAgent', True)
-        assert lead_agent_db.stored_lead_agent_id(UID) is None
-        assert answer(True, message_id=message_id).json()['delivery_status'] == 'delivered'
-        assert api.get('/v1/users/lead-agent').json()['lead_agent_key_id'] == CLAUDE
-    assert _ask(db, 'm4')[1].blocks[0]['type'] == 'agentHandoff'
+    choose(None)
+    assert lead_agent_db.read_request_consent(UID).agreed == []  # Choosing Omi ends every yes.
+    [block] = _ask(db, text='Text Anna, or let ChatGPT do it')[1].blocks
+    assert (block['type'], block['agentName'], block['takesButton']) == ('askAgent', 'Claude', True)
+    assert _button() is None
+    sent = answer(True).json()
+    assert (sent['delivery_status'], sent['routed_to_agent_name'], sent['took_button']) == ('delivered', 'Claude', True)
+    assert voice_inbox.resolve_lead_agent(UID).key_id == CLAUDE
+    assert _ask(db, 'm2')[1].blocks[0]['type'] == 'agentHandoff'
 
 
-def test_a_no_leaves_the_button_with_omi(db, agents, answer):
+def test_one_tap_gives_the_button_back_to_omi_and_an_old_card_does_not_take_it_again(db, agents, answer, choose):
     _connect_claude(agreed=False)
-    lead_agent_db.set_lead_agent_key_id(UID, None)
+    choose(None)
+    _ask(db, 'm1')
+    _ask(db, 'm2')
+    assert answer(True).json()['took_button'] is True
+    choose(None)
+    assert voice_inbox.resolve_lead_agent(UID) is None  # The next press is for Omi.
+    assert answer(True).status_code == 409  # The same card again.
+    assert answer(True, message_id='m2').json()['took_button'] is False  # A card from before that choice.
+    assert len(agents.got) == 2
+    assert (_button(), lead_agent_db.read_request_consent(UID).agreed) == (None, [])
+
+
+def test_a_no_leaves_the_button_with_omi(db, agents, answer, choose):
+    _connect_claude(agreed=False)
+    choose(None)
     _ask(db)
     assert answer(False).status_code == 200
-    assert lead_agent_db.read_request_consent(UID) == (False, [], True)
+    assert lead_agent_db.read_request_consent(UID)[:3] == (False, [], True)
 
 
 @pytest.mark.parametrize('before, after', [(CHATGPT, None), (None, CHATGPT)])
-def test_a_yes_changes_the_button_only_as_the_card_said(db, agents, answer, before, after):
+def test_a_yes_changes_nothing_after_another_choice_for_the_button(db, agents, answer, choose, before, after):
     _connect_claude(agreed=False)
     _connect_chatgpt(agreed=False)
-    lead_agent_db.set_lead_agent_key_id(UID, before, chosen=before is None)
-    message = _say(db, 'm1', 'Text Anna')
+    choose(before)
     claude = agent_handoff.resolve_agent_by_id(UID, CLAUDE)
-    assert agent_handoff._ask_about(UID, message, claude, False)['takesButton'] is (before is None)
-    lead_agent_db.set_lead_agent_key_id(UID, after)
-    assert answer(True).json()['delivery_status'] == 'delivered'
-    assert lead_agent_db.stored_lead_agent_id(UID) == after
+    block = agent_handoff._ask_about(UID, _say(db, 'm1', 'Text Anna'), claude, False)
+    assert block['takesButton'] is (before is None)
+    choose(after)
+    sent = answer(True).json()
+    assert (sent['delivery_status'], sent['took_button']) == ('delivered', False)
+    assert (_button(), lead_agent_db.read_request_consent(UID).agreed) == (after, [])
+
+
+@pytest.mark.parametrize('omi_has_the_button', [True, False])
+@pytest.mark.parametrize('change', ['address', 'permissions', 'connected again'])
+def test_a_yes_is_for_the_agent_as_it_was_on_the_card(db, api, agents, answer, choose, change, omi_has_the_button):
+    if change == 'connected again':
+        _connect_claude(agreed=False)
+    else:
+        _connect_key(db, agreed=False)
+        db.docs['mcp_api_keys/key-1'] |= {'voice_inbox': _webhook('https://one.example.com/omi')}
+    if omi_has_the_button:
+        choose(None)
+    [block] = _ask(db)[1].blocks
+    if change == 'connected again':
+        assert api.delete('/v1/users/button-agents/claude').status_code == 200
+        _connect_claude(agreed=False)
+    elif change == 'address':
+        db.docs['mcp_api_keys/key-1']['voice_inbox'] = _webhook('https://two.example.com/omi')
+    else:
+        db.docs['mcp_api_keys/key-1']['scopes'] = ['memories:write']
+    sent = answer(True, block['agentId']).json()
+    assert (sent['delivery_status'] in ('pending', 'delivered'), sent['took_button']) == (True, False)
+    assert (_button(), lead_agent_db.read_request_consent(UID).agreed) == (None, [])
+    assert _ask(db, 'm2')[1].blocks[0]['type'] == 'askAgent'
+
+
+def test_a_yes_about_an_old_connection_leaves_the_one_for_the_new_connection(db, api, agents, answer):
+    _connect_claude(agreed=False)
+    _ask(db, 'm1')
+    assert api.delete('/v1/users/button-agents/claude').status_code == 200
+    _connect_claude(agreed=False)
+    _ask(db, 'm2')
+    assert answer(True, message_id='m2').status_code == answer(True, message_id='m1').status_code == 200
+    assert lead_agent_db.read_request_consent(UID).agreed == [CLAUDE]
+
+
+def test_an_agent_that_goes_away_during_the_yes_does_not_get_the_button(db, choose, monkeypatch):
+    _connect_claude(agreed=False)
+    choose(None)
+    _ask(db)
+    claude = agent_handoff.resolve_agent_by_id(UID, CLAUDE)
+    button_agents_db.disconnect_agent(UID, 'claude')
+    assert agent_handoff._remember_yes(UID, 'm1', claude) is False
+    assert lead_agent_db.read_request_consent(UID)[:3] == (False, [], True)
+
+
+def test_nobody_else_can_answer(db, agents, choose):
+    _connect_claude(agreed=False)
+    choose(None)
+    _ask(db)
+    before = dict(db.docs)
+    assert asyncio.run(agent_handoff.send_after_yes('someone-else', 'm1', CLAUDE)) is None
+    assert db.docs == before and not agents.got
 
 
 def test_a_yes_counts_only_for_the_question_that_was_asked(db, agents, answer):
@@ -506,21 +596,6 @@ def test_only_a_lead_agent_the_person_chose_gets_requests_unasked(db, chosen, al
     _connect_key(db, agreed=False)
     db.docs[f'users/{UID}'] |= {'lead_agent_key_id': 'key-1', **chosen}
     assert agent_handoff.resolve_task_agent(UID).allowed is allowed
-
-
-def test_a_yes_that_comes_late_is_not_remembered(db, agents):
-    _connect_claude()
-    db.docs[f'users/{UID}'] |= {'lead_agent_key_id': None, 'lead_agent_chosen': True}
-    assert agent_handoff.resolve_task_agent(UID).allowed is False  # They chose Omi after it.
-    lead_agent_db.agree_to_requests(UID, CHATGPT)
-    assert lead_agent_db.read_request_consent(UID).agreed == [CLAUDE]
-
-
-def test_a_yes_for_an_agent_disconnected_meanwhile_is_not_remembered(db):
-    _connect_claude()
-    _say(db, 'm1', 'Text Anna')
-    agent_handoff._remember_yes(UID, 'm1', CHATGPT)
-    assert lead_agent_db.read_request_consent(UID).agreed == [CLAUDE]
 
 
 def test_a_yes_that_cannot_be_saved_still_sends_the_request(db, agents, answer):

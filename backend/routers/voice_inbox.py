@@ -23,10 +23,9 @@ from config.mcp_agents import (
     button_agent_id,
     key_supports_voice_inbox,
 )
-from database.voice_inbox import DeliveryState
 from database.voice_chat_wake import WaitUnavailable, publish_voice_inbox_message, wait_for_voice_inbox
 from dependencies import ApiKeyAuth, api_key_header, get_mcp_api_key_auth, require_mcp_scope_auth
-from utils.agent_handoff import agent_connected, decline_handoff, retry_handoff, send_after_yes
+from utils.agent_handoff import Sent, agent_connected, decline_handoff, retry_handoff, send_after_yes
 from utils.button_agents import parse_routine_trigger, routine_url, setup_step
 from utils.executors import db_executor, run_blocking
 from utils.http_client import UnsafeWebhookURLError
@@ -122,6 +121,12 @@ class HandoffRetryResponse(BaseModel):
     routed_to_agent_name: str
     delivery_status: str
     delivery_error: Optional[str] = None
+
+
+class HandoffAnswerResponse(HandoffRetryResponse):
+    """``took_button``: the yes gave this agent the pendant button, which Omi had until now."""
+
+    took_button: bool = False
 
 
 class VoiceInboxConfigUpdate(BaseModel):
@@ -393,19 +398,20 @@ async def retry_failed_handoff(
     return _sent(await retry_handoff(uid, body.message_id))
 
 
-def _sent(sent: Optional[Tuple[LeadAgent, DeliveryState]]) -> HandoffRetryResponse:
+def _sent(sent: Optional[Sent]) -> HandoffAnswerResponse:
     if sent is None:
         raise HTTPException(status_code=409, detail='Nothing to send, or the agent is not connected')
-    agent, state = sent
-    return HandoffRetryResponse(
+    agent, state, took_button = sent
+    return HandoffAnswerResponse(
         routed_to_agent_key_id=agent.key_id,
         routed_to_agent_name=agent.name,
         delivery_status=state.status or 'pending',
         delivery_error=state.error,
+        took_button=took_button,
     )
 
 
-@router.post('/v1/users/lead-agent/answer', response_model=Optional[HandoffRetryResponse], tags=['users'])
+@router.post('/v1/users/lead-agent/answer', response_model=Optional[HandoffAnswerResponse], tags=['users'])
 async def answer_handoff_question(
     body: HandoffAnswer,
     uid: str = Depends(auth_endpoints.with_rate_limit(auth_endpoints.get_current_user_uid, 'users:lead_agent_test')),

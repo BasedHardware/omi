@@ -8,6 +8,7 @@ meanwhile. Whichever commits first, nothing of the account may be left. The rule
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from threading import Event
 from uuid import uuid4
 
@@ -166,7 +167,8 @@ def test_a_yes_for_an_agent_does_not_outlive_choosing_omi_at_the_same_moment(acc
 
     monkeypatch.setattr(lead_agent, '_request_consent', held)
     with ThreadPoolExecutor(2) as pool:
-        agreeing = pool.submit(lead_agent.agree_to_requests, user.id, 'agent:claude', firestore_client=client)
+        yes = partial(lead_agent.agree_to_requests, choice='None|None|None', firestore_client=client)
+        agreeing = pool.submit(yes, user.id, 'agent:claude')
         assert read.wait(20), 'the yes never read the stored choice'
         choosing = pool.submit(lead_agent.set_lead_agent_key_id, user.id, None, firestore_client=client)
         # Without a transaction the choice would be saved by now, and the yes would land after it.
@@ -175,3 +177,16 @@ def test_a_yes_for_an_agent_does_not_outlive_choosing_omi_at_the_same_moment(acc
         agreeing.result(60)
         choosing.result(60)
     assert user.get().to_dict()['agent_requests_agreed'] == []
+
+
+def test_a_yes_takes_the_button_only_from_the_choice_it_was_asked_about(account):
+    client, user, _ = account
+    agree = partial(lead_agent.agree_to_requests, user.id, 'agent:claude', firestore_client=client)
+    choices = []
+    for _ in range(2):
+        lead_agent.set_lead_agent_key_id(user.id, None, firestore_client=client)
+        choices.append(lead_agent.read_request_consent(user.id, firestore_client=client).choice)
+    assert agree(choice=choices[0]) is False
+    assert lead_agent.stored_lead_agent_id(user.id, firestore_client=client) is None
+    assert agree(choice=choices[1]) is True
+    assert lead_agent.stored_lead_agent_id(user.id, firestore_client=client) == 'agent:claude'

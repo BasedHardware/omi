@@ -104,6 +104,13 @@ class Handoff(NamedTuple):
     state: DeliveryState
 
 
+class Sent(NamedTuple):
+    agent: LeadAgent
+    state: DeliveryState
+    # The yes gave this agent the button that Omi had.
+    took_button: bool = False
+
+
 class TaskAgent(NamedTuple):
     agent: LeadAgent
     # False: Omi must ask the person before it passes a request on to this agent.
@@ -163,10 +170,15 @@ def _ask_about(uid: str, message: Message, agent: LeadAgent, is_follow_up: bool)
 
     The card itself says what a yes means, because Omi's model may word the question above it freely.
     """
-    takes_button = lead_agent_db.read_request_consent(uid).chose_omi
+    consent = lead_agent_db.read_request_consent(uid)
     try:
         voice_inbox_db.ask_before_sending(
-            uid, message.id, agent.key_id, is_follow_up=is_follow_up, takes_button=takes_button
+            uid,
+            message.id,
+            agent.key_id,
+            is_follow_up=is_follow_up,
+            agent_version=agent.version,
+            button_choice=consent.choice,
         )
     except NotFound:
         return None
@@ -179,7 +191,7 @@ def _ask_about(uid: str, message: Message, agent: LeadAgent, is_follow_up: bool)
         'agentName': agent.name,
         'task': message.text[:TASK_LENGTH],
         'earlierMessages': is_follow_up,
-        'takesButton': takes_button,
+        'takesButton': consent.chose_omi,
     }
 
 
@@ -372,9 +384,9 @@ async def _claim(
     return (agent, Message(**row)) if row else None
 
 
-async def _send(uid: str, agent: LeadAgent, message: Message) -> Tuple[LeadAgent, DeliveryState]:
+async def _send(uid: str, agent: LeadAgent, message: Message) -> Sent:
     delivery = await hand_off_voice_prompt(uid, agent, message.id, message.text, message.created_at)
-    return agent, await _outcome(uid, message.id, delivery, timeout=WAIT_SECONDS)
+    return Sent(agent, await _outcome(uid, message.id, delivery, timeout=WAIT_SECONDS))
 
 
 def _retry_agent(uid: str, message_id: str) -> Optional[LeadAgent]:
@@ -386,30 +398,37 @@ def _retry_agent(uid: str, message_id: str) -> Optional[LeadAgent]:
     return resolve_agent_by_id(uid, agent_id) if agent_id else None
 
 
-async def retry_handoff(uid: str, message_id: str) -> Optional[Tuple[LeadAgent, DeliveryState]]:
+async def retry_handoff(uid: str, message_id: str) -> Optional[Sent]:
     """Send it again because the person asked for that. None when there is nothing to send."""
     claimed = await _claim(uid, message_id, await run_blocking(db_executor, _retry_agent, uid, message_id))
     return await _send(uid, *claimed) if claimed else None
 
 
-def _remember_yes(uid: str, message_id: str, agent_id: str) -> None:
+def _remember_yes(uid: str, message_id: str, agent: LeadAgent) -> bool:
+    """True when the yes gave the agent the button. It counts only for the agent and the choice the card was about."""
     try:
-        takes_button = voice_inbox_db.asked_to_give_button(uid, message_id)
-        lead_agent_db.agree_to_requests(uid, agent_id, takes_button=takes_button)
-        if resolve_agent_by_id(uid, agent_id) is None:  # Disconnected just now, and that ends every yes.
-            lead_agent_db.withdraw_request_consent(uid, agent_id)
+        version, choice = voice_inbox_db.asked_about(uid, message_id)
+        if version != agent.version or choice is None:
+            return False
+        took_button = lead_agent_db.agree_to_requests(uid, agent.key_id, choice=choice)
+        now = resolve_agent_by_id(uid, agent.key_id)
+        if now is None or now.version != version:  # Disconnected or replaced just now, and that ends every yes.
+            lead_agent_db.withdraw_request_consent(uid, agent.key_id, button_to_omi=took_button)
+            return False
+        return took_button
     except Exception as e:  # The person wants this one sent. Omi asks again next time.
         logger.warning('yes for an agent not saved error=%s', type(e).__name__)
+        return False
 
 
-async def send_after_yes(uid: str, message_id: str, agent_id: str) -> Optional[Tuple[LeadAgent, DeliveryState]]:
+async def send_after_yes(uid: str, message_id: str, agent_id: str) -> Optional[Sent]:
     """The person tapped Send under "Send this to ChatGPT?". None when there is nothing to send."""
     agent = await run_blocking(db_executor, resolve_agent_by_id, uid, agent_id)
     claimed = await _claim(uid, message_id, agent, said_yes=True)
     if claimed is None:
         return None
-    await run_blocking(db_executor, _remember_yes, uid, message_id, agent_id)
-    return await _send(uid, *claimed)
+    took_button = await run_blocking(db_executor, _remember_yes, uid, message_id, claimed[0])
+    return (await _send(uid, *claimed))._replace(took_button=took_button)
 
 
 async def decline_handoff(uid: str, message_id: str) -> bool:

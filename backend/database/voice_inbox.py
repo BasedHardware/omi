@@ -1,7 +1,7 @@
 """Pendant prompts routed to one agent key, stored as ordinary ``users/{uid}/messages`` rows."""
 
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, NamedTuple, Optional
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 try:
     from google.api_core.exceptions import FailedPrecondition, NotFound  # type: ignore[reportAssignmentType]
@@ -108,20 +108,35 @@ def leave_for_next_agent(uid: str, message_id: str, *, is_follow_up: bool, fires
 
 
 def ask_before_sending(
-    uid: str, message_id: str, key_id: str, *, is_follow_up: bool, takes_button: bool, firestore_client: Any = None
+    uid: str,
+    message_id: str,
+    key_id: str,
+    *,
+    is_follow_up: bool,
+    agent_version: str,
+    button_choice: str,
+    firestore_client: Any = None,
 ) -> None:
     """Remember what the person was asked. Raises NotFound when the message was deleted.
 
-    ``takes_button``: the card says that a yes also gives this agent the pendant button.
+    ``agent_version`` and ``button_choice`` are what the card was about. A yes is remembered only while both hold.
     """
     _messages(uid, firestore_client).document(message_id).update(
-        {'asked_about_agent': key_id, 'asked_to_give_button': takes_button, 'routed_as_follow_up': is_follow_up}
+        {
+            'asked_about_agent': key_id,
+            'asked_agent_version': agent_version,
+            'asked_button_choice': button_choice,
+            'routed_as_follow_up': is_follow_up,
+        }
     )
 
 
-def asked_to_give_button(uid: str, message_id: str, *, firestore_client: Any = None) -> bool:
-    snapshot = _messages(uid, firestore_client).document(message_id).get(['asked_to_give_button'])
-    return snapshot.exists and (snapshot.to_dict() or {}).get('asked_to_give_button') is True
+def asked_about(uid: str, message_id: str, *, firestore_client: Any = None) -> Tuple[Optional[str], Optional[str]]:
+    """The agent version and the choice for the button that the question was about."""
+    fields = ['asked_agent_version', 'asked_button_choice']
+    snapshot = _messages(uid, firestore_client).document(message_id).get(fields)
+    row = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    return row.get(fields[0]), row.get(fields[1])
 
 
 def decline(uid: str, message_id: str, *, firestore_client: Any = None) -> bool:

@@ -21551,6 +21551,46 @@
         "title": "HandoffAnswer",
         "type": "object"
       },
+      "HandoffAnswerResponse": {
+        "description": "``took_button``: the yes gave this agent the pendant button, which Omi had until now.",
+        "properties": {
+          "delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Error"
+          },
+          "delivery_status": {
+            "title": "Delivery Status",
+            "type": "string"
+          },
+          "routed_to_agent_key_id": {
+            "title": "Routed To Agent Key Id",
+            "type": "string"
+          },
+          "routed_to_agent_name": {
+            "title": "Routed To Agent Name",
+            "type": "string"
+          },
+          "took_button": {
+            "default": false,
+            "title": "Took Button",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "routed_to_agent_key_id",
+          "routed_to_agent_name",
+          "delivery_status"
+        ],
+        "title": "HandoffAnswerResponse",
+        "type": "object"
+      },
       "HandoffRetry": {
         "properties": {
           "message_id": {
@@ -86727,7 +86767,7 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/HandoffRetryResponse"
+                      "$ref": "#/components/schemas/HandoffAnswerResponse"
                     },
                     {
                       "type": "null"

@@ -3379,6 +3379,14 @@ export interface HandoffAnswer {
   send: boolean;
 }
 
+export interface HandoffAnswerResponse {
+  delivery_error?: string | null;
+  delivery_status: string;
+  routed_to_agent_key_id: string;
+  routed_to_agent_name: string;
+  took_button?: boolean;
+}
+
 export interface HandoffRetry {
   message_id: string;
 }
@@ -7762,6 +7770,7 @@ export interface OmiApiSchemas {
   "GoogleCalendarEvent": GoogleCalendarEvent;
   "HTTPValidationError": HTTPValidationError;
   "HandoffAnswer": HandoffAnswer;
+  "HandoffAnswerResponse": HandoffAnswerResponse;
   "HandoffRetry": HandoffRetry;
   "HandoffRetryResponse": HandoffRetryResponse;
   "HarnessEdit": HarnessEdit;
@@ -12975,7 +12984,7 @@ export interface OmiApiPaths {
     post: {
       operationId: "answer_handoff_question_v1_users_lead_agent_answer_post";
       responses: {
-        "200": HandoffRetryResponse | null;
+        "200": HandoffAnswerResponse | null;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -23412,7 +23421,7 @@ export async function set_lead_agent_v1_users_lead_agent_put(header: { authoriza
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function answer_handoff_question_v1_users_lead_agent_answer_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: HandoffAnswer, init?: OmiApiClientInit): Promise<HandoffRetryResponse | null> {
+export async function answer_handoff_question_v1_users_lead_agent_answer_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: HandoffAnswer, init?: OmiApiClientInit): Promise<HandoffAnswerResponse | null> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/users/lead-agent/answer`;
   const _search = "";

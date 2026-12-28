@@ -62,6 +62,14 @@ class LeadAgent:
     webhook_secret: Optional[str] = field(default=None, repr=False)
     # Set for ChatGPT and Claude: the ``button_agents`` row that holds the address above.
     receiver_id: Optional[str] = None
+    # What this connection may do, and which one it is.
+    access: str = field(default='', repr=False)
+
+    @property
+    def version(self) -> str:
+        """Changes when the agent is connected again, moves to another address or gets other permissions."""
+        facts = [self.key_id, self.name, self.webhook_url, self.receiver_id, self.access]
+        return hashlib.sha256(json.dumps(facts).encode()).hexdigest()
 
 
 def agent_from_key(uid: str, key_data: Dict[str, Any]) -> LeadAgent:
@@ -72,6 +80,7 @@ def agent_from_key(uid: str, key_data: Dict[str, Any]) -> LeadAgent:
         name=str(key_data.get('name') or '').strip().removesuffix(APP_KEY_SUFFIX).strip() or 'Agent',
         webhook_url=config['webhook_url'] if is_webhook else None,
         webhook_secret=lead_agent_db.webhook_secret(uid, key_data) if is_webhook else None,
+        access=' '.join(sorted(key_data.get('scopes') or [])),
     )
 
 
@@ -82,7 +91,8 @@ def resolve_hosted_agent(uid: str, agent: str) -> Optional[LeadAgent]:
     if receiver is None or secret is None:
         return None
     url = routine_url(receiver['routine_id']) if agent == 'claude' else receiver['url']
-    return LeadAgent(button_agent_id(agent), BUTTON_AGENT_NAMES[agent], url, secret, receiver['id'])
+    access = f"{receiver.get('grant_id')}|{receiver['created_at']}"
+    return LeadAgent(button_agent_id(agent), BUTTON_AGENT_NAMES[agent], url, secret, receiver['id'], access)
 
 
 def resolve_lead_agent(uid: str) -> Optional[LeadAgent]:

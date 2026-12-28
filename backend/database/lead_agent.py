@@ -26,6 +26,8 @@ logger = logging.getLogger(__name__)
 LISTENING_WINDOW = timedelta(seconds=90)
 # An agent may poll every few seconds, so its stamp is refreshed only when it is older than this.
 SEEN_STAMP_INTERVAL = timedelta(seconds=30)
+_CHOICE_FIELDS = ('lead_agent_key_id', 'lead_agent_chosen', 'lead_agent_set_at')
+_POINTER_FIELDS = (*_CHOICE_FIELDS, 'agent_requests_agreed')
 
 
 class StoredLeadAgent(NamedTuple):
@@ -41,6 +43,8 @@ class RequestConsent(NamedTuple):
     agreed: List[str]
     # The person chose Omi itself for the button.
     chose_omi: bool
+    # Which choice for the button this is. Choosing the same agent again is a new one.
+    choice: str
 
 
 def _key_ref(key_id: str, firestore_client: Any) -> Any:
@@ -83,7 +87,7 @@ def get_owned_key(uid: str, key_id: str, *, firestore_client: Any = None) -> Opt
 
 
 def _read_pointer(uid: str, firestore_client: Any) -> Dict[str, Any]:
-    snapshot = _user_ref(uid, firestore_client).get(['lead_agent_key_id', 'lead_agent_chosen', 'agent_requests_agreed'])
+    snapshot = _user_ref(uid, firestore_client).get(list(_POINTER_FIELDS))
     return (snapshot.to_dict() or {}) if snapshot.exists else {}
 
 
@@ -99,30 +103,45 @@ def read_request_consent(uid: str, *, firestore_client: Any = None) -> RequestCo
 def _request_consent(row: Dict[str, Any]) -> RequestConsent:
     has_lead, chosen = bool(row.get('lead_agent_key_id')), row.get('lead_agent_chosen')
     chose_omi = 'lead_agent_key_id' in row and not has_lead and chosen is not False
+    choice = '|'.join(str(row.get(field)) for field in _CHOICE_FIELDS)
     # Agents could take the button before the field existed, so a row without it does not name the person's choice.
-    return RequestConsent(has_lead and chosen is True, row.get('agent_requests_agreed') or [], chose_omi)
+    return RequestConsent(has_lead and chosen is True, row.get('agent_requests_agreed') or [], chose_omi, choice)
 
 
-def agree_to_requests(uid: str, agent_id: str, *, takes_button: bool = False, firestore_client: Any = None) -> None:
-    """Remember the person's yes for this agent.
+def _choose(key_id: Optional[str], chosen: bool) -> Dict[str, Any]:
+    return {'lead_agent_key_id': key_id, 'lead_agent_chosen': chosen, 'lead_agent_set_at': datetime.now(timezone.utc)}
 
-    ``takes_button``: the card said that the agent gets the button instead of Omi, so the yes chooses it. When they
-    chose Omi after a card that did not say so, the yes counts for its one request only.
+
+def agree_to_requests(uid: str, agent_id: str, *, choice: str, firestore_client: Any = None) -> bool:
+    """Remember the person's yes for this agent. True when that gave it the button, which Omi had until now.
+
+    ``choice`` is the choice for the button when they were asked. After any later one the yes changes nothing.
     """
+    took_button, chosen = False, _choose(agent_id, True)
 
     def agree(row: Dict[str, Any]) -> Dict[str, Any]:
+        nonlocal took_button
         consent = _request_consent(row)
-        if consent.chose_omi:
-            return {'lead_agent_key_id': agent_id, 'lead_agent_chosen': True} if takes_button else {}
-        if consent.agreed[:1] == [agent_id]:
+        if took_button and row.get('lead_agent_set_at') == chosen['lead_agent_set_at']:
+            return {}  # The first try was saved, although it looked like it failed.
+        took_button = consent.chose_omi and consent.choice == choice
+        if took_button:
+            return chosen
+        if consent.choice != choice or consent.agreed[:1] == [agent_id]:
             return {}
         return {'agent_requests_agreed': [agent_id, *(other for other in consent.agreed if other != agent_id)]}
 
     _save_agreed(uid, agree, firestore_client)
+    return took_button
 
 
-def withdraw_request_consent(uid: str, agent_id: str, *, firestore_client: Any = None) -> None:
-    """The person disconnected this agent: Omi asks again before it gets a chat request."""
+def withdraw_request_consent(
+    uid: str, agent_id: str, *, button_to_omi: bool = False, firestore_client: Any = None
+) -> None:
+    """The person disconnected this agent: Omi asks again before it gets a chat request.
+
+    ``button_to_omi`` also takes back the button that a yes gave it just now.
+    """
 
     def withdraw(row: Dict[str, Any]) -> Dict[str, Any]:
         agreed = _request_consent(row).agreed
@@ -130,7 +149,7 @@ def withdraw_request_consent(uid: str, agent_id: str, *, firestore_client: Any =
         if agent_id in agreed:
             patch['agent_requests_agreed'] = [other for other in agreed if other != agent_id]
         if row.get('lead_agent_key_id') == agent_id:
-            patch['lead_agent_chosen'] = False
+            patch.update(_choose(None, True) if button_to_omi else {'lead_agent_chosen': False})
         return patch
 
     _save_agreed(uid, withdraw, firestore_client)
@@ -165,7 +184,7 @@ def set_lead_agent_key_id(
     uid: str, key_id: Optional[str], *, chosen: bool = True, firestore_client: Any = None
 ) -> None:
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    row: Dict[str, Any] = {'lead_agent_key_id': key_id, 'lead_agent_chosen': chosen}
+    row = _choose(key_id, chosen)
     if key_id is None:
         row['agent_requests_agreed'] = []  # The person wants Omi to answer, so an earlier yes ends.
     merge_user_row(uid, row, client=client)
