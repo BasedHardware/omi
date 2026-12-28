@@ -302,6 +302,11 @@ def playback(world, monkeypatch, native_opus):
     def blob(name, generation=None):
         obj = original(name)
         upload = obj.upload_from_string
+        reload_metadata = obj.reload
+
+        def reload(**kwargs):
+            reload_metadata(**kwargs)
+            obj.generation = bucket.generations[name]
 
         def write(payload, **kwargs):
             upload(payload, **kwargs)
@@ -312,6 +317,7 @@ def playback(world, monkeypatch, native_opus):
             reads.append(name)
             return payloads[name]
 
+        obj.reload = reload
         obj.upload_from_string = write
         obj.download_as_bytes = download
         return obj
@@ -321,7 +327,7 @@ def playback(world, monkeypatch, native_opus):
 
 
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
-def test_retained_cuts_check_only_new_generations_and_resume(world, playback, level):
+def test_capped_resume_checks_existing_cuts_but_counts_only_new_generations(world, playback, level):
     world.user['data_protection_level'] = level
     world.chunks[0]['segments'] = 3  # Two disjoint retained parts, one file each.
     metric = go_session_audio.CHECKED.labels('equal')
@@ -333,8 +339,9 @@ def test_retained_cuts_check_only_new_generations_and_resume(world, playback, le
     save_world(guard=second)
     assert second.reason == 'saves' and second.stored == 2
     assert world.states == dict.fromkeys(KEYS, 'saved')
-    assert len(set(playback.reads)) == len(playback.reads) == 3
-    assert _value(metric) == before + 3
+    assert playback.reads[0] == playback.reads[1]
+    assert len(set(playback.reads)) == 3 and len(playback.reads) == 4
+    assert _value(metric) == before + 4
 
 
 def test_sampling_is_per_created_file_and_uses_the_configured_share(world, playback, monkeypatch):
@@ -404,7 +411,54 @@ def test_first_bad_file_stops_claims_without_rewriting(world, playback, monkeypa
     world.bucket.after = after
     worker.run(stop, budget, stop_saves=2, check_share=1)
     assert claims == [2] and budget.writes == 1 and len(world.stored) == 1
+    assert world.states == {} and world.finished == 0 and world.projected == []
     assert _value(metric) == before + 1 and _value(worker.STOPPED.labels('check')) == 1
+
+
+def test_failed_check_settles_only_earlier_pieces_without_listing(world, playback, monkeypatch):
+    outcomes = iter(['equal', 'different'])
+    monkeypatch.setattr(go_session_audio, '_read_back', lambda *args: next(outcomes))
+    guard = go_session_audio.SaverGuard(2, 1)
+    assert save_world(guard=guard) == {'stored': 1, 'failed': 1}
+    assert guard.reason == 'check' and guard.stored == 2
+    assert world.states == {KEYS[0]: 'saved'} and world.finished == 0 and world.projected == []
+
+
+@pytest.mark.parametrize('limit', [0, 1])
+def test_read_back_out_of_credit_twice_stops_only_capped_runs(world, playback, monkeypatch, limit):
+    reads = []
+
+    def denied(save, blob, *args):
+        reads.append(blob.generation)
+        raise api.GoAdmissionUnavailable('credit denied')
+
+    monkeypatch.setattr(go_session_audio, '_read_back', denied)
+    guard = go_session_audio.SaverGuard(limit, 1, retry_credit=lambda: True)
+    if limit:
+        assert save_world(guard=guard) == {'failed': 1}
+        assert guard.reason == 'check'
+    else:
+        with pytest.raises(api.GoAdmissionUnavailable):
+            save_world(guard=guard)
+        assert not guard.reason
+    assert reads == [1001, 1001] and guard.stored == 1
+    assert world.states == {} and world.finished == 0 and world.projected == []
+
+
+def test_capped_retry_samples_present_generation_and_rejects_corrupt_bytes(world, playback, monkeypatch):
+    world.chunks = world.chunks[:1]
+    # Simulate a process that wrote the object but died before its check or settlement.
+    with monkeypatch.context() as patch:
+        patch.setattr(go_session_audio, 'random', lambda: (_ for _ in ()).throw(KeyboardInterrupt()))
+        with pytest.raises(KeyboardInterrupt):
+            save_world(guard=go_session_audio.SaverGuard(1, 1))
+    (name,) = playback.payloads
+    playback.payloads[name] += b'!'
+    monkeypatch.setattr(go_session_audio, 'random', lambda: 0.49)
+    guard = go_session_audio.SaverGuard(1, 0.5)
+    assert save_world(guard=guard) == {'failed': 1}
+    assert playback.reads == [name] and guard.reason == 'check' and guard.stored == 0
+    assert world.states == {} and world.finished == 0 and world.projected == []
 
 
 @pytest.mark.parametrize('deleted', [True, False])
