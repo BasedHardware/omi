@@ -245,6 +245,7 @@ jobs:
             .github
             backend
             backend-go/cmd/pushd/testdata
+            backend-go/internal/queue/migrations
             backend-go/parity/port_goldens
             contracts
             scripts
@@ -255,7 +256,7 @@ jobs:
         timeout-minutes: 10
         env:
           TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
-          SPARSE_PATTERNS: .github backend backend-go/cmd/pushd/testdata backend-go/parity/port_goldens contracts scripts
+          SPARSE_PATTERNS: .github backend backend-go/cmd/pushd/testdata backend-go/internal/queue/migrations backend-go/parity/port_goldens contracts scripts
         run: |
           # Ride out a transient github.com outage inside the step ceiling
           # (FC-checkout-retry-window-shorter-than-outage).
@@ -377,7 +378,10 @@ jobs:
           done
 
       - name: Download lifecycle packages
-        timeout-minutes: 4
+        # Slow snapshot downloads can exceed four minutes. After checkout and
+        # recovery (20m), indexes (8m), download (6m) and install (2m), the
+        # 45m job retains 9m for setup and proofs (8m35s in run 52352209767).
+        timeout-minutes: 6
         run: |
           read -ra packages <<< "$LIFECYCLE_PACKAGES"
           sudo apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --download-only --no-remove -y "${packages[@]}"

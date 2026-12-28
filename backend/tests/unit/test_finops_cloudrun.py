@@ -259,6 +259,76 @@ def test_scheduler_args_reject_a_foreign_job_name():
 # ---------------------------------------------------------------- overlap lease
 
 
+@pytest.fixture()
+def retry_entry(monkeypatch):
+    from unittest.mock import Mock
+
+    entry = _load("finops_entry_retry", _FINOPS / "cloudrun_entry.py")
+    monkeypatch.setenv("CLOUD_RUN_EXECUTION", "daily-abc")
+    monkeypatch.setenv("CLOUD_RUN_TASK_INDEX", "0")
+    monkeypatch.setenv("CLOUD_RUN_TASK_ATTEMPT", "0")
+    monkeypatch.setattr(entry.cloudrun, "runtime_identity", lambda: "writer")
+    blob = Mock(generation=41, updated=dt.datetime.now(dt.timezone.utc))
+    monkeypatch.setattr(entry, "lease_blob", lambda date: blob)
+    monkeypatch.setattr(entry, "load_present_days", lambda start, end: set())
+    monkeypatch.setattr(entry, "subprocess_run", Mock(return_value=0))
+
+    # First attempt dies after create. Retry loses create-if-absent.
+    assert entry.acquire_lease("2026-12-26") == 41
+    blob.download_as_text.return_value = blob.upload_from_string.call_args.args[0]
+    blob.upload_from_string.reset_mock()
+    blob.upload_from_string.side_effect = [Exception("412"), None]
+    monkeypatch.setenv("CLOUD_RUN_TASK_ATTEMPT", "1")
+    return entry, blob
+
+
+def test_retry_reclaims_only_the_generation_it_read(retry_entry):
+    entry, blob = retry_entry
+    assert entry.run_one("2026-12-26") == 0
+    blob.download_as_text.assert_called_once_with(if_generation_match=41)
+    write = blob.upload_from_string.call_args
+    assert write.kwargs == {"if_generation_match": 41}
+    assert json.loads(write.args[0])["task_attempt"] == ["daily-abc", "0", 1]
+    entry.subprocess_run.assert_called_once_with("2026-12-26")
+    blob.delete.assert_not_called()
+
+
+@pytest.mark.parametrize("owner", [None, ["daily-xyz", "0", 0], ["daily-abc", "1", 0], ["daily-abc", "0", 1]])
+def test_retry_respects_other_or_unknown_owners(retry_entry, owner):
+    entry, blob = retry_entry
+    blob.download_as_text.return_value = json.dumps({"task_attempt": owner})
+    assert entry.run_one("2026-12-26") == 1
+    assert blob.upload_from_string.call_count == 1
+    entry.subprocess_run.assert_not_called()
+    blob.delete.assert_not_called()
+
+
+def test_retry_losing_generation_race_never_runs_or_deletes(retry_entry):
+    entry, blob = retry_entry
+    blob.upload_from_string.side_effect = Exception("412")
+    assert entry.run_one("2026-12-26") == 1
+    assert blob.upload_from_string.call_count == 2
+    entry.subprocess_run.assert_not_called()
+    blob.delete.assert_not_called()
+
+
+def test_retry_skips_completed_date_before_reclaim(retry_entry, monkeypatch):
+    entry, blob = retry_entry
+    monkeypatch.setattr(entry, "load_present_days", lambda start, end: {start})
+    assert entry.run_one("2026-12-26") == 0
+    blob.download_as_text.assert_not_called()
+    entry.subprocess_run.assert_not_called()
+
+
+def test_child_timeout_releases_only_owned_generation(retry_entry):
+    entry, blob = retry_entry
+    blob.upload_from_string.side_effect = None
+    entry.subprocess_run.side_effect = subprocess.TimeoutExpired("producer", 3600)
+    with pytest.raises(subprocess.TimeoutExpired):
+        entry.run_one("2026-12-26")
+    blob.delete.assert_called_once_with(if_generation_match=41)
+
+
 def test_cloudrun_entry_exposes_identity_and_help_subcommands():
     p = subprocess.run(
         [sys.executable, str(_FINOPS / "cloudrun_entry.py"), "--help"],
@@ -438,6 +508,9 @@ def test_deploy_workflow_updates_the_job_by_a_verified_full_sha_digest(cloudrun)
     assert "exit 1" in script.split('[[ "$label" == "$FULL_SHA" ]]', 1)[1]
     assert 'org.opencontainers.image.revision' in script and 'echo "image=$REPO@$digest"' in script
     deploy = by_name["Deploy to Cloud Run Job"]["run"]
+    assert "--task-timeout=9000s" in deploy
+    assert "--max-retries=1" in deploy
+    assert by_name["Run producer once so a missed settled day is filled"]["timeout-minutes"] >= 300
     assert '--image="${{ steps.digest.outputs.image }}"' in deploy
     assert "--labels=source-sha=${{ steps.image-tag.outputs.full_sha }}" in deploy
     assert "outputs.short_sha }}\" \\" not in deploy.split("--image=")[1].splitlines()[0]

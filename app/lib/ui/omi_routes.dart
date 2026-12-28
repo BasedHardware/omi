@@ -96,6 +96,9 @@ class _OmiCupertinoPageRoute<T> extends CupertinoPageRoute<T> with OmiPaneRoute<
 
   @override
   Object? get paneKey => page?.paneKey;
+
+  @override
+  bool get sideRail => page?.sideRail ?? false;
 }
 
 class _OmiMaterialPageRoute<T> extends MaterialPageRoute<T> with OmiPaneRoute<T> {
@@ -117,4 +120,7 @@ class _OmiMaterialPageRoute<T> extends MaterialPageRoute<T> with OmiPaneRoute<T>
 
   @override
   Object? get paneKey => page?.paneKey;
+
+  @override
+  bool get sideRail => page?.sideRail ?? false;
 }

@@ -240,8 +240,17 @@ jobs:
             --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS > "$STORE_DIR/play"
           google-play bundles list --package-name "$PACKAGE_NAME" \
             --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS --json > "$STORE_DIR/play_bundles"
-          google-play tracks get --track production --package-name "$PACKAGE_NAME" \
-            --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS --json > "$STORE_DIR/play_production"
+          read_production_track() {
+            google-play tracks get --track production --package-name "$PACKAGE_NAME" \
+              --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS --json > "$STORE_DIR/play_production"
+          }
+          # Retry only this lookup. A failed read may have written partial JSON.
+          if ! read_production_track 2> "$STORE_DIR/track_error"; then
+            cat "$STORE_DIR/track_error" >&2
+            grep -Fxq 'The service is currently unavailable.' "$STORE_DIR/track_error" || exit 1
+            sleep 2
+            read_production_track
+          fi
           stores=()
           for store in testflight app_store play play_bundles play_production; do
             stores+=(--rawfile "$store" "$STORE_DIR/$store")

@@ -234,7 +234,7 @@ func (u unit) downloadWindows(ctx context.Context, call apix.Call, req desktopRe
 		return page{}, err
 	}
 	found, outcome := rules.WindowsDownload(l.entries, req.channel)
-	return u.landing(l, found, outcome, rules.Windows, req.channel, rules.WindowsNotice(req.channel, found.Served))
+	return u.landing(l, found, outcome, rules.Windows, req.channel, rules.WindowsNotice(req.channel, found.Served, l.entries))
 }
 
 // feedWire is DesktopWindowsUpdateFeedResponse.

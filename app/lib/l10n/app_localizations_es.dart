@@ -1537,7 +1537,8 @@ class AppLocalizationsEs extends AppLocalizations {
   String get enterApiKey => 'Ingresa tu API Key';
 
   @override
-  String get storedLocallyNeverShared => 'Guardado en este teléfono. Solo se envía a tu proveedor de transcripción.';
+  String get storedLocallyNeverShared =>
+      'La clave de API se guarda en este teléfono y se envía a tu proveedor de transcripción.';
 
   @override
   String get host => 'Host';
@@ -14086,7 +14087,8 @@ class AppLocalizationsEs extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'El resumen también se hizo en este iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Guardas todo en este teléfono, así que no hay resumen.';
+  String get onDeviceWhyNoSummary =>
+      'No hay resumen porque los resúmenes de las transcripciones hechas en el dispositivo están desactivados.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Por qué Omi Cloud hizo este resumen';
@@ -14106,10 +14108,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get onDeviceRedoHint => 'Mejora a Omi Pro para separar a los hablantes y obtener mayor precisión';
 
   @override
-  String get onDeviceKeepEverything => 'Guardar todo en este teléfono';
+  String get onDeviceKeepEverything => 'Omitir resúmenes de transcripciones hechas en el dispositivo';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Solo transcripciones, sin resúmenes';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Las transcripciones hechas en el dispositivo no se resumen automáticamente. Omi puede seguir recibiendo audio de la transcripción en vivo y la sincronización en la nube, y texto cuando chateas, editas o desactivas esta opción.';
 
   @override
   String get onDeviceAfterLiveHours => 'Cuando alcances tu límite';

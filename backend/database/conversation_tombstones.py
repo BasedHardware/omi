@@ -37,6 +37,8 @@ COLLECTION = 'deleted_conversations'
 ERASES_VOICE_SAMPLES = 'erases_voice_samples'
 # The delete checked a recording and no living conversation used it. Its erasure asks again.
 UNUSED_RECORDING = 'recording_unused'
+# On the mark of a merged source: the conversation that had its words, and that its owner deleted.
+ERASED_WITH = 'erased_with'
 # What a card's row says about the recordings it was cut from.
 CARD_FIELDS = (
     'finished_at',
@@ -254,6 +256,13 @@ def _recording_at_delete(rid, recording, conversation_id, row):
     return item
 
 
+def recording_claimants(row):
+    claims = row.get('claims')
+    if claims is not None and not isinstance(claims, list):
+        raise ValueError('unreadable claims')
+    return list(dict.fromkeys(source_list([claim['conversation_id'] for claim in claims or []])))
+
+
 def _tombstone_payload(
     conversation_id: str,
     row: dict,
@@ -274,6 +283,14 @@ def _tombstone_payload(
         **({UNUSED_RECORDING: True} if unused_recording else {}),
         **scope_fields(scope),
     }
+    # The purge can run after removal of the recording. Keep only the identifiers needed to check its use.
+    payload['recording_claimants'] = None
+    try:
+        claimants = recording_claimants(row)
+        if len(claimants) <= 64:
+            payload['recording_claimants'] = claimants
+    except (KeyError, TypeError, ValueError, ConversationDeleteTargetChanged):
+        pass
     try:
         if row.get('status') == 'in_progress' and not external.get('merge_metadata'):
             payload['open_at_delete'] = [
@@ -332,10 +349,7 @@ def _keep_used_recording(
         return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
 
     try:
-        claims = row.get('claims')
-        if not isinstance(claims, (list, type(None))):
-            raise ValueError('unreadable claims')
-        claimants = dict.fromkeys(source_list([claim['conversation_id'] for claim in claims or []]))
+        claimants = dict.fromkeys(recording_claimants(row))
         claimants.pop(conversation_id, None)
         ends = (merge_end(cid, read(cid), read, stop=conversation_id) for cid in claimants)
         used = any(end not in (None, conversation_id) for end in ends)

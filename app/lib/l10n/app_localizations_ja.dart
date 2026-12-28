@@ -1520,7 +1520,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get enterApiKey => 'APIキーを入力';
 
   @override
-  String get storedLocallyNeverShared => 'このスマートフォンに保存されます。文字起こしプロバイダーにのみ送信されます。';
+  String get storedLocallyNeverShared => 'API キーはこのスマートフォンに保存され、ご利用の文字起こしサービスの提供元に送信されます。';
 
   @override
   String get host => 'ホスト';
@@ -13835,7 +13835,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => '要約もこのiPhoneで作成されました。';
 
   @override
-  String get onDeviceWhyNoSummary => 'すべてをこのスマホに保存する設定のため、要約はありません。';
+  String get onDeviceWhyNoSummary => '端末で作成した文字起こしの要約がオフになっているため、要約はありません。';
 
   @override
   String get onDeviceWhyCloudTitle => 'Omi Cloudが要約を作成した理由';
@@ -13854,10 +13854,11 @@ class AppLocalizationsJa extends AppLocalizations {
   String get onDeviceRedoHint => '話者の分離と精度向上のためにOmi Proにアップグレード';
 
   @override
-  String get onDeviceKeepEverything => 'すべてをこのスマホに保存';
+  String get onDeviceKeepEverything => '端末で作成した文字起こしの要約を省略';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => '文字起こしのみ、要約なし';
+  String get onDeviceKeepEverythingSubtitle =>
+      '端末で作成した文字起こしは自動で要約されません。リアルタイム文字起こしやクラウド同期では引き続き音声が、チャットや編集の際、またはこの設定をオフにした後にはテキストが Omi に送信されることがあります。';
 
   @override
   String get onDeviceAfterLiveHours => '上限に達したとき';
