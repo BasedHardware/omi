@@ -176,6 +176,28 @@ def test_a_delete_whose_request_was_lost(monkeypatch, owner, route, finish, scop
     _assert_goes_as_far(monkeypatch, owner, route, finish, scope.value, scope.value)
 
 
+@pytest.mark.parametrize('ran', [False, True])
+@pytest.mark.parametrize(
+    ('narrow', 'owed'),
+    [
+        ('not_by_person', 'everything'),
+        ('conversation', 'everything'),
+        ('with_memories', 'everything'),
+        ('conversation', 'with_memories'),
+    ],
+)
+@pytest.mark.parametrize('older', ['its record says'], indirect=True)
+def test_an_erasure_wider_than_the_record(monkeypatch, owner, route, finish, narrow, owed, ran):
+    """A server from before the field adds the erasure and leaves the record as it is."""
+    with tombstones.defer_batch_purges(owner.uid):
+        tombstones.record_deletion(owner.uid, 'merged', owes=tombstones.DeleteScope(owed))
+    _mark(owner, 'merged').reference.update({tombstones.DELETE_SCOPE: narrow})
+    if ran:
+        assert set(_run_erasures(monkeypatch, route)) == {'erased'}
+        assert not _rows(owner).document('merged').get().exists
+    _assert_goes_as_far(monkeypatch, owner, route, finish, owed, owed)
+
+
 @CASCADES
 def test_a_repeated_erasure_of_a_source_takes_no_more(monkeypatch, owner, route, finish, said, cascade, scope):
     _delete(route, cascade=cascade)

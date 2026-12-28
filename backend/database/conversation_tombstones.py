@@ -686,25 +686,29 @@ def recorded_scope(client: Any, uid: str, *marker_ids: str) -> Optional[str]:
 
 
 def owner_scope(uid: str, conversation_id: str, *, firestore_client: Any = None) -> Optional[DeleteScope]:
-    """What the owner's delete of this conversation covers: as its record says, or else by the erasure it still owes.
+    """What the owner's delete of this conversation covers: the wider of what its record says and what it still owes.
 
-    Once a full one is done, an older record can still show it: only the app's cascade takes the voice samples.
-    None if neither tells, or if no person deleted it.
+    A server from before ``DELETE_SCOPE`` can add an erasure and leave the record as it is. Once a full one is done,
+    an older record can still show it: only the app's cascade takes the voice samples.
+    None if nothing tells, or if no person deleted it.
     """
     from database.conversation_batch_purge_jobs import erasure_job_ref
 
     client = firestore_client if firestore_client is not None else _client.get_firestore_client()
     ref = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
     mark = ref.get().to_dict() or {}
-    if (said := mark.get(DELETE_SCOPE)) in SCOPES:
-        return next((scope for scope in DeleteScope if scope.value == said), None)
+    said = next((scope for scope in DeleteScope if scope.value == mark.get(DELETE_SCOPE)), None)
+    if said is DeleteScope.EVERYTHING:
+        return said
     if mark.get(ERASES_VOICE_SAMPLES) is True or (mark.get('owner_delete') or {}).get('cascade') is True:
         return DeleteScope.EVERYTHING
     if erasure_job_ref(client, uid, conversation_id).get().exists:
         return DeleteScope.EVERYTHING
+    if said is DeleteScope.WITH_MEMORIES:
+        return said
     partial = erasure_job_ref(client, uid, conversation_id, collection=DeleteScope.CONVERSATION.collection).get()
     if not partial.exists:
-        return None
+        return said
     retracts = (partial.to_dict() or {}).get('retract_memories') is True
     return DeleteScope.WITH_MEMORIES if retracts else DeleteScope.CONVERSATION
 

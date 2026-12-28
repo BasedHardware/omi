@@ -4,9 +4,11 @@ from unittest.mock import Mock
 
 from fastapi import BackgroundTasks, Request
 from google.cloud import firestore
+from google.cloud.firestore_v1 import DocumentReference
 import pytest
 
 from database import conversation_tombstones as tomb, legal_holds, merged_sources
+from database.conversation_batch_purge_jobs import erasure_job_ref
 from routers import conversations as api, developer
 from tests.integration.test_merge_own_audio_firestore import world  # noqa: F401
 from tests.integration.test_voice_delete_sources_firestore import samples  # noqa: F401
@@ -110,6 +112,37 @@ def test_an_upload_hidden_later_says_what_its_delete_said(account, markers):
     follows = [f'm{number}' for number in range(len(markers))]
     tomb.accept_deletion(w.uid, 'card', legal_hold_deferred=True, arm_erasure=False, follows=[*follows, 'absent'])
     assert said() == (None if None in markers else markers[-1])
+
+
+NARROW = ('not_by_person', 'conversation', 'with_memories')
+
+
+@pytest.mark.parametrize(
+    ('recorded', 'owed', 'scope', 'reads'),
+    [
+        *((narrow, 'everything', 'everything', 2) for narrow in (None, *NARROW)),
+        *((narrow, 'with_memories', 'with_memories', 3) for narrow in (None, *NARROW[:2])),
+        *((narrow, 'conversation', 'conversation', 3) for narrow in (None, *NARROW[:2])),
+        ('with_memories', 'conversation', 'with_memories', 2),
+        ('everything', 'conversation', 'everything', 1),
+        ('everything', None, 'everything', 1),
+        ('with_memories', None, 'with_memories', 2),
+        ('conversation', None, 'conversation', 3),
+        ('not_by_person', None, None, 3),
+        (None, None, None, 3),
+    ],
+)
+def test_the_wider_of_the_record_and_the_erasure_it_owes(account, monkeypatch, recorded, owed, scope, reads):
+    w, _ = account
+    user = w.documents.parent
+    user.collection(tomb.COLLECTION).document('card').set({'delete_scope': recorded} if recorded else {})
+    if owed:
+        job = erasure_job_ref(user._client, w.uid, 'card', collection=tomb.DeleteScope(owed).collection)
+        job.set({'retract_memories': True} if owed == 'with_memories' else {})
+    read, seen = DocumentReference.get, []
+    monkeypatch.setattr(DocumentReference, 'get', lambda ref, *a, **k: seen.append(ref.path) or read(ref, *a, **k))
+    found = tomb.owner_scope(w.uid, 'card', firestore_client=user._client)
+    assert (found.value if found else None, len(seen)) == (scope, reads)
 
 
 def test_a_mark_that_no_person_asked_for(account):
