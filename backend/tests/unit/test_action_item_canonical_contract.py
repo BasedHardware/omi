@@ -172,7 +172,8 @@ def test_database_write_projection_defaults_canonical_fields_without_losing_comp
 
 def test_apple_sync_batch_preserves_omitted_canonical_fields(monkeypatch):
     document_ref = MagicMock()
-    document_ref.get.return_value = MagicMock(exists=True, to_dict=lambda: {'description': 'Existing'})
+    document_ref.id = 'task-1'
+    document_ref.get.return_value = MagicMock(id='task-1', exists=True, to_dict=lambda: {'description': 'Existing'})
     action_items = MagicMock()
     action_items.document.return_value = document_ref
     user_ref = MagicMock()
@@ -181,6 +182,7 @@ def test_apple_sync_batch_preserves_omitted_canonical_fields(monkeypatch):
     users.document.return_value = user_ref
     fake_db = MagicMock()
     fake_db.collection.return_value = users
+    fake_db.get_all.side_effect = lambda refs, transaction=None: [ref.get(transaction=transaction) for ref in refs]
 
     class _FakeTransaction:
         _read_only, _max_attempts, _id = False, 5, b'tx'

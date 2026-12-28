@@ -1693,17 +1693,77 @@ class FirestoreActionItems:
                 self._post_commit(lambda: _purge_proactivity_source(uid, action_item_id))
         return changed
 
+    def _update_live_documents_in_transaction(
+        self,
+        entries: List[Tuple[str, Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]]],
+        *,
+        chunk_size: int,
+        operation_name: str,
+    ) -> Tuple[List[Tuple[str, Dict[str, Any]]], List[str]]:
+        """Batch-read and update live documents in chunked transactions, treating missing/hidden docs as missing."""
+        if not entries:
+            return ([], [])
+        if self.transaction is not None:
+            self._check_bulk_transaction_budget(len(entries))
+        action_items_ref = self.client.collection('users').document(self.space_id).collection(action_items_collection)
+        updated: List[Tuple[str, Dict[str, Any]]] = []
+        missing_ids: List[str] = []
+        for start in range(0, len(entries), chunk_size):
+            chunk = entries[start : start + chunk_size]
+            refs_by_id = {
+                doc_id: action_items_ref.document(doc_id) for doc_id in dict.fromkeys(doc_id for doc_id, _ in chunk)
+            }
+            refs = list(refs_by_id.values())
+
+            @firestore.transactional
+            def apply(write_transaction):
+                snapshots = {snap.id: snap for snap in self.client.get_all(refs, transaction=write_transaction)}
+                current_by_id: Dict[str, Dict[str, Any]] = {}
+                staged_writes: Dict[str, Tuple[Any, Dict[str, Any]]] = {}
+                chunk_updated: List[Tuple[str, Dict[str, Any]]] = []
+                chunk_missing: List[str] = []
+                for doc_id, build_payload in chunk:
+                    current = current_by_id.get(doc_id)
+                    if current is None:
+                        snapshot = snapshots.get(doc_id)
+                        if snapshot is None or not snapshot.exists:
+                            chunk_missing.append(doc_id)
+                            continue
+                        current = typed_doc(snapshot)
+                        if _is_hidden_action_item(current):
+                            chunk_missing.append(doc_id)
+                            continue
+                        current_by_id[doc_id] = current
+                    payload = build_payload(current)
+                    if payload is None:
+                        continue
+                    current.update(payload)
+                    if doc_id in staged_writes:
+                        staged_writes[doc_id][1].update(payload)
+                    else:
+                        staged_writes[doc_id] = (refs_by_id[doc_id], dict(payload))
+                    chunk_updated.append((doc_id, payload))
+                for doc_ref, payload in staged_writes.values():
+                    self._transaction_write(write_transaction, 'update', doc_ref, payload)
+                return (chunk_updated, chunk_missing)
+
+            chunk_updated, chunk_missing = self._run_contention(
+                self.client.transaction, apply, operation_name=operation_name
+            )
+            updated.extend(chunk_updated)
+            missing_ids.extend(chunk_missing)
+        return (updated, missing_ids)
+
     def update_documents(self, items: Iterable[_BatchUpdateEntry]) -> BatchMutationResult:
         uid = self.space_id
-        '\n\n        Missing IDs are returned explicitly. Each document update is applied\n        independently so a concurrent delete cannot make Firestore reject an entire\n        mutation after an earlier existence pre-read succeeded.\n        '
+        '\n\n        Missing IDs are returned explicitly. Live documents are read and\n        updated atomically in chunked transactions.\n        '
         result = BatchMutationResult()
-        if not items:
+        entries = list(items)
+        if not entries:
             return result
-        user_ref = self.client.collection('users').document(uid)
-        action_items_ref = user_ref.collection(action_items_collection)
         now = datetime.now(timezone.utc)
-        for item in items:
-            doc_ref = action_items_ref.document(item.id)
+        pending: List[Tuple[str, Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]]] = []
+        for item in entries:
             update_data: Dict[str, Any] = {'updated_at': now}
             if item.sort_order is not None:
                 update_data['sort_order'] = item.sort_order
@@ -1712,15 +1772,12 @@ class FirestoreActionItems:
             if len(update_data) == 1:
                 result.noop_ids.append(item.id)
                 continue
-            _, found = self._update_live_document_in_transaction(
-                doc_ref,
-                lambda _current, _tx, patch=update_data: patch,
-                operation_name='action_item_batch_update',
-            )
-            if not found:
-                result.missing_ids.append(item.id)
-                continue
-            result.updated_ids.append(item.id)
+            pending.append((item.id, lambda _current, patch=update_data: patch))
+        updated, missing_ids = self._update_live_documents_in_transaction(
+            pending, chunk_size=500, operation_name='action_item_batch_update'
+        )
+        result.updated_ids = [doc_id for doc_id, _ in updated]
+        result.missing_ids = missing_ids
         if result.updated_ids:
             self._post_commit(lambda: bump_action_items_list_version(uid))
         return result
@@ -1868,39 +1925,35 @@ class FirestoreActionItems:
 
     def sync_update_documents(self, updates: List[Dict[str, Any]]) -> BatchMutationResult:
         uid = self.space_id
-        '\n        Batch update action items during reminders sync.\n\n        Missing IDs are returned explicitly; each document update is applied\n        independently so a concurrent delete cannot fail the whole request after an\n        existence pre-read. Callers should use only updated_ids for downstream\n        vector/cache work.\n        '
+        '\n        Batch update action items during reminders sync.\n\n        Missing IDs are returned explicitly; live documents are read and\n        updated atomically in chunked transactions. Callers should use only\n        updated_ids for downstream vector/cache work.\n        '
         result = BatchMutationResult()
         if not updates:
             return result
-        user_ref = self.client.collection('users').document(uid)
-        action_items_ref = user_ref.collection(action_items_collection)
         now = datetime.now(timezone.utc)
+        pending: List[Tuple[str, Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]]] = []
         for entry in updates:
-            doc_ref = action_items_ref.document(entry['id'])
             update_data = _prepare_action_item_for_write(entry['data'], partial=True)
             update_data['updated_at'] = now
             if update_data.get('exported') is True:
                 update_data['sync_requested'] = False
 
-            def build_payload(
-                current: Dict[str, Any], _tx: Any, base_patch: Dict[str, Any] = update_data
-            ) -> Dict[str, Any]:
+            def build_payload(current: Dict[str, Any], base_patch: Dict[str, Any] = update_data) -> Dict[str, Any]:
                 payload = dict(base_patch)
                 if payload.get('completed') is True and current.get('completed') is True:
                     payload['completed_at'] = current.get('completed_at')
                 return payload
 
-            _, found = self._update_live_document_in_transaction(
-                doc_ref, build_payload, operation_name='action_item_sync_update'
-            )
-            if not found:
-                result.missing_ids.append(entry['id'])
-                continue
-            result.updated_ids.append(entry['id'])
-            if update_data.get('completed') is True:
-                self._post_commit(lambda item_id=entry['id']: _record_followup_completion(uid, item_id))
+            pending.append((entry['id'], build_payload))
+        updated, missing_ids = self._update_live_documents_in_transaction(
+            pending, chunk_size=100, operation_name='action_item_sync_update'
+        )
+        result.missing_ids = missing_ids
+        for item_id, payload in updated:
+            result.updated_ids.append(item_id)
+            if payload.get('completed') is True:
+                self._post_commit(lambda item_id=item_id: _record_followup_completion(uid, item_id))
             self._post_commit(
-                lambda item_id=entry['id'], done=update_data.get('completed'): mirror_completion_to_conversation(
+                lambda item_id=item_id, done=payload.get('completed'): mirror_completion_to_conversation(
                     uid, item_id, done
                 )
             )

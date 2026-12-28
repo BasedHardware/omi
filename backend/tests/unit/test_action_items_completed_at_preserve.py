@@ -55,7 +55,9 @@ def _install_fake_db_existing(monkeypatch, existing_completed, existing_complete
     writes = []
 
     doc_ref = MagicMock()
+    doc_ref.id = ITEM_ID
     doc_ref.get.return_value = SimpleNamespace(
+        id=ITEM_ID,
         exists=True,
         to_dict=lambda: {"completed": existing_completed, "completed_at": existing_completed_at},
     )
@@ -70,6 +72,11 @@ def _install_fake_db_existing(monkeypatch, existing_completed, existing_complete
     fake_db = MagicMock()
     fake_db.collection.return_value = users
     fake_db.transaction.side_effect = _FakeTransaction
+    fake_db.get_all.side_effect = lambda refs, transaction=None: [
+        SimpleNamespace(id=ref.id, exists=snap.exists, to_dict=snap.to_dict, reference=ref)
+        for ref in refs
+        for snap in [ref.get(transaction=transaction)]
+    ]
 
     monkeypatch.setattr(action_items_db, "db", fake_db)
     monkeypatch.setattr(action_items_db, "bump_action_items_list_version", lambda uid: None)

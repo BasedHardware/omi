@@ -192,11 +192,28 @@ class TestBatchUpdateTombstoneGuard:
         assert result.updated_ids == ['live']
         assert result.missing_ids == ['deleted', 'hidden', 'suppressed', 'quarantined', 'absent']
         assert result.noop_ids == ['deleted-noop']
+        assert len(client.transactions) == 1
+        assert len(client.transactions[0].updates) == 1
         assert client.rows[_task_path('live')]['sort_order'] == 10
         assert client.rows[_task_path('deleted')]['sort_order'] == 2
         assert client.rows[_task_path('hidden')]['sort_order'] == 3
         assert client.rows[_task_path('suppressed')]['sort_order'] == 4
         assert client.rows[_task_path('quarantined')]['sort_order'] == 5
+
+    def test_update_documents_chunks_at_500_per_transaction(self, monkeypatch):
+        rows = {_task_path(f't-{i}'): {'description': f'Task {i}', 'sort_order': i} for i in range(501)}
+        client = StrictFirestore(rows)
+        monkeypatch.setattr(action_items_db, 'db', client)
+
+        entries = [SimpleNamespace(id=f't-{i}', sort_order=i + 1000, indent_level=None) for i in range(501)]
+        result = action_items_db.batch_update_action_items(UID, entries)
+
+        assert len(result.updated_ids) == 501
+        assert result.missing_ids == []
+        assert result.noop_ids == []
+        assert len(client.transactions) == 2
+        assert len(client.transactions[0].updates) == 500
+        assert len(client.transactions[1].updates) == 1
 
     def test_sync_update_documents_treats_deleted_and_hidden_as_missing(self, monkeypatch):
         client = StrictFirestore(
@@ -236,12 +253,41 @@ class TestBatchUpdateTombstoneGuard:
             'quarantined',
             'absent',
         ]
+        assert len(client.transactions) == 1
+        assert len(client.transactions[0].updates) == 1
         assert client.rows[_task_path('live')]['exported'] is True
         assert 'exported' not in client.rows[_task_path('deleted-export')]
         assert client.rows[_task_path('deleted-complete')]['completed'] is False
         assert client.rows[_task_path('hidden')]['description'] == 'Hidden'
         action_items_db._record_followup_completion.assert_not_called()
         action_items_db.mirror_completion_to_conversation.assert_called_once_with(UID, 'live', None)
+
+    def test_sync_update_documents_chunks_at_100_and_all_hidden_writes_nothing(self, monkeypatch):
+        rows = {_task_path(f's-{i}'): {'description': f'Sync {i}', 'completed': False} for i in range(101)}
+        client = StrictFirestore(rows)
+        monkeypatch.setattr(action_items_db, 'db', client)
+
+        updates = [{'id': f's-{i}', 'data': {'exported': True}} for i in range(101)]
+        result = action_items_db.batch_sync_update_action_items(UID, updates)
+
+        assert len(result.updated_ids) == 101
+        assert result.missing_ids == []
+        assert len(client.transactions) == 2
+        assert len(client.transactions[0].updates) == 100
+        assert len(client.transactions[1].updates) == 1
+
+        hidden_client = StrictFirestore({_task_path('h-1'): {'description': 'Hidden', 'deleted': True}})
+        monkeypatch.setattr(action_items_db, 'db', hidden_client)
+        action_items_db.bump_action_items_list_version.reset_mock()
+        hidden_result = action_items_db.batch_sync_update_action_items(
+            UID, [{'id': 'h-1', 'data': {'description': 'Zombie'}}]
+        )
+        assert hidden_result.updated_ids == []
+        assert hidden_result.missing_ids == ['h-1']
+        assert len(hidden_client.transactions) == 1
+        assert hidden_client.transactions[0].updates == []
+        assert hidden_client.transactions[0].has_written is False
+        action_items_db.bump_action_items_list_version.assert_not_called()
 
 
 class TestRouterConcurrentTombstoneReturns404Not500:
