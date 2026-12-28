@@ -337,7 +337,8 @@ k exec "$pod" -c saver -- python -c 'import os, signal; os.kill(1, signal.SIGUSR
 ```
 
 Check that claims advance after the initial minute. Expect `omi_go_audio_saver_stopped{reason="saves"}` at 200 new files. Check `omi_go_session_audio_checked_total`
-by outcome. This count includes matching existing files, so it can exceed 200. Investigate any `different`,
+by outcome. Capped runs also sample matching existing files, because an earlier run may have stopped before
+checking them, so this count can exceed 200. The default share is 0.01; a cap of 0 means no cap. Investigate any `different`,
 `missing` or `unreadable`. If the capped saver cannot get read credit after retrying, it reports `unreadable`
 and stops with reason `check`. `gone` means deletion or sync off.
 A stopped Deployment stays ready and idle until SIGTERM. On replacement, leave the process disarmed and reconcile the prior count.
