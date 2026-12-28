@@ -85,6 +85,57 @@ def test_scripted_cleanup_corpus_verifies_applies_and_undoes(runtime, kind, fiel
     assert runtime.rows[('users', UID, *operation.target.split('/'))] == original
 
 
+@pytest.mark.parametrize('phase', ['stage', 'suggest'])
+def test_unverified_pair_rejects_only_one_edit_in_the_nightly_pass(runtime, monkeypatch, phase):
+    from database import review_people
+    from tests.unit.test_dream_cleanup_edits import person_merge_records, person_merge, edit
+
+    person_merge_records(runtime)
+    monkeypatch.setattr(dream_agent, 'auto_apply_kinds', lambda uid: set())
+    rejected = []
+
+    def invalid_pair(*args, **kwargs):
+        rejected.append(phase)
+        raise review_people.UnverifiedPair('Person redirect changed')
+
+    if phase == 'stage':
+        monkeypatch.setattr(review_people, 'markers', invalid_pair)
+    proposed = False
+
+    async def model(uid, lane, mount, messages):
+        nonlocal proposed
+        if lane == MAIN_LANE:
+            if proposed:
+                return tool_turn([call('finish', {'summary': 'Synthetic edits'}, 4)])
+            proposed = True
+            operations = [
+                person_merge().model_copy(update={'value': 5}),
+                edit('set_language', before='xx', after='en').model_copy(update={'value': 4}),
+            ]
+            return tool_turn(
+                [
+                    call('propose_edit', {'edit': operation.model_dump(mode='json')}, i)
+                    for i, operation in enumerate(operations, 1)
+                ]
+            )
+        if phase == 'suggest':
+            monkeypatch.setattr(review_people, 'markers', invalid_pair)
+        batch = json.loads(messages[-1]['content'].split('\n', 1)[1])
+        return Turn(
+            tokens=10,
+            value=VerificationBatch(
+                decisions=[Verification(id=row['id'], agree=True, reason='Synthetic evidence') for row in batch]
+            ),
+        )
+
+    report = asyncio.run(dream_agent.run_pass(UID, turn=model))
+    assert rejected == [phase]
+    outcomes = [(row['kind'], row['status']) for row in report['outcomes']]
+    assert outcomes == ([('merge_people', 'invalid_evidence')] if phase == 'suggest' else []) + [
+        ('set_language', 'suggested')
+    ]
+
+
 @pytest.mark.parametrize('kind', ['merge_people', 'vocabulary'])
 def test_scripted_split_person_and_vocabulary_corpus(runtime, kind):
     from tests.unit.test_dream_cleanup_edits import person_merge_records, person_merge

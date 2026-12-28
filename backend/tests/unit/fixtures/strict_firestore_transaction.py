@@ -511,6 +511,7 @@ class StrictFirestoreDocument:
                 ],
                 # speech_profile_deletion: whether a merge has taken its source over.
                 ['deleted', 'transcript_corrections_moved_to'],
+                ['merged_entity_ids', 'redirect_entity_id'],
                 *_EARLY_RECORDING_FIELDS,
             ):
                 raise UnsupportedFirestoreOperationError(
@@ -1092,6 +1093,7 @@ class StrictFirestore:
             ['folder_id'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],
+            ['merged_entity_ids', 'redirect_entity_id'],
             ['id'],
             _CUT_FIELDS,
             *_EARLY_RECORDING_FIELDS,

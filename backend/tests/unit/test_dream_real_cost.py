@@ -197,7 +197,8 @@ def test_allowlist_gates_schedule_and_manual(runtime, store, monkeypatch):
 class _Doc:
     exists = False
 
-    def get(self):
+    def get(self, *, transaction=None):
+        assert transaction is None
         return self
 
     def to_dict(self):

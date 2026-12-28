@@ -119,7 +119,18 @@ def enqueue_review_proposal(
         assert_active(uid, tx)
         budget = (budget_ref.get(transaction=tx).to_dict() or {}) if is_agent or dream_run_id else {}
         current = decode_doc(uid, ref.get(transaction=tx).to_dict()) or {}
-        if marker is not None and marker.get(transaction=tx).exists:
+        proposal = item.agent_proposal if isinstance(item, ReviewItemV2) else None
+        operation = (proposal.operation or proposal.edit) if proposal else None
+        if operation and operation.kind == 'merge_people':
+            from database.review_changes import agent_change_allowed
+
+            if (
+                not edit_key
+                or not source
+                or not agent_change_allowed(uid, edit_key, operation, source.get('records'), tx=tx)
+            ):
+                return 'suppressed'
+        elif marker is not None and marker.get(transaction=tx).exists:
             return 'suppressed'
         if current.get('status') == 'resolved' or current.get('evidence_version') == evidence_version:
             return 'already_suggested'
@@ -344,6 +355,7 @@ def release_failed_answer(uid: str, item_id: str) -> None:
 
 
 _CONTENT_FIELDS = {
+    'lifted_people_keys',
     'item',
     'source',
     'change',

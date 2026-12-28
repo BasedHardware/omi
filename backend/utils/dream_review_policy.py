@@ -30,7 +30,7 @@ def suggest_edit(uid, edit, records, *, run_id=None):
         raise ValueError('Dream-private capability cannot be offered in Review')
     validate_edit(edit, records)
     key = edit_key(edit, records)
-    if not review_changes.agent_change_allowed(uid, key):
+    if not review_changes.agent_change_allowed(uid, key, edit, records):
         return 'suppressed'
     refs = {base_ref(ref) for ref in [edit.target, *edit.evidence, *([edit.other] if edit.other else [])]}
     source: dict[str, Any] = {'records': {ref: records[ref] for ref in refs}, 'edit_key': key, 'auxiliary': {}}

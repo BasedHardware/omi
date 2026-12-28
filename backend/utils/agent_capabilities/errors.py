@@ -11,6 +11,7 @@ TRANSCRIPT_EDIT_HTTP_ERRORS = {
 }
 
 CONFLICT_CODES = {
+    'These groups are too large to merge at once. Undo a recent merge before trying again.': 'agent_people_merge_limit',
     'Dream memory changed': 'agent_memory_changed',
     'Dream task changed': 'agent_task_changed',
     'Dream task generation changed': 'agent_generation_changed',
@@ -96,6 +97,7 @@ def actionable(error):
     fields = {
         'agent_argument_budget': ('arguments', 'At most 32768 argument bytes'),
         'agent_invalid_arguments': ('arguments', 'A JSON object matching the tool schema'),
+        'agent_people_merge_limit': ('target', 'Undo a recent merge before combining these large groups.'),
         'agent_unknown_tool': ('function.name', 'search/read/propose_edit/ask/learn_term/finish'),
         'agent_invalid_target': ('target', 'A fully read owner collection/id ref with its exact segment id'),
         'agent_invalid_spelling': ('before', 'An exact nonempty term of at most 50 characters and its correction'),

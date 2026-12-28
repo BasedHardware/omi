@@ -25,6 +25,7 @@ from database import (
     memory_ledger,
     transcript_pointer,
     review_memory_hygiene,
+    review_people,
     review_queries,
     review_store as store,
 )
@@ -81,13 +82,21 @@ def _mirror_completion(uid: str, edits: list[dict], state: str) -> None:
             )
 
 
-def agent_change_allowed(uid: str, edit_key: str) -> bool:
+def agent_change_allowed(uid: str, edit_key: str, edit=None, records=None, *, tx=None) -> bool:
     """Dream MUST check this key before planning an edit; record also enforces it."""
+    pair = review_people.pair_for(edit, records)
+    if pair is not None:
+        pair_keys = review_people.keys(pair)
+        if not pair_keys or review_people.markers(uid, pair, tx=tx):
+            return False
+        if edit_key in pair_keys:
+            return True
     keys = [edit_key]
     if edit_key.startswith('agent:'):
         keys.append('dream:' + edit_key.removeprefix('agent:'))
     return not any(
-        store.user(uid).collection('review_do_not_redo').document(store.safe_id(key)).get().exists for key in keys
+        store.user(uid).collection('review_do_not_redo').document(store.safe_id(key)).get(transaction=tx).exists
+        for key in keys
     )
 
 
@@ -109,6 +118,7 @@ def record_agent_change(
     expected_documents: dict | None = None,
     expected_records: dict | None = None,
     entity_merge: tuple[str, str] | None = None,
+    owner_merge: bool = False,
     exact_undo: bool = False,
     witness_records: dict | None = None,
 ) -> ReviewChange:
@@ -149,7 +159,6 @@ def record_agent_change(
 
     def build(tx):
         existing = store.decode_doc(uid, ref.get(transaction=tx).to_dict())
-        blocked = marker.get(transaction=tx).exists
         snapshots = [(e, store.user(uid).collection(e.collection).document(e.document_id)) for e in edits]
         rows = [(e, r, r.get(transaction=tx).to_dict()) for e, r in snapshots]
         if existing:
@@ -157,7 +166,16 @@ def record_agent_change(
                 raise store.ReviewConflict('Change identity conflict')
             result.update(existing)
             raise _Unchanged
-        if blocked and not store.is_user_request(uid):
+        roots = {edit.document_id: data for edit, _, data in rows if edit.collection == 'knowledge_nodes' and data}
+        pair_keys = review_people.keys(entity_merge)
+        explicit_merge = owner_merge and store.is_user_request(uid)
+        pair_markers = review_people.markers(uid, entity_merge, tx=tx, roots=roots, explicit=explicit_merge)
+        if pair_markers and not explicit_merge:
+            raise store.ReviewConflict('People merge was undone by the user')
+        if edit_key in pair_keys:
+            if edit_key in pair_markers and not (pair_markers[edit_key].to_dict() or {}).get('change_id'):
+                raise store.ReviewConflict('Agent edit is suppressed')
+        elif marker.get(transaction=tx).exists and not store.is_user_request(uid):
             raise store.ReviewConflict('Agent edit was undone by the user')
         store.validate_records(uid, tx, expected_records)
         records = []
@@ -191,6 +209,8 @@ def record_agent_change(
             'edits': records,
             'entity_merge': list(entity_merge) if entity_merge else None,
         }
+        if pair_markers:
+            journal['lifted_people_keys'] = sorted(pair_markers)
         if exact_undo:
             journal.update(
                 review_exact_undo.journal_fences(edits, rows, expected_records, witnesses=witness_records, uid=uid)
@@ -211,6 +231,9 @@ def record_agent_change(
                 if edit.collection == 'people':
                     bump_people_generation(transaction, target)
             transaction.set(ref, store.encode_doc(uid, journal))
+            if explicit_merge:
+                for previous in pair_markers.values():
+                    transaction.delete(previous.reference)
 
         return {'mutations': mutations, 'projection_writer': write}
 
@@ -242,7 +265,14 @@ def record_agent_change(
 
 
 def merge_review_entities(
-    uid: str, change: ReviewChange, left: str, right: str, *, edit_key: str, expected_records: dict | None = None
+    uid: str,
+    change: ReviewChange,
+    left: str,
+    right: str,
+    *,
+    edit_key: str,
+    expected_records: dict | None = None,
+    owner_merge: bool = False,
 ) -> ReviewChange:
     """Use the existing merge mutation, keeping the secondary as a redirect for facts/edges.
 
@@ -328,6 +358,7 @@ def merge_review_entities(
         ],
         edit_key=edit_key,
         entity_merge=(left, right),
+        owner_merge=owner_merge,
         expected_documents={left: a, right: b},
         expected_records=fences,
     )
@@ -471,6 +502,18 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
         change = dict(data['change'], undone=undone)
         result['change'] = change
         merge = data.get('entity_merge')
+        pair_keys = review_people.keys(merge)
+        clear = {}
+        update: dict[str, Any] = {'change': change}
+        if merge is not None and pair_keys:
+            roots = {target.id: current for collection, target, _, current in rows if collection == 'knowledge_nodes'}
+            # A newer merge may own the earlier blocks for this whole group.
+            # Undo it first, even if it changed only the survivor's redirect.
+            if undone and (merge[0] not in roots or roots[merge[0]].get('redirect_entity_id')):
+                raise store.ReviewConflict('Undo the newer people merge first')
+            if not undone:
+                clear = review_people.markers(uid, merge, tx=tx, roots=roots, explicit=True)
+                update['lifted_people_keys'] = sorted(clear)
         mutations = [memory_ledger.mutation('undo_agent_edit' if undone else 'redo_agent_edit', change_id=change_id)]
         if merge:
             if undone:
@@ -496,10 +539,16 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
                     transaction.set(target, exact_restores[identity])
                 else:
                     transaction.update(target, patch)
-            transaction.update(ref, store.encode_doc(uid, {'change': change}))
+            transaction.update(ref, store.encode_doc(uid, update))
             if undone:
-                marker = store.user(uid).collection('review_do_not_redo').document(store.safe_id(data['edit_key']))
-                transaction.set(marker, {'edit_key': data['edit_key'], 'change_id': change_id, 'created_at': now})
+                # A later split can separate the groups again. Restore just the
+                # decisions this merge lifted, alongside its own request and pair.
+                lifted = data.get('lifted_people_keys', []) if pair_keys else []
+                for key in dict.fromkeys((data['edit_key'], *pair_keys[:1], *lifted)):
+                    marker = store.user(uid).collection('review_do_not_redo').document(store.safe_id(key))
+                    transaction.set(marker, {'edit_key': key, 'change_id': change_id, 'created_at': now})
+            for previous in clear.values():
+                transaction.delete(previous.reference)
 
         return {'mutations': mutations, 'projection_writer': write}
 
