@@ -706,11 +706,14 @@ def owner_scope(uid: str, conversation_id: str, *, firestore_client: Any = None)
     an older record can still show it: only the app's cascade takes the voice samples.
     None if nothing tells, or if no person deleted it.
     """
-    from database.conversation_batch_purge_jobs import erasure_job_ref
-
     client = firestore_client if firestore_client is not None else _client.get_firestore_client()
     ref = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
-    mark = ref.get().to_dict() or {}
+    return _scope_of(client, uid, conversation_id, ref.get().to_dict() or {})
+
+
+def _scope_of(client: Any, uid: str, conversation_id: str, mark: dict) -> Optional[DeleteScope]:
+    from database.conversation_batch_purge_jobs import erasure_job_ref
+
     said = next((scope for scope in DeleteScope if scope.value == mark.get(DELETE_SCOPE)), None)
     if said is DeleteScope.EVERYTHING:
         return said
@@ -725,6 +728,20 @@ def owner_scope(uid: str, conversation_id: str, *, firestore_client: Any = None)
         return said
     retracts = (partial.to_dict() or {}).get('retract_memories') is True
     return DeleteScope.WITH_MEMORIES if retracts else DeleteScope.CONVERSATION
+
+
+def adds_to_delete(uid: str, conversation_id: str, scope: DeleteScope, *, firestore_client: Any = None) -> bool:
+    """Whether a delete of this scope covers more than the one that is on record. A merge's removal is no delete."""
+    client = firestore_client if firestore_client is not None else _client.get_firestore_client()
+    mark = deletion_of(client, uid, conversation_id)
+    if mark is None:
+        return False
+    known = _scope_of(client, uid, conversation_id, mark)
+    if known is None:  # An old mark of a merge looks like that of a delete, unless it has one of these.
+        from database.go_conversation_purge import ERASED_WITH
+
+        return any(field in mark for field in (ERASES_VOICE_SAMPLES, ERASED_WITH, 'erasure_armed'))
+    return SCOPES.index(scope.value) > SCOPES.index(known.value)
 
 
 def check_delete_replay(

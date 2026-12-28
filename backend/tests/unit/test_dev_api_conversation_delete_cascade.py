@@ -649,6 +649,7 @@ def test_dev_delete_cascade_hold_between_gates_and_retry_after_release(monkeypat
         monkeypatch,
         [
             (conversations_db, 'get_conversation', visible_get_conversation),
+            ('utils.conversations.wider_delete.adds', lambda *args: False),
             ('database.legal_holds.destructive_operation_gate', gate_with_hold),
             ('utils.other.storage.delete_privacy_conversation_audio', mock_audio),
             ('utils.screen_frames.store.delete_conversation_screen_frames', mock_frames),

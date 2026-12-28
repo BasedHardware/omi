@@ -105,6 +105,17 @@ class _Collection:
     def document(self, document_id):
         return _Ref(self.client, f'{self.path}/{document_id}')
 
+    def where(self, *, filter):
+        assert filter.op_string == '=='
+        with self.client.lock:
+            rows = {path: dict(row) for path, row in self.client.docs.items() if path.rsplit('/', 1)[0] == self.path}
+        found = [
+            _Snapshot(row, _Ref(self.client, path))
+            for path, row in rows.items()
+            if row.get(filter.field_path) == filter.value
+        ]
+        return SimpleNamespace(select=lambda _fields: SimpleNamespace(stream=lambda: iter(found)))
+
 
 class _Transaction:
     def __init__(self, client):
