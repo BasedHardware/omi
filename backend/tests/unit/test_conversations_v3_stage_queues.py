@@ -602,7 +602,7 @@ async def test_sweep_origin_follows_the_builder_and_summary_but_never_the_next_r
         return 'committed'
 
     monkeypatch.setattr(service, 'reconcile', reconcile)
-    prepare = Mock(return_value=True)
+    prepare = MagicMock(return_value=True)
     monkeypatch.setattr(writers, 'prepare_sweep_summary', prepare)
     await route.reconcile(route.ReconcileRequest(**payload), request_, _retry=0)
     assert prepare.call_count == 2
@@ -659,11 +659,13 @@ class SweepQuery(StrictFirestore):
 async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(
     monkeypatch, inline, tasks, reclaim, retirement_fails, writes
 ):
+    finished = datetime.now(timezone.utc)
+
     def doc(uid, cid, **row):
         path = f'users/{uid}/conversations/{cid}'
         return SimpleNamespace(
             reference=SimpleNamespace(path=path),
-            to_dict=lambda: {'v3_process_pending': True, 'finished_at': datetime.now(timezone.utc), **row},
+            to_dict=lambda: {'v3_process_pending': True, 'finished_at': finished, **row},
         )
 
     owed = [doc('staged', 'a', v3_derived=True), doc('staged', 'b', v3_derived=True), doc('plain', 'c')]

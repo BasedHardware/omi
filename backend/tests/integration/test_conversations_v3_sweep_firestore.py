@@ -163,8 +163,10 @@ def test_quiet_write_rechecks_the_current_row(client, change):
     row = dict(v3_process_pending=True, v3_derived=True, sync_content_revision=1, finished_at=NOW - timedelta(days=2))
     ref = client.document('users/owner/conversations/c')
     ref.set({**row, **change})
+    before = ref.get()
     assert not service.writers.prepare_sweep_summary('owner', 'c', row, NOW, firestore_client=client)
-    assert ref.get().to_dict() == {**row, **change}
+    after = ref.get()
+    assert after.update_time == before.update_time and after.to_dict() == before.to_dict()
 
 
 def test_delayed_created_claim_is_scoped_to_sweep_delivery(client):
