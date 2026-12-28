@@ -41,6 +41,7 @@ DAY_READS = 10_000_000 - ADMIN_READS
 READ, WRITE, REQUEST = 600, 1800, 1000
 TOTAL, DAILY = 60000000000 - ADMIN_READS * READ, 15000000000 - ADMIN_READS * READ
 ROW_READS, ROW_WRITES, CALLS = 128, 12, 3
+SOURCES = 5  # Conversations read per memory, with the ones they were merged into.
 LEASE = timedelta(minutes=5)
 WAITING = ("pending", "retryable_failure", "processing")
 # Disjoint name ranges, rotated only for the sample.
@@ -54,6 +55,10 @@ class Stop(Exception):
 
 class Deferred(Exception):
     pass
+
+
+class MergeMarker(Deferred):
+    """A merge wrote the mark on a source. Its words live on, so the row waits."""
 
 
 def now():
@@ -344,20 +349,42 @@ def authority(client, tx, event):
         sources = sorted({key for key in memory_conversation_ids(item) if key})
         if len(sources) > 4:
             raise Deferred
-        refs = []
-        for source in sources:
-            if '/' in source:
+        # A merged conversation's words live on in the one it joined. Follow at most four such steps.
+        steps, seen, into, kept, undecided = sources, set(), {}, False, False
+        while steps:
+            if any('/' in source for source in steps):
                 raise Deferred
-            refs.extend(
-                [
-                    client.document(f"users/{uid}/deleted_conversations/{source}"),
-                    client.document(f"users/{uid}/conversations/{source}"),
-                ]
-            )
-        snapshots = iter(batch(tx, refs) if refs else [])
-        for marker, conversation in zip(snapshots, snapshots):
-            versions.extend([marker.update_time, conversation.update_time])
-            blocked |= marker.exists or bool((conversation.to_dict() or {}).get("deleted"))
+            refs = [
+                client.document(f"users/{uid}/{kind}/{source}")
+                for source in steps
+                for kind in ("deleted_conversations", "conversations")
+            ]
+            snapshots = iter(batch(tx, refs))
+            for source, marker, conversation in zip(steps, snapshots, snapshots):
+                versions.extend([marker.update_time, conversation.update_time])
+                mark, row = marker.to_dict() or {}, conversation.to_dict() or {}
+                target = row.get("sync_merged_into") or mark.get("sync_merged_into")
+                by_merge = bool(mark.get("kept_by_merge") or mark.get("sync_merged_into"))
+                kept |= by_merge
+                blocked |= marker.exists and not by_merge
+                blocked |= bool(row.get("deleted") and not target and not by_merge)
+                # A source without a row proves nothing. A target without one leaves the merge unexplained.
+                undecided |= bool(seen) and not (marker.exists or conversation.exists)
+                if target:
+                    into[source] = target
+            seen.update(steps)
+            steps = sorted(set(into.values()) - seen)
+            if blocked or len(seen) + len(steps) > SOURCES:
+                undecided = True
+                break
+        for source in list(into):
+            for _ in range(SOURCES):
+                source = into.get(source)
+            undecided |= source is not None  # The merges go around in a circle.
+        if kept and not blocked:
+            raise MergeMarker
+        if undecided and not blocked:
+            raise Deferred
     state = worker._AuthoritativeProjectionState(control.account_generation, item, blocked)
     return state, versions, control.source_generation
 
@@ -785,6 +812,8 @@ class Run:
                     self.counts[outcome] += 1
                 except Stop:
                     raise
+                except MergeMarker:
+                    self.counts['merge_marker'] += 1
                 except (Deferred, ValueError, DestructiveOperationInProgress):
                     self.counts['skipped'] += 1
                 except Exception:

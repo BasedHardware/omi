@@ -73,20 +73,25 @@ def test_privacy_writer_delete(db, calls):
     assert result["counts"] == {"delivered": 1} and result["vector_left"] == 1
 
 
-@pytest.mark.parametrize("source", ["missing", "deleted", "marker"])
+@pytest.mark.parametrize("source", ["missing", "deleted", "marker", "merged", "merged_marker"])
 def test_source_visibility(db, calls, source):
     ref = db.document(f"users/{UID}/conversations/src")
     if source == "missing":
         ref.delete()
     elif source == "deleted":
         ref.update(dict(deleted=True))
+    elif source == "merged":
+        ref.update(dict(deleted=True, sync_merged_into="other"))
+        db.document(f"users/{UID}/conversations/other").set(dict(deleted=False))
     else:
+        if source == "merged_marker":
+            ref.update(dict(deleted=True, sync_merged_into="other"))
         db.document(f"users/{UID}/deleted_conversations/src").set(dict(legal_hold_deferred=True))
     item = MemoryItem.model_validate(db.document(_item_path("mem-1")).get().to_dict())
     if source != "deleted":
-        assert bool(visible_records(UID, [item], client=db)) == (source == "missing")
+        assert bool(visible_records(UID, [item], client=db)) == (source in ("missing", "merged"))
     result, _ = job.Run(db).page(True)
-    assert calls == (["delete", "upsert"] if source == "missing" else ["delete"])
+    assert calls == (["delete", "upsert"] if source in ("missing", "merged") else ["delete"])
     assert result["counts"] == {"delivered": 1}
 
 

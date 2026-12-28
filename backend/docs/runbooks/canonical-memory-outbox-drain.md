@@ -80,7 +80,8 @@ Every launch checks waiting counts before delivery. The first 10,000 slots
 rotate across eight disjoint document-name ranges. Check distinct accounts,
 results by event, skipped and failed work, confirmed and uncertain operations,
 elapsed milliseconds and nanodollars. These are totals across checkpoints.
-A skip leaves work outstanding. A crash charges the outstanding page and
+A skip leaves work outstanding. `merge_marker` counts rows left waiting because a merge
+wrote the mark on their source. A crash charges the outstanding page and
 consumes its slots. Counts and time for those slots are incomplete. Keep
 cursors and lease paths private. Hold on any uncertain, incomplete or
 unrepresentative sample. Independently verify search presence and absence
