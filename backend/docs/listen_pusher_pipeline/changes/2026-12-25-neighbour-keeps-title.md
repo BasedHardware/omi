@@ -46,7 +46,8 @@ that never had notes gets its first ones as usual, and a pass that was owed befo
 makes.
 
 **Time.** The delete request waits at most 2 seconds for this step before the erasure and 1 second after it. The work
-goes on in the background for up to 25 seconds. The commit of the deletion lists what is to be looked at on its marker,
+goes on in the background for up to 25 seconds, on four threads that nothing else uses. It can wait 20 seconds for one of
+them without losing any of its own time, and it keeps none while it waits for a merge. The commit of the deletion lists what is to be looked at on its marker,
 and the delayed purge of the same deletion finishes what is still listed, in up to five passes (`NEIGHBOUR_ATTEMPTS`).
 What is left after those stays on the marker, and the conversation stays without title and summary. The deleted words are
 gone by then, so a conversation that could not be compared with them loses its title, its summary and all its template
@@ -125,7 +126,9 @@ stay hidden, and the marker keeps it for another look, within the five passes of
 
 A line whose recording has no room for a mark is named on the conversation instead, with its id, its time and a keyed
 hash (`v3_beside_unmarked`). Every later builder pass and every reader leaves out these lines and no other. Beyond 100
-of them the rest are named by their ids alone. A reader withholds title and summary only while a named line is stored,
+of them the rest are named by their ids alone. One conversation or marker names at most 5,000 lines, with those an
+earlier attempt put there. Beyond that the deletion with the most lines is named by its time, from its first to its last
+line, and living lines said in it are left out too. A reader withholds title and summary only while a named line is stored,
 as an older builder could still store one. The deletion marker keeps the names for a look that comes later, and that
 look reaches any conversation in their time, also one a builder pass made in between.
 
@@ -152,6 +155,10 @@ A failure, unreadable words or a recording without room for the marks count as
 `omi_fallback_total{from="rewrite",to="hidden"}`. Under a legal hold nothing is cut and nothing here runs, and each neighbour's own transaction reads the hold again. While a cut is still owed (an accepted
 deletion, or a recording without room), this step waits for the cut; a neighbour in deleted time is hidden meanwhile.
 
-There is no flag and no backfill. The tests are in `backend/tests/unit/test_conversations_v3_beside_deletion.py`,
-`test_conversations_v3_uncompared_neighbours.py` and `test_summary_stream_deleted_lines.py` beside it, and
+**The switch.** `CONVERSATIONS_V3_BESIDE_DELETION` (default on) stops the step in an emergency. The cut and the marker are
+written as before, no neighbour is read or changed, and the last purge waits without using up its attempts. What that
+costs is in the [runbook](../../runbooks/conversations-v3.md#the-conversations-beside-a-deletion).
+
+There is no backfill. The tests are in `backend/tests/unit/test_conversations_v3_beside_deletion.py`,
+`test_conversations_v3_beside_deletion_limits.py`, `test_conversations_v3_uncompared_neighbours.py` and `test_summary_stream_deleted_lines.py` beside it, and
 `backend/tests/integration/test_card_delete_atomic_firestore.py`.

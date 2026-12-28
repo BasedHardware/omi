@@ -82,6 +82,9 @@ REDRIVE_SECONDS = 600
 MAX_REDRIVE_SECONDS = 6 * 60 * 60
 NEIGHBOUR_ATTEMPTS = 5  # of the last pass, for the conversations beside a deletion that are still to be looked at
 HOLD_RECHECK_SECONDS = 60 * 60
+# A last pass that has erased everything, and whose deletion still owes the conversations beside it something while
+# CONVERSATIONS_V3_BESIDE_DELETION is off, comes back after this. It holds up no other erasure until then.
+SWITCHED_OFF_RECHECK_SECONDS = MAX_REDRIVE_SECONDS
 # Each unit waits this long behind a same-kind holder (a user delete), and
 # after releasing it sleeps past the foreground waiter's longest backoff (0.5 s).
 UNIT_GATE_WAIT_SECONDS = 30.0
@@ -98,6 +101,12 @@ OWNER_BATCH = 200
 # One owner's obligations read at once (the most seen was 663, 2026-12-25). Beyond it the order inside one owner
 # holds only among the rows read; what is left waits for a later batch.
 OWNER_SCAN = 2000
+# How long a run that could not begin its work waits, by its outcome. It is no attempt.
+_ATTEMPT_FREE_WAITS = {
+    'busy': BUSY_RETRY_SECONDS,
+    'artifact_pending': ARTIFACT_RETRY_SECONDS,
+    'switched_off': SWITCHED_OFF_RECHECK_SECONDS,
+}
 # ``last_outcome`` of a delayed job between its dispatch and the end of its run: how the reconciler counts runs.
 DISPATCHED = 'dispatched'
 TRANSACTION_TOO_BIG = 'transaction_too_big'
@@ -505,6 +514,7 @@ def finish_run(
         'checkpointed',
         'busy',
         'artifact_pending',
+        'switched_off',
     }:
         if collection != COLLECTION or outcome != TRANSACTION_TOO_BIG:
             raise ValueError('invalid purge outcome')
@@ -607,9 +617,13 @@ def finish_run(
             return False
         if not row.get('post_window'):
             stage_queue_rows(transaction, queue, 'noop')
-        if outcome in {'busy', 'artifact_pending'}:
-            wait = BUSY_RETRY_SECONDS if outcome == 'busy' else ARTIFACT_RETRY_SECONDS
-            transaction.update(ref, {**release, **_schedule(row, current + timedelta(seconds=wait)), 'attempts': 0})
+        if waits := _ATTEMPT_FREE_WAITS.get(outcome):
+            # Nothing is left of its traversal: an unfinished one would go before every other delete of the owner.
+            over: dict[str, Any] = {'progress': {'ns': 0}} if outcome == 'switched_off' else {}
+            if over and 'owner_batch' in row:
+                over['owner_batch'] = firestore.DELETE_FIELD  # those jobs come back on their own
+            later = _schedule(row, current + timedelta(seconds=waits))
+            transaction.update(ref, {**release, **later, 'attempts': 0, **over})
             return False
         wait = timedelta(seconds=HOLD_RECHECK_SECONDS if outcome == 'held' else REDRIVE_SECONDS)
         if outcome == 'failed' and row.get('post_window') is True:
@@ -887,7 +901,6 @@ def run_job(
 ) -> str:
     """Execute (or resume) one dispatched generation. Raises on a retryable failure."""
     from database.batch_go_privacy import push_conversation_deletion
-    from database.conversation_disclosure import UNCHECKED, WAITING_NOTES
     from database.batch_pipeline_conversation_purge import (
         ArtifactUploadPending,
         PurgeCheckpointed,
@@ -950,23 +963,9 @@ def run_job(
             for cid in members:
                 if not push_conversation_deletion(uid, cid):
                     raise RuntimeError('Go session purge notice unavailable')
-            from database.conversations_v3_beside_deletion import finish_neighbours, wake_neighbours
-
-            unchecked = [cid for cid, mark in markers.items() if (mark.to_dict() or {}).get(UNCHECKED)]
-            checked = finish_neighbours(uid, unchecked, firestore_client=client) if unchecked else True
-            if checked is None and not post_window:  # its request may still be at work on them
-                finish('busy')
-                return 'busy'
-            retry = post_window and int(row.get('attempts') or 0) < NEIGHBOUR_ATTEMPTS
-            if checked is False and retry:
-                raise RuntimeError('conversations beside a deletion are still unchecked')
-            # A wake can fail too. Keep the last job until the marker has released the waiting notes.
-            waiting = [
-                cid for cid, mark in markers.items() if cid in unchecked or (mark.to_dict() or {}).get(WAITING_NOTES)
-            ]
-            woke = not waiting or wake_neighbours(uid, waiting, firestore_client=client, last=post_window)
-            if woke is False and retry:
-                raise RuntimeError('conversations beside a deletion are still waiting')
+            if waits := _beside_deletions(client, uid, markers, post_window, int(row.get('attempts') or 0)):
+                finish(waits)
+                return waits
             completed = finish('completed')
         except RunSuperseded:
             finish('checkpointed')  # re-arms rewind and redrive; another owner remains untouched
@@ -1008,6 +1007,31 @@ def run_job(
         else:
             PURGE_COMPLETED.labels('conversation_job').inc()
         return 'purged'
+
+
+def _beside_deletions(client: Any, uid: str, markers: dict[str, Any], post_window: bool, attempts: int) -> str | None:
+    """What the deletions still owe the conversations beside them. The outcome of a run that has to wait for it, or None.
+    Raises when it failed and the last pass may try again."""
+    from config.conversations_v3 import beside_deletion_enabled
+    from database.conversation_disclosure import UNCHECKED, WAITING_NOTES
+    from database.conversations_v3_beside_deletion import finish_neighbours, owed, wake_neighbours
+
+    marks = {cid: marker.to_dict() or {} for cid, marker in markers.items()}
+    if not beside_deletion_enabled():
+        return 'switched_off' if post_window and any(map(owed, marks.values())) else None
+    unchecked = [cid for cid, mark in marks.items() if mark.get(UNCHECKED)]
+    checked = finish_neighbours(uid, unchecked, firestore_client=client) if unchecked else True
+    if checked is None and not post_window:  # its request may still be at work on them
+        return 'busy'
+    retry = post_window and attempts < NEIGHBOUR_ATTEMPTS
+    if checked is False and retry:
+        raise RuntimeError('conversations beside a deletion are still unchecked')
+    # A wake can fail too. Keep the last job until the marker has released the waiting notes.
+    waiting = [cid for cid, mark in marks.items() if cid in unchecked or mark.get(WAITING_NOTES)]
+    woke = not waiting or wake_neighbours(uid, waiting, firestore_client=client, last=post_window)
+    if woke is False and retry:
+        raise RuntimeError('conversations beside a deletion are still waiting')
+    return None
 
 
 def _finish_failed(finish: Callable[[str], bool]) -> None:

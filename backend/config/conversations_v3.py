@@ -69,6 +69,11 @@ def skip_unchanged_writes_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES')
 
 
+def beside_deletion_enabled() -> bool:
+    """Off: a deletion still cuts its recordings and names on its marker what it owes, and nobody pays that yet."""
+    return default_on('CONVERSATIONS_V3_BESIDE_DELETION')
+
+
 def bounded_pending_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_BOUNDED_PENDING')
 

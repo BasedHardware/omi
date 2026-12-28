@@ -385,7 +385,8 @@ def world(builder, monkeypatch):  # noqa: F811
     )
     for writer, name in writes:
         monkeypatch.setattr(writer, name, promised(getattr(writer, name), broken))
-    monkeypatch.setattr(beside, 'postprocess_executor', Inline())
+    for pool in ('beside_deletion_executor', 'postprocess_executor'):
+        monkeypatch.setattr(beside, pool, Inline())
     made = World(builder[0], monkeypatch)
     monkeypatch.setattr(triggers, 'enqueue', lambda uid, *, source, **kw: made.wakes.append(source))
     monkeypatch.setattr(store, 'overlapping', overlapping)
@@ -1620,7 +1621,7 @@ def fallbacks(monkeypatch):
 async def test_a_deletion_waits_a_bounded_time_and_the_work_goes_on_without_it(world, fallbacks, slow):
     apart(world, title=f'The {SECRET}')
     worker, go_on, started_late, left = ThreadPoolExecutor(4), threading.Event(), threading.Event(), []
-    world.monkeypatch.setattr(beside, 'postprocess_executor', worker)
+    world.monkeypatch.setattr(beside, 'beside_deletion_executor', worker)
     world.monkeypatch.setattr(beside, '_SECONDS', 0.4)
     world.monkeypatch.setattr(beside, '_WAKE_SECONDS', 0.2)
     name = {'words': 'decode_row', 'neighbours': '_clean', 'wake': '_wake'}[slow]
@@ -1657,11 +1658,16 @@ async def test_the_budget_is_three_seconds():
 
 
 @pytest.mark.parametrize('last', [False, True], ids=['the request', 'the delayed purge'])
-async def test_only_the_last_pass_waits_for_the_whole_work(world, last):
-    waits = []
+async def test_only_the_last_pass_does_the_whole_work_itself(world, last):
+    """It is on a thread of the purge already, and nothing comes back for what it leaves."""
+    waits, left = [], []
     world.monkeypatch.setattr(beside, '_go_on', lambda work, wait: waits.append(wait) or True)
+    world.monkeypatch.setattr(
+        beside, '_wake_all', lambda *args: left.append((args[-1], rpc_deadline.remaining())) or True
+    )
     assert beside.wake_neighbours(UID, ['gone'], last=last)
-    assert waits == [beside._WORK_SECONDS if last else beside._WAKE_SECONDS]
+    assert waits == ([] if last else [beside._WAKE_SECONDS])
+    assert [(asked, round(seconds)) for asked, seconds in left] == ([(True, beside._WORK_SECONDS)] if last else [])
 
 
 def look(world, client, cid='gone'):

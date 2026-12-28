@@ -8,7 +8,6 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from functools import partial
 import json
-from types import SimpleNamespace
 
 from google.api_core.exceptions import InvalidArgument
 import pytest
@@ -117,7 +116,7 @@ async def test_a_failed_check_leaves_the_card_owed(world, monkeypatch, failure):
     with monkeypatch.context() as patch:
         name = {'the transaction fails': '_clean', 'the hold cannot be read': 'validate_legal_hold_snapshot'}[failure]
         patch.setattr(beside, name, lambda *a, **kw: 1 / 0)
-        patch.setattr(beside, 'time', SimpleNamespace(sleep=lambda seconds: pytest.fail('waited for no merge')))
+        patch.setattr(beside, '_later', lambda *_: pytest.fail('waited for no merge'))
         world.delete('gone', client=client)
     apply_field_deletes(client)
     assert CLEAN_OF not in kept(client) and marker(client)[UNCHECKED]['left'] == ['kept']
@@ -438,13 +437,14 @@ async def test_a_deletion_between_the_two_steps_of_a_merge_reaches_the_merged_ca
     kept(client)['transcript_corrections_moved_to'] = 'joined'
     waits = []
 
-    def the_merge_goes_on(seconds):
+    def the_merge_goes_on(seconds, look_again, context):
         waits.append(seconds)
         if soon:
             store.transfer_claims('u', [read], kept(client, 'joined'), firestore_client=client)
             apply_field_deletes(client)
+        look_again()
 
-    monkeypatch.setattr(beside, 'time', SimpleNamespace(sleep=the_merge_goes_on))
+    monkeypatch.setattr(beside, '_later', the_merge_goes_on)
     world.commit_deletion('gone', client)
     apply_field_deletes(client)
     assert CLEAN_OF not in kept(client), 'its own text is not what is shown from now on'
@@ -825,7 +825,7 @@ async def test_a_card_that_was_compared_keeps_its_notes_when_another_is_lost(
     """``other`` is being merged by hand during the deletion, so it stays on the marker. Then its row is gone."""
     client = three_beside(world, apps_results=[{'app_id': 'template', 'content': 'made once'}])
     kept(client, 'other').update(transcript_corrections_moved_to='joined', v3_process_pending=True)
-    monkeypatch.setattr(beside.time, 'sleep', lambda seconds: None)
+    monkeypatch.setattr(beside, '_later', lambda seconds, look_again, context: look_again())
     before = deepcopy(kept(client, 'near'))
 
     def broken_off(*_args):

@@ -4,6 +4,7 @@ A mark names the line by its id, and by its time and a keyed hash of its words: 
 the same line a new id. The hash is keyed by ``ENCRYPTION_SECRET`` and the recording, so it says nothing by itself.
 """
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 import hashlib
@@ -19,6 +20,10 @@ _FULL_MARKS = 1000
 RESERVE = 16 * 1024
 # Beyond this many lines a conversation beside a deletion names the others by their ids alone.
 _MOST_BESIDE = 100
+# One document names no more lines than this; a line without an id takes the room of four. Beyond it the deletion with the
+# most lines is named by its time instead. 5,000 ids take about 190 KB of the 1 MB a deletion marker can have.
+_MOST_NAMED = 5000
+_NAMELESS = 4
 # On a loaded recording: the lines that the conversations on it name, because it has no room to. Never stored.
 BESIDE = '_v3_unmarked_beside'
 
@@ -74,6 +79,7 @@ def beside(deleted_id: str, lines: list[dict[str, Any]]) -> list[dict[str, Any]]
         for line in lines
         if not line['id']
     ]
+    timed = limited(timed)
     found = [
         {
             'conversation_id': deleted_id,
@@ -90,6 +96,23 @@ def beside(deleted_id: str, lines: list[dict[str, Any]]) -> list[dict[str, Any]]
         reach = {'start': min(mark['start'] for mark in rest), 'end': max(mark['end'] for mark in rest)}
         return [*timed, *found[:_MOST_BESIDE], {'conversation_id': deleted_id, 'ids': ids, **reach}]
     return [*timed, *found]
+
+
+def limited(marks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``marks`` (``UNMARKED``) as they are, or with one time instead of the lines of the deletions that name the most:
+    living lines said between its first and its last line are left out with them."""
+    named = Counter[str]()
+    for mark in marks:
+        named[mark['conversation_id']] += len(mark.get('ids') or ()) or _NAMELESS
+    while sum(named.values()) > _MOST_NAMED:
+        cid, lines = named.most_common(1)[0]
+        if lines <= _NAMELESS:
+            break  # a deletion each, and nothing shorter to say
+        own = [mark for mark in marks if mark['conversation_id'] == cid]
+        time = {'start': min(mark['start'] for mark in own), 'end': max(mark['end'] for mark in own)}
+        marks = [*(mark for mark in marks if mark['conversation_id'] != cid), {'conversation_id': cid, **time}]
+        named[cid] = _NAMELESS
+    return marks
 
 
 def unknown(deleted_id: str, gone: Mapping[str, Any]) -> list[dict[str, Any]]:

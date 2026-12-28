@@ -25,21 +25,26 @@ The commit of the deletion puts ``UNCHECKED`` on its marker, so none is forgotte
 finished in the background, and what that leaves, by the delayed purge (``finish_neighbours``). ``CLEAN_OF`` then names
 the deletion on the conversation; one the deletion cuts into shows no title and summary before that
 (``media_disclosure``). Nothing here logs an id or a word.
+
+With ``CONVERSATIONS_V3_BESIDE_DELETION`` off, a deletion cuts and marks as ever and nothing beside it is read or written.
+What is owed stays on its marker, and its last purge waits without using up its attempts (``owed``).
 """
 
 from collections.abc import Callable, Iterable, Mapping
 from concurrent import futures
 from concurrent.futures import Future
+import contextvars
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from functools import partial
 import logging
-import time
+import threading
 from types import SimpleNamespace
 from typing import Any, TypeVar
 
 from google.cloud import firestore
 
-from config.conversations_v3 import boundary_seconds, stretch_cohesion_enabled
+from config.conversations_v3 import beside_deletion_enabled, boundary_seconds, stretch_cohesion_enabled
 from database._client import get_firestore_client
 from database import conversations, conversations_v3 as store, conversations_v3_unread_lines as unread_lines
 from database import conversation_headroom, conversations_v3_leases as leases, home_visibility_index, rpc_deadline
@@ -69,7 +74,7 @@ from utils.conversations.deterministic_minimum import deterministic_minimum_titl
 from utils.conversations.summary_delivery import unmarked_owner_overview
 from utils.conversations.v3 import policy
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, text_word_count
-from utils.executors import postprocess_executor, submit_with_context
+from utils.executors import beside_deletion_executor, postprocess_executor, submit_with_context
 from utils.home_feed import list_transcript
 from utils.home_feed.projection import stamp as stamp_home_display
 from utils.observability.fallback import record_fallback
@@ -112,6 +117,9 @@ _KEPT_LISTS = ('action_items', 'events')
 # A delete request waits this long for the step: before the erasure, and after it. The work has a thread of its own and
 # goes on without the request, up to ``_WORK_SECONDS``. What is left then is on the marker, for the delayed purge.
 _SECONDS, _WAKE_SECONDS, _WORK_SECONDS = 2.0, 1.0, 25.0
+# The work can wait that long for one of its threads without losing any of its time. Then it is over before the purge may
+# think that it was left alone (``_LEFT_ALONE``).
+_PATIENCE = 20.0
 # Under ``UNCHECKED``: conversations another device recorded at the same time, when the deleted words were gone before
 # they could be compared, and those this step never writes. Nobody can tell what they repeat, so they stay owed for good
 # and are not looked at again.
@@ -143,15 +151,34 @@ _Cut = tuple[str, datetime, datetime]
 _T = TypeVar('_T')
 
 
-def _start(work: Callable[[], _T], seconds: float) -> Future[_T]:
-    """``work`` on a thread of its own; no request it sends to Firestore outlives ``seconds``."""
-    end = rpc_deadline.now() + seconds
+def _start(work: Callable[[], _T], seconds: float, latest: float | None = None) -> Future[_T]:
+    """``work`` on a thread of its own. No request it sends to Firestore outlives ``seconds`` from now, or with
+    ``latest`` from when it gets its thread, but then no later than that."""
+    end = rpc_deadline.now() + seconds if latest is None else latest
 
     def bounded() -> _T:
-        with rpc_deadline.rpc_deadline(end):
+        with rpc_deadline.rpc_deadline(min(end, rpc_deadline.now() + seconds)):
             return work()
 
-    return submit_with_context(postprocess_executor, bounded)
+    return submit_with_context(beside_deletion_executor, bounded)
+
+
+def _latest() -> float:
+    return rpc_deadline.now() + _WORK_SECONDS + _PATIENCE
+
+
+def _later(seconds: float, step: Callable[[], Any], context: contextvars.Context) -> None:
+    """``step`` after ``seconds``, without a thread of any pool until then."""
+
+    def run() -> None:
+        try:
+            context.run(step)
+        except Exception as error:  # The pool is closed: the marker names what is left.
+            _log_error(error)
+
+    timer = threading.Timer(seconds, run)
+    timer.daemon = True
+    timer.start()
 
 
 def _log_error(error: Exception) -> None:
@@ -161,7 +188,7 @@ def _log_error(error: Exception) -> None:
 def _go_on(work: Callable[[], Any], wait: float) -> bool:
     """Return whether the work succeeded within the wait. A timeout leaves it running."""
     try:
-        future = _start(work, _WORK_SECONDS)
+        future = _start(work, _WORK_SECONDS, _latest())
         done, _ = futures.wait([future], timeout=max(0.0, wait))
         return bool(done) and future.result() is not False
     except Exception as error:
@@ -233,7 +260,7 @@ class Deleted:
         lines = unread_lines.uncovered(self.row or {}, self.spans) if writes else []
         # Until every recording is seen to have room.
         named = unread_lines.beside(cid, lines) if self.row or not writes else unread_lines.unknown(cid, self.raw)
-        self.unmarked = _once([*earlier, *named])
+        self.unmarked = unread_lines.limited(_once([*earlier, *named]))
         lines, nameless = [s for s in lines if s['id']], [s for s in lines if not s['id']]
         if not lines:
             return writes
@@ -250,7 +277,7 @@ class Deleted:
         finally:
             self.seconds -= rpc_deadline.now() - started
         if None not in marks:
-            self.unmarked = _once([*earlier, *unread_lines.beside(cid, nameless)])
+            self.unmarked = unread_lines.limited(_once([*earlier, *unread_lines.beside(cid, nameless)]))
         return [(ref, {**patch, **(mark or {})}, version) for (ref, patch, version), mark in zip(writes, marks)]
 
     def read_again(self, uid: str, cid: str, collection: Any) -> None:
@@ -273,7 +300,9 @@ class Deleted:
             if self.spans:
                 named = [mark for mark in self.unmarked if mark.get('ids')]
                 lines = [line for line in unread_lines.uncovered(row, self.spans) if line['id'] not in known]
-                self.unmarked, self.exact = _once([*named, *unread_lines.beside(cid, lines)]), repeated
+                marks = _once([*named, *unread_lines.beside(cid, lines)])
+                self.unmarked = unread_lines.limited(marks)
+                self.exact = repeated and self.unmarked is marks
             return
 
 
@@ -558,7 +587,7 @@ def merged_marks(
     sources = list(sources)
     own = [target] if target.get(CLEAN_OF) or target.get(UNMARKED) else []  # a new one holds nothing of its own yet
     parts = [*own, *sources]
-    hidden = _once(mark for part in parts for mark in unmarked_lines(part))
+    hidden = unread_lines.limited(_once(mark for part in parts for mark in unmarked_lines(part)))
     clean = dict.fromkeys(cid for part in parts for cid in part.get(CLEAN_OF) or [])
     for part in parts if clean else ():
         cuts = [
@@ -783,7 +812,7 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
         patch = _rewrite(uid, ref.id, raw, row, kept, shorter, retold, deleted_id)
     hidden += unread_lines.beside(deleted_id, homeless)
     if hidden or timed:
-        patch[UNMARKED] = _once([*unmarked_lines(raw), *hidden])
+        patch[UNMARKED] = unread_lines.limited(_once([*unmarked_lines(raw), *hidden]))
     waiting = None
     if policy.NOTES_AFTER_ERASURE in patch:
         waiting = (marker.get(field_paths=[WAITING_NOTES], transaction=tx).to_dict() or {}).get(WAITING_NOTES) or []
@@ -967,19 +996,22 @@ def clean_neighbours(client, uid, deleted_id, gone: Deleted) -> None:
     The request waits for what is left of ``_SECONDS``. The rest is done without it, while the deleted words are still
     in memory; they are stored nowhere.
     """
-    if not unchecked_neighbours(gone.raw):
+    if not unchecked_neighbours(gone.raw) or not beside_deletion_enabled():
         return
+    latest, context = _latest(), contextvars.copy_context()
 
     def work() -> None:
         if gone.row is None or not gone.spans:
             gone.read_again(uid, deleted_id, client.collection('users').document(uid).collection('conversations'))
         said = None if gone.row is None else Said.of(gone.row, _notes(gone.row))
-        unchecked = unchecked_neighbours(gone.raw, gone)[UNCHECKED]
-        outcomes = ['error'] if gone.unmarked else []
-        looks = _MERGE_LOOKS
-        while not _look(client, uid, deleted_id, unchecked, said, outcomes) and looks and 'gone' in outcomes:
-            looks, outcomes = looks - 1, [outcome for outcome in outcomes if outcome != 'gone']
-            time.sleep(_MERGE_SECONDS)
+        look(said, unchecked_neighbours(gone.raw, gone)[UNCHECKED], ['error'] if gone.unmarked else [], _MERGE_LOOKS)
+
+    def look(said: Said | None, unchecked: Mapping[str, Any], outcomes: list[str], looks: int) -> None:
+        if not _look(client, uid, deleted_id, unchecked, said, outcomes) and looks and 'gone' in outcomes:
+            so_far = [outcome for outcome in outcomes if outcome != 'gone']
+            again = partial(look, said, unchecked, so_far, looks - 1)
+            _later(_MERGE_SECONDS, lambda: _start(again, _WORK_SECONDS, latest), context)
+            return
         if said is None and set(outcomes) - {'known'}:
             outcomes.append('error')
         _count(outcomes)
@@ -989,6 +1021,12 @@ def clean_neighbours(client, uid, deleted_id, gone: Deleted) -> None:
     _go_on(work, gone.seconds)
 
 
+def owed(marker: Mapping[str, Any]) -> bool:
+    """Whether a deletion still owes the conversations beside it a look or their notes."""
+    unchecked = marker.get(UNCHECKED)
+    return bool(marker.get(WAITING_NOTES) or (unchecked and unchecked.get('left') != []))
+
+
 def finish_neighbours(uid: str, deleted_ids: Iterable[str], *, firestore_client) -> bool | None:
     """What the request of a deletion left behind. False when some of it still is, None when it may be at work.
 
@@ -996,6 +1034,8 @@ def finish_neighbours(uid: str, deleted_ids: Iterable[str], *, firestore_client)
     gets new ones, whatever they said. One that another device recorded at the same time can repeat them in its own
     lines: it is not counted as clean, and the marker goes on naming it.
     """
+    if not beside_deletion_enabled():
+        return False
     done: bool | None = True
     for deleted_id in deleted_ids:
         unchecked = (_marker(firestore_client, uid, deleted_id).get(field_paths=[UNCHECKED]).to_dict() or {}).get(
@@ -1071,7 +1111,16 @@ def wake_neighbours(uid: str, deleted_ids: Iterable[str], *, firestore_client=No
 
     Called at the end of a deletion, which waits for ``_WAKE_SECONDS``, and again by its delayed purge. Never raises. A
     conversation that still exists wakes nobody, except in the ``last`` pass: nothing would come back for its neighbours,
-    and so that pass waits for the whole work.
+    and so that pass does the whole work on its own thread.
     """
-    wait = _WORK_SECONDS if last else _WAKE_SECONDS
-    return _go_on(lambda: _wake_all(firestore_client, uid, list(deleted_ids), last), wait)
+    if not beside_deletion_enabled():
+        return False
+    work = partial(_wake_all, firestore_client, uid, list(deleted_ids), last)
+    if not last:
+        return _go_on(work, _WAKE_SECONDS)
+    try:
+        with rpc_deadline.rpc_deadline(rpc_deadline.now() + _WORK_SECONDS):
+            return work()
+    except Exception as error:  # the wake of the builder; the notes are released by then
+        _log_error(error)
+        return False

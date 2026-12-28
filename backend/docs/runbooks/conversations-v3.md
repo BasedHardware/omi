@@ -941,6 +941,23 @@ optional-predicate composite indexes. Rare filtered layer counts select at most
 transcript decoding. The generated manifest has 304 composite indexes.
 The daily gauge refuses a truncated scan rather than publishing a partial count.
 
+## The conversations beside a deletion
+
+`CONVERSATIONS_V3_BESIDE_DELETION` (default on, read on each use) is the emergency stop of the step that looks at the
+living conversations beside a deleted one ([rules](../listen_pusher_pipeline/changes/2026-12-25-neighbour-keeps-title.md)).
+Set it to `off` on every service that takes deletes or runs their purge. A deletion then still cuts its recordings and
+writes its marker, and no conversation beside it is read or changed. While it is off:
+
+- Readers hide the title and summary of each conversation that a deletion cuts into. The deleted lines stay hidden.
+- The deleted words are gone when the step is turned on again, so nothing can be compared any more. Those conversations
+  get a new title and summary, and their template results are lost.
+- The last purge of such a deletion ends with `switched_off` after it has erased everything. It looks again after six
+  hours (`SWITCHED_OFF_RECHECK_SECONDS`), uses up no attempt and holds up no other deletion of the owner. After more
+  than a day `omi-bpp-delayed-erasure-overdue` fires for it: the erasure is done, only the look at the others is late.
+
+The step has four threads of its own per process (`beside_deletion_executor`). Watch
+`omi_fallback_total{from="rewrite",to="hidden"}`.
+
 ## Recovery sweep
 
 Cloud Scheduler calls `POST /v1/conversations-v3/sweep` every 30 minutes with a 600 s
