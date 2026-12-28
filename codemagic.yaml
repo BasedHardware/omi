@@ -434,6 +434,16 @@ workflows:
               $PROVENANCE_ARGS
           fi
 
+      - name: Check signed ARM64 libraries
+        script: |
+          set -euo pipefail
+          # The pinned app may predate this checker. Use the verified clone tip.
+          [[ "$CM_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          check_dir="$(mktemp -d)"
+          git show "$CM_COMMIT:app/scripts/check_arm64_bundle.py" > "$check_dir/check_arm64_bundle.py"
+          git show "$CM_COMMIT:app/scripts/arm64_dispatch.json" > "$check_dir/arm64_dispatch.json"
+          python3 "$check_dir/check_arm64_bundle.py" build/app/outputs/bundle/prodRelease/*.aab
+
       # Play keeps flipping whether changesNotSentForReview is required or
       # rejected, so publish here instead of the built-in google_play block:
       # try without it, retry with it only on Play's held instruction.
@@ -1050,6 +1060,7 @@ workflows:
           # Expand it here and leave no promotion receipt if the held upload fails.
           bundles=(build/app/outputs/bundle/prodRelease/*.aab)
           [[ ${#bundles[@]} == 1 && -f "${bundles[0]}" ]] || { echo "Expected one production AAB" >&2; exit 1; }
+          python3 scripts/check_arm64_bundle.py "${bundles[0]}" || exit 1
           google-play bundles publish \
             --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS \
             --bundle "${bundles[0]}" --track internal --changes-not-sent-for-review \

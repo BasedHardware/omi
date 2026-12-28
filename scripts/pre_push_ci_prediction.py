@@ -326,6 +326,13 @@ def _defines_flutter_generation(
     return current != base
 
 
+ARM64_CHECK_INPUTS = {
+    "app/scripts/check_arm64_bundle.py",
+    "app/scripts/arm64_dispatch.json",
+    "app/scripts/test_arm64_bundle.py",
+}
+
+
 def _is_app_compile_smoke_input(path: str) -> bool:
     if path.startswith("app/lib/l10n/app_") and (path.endswith(".arb") or path.endswith(".dart")):
         return False
@@ -350,6 +357,7 @@ def _is_app_compile_smoke_input(path: str) -> bool:
         "app/scripts/android_emulator.py",
         "app/scripts/android_startup_smoke.py",
         "app/scripts/android_fgs_probe.py",
+        *ARM64_CHECK_INPUTS,
     }
 
 
@@ -376,6 +384,7 @@ def _is_app_android_pr_input(path: str) -> bool:
         "app/scripts/android_emulator.py",
         "app/scripts/android_startup_smoke.py",
         "app/scripts/android_fgs_probe.py",
+        *ARM64_CHECK_INPUTS,
         "app/pubspec.yaml",
         "app/pubspec.lock",
         "app/build.yaml",
