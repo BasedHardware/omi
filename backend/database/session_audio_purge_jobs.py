@@ -236,10 +236,13 @@ def _original_schedule(at):
     return {'original_due': at, 'original_overdue_at': at + OVERDUE_AFTER}
 
 
+def originals_ref(client, uid, cid):
+    return _ref(client, hashlib.sha256(f'originals\x00{uid}\x00{cid}'.encode()).hexdigest()[:40])
+
+
 def owe_originals(uid, cid, outcome):
     client = get_firestore_client()
-    job = hashlib.sha256(f'originals\x00{uid}\x00{cid}'.encode()).hexdigest()[:40]
-    ref = _ref(client, job)
+    ref = originals_ref(client, uid, cid)
     now = _now()
 
     def arm(tx):
@@ -252,6 +255,7 @@ def owe_originals(uid, cid, outcome):
             return False
         # Distinct payload and clocks: chunk-only consumers cannot retire this row.
         fields = dict(originals=True, original_owner=uid, original_id=cid, armed_at=now, last_outcome=outcome)
+        fields.update({k: previous[k] for k in ('original_merged_into', 'original_owed_at') if k in previous})
         if outcome == 'open':
             fields.update(_original_schedule(now + timedelta(minutes=10)), original_open=now)
         tx.set(ref, fields)

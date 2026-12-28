@@ -152,3 +152,46 @@ def test_the_originals_of_a_source_go_with_the_conversation_a_stopped_merge_move
         assert delete('s') == 'erased'
     expected = [('raw-sync', 'both'), ('raw-mobile-batch', 'both')] if paused else []
     assert [name for name, blob in uploads.items() if blob.exists()] == expected
+
+
+@pytest.mark.parametrize('prefix', ['raw-mobile-batch', 'raw-sync'])
+@pytest.mark.parametrize('with_other', [False, True])
+def test_merge_keeps_the_only_upload_for_a_later_owner_delete(world, monkeypatch, prefix, with_other):
+    """An admitted merge can finish without any chunks. Its inputs still have an upload."""
+    from database import session_audio_purge_jobs as jobs
+    from routers.conversations import erase_accepted_conversation
+
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'true')
+    monkeypatch.setattr(cloud_tasks, 'enqueue_listen_finalization_job', lambda *_args, **_kwargs: None)
+    for name in FIRST_ERASE_STEPS:
+        monkeypatch.setattr(name, lambda *_args: None)
+    for index, cid in enumerate('abx'):
+        world.rows[cid] = {**world._row(cid, index * 30, 10), 'audio_files': []}
+    world.seed()
+    blob = world.bucket.blob(f'{prefix}/{world.uid}/input.bin')
+    blob.metadata = {'conversation_id': 'a', 'final_conversation_ids': '["a","x"]' if with_other else '["a"]'}
+    payload = bytes(range(256)) * 32
+    blob.upload_from_string(payload)
+    assert all(not world.stored(cid) for cid in 'abx')
+    target = world.merge('a', 'b')
+    card = conversations.get_conversation(world.uid, target)
+    assert card and not card.get('audio_files') and not world.stored(target)
+    assert not world.stored('x') and world.documents.document('x').get().exists
+    assert {part['text'] for part in card['transcript_segments']} == {'Synthetic line a.', 'Synthetic line b.'}
+    assert blob.exists() and blob.download_as_bytes() == payload
+
+    client = get_firestore_client()
+    ref = jobs.originals_ref(client, world.uid, 'a')
+    assert ref.get().get('original_merged_into') == target
+    conversation_tombstones.accept_deletion(world.uid, target, expected_exists=True)
+    task = conversation_batch_purge_jobs.erasure_job_ref(client, world.uid, target)
+    generation = int(task.get().to_dict().get('generation') or 0)
+    assert (
+        conversation_batch_purge_jobs.run_erasure_job(task.id, generation, erase=erase_accepted_conversation)
+        == 'erased'
+    )
+    assert not world.documents.document(target).get().exists
+    kept = ref.get().to_dict()
+    assert kept['original_owner'] == world.uid and kept['original_id'] == 'a'
+    assert kept['original_merged_into'] == target and kept['original_owed_at']
+    assert blob.exists() and blob.download_as_bytes() == payload

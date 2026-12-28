@@ -30,6 +30,7 @@ from google.api_core import exceptions as google_exceptions
 
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
+from database import kept_originals
 from database import conversation_tombstones, conversations_v3_backfill_runs, merged_sources, recording_cuts
 from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
 from database._client import db as firestore_db
@@ -1348,6 +1349,9 @@ def delete_conversation_with_sync_sources(
         erase_claimed_source(uid, source_id, voice_samples_too, merged_into, scope=scope)
     if voice_samples_too:
         delete_voice_samples_taught_from(uid, [conversation_id, *claimed_sources], **_merged_by_hand(row))
+    if not merged_into and (row.get('external_data') or {}).get('merge_metadata'):
+        sources_by_merge = _merged_by_hand(row)
+        kept_originals.owe(uid, sources_by_merge['merge_sources'] + sources_by_merge['merge_ancestors'])
     _delete_document(uid, conversation_id, merged_into, merge_claim)
     record_survivor_deleted(uid, conversation_id, row)
 
