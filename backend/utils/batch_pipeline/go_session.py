@@ -290,6 +290,7 @@ AUDIO_CLAIM_PATH = '/internal/batch/session-audio-claim'
 AUDIO_PATH = '/internal/batch/session-audio'
 AUDIO_SAVED_PATH = '/internal/batch/session-audio-saved'
 AUDIO_OWNED_PATH = '/internal/batch/session-audio-owned'
+AUDIO_CUT_PATH = '/internal/batch/session-audio-cut'
 AUDIO_PIECES_PER_CALL = 5000
 PIECES_PATH = '/internal/batch/session-pieces'
 EVIDENCE_PATH = '/internal/batch/session-evidence'
@@ -581,6 +582,11 @@ def claim_audio(limit: int = AUDIO_CLAIM_LIMIT) -> list[tuple[str, str]]:
 def hand_back_audio(uid, session):
     """Have workerd ask Cloud Run to finish this save. The saver may not list everything its conversation holds."""
     _session_call(AUDIO_SAVED_PATH, uid, {'session': session, 'hand_back': True})
+
+
+def owe_cut_audio(uid, conversation_ids):
+    """The sessions of these conversations that can have stored audio owe a save now. Raises until workerd has said so."""
+    _session_call(AUDIO_CUT_PATH, uid, {'conversations': conversation_ids})
 
 
 def unsaved_audio(uid, session, *, saved=False):

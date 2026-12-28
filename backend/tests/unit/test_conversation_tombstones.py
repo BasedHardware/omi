@@ -245,7 +245,7 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
 @pytest.mark.parametrize('deferred', [False, True])
 def test_recorded_delete_hides_the_row_before_any_later_step(store, monkeypatch, deferred, expected_exists):
     monkeypatch.setattr('database.session_audio_purge_jobs.covered_by_delete', lambda *args: [])
-    monkeypatch.setattr('database.session_audio_purge_jobs.schedule', lambda *args: None)
+    monkeypatch.setattr('database.session_audio_purge_jobs.schedule', lambda *args, **kwargs: None)
     monkeypatch.setattr(
         'database.from_segments_chunks.purge_chunks', MagicMock(side_effect=RuntimeError('stopped here'))
     )

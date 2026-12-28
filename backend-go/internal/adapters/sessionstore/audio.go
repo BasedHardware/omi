@@ -25,6 +25,9 @@ const (
 	// a session claimed now is not back before the next walk from the start.
 	audioPlaceAge  = 10 * time.Minute
 	audioPlacePage = 64
+	// audioMarkSlack covers the time between a settle's clock and its row lock, and two processes' clocks. A save that is
+	// due by then was asked for during this one: the save's own lease ends AudioRetry after it began.
+	audioMarkSlack = 30 * time.Second
 
 	// transcribed is a chunk whose speech its session may publish. A blocked phone retry settled after its
 	// conversation stopped taking speech, so neither its words nor its audio belong there.
@@ -80,6 +83,19 @@ func (s *Store) oweAudio(ctx context.Context, tx pgx.Tx, row session.Session, no
 		AND (s.audio_retry_at IS NULL OR s.audio_retry_at<=$4) AND EXISTS (SELECT FROM session_chunks c WHERE `+unsavedAudio+`)`,
 		row.UID, row.ID, next, now)
 	return offer && tag.RowsAffected() == 1, err
+}
+
+// OweCutAudio makes the sessions of these conversations owe a save now, because their owner deleted a part of what they
+// recorded. Only a session that can have stored audio is marked, so this starts no first save. One that is due earlier
+// stays due then, and one that is being saved is due again: that save can have looked at the deletions before this one.
+func (s *Store) OweCutAudio(ctx context.Context, a queue.Admitting, conversations []string, now time.Time) error {
+	if err := a.Err(); err != nil {
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `UPDATE sessions s SET audio_retry_at=$3 WHERE s.uid=$1 AND s.conversation_id=ANY($2) AND s.deleted_at IS NULL
+		AND (s.audio_retry_at IS NULL OR s.audio_retry_at>$3) AND EXISTS (SELECT FROM session_chunks c WHERE `+storedAudio+`)`,
+		a.Tenant(), conversations, now)
+	return err
 }
 
 // offersAudio reports whether to ask Python for a save as soon as it is owed.
@@ -450,7 +466,8 @@ func (s *Store) HandBackAudio(ctx context.Context, a queue.Admitting, id string,
 }
 
 // freeAudio ends a session's save, or keeps it owed when there are pieces that
-// no save has settled. It reports whether to ask for their save now.
+// no save has settled or when OweCutAudio asked for another one meanwhile. It
+// reports whether to ask for the pieces' save now.
 func (s *Store) freeAudio(ctx context.Context, tx pgx.Tx, target AudioTarget, now time.Time) (offer bool, err error) {
 	var more bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
@@ -465,6 +482,7 @@ func (s *Store) freeAudio(ctx context.Context, tx pgx.Tx, target AudioTarget, no
 			next = nonzero(now.Add(AudioRetry))
 		}
 	}
-	_, err = tx.Exec(ctx, "UPDATE sessions SET audio_retry_at=$3 WHERE uid=$1 AND session_id=$2", target.UID, target.ID, next)
+	_, err = tx.Exec(ctx, `UPDATE sessions SET audio_retry_at=COALESCE($3::timestamptz,CASE WHEN audio_retry_at<=$4 THEN audio_retry_at END)
+		WHERE uid=$1 AND session_id=$2`, target.UID, target.ID, next, now.Add(audioMarkSlack))
 	return offer, err
 }

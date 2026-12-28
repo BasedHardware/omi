@@ -25,6 +25,7 @@ const (
 	sessionAudioPath      = "/internal/batch/session-audio"
 	sessionAudioSavedPath = "/internal/batch/session-audio-saved"
 	sessionAudioOwnedPath = "/internal/batch/session-audio-owned"
+	sessionAudioCutPath   = "/internal/batch/session-audio-cut"
 	// Python reads at most 64 KiB of a page.
 	sessionAudioPage = 64
 	// A published revision this old without saved audio needs a person.
@@ -168,6 +169,28 @@ func (s sessionHTTP) audioSaved(w http.ResponseWriter, r *http.Request, uid stri
 	default:
 		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "saved": err == nil})
 	}
+}
+
+// audioCut makes the sessions of the proved owner's conversations owe a save, after a part of each was deleted.
+func (s sessionHTTP) audioCut(w http.ResponseWriter, r *http.Request, uid string) {
+	var request struct {
+		Conversations []string `json:"conversations"`
+	}
+	if !decodeSessionRequest(w, r, &request) || len(request.Conversations) == 0 ||
+		slices.ContainsFunc(request.Conversations, func(id string) bool { return !batchOpaqueID(id, 256) }) {
+		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		return s.store.OweCutAudio(ctx, sc.Admitting(), request.Conversations, s.clock.Now())
+	})
+	if err != nil && !errors.Is(err, queue.ErrErased) {
+		batchComputeError(w, http.StatusServiceUnavailable)
+		return
+	}
+	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1})
 }
 
 type audioTasks struct {

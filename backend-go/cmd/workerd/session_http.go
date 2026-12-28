@@ -122,6 +122,7 @@ func (s sessionHTTP) mount(mux interface{ Handle(string, http.Handler) }) {
 	mux.Handle("POST "+sessionAudioPath, s.auth(s.audio))
 	mux.Handle("POST "+sessionAudioSavedPath, s.auth(s.audioSaved))
 	mux.Handle("POST "+sessionAudioOwnedPath, s.auth(s.audioOwned))
+	mux.Handle("POST "+sessionAudioCutPath, s.auth(s.audioCut))
 	mux.Handle("POST "+sessionPiecesPath, s.auth(s.pieces))
 	mux.Handle("POST "+sessionEvidencePath, s.auth(s.evidence))
 	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))
