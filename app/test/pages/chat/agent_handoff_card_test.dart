@@ -11,7 +11,6 @@ import 'package:omi/backend/schema/lead_agent.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/pages/chat/widgets/ai_message.dart';
-import 'package:omi/pages/chat/widgets/message_action_bar.dart';
 import 'package:omi/pages/chat/widgets/user_message.dart';
 import 'package:omi/pages/settings/integrations_page.dart';
 import 'package:omi/providers/message_provider.dart';
