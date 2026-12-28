@@ -27,8 +27,8 @@ encrypted and only a cache, so its words are not compared, and the open page ask
 summary that somebody is opening at that moment (its lease says so). After erasure the
 deletion wakes these conversations. The delayed purge retries a failed wake before it closes the job, up to
 `NEIGHBOUR_ATTEMPTS`. If a deletion stopped before the erasure and nobody repeats it, that purge wakes them too, and
-waits for the work: the deletion marker already keeps the deleted title, transcript, memories and tasks out of the
-prompts. A task that came from a deleted conversation can stay in the list, but no notes are written from it.
+waits for the work. A task that came from a deleted conversation can stay in the list, but a notes pass uses none as
+context.
 `source_conversations` names every conversation a task came from, also when it was accepted from a suggestion. An
 unreadable line or section cannot interrupt the deletion. The marker keeps unfinished checks for the purge.
 
