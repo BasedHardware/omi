@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -12,6 +13,8 @@ import (
 )
 
 type uploadPlanNode struct {
+	Subplan  string           `json:"Subplan Name"`
+	Output   []string         `json:"Output"`
 	Type     string           `json:"Node Type"`
 	Relation string           `json:"Relation Name"`
 	Index    string           `json:"Index Name"`
@@ -35,7 +38,7 @@ func uploadPlans(t *testing.T, s *Store, query string, args ...any) map[string]u
 		t.Fatal(err)
 	}
 	defer conn.Release()
-	for mode, explain := range map[string]string{"generic": "EXPLAIN (GENERIC_PLAN, FORMAT JSON) ", "custom": "EXPLAIN (FORMAT JSON) "} {
+	for mode, explain := range map[string]string{"generic": "EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSON) ", "custom": "EXPLAIN (VERBOSE, FORMAT JSON) "} {
 		var raw []byte
 		if mode == "generic" {
 			// The simple protocol leaves $n unbound, as GENERIC_PLAN requires.
@@ -131,7 +134,12 @@ func TestUploadStatusPlans(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	waited := []Upload{{"u2", "hp7"}, {"u1", "hp7"}, {"u1", "hp7"}, {"u1", "hp10"}, {"u5", "hs4"}, {"u9", "hs4"}, {"u1", "absent"}}
+	// The wrong owner also asks for hp8. Its duration must never be parsed.
+	if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state='failed',allowance_deadline=now(),
+      metadata='{"already_recorded":"invalid"}' WHERE session_id='p8'`); err != nil {
+		t.Fatal(err)
+	}
+	waited := []Upload{{"u2", "hp8"}, {"u2", "hp7"}, {"u1", "hp7"}, {"u1", "hp7"}, {"u1", "hp10"}, {"u5", "hs4"}, {"u9", "hs4"}, {"u1", "absent"}}
 	finished, err := s.Finished(ctx, waited)
 	if want := []Upload{{"u1", "hp7"}, {"u5", "hs4"}}; err != nil || !slices.Equal(finished, want) {
 		t.Fatalf("finished = %v, %v; want %v", finished, err, want)
@@ -144,6 +152,18 @@ func TestUploadStatusPlans(t *testing.T) {
 	batch := uploadPlans(t, s, finishedSQL, []string{"u1", "u5", "u9"}, []string{"hp7", "hs4", "hs4"})
 	checkUploadLookup(t, "finished", batch)
 	checkTenantKey(t, "finished", batch)
+	for mode, plan := range batch {
+		plan.walk(func(n uploadPlanNode) {
+			if !strings.HasPrefix(n.Subplan, "CTE ") {
+				return
+			}
+			for _, expr := range n.Output {
+				if strings.HasSuffix(expr, ".result") || strings.HasSuffix(expr, ".metadata") {
+					t.Errorf("finished %s materializes the full JSON column %s", mode, expr)
+				}
+			}
+		})
+	}
 	// The shared poller can have thousands of handles in a single read.
 	// A GIN lookup alone doesn't prevent full scans on the other two joins.
 	var owners, handles []string
