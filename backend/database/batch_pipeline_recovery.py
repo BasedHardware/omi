@@ -13,6 +13,7 @@ from database.batch_pipeline_privacy import (
     assert_batch_write_allowed,
     privacy_owner_key,
 )
+from database.batch_pipeline_privacy import _assert_active_account  # pyright: ignore[reportPrivateUsage]
 from database.batch_pipeline_shadow_hook import mirror_refresh
 from database.batch_privacy_write_authority import job_privacy_conversation_ids
 
@@ -192,8 +193,6 @@ def _close_held_units(
     client: Any, namespace: str, uid: str, segment_ids: Iterable[str], update: dict, recordings: set[str | None]
 ) -> int:
     """Make held units terminal and lower their owner's count. ``recordings``: whose units, None for those of none."""
-    from database.conversation_effect_fence import AccountUnavailable, require_active_account
-
     jobs = client.collection(f'{namespace}_jobs')
     hold_ref = client.collection(f'{namespace}_allowance_holds').document(privacy_owner_key(uid))
     touched: list[tuple[str, str]] = []
@@ -202,8 +201,8 @@ def _close_held_units(
     def retire(transaction):
         touched.clear()
         try:
-            require_active_account(transaction, client, uid)
-        except AccountUnavailable:
+            _assert_active_account(client.collection('account_deletions').document(uid).get(transaction=transaction))
+        except BatchPrivacyBlocked:
             return 0
         held = []
         for snapshot in client.get_all([jobs.document(key) for key in segment_ids], transaction=transaction):
