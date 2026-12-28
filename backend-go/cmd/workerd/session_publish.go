@@ -24,7 +24,9 @@ import (
 const (
 	publicationBatch   = 32
 	publicationWorkers = 4
-	publicationRetry   = 30 * time.Second
+	// Even with both retry lanes full, leave half the pass for ordinary work.
+	recoveryBatch    = publicationBatch/2 - publicationWorkers
+	publicationRetry = 30 * time.Second
 	// Ordinary failures keep their short retry window.
 	publicationRetryMax = 15 * time.Minute
 	publicationForget   = time.Hour
@@ -150,6 +152,9 @@ func (p *recordPublisher) selectPage(page []sessionprivacy.PublicationCandidate,
 		}
 		if held {
 			if !now.Before(hold.until) {
+				// Keep the original deadline while this session is still being offered.
+				hold.seen = now
+				p.set(row, hold)
 				retries = append(retries, row)
 			}
 			continue
@@ -184,27 +189,33 @@ func (p *recordPublisher) selectPage(page []sessionprivacy.PublicationCandidate,
 	return selected
 }
 
-// Retries run last, one per worker, longest overdue first. However many
-// sessions keep failing, they add at most one attempt to a pass.
+// Serve the longest overdue first within each lane. A previous flush
+// start is not evidence of a size rejection after a restart.
 func (p *recordPublisher) retryTurns(due []sessionprivacy.PublicationCandidate, now time.Time) []sessionprivacy.PublicationCandidate {
 	slices.SortStableFunc(due, func(a, b sessionprivacy.PublicationCandidate) int {
 		return p.parked[a.PublicationTarget].until.Compare(p.parked[b.PublicationTarget].until)
 	})
-	selected := due[:0]
+	var recovery, retries []sessionprivacy.PublicationCandidate
 	for _, row := range due {
 		hold := p.parked[row.PublicationTarget]
-		if hold.size || hold.recovery {
+		if hold.recovery {
+			if len(recovery) < recoveryBatch {
+				recovery = append(recovery, row)
+			}
+			continue
+		}
+		if len(retries) == publicationWorkers {
+			continue
+		}
+		if hold.size {
 			if now.Before(p.nextHeavy) {
 				continue
 			}
 			p.nextHeavy = now.Add(heavyInterval)
 		}
-		selected = append(selected, row)
-		if len(selected) == publicationWorkers {
-			break
-		}
+		retries = append(retries, row)
 	}
-	return selected
+	return append(recovery, retries...)
 }
 
 func (p *recordPublisher) observeSelected(selected []sessionprivacy.PublicationCandidate, now time.Time) {

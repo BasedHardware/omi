@@ -94,6 +94,7 @@ type recordPublisher struct {
 // oversized transcript smaller.
 type publicationHold struct {
 	until    time.Time
+	seen     time.Time
 	since    time.Time
 	revision int64
 	failures int
@@ -106,7 +107,7 @@ type publicationHold struct {
 // session waiting for its turn keeps its failure count.
 func (p *recordPublisher) sweep(now time.Time) {
 	maps.DeleteFunc(p.parked, func(_ sessionprivacy.PublicationTarget, hold publicationHold) bool {
-		return now.Sub(hold.until) > publicationForget
+		return now.Sub(hold.until) > publicationForget && now.Sub(hold.seen) > publicationForget
 	})
 }
 

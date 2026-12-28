@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -258,7 +259,7 @@ func TestRestartPacesUnfinishedFlushes(t *testing.T) {
 			t.Fatalf("first pass selected %v", rows)
 		}
 		rows := p.selectPage(page, now.Add(time.Minute))
-		if len(rows) != 2 || rows[0].ID != f.sid || !rows[1].Fresh || !p.parked[rows[1].PublicationTarget].recovery {
+		if len(rows) != 1+recoveryBatch || rows[0].ID != f.sid || !rows[1].Fresh || !p.parked[rows[1].PublicationTarget].recovery {
 			t.Fatalf("recovery selected %v", rows)
 		}
 	}
@@ -308,7 +309,9 @@ func TestRestartRecoveryDirtyWindow(t *testing.T) {
 			revision=revision+1,last_result_at=$1`, now); err != nil {
 		t.Fatal(err)
 	}
-	p.nextHeavy = now.Add(time.Minute)
+	hold := p.parked[page[0].PublicationTarget]
+	hold.until = now.Add(time.Minute)
+	p.set(page[0], hold)
 	appended := pageAt(now)
 	if !appended[0].Fresh || !appended[0].Retrying || len(p.selectPage(appended, now)) != 0 {
 		t.Fatalf("append bypassed recovery: %v", appended)
@@ -378,5 +381,97 @@ func TestSizeHoldEndsAfterPeerPublishes(t *testing.T) {
 	p.failed(row, docstore.ErrFieldSize, row.Since)
 	if got := p.parked[row.PublicationTarget].failures; got != 1 {
 		t.Fatalf("new publication inherited %d failures", got)
+	}
+}
+
+// Use the real page query and cursor. Advance the one-second publication clock
+// without waiting for wall time, and model only the outcomes of writes.
+func TestRestartDrainsOrdinaryBacklog(t *testing.T) {
+	b := openRecordBench(t, true)
+	ctx := t.Context()
+	if _, err := b.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('a');
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,last_chunk_at,
+			revision,flushed,first_flush_started_at,dirty_since,last_result_at,summary_at)
+			SELECT 'a',i::text,i::text,1,2,now()-interval '21 minutes',2,1,now()-interval '1 hour',
+				now()-interval '20 minutes',now()-interval '20 minutes'+i*interval '1 millisecond',now()
+			FROM generate_series(1,5150) i;
+		ANALYZE sessions;`); err != nil {
+		t.Fatal(err)
+	}
+	var p recordPublisher
+	start := time.Now()
+	ordinary, oversized := 0, 0
+	for pass := range 900 {
+		now := start.Add(time.Duration(pass) * time.Second)
+		p.sweep(now)
+		page, next, err := b.privacy.PublicationPage(ctx, now, p.cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		selected := p.selectPage(page, now)
+		p.advance(page, selected, next)
+		var done []string
+		for _, row := range selected {
+			if !row.Retrying || !p.parked[row.PublicationTarget].recovery {
+				t.Fatal("unexpected repeat or bypass of recovery")
+			}
+			id, err := strconv.Atoi(row.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id <= 150 {
+				p.failed(row, docstore.ErrFieldSize, now)
+				oversized++
+				continue
+			}
+			done = append(done, row.ID)
+			delete(p.parked, row.PublicationTarget)
+		}
+		if len(selected) > 12 {
+			t.Fatalf("unbounded recovery burst: %d", len(selected))
+		}
+		if len(done) != 0 {
+			if _, err := b.pool.Exec(ctx, "UPDATE sessions SET flushed=revision,dirty_since=NULL WHERE uid='a' AND session_id=ANY($1)", done); err != nil {
+				t.Fatal(err)
+			}
+			ordinary += len(done)
+		}
+		if ordinary == 5000 && oversized == 150 {
+			t.Logf("drained in %d ticks", pass+1)
+			return
+		}
+	}
+	t.Fatalf("after 15 minutes: ordinary %d/5000, oversized %d/150", ordinary, oversized)
+}
+
+func TestRecoveryKeepsOriginalOrderAndSizeBudget(t *testing.T) {
+	var p recordPublisher
+	now := time.Now()
+	var page []sessionprivacy.PublicationCandidate
+	for i := range recoveryBatch + 1 {
+		row := sessionprivacy.PublicationCandidate{
+			UID: "a", ID: fmt.Sprint(i),
+			Retrying: true, Since: now,
+		}
+		p.set(row, publicationHold{since: now, until: now.Add(-time.Duration(i) * time.Second), recovery: true})
+		page = append(page, row)
+	}
+	p.nextHeavy = now.Add(2 * time.Hour)
+	p.selectPage(page, now.Add(50*time.Minute))
+	later := now.Add(70 * time.Minute)
+	p.sweep(later)
+	rows := p.selectPage(page, later)
+	if len(rows) != recoveryBatch {
+		t.Fatalf("recovery selected %d", len(rows))
+	}
+	for i, row := range rows {
+		if row.ID != page[len(page)-1-i].ID {
+			t.Fatal("recovery lost the original overdue order")
+		}
+	}
+	p.sweep(later.Add(publicationForget + time.Second))
+	if len(p.parked) != 0 {
+		t.Fatal("stale holds were not forgotten")
 	}
 }
