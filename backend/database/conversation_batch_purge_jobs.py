@@ -137,11 +137,33 @@ def clear_source_observations() -> None:
     OLDEST_SOURCE_WAIT.set(0)
 
 
-def owe_source(tx, client, uid, owner, source: str | Iterable[str]):
+def _source_debt_ref(client, uid, owner, source):
+    key = hashlib.sha256(f'{uid}\x00{owner}\x00{source}'.encode()).hexdigest()
+    return client.collection(COLLECTION).document(SOURCE_PREFIX + key)
+
+
+def _widest(*values: str | None) -> str | None:
+    from database.conversation_tombstones import DeleteScope
+
+    return next((scope.value for scope in DeleteScope if scope.value in values), None)
+
+
+def owed_source_scope(uid: str, owner: str, source: str):
+    """What the owner's delete covers: its own erasure can be settled long before this source is."""
+    from database.conversation_tombstones import DeleteScope, owner_scope
+
+    client = get_firestore_client()
+    debt = _source_debt_ref(client, uid, owner, source).get().to_dict() or {}
+    now = owner_scope(uid, owner, firestore_client=client)
+    widest = _widest(debt.get('source_scope'), now.value if now else None)
+    return DeleteScope(widest) if widest else None
+
+
+def owe_source(tx, client, uid, owner, source: str | Iterable[str], *, scope=None):
     """Return one debt reference for a string or a list in first-seen order for several sources.
 
     Call once before any writes. The caller must write the owner's delete mark in the same transaction
-    and exclude these sources from the owner's audio schedule.
+    and exclude these sources from the owner's audio schedule. A repeat can widen ``scope`` and never narrows it.
     """
     from database.session_audio_purge_jobs import guard_source_passes
 
@@ -149,17 +171,18 @@ def owe_source(tx, client, uid, owner, source: str | Iterable[str]):
     sources = [source] if single else list(dict.fromkeys(source))
     debts = []
     for cid in sources:
-        key = hashlib.sha256(f'{uid}\x00{owner}\x00{cid}'.encode()).hexdigest()
-        ref = client.collection(COLLECTION).document(SOURCE_PREFIX + key)
-        debts.append((cid, ref, ref.get(transaction=tx).exists))
+        ref = _source_debt_ref(client, uid, owner, cid)
+        debts.append((cid, ref, ref.get(transaction=tx)))
 
     if debts:
         guard_source_passes(tx, client, uid, owner, sources)
     now = _now()
-    for cid, ref, exists in debts:
-        if exists:
+    for cid, ref, debt in debts:
+        widest = _widest((debt.to_dict() or {}).get('source_scope'), scope.value if scope else None)
+        covers = {'source_scope': widest} if widest else {}
+        if debt.exists:
             # Invalidate a concurrent runner's completion without resetting the schedule.
-            tx.update(ref, {'last_outcome': 'listed', 'listed_at': firestore.SERVER_TIMESTAMP})
+            tx.update(ref, {'last_outcome': 'listed', 'listed_at': firestore.SERVER_TIMESTAMP, **covers})
             continue
         tx.create(
             ref,
@@ -170,6 +193,7 @@ def owe_source(tx, client, uid, owner, source: str | Iterable[str]):
                 'source_owed_at': now,
                 'source_due': now + SOURCE_HOURLY,
                 'last_outcome': 'listed',
+                **covers,
             },
         )
     return debts[0][1] if single else [ref for _, ref, _ in debts]

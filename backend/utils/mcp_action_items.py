@@ -109,10 +109,10 @@ def parse_due_at(value: object) -> Optional[datetime]:
 
 def _require_unlocked(uid: str, action_item_id: str) -> Dict[str, Any]:
     """Fetch the item (uid-scoped, so a foreign id can never resolve) and reject
-    a missing/deleted item with ``ActionItemNotFound`` and a paywalled one with
+    a missing, deleted or unsourced item with ``ActionItemNotFound`` and a paywalled one with
     ``ActionItemLocked`` — mirroring the memory write guards."""
     item = action_items_db.get_action_item(uid, action_item_id)
-    if not item or item.get("deleted", False):
+    if not item or item.get("deleted", False) or not visible_action_items(uid, [item], include_evidence=True):
         raise ActionItemNotFound("Action item not found")
     if item.get("is_locked", False):
         raise ActionItemLocked("A paid plan is required to modify this action item.")

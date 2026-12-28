@@ -137,12 +137,13 @@ def _erase_owed_source(uid: str, parent: str, source: str) -> None:
     from utils.other.storage import audio_packs, get_canonical_audio_bucket
     from utils.speech_profile_deletion import delete_voice_samples_taught_from
 
+    scope = purge_jobs.owed_source_scope(uid, parent, source)
     lake_wipe.purge_conversation_lake_objects(uid, source)
     if os.getenv('BUCKET_CANONICAL_AUDIO'):
         audio_packs.delete_conversation(get_canonical_audio_bucket(), uid, source)
     conversations_v3_backfill_runs.purge_conversation_priors(uid, [source], 'deleted')
     voices = conversation_tombstones.erases_voice_samples(uid, parent)
-    erase_claimed_source(uid, source, voices, source_of=parent)
+    erase_claimed_source(uid, source, voices, scope=scope, source_of=parent)
     if voices:
         delete_voice_samples_taught_from(uid, [source])
 
