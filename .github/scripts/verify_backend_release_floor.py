@@ -159,6 +159,11 @@ def main():
             )
     except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as exc:
         message = f'ERROR: {service} release floor rejected the target. {exc}'
+        if args.listen_revision is not None or args.listen_image is not None:
+            message += (
+                ' For manual rollback, set helm_revision to an exact revision with a verifiable image '
+                'at or above the backend floor, or use weighted recovery for an interrupted weighted rollout.'
+            )
         if workerd and floor:
             target_sha = sha if is_sha(sha) else 'unknown (unreadable identity)'
             message = f'ERROR: Workerd release {target_sha} refused by floor {floor}. {exc}'

@@ -18,7 +18,6 @@ from prometheus_client import Counter
 from config.conversations_v3 import released_audio_purge_paused
 from database import archive_links, conversation_tombstones, legal_holds as holds, session_audio_purge_jobs as jobs
 from database._client import get_firestore_client
-from database.go_conversation_purge import UNLISTED
 from database.merged_sources import listed_by_a_living
 from database.privacy_check_metrics import ORIGINAL_DECISIONS
 
@@ -118,13 +117,14 @@ class _ReviewBudget:
 
 
 def _recording_needed(client, uid, name, mark, charge, multiple, ancestry):
-    if not multiple and mark.get(conversation_tombstones.UNUSED_RECORDING) is True:
-        return False
     ref = client.collection('users').document(uid).collection('conversations').document(name)
     current = ref.get(field_paths=['recording', 'claims'], **_LOOKUP)
     row = current.to_dict() or {}
-    if listed_by_a_living(client, uid, name, name, lists=('v3_recording_ids',), charge=charge, **_LOOKUP):
+    # A current listing also protects a source with an ordinary or older deletion mark.
+    if listed_by_a_living(client, uid, name, name, charge=charge, **_LOOKUP):
         return True
+    if not multiple and mark.get(conversation_tombstones.UNUSED_RECORDING) is True and not row.get('claims'):
+        return False
     # A reverse listing cannot establish that there were no claim-only cards.
     if 'recording_claimants' not in mark and (multiple or ('open_at_delete' in mark and not current.exists)):
         return True
@@ -141,7 +141,7 @@ def _recording_needed(client, uid, name, mark, charge, multiple, ancestry):
     )
 
 
-def _is_needed_by(uid, deleting, name, *, charge=None, multiple=False, ancestry=frozenset()):
+def _is_needed_by(uid, deleting, name, *, charge=None, multiple=False, ancestry=frozenset(), recorded=None):
     """Whether the words of this conversation are still somewhere, or nobody can say. A merged one is where they went.
 
     The mark of a delete is no proof by itself. A merge can have had the words by then: such a mark does not say who
@@ -152,7 +152,8 @@ def _is_needed_by(uid, deleting, name, *, charge=None, multiple=False, ancestry=
     client = get_firestore_client()
     marks = client.collection('users').document(uid).collection(conversation_tombstones.COLLECTION)
     source_name = name
-    steps, seen = {}, set()
+    steps, seen = dict(recorded or {}), set()
+    redirects = {}
     try:
         for _ in range(8):
             if charge:
@@ -165,12 +166,34 @@ def _is_needed_by(uid, deleting, name, *, charge=None, multiple=False, ancestry=
                 charge.living.add(source_name)
             if state == 'live' or name in seen or name in ancestry or len(ancestry) >= 8:
                 return True
+            # A Go-bound donor can redirect straight to the last merge, skipping the destination
+            # saved at the first one. Prove that branch separately, even for an intermediate taker.
+            redirects.update(hops)
+            for source, target in hops.items():
+                if listed_by_a_living(client, uid, source, source, charge=charge, **_LOOKUP):
+                    if charge:
+                        charge.living.add(source_name)
+                    return True
+                if charge:
+                    charge(1)
+                skipped = jobs.originals_ref(client, uid, source).get(**_LOOKUP).to_dict() or {}
+                if skipped.get('original_conflict') or source in ancestry or len(ancestry) >= 8:
+                    return True
+                saved = skipped.get('original_steps', {})
+                for other in {skipped.get('original_merged_into'), saved.get(source)} - {None, target}:
+                    if _is_needed_by(
+                        uid, None, other, charge=charge, multiple=multiple, ancestry=ancestry | {source}, recorded=saved
+                    ):
+                        return True
             record = jobs.originals_ref(client, uid, name).get(**_LOOKUP).to_dict() or {}
             seen.add(name)
             if record.get('original_conflict'):
                 return True
             for source, destination in record.get('original_steps', {}).items():
-                if steps.setdefault(source, destination) != destination:
+                if (
+                    redirects.get(source, destination) != destination
+                    or steps.setdefault(source, destination) != destination
+                ):
                     return True
             into = record.get('original_merged_into') or steps.get(name)
             if into == name or (name in steps and steps[name] != into):
@@ -189,8 +212,6 @@ def _is_needed_by(uid, deleting, name, *, charge=None, multiple=False, ancestry=
             if _recording_needed(client, uid, name, mark, charge, multiple, ancestry):
                 return True
             taker = mark.get(conversation_tombstones.ERASED_WITH)
-            if mark.get(UNLISTED) and listed_by_a_living(client, uid, name, str(taker), charge=charge, **_LOOKUP):
-                return True
             target = mark.get('sync_merged_into') or taker
             if not target:
                 had_card = not mark.get('kept_by_merge') and (mark.get('created_at') or mark.get('started_at'))
@@ -217,6 +238,7 @@ class _Needs:
 
     def __init__(self, ask):
         self.ask, self.known, self.failed, self.until = ask, {}, None, None
+        self.expired = False
 
     def any(self, names, own=True):
         multiple = len(names) > 1
@@ -229,6 +251,7 @@ class _Needs:
                     raise self.failed
                 self.until = self.until or time.monotonic() + _EARLIER_SECONDS
                 if not own and time.monotonic() > self.until:
+                    self.expired = True
                     return True
                 try:
                     self.known[key] = self.ask(name, multiple=True) if multiple else self.ask(name)
@@ -387,9 +410,10 @@ def delete_linked_originals(
     # Diagnostics come last and use only spare review reads. Check each known owner on its own:
     # an older mark can establish its deletion without supplying the claim history required for erasure.
     observed = {}
+    failed = checked and paths is None
     shared_names = dict.fromkeys(left, True)
     for names, created in doubtful:
-        with suppress(Exception):
+        try:
             if charge is None or any(needs.any({name}, own=False) for name in names):
                 continue
             # Attribute once to the first shared record, even when it is on another page.
@@ -402,13 +426,34 @@ def delete_linked_originals(
                 if shared_names[name]:
                     observed.setdefault(name, []).append(created)
                     break
+        except Exception:
+            failed = True
+    unresolved_ids = set()
     for cid, row in left.items():
+        data = row.to_dict()
+        # A taker's record can be the only evidence for an upload naming just its donor.
+        # Do not retire that evidence in a separate review of the taker.
+        if cid not in kept and (
+            data.get('original_merged_into') or data.get('original_steps') or data.get('original_conflict')
+        ):
+            try:
+                if needs.any({cid}, own=False):
+                    kept.add(cid)
+            except Exception:
+                kept.add(cid)
+                failed = True
         # Classify the owed source itself, independently of any other living owner of a shared file.
         unresolved = False
-        if charge and cid in kept and row.to_dict().get('original_owed_at'):
+        if charge and cid in kept and data.get('original_owed_at'):
             unresolved = True
             with suppress(Exception):
                 unresolved = needs.any({cid}, own=False) and cid not in charge.living
+        if unresolved:
+            unresolved_ids.add(cid)
+    if review is not None and (failed or needs.failed is not None or needs.expired):
+        observed = dict.fromkeys(left)  # None means the page could not be counted.
+    for cid, row in left.items():
+        unresolved = cid in unresolved_ids
         jobs.advance_shared(
             row,
             following,

@@ -352,8 +352,10 @@ def advance_shared(row, following, kept, uncertain=False, paged=True, observed=(
     data = row.to_dict()
     more = any(following.values())
     retained = kept or (paged and data.get('shared_kept', False))
-    unknown = uncertain or (paged and data.get('shared_uncertain', False))
-    if not more and not retained:
+    failed = observed is None
+    unknown = uncertain or failed or (paged and data.get('shared_uncertain', False))
+    incomplete = failed or (paged and data.get('partial_failed', False))
+    if not more and not retained and not incomplete:
         settle_shared(row)
         return
     changes = {}
@@ -365,6 +367,15 @@ def advance_shared(row, following, kept, uncertain=False, paged=True, observed=(
         }
     # During a scan report at least the previous total, without adding the same versions twice.
     if paged:
+        # A bad page invalidates the whole rotation. Keep the last observation through the next
+        # complete pass, including when a different lease holder reads the counters.
+        if incomplete:
+            changes['review_failed'] = True
+        elif not more and data.get('review_failed'):
+            changes['review_failed'] = firestore.DELETE_FIELD
+        if more and failed:
+            changes['partial_failed'] = True
+    if paged and not incomplete:
         count = data.get('partial_count', 0) + len(observed)
         oldest = data.get('partial_oldest')
         for created in observed:
@@ -378,6 +389,8 @@ def advance_shared(row, following, kept, uncertain=False, paged=True, observed=(
             changes.update(uncertain_count=count, uncertain_oldest=oldest)
         elif not more and data.get('uncertain_count'):
             changes.update(uncertain_count=firestore.DELETE_FIELD, uncertain_oldest=firestore.DELETE_FIELD)
+    if (not more or not paged) and data.get('partial_failed'):
+        changes['partial_failed'] = firestore.DELETE_FIELD
     if (not more or not paged) and data.get('partial_count'):
         changes.update(partial_count=firestore.DELETE_FIELD, partial_oldest=firestore.DELETE_FIELD)
     since = data.get('original_owed_at')

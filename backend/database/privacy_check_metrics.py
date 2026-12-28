@@ -246,7 +246,9 @@ def observe_session_audio_overdue(collection, now) -> None:
         UNCERTAIN_AGE.labels('reviewed').set(
             max(0, (now - first.get('uncertain_oldest')).total_seconds()) if first else 0
         )
-        result = 'overdue' if overdue else 'clear'
+        failed = collection.order_by('review_failed').limit(1)
+        if overdue or next(iter(failed.stream(timeout=5, retry=None)), None) is None:
+            result = 'overdue' if overdue else 'clear'
     except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch
         logger.warning('session audio purge check unavailable error_type=%s', type(error).__name__)
     SESSION_AUDIO_PURGE_PASSES.labels(result).inc()

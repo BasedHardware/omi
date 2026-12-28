@@ -60,6 +60,7 @@ LISTS = (
     UNRESOLVED_SOURCES,
     'v3_recording_ids',
     'external_data.merge_metadata.source_conversation_ids',
+    'external_data.merge_metadata.joined_source_ids',
     'external_data.merge_metadata.earlier_source_ids',
 )
 _LISTING_PAGE = 20
@@ -126,14 +127,19 @@ def listed_by_a_living(
         query = query.select(['deleted', 'sync_merged_into', 'merge_job_id']).limit(_LISTING_PAGE)
         for _ in range(_LISTING_PAGES):
             if charge:
-                charge(_LISTING_PAGE * 4)  # Page and possible merge checks per listing.
+                charge(_LISTING_PAGE)
             page = list(query.stream(transaction=tx, **limits))
+            if charge:
+                # Release unused capacity. An empty query still costs one read.
+                charge(max(1, len(page)) - _LISTING_PAGE)
             for snapshot in page:
                 row = {'deleted': False, **(snapshot.to_dict() or {})}
                 if snapshot.id in (source, besides, into):
                     continue
                 if merge_end(snapshot.id, row, read, stop=besides) not in (None, besides, into):
                     return True
+                if charge and row.get('merge_job_id'):
+                    charge(3)
                 if row.get('merge_job_id') and _open_merge(client, uid, snapshot.id, tx, **limits):
                     raise tombstones.SourcesUndecided('a merge of a conversation that lists the source is open')
             if len(page) < _LISTING_PAGE:

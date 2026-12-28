@@ -7,6 +7,7 @@ import pytest
 from google.cloud import firestore
 
 from database import archive_links as links, audio_purge, conversation_tombstones as tombstones
+from database import conversation_batch_purge_jobs as batch
 from database import legal_holds, privacy_check_metrics as metrics, session_audio_purge_jobs as jobs
 from database.privacy_check_metrics import ORIGINAL_DECISIONS
 from tests.integration.test_audio_link_cleanup_emulator import (
@@ -29,6 +30,7 @@ from tests.integration.test_session_audio_purge_emulator import (
     route,
     sent,
 )  # noqa: F401
+from tests.integration.test_owed_sources_emulator import _check, _debts, remove  # noqa: F401
 from utils.batch_pipeline import archive_followup as follow
 from utils.other import lake_wipe
 from utils.other.local_storage import LocalBlob
@@ -480,3 +482,195 @@ def test_uncertain_query_error_counts_as_a_scan_error(plane, monkeypatch):
     before = errors.get(), clear.get()
     metrics.observe_session_audio_overdue(collection, jobs._now())
     assert (errors.get(), clear.get()) == (before[0] + 1, before[1])
+
+
+@pytest.mark.parametrize('skipped', ['donor', 'taker', 'middle', 'steps', 'conflict'])
+def test_redirect_checks_the_record_it_skips(plane, bucket, sent, skipped):
+    card(plane, 'm')
+    card(plane, 'z')
+    blob = original(plane, bucket, cid='x')
+    jobs.owe_originals(plane.uid, 'x', 'shared')
+    cid = 'x'
+    if skipped in ('taker', 'middle'):
+        cid = 'a'
+        if skipped == 'taker':
+            mark_of(plane, 'x').set({'erased_with': 'a', 'deleted_at': jobs._now()})
+        else:
+            card(plane, 'x', deleted=True, sync_merged_into='a')
+        jobs.owe_originals(plane.uid, cid, 'shared')
+    card(plane, cid, deleted=True, sync_merged_into='z')
+    fields = {'original_merged_into': 'm'}
+    if skipped == 'steps':
+        fields = {'original_steps': {'x': 'm'}}
+    if skipped == 'conflict':
+        fields = {'original_merged_into': 'z', 'original_conflict': True}
+    jobs.originals_ref(plane.client, plane.uid, cid).update(fields)
+    owner_deletes(plane, 'z')
+    assert blob.exists()
+    follow.revisit_shared(plane.client, jobs._now())
+    assert blob.exists()
+    # m can itself have joined z. A different target is not a permanent veto.
+    card(plane, 'm', deleted=True, sync_merged_into='z')
+    follow.revisit_shared(plane.client, jobs._now() + timedelta(days=2))
+    assert blob.exists() == (skipped == 'conflict')
+
+
+@pytest.mark.parametrize('fault', ['lookup', 'deadline', 'reads'])
+def test_uncertain_review_keeps_previous_count_and_age_after_a_bad_page(plane, bucket, sent, monkeypatch, fault):
+    for cid in 'ab':
+        card(plane, cid)
+    monkeypatch.setattr(LocalBlob, 'time_created', jobs._now() - timedelta(days=40))
+    for name in '123':
+        original(
+            plane,
+            bucket,
+            name=name,
+            cid='unknown',
+            final_conversation_ids='["a","b"]',
+            final_conversation_ids_uncertain='true',
+        )
+    for cid in 'ab':
+        owner_deletes(plane, cid)
+    count = metrics.UNCERTAIN_FILES.labels('reviewed')._value
+    age = metrics.UNCERTAIN_AGE.labels('reviewed')._value
+    clear = metrics.SESSION_AUDIO_PURGE_PASSES.labels('clear')._value
+    errors = metrics.SESSION_AUDIO_PURGE_PASSES.labels('error')._value
+
+    def page():
+        audio_purge.delete_linked_originals(
+            bucket, plane.uid, None, real_gcs=False, review=jobs.shared_originals(plane.uid)
+        )
+        _pass(sent)
+
+    page()
+    assert count.get() == 3 and age.get() >= 40 * 86400
+    monkeypatch.setattr(LocalBlob, 'time_created', jobs._now())
+    monkeypatch.setattr(audio_purge, '_REVIEW_FILES', 1)
+    page()
+    assert age.get() >= 40 * 86400
+    before = clear.get(), errors.get()
+    with monkeypatch.context() as patch:
+
+        def failed(*args, **kwargs):
+            raise RuntimeError('unavailable')
+
+        if fault == 'lookup':
+            patch.setattr(audio_purge, '_is_needed_by', failed)
+        elif fault == 'reads':
+            patch.setattr(audio_purge._ReviewBudget, '__call__', failed)
+        else:
+            patch.setattr(audio_purge, '_EARLIER_SECONDS', -1)
+        page()
+    page()
+    assert count.get() == 3 and age.get() >= 40 * 86400
+    assert (clear.get(), errors.get()) == (before[0], before[1] + 2)
+    for _ in range(3):
+        page()
+    assert count.get() == 3 and age.get() < 86400
+    assert clear.get() == before[0] + 1
+
+
+@pytest.mark.parametrize('kind', ['redirect', 'taker', 'owner'])
+def test_original_waits_for_a_listing_even_without_an_unlisted_stamp(plane, bucket, sent, kind):
+    card(plane, 'z')
+    card(plane, 'lister', external_data={'merge_metadata': {'joined_source_ids': ['x']}})
+    if kind == 'redirect':
+        card(plane, 'x', deleted=True, sync_merged_into='z')
+    elif kind == 'owner':
+        card(plane, 'x')
+        owner_deletes(plane, 'x')
+    else:
+        mark_of(plane, 'x').set({'erased_with': 'z', 'deleted_at': jobs._now()})
+    jobs.owe_originals(plane.uid, 'x', 'shared')
+    blob = original(plane, bucket, cid='x')
+    owner_deletes(plane, 'z')
+    follow.revisit_shared(plane.client, jobs._now())
+    assert blob.exists()
+    owner_deletes(plane, 'lister')
+    assert not blob.exists()
+
+
+def test_a_later_recording_listing_keeps_a_single_original(plane, bucket, sent):
+    card(plane, 'r', recording=True, status='completed', claims=[])
+    owner_deletes(plane, 'r')
+    assert mark_of(plane, 'r').get().get(tombstones.UNUSED_RECORDING)
+    card(plane, 'lister', v3_recording_ids=['r'])
+    blob = original(plane, bucket, cid='r')
+    jobs.owe_originals(plane.uid, 'r', 'shared')
+    follow.revisit_shared(plane.client, jobs._now())
+    assert blob.exists()
+
+
+@pytest.mark.parametrize('later', [True, False])
+def test_source_cleanup_keeps_an_upload_naming_another_owner(plane, bucket, sent, remove, later):
+    card(plane, 'live')
+    # A real owner card supplies the timestamp that distinguishes its delete from a merge fence.
+    plane.client.document(f'users/{plane.uid}/conversations/owner').update({'created_at': jobs._now()})
+    blob = original(plane, bucket, cid='source', final_conversation_ids='["live"]')
+    if later:
+        card(plane, 'listing', external_data={'merge_metadata': {'earlier_source_ids': ['source']}})
+    assert remove('owner').is_success and blob.exists()
+    if later:
+        assert _debts(plane)
+        assert remove('listing').is_success
+        _check(plane, sent)
+    assert not _debts(plane) and blob.exists()
+    ref = jobs.originals_ref(plane.client, plane.uid, 'source')
+    assert ref.get().get('last_outcome') == 'shared'
+    owner_deletes(plane, 'live')
+    assert not blob.exists() and not ref.get().exists
+
+
+def test_source_and_original_redrives_do_not_share_a_clock(plane, bucket, sent, remove):
+    card(plane, 'listing', sync_merged_from=['source'])
+    assert remove('owner').is_success
+    (debt,) = _debts(plane)
+    jobs.owe_originals(plane.uid, 'source', 'open')
+    archive = jobs.originals_ref(plane.client, plane.uid, 'source')
+    chunks = jobs._delete_ref(plane.client, plane.uid, 'owner')
+    now = jobs._now() + timedelta(days=1)
+    queue = jobs.SESSION_AUDIO_COLLECTION
+    for ref, clock, generation, collection in (
+        (debt, 'source_due', 'source_generation', batch.COLLECTION),
+        (chunks, 'source_due', 'source_generation', queue),
+        (archive, 'original_due', 'original_generation', queue),
+    ):
+        assert ref.id in {r.id for r in batch.due_jobs(now=now, collection=collection)}
+        token, _ = batch.claim_dispatch(ref.id, collection=collection, now=now)
+        row = ref.get().to_dict()
+        assert row[generation] == token and row[clock] > now
+        assert set(row) & {'due_at', 'source_due', 'original_due'} == {clock}
+        assert set(row) & {'generation', 'source_generation', 'original_generation'} == {generation}
+    versions = [ref.get().update_time for ref in (debt, chunks, archive)]
+    assert (
+        jobs.run(
+            archive.id, archive.get().get('original_generation'), erase=pytest.fail, sweep_originals=lambda *_: 'erased'
+        )
+        == 'erased'
+    )
+    assert not archive.get().exists and [ref.get().update_time for ref in (debt, chunks)] == versions[:2]
+
+
+def test_unresolved_destination_survives_a_later_page_and_failed_look(plane, bucket, sent, monkeypatch):
+    jobs.owe_originals(plane.uid, 'a', 'shared')
+    ref = jobs.originals_ref(plane.client, plane.uid, 'a')
+    ref.update({'original_merged_into': 'm', 'original_owed_at': jobs._now()})
+    original(plane, bucket, cid='a', name='first')
+    original(plane, bucket, cid='other', name='last')
+    monkeypatch.setattr(audio_purge, '_REVIEW_FILES', 1)
+
+    def page():
+        audio_purge.delete_linked_originals(bucket, plane.uid, None, real_gcs=False, review={'a': ref.get()})
+        return 'original_unresolved_at' in ref.get().to_dict()
+
+    assert page() and page()
+    card(plane, 'm')
+    with monkeypatch.context() as patch:
+
+        def fail(*args, **kwargs):
+            raise RuntimeError('failed lookup')
+
+        patch.setattr(audio_purge, '_is_needed_by', fail)
+        assert page()
+    assert page()
+    assert page() and not page()

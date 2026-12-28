@@ -553,7 +553,7 @@ jobs:
             if [[ -z "$TARGET_REVISION" ]]; then
               TARGET_REVISION="$(helm -n "$NAMESPACE" status "$RELEASE" -o json | jq -er '.version - 1')"
             fi
-            python3 -m pip install -q pyyaml
+            python3 -c 'import yaml' || python3 -m pip install -q pyyaml
             gcloud auth configure-docker gcr.io --quiet
             python3 "$floor" --listen-revision "$TARGET_REVISION"
             echo "LISTEN_FLOOR_REVISION=$TARGET_REVISION" >> "$GITHUB_ENV"
