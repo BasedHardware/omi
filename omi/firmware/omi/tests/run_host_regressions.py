@@ -38,6 +38,7 @@ def main():
         inputs.append(app / "src/rtc.h")
     inputs += [app / "src" / name for name in ("diagnostics.c", "diagnostics.h", "diagnostics_packet.c")]
     inputs += [app / "omi.conf", tests / "diagnostics_packet_test.c"]
+    inputs += [app / "src/imu.c", app / "src/imu.h", fixtures / "temperature_test.c"]
 
     def digests():
         return {str(path.relative_to(app)): hashlib.sha256(path.read_bytes()).hexdigest() for path in inputs}
@@ -98,7 +99,16 @@ def main():
             ],
         )
         run("codec", [str(output / "codec")])
+        # Compile the production I2C/HCI reads against controlled driver responses.
+        imu = (app / "src/imu.c").read_text()
+        transport = (app / "src/lib/core/transport.c").read_text()
+        (output / "temperature_reads.inc").write_text(
+            imu[imu.index("#define LSM6DS_REG_STATUS") : imu.index("static void lsm6dsl_force_minimal_run_mode")]
+            + transport[transport.index("static int8_t read_soc_temperature") : transport.index("static K_SEM_DEFINE(temperature_stop")]
+        )
+        shutil.copyfile(fixtures / "temperature_test.c", output / "temperature_test.c")
         cases = [
+            ("temperature", [output / "temperature_test.c"]),
             ("packet", [app / "src/diagnostics_packet.c", tests / "diagnostics_packet_test.c"]),
             (
                 "boundary",
@@ -111,7 +121,6 @@ def main():
                 flags + ["-Werror", "-pedantic"] + includes + list(map(str, sources)) + ["-o", str(output / name)],
             )
             run(name, [str(output / name)])
-        transport = (app / "src/lib/core/transport.c").read_text()
         start = transport.index("#define CONN_PARAM_MAX_RETRIES")
         end = transport.index("// Connection Callbacks", start)
         block = transport[start:end]
