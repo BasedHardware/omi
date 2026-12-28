@@ -10,6 +10,8 @@ the vendor units whose wake rows it had closed. The rules are in the
   already runs every five minutes, finishes a restart that a crash interrupted.
 - Restarted units keep their recorded time, join the age class of that time and are judged by the allowance as it is
   now. A vendor call that was under way is settled by its own token first.
+- A unit whose time of recording is unknown stays closed, as in the backlog release: neither a deletion by hand nor a
+  second text can be ruled out for it.
 
 There is no flag, new index or migration. Rolling back stops new restarts and leaves the marks, which only this code
 reads. Tests: `tests/integration/test_deletion_restart_emulator.py`, `tests/unit/test_batch_pipeline_recovery_fence.py`

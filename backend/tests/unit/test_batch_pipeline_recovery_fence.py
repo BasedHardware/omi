@@ -1,8 +1,7 @@
 """quarantine_fenced: a fenced unit becomes terminal privacy_blocked and leaves the owner's merge.
 
 Regression (2026-12-03): GPU leased/retry units fenced by privacy kept merge_pending=True. OrderedMerge never
-skips a privacy_blocked head, so each such head held every later capture of its owner, fresh ones included, for
-weeks (1,167 heads across 65 owners, 9-28 days old).
+skips a privacy_blocked head, so each such head held every later capture of its owner, fresh ones included.
 """
 
 from types import SimpleNamespace

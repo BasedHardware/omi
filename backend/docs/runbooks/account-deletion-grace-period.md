@@ -71,21 +71,27 @@ revoked at admission, so a client may need to sign in again before restoring.
 
 The pending deletion ends the owner's transcription units that a worker, a retry or an allowance check touches
 (`privacy_blocked`, `privacy_blocked_reason=account_deleted`) and closes the wake row of units that wait for a
-vendor. `utils/batch_pipeline/deletion_restart.py` restarts exactly those after a restore:
+vendor. `utils/batch_pipeline/deletion_restart.py` restarts them after a restore. A recovery unit that waited for
+its original's text (`database/record_recovery_gate.py`) names no reason and is not among them.
 
 - The restore writes `stopped_units_restart.{prod,dev}.due_at` on the marker in its own transaction and starts the
   first pass. The reconciler finishes it and removes its stage's entry after a full pass that began two minutes or
-  more after the restore. A pass is bounded to 45 seconds and saves its place in the entry.
+  more after the restore. A pass is bounded to 45 seconds and saves its place in the entry. An account that used up a
+  pass is due again behind the others, and one whose pass failed is due 15 minutes later.
 - Each unit is read again and written in its own transaction behind the ordinary privacy fence, so its generation,
   its conversation and the account's state are checked at that moment. Fields other than its state, clocks, service
   class and allowance decision stay. Its words land at the time it was recorded.
 - A unit stays closed when its conversation or part of its time was deleted by hand, or when a deletion marker
   cannot rule that out (`backlog_release_checks.deleted`), when its sound has a result, is in another recording or
-  in another unit of the same source and device, or when its stored input is gone. A refusal by the fence replaces
-  the reason on the row.
+  in another unit of the same source and device, when nothing says at what time it was recorded (`undated`), or when
+  its stored input is gone. A refusal by the fence replaces the reason on the row.
+- While the account is with the Go engine, a unit that only the Python engine merges waits (`other_engine`): back in
+  the merge, it would hold up the recordings that still commit there. The pass looks again every hour, without an end.
 - An active legal hold stops the pass; it looks again every hour. A later deletion removes the entry, and its own
-  restore writes a new one. Units that could not be judged are tried for a day, then logged as
-  `event=deletion_restart outcome=gave_up`.
+  restore writes a new one. Units that could not be judged are tried every 15 minutes for a day, counted from the
+  first time the whole list was walked and anew after a legal hold. Then the pass logs
+  `event=deletion_restart outcome=gave_up` and removes the entry. Setting
+  `stopped_units_restart.<stage>.due_at` on the marker to the current time starts a new walk.
 
 Each pass logs `event=deletion_restart outcome=pass` with counts per outcome.
 

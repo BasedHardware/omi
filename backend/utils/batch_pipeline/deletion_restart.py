@@ -9,10 +9,12 @@ What goes on is only what the deletion itself stopped. A unit stays closed when
 
 - the owner deleted its conversation or some of its time by hand, before or after, or that cannot be ruled out,
 - it has a result, or its sound is already in another recording or another unit of the same source and device,
+- nothing says when it was recorded: then neither of these two can be ruled out,
 - the full privacy check refuses it now: the row then names the true reason.
 
-A legal hold stops the pass and it looks again an hour later. A later account deletion ends it: taking that one back
-asks for a restart of its own.
+A legal hold stops the pass and it looks again an hour later. So does a unit that only the Python engine merges, while
+its account is with the other engine. A later account deletion ends the restart: taking that one back asks for a
+restart of its own.
 
 The restore writes a mark in its own transaction and starts the first pass. The deletion reconciler finishes what a
 crash, an error or the pass limits left, until the whole list was walked. Every unit is judged on fresh reads and
@@ -28,6 +30,7 @@ from typing import Any
 from config.record_drain import capture_age_priority
 from database import batch_pipeline_deletion_restart as restarts
 from database._client import get_data_plane_firestore_client
+from database.batch_engine_pin import read_pin
 from database.batch_pipeline_allowance_hold import restore_retry
 from database.batch_pipeline_privacy import STRUCTURAL_REASONS, BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
@@ -45,6 +48,7 @@ from utils.batch_pipeline.backlog_release_checks import (
     same_device,
 )
 from utils.batch_pipeline.contracts import MAX_CAPTURE_DURATION_SECONDS
+from utils.batch_pipeline.merge import _reserved_recording  # pyright: ignore[reportPrivateUsage]
 from utils.batch_pipeline.provider_stt import ProviderSttStore
 from utils.batch_pipeline.provider_stt_admission import (
     ELIGIBILITY_SOURCE_FIELD,
@@ -95,9 +99,10 @@ def _undated(job: dict) -> bool:
     return job.get('capture_time_trust') == 'untrusted' or bool(job.get('capture_clock_reset'))
 
 
-def _began_by(markers: list[dict], moment: float) -> bool:
-    started = (marker.get('started_at') for marker in markers)
-    return any(not isinstance(at, datetime) or at.timestamp() <= moment for at in started)
+def _merges_here(owner: dict, job: dict) -> bool:
+    """Whether the Python engine commits this unit. ``merge`` stops at the first one it does not."""
+    pin = read_pin(owner)
+    return pin.merges_python or (pin.permits_reserved_recording(owner) and _reserved_recording(job))
 
 
 class OwnerRestart:
@@ -116,28 +121,43 @@ class OwnerRestart:
         if not mark.cancelled:
             restarts.move(self.client, mark, self.stage, None)
             return tally
-        cursor, due_at = None, None
+        cursor, due_at, since = None, None, mark.trying_since
         try:
+            # Asked first as well: under a hold the sound files carry one too, and no unit gets as far as its write.
+            if restarts.legal_hold(self.client, uid):
+                raise LegalHold
             cursor = self._walk(mark, deadline, tally)
         except LegalHold:
             tally['legal_hold'] += 1
-            cursor, due_at = mark.after, began + HOLD_SECONDS
+            cursor, due_at, since = mark.after, began + HOLD_SECONDS, None
         except DeletedAgain:
             tally['deleted_again'] += 1
             return tally  # The next pass takes the mark away, unless that deletion is taken back first.
         settled_at = mark.restored_at + SETTLE_SECONDS
         # A unit before the cursor may need another look: the list is walked once more from its start.
-        again = mark.again or bool(tally['later']) or began < settled_at
+        again = mark.again or bool(tally['later'] or tally['other_engine']) or began < settled_at
+        if tally['other_engine']:
+            since = None
         if due_at is not None or cursor is not None:
-            restarts.move(self.client, mark, self.stage, due_at or began, after=cursor, again=again)
-        elif again and began < mark.restored_at + GIVE_UP_SECONDS:
-            due_at = settled_at if began < settled_at else began + RETRY_SECONDS
-            restarts.move(self.client, mark, self.stage, due_at)
-        else:
-            if tally['later']:
-                logger.error('event=deletion_restart outcome=gave_up units=%d', tally['later'])
-            restarts.move(self.client, mark, self.stage, None)
+            restarts.move(self.client, mark, self.stage, due_at or began, after=cursor, again=again, since=since)
+            return tally
+        # The day begins once every unit was looked at. A hold, another engine or a long list does not use it up.
+        since = since or began
+        if again and began < since + GIVE_UP_SECONDS:
+            due_at = began + (HOLD_SECONDS if tally['other_engine'] else RETRY_SECONDS)
+            restarts.move(self.client, mark, self.stage, settled_at if began < settled_at else due_at, since=since)
+            return tally
+        if tally['later']:
+            logger.error('event=deletion_restart outcome=gave_up units=%d', tally['later'])
+        restarts.move(self.client, mark, self.stage, None)
         return tally
+
+    def put_off(self, uid: str) -> None:
+        """A pass that failed as a whole comes again later, so it does not stand before the other accounts."""
+        mark = restarts.read(self.client, uid, self.stage)
+        if mark is not None:
+            due_at, since = self.clock() + RETRY_SECONDS, mark.trying_since
+            restarts.move(self.client, mark, self.stage, due_at, after=mark.after, again=mark.again, since=since)
 
     def _walk(self, mark: restarts.Mark, deadline: float, tally: Counter) -> tuple[str, float, str] | None:
         """Every stopped unit after the cursor. Returns where the time ran out, or None at the end."""
@@ -218,6 +238,8 @@ class OwnerRestart:
 
     def _refusal(self, job: dict) -> str | None:
         """What only reads outside the transaction can say, moments before it."""
+        if _undated(job):
+            return 'undated'
         uid, end = job['owner_id'], job['capture_at'] + job['duration_seconds']
         by_hand = self.facts.deleted_time(job)
         if by_hand is not None:
@@ -225,9 +247,6 @@ class OwnerRestart:
         sound = self.facts.input_refusal(job.get('audio_uri') or '')
         if sound is not None:
             return 'later' if sound == 'hold' else sound
-        if _undated(job):
-            # No time to compare: any conversation deleted by hand may have held this sound, unless it began later.
-            return 'deletion' if _began_by(self.facts.deletions(uid, MAX_DELETIONS_READ), end) else None
         if already_recorded(self.facts, uid, job) or self._in_another_unit(job, end):
             return 'recorded'
         # Last: a delete writes its marker before the recording goes, so one of the two reads sees it.
@@ -263,12 +282,15 @@ class OwnerRestart:
         job, now = tx.get('jobs', segment_id), self.clock()
         if not self._stopped(mark, job, tx):
             return None
-        if restarts.legal_hold(tx, mark.uid):
+        if restarts.legal_hold(self.client, mark.uid, tx):
             raise LegalHold
         self.fence.checked(tx, segment_id)
         if tx.get('results', segment_id):
             refusal = refusal or 'recorded'
         closed = job['state'] == CLOSED
+        owner = tx.get('owners', job['owner_key'])
+        if closed and not refusal and not _merges_here(owner, job):
+            return 'other_engine'  # Back in the merge, it would hold up the recordings that still commit here.
         if refusal:
             if closed:
                 return refusal
@@ -284,7 +306,6 @@ class OwnerRestart:
                 self._to_queue(job, now)
         tx.put('jobs', segment_id, job)
         # The merge reads its head again: an earlier recording may be waiting now, or no longer.
-        owner = tx.get('owners', job['owner_key'])
         owner['revision'] = owner.get('revision', 0) + 1
         tx.put('owners', job['owner_key'], owner)
         return refusal or 'restarted'
@@ -323,6 +344,13 @@ def _stage() -> str | None:
     return stage if stage in restarts.STAGES else None
 
 
+def _put_off(owner: OwnerRestart, uid: str) -> None:
+    try:
+        owner.put_off(uid)
+    except Exception as error:
+        logger.error('event=deletion_restart outcome=put_off_failed exception_type=%s', type(error).__name__)
+
+
 def _restart(uids: list[str], client: Any, stage: str) -> None:
     owner = OwnerRestart(
         client,
@@ -333,10 +361,13 @@ def _restart(uids: list[str], client: Any, stage: str) -> None:
     )
     deadline = time.time() + PASS_SECONDS
     for uid in uids:
+        if time.time() >= deadline:
+            return  # The others are due before the one that used up this pass.
         try:
             tally = owner.run(uid, deadline)
         except Exception as error:
             logger.error('event=deletion_restart outcome=error exception_type=%s', type(error).__name__)
+            _put_off(owner, uid)
             continue
         if tally:
             counts = ' '.join(f'{outcome}={count}' for outcome, count in sorted(tally.items()))

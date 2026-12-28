@@ -43,7 +43,7 @@ class Mark:
     """One stage's restart of one account.
 
     ``after`` is where an earlier pass stopped: state, capture time, unit. ``again`` says that a unit before that needs
-    another look.
+    another look. ``trying_since`` is when the whole list had been walked once.
     """
 
     uid: str
@@ -52,6 +52,7 @@ class Mark:
     restored_at: float
     after: tuple[str, float, str] | None
     again: bool
+    trying_since: float | None = None
 
 
 def read(client: Any, uid: str, stage: str) -> Mark | None:
@@ -59,7 +60,7 @@ def read(client: Any, uid: str, stage: str) -> Mark | None:
     mark = (marker.get(FIELD) or {}).get(stage)
     if mark is None:
         return None
-    after, restored_at = mark.get('after'), marker['wipe_restored_at']
+    after, since, restored_at = mark.get('after'), mark.get('trying_since'), marker['wipe_restored_at']
     return Mark(
         uid,
         marker.get('wipe_status') == 'cancelled',
@@ -67,6 +68,7 @@ def read(client: Any, uid: str, stage: str) -> Mark | None:
         restored_at.timestamp(),
         (after['state'], after['capture_at'], after['segment_id']) if after else None,
         mark.get('again') is True,
+        since.timestamp() if since else None,
     )
 
 
@@ -89,6 +91,7 @@ def move(
     *,
     after: tuple[str, float, str] | None = None,
     again: bool = False,
+    since: float | None = None,
 ) -> bool:
     """Make the restart due at ``due_at``, or take the mark away. A mark of a later restore stays as it is."""
     reference = account_deletion_document(mark.uid, firestore_client=client)
@@ -98,6 +101,8 @@ def move(
         if after is not None:
             value['after'] = {'state': after[0], 'capture_at': after[1], 'segment_id': after[2]}
             value['again'] = again
+        if since is not None:
+            value['trying_since'] = datetime.fromtimestamp(since, timezone.utc)
 
     @firestore.transactional
     def write(transaction):
@@ -145,9 +150,10 @@ def units_captured_between(
     return [doc.to_dict() for doc in query.stream(timeout=READ_TIMEOUT_SECONDS)]
 
 
-def legal_hold(tx: Any, uid: str) -> bool:
-    """Read in the unit's own transaction. Anything but a plain "not active" is a hold."""
-    hold = tx.client.collection('legal_holds').document(uid).get(transaction=tx.transaction)
+def legal_hold(client: Any, uid: str, tx: Any = None) -> bool:
+    """Anything but a plain "not active" is a hold. A unit's own write asks again in its transaction."""
+    hold = client.collection('legal_holds').document(uid)
+    hold = hold.get(transaction=tx.transaction if tx is not None else None, timeout=READ_TIMEOUT_SECONDS)
     return hold.exists and (hold.to_dict() or {}).get('active') is not False
 
 
