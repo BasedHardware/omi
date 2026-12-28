@@ -1265,9 +1265,10 @@ jobs:
     # steps alone (16:12 manifest checks + 16:27 Xcode build, run 39634604539
     # attempt 1); the post-job Post Setup Flutter cache save (59 s on the
     # sibling success run 119312386446) then hit the 40-min ceiling and the
-    # job reported cancelled after every real step passed. 50 keeps the
-    # wedge-guard above that cold path; budget counts p50 (19), not the cap.
-    timeout-minutes: 50
+    # job reported cancelled after every real step passed. SCA-11555 adds a
+    # 10-minute checkout cap and a 10-minute recovery step, so 65 admits both
+    # plus that cold path (~60:25 worst case); budget counts p50 (19), not the cap.
+    timeout-minutes: 65
     steps:
       - name: Checkout code
         id: checkout
