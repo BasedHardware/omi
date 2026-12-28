@@ -366,6 +366,20 @@ def naming(rng):
     return store, card
 
 
+def untimed(rng):
+    """A card that ends before it starts and holds a line that does not say when it was."""
+    store, card = beside(rng)
+    for rid in card['v3_recording_ids'] or []:
+        source = store[('users', UID, 'conversations', rid)]
+        source['claims'] = [claim for claim in source['claims'] if claim.get('conversation_id') != 'c']
+    a, b = rng.choice([(LENGTH, 0), (10, 5), (30, 0)])
+    card.update(started_at=at(a), finished_at=at(b))
+    lost = rng.choice([{}, {'start': 1.0}, {'end': 2.0}, {'start': None, 'end': 2.0}, {'start': True, 'end': 2.0}])
+    stored = card['transcript_segments'] if isinstance(card['transcript_segments'], list) else []
+    card['transcript_segments'] = [*stored, {'id': 'untimed', 'text': 'Synthetic.', **lost}]
+    return store, card
+
+
 def encode(value):
     if isinstance(value, datetime):
         return {'$t': value.isoformat()}
@@ -395,7 +409,7 @@ def answer(store, card):
 def main(count=200, seed=9191, out=None):
     rng = random.Random(int(seed))
     cases = []
-    makers = [scenario] * int(count) + [beside] * int(count) + [naming] * int(count)
+    makers = [scenario] * int(count) + [beside] * int(count) + [naming] * int(count) + [untimed] * (int(count) // 4)
     for make in makers:
         store, card = make(rng)
         for path, doc in store.items():

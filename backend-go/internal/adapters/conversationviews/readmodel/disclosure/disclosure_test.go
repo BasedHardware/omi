@@ -340,6 +340,7 @@ func TestACardThatEndsBeforeItStarts(t *testing.T) {
 		{"deleted elsewhere", []any{line}, 50 * time.Second, true},
 		{"deleted at its line", []any{line}, 5 * time.Second, false},
 		{"nothing tells", []any{}, 50 * time.Second, false},
+		{"a line without a time", []any{line, map[string]any{"id": "x", "text": "Synthetic."}}, 50 * time.Second, false},
 	} {
 		gone := map[string]any{"conversation_id": "gone", "start": at.Add(c.away), "end": at.Add(c.away + time.Second)}
 		docs := map[string]map[string]any{"": {"created_at": at.Add(-time.Hour)},
