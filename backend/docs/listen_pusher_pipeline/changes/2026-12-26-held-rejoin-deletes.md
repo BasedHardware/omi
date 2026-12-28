@@ -48,4 +48,4 @@ The new conversation holds text only, like any other that a phone makes from hel
 `omi_held_replay_deleted_text_total` counts requests, without identity or content: `outcome="refused"` when the units
 were retired, `outcome="part_left_out"` when only some lines were stored. No new flag or index.
 
-Tests: [emulator](../../../tests/integration/test_held_rejoin_emulator.py), now part of the emulator proofs.
+Tests: [emulator](../../../tests/integration/test_held_rejoin_emulator.py), run by the emulator proofs.
