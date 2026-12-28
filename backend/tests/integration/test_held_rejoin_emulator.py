@@ -444,7 +444,7 @@ def test_an_older_phone_keeps_its_units_while_a_line_is_in_doubt(recording, dele
 def test_units_without_a_time_of_their_own_wait_when_something_was_deleted(recording, clock, session, gone):
     """A release writes its own time over one that is not valid, and the line then looks newer than the delete."""
     send, target, job, hold = recording
-    _delete(target, target.id if gone else 'card', at=-10 if gone else 60)
+    _delete(target, target.id if gone else 'card')
     if gone:
         target.delete()
     else:
