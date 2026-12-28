@@ -18401,6 +18401,11 @@ class AppLocalizationsNl extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Niet bezorgd';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Niet bevestigd. Kijk in $name voordat je het opnieuw vraagt.';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return '$name heeft de limiet bereikt';
   }

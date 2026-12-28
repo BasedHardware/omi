@@ -18325,6 +18325,11 @@ class AppLocalizationsHi extends AppLocalizations {
   String get agentHandoffNotDelivered => 'डिलीवर नहीं हुआ';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'पुष्टि नहीं हुई। दोबारा कहने से पहले $name देखें।';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return '$name की सीमा पूरी हो गई है';
   }

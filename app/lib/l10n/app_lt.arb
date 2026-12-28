@@ -5467,6 +5467,7 @@
     "processingAboutHours": "{count, plural, =1{Apie {hours} valandą} other{Apie {hours} valandas}}",
     "waitingForSound": "Laukiama garso",
     "agentHandoffNotDelivered": "Nepristatyta",
+    "agentHandoffUnconfirmed": "Nepatvirtinta. Prieš prašydami dar kartą, patikrinkite {name}.",
     "agentHandoffAtLimit": "{name} pasiekė limitą",
     "agentHandoffNotConnected": "{name} neprijungtas",
     "agentHandoffDeclined": "Neišsiųsta. Omi pats to padaryti negali.",

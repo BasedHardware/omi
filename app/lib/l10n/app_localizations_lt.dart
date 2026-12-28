@@ -18373,6 +18373,11 @@ class AppLocalizationsLt extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Nepristatyta';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Nepatvirtinta. Prieš prašydami dar kartą, patikrinkite $name.';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return '$name pasiekė limitą';
   }

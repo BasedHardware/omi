@@ -5467,6 +5467,7 @@
     "processingAboutHours": "{count, plural, =1{Aproximadamente {hours} hora} other{Aproximadamente {hours} horas}}",
     "waitingForSound": "Esperando audio",
     "agentHandoffNotDelivered": "No entregado",
+    "agentHandoffUnconfirmed": "Sin confirmar. Revisa {name} antes de volver a pedirlo.",
     "agentHandoffAtLimit": "{name} alcanzó su límite",
     "agentHandoffNotConnected": "{name} no está conectado",
     "agentHandoffDeclined": "No enviado. Omi no puede hacerlo por sí mismo.",

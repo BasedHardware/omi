@@ -12941,6 +12941,7 @@
     "processingAboutHours": "{count, plural, =1{अंदाजे {hours} तास} other{अंदाजे {hours} तास}}",
     "waitingForSound": "आवाजाची प्रतीक्षा",
     "agentHandoffNotDelivered": "पोहोचले नाही",
+    "agentHandoffUnconfirmed": "पुष्टी झाली नाही. पुन्हा सांगण्यापूर्वी {name} तपासा.",
     "agentHandoffAtLimit": "{name} ची मर्यादा संपली आहे",
     "agentHandoffNotConnected": "{name} कनेक्ट केलेले नाही",
     "agentHandoffDeclined": "पाठवले नाही. Omi हे स्वतः करू शकत नाही.",

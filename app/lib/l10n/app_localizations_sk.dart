@@ -18337,6 +18337,11 @@ class AppLocalizationsSk extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Nedoručené';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Nepotvrdené. Skôr než požiadate znova, pozrite sa do $name.';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return '$name dosiahol limit';
   }

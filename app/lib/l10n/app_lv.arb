@@ -5467,6 +5467,7 @@
     "processingAboutHours": "{count, plural, =1{Apmēram {hours} stundu} other{Apmēram {hours} stundas}}",
     "waitingForSound": "Gaida skaņu",
     "agentHandoffNotDelivered": "Nav piegādāts",
+    "agentHandoffUnconfirmed": "Nav apstiprināts. Pirms lūdzat vēlreiz, pārbaudiet {name}.",
     "agentHandoffAtLimit": "{name} ir sasniedzis limitu",
     "agentHandoffNotConnected": "{name} nav pievienots",
     "agentHandoffDeclined": "Nav nosūtīts. Omi pats to nevar izdarīt.",

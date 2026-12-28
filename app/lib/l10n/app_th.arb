@@ -5467,6 +5467,7 @@
     "processingAboutHours": "{count, plural, =1{ประมาณ {hours} ชั่วโมง} other{ประมาณ {hours} ชั่วโมง}}",
     "waitingForSound": "กำลังรอเสียง",
     "agentHandoffNotDelivered": "ส่งไม่ถึง",
+    "agentHandoffUnconfirmed": "ยังไม่ยืนยัน ตรวจดู {name} ก่อนขออีกครั้ง",
     "agentHandoffAtLimit": "{name} ถึงขีดจำกัดแล้ว",
     "agentHandoffNotConnected": "{name} ไม่ได้เชื่อมต่อ",
     "agentHandoffDeclined": "ไม่ได้ส่ง Omi ทำสิ่งนี้เองไม่ได้",

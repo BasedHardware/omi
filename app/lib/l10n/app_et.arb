@@ -5467,6 +5467,7 @@
     "processingAboutHours": "{count, plural, =1{Umbes {hours} tund} other{Umbes {hours} tundi}}",
     "waitingForSound": "Heli ootel",
     "agentHandoffNotDelivered": "Pole kohale toimetatud",
+    "agentHandoffUnconfirmed": "Kinnitamata. Enne uuesti küsimist vaata agenti {name}.",
     "agentHandoffAtLimit": "{name} on jõudnud limiidini",
     "agentHandoffNotConnected": "{name} pole ühendatud",
     "agentHandoffDeclined": "Ei saadetud. Omi ei saa seda ise teha.",

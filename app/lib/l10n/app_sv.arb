@@ -5467,6 +5467,7 @@
     "processingAboutHours": "{count, plural, =1{Ungefär {hours} timme} other{Ungefär {hours} timmar}}",
     "waitingForSound": "Väntar på ljud",
     "agentHandoffNotDelivered": "Inte levererat",
+    "agentHandoffUnconfirmed": "Inte bekräftat. Kolla {name} innan du ber igen.",
     "agentHandoffAtLimit": "{name} har nått sin gräns",
     "agentHandoffNotConnected": "{name} är inte ansluten",
     "agentHandoffDeclined": "Inte skickat. Omi kan inte göra det själv.",

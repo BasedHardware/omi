@@ -18422,6 +18422,11 @@ class AppLocalizationsRo extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Nelivrat';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Neconfirmat. Verifică în $name înainte să ceri din nou.';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return '$name și-a atins limita';
   }

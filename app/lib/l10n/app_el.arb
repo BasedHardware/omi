@@ -5467,6 +5467,7 @@
     "processingAboutHours": "{count, plural, =1{Περίπου {hours} ώρα} other{Περίπου {hours} ώρες}}",
     "waitingForSound": "Αναμονή για ήχο",
     "agentHandoffNotDelivered": "Δεν παραδόθηκε",
+    "agentHandoffUnconfirmed": "Δεν επιβεβαιώθηκε. Ελέγξτε το {name} πριν το ζητήσετε ξανά.",
     "agentHandoffAtLimit": "Το {name} έφτασε στο όριό του",
     "agentHandoffNotConnected": "Το {name} δεν είναι συνδεδεμένο",
     "agentHandoffDeclined": "Δεν στάλθηκε. Το Omi δεν μπορεί να το κάνει μόνο του.",

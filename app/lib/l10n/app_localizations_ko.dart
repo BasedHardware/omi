@@ -18067,6 +18067,11 @@ class AppLocalizationsKo extends AppLocalizations {
   String get agentHandoffNotDelivered => '전달되지 않음';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return '확인되지 않았습니다. 다시 요청하기 전에 $name을(를) 확인하세요.';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return '$name의 한도에 도달했습니다';
   }

@@ -5467,6 +5467,7 @@
     "processingAboutHours": "{count, plural, =1{Asi {hours} hodina} other{Asi {hours} hodiny}}",
     "waitingForSound": "Čekání na zvuk",
     "agentHandoffNotDelivered": "Nedoručeno",
+    "agentHandoffUnconfirmed": "Nepotvrzeno. Než požádáte znovu, podívejte se do {name}.",
     "agentHandoffAtLimit": "{name} dosáhl limitu",
     "agentHandoffNotConnected": "{name} není připojen",
     "agentHandoffDeclined": "Neodesláno. Omi to sám udělat nemůže.",

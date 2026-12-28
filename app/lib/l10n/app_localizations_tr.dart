@@ -18358,6 +18358,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Teslim edilmedi';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Doğrulanmadı. Yeniden istemeden önce $name uygulamasına bakın.';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return '$name sınırına ulaştı';
   }

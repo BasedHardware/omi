@@ -12941,6 +12941,7 @@
     "processingAboutHours": "{count, plural, =1{Otprilike {hours} sat} other{Otprilike {hours} sata}}",
     "waitingForSound": "Čekanje zvuka",
     "agentHandoffNotDelivered": "Nije isporučeno",
+    "agentHandoffUnconfirmed": "Nije potvrđeno. Provjeri {name} prije nego što ponovo zatražiš.",
     "agentHandoffAtLimit": "{name} je dostigao ograničenje",
     "agentHandoffNotConnected": "{name} nije povezan",
     "agentHandoffDeclined": "Nije poslano. Omi to ne može sam uraditi.",

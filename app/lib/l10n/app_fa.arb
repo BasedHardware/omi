@@ -12941,6 +12941,7 @@
     "processingAboutHours": "{count, plural, =1{حدود {hours} ساعت} other{حدود {hours} ساعت}}",
     "waitingForSound": "در انتظار صدا",
     "agentHandoffNotDelivered": "تحویل داده نشد",
+    "agentHandoffUnconfirmed": "تأیید نشده. پیش از درخواست دوباره، {name} را بررسی کنید.",
     "agentHandoffAtLimit": "{name} به سقف مجاز خود رسیده است",
     "agentHandoffNotConnected": "{name} متصل نیست",
     "agentHandoffDeclined": "ارسال نشد. Omi خودش نمی‌تواند این کار را انجام دهد.",

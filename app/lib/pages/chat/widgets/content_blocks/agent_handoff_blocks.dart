@@ -131,6 +131,11 @@ class _AgentHandoffBlockState extends State<AgentHandoffBlock> {
       AgentDeliveryState.delivered => (Icons.check_circle, OmiColors.success, l10n.pendantButtonTestDelivered),
       AgentDeliveryState.queued => (Icons.schedule, OmiColors.textSecondary, l10n.onTheWayDayQueued),
       AgentDeliveryState.failed => (Icons.error, OmiColors.danger, l10n.agentHandoffNotDelivered),
+      AgentDeliveryState.unconfirmed => (
+          Icons.help_outline,
+          OmiColors.textSecondary,
+          l10n.agentHandoffUnconfirmed(delivery.agentName),
+        ),
       AgentDeliveryState.atLimit => (
           Icons.error,
           OmiColors.danger,

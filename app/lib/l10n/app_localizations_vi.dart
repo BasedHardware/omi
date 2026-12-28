@@ -18343,6 +18343,11 @@ class AppLocalizationsVi extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Chưa gửi được';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Chưa xác nhận. Hãy kiểm tra $name trước khi yêu cầu lại.';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return '$name đã đạt giới hạn';
   }

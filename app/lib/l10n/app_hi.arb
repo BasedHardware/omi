@@ -5467,6 +5467,7 @@
     "processingAboutHours": "{count, plural, =1{लगभग {hours} घंटा} other{लगभग {hours} घंटे}}",
     "waitingForSound": "ऑडियो की प्रतीक्षा",
     "agentHandoffNotDelivered": "डिलीवर नहीं हुआ",
+    "agentHandoffUnconfirmed": "पुष्टि नहीं हुई। दोबारा कहने से पहले {name} देखें।",
     "agentHandoffAtLimit": "{name} की सीमा पूरी हो गई है",
     "agentHandoffNotConnected": "{name} कनेक्ट नहीं है",
     "agentHandoffDeclined": "नहीं भेजा गया। Omi यह खुद नहीं कर सकता।",

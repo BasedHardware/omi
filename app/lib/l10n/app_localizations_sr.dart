@@ -18351,6 +18351,11 @@ class AppLocalizationsSr extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Није испоручено';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Није потврђено. Провери $name пре него што поново затражиш.';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return '$name је достигао ограничење';
   }

@@ -13,6 +13,9 @@ enum AgentDeliveryState {
 
   /// The agent's own usage limit is used up.
   atLimit,
+
+  /// It was sent, but no answer came back. The agent may have it, so nothing offers to send it again.
+  unconfirmed,
   failed;
 
   bool get isUndelivered => this == notConnected || this == atLimit || this == failed;
@@ -43,6 +46,7 @@ class AgentDelivery {
       state: switch (error) {
         'not_connected' => AgentDeliveryState.notConnected,
         'limit' => AgentDeliveryState.atLimit,
+        'unconfirmed' => AgentDeliveryState.unconfirmed,
         // A reason this version does not know is still a failure.
         final String _ => AgentDeliveryState.failed,
         null => status == 'delivered' ? AgentDeliveryState.delivered : AgentDeliveryState.queued,

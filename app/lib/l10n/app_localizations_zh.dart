@@ -18017,6 +18017,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get agentHandoffNotDelivered => '未送达';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return '未确认。再次请求前请先查看 $name。';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return '$name 已达到上限';
   }

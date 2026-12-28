@@ -5502,6 +5502,7 @@
     "processingAboutHours": "{count, plural, =1{Yaklaşık {hours} saat} other{Yaklaşık {hours} saat}}",
     "waitingForSound": "Ses bekleniyor",
     "agentHandoffNotDelivered": "Teslim edilmedi",
+    "agentHandoffUnconfirmed": "Doğrulanmadı. Yeniden istemeden önce {name} uygulamasına bakın.",
     "agentHandoffAtLimit": "{name} sınırına ulaştı",
     "agentHandoffNotConnected": "{name} bağlı değil",
     "agentHandoffDeclined": "Gönderilmedi. Omi bunu kendisi yapamaz.",

@@ -18310,6 +18310,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Not delivered';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Not confirmed. Check $name before you ask again.';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return '$name is at its limit';
   }

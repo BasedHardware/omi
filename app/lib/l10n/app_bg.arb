@@ -5467,6 +5467,7 @@
     "processingAboutHours": "{count, plural, =1{Около {hours} час} other{Около {hours} часа}}",
     "waitingForSound": "Изчакване на звук",
     "agentHandoffNotDelivered": "Не е доставено",
+    "agentHandoffUnconfirmed": "Не е потвърдено. Проверете в {name}, преди да поискате отново.",
     "agentHandoffAtLimit": "{name} достигна лимита си",
     "agentHandoffNotConnected": "{name} не е свързан",
     "agentHandoffDeclined": "Не е изпратено. Omi не може да направи това сам.",

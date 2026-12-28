@@ -18413,6 +18413,11 @@ class AppLocalizationsTe extends AppLocalizations {
   String get agentHandoffNotDelivered => 'డెలివరీ కాలేదు';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'నిర్ధారణ కాలేదు. మళ్లీ అడిగే ముందు $name చూడండి.';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return '$name దాని పరిమితికి చేరుకుంది';
   }

@@ -5467,6 +5467,7 @@
     "processingAboutHours": "{count, plural, =1{Aproximadament {hours} hora} other{Aproximadament {hours} hores}}",
     "waitingForSound": "Esperant el so",
     "agentHandoffNotDelivered": "No s'ha lliurat",
+    "agentHandoffUnconfirmed": "No confirmat. Comproveu {name} abans de tornar-ho a demanar.",
     "agentHandoffAtLimit": "{name} ha arribat al límit",
     "agentHandoffNotConnected": "{name} no està connectat",
     "agentHandoffDeclined": "No s'ha enviat. Omi no ho pot fer tot sol.",

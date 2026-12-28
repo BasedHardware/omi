@@ -5467,6 +5467,7 @@
     "processingAboutHours": "{count, plural, =1{Khoảng {hours} giờ} other{Khoảng {hours} giờ}}",
     "waitingForSound": "Đang chờ âm thanh",
     "agentHandoffNotDelivered": "Chưa gửi được",
+    "agentHandoffUnconfirmed": "Chưa xác nhận. Hãy kiểm tra {name} trước khi yêu cầu lại.",
     "agentHandoffAtLimit": "{name} đã đạt giới hạn",
     "agentHandoffNotConnected": "{name} chưa được kết nối",
     "agentHandoffDeclined": "Chưa gửi. Omi không thể tự làm việc này.",

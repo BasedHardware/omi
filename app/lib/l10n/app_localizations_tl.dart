@@ -18498,6 +18498,11 @@ class AppLocalizationsTl extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Hindi naihatid';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Hindi pa kumpirmado. Tingnan muna ang $name bago humiling ulit.';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return 'Naabot na ng $name ang limitasyon nito';
   }

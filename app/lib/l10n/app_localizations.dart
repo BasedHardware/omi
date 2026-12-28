@@ -31995,6 +31995,12 @@ abstract class AppLocalizations {
   /// **'Not delivered'**
   String get agentHandoffNotDelivered;
 
+  /// Status on a chat card, under 'Sent to {name}'. Omi sent the request to {name} (an AI agent such as Claude) but got no answer, so the agent may be working on it. Asking again could do it twice.
+  ///
+  /// In en, this message translates to:
+  /// **'Not confirmed. Check {name} before you ask again.'**
+  String agentHandoffUnconfirmed(String name);
+
   /// Status on a chat card: the AI agent {name} refused the request because its own usage limit is used up.
   ///
   /// In en, this message translates to:

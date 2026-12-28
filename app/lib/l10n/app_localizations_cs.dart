@@ -18334,6 +18334,11 @@ class AppLocalizationsCs extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Nedoručeno';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Nepotvrzeno. Než požádáte znovu, podívejte se do $name.';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return '$name dosáhl limitu';
   }

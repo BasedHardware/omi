@@ -18196,6 +18196,11 @@ class AppLocalizationsHe extends AppLocalizations {
   String get agentHandoffNotDelivered => 'לא נמסר';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'לא אושר. כדאי לבדוק ב-$name לפני שמבקשים שוב.';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return '$name הגיע למגבלה';
   }

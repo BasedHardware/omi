@@ -18388,6 +18388,11 @@ class AppLocalizationsMs extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Tidak dihantar';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Belum disahkan. Semak $name sebelum meminta lagi.';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return '$name telah mencapai had';
   }

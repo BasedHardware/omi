@@ -12941,6 +12941,7 @@
     "processingAboutHours": "{count, plural, =1{సుమారు {hours} గంట} other{సుమారు {hours} గంటలు}}",
     "waitingForSound": "ధ్వని కోసం ఎదురుచూస్తోంది",
     "agentHandoffNotDelivered": "డెలివరీ కాలేదు",
+    "agentHandoffUnconfirmed": "నిర్ధారణ కాలేదు. మళ్లీ అడిగే ముందు {name} చూడండి.",
     "agentHandoffAtLimit": "{name} దాని పరిమితికి చేరుకుంది",
     "agentHandoffNotConnected": "{name} కనెక్ట్ కాలేదు",
     "agentHandoffDeclined": "పంపలేదు. Omi దీన్ని స్వయంగా చేయలేదు.",

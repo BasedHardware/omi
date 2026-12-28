@@ -5509,6 +5509,7 @@
     "processingAboutHours": "{count, plural, =1{Ca. {hours} time} other{Ca. {hours} timer}}",
     "waitingForSound": "Venter på lyd",
     "agentHandoffNotDelivered": "Ikke leveret",
+    "agentHandoffUnconfirmed": "Ikke bekræftet. Tjek {name}, før du spørger igen.",
     "agentHandoffAtLimit": "{name} har nået sin grænse",
     "agentHandoffNotConnected": "{name} er ikke tilsluttet",
     "agentHandoffDeclined": "Ikke sendt. Omi kan ikke gøre det selv.",

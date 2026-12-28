@@ -56,6 +56,13 @@
       "description": "After that yes: one press of the pendant now talks to ChatGPT, and Undo gives the button back to Omi.",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-unconfirmed.png",
+      "platform": "mobile-ios",
+      "description": "Claude may have the request although no answer came back, so there is no Try Again.",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }

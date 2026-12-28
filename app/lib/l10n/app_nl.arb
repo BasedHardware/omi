@@ -5467,6 +5467,7 @@
     "processingAboutHours": "{count, plural, =1{Ongeveer {hours} uur} other{Ongeveer {hours} uur}}",
     "waitingForSound": "Wachten op geluid",
     "agentHandoffNotDelivered": "Niet bezorgd",
+    "agentHandoffUnconfirmed": "Niet bevestigd. Kijk in {name} voordat je het opnieuw vraagt.",
     "agentHandoffAtLimit": "{name} heeft de limiet bereikt",
     "agentHandoffNotConnected": "{name} is niet gekoppeld",
     "agentHandoffDeclined": "Niet verzonden. Omi kan dit niet zelf doen.",

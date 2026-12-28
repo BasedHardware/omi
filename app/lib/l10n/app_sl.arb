@@ -12941,6 +12941,7 @@
     "processingAboutHours": "{count, plural, =1{Približno {hours} ura} other{Približno {hours} h}}",
     "waitingForSound": "Čakanje na zvok",
     "agentHandoffNotDelivered": "Ni dostavljeno",
+    "agentHandoffUnconfirmed": "Ni potrjeno. Preveri {name}, preden znova prosiš.",
     "agentHandoffAtLimit": "{name} je dosegel omejitev",
     "agentHandoffNotConnected": "{name} ni povezan",
     "agentHandoffDeclined": "Ni poslano. Omi tega ne more narediti sam.",

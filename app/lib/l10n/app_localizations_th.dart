@@ -18253,6 +18253,11 @@ class AppLocalizationsTh extends AppLocalizations {
   String get agentHandoffNotDelivered => 'ส่งไม่ถึง';
 
   @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'ยังไม่ยืนยัน ตรวจดู $name ก่อนขออีกครั้ง';
+  }
+
+  @override
   String agentHandoffAtLimit(String name) {
     return '$name ถึงขีดจำกัดแล้ว';
   }

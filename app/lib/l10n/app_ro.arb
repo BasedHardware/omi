@@ -5467,6 +5467,7 @@
     "processingAboutHours": "{count, plural, =1{Aproximativ {hours} oră} other{Aproximativ {hours} ore}}",
     "waitingForSound": "Se așteaptă sunet",
     "agentHandoffNotDelivered": "Nelivrat",
+    "agentHandoffUnconfirmed": "Neconfirmat. Verifică în {name} înainte să ceri din nou.",
     "agentHandoffAtLimit": "{name} și-a atins limita",
     "agentHandoffNotConnected": "{name} nu este conectat",
     "agentHandoffDeclined": "Netrimis. Omi nu poate face asta singur.",

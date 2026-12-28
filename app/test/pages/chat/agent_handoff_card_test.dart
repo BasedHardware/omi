@@ -386,6 +386,18 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('a request that may have arrived cannot be sent again', (tester) async {
+    final asked = _asked('m1', 'Pay the invoice', agentId: 'agent:claude', agent: 'Claude', status: 'pending')
+      ..deliveryError = 'unconfirmed';
+    await pump(tester, [asked, _question('m1', 'Pay the invoice')..text = 'Send this to Claude?']);
+    expect(find.text('Sent to Claude'), findsOneWidget);
+    expect(find.text('Not confirmed. Check Claude before you ask again.'), findsOneWidget);
+    expect(find.text('Try Again'), findsNothing);
+    expect(find.text('Send'), findsNothing);
+    await captureRenderFrame(tester, 'unconfirmed');
+    await close(tester);
+  });
+
   testWidgets('a retry that reaches nobody says so and stays possible', (tester) async {
     final answers = [() => null, () => throw Exception('offline')];
     final provider = MessageProvider()
