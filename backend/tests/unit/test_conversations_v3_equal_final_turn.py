@@ -58,7 +58,7 @@ def build(row, prior=None, other=None):
     return dict(planner.build('synthetic', window, sources, prior), status='completed')
 
 
-def versions(cuts=TWO, offset=25.197940, shift=0.744916, heard=WORDS):
+def versions(cuts=TWO, offset=25.197940, shift=0.744916, heard=WORDS, final_words=WORDS):
     row = dict(
         id='live',
         started_at=START,
@@ -80,7 +80,7 @@ def versions(cuts=TWO, offset=25.197940, shift=0.744916, heard=WORDS):
     prior = build(row)
     prior.update(manual_end=True, v3_manual_cut_at=END, home_hidden=False, summary_covers_through=prior['finished_at'])
     row['claims'] = [dict(conversation_id=prior['id'], start=prior['started_at'], end=prior['finished_at'])]
-    final = segment(len(cuts), offset + shift, offset + shift + 29.76, WORDS)
+    final = segment(len(cuts), offset + shift, offset + shift + 29.76, final_words)
     final['provider_speaker'] = dict(id=0, scope=final['speaker_id_scope'], provider='parakeet', timing_store='batch')
     row, _ = replace_record(
         row,
@@ -383,3 +383,123 @@ def test_minimum_sequence(length):
     row['transcript_segments'][0]['text'] = ' '.join(WORDS[:length])
     incoming = dict(row['transcript_segments'][0], start=0.745, end=30.505)
     assert final_turn.already_shown(prior, row, prior['transcript_segments'], incoming) == (length == 8)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'phone,final',
+    [
+        ('', '๗๕'),
+        ('๑๒', '๗๕'),
+        ('၁၂', '၇၅'),
+        ('12', '−12'),
+        ('1.5', '15'),
+        ('1,5', '15'),
+        ('1.5', '1,5'),
+        ('12', '€12'),
+        ('12', '12%'),
+        ('12', '+12'),
+        ('12', '12‰'),
+        ('12', '12⁺'),
+    ],
+)
+async def test_changed_quantity_reaches_storage(strict, monkeypatch, phone, final):
+    if final == '−12':
+        before = 'Keep the storage room at'.split()
+        after = 'degrees throughout the night'.split()
+        old, new = before + [phone] + after, before + [final] + after
+    else:
+        before = 'Please send the purchase order'.split()
+        after = 'boxes before noon today'.split()
+        old = before + ['for'] + phone.split() + after
+        new = before + ['for', final] + after
+    row, prior = versions([(0, 14.9, 5), (15.1, 30, len(old) - 5)], 20, 0.1, old, new)
+    prior.update(v3_notes_written=True, tile_state='done', source='omi')
+    row.update(v3_pending=True, v3_pending_since=END + timedelta(seconds=20), source='omi')
+    monkeypatch.setattr(store.conversations, '_prepare_conversation_for_write', REAL_PREPARE)
+    loader = production_loader(strict, monkeypatch)
+    for data in (row, prior):
+        raw = REAL_PREPARE(
+            {k: deepcopy(v) for k, v in data.items() if not k.startswith('_v3_')}, UID, 'standard', allow_offload=False
+        )
+        assert isinstance(raw['transcript_segments'], bytes)
+        strict.rows[path(data['id'])] = raw
+    for turn in range(2):
+        strict.rows[path(row['id'])]['v3_pending'] = True
+        await reconcile_at(strict, monkeypatch, END + timedelta(minutes=10 + turn), loader=loader)
+        (saved,) = derived(strict)
+        lines = decoded(saved)
+        assert [s['text'] for s in lines] == [' '.join(before), ' '.join(new), ' '.join(old[5:])]
+        assert saved['sync_content_revision'] == 2
+        assert not saved.get('summary_covers_through')
+        assert saved.get('v3_process_pending')
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        'link',
+        'owner',
+        'merge',
+        'manual',
+        'one',
+        'overlap',
+        'blank',
+        'identity',
+        'incoming_edit',
+        'tail',
+    ],
+)
+def test_whole_turn_requires_the_original_card_and_complete_lines(change):
+    row, card = versions()
+    a, b = card['transcript_segments']
+    incoming = dict(row['transcript_segments'][0], start=0.745, end=30.505)
+    if change == 'link':
+        card['v3_recording_ids'] = ['different']
+    elif change == 'owner':
+        row['claims'].append(dict(row['claims'][0], conversation_id='another'))
+    elif change == 'merge':
+        card['external_data'] = {'merge_metadata': {'count': 2}}
+    elif change == 'manual':
+        card['manual_end'] = False
+    elif change == 'one':
+        card['transcript_segments'] = [dict(a, text=incoming['text'], end=b['end'])]
+        row['sync_batch_session_revision'] = 1
+    elif change == 'overlap':
+        b['start'] = a['end'] - 0.1
+    elif change == 'blank':
+        a['text'] = '.'
+        b['text'] = incoming['text']
+    elif change == 'identity':
+        incoming['id'] = 'different'
+    elif change == 'incoming_edit':
+        incoming['original_text'] = incoming['text']
+        incoming['text'] = row['transcript_segments'][0]['text'] = 'manually corrected'
+    elif change == 'tail':
+        b['text'] = ' '.join(WORDS[43:-1])
+    assert not final_turn.already_shown(card, row, card['transcript_segments'], incoming)
+
+
+def test_extra_hidden_line_keeps_normal_append():
+    row, card = versions()
+    (group,) = outline.stretches([row], END + timedelta(hours=1))
+    (window,) = planner.windows([group], [[ENTRY]])
+    hidden = deepcopy(window['lines'][0])
+    hidden[planner.sync_repeats.HIDDEN] = True
+    window['lines'].append(hidden)
+    result = planner.build('synthetic', window, {row['id']: row}, card)
+    assert len(words(result)) == 134
+
+
+@pytest.mark.parametrize('symbol', ['๗', '၇', '۷', '¼', '₿', '−', '±', '∓', '≤', '٪', '™', '😃', '\u200d'])
+def test_a_character_outside_word_boundaries_must_match(symbol):
+    row, card = versions()
+    text = row['transcript_segments'][0]['text'].replace('a2', 'a2' + symbol)
+    row['transcript_segments'][0]['text'] = text
+    assert len(words(build(row, card))) == 134
+
+
+def test_punctuation_and_spaces_do_not_change_words():
+    row, card = versions()
+    card['transcript_segments'][0]['text'] = '  '.join(WORDS[:43]).upper() + ','
+    assert build(row, card)['transcript_segments'] == card['transcript_segments']

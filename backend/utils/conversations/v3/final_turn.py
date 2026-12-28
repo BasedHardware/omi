@@ -1,12 +1,18 @@
 """A sealed recording can repeat its phone transcript as one final turn."""
 
 from math import isfinite
-from unicodedata import normalize
+
+import regex
 
 from utils.batch_pipeline.record_upload_lines import landed_units
 from utils.conversations.v3 import sync_repeats
 from utils.conversations.v3.receipt_copy import ANCHOR
 from utils.sync.capture_end import units_landed
+
+# WORD supplies the existing word boundaries, not a list of characters we can discard.
+# Keep every unmatched character except plain whitespace and word-final punctuation.
+_TOKEN = regex.compile(rf'({sync_repeats.WORD.pattern})|[^ \t\r\n]')
+_PUNCTUATION = regex.compile(r'[.,!?](?=[ \t\r\n]|\Z)')
 
 
 def _words(line):
@@ -14,7 +20,7 @@ def _words(line):
     text = line.get('original_text')
     if text is None:
         text = line['text']
-    return [match.group().lower() for match in sync_repeats.WORD.finditer(normalize('NFC', text))]
+    return [(match[1] is not None, match.group().lower()) for match in _TOKEN.finditer(_PUNCTUATION.sub('', text))]
 
 
 def _timed(line):
@@ -78,10 +84,10 @@ def already_shown(card, recording, stored, incoming):
             if overlap < 0.9 * (end - left):
                 return False
             words = _words(line)
-            if not words:
+            if not any(is_word for is_word, _ in words):
                 return False
             heard.extend(words)
-        if len(heard) < ANCHOR or heard != _words(incoming):
+        if sum(is_word for is_word, _ in heard) < ANCHOR or heard != _words(incoming):
             return False
     except (KeyError, TypeError, AttributeError, ValueError, OverflowError):
         return False
