@@ -48,6 +48,7 @@ def world(monkeypatch, tmp_path):
         pytest.skip('requires a loopback Firestore emulator')
     for name in ('BUCKET_CANONICAL_AUDIO', 'BUCKET_AUDIO_DERIVED'):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'local')  # Which upload links to read.
     client = Storage(tmp_path / 'objects')
     monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
     monkeypatch.setattr(merge, '_get_storage_client', lambda: client)
