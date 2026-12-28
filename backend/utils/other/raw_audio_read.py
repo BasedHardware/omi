@@ -39,6 +39,8 @@ from utils.other.audio_raw_read_metrics import (
     CoverageMismatch,
     DecodeError,
     DecryptError,
+    GenerationMismatch,
+    RouteMismatch,
     error_result,
     record,
     log_failure,
@@ -478,14 +480,14 @@ def _read_pack(
         receipt = receipt_for_path(uid, path, timeout=timeout)
         if receipt is not None:
             if receipt['path'] != path:
-                raise ValueError('regional raw-live media path mismatch')
+                raise RouteMismatch('regional raw-live media path mismatch')
             bucket = receipt_bucket(bucket, receipt['bucket'])
             if generation and int(generation) != int(receipt['generation']):
-                raise ValueError('regional raw-live media generation mismatch')
+                raise GenerationMismatch('regional raw-live media generation mismatch')
             generation = int(receipt['generation'])
             download_kwargs = {**download_kwargs, 'if_generation_match': generation, 'timeout': io_timeout(deadline)}
         elif bucket.name == regional:
-            raise ValueError('regional raw-live media has no committed route')
+            raise RouteMismatch('regional raw-live media has no committed route')
     else:
         receipt = None
     blob = bucket.blob(path, generation=int(generation)) if generation else bucket.blob(path)

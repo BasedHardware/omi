@@ -40,6 +40,14 @@ class CoverageMismatch(ValueError):
     pass
 
 
+class RouteMismatch(ValueError):
+    """No committed route leads to this capture, or it names another one."""
+
+
+class GenerationMismatch(ValueError):
+    """The committed route names another version of this capture."""
+
+
 class ChecksumMismatch(ValueError):
     pass
 
@@ -58,6 +66,7 @@ def error_result(error: Exception) -> str:
         ChecksumMismatch: 'checksum_mismatch',
         DecodeError: 'decode_error',
         DecryptError: 'decrypt_error',
+        RouteMismatch: 'identity_mismatch',
         NotFound: 'no_pack',
     }
     return results.get(type(error), 'other')

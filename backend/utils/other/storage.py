@@ -40,7 +40,7 @@ from utils.other.playback_cache import write_once, cached_manifest
 from utils.other.playback_identity import playback_manifest_recovery_enabled
 from config.repeat_work import playback_on_demand
 from utils.other.audio_archive_metrics import ARCHIVE_OBJECTS, ARCHIVE_BYTES
-from utils.other.audio_raw_read_metrics import log_failure
+from utils.other.audio_raw_read_metrics import GenerationMismatch, error_result, log_failure
 from utils.other.pcm_frames import align_pcm16_frames
 from utils.other.audio_framed_projection import upload_projection
 from utils.other.audio_frame_table import has_frame_receipt
@@ -63,9 +63,16 @@ from utils.executors import postprocess_executor, storage_executor
 from utils.other.account_purge_pool import account_purge_pool
 from utils.other import audio_opus
 from utils.other.audio_opus import decode_opus_to_pcm, encode_pcm_to_opus
-from google.api_core.exceptions import Forbidden, GoogleAPICallError, PreconditionFailed, RetryError
+from google.api_core.exceptions import (
+    Forbidden,
+    GatewayTimeout,
+    GoogleAPICallError,
+    PreconditionFailed,
+    RetryError,
+)
 from google.cloud.exceptions import NotFound, NotFound as BlobNotFound
 from google.cloud.storage.retry import DEFAULT_RETRY
+from requests.exceptions import Timeout as RequestsTimeout
 
 from database.redis_db import (
     cache_signed_url,
@@ -1427,13 +1434,14 @@ def delete_conversation_chunks(uid: str, conversation_id: str) -> None:
 
 
 def _playback_read_cause(error: Exception) -> str:
-    if isinstance(error, NotFound):
-        return 'not_found'
-    if isinstance(error, PreconditionFailed):
-        return 'generation_changed'
-    if isinstance(error, (GoogleAPICallError, RetryError, OSError)):
-        return 'storage_error'
-    return 'decode_failed'
+    """One of a closed list of words. The text of the error can hold a path."""
+    causes: list[tuple[type[Exception] | tuple[type[Exception], ...], str]] = [
+        (NotFound, 'not_found'),
+        ((PreconditionFailed, GenerationMismatch), 'generation_changed'),
+        ((GatewayTimeout, RetryError, TimeoutError, RequestsTimeout), 'timeout'),
+        ((GoogleAPICallError, OSError), 'storage_error'),
+    ]
+    return next((cause for kinds, cause in causes if isinstance(error, kinds)), error_result(error))
 
 
 @object_get_reader(Reader.PLAYBACK_MEDIA)
@@ -1445,7 +1453,7 @@ def download_and_decode_chunk_blob(
     *,
     download_kwargs: Optional[Dict[str, Any]] = None,
     on_failure: Optional[Callable[[str], None]] = None,
-    on_raw_failure: Optional[Callable[[str], None]] = None,
+    on_cause: Optional[Callable[[str], None]] = None,
     raw_memo: ReadMemo | None = None,
     observed_generation: int | None = None,
     _metadata_fallback: bool = False,
@@ -1453,13 +1461,15 @@ def download_and_decode_chunk_blob(
     """Download one stored chunk blob (single or batch) and decode/decrypt it by extension to PCM16."""
     if path.startswith(f'raw-live/{uid}/'):
         if not audio_archive.admitted(uid, 'READ'):
+            if on_cause:
+                on_cause('switched_off')
             return None
         try:
             return read_pack(bucket, path, uid, download_kwargs, sample_rate, memo=raw_memo)
         except Exception as error:
-            if on_raw_failure:
-                on_raw_failure(_playback_read_cause(error))
-            elif on_failure:
+            if on_cause:
+                on_cause(_playback_read_cause(error))
+            if on_failure:
                 on_failure('decode_failed')
             return None
     projection_read = audio_archive.admitted(uid, 'READ') and path.startswith(f'chunks/{uid}/') and sample_rate == 16000
@@ -1544,6 +1554,7 @@ def download_and_decode_chunk_blob(
                     sample_rate,
                     download_kwargs=download_kwargs,
                     on_failure=on_failure,
+                    on_cause=on_cause,
                     raw_memo=raw_memo,
                     _metadata_fallback=True,
                 )
@@ -1563,10 +1574,13 @@ def download_and_decode_chunk_blob(
                 sample_rate,
                 download_kwargs=download_kwargs,
                 on_failure=on_failure,
+                on_cause=on_cause,
                 _metadata_fallback=_metadata_fallback,
             )
         if on_failure:
             on_failure('missing_blob')
+        if on_cause:
+            on_cause('not_found')
         return None
 
     failure_result = 'decrypt_error' if encrypted else 'decode_error'
@@ -1579,6 +1593,8 @@ def download_and_decode_chunk_blob(
     except Exception:
         if on_failure:
             on_failure('decode_failed')
+        if on_cause:
+            on_cause(failure_result)
         log_failure(failure_result, 'opus' if is_opus else 'pcm16')
         return None
 
@@ -1673,7 +1689,7 @@ def download_audio_chunks_and_merge(
                 else None
             ),
             raw_memo=raw_memo,
-            **({'on_failure': causes.append, 'on_raw_failure': causes.append} if strict_sources else {}),
+            **({'on_cause': causes.append} if strict_sources else {}),
             **(
                 {'observed_generation': entry['generation']}
                 if entry.get('generation') and default_on('PRIVATE_SYNC_VERIFIED_METADATA_REUSE_ENABLED')
@@ -1763,7 +1779,11 @@ def download_audio_chunks_and_merge(
 
     # Sliding window: at most _CHUNK_WINDOW_SIZE in-flight per call
     pending: Dict[Any, Tuple[Any, str, Any, list[str]]] = {}
-    failure_cause = None
+    # Number and cause of each source that could not be read. The number is its place in time, whatever was read first.
+    failures: Dict[int, str] = {}
+    starts = {'batch': lambda p: batch_paths[p]['timestamp'], 'framed': lambda p: frame_groups[p][0]['timestamp']}
+    in_time = sorted(set(jobs), key=lambda job: starts.get(job[0], lambda ts: ts)(job[1]))
+    numbers = {job: number for number, job in enumerate(in_time, 1)}
     job_iter = iter(jobs)
     for job in job_iter:
         finfo = _submit_job(job)
@@ -1775,12 +1795,13 @@ def download_audio_chunks_and_merge(
         done, _ = wait(pending.keys(), return_when=FIRST_COMPLETED)
         for future in done:
             _, kind, key, causes = pending.pop(future)
+            number = numbers[kind, key]
             try:
                 result = future.result()
                 if kind == 'individual':
                     key, result = result
                 if result is None:
-                    failure_cause = failure_cause or (causes[-1] if causes else 'not_found')
+                    failures[number] = causes[-1] if causes else 'not_listed'
                 elif kind == 'framed':
                     chunk_results.update(result)
                 elif kind == 'individual':
@@ -1788,7 +1809,7 @@ def download_audio_chunks_and_merge(
                 else:
                     chunk_results[batch_paths[key]['timestamp']] = result
             except Exception as e:
-                failure_cause = failure_cause or _playback_read_cause(e)
+                failures[number] = _playback_read_cause(e)
                 if kind == 'framed':
                     log_failure('other')
                 elif not strict_sources:
@@ -1800,10 +1821,13 @@ def download_audio_chunks_and_merge(
             if len(pending) >= _CHUNK_WINDOW_SIZE:
                 break
 
-    if strict_sources and failure_cause:
-        if failure_cause not in ('generation_changed', 'storage_error', 'decode_failed'):
-            failure_cause = 'not_found'
-        logger.warning('stamped playback source could not be read cause=%s', failure_cause)
+    if strict_sources and failures:
+        logger.warning(
+            'stamped playback source could not be read failed=%d of=%d pieces=%s',
+            len(failures),
+            len(numbers),
+            ','.join(f'{number}:{failures[number]}' for number in sorted(failures)[:20]),
+        )
         raise RuntimeError('stamped playback source could not be read')
 
     # Merge chunks
