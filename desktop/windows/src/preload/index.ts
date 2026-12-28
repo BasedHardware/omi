@@ -424,7 +424,7 @@ const omi: OmiBridgeApi = {
   // Firebase token is relayed from the renderer (its session owns it).
   byokEnroll: (token: string): Promise<ByokEnrollResult> =>
     ipcRenderer.invoke('byok:enroll', token),
-  // Sign-out: drop the backend BYOK enrollment (local keys are cleared via
+  // Sign-out on a PC that enrolled: drop the backend BYOK enrollment (local keys are cleared via
   // byokClearAll in the teardown path). Best-effort.
   byokDeactivate: (token: string): Promise<void> => ipcRenderer.invoke('byok:deactivate', token),
   onByokChanged: (cb: () => void) => {

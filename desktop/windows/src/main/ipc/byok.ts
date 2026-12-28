@@ -80,7 +80,7 @@ export function registerByokHandlers(): void {
     return result
   })
 
-  // Sign-out: drop the backend enrollment (the local store is cleared separately
+  // Sign-out on a PC that enrolled: drop the backend enrollment (the local store is cleared separately
   // by the teardown path). Best-effort; the token is relayed from the renderer
   // while the session is still valid.
   ipcMain.handle('byok:deactivate', async (_e, token: string): Promise<void> => {

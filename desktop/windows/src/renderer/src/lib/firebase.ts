@@ -87,25 +87,37 @@ export async function signInWithProvider(provider: SignInProvider): Promise<User
   return cred.user
 }
 
+async function readEnrolledHere(): Promise<boolean> {
+  try {
+    return (await window.omi.byokValidatedProviders()).length > 0
+  } catch {
+    return false
+  }
+}
+
 export async function signOutUser(): Promise<void> {
   // User-initiated sign-out is the NUCLEAR path (vs the LIGHT session
   // invalidation on a 401 — see authSession.forceReauth): tear down all
   // user-scoped local data FIRST so a second account on this machine can't see
   // it, THEN drop the Firebase session.
   //
-  // Grab the token BEFORE signing out so we can deactivate BYOK server-side while
-  // the session is still valid: teardownUserData wipes the local keys, and this
-  // DELETE drops the matching backend enrollment so this account isn't left
-  // "enrolled" with no keys (which would 403 its own next requests). Best-effort.
-  // The session may end while we wait, so note first whose data has to go.
-  const uid = auth.currentUser?.uid ?? null
-  const token = await auth.currentUser?.getIdToken().catch(() => undefined)
+  // The backend keeps one BYOK enrollment per account, shared by all its devices.
+  // Sign-out may drop it only when this PC switched it on: a stored key is readable
+  // and matches the last accepted enrollment. The wipe erases that proof, so read it
+  // first. If it cannot be read, leave the account alone. The backend cannot say
+  // whether another device enrolled too, so that device then loses it until it
+  // enrolls again.
+  // The session may end or change while we wait, so note first who is leaving.
+  const user = auth.currentUser
+  const uid = user?.uid ?? null
+  const enrolledHere = await readEnrolledHere()
+  const token = await user?.getIdToken().catch(() => undefined)
   await teardownUserData(uid, 'sign-out')
-  if (token) {
+  if (token && enrolledHere) {
     try {
       await window.omi.byokDeactivate(token)
     } catch {
-      /* best-effort; the backend heartbeat TTL also lapses the activation */
+      /* best-effort */
     }
   }
   try {
