@@ -27,9 +27,22 @@ type audioWalk struct {
 
 const audioPlaceLife = 10 * time.Minute
 
+// audioFloor is the write time of the oldest copy the bucket can still hold. Older rows keep their
+// object name and stay in the age index. Reading past them would use up the budget of every fresh walk.
+func (s *Store) audioFloor(now time.Time) time.Time {
+	age := 14 * 24 * time.Hour
+	if !now.Before(time.Date(2027, 1, 11, 18, 0, 0, 0, time.UTC)) {
+		age = 7 * 24 * time.Hour
+	}
+	if floor := now.Add(-age); floor.After(s.AudioSince) {
+		return floor
+	}
+	return s.AudioSince
+}
+
 // Start the next full walk early. Only its leader reads the settled prefix.
 // Concurrent claims can keep using the last walk until its hard expiry.
-func (w *audioWalk) start(ctx context.Context, now time.Time) (audioPlace, bool, error) {
+func (w *audioWalk) start(ctx context.Context, now, floor time.Time) (audioPlace, bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for {
@@ -38,7 +51,7 @@ func (w *audioWalk) start(ctx context.Context, now time.Time) (audioPlace, bool,
 			w.refreshing = make(chan struct{})
 			p = w.pending
 			if !now.Before(p.expires) {
-				p = audioPlace{expires: now.Add(audioPlaceLife)}
+				p = audioPlace{from: floor, expires: now.Add(audioPlaceLife)}
 			}
 			p.rewind(now)
 			return p, true, nil
@@ -96,7 +109,8 @@ func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int) ([]Aud
 	}
 	budget, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 	defer cancel()
-	p, leader, err := s.audioWalk.start(budget, now)
+	floor := s.audioFloor(now)
+	p, leader, err := s.audioWalk.start(budget, now, floor)
 	if err != nil {
 		// Another cold walk still owns the prefix. Its checkpoint will
 		// serve the next call even if our own soft budget is exhausted.
@@ -106,7 +120,7 @@ func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int) ([]Aud
 	var complete bool
 	err = pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var walkErr error
-		claims, complete, walkErr = p.claim(ctx, tx, now, limit, budget.Done())
+		claims, complete, walkErr = p.claim(ctx, tx, now, floor, limit, budget.Done())
 		return walkErr
 	})
 	s.audioWalk.finish(p, leader, complete, err)
@@ -181,7 +195,7 @@ func (p *audioPlace) advance(page audioPage) {
 
 // Between pages, check the soft budget independently of the route's hard
 // deadline. A short call commits the leases it already took.
-func (p *audioPlace) claim(ctx context.Context, tx pgx.Tx, now time.Time, limit int, stop <-chan struct{}) ([]AudioTarget, bool, error) {
+func (p *audioPlace) claim(ctx context.Context, tx pgx.Tx, now, floor time.Time, limit int, stop <-chan struct{}) ([]AudioTarget, bool, error) {
 	var claims []AudioTarget
 	from, pinned := p.from, false
 	size := 256
@@ -216,7 +230,7 @@ func (p *audioPlace) claim(ctx context.Context, tx pgx.Tx, now time.Time, limit 
 		default:
 		}
 		if page.done {
-			listing, listingErr := leaseAudio(ctx, tx, now, limit-len(claims), listingAudioSQL)
+			listing, listingErr := leaseAudio(ctx, tx, now, limit-len(claims), listingAudioSQL, floor)
 			return append(claims, listing...), true, listingErr
 		}
 		from = page.last.Add(time.Microsecond)
@@ -278,7 +292,8 @@ const recentAudioSQL = `WITH newest AS MATERIALIZED (
 	ORDER BY priority LIMIT $2 FOR NO KEY UPDATE OF s SKIP LOCKED
 )` + leaseAudioSQL
 
-// Only after exhausting staged copies may a lost listing be offered again.
+// Only after exhausting staged copies may a lost listing be offered again,
+// or a session whose copies are all from before the floor.
 // Bound the sibling checks too: old copies could have been marked behind us.
 const listingAudioSQL = `WITH marked AS MATERIALIZED (
 	SELECT uid,session_id,audio_retry_at,flushed FROM sessions
@@ -287,5 +302,5 @@ const listingAudioSQL = `WITH marked AS MATERIALIZED (
 ), due AS (
 	SELECT s.uid,s.session_id,s.audio_retry_at AS priority
 	FROM marked s
-	WHERE NOT EXISTS (SELECT FROM session_chunks c WHERE ` + unsavedAudio + ` OFFSET 0)
+	WHERE NOT EXISTS (SELECT FROM session_chunks c WHERE ` + unsavedAudio + ` AND ` + copyWritten + ` >= $4 OFFSET 0)
 )` + leaseAudioSQL

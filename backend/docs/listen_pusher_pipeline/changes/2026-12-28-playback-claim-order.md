@@ -14,7 +14,13 @@ Workerd checks its 750 ms budget between pages, returns any leases so far and re
 An empty batch during that walk does not establish that the queue drained. The Python saver waits 60–70
 seconds after a short batch.
 
-[Postgres tests](../../../../backend-go/internal/adapters/sessionstore/audio_claim_test.go)
+A walk starts at the oldest copy the bucket can still hold: at most 14 days back (seven from January 11,
+2027 at 18:00 UTC), and never before December 23, 2026 at 04:29 UTC. Until then settlement deleted the
+staged copy but left its name on the row. Sessions with older copies only are offered after the walk,
+so the saver can settle them as missing. A copy written before that moment and settled after it still
+exists and also waits until the end, so save any that expire sooner by exact ID first.
+
+[Postgres tests(../../../../backend-go/internal/adapters/sessionstore/audio_claim_test.go)
 cover the plan, the page boundary and concurrent refresh. [Worker tests](../../../../backend-go/cmd/workerd/session_audio_claim_test.go)
 cover simultaneous claims, old marks, retries and the retention change.
 

@@ -393,6 +393,28 @@ func TestAudioClaimRevisitsOldMarks(t *testing.T) {
 	wantAudioClaim(t, f, now.Add(15*time.Minute), 2, "c")
 }
 
+// Copies from before the floor are gone, although their rows still name one. They must not hold up a copy
+// that can be saved, and still get their answer once nothing else waits.
+func TestAudioClaimLeavesDeletedCopiesForLast(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	f.s.AudioSince = now.Add(-100 * time.Hour)
+	for i, id := range []string{"gone", "edge", "next", "kept"} {
+		f.seed("owner", id, id, 1)
+		f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id=$2", now.Add(-time.Hour), id)
+		f.exec("UPDATE session_chunks SET received_at=$1 WHERE session_id=$2", now.Add(time.Duration(i-101)*time.Hour), id)
+	}
+	wantAudioClaim(t, f, now, 2, "edge next")
+	wantAudioClaim(t, f, now, 2, "kept gone")
+	wantAudioClaim(t, f, now, 2, "")
+	// The bucket's own age rule moves the floor on.
+	f.exec("UPDATE sessions SET audio_retry_at=$1", now.Add(-time.Hour))
+	restarted := f
+	restarted.s = sessionstore.New(f.pool, f.q)
+	restarted.s.AudioSince = f.s.AudioSince
+	wantAudioClaim(t, restarted, now.Add(14*24*time.Hour-98*time.Hour), 1, "kept")
+}
+
 // The earliest retry time need not belong to the oldest leased copy.
 // An unlocked session must not be skipped when that retry comes due.
 func TestAudioClaimRewindsBeforeRetryAndUnlock(t *testing.T) {

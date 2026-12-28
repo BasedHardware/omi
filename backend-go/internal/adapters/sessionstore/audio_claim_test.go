@@ -123,7 +123,7 @@ func TestAudioClaimResumesAtPageBoundary(t *testing.T) {
 	stop := make(chan struct{})
 	close(stop)
 	for i, want := range []string{"", "257", "", "513"} {
-		p, leader, startErr := s.audioWalk.start(ctx, now)
+		p, leader, startErr := s.audioWalk.start(ctx, now, s.audioFloor(now))
 		if startErr != nil {
 			t.Fatal(startErr)
 		}
@@ -131,7 +131,7 @@ func TestAudioClaimResumesAtPageBoundary(t *testing.T) {
 		var complete bool
 		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			var claimErr error
-			batch, complete, claimErr = p.claim(ctx, tx, now, 8, stop)
+			batch, complete, claimErr = p.claim(ctx, tx, now, s.audioFloor(now), 8, stop)
 			return claimErr
 		})
 		s.audioWalk.finish(p, leader, complete, err)
@@ -151,11 +151,12 @@ func TestAudioClaimRefreshDoesNotBlockOrLoseItsPlace(t *testing.T) {
 	defer cancel()
 	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
 	walk.place = audioPlace{from: now.Add(-time.Hour), expires: now.Add(time.Second)}
-	fresh, leader, err := walk.start(ctx, now)
-	if err != nil || !leader || !fresh.from.IsZero() {
+	floor := now.Add(-14 * 24 * time.Hour)
+	fresh, leader, err := walk.start(ctx, now, floor)
+	if err != nil || !leader || !fresh.from.Equal(floor) {
 		t.Fatal(fresh, leader, err)
 	}
-	old, other, err := walk.start(ctx, now)
+	old, other, err := walk.start(ctx, now, floor)
 	if err != nil || other || old != walk.place {
 		t.Fatal(old, other, err)
 	}

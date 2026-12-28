@@ -49,7 +49,8 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
-In pull mode, `ClaimAudio` walks `session_audio_age` from the oldest staged copy. A page groups a recording’s
+In pull mode, `ClaimAudio` walks `session_audio_age` from the oldest staged copy the bucket can still hold
+(`audioFloor`). Sessions with older copies only come last. A page groups a recording’s
 pieces before looking up the session by primary key. The first page takes 256 pieces. After an empty page the
 next takes 8,192. Equal write times stay together. The lock step stops at the requested number of leases.
 A listing without any eligible copy comes last. See the [claim order](../../../../backend/docs/listen_pusher_pipeline/audio-custody-and-playback.md#playback-saver-claims).

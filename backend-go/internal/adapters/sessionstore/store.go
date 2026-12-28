@@ -85,7 +85,9 @@ type Store struct {
 	Audio AudioRequester
 	// AudioPull leaves every save to the saver, which claims it. Audio is then asked only for what it hands back.
 	AudioPull bool
-	audioWalk audioWalk
+	// AudioSince is the write time of the first staged copy that was kept after settlement. A pull claim starts there.
+	AudioSince time.Time
+	audioWalk  audioWalk
 	// AfterFence is a staging-only fault hook (SCA-9064): it runs after an upload
 	// admission passes its acceptance fence and before COMMIT. workerd sets it only
 	// from GO_BATCH_FAULT_POST_FENCE_STALL, which it refuses outside the dev

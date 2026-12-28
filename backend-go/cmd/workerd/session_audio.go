@@ -184,6 +184,8 @@ func openAudioTasks(on, pull bool, registry *prometheus.Registry, outbox batchfo
 	})
 	// Without a dispatcher the audio stays in staging and the sessions stay owed.
 	tasks.on = on && outbox.Tasks != nil
+	// Settlement deleted the staged copy until this moment, but left its name on the row.
+	store.AudioSince = time.Date(2026, 12, 23, 4, 29, 0, 0, time.UTC)
 	if store.AudioPull = pull; tasks.on || pull && outbox.Tasks != nil {
 		store.Audio = tasks
 	}
