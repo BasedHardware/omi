@@ -670,6 +670,14 @@ async def admit_session_upload(
                         'vendor_skip': not spans or seconds < min_speech_seconds(),
                     }
                 recovery_id = getattr(unit, 'recovery_id', None)
+                if evidence_fields.get('vendor_spans') == [] and not (
+                    byok or locked or recovery_id or wal_target or backfill
+                ):
+                    from utils.batch_pipeline import zero_span_sample
+
+                    zero_span_sample.observe(
+                        uid, seed.conversation_id, language or 'multi', capture, unit.duration_seconds
+                    )
                 await run_blocking(
                     sync_executor,
                     upload.add,

@@ -279,6 +279,11 @@ def entries():
             body_digest='6abad08ce99a709aa262fa609c2c64274f92f2522a28585d3fb0dfab5633ebe4',
         ),
         DriverEntry(
+            'utils.batch_pipeline.zero_span_sample._latest_before',
+            base={'conversations': ref_collection('users/synthetic-owner/conversations'), 'end': 2000000000.0},
+            neutrals={'rpc': ({}, 'read-only transaction, RPC timeout and retry settings only')},
+        ),
+        DriverEntry(
             'utils.batch_pipeline.redrive_scope.owner_jobs',
             base={'collection': ref_collection('batch_pipeline_prod_jobs'), 'uid': 'synthetic-owner'},
             neutrals={
