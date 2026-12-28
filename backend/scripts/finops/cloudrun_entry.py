@@ -46,6 +46,7 @@ import datetime as dt
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import uuid
 
@@ -78,31 +79,39 @@ def lease_blob(date: str):
     return client.bucket(bucket_name).blob("locks/unit-cost/%s.lock" % date)
 
 
-def acquire_lease(date: str) -> bool:
-    """Create-if-absent race on a GCS object; True = this run owns the date."""
-    blob = lease_blob(date)
-    payload = json.dumps(
-        {
-            "date": date,
-            "run_id": uuid.uuid4().hex[:12],
-            "acquired_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-            "holder": cloudrun.runtime_identity(),
-            "ttl_hours": LOCK_TTL_HOURS,
-        },
-        indent=1,
-    )
+def task_attempt() -> tuple[str, str, int] | None:
+    execution = os.getenv("CLOUD_RUN_EXECUTION", "").strip()
+    index = os.getenv("CLOUD_RUN_TASK_INDEX", "")
+    attempt = os.getenv("CLOUD_RUN_TASK_ATTEMPT", "")
+    if execution and index.isdecimal() and attempt.isdecimal():
+        return execution, index, int(attempt)
+    return None
+
+
+def write_lease(blob, date: str, generation: int) -> int | None:
+    """Only replace the generation we inspected. Keep the new generation for cleanup."""
+    payload = {
+        "date": date,
+        "run_id": uuid.uuid4().hex[:12],
+        "acquired_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "holder": cloudrun.runtime_identity(),
+        "ttl_hours": LOCK_TTL_HOURS,
+        "task_attempt": task_attempt(),
+    }
     try:
-        blob.upload_from_string(payload, if_generation_match=0)
-        return True
+        blob.upload_from_string(json.dumps(payload, indent=1), if_generation_match=generation)
+        return blob.generation
     except Exception as e:  # noqa: BLE001
-        # 412 = precondition failed: someone else owns the lease
         if "412" in str(e) or "Precondition" in type(e).__name__:
-            return False
+            return None
         raise
 
 
-def takeover_if_stale(date: str) -> bool:
-    """If the existing lease is older than LOCK_TTL_HOURS, replace it (crashed run)."""
+def acquire_lease(date: str) -> int | None:
+    return write_lease(lease_blob(date), date, 0)
+
+
+def takeover_if_stale(date: str) -> int | None:
     blob = lease_blob(date)
     try:
         blob.reload()
@@ -110,29 +119,29 @@ def takeover_if_stale(date: str) -> bool:
         return acquire_lease(date)
     age_h = (dt.datetime.now(dt.timezone.utc) - blob.updated).total_seconds() / 3600.0
     if age_h < LOCK_TTL_HOURS:
-        return False
-    payload = json.dumps(
-        {
-            "date": date,
-            "run_id": uuid.uuid4().hex[:12],
-            "acquired_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-            "holder": cloudrun.runtime_identity(),
-            "takeover_of_stale_lease": True,
-            "ttl_hours": LOCK_TTL_HOURS,
-        },
-        indent=1,
-    )
-    try:
-        blob.upload_from_string(payload, if_generation_match=blob.generation)
-        return True
-    except Exception:  # noqa: BLE001
-        return False
+        return None
+    return write_lease(blob, date, blob.generation)
 
 
-def release_lease(date: str) -> None:
-    """Drop a lease after failure so a retry is not told the date is already owned."""
+def reclaim_previous_attempt(date: str) -> int | None:
+    """A Cloud Run retry follows a failed attempt of this execution and task index."""
+    current = task_attempt()
+    if not current or current[2] == 0:
+        return None
+    blob = lease_blob(date)
+    blob.reload()
+    generation = blob.generation
+    payload = json.loads(blob.download_as_text(if_generation_match=generation))
+    execution, index, attempt = current
+    if payload.get("task_attempt") != [execution, index, attempt - 1]:
+        return None
+    return write_lease(blob, date, generation)
+
+
+def release_lease(date: str, generation: int) -> None:
+    """Never delete a replacement owner's lease."""
     try:
-        lease_blob(date).delete()
+        lease_blob(date).delete(if_generation_match=generation)
     except Exception as e:  # noqa: BLE001
         sys.stderr.write("lease release failed for %s: %s\n" % (date, type(e).__name__))
 
@@ -300,13 +309,14 @@ def spend_window(today: dt.date, raw: str) -> tuple[str, str]:
 
 
 def run_spend_backfill(start: str, end: str) -> int:
-    if not acquire_lease(SPEND_BACKFILL_LEASE) and not takeover_if_stale(SPEND_BACKFILL_LEASE):
+    generation = acquire_lease(SPEND_BACKFILL_LEASE) or takeover_if_stale(SPEND_BACKFILL_LEASE)
+    if not generation:
         sys.stderr.write("another spend backfill owns the lease; retry required\n")
         return 1
     try:
         return subprocess_run(end, backfill_from=start, spend_only=True)
     finally:
-        release_lease(SPEND_BACKFILL_LEASE)  # one-off, also on timeout: never blocks a later run
+        release_lease(SPEND_BACKFILL_LEASE, generation)
 
 
 def snapshot_book(frontier: str) -> None:
@@ -317,25 +327,28 @@ def snapshot_book(frontier: str) -> None:
 
 
 def run_one(date: str) -> int:
-    if not acquire_lease(date):
-        if not takeover_if_stale(date):
-            present = load_present_days(date, date)
-            if present is not None and date in present:
-                sys.stderr.write("already completed %s; skipping (matching settled spend run)\n" % date)
-                return 0
+    generation = acquire_lease(date) or takeover_if_stale(date)
+    if not generation:
+        present = load_present_days(date, date)
+        if present is not None and date in present:
+            sys.stderr.write("already completed %s; skipping (matching settled spend run)\n" % date)
+            return 0
+        generation = reclaim_previous_attempt(date)
+        if not generation:
             sys.stderr.write("another run owns %s; completion unverified, retry required\n" % date)
             return 1
-        sys.stderr.write("took over a stale lease for %s\n" % date)
-    rc = subprocess_run(date)
+        sys.stderr.write("reclaimed previous attempt's lease for %s\n" % date)
+    try:
+        rc = subprocess_run(date)
+    except subprocess.TimeoutExpired:
+        release_lease(date, generation)
+        raise
     if rc != 0:
-        release_lease(date)
-        sys.stderr.write("released lease for failed date %s so a retry can acquire it\n" % date)
+        release_lease(date, generation)
     return rc
 
 
 def subprocess_run(date: str, backfill_from: str = "", spend_only: bool = False, book_only: bool = False) -> int:
-    import subprocess
-
     entry = HERE / "run_unit_cost.py"
     env = dict(os.environ)
     env["FINOPS_AUTH"] = "cloudrun"

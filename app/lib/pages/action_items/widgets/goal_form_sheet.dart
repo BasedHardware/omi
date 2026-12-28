@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:intl/intl.dart';
+import 'package:intl/number_symbols_data.dart' show numberFormatSymbols;
+
 import 'package:omi/backend/http/api/goals.dart';
 import 'package:omi/providers/goals_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -66,6 +69,57 @@ Future<void> deleteGoalWithUndo(
       if (context.mounted) unawaited(deleteGoalWithUndo(context, provider, goal, onDeleted: onDeleted));
     },
   );
+}
+
+/// Validate the entire number before removing separators. A space in a fraction or a mix of
+/// three- and two-digit groups is not a valid thousands separator.
+final _groupedNumber = RegExp(r'^([+-]?[1-9]\d{0,2}([., ])(?:\d{3}\2)*\d{3})(?:(?!\2)[.,](\d*))?$');
+final _indianNumber = RegExp(r'^[+-]?[1-9]\d?(?:,\d{2})+,\d{3}(?:\.\d*)?$');
+final _nonBreakingSpace = RegExp(r'[\u00a0\u202f]');
+
+/// A leading zero is never a group: `0,125` is always a decimal.
+final _ambiguousComma = RegExp(r'^[+-]?[1-9]\d{0,2},\d{3}$');
+
+/// The keypad follows the phone, not the app language. If intl falls back from en_DE to en,
+/// guessing that the comma groups thousands would turn 42,195 into 42195.
+bool? _phoneUsesDecimalComma() {
+  final device = WidgetsBinding.instance.platformDispatcher.locale;
+  final region = device.countryCode;
+  final requested = region == null ? device.toString() : '${device.languageCode}_$region';
+  final locale = Intl.verifiedLocale(requested, NumberFormat.localeExists, onFailure: (_) => 'en');
+  final isComma = NumberFormat.decimalPattern(locale).symbols.DECIMAL_SEP == ',';
+  if (region == null || locale == requested) return isComma;
+
+  // A language-only fallback is unsafe for grouping (en_DE). Keep decimal-comma defaults
+  // such as de_DE, unless the region has a conflicting format (fr_US or de_GB).
+  if (!isComma) return null;
+  final conflicts = numberFormatSymbols.entries.any(
+    (entry) => entry.key.endsWith('_$region') && entry.value.DECIMAL_SEP != ',',
+  );
+  return conflicts ? null : true;
+}
+
+/// Reads a number as typed; null when it is invalid or ambiguous. A lone point remains decimal.
+double? _parseTypedNumber(String text) {
+  final typed = text.trim().replaceAll(_nonBreakingSpace, ' ');
+  final plain = double.tryParse(typed);
+  if (plain != null) return plain.isFinite ? plain : null;
+
+  String normalized;
+  if (_ambiguousComma.hasMatch(typed)) {
+    final decimalComma = _phoneUsesDecimalComma();
+    if (decimalComma == null) return null;
+    normalized = typed.replaceFirst(',', decimalComma ? '.' : '');
+  } else if (_indianNumber.hasMatch(typed)) {
+    normalized = typed.replaceAll(',', '');
+  } else {
+    final grouped = _groupedNumber.firstMatch(typed);
+    normalized = grouped == null
+        ? typed.replaceFirst(',', '.')
+        : '${grouped[1]!.replaceAll(grouped[2]!, '')}.${grouped[3] ?? ''}';
+  }
+  final value = double.tryParse(normalized);
+  return value != null && value.isFinite ? value : null;
 }
 
 class GoalFormSheet extends StatefulWidget {
@@ -142,8 +196,18 @@ class _GoalFormSheetState extends State<GoalFormSheet> {
   Future<void> _save() async {
     final title = _titleController.text.trim();
     if (title.isEmpty || _saving) return;
-    final current = double.tryParse(_currentController.text) ?? widget.goal?.currentValue ?? 0;
-    final target = double.tryParse(_targetController.text) ?? widget.goal?.targetValue ?? 100;
+    // An empty field keeps the old value or the default. Text that is no number is a failed save, never
+    // some other number (ux-contract §17.2).
+    final current = _currentController.text.trim().isEmpty
+        ? widget.goal?.currentValue ?? 0
+        : _parseTypedNumber(_currentController.text);
+    final target = _targetController.text.trim().isEmpty
+        ? widget.goal?.targetValue ?? 100
+        : _parseTypedNumber(_targetController.text);
+    if (current == null || target == null) {
+      setState(() => _saveFailed = true);
+      return;
+    }
     setState(() {
       _saving = true;
       _saveFailed = false;

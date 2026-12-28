@@ -930,6 +930,7 @@ class RunnerBehaviorTests(unittest.TestCase):
             runner = root / "backend/testing/desktop_beta_admission/run.sh"
             runner.parent.mkdir(parents=True)
             shutil.copy2(source, runner)
+            shutil.copy2(REPO_ROOT / "backend/requirements.txt", root / "backend/requirements.txt")
             (root / "backend/.python-version").write_text("3.11\n", encoding="utf-8")
             fake_bin = root / "fake-bin"
             fake_bin.mkdir()
@@ -958,6 +959,7 @@ esac
             self.assertEqual(result.returncode, 0, result.stderr)
             captured = capture.read_text(encoding="utf-8")
             self.assertIn("uv run --no-project", captured)
+            self.assertIn("--with httpx==", captured)
             self.assertIn("--cleanup-path", captured)
 
     def test_trigger_matching_selects_only_relevant_checks(self) -> None:

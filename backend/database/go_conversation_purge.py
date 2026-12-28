@@ -8,6 +8,7 @@ from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 
 from config.go_batch import go_refuses_id, workerd_url
+from database import batch_go_privacy
 
 GO_SESSION_BINDING = 'sync_batch_session_id'
 MAX_MERGE_HOPS = 16
@@ -65,12 +66,17 @@ def arm(writer, client, uid, conversation_id, row, *, owner_deleted=False):
         return
     if go_refuses_id(conversation_id):
         return
+    writer.set(*notice(client, uid, conversation_id))
+
+
+def notice(client, uid, conversation_id):
+    """The same independent obligation for a deletion commit and a rejected post-purge push."""
     from database.conversation_batch_purge_jobs import COLLECTION
 
     # Older dispatchers query due_at/post_window_due_at. Coalescers query uid.
     # This distinct row has none of those fields, so they cannot complete it.
     key = hashlib.sha256(f'go-conversation-notice\x00{uid}\x00{conversation_id}'.encode()).hexdigest()
-    writer.set(
+    return (
         client.collection(COLLECTION).document(key),
         {'go_owner': uid, 'conversation_id': conversation_id, 'go_notice_due_at': firestore.SERVER_TIMESTAMP},
     )
@@ -219,7 +225,6 @@ def reconcile(limit: int = 40, budget_seconds: float = 20) -> int:
         return 0
 
     from database._client import get_firestore_client
-    from database.batch_go_privacy import push_conversation_deletion
     from database.conversation_batch_purge_jobs import COLLECTION
     from database.legal_holds import (
         LegalHoldActive,
@@ -246,7 +251,9 @@ def reconcile(limit: int = 40, budget_seconds: float = 20) -> int:
         wait = timedelta(minutes=5)
         try:
             assert_account_deletion_permitted(uid)
-            acknowledged = push_conversation_deletion(uid, row['conversation_id'], required=True)
+            acknowledged = batch_go_privacy.push_conversation_deletion(uid, row['conversation_id'], required=True)
+        except batch_go_privacy.NoticeRejected:
+            pass  # Already logged. Keep the notice on the normal retry schedule and continue the pass.
         except LegalHoldActive:
             wait = timedelta(hours=1)
         except LegalHoldAuthorityUnavailable:

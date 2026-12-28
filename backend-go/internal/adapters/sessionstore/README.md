@@ -49,6 +49,10 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
+While its owner has storage off, a session is not claimed, asked for or counted as overdue, and a save that was still out
+leaves it owed. It is claimed again once storage is on, if the staged copy has not expired
+(`TestAudioFromBeforeStorageWentOffIsSavedOnceItIsOnAgain` in workerd).
+
 A piece due for erasure (`staging_purge_at`) or without an object (erased) is never given to a save, also not after its
 owner switched storage on again. Its words can't turn the conversation's cloud sync on either, whatever a save that was
 still out answers. The erasure settles it as `sync_off` (`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in
@@ -63,7 +67,8 @@ workerd).
 | `row_sync_off` | The conversation's own row has cloud sync off, so it could not be played there. A save corrects an off that only an old summary wrote. Also a conversation that is hidden as from before pairing | With the session's next save |
 | `unlisted_card` | The conversation is a manually merged v3 card, which lists no audio saved under itself | With the session's next save |
 | `staged_missing` | The staged copy is gone | No: nothing is left to save from |
-| `gone`, `sync_off`, `unsupported_protection` | The conversation was deleted, or the owner's current settings refuse a copy | No |
+| `gone`, `unsupported_protection` | The conversation was deleted, or the owner's current settings refuse a copy | No |
+| `sync_off` | Storage was off when the piece arrived, or when its staged copy expired | No |
 
 ```sql
 SELECT audio_state, count(*) FROM session_chunks WHERE audio_state NOT IN ('saved', 'no_words') GROUP BY 1;
