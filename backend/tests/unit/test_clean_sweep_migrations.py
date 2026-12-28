@@ -368,7 +368,12 @@ class TestNoRequestsInProductionCode:
     def test_no_import_requests_in_utils(self):
         # vad.py retains requests for sync onnx-compatible path (not yet migrated)
         # audio_saver_budget.py meters the requests adapter that the Cloud Storage client sends through; it calls nothing itself
-        excluded = {'utils/stt/vad.py', 'utils/batch_pipeline/audio_saver_budget.py'}
+        # audio_raw_read_metrics.py names the timeout that a Cloud Storage read raises; it calls nothing either
+        excluded = {
+            'utils/stt/vad.py',
+            'utils/batch_pipeline/audio_saver_budget.py',
+            'utils/other/audio_raw_read_metrics.py',
+        }
         for root, dirs, files in os.walk(os.path.join(BACKEND_DIR, 'utils')):
             for fname in files:
                 if fname.endswith('.py'):

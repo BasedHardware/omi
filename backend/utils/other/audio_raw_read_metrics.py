@@ -2,8 +2,10 @@
 
 import logging
 
+from google.api_core.exceptions import GatewayTimeout, GoogleAPICallError, PreconditionFailed, RetryError
 from google.cloud.exceptions import NotFound
 from prometheus_client import Counter
+from requests.exceptions import Timeout as RequestsTimeout
 from utils.observability.reasons import RawPackExclusionReason, ReasonFamily, reason_label
 
 logger = logging.getLogger(__name__)
@@ -70,6 +72,17 @@ def error_result(error: Exception) -> str:
         NotFound: 'no_pack',
     }
     return results.get(type(error), 'other')
+
+
+def read_cause(error: Exception) -> str:
+    """Why a read of stored audio failed, as one of a closed list of words. The text of the error can hold a path."""
+    causes: list[tuple[type[Exception] | tuple[type[Exception], ...], str]] = [
+        (NotFound, 'not_found'),
+        ((PreconditionFailed, GenerationMismatch), 'generation_changed'),
+        ((GatewayTimeout, RetryError, TimeoutError, RequestsTimeout), 'timeout'),
+        ((GoogleAPICallError, OSError), 'storage_error'),
+    ]
+    return next((cause for kinds, cause in causes if isinstance(error, kinds)), error_result(error))
 
 
 def record(result: str, codec: str | None = None) -> None:

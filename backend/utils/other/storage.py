@@ -40,7 +40,7 @@ from utils.other.playback_cache import write_once, cached_manifest
 from utils.other.playback_identity import playback_manifest_recovery_enabled
 from config.repeat_work import playback_on_demand
 from utils.other.audio_archive_metrics import ARCHIVE_OBJECTS, ARCHIVE_BYTES
-from utils.other.audio_raw_read_metrics import GenerationMismatch, error_result, log_failure
+from utils.other.audio_raw_read_metrics import log_failure, read_cause
 from utils.other.pcm_frames import align_pcm16_frames
 from utils.other.audio_framed_projection import upload_projection
 from utils.other.audio_frame_table import has_frame_receipt
@@ -63,16 +63,9 @@ from utils.executors import postprocess_executor, storage_executor
 from utils.other.account_purge_pool import account_purge_pool
 from utils.other import audio_opus
 from utils.other.audio_opus import decode_opus_to_pcm, encode_pcm_to_opus
-from google.api_core.exceptions import (
-    Forbidden,
-    GatewayTimeout,
-    GoogleAPICallError,
-    PreconditionFailed,
-    RetryError,
-)
+from google.api_core.exceptions import Forbidden, PreconditionFailed
 from google.cloud.exceptions import NotFound, NotFound as BlobNotFound
 from google.cloud.storage.retry import DEFAULT_RETRY
-from requests.exceptions import Timeout as RequestsTimeout
 
 from database.redis_db import (
     cache_signed_url,
@@ -1433,17 +1426,6 @@ def delete_conversation_chunks(uid: str, conversation_id: str) -> None:
     _delete_owner_bucket_prefix(get_private_cloud_sync_bucket(), f'chunks/{uid}/{conversation_id}/')
 
 
-def _playback_read_cause(error: Exception) -> str:
-    """One of a closed list of words. The text of the error can hold a path."""
-    causes: list[tuple[type[Exception] | tuple[type[Exception], ...], str]] = [
-        (NotFound, 'not_found'),
-        ((PreconditionFailed, GenerationMismatch), 'generation_changed'),
-        ((GatewayTimeout, RetryError, TimeoutError, RequestsTimeout), 'timeout'),
-        ((GoogleAPICallError, OSError), 'storage_error'),
-    ]
-    return next((cause for kinds, cause in causes if isinstance(error, kinds)), error_result(error))
-
-
 @object_get_reader(Reader.PLAYBACK_MEDIA)
 def download_and_decode_chunk_blob(
     bucket: Any,
@@ -1468,7 +1450,7 @@ def download_and_decode_chunk_blob(
             return read_pack(bucket, path, uid, download_kwargs, sample_rate, memo=raw_memo)
         except Exception as error:
             if on_cause:
-                on_cause(_playback_read_cause(error))
+                on_cause(read_cause(error))
             if on_failure:
                 on_failure('decode_failed')
             return None
@@ -1809,7 +1791,7 @@ def download_audio_chunks_and_merge(
                 else:
                     chunk_results[batch_paths[key]['timestamp']] = result
             except Exception as e:
-                failures[number] = _playback_read_cause(e)
+                failures[number] = read_cause(e)
                 if kind == 'framed':
                     log_failure('other')
                 elif not strict_sources:

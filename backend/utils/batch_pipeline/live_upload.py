@@ -164,7 +164,7 @@ class _WaitResponse(JSONResponse):
     awaiting_recovery: bool = False
     waiting_for_jobs: bool = False
     archive_record_open: bool = False
-    _record_job_wait: record_job_wait.Probe | None = None
+    wait_probe: record_job_wait.Probe | None = None
 
 
 # A failed read or write is not an intentional wait, even though it shares the same
@@ -1460,7 +1460,7 @@ async def _registered_record_response(
         and response.wait_reason == RecordUploadWait.RECORD_JOBS_MISSING
         and upload_response_attribution.attribute(response)[2] == 'conversation'
     ):
-        response._record_job_wait = record_job_wait.prepare(store, uid, conversation_id, wait_row)
+        response.wait_probe = record_job_wait.prepare(store, uid, conversation_id, wait_row)
     return response
 
 

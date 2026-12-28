@@ -73,16 +73,16 @@ class Probe:
     uid: str
     cid: str
     now: datetime
-    metadata: dict | None
+    metadata: dict[str, Any] | None
     protected: bool
 
 
-def prepare(store, uid, cid, row) -> Probe | None:
+def prepare(store: Any, uid: str, cid: str, row: dict[str, Any]) -> Probe | None:
     """Keep only state already available at admission. The probe has no authority to change an answer."""
     try:
         if row.get('status') != 'in_progress':
             return None
-        metadata = None
+        metadata: dict[str, Any] | None = None
         if 'created_at' in row:
             metadata = {}
             for field in _RECORD_FIELDS:
@@ -183,10 +183,10 @@ def _observe(probe: Probe) -> None:
     _count(branch)
 
 
-def observe(answer) -> None:
+def observe(answer: object) -> None:
     """The final-answer hook runs once, outside transaction retries and after any replacement response."""
     try:
-        probe = getattr(answer, '_record_job_wait', None)
+        probe = getattr(answer, 'wait_probe', None)
         if isinstance(probe, Probe):
             submit_with_context(db_executor, _observe, probe)
             return
