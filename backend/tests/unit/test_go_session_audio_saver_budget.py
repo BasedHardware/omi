@@ -41,7 +41,7 @@ class Stop(Event):
 def spend_a_day(monkeypatch, clock, *, replicas=1, save_usd=0.004, restart_after=None, stop_usd=None):
     """What one pod is charged in a day when there is always more to save and saving itself takes no time."""
     total, end = 0.0, clock.now + DAY
-    monkeypatch.setattr(worker.go_session, 'claim_audio', lambda limit: [('u', str(i)) for i in range(8)])
+    monkeypatch.setattr(worker.go_session, 'claim_audio', lambda limit: ([('u', str(i)) for i in range(8)], False))
     while clock.now < end:
         spending = budget.Budget(replicas, stop_usd)
 
@@ -101,7 +101,7 @@ def test_a_failed_save_and_a_hand_back_are_charged(monkeypatch):
         kwargs["before_hand_back"]()
         return result
 
-    monkeypatch.setattr(worker.go_session, 'claim_audio', lambda limit: [('u', 'a'), ('u', 'b')])
+    monkeypatch.setattr(worker.go_session, 'claim_audio', lambda limit: ([('u', 'a'), ('u', 'b')], False))
     monkeypatch.setattr(worker.go_session_audio, 'save', save)
     stop = Stop(clock, clock.now + 100)
     worker.run(stop, spending)
@@ -112,7 +112,7 @@ def test_a_failed_save_and_a_hand_back_are_charged(monkeypatch):
 
 def test_a_write_the_meter_missed_stops_the_pod(monkeypatch):
     clock = Clock(monkeypatch)
-    monkeypatch.setattr(worker.go_session, 'claim_audio', lambda limit: [('u', 'a')])
+    monkeypatch.setattr(worker.go_session, 'claim_audio', lambda limit: ([('u', 'a')], False))
     monkeypatch.setattr(worker.go_session_audio, 'save', lambda uid, session, **kwargs: {'stored': 1, 'saved': 1})
     with pytest.raises(RuntimeError):
         worker.run(Stop(clock, clock.now + DAY), budget.Budget(1))

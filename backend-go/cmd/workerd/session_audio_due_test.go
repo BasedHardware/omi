@@ -107,7 +107,7 @@ func TestAudioFromBeforeStorageWentOffIsSavedOnceItIsOnAgain(t *testing.T) {
 	}
 	claim := func(at time.Time) (ids []string) {
 		t.Helper()
-		targets, err := f.s.ClaimAudio(t.Context(), at, 8)
+		targets, _, err := f.s.ClaimAudio(t.Context(), at, 8)
 		if err != nil {
 			t.Fatal(err)
 		}
