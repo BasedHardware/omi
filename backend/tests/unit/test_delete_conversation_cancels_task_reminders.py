@@ -128,7 +128,7 @@ def test_donor_inventory_read_only_when_canonical_bucket_configured(monkeypatch,
 @pytest.mark.parametrize('cascade', [True, False])
 def test_every_delete_also_looks_at_tasks_linked_only_by_evidence(monkeypatch, cascade):
     look = []
-    monkeypatch.setattr(conversations_router, '_cancel_unsourced_reminders', lambda *a: look.append(a))
+    monkeypatch.setattr(conversations_router, 'cancel_unsourced_reminders', lambda *a: look.append(a))
     monkeypatch.setattr(conversations_router, 'delete_privacy_conversation_audio', lambda *a, **k: None)
     monkeypatch.setattr(conversations_router, 'settle_interrupted_delete', lambda *a, **k: None)
     _delete_with_tasks(monkeypatch, [], cascade=cascade)

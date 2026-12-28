@@ -23,6 +23,7 @@ from models.candidate import (
 from utils.executors import postprocess_executor, submit_with_context
 from utils.notifications import sync_action_item_reminder
 from utils.observability.fallback import record_fallback
+from utils.unsourced_reminders import unsourced
 from utils.task_sync import SOURCE_UNAVAILABLE, auto_sync_action_item_with_outcome
 from utils.task_intelligence import task_links
 from utils.task_intelligence.workstream_index import refresh_workstream_association_index
@@ -399,7 +400,7 @@ def _sync_task_reminder(uid: str, task_id: str) -> None:
         completed=bool(task.get('completed')),
         due_at=task.get('due_at'),
         status=task.get('status'),
-        deleted=bool(task.get('deleted')),
+        deleted=bool(task.get('deleted')) or unsourced(uid, task),
     )
 
 
