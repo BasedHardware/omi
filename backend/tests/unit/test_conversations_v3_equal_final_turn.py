@@ -25,7 +25,7 @@ from utils.conversations.v3 import outline, planner, final_turn
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 END = START + timedelta(seconds=65)
 ENTRY = dict(first_line=1, title='Test', line='Test', kind='conversation', emoji='', people=[], sections=[])
-WORDS = [f'{letter}{i}' for letter in 'abcdefg' for i in range(10)][:67]
+WORDS = [a + b for a in 'abcdefg' for b in 'abcdefghij'][:67]
 TWO = [(0, 19.12, 43), (19.7802, 29.7802, 24)]
 THREE = [(0, 1.2, 3), (1.6097, 20.9697, 44), (22.068661, 29.908661, 19)]
 
@@ -414,6 +414,10 @@ async def test_changed_quantity_reaches_storage(strict, monkeypatch, phone, fina
         old = before + ['for'] + phone.split() + after
         new = before + ['for', final] + after
     row, prior = versions([(0, 14.9, 5), (15.1, 30, len(old) - 5)], 20, 0.1, old, new)
+    await check_changed_storage(strict, monkeypatch, row, prior, [before, new, old[5:]])
+
+
+async def check_changed_storage(strict, monkeypatch, row, prior, expected):
     prior.update(v3_notes_written=True, tile_state='done', source='omi')
     row.update(v3_pending=True, v3_pending_since=END + timedelta(seconds=20), source='omi')
     monkeypatch.setattr(store.conversations, '_prepare_conversation_for_write', REAL_PREPARE)
@@ -429,7 +433,7 @@ async def test_changed_quantity_reaches_storage(strict, monkeypatch, phone, fina
         await reconcile_at(strict, monkeypatch, END + timedelta(minutes=10 + turn), loader=loader)
         (saved,) = derived(strict)
         lines = decoded(saved)
-        assert [s['text'] for s in lines] == [' '.join(before), ' '.join(new), ' '.join(old[5:])]
+        assert [s['text'] for s in lines] == [' '.join(pieces) for pieces in expected]
         assert saved['sync_content_revision'] == 2
         assert not saved.get('summary_covers_through')
         assert saved.get('v3_process_pending')
@@ -468,7 +472,7 @@ def test_whole_turn_requires_the_original_card_and_complete_lines(change):
     elif change == 'overlap':
         b['start'] = a['end'] - 0.1
     elif change == 'blank':
-        a['text'] = '.'
+        a['text'] = ''
         b['text'] = incoming['text']
     elif change == 'identity':
         incoming['id'] = 'different'
@@ -494,12 +498,127 @@ def test_extra_hidden_line_keeps_normal_append():
 @pytest.mark.parametrize('symbol', ['๗', '၇', '۷', '¼', '₿', '−', '±', '∓', '≤', '٪', '™', '😃', '\u200d'])
 def test_a_character_outside_word_boundaries_must_match(symbol):
     row, card = versions()
-    text = row['transcript_segments'][0]['text'].replace('a2', 'a2' + symbol)
+    text = row['transcript_segments'][0]['text'].replace(WORDS[2], WORDS[2] + symbol)
     row['transcript_segments'][0]['text'] = text
     assert len(words(build(row, card))) == 134
 
 
 def test_punctuation_and_spaces_do_not_change_words():
     row, card = versions()
-    card['transcript_segments'][0]['text'] = '  '.join(WORDS[:43]).upper() + ','
+    card['transcript_segments'][0]['text'] = '  '.join(WORDS[:43]).capitalize() + ','
     assert build(row, card)['transcript_segments'] == card['transcript_segments']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'left,right',
+    [
+        ('๑๒', '๑, ๒'),
+        ('໑໒', '໑, ໒'),
+        ('១២', '១, ២'),
+        ('၁၂', '၁, ၂'),
+        ('႑႒', '႑, ႒'),
+        ('꧱꧲', '꧱, ꧲'),
+        ('12', '1, 2'),
+        ('enabled', '! enabled'),
+        ('못하다', '못 하다'),
+    ],
+)
+@pytest.mark.parametrize('reverse', [False, True])
+@pytest.mark.parametrize('at_join', [False, True])
+async def test_distinct_whitespace_pieces_reach_storage(strict, monkeypatch, left, right, reverse, at_join):
+    first, second = (right, left) if reverse else (left, right)
+    prefix = 'Please double check the answer before returning'.split()
+    tail = 'to the team today'.split()
+    old = prefix + first.split() + tail
+    new = prefix + second.split() + tail
+    cut = len(prefix) + len(first.split()) - 1 if at_join else 5
+    row, prior = versions([(0, 14.9, cut), (15.1, 30, len(old) - cut)], 20, 0.1, old, new)
+    await check_changed_storage(strict, monkeypatch, row, prior, [old[:cut], new, old[cut:]])
+
+
+@pytest.mark.parametrize(
+    'phone,final',
+    [
+        ('４', '６'),
+        ('12', '1 2'),
+        ('e', 'e\u0301'),
+        ('Ⅳ', 'IV'),
+        ('a', 'a\u200f'),
+        ('T', 'T-'),
+        ('A', 'A+'),
+        ('red', 'blue'),
+        ('못 하다', '못하다'),
+        ('5!', '5'),
+        ('5%', '5'),
+        ('−!', '−'),
+        ('now!!', 'now!'),
+        ('MW', 'mW'),
+        ('US', 'us'),
+        ('Å', 'Å'),
+        ('İpek', 'i\u0307pek'),
+        ('1.5', '15'),
+        ('we!', 'we?'),
+        ('a!b', 'ab'),
+        ('go!', 'go !'),
+    ],
+)
+def test_distinct_final_pieces_keep_both(phone, final):
+    prefix = 'one two three four five six seven eight nine ten'.split()
+    row, card = versions([(0, 14.9, 4), (15.1, 30, 7)], 20, 0.1, prefix + [phone], prefix + [final])
+    incoming = dict(row['transcript_segments'][0], start=0.1, end=29.86)
+    assert not final_turn.already_shown(card, row, card['transcript_segments'], incoming)
+
+
+@pytest.mark.parametrize('change', ['failed', 'unreadable', 'zero', 'symbol'])
+def test_unproven_card_never_certifies_the_turn(change):
+    row, card = versions()
+    if change == 'failed':
+        card['status'] = 'failed'
+    elif change == 'unreadable':
+        card['_v3_unreadable'] = True
+    elif change == 'zero':
+        card['transcript_segments'][0].update(start=1, end=1)
+    else:
+        row, card = versions([(0, 14.9, 4), (15.1, 30, 4)], 20, 0.1, WORDS[:7] + ['+'], WORDS[:7] + ['+'])
+    incoming = dict(row['transcript_segments'][0], start=0.1, end=30.505)
+    assert not final_turn.already_shown(card, row, card['transcript_segments'], incoming)
+
+
+@pytest.mark.parametrize(
+    'phone,final,expected',
+    [
+        ({'person_id': 'first'}, {'person_id': 'other'}, 134),
+        ({'person_id': 'first'}, {'person_id': 'first'}, 67),
+        ({'is_user': True}, {'person_id': 'other'}, 134),
+        ({'person_id': 'first'}, {'is_user': True}, 134),
+        ({}, {'person_id': 'other'}, 67),
+    ],
+)
+def test_known_speakers(phone, final, expected):
+    row, card = versions()
+    card['transcript_segments'][1].update(phone)
+    row['transcript_segments'][0].update(final)
+    assert len(words(build(row, card))) == expected
+
+
+@pytest.mark.parametrize(
+    'prev,first,other,matched',
+    [
+        ('here', 'we', 'We', True),
+        ('now', 'May', 'may', True),
+        ('5', 'we', 'We', False),
+        ('๔,', 'we', 'We', False),
+        ('now', 'us', 'US', False),
+        ('here', 'we', 'We!', True),
+        ('file', 'open', 'open?', True),
+        ('file', 'open', 'Open.', True),
+        ('file', 'open', 'Open,', True),
+    ],
+)
+def test_case_decision_uses_previous_piece_across_the_join(prev, first, other, matched):
+    prefix = ['please', 'tell', 'me', prev]
+    suffix = ['have', 'some', 'more', 'time']
+    row, card = versions([(0, 14.9, 4), (15.1, 30, 5)], 20, 0.1, prefix + [first] + suffix, prefix + [other] + suffix)
+    incoming = dict(row['transcript_segments'][0], start=0.1, end=29.86)
+    assert final_turn.already_shown(card, row, card['transcript_segments'], incoming) is matched

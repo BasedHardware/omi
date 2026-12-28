@@ -1,19 +1,22 @@
-# Keep the phone transcript when a sealed recording repeats its words
+# Keep matching phone lines on the first final projection
 
-A finished manual conversation can receive one final turn after it has already stored the same
-recording's phone lines. The retained card compares all the phone words in order, including
-repetitions, with that whole turn. Each phone line must overlap the turn for at least 90% of its
-duration. The comparison ignores case, ordinary whitespace and word-final periods, commas,
-question marks and exclamation marks. Characters outside the word matcher still participate,
-including signs, currency, percentages and digits in any script. A mismatch uses the usual append logic.
+A finished manual card can receive one final turn from its only recording after it has stored
+the phone transcript. The planner checks the first sealed projection only, at content revision
+two and projection revision one. At least two ordered phone lines and eight words are required.
+Each line must have at least 90% of its duration inside the turn. A word here is a whitespace
+piece containing a letter or number. Standalone symbols participate in comparison too.
 
-The matching path keeps the published lines and their speaker assignments. It does not transfer
-speaker identity across scopes. Claims and audio placement still use the full incoming window.
-Identical transcripts can correspond to different occurrences of a repeated phrase when each
-recognizer misses a different occurrence.
+The planner compares the original text before edits, joining phone lines with a space. All
+whitespace pieces must match in order and count. One final period, comma, question mark or
+exclamation mark directly after a letter may differ. A reversible first-letter case change is
+allowed unless the previous piece contains a digit or the rest of the piece contains a capital.
+This can still equate a name and a common word such as May and may. No Unicode normalization
+is applied. A conflict between known people uses the ordinary append rules.
 
-This change introduces no flag or backfill. Existing doubled transcripts stay intact.
-A later projection or an older worker can still append a second copy. The card does not inherit
-a speaker recognized only in the final turn.
+Matching keeps the phone timestamps, speaker assignments, edits, IDs and references. A voice
+recognized only by the final pass does not appear on the card. Audio placement and claims still
+use the full window. A later identical projection or an older worker can append both versions
+again. Already doubled cards stay as they are. There is no new flag or backfill.
+
 [Planner and storage tests](../../../tests/unit/test_conversations_v3_equal_final_turn.py)
-cover the final projection, summary coverage and subsequent builds.
+cover both directions of number and operator changes, line joins, recovery and retries.

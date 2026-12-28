@@ -2,25 +2,43 @@
 
 from math import isfinite
 
-import regex
-
 from utils.batch_pipeline.record_upload_lines import landed_units
-from utils.conversations.v3 import sync_repeats
 from utils.conversations.v3.receipt_copy import ANCHOR
 from utils.sync.capture_end import units_landed
-
-# WORD supplies the existing word boundaries, not a list of characters we can discard.
-# Keep every unmatched character except plain whitespace and word-final punctuation.
-_TOKEN = regex.compile(rf'({sync_repeats.WORD.pattern})|[^ \t\r\n]')
-_PUNCTUATION = regex.compile(r'[.,!?](?=[ \t\r\n]|\Z)')
 
 
 def _words(line):
     # Compare what was heard, as planner.present_in does for a corrected line.
     text = line.get('original_text')
-    if text is None:
-        text = line['text']
-    return [(match[1] is not None, match.group().lower()) for match in _TOKEN.finditer(_PUNCTUATION.sub('', text))]
+    return (line['text'] if text is None else text).split()
+
+
+def _has_word(piece):
+    return any(c.isalnum() for c in piece)
+
+
+def _same_piece(left, right, previous):
+    if left == right:
+        return True
+    if len(left) < len(right):
+        left, right = right, left
+    if len(left) == len(right) + 1 and left[-1] in '.,!?' and left[-2].isalpha():
+        left = left[:-1]
+    if left == right:
+        return True
+    # Only a reversible initial case change. Avoid units after numbers and mixed-case abbreviations.
+    return (
+        left[1:] == right[1:]
+        and left[0].isalpha()
+        and left[0].swapcase() == right[0]
+        and right[0].swapcase() == left[0]
+        and not any(c.isupper() for c in left[1:])
+        and not any(c.isdigit() for c in previous)
+    )
+
+
+def _person(line):
+    return ('wearer',) if line.get('is_user') else line.get('person_id')
 
 
 def _timed(line):
@@ -74,21 +92,30 @@ def already_shown(card, recording, stored, incoming):
             or not _timed(incoming)
         ):
             return False
+        final_person = _person(incoming)
         end = 0
         heard = []
         for line in stored:
             if not _timed(line) or line['start'] < end or line.get('deleted') or line.get('hidden'):
+                return False
+            if final_person and _person(line) and _person(line) != final_person:
                 return False
             left, end = line['start'], line['end']
             overlap = min(end, incoming['end']) - max(left, incoming['start'])
             if overlap < 0.9 * (end - left):
                 return False
             words = _words(line)
-            if not any(is_word for is_word, _ in words):
+            if not any(map(_has_word, words)):
                 return False
             heard.extend(words)
-        if sum(is_word for is_word, _ in heard) < ANCHOR or heard != _words(incoming):
+        final = _words(incoming)
+        if sum(map(_has_word, heard)) < ANCHOR or len(heard) != len(final):
             return False
+        previous = ''
+        for old, new in zip(heard, final):
+            if not _same_piece(old, new, previous):
+                return False
+            previous = old
     except (KeyError, TypeError, AttributeError, ValueError, OverflowError):
         return False
     # A concurrent change to the source invalidates this decision, even when only speech moved.
