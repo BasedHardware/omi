@@ -21,6 +21,7 @@ from utils.executors import (
 )
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from google.api_core.exceptions import DeadlineExceeded
 from pydantic import BaseModel, Field, ValidationError
@@ -113,6 +114,11 @@ class _McpRoute(ExternalListCacheRoute):
         async def route_handler(request: Request):
             try:
                 return await original(request)
+            except RequestValidationError:
+                if self.endpoint is edit_memory:
+                    # Validation details can include the submitted memory.
+                    raise HTTPException(status_code=422, detail="Invalid memory edit") from None
+                raise
             except HTTPException as exc:
                 if exc.status_code != 429:
                     raise
@@ -349,7 +355,7 @@ def edit_memory(
     if body is not None:
         value = body.value
     if value is None:
-        raise HTTPException(status_code=422, detail="Missing memory value")
+        raise HTTPException(status_code=422, detail="Invalid memory edit")
 
     # Fail closed: a legacy/read-only MCP key (no persisted memories.write grant)
     # must not mutate canonical memories.
