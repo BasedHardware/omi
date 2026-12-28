@@ -1,6 +1,7 @@
 package usercontentstore_test
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"os"
@@ -44,6 +45,9 @@ func TestFencedWrites(t *testing.T) {
 	profile, err := store.PatchProfile(ctx, call, usercontent.Record{"data_sources_used": int64(1)})
 	if err != nil || profile["profile_text"] != "example" || profile["source"] != "user_edit" {
 		t.Fatalf("partial patch lost existing profile: %v", err)
+	}
+	store.PersonView = func(row map[string]any, _ string) (map[string]any, error) {
+		return map[string]any{"id": row["id"]}, nil
 	}
 	person, err := store.CreatePerson(ctx, call, "Sample Person")
 	if err != nil {
@@ -318,6 +322,39 @@ func TestSharedRecapStoredCounts(t *testing.T) {
 		}
 		if _, err := store.Shared(ctx, call, id); !errors.Is(err, usercontent.ErrMissing) {
 			t.Errorf("shared recap accepted %T count: %v", value, err)
+		}
+	}
+}
+
+func TestPeopleSigningRequiresMatchingDocumentID(t *testing.T) {
+	docs := docstoretest.Open(t)
+	ctx := t.Context()
+	call := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	store := usercontentstore.New(docs.Store, nil, clock.Fixed{}, nil)
+	store.PersonView = func(row map[string]any, _ string) (map[string]any, error) {
+		return map[string]any{"id": row["id"], "speech_samples": []string{"owner/people_profiles/b/sample.wav"}}, nil
+	}
+	store.SampleURLs = func(_ context.Context, _ apix.Call, id string, _ []string) ([]string, error) {
+		if id != "" {
+			t.Fatalf("mismatched document authorized folder %q", id)
+		}
+		return []string{}, nil
+	}
+	if _, err := docs.Raw.Doc("users/owner/people/a").Set(ctx, map[string]any{"id": "b"}); err != nil {
+		t.Fatal(err)
+	}
+	options := usercontent.PersonOptions{Speech: true}
+	list, _, err := store.People(ctx, call, options)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("list: %v, %v", list, err)
+	}
+	detail, err := store.Person(ctx, call, "a", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, person := range []usercontent.Record{list[0], detail} {
+		if paths, ok := person["speech_samples"].([]string); !ok || len(paths) != 0 {
+			t.Fatal("mismatched person returned samples")
 		}
 	}
 }

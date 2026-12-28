@@ -12,7 +12,7 @@ from config.llm_spend import (
     v3_summary_first_open_gating_enabled,
     v3_unopened_delay_enabled,
 )
-from database import transcript_multipart, transcript_part_retirement
+from database import transcript_multipart
 from database import conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
 
@@ -39,7 +39,6 @@ from utils.conversations.historical_batch import stamp_batch
 from utils.conversations.summary_delivery import present
 from config.conversations_v3 import (
     multipart_backfill_bound,
-    multipart_transcript_reclamation_enabled,
     multipart_transcript_write_enabled,
     bounded_pending_enabled,
     outline_tail_bleed_guard_enabled,
@@ -107,7 +106,6 @@ from utils.llm import margin_attribution
 from utils.conversations.v3 import full_card
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
-from utils.conversations.meeting_treatment import deduplicated_transcribed_speech_seconds
 from utils.executors import run_blocking, db_executor, llm_executor, postprocess_executor, storage_executor
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.observability.fallback import record_fallback
@@ -373,6 +371,7 @@ async def _derive_outline(
     call_labels=None,
     save_extra=None,
     replay=None,
+    ownership=None,
 ):
     keyed = {'key': key} if key != 'builder' else {}
     source_ids = tuple(dict.fromkeys(line['conversation_id'] for line in group.get('lines', ())))
@@ -418,6 +417,12 @@ async def _derive_outline(
                 if repeated is not None:
                     report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
                     return repeated, {'replay_only': True}
+        # The preference only goes to a new call. Existing outlines and replay keys stay valid.
+        if ownership and group.get('lines'):
+            owner = ownership.owner_of(group['lines'][0])
+            title = (owner.get('structured') or {}).get('title') if owner else None
+            if title and owner.get(policy.LIVE_TITLE_STATE) == 'published' and policy.live_title_candidate(owner):
+                messages = models.prefer_early_name(messages, title)
         content = None
         route = 'flex'
         if _outline_flex_budget(group, flex_owner_deadline) < OUTLINE_MIN_FLEX_BUDGET_SECONDS * 1000:
@@ -873,6 +878,7 @@ async def _outlines_by_lines(
     recordings=None,
     quarantine_anchor=None,
     ownership=None,
+    early_ownership=None,
 ):
     """A stretch's outlines under ``OMI_V3_OUTLINE_POLICY`` ``key`` (the default) and ``key_np``.
 
@@ -978,6 +984,7 @@ async def _outlines_by_lines(
                     flex_owner_deadline=flex_owner_deadline,
                     end_watch=end_watch,
                     tz=tz,
+                    ownership=early_ownership,
                     call_labels=evidence.labels(group, lines_key, lines_key, said, on_open),
                     replay=replay,
                     save_extra=outline_reuse.saved_fields(group, lines_key, prompt_key, reuse),
@@ -1046,6 +1053,7 @@ async def _reconcile_outlines(
     retry_failed_outlines,
     flex_owner_deadline,
     ownership: planner.Ownership | None = None,
+    owner_cuts=(),
     keep_stored=False,
     preserve_open_cache=False,
     clock=None,
@@ -1056,6 +1064,7 @@ async def _reconcile_outlines(
     quarantine_anchor=None,
 ):
     by_lines = outline_policy()
+    early_ownership = _early_ownership(ownership, derive, existing or {}, recordings, owner_cuts, silence_gap)
     ordinary = [row for row in cached if not row.get('replay_only')]
     evidence = outline_calls.Evidence(ordinary, retry_failed_outlines, existing)
     if by_lines == 'off':
@@ -1085,6 +1094,7 @@ async def _reconcile_outlines(
             recordings=recordings,
             quarantine_anchor=quarantine_anchor,
             ownership=ownership,
+            early_ownership=early_ownership,
         )
     # TODO(SCA-6906, #27703): delete the rest of this function, ``_can_reuse_unpinned_outline`` and experiments
     # ``outline_keep_stored`` and ``outline_context_on_demand`` once ``key`` has served cleanly for one release.
@@ -1180,6 +1190,7 @@ async def _reconcile_outlines(
                     flex_owner_deadline=flex_owner_deadline,
                     end_watch=end_watch,
                     tz=tz,
+                    ownership=early_ownership,
                     call_labels=evidence.labels(group, fingerprint, lines_key, said, on_open),
                 )
         else:
@@ -1266,11 +1277,25 @@ async def _after_projection(
     first_due = min(dues) if dues and settle_older_enabled(uid) else None  # off: no settlement task exists
     await wakes.create_earliest(first_due, unscheduled)
     metrics.observe_projection_rows(rows, existing, now)
-    if not derive and not on_open and live_title_enabled():
+    if not derive and live_title_enabled():
         for row in rows:
-            if policy.live_title_candidate(row) and not row.get(policy.LIVE_TITLE_STATE):
-                await _maybe_publish_live_title(uid, key, token, row)
+            wake = (row.get(policy.EARLY_NAME) or {}).get('wake')
+            if wake and policy.live_title_candidate(row):
+                await _wake_early_name(uid, row['id'], wake)
     return unscheduled
+
+
+async def _wake_early_name(uid, cid, wake):
+    # The stored wake names the task. If this pass dies first, its own redelivery plans the same open row and
+    # submits the same name. If the queue refuses twice, the next pass does. The builder never waits for it.
+    for last in (False, True):
+        try:
+            return await run_blocking(db_executor, triggers.enqueue_early_name, uid, cid, wake)
+        except Exception:
+            if last:
+                metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('enqueue_failed').inc())
+            else:
+                await asyncio.sleep(0.2)
 
 
 SETTLEMENT_WAKE_ATTEMPTS = 3
@@ -1905,6 +1930,13 @@ async def _plan_projection(
     return rows
 
 
+def _early_ownership(ownership, derive, existing, recordings, owner_cuts, silence_gap):
+    # The title preference must not enable a different outline reuse policy.
+    if derive or not any(row.get(policy.LIVE_TITLE_STATE) == 'published' for row in existing.values()):
+        return None
+    return ownership or planner.Ownership(existing, recordings, cuts=owner_cuts, silence_gap=silence_gap)
+
+
 def _groups_for_open(groups, target, *, promote_outline, outline_retry):
     # An earlier open may have recovered the row before this pass acquired the lease.
     if target is None or (outline_retry and not policy.outline_recovery_target(target)):
@@ -2257,6 +2289,7 @@ async def reconcile(
             retry_failed_outlines=retry_failed_outlines,
             flex_owner_deadline=flex_owner_deadline,
             ownership=ownership,
+            owner_cuts=owner_cuts,
             keep_stored=not derive and reliability_experiments.enabled('outline_keep_stored', uid),
             preserve_open_cache=promote_outline,
             end_watch=end_watch,
@@ -2576,32 +2609,6 @@ async def reconcile(
             db_executor, enqueue, uid, source='self_tail', at=datetime.now(timezone.utc) + timedelta(minutes=1)
         )
     return 'committed'
-
-
-async def _maybe_publish_live_title(uid, key, token, row):
-    # Reliability experiment title_at_end: an open conversation is not named; the outline names it at its end.
-    if reliability_experiments.enabled(reliability_experiments.TITLE_AT_END_FLAG_KEY, uid):
-        return
-    try:
-        revision = row.get('sync_content_revision')
-        segments = row.get('transcript_segments') or []
-        if revision is None or deduplicated_transcribed_speech_seconds(segments) < 180:
-            return
-        pass_budget.admit_expensive_work(15)
-        args = (uid, token, row['id'], revision)
-        if await run_blocking(db_executor, store.write_live_title_preview, *args):
-            title = await leased_work(uid, key, token, llm_executor, models.live_title, uid, segments)
-            if title and live_title_enabled():
-                await run_blocking(db_executor, store.write_live_title_preview, *args, title=title)
-    except pass_budget.PassBudgetSpent:
-        raise
-    except Exception as error:
-        metrics.safe_metric(lambda: logger.warning('event=v3_live_title exception_type=%s', type(error).__name__))
-        metrics.safe_metric(
-            lambda: record_fallback(
-                component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded'
-            )
-        )
 
 
 def _observe_first_locks(rows, existing, committed_at):
@@ -3096,8 +3103,7 @@ def _sweep_summary_task(uid, cid, row):
     return True
 
 
-class SweepIncomplete(RuntimeError):
-    """Every phase had its turn, but some of the sweep's work failed. It stays owed for the next sweep."""
+SweepIncomplete = recovery_sweep.SweepIncomplete
 
 
 async def _sweep_stale_owners(client, now, users):
@@ -3276,14 +3282,6 @@ async def _sweep_audio_purges(client, now):
     return 0
 
 
-async def _sweep_transcript_parts(now):
-    if multipart_transcript_reclamation_enabled():
-        try:
-            await run_blocking(db_executor, transcript_part_retirement.sweep_due_parts, now)
-        except Exception as error:
-            logger.warning('event=v3_transcript_retirement outcome=retry exception_type=%s', type(error).__name__)
-
-
 async def sweep():
     """Recover owed work, one phase after another. A failure never keeps a later owner or phase from running.
 
@@ -3291,12 +3289,7 @@ async def sweep():
     """
     from utils.conversations.v3 import memory
 
-    try:
-        async with asyncio.timeout(recovery_sweep.CLIENT_SECONDS):
-            client = await run_blocking(db_executor, store.get_firestore_client)
-    except Exception as error:
-        recovery_sweep.failure('client', error)
-        raise SweepIncomplete('v3 sweep could not open the store') from error
+    client = await recovery_sweep.open_client(store.get_firestore_client)
     now = datetime.now(timezone.utc)
     users = set()
     failures = 0
@@ -3304,7 +3297,7 @@ async def sweep():
         ('stale_owners', partial(_sweep_stale_owners, client, now, users)),
         ('processing', partial(_sweep_processing, client, now, users)),
         ('audio_purges', partial(_sweep_audio_purges, client, now)),
-        ('transcript_parts', partial(_sweep_transcript_parts, now)),
+        ('transcript_parts', partial(recovery_sweep.retire_parts, now)),
         ('memory', partial(memory.redrive_pending, client, now)),
     ):
         if phase == 'audio_purges' and released_audio_purge_paused():

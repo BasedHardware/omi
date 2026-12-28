@@ -17,7 +17,7 @@ from utils.capture.coverage_endpoint import router as coverage_router
 from utils.capture import shared_receipt_http
 from utils.sync.owner_cancel_endpoint import router as owner_cancel_router
 from utils.sync.audio_resend_endpoint import router as audio_resend_router
-from utils.observability.sync_upload import compare_recovery_label, observe_hold_age
+from utils.observability.sync_upload import compare_recovery_label, log_ingest_failure, observe_hold_age
 import asyncio
 import json
 import logging
@@ -1300,7 +1300,7 @@ async def sync_local_files_v2(
     paths = []
     content_id: Optional[str] = None
     sequencer_registration_started = False
-
+    intake_started = asyncio.get_running_loop().time()
     try:
         await custody_lease.begin_upload(uid, conversation_id, job_id, recording_session_id=recording_session_id)
         # --- Fast path: save raw files only (< 2s typical) ---
@@ -2055,7 +2055,7 @@ async def sync_local_files_v2(
                 pass
         raise
     except Exception as e:
-        logger.error('event=sync_ingest outcome=failed exception_type=%s', type(e).__name__)
+        log_ingest_failure(logger, e, intake_started)
         if content_id and not sequencer_registration_started:
             try:
                 await run_blocking(db_executor, release_sync_content_claim, uid, content_id, job_id)

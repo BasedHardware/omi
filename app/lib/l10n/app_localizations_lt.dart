@@ -1537,7 +1537,8 @@ class AppLocalizationsLt extends AppLocalizations {
   String get enterApiKey => 'Įveskite savo API raktą';
 
   @override
-  String get storedLocallyNeverShared => 'Išsaugota šiame telefone. Siunčiama tik jūsų transkribavimo teikėjui.';
+  String get storedLocallyNeverShared =>
+      'API raktas saugomas šiame telefone ir siunčiamas jūsų transkribavimo paslaugos teikėjui.';
 
   @override
   String get host => 'Pagrindinis kompiuteris';
@@ -9217,6 +9218,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Taikyti dabartiniam planui';
 
   @override
+  String get monthlyProCodeOnly => 'Šis kodas skirtas mėnesiniam „Omi Pro“ planui.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -13699,13 +13703,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get connectChatGptTitle => 'Prijungti ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Atidarome Omi ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Palieskite „Prijungti“, tada prisijunkite prie Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Grįžkite į Omi';
+  String get connectChatGptStepSend => 'Išsiųskite žinutę, kurią už jus parašėme';
 
   @override
   String get openChatGpt => 'Atidaryti ChatGPT';
@@ -13754,11 +13755,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get copyPrompt => 'Kopijuoti užklausą';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name prijungtas';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Atšaukti $name raktą?';
   }
@@ -13773,11 +13769,6 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Reikia daugiau prieigos. Prisijunkite iš naujo, kad ištaisytumėte.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name dar neprijungtas';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Dar nesantraukta';
@@ -14074,7 +14065,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Santrauka taip pat parašyta šiame iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Viską laikote šiame telefone, todėl santraukos nėra.';
+  String get onDeviceWhyNoSummary => 'Įrenginyje sukurtų nuorašų santraukos išjungtos, todėl santraukos nėra.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Kodėl šią santrauką parašė Omi Cloud';
@@ -14094,10 +14085,11 @@ class AppLocalizationsLt extends AppLocalizations {
   String get onDeviceRedoHint => 'Pereikite į Omi Pro, kad būtų atskirti kalbėtojai ir padidėtų tikslumas';
 
   @override
-  String get onDeviceKeepEverything => 'Viską laikyti šiame telefone';
+  String get onDeviceKeepEverything => 'Praleisti įrenginyje sukurtų nuorašų santraukas';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Tik transkripcijos, be santraukų';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Įrenginyje sukurtų nuorašų santraukos automatiškai nekuriamos. Omi vis tiek gali gauti garsą transkribuojant tiesiogiai ir sinchronizuojant su debesimi, o tekstą – kai kalbatės, redaguojate arba išjungiate šį nustatymą.';
 
   @override
   String get onDeviceAfterLiveHours => 'Kai pasiekiate limitą';
@@ -16174,6 +16166,19 @@ class AppLocalizationsLt extends AppLocalizations {
   String get activityOnThisPhone => 'Šiame telefone';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nepavyko nustatyti, su kuria paskyra šiame telefone padaryta $count įrašų. Jie lieka telefone.',
+      many: 'Nepavyko nustatyti, su kuria paskyra šiame telefone padaryta $count įrašų. Jie lieka telefone.',
+      few: 'Nepavyko nustatyti, su kuria paskyra šiame telefone padaryti $count įrašai. Jie lieka telefone.',
+      one: 'Nepavyko nustatyti, su kuria paskyra šiame telefone padarytas $count įrašas. Jis lieka telefone.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16287,9 +16292,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Naudojate kitą įrenginį? Peržiūrėkite visus palaikomus įrenginius';
 
   @override
-  String get connectAgentChatApps => 'Pokalbių programėlės';
-
-  @override
   String get connectClaudeTitle => 'Prijungti Claude';
 
   @override
@@ -16300,6 +16302,30 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Palieskite „Pridėti“, tada „Prisijungti“ ir prisijunkite prie Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Pavadinkite „Omi“ ir įklijuokite tai, ką nukopijavome';
+
+  @override
+  String get connectClaudeStepApi => 'Palieskite „API“, tada „Sukurti“';
+
+  @override
+  String get connectClaudeStepToken => 'Nukopijuokite prieigos raktą, grįžkite ir įklijuokite';
+
+  @override
+  String get connectClaudePasteEmpty => 'Nėra ko įklijuoti. Pirmiausia nukopijuokite „Claude“.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Tai ne prieigos raktas. Nukopijuokite jį „Claude“ ir įklijuokite čia.';
+
+  @override
+  String get connectClaudeRejected => '„Claude“ nepriėmė šio prieigos rakto. Sukurkite naują „Claude“ ir įklijuokite.';
+
+  @override
+  String get connectClaudeStepLink => 'Palieskite „Atlikta“, nukopijuokite API nuorodą, grįžkite ir įklijuokite';
+
+  @override
+  String get connectClaudeLinkMissing => 'Tai ne API nuoroda. Nukopijuokite ją „Claude“ ir įklijuokite čia.';
 
   @override
   String get connectClaudeOpen => 'Kopijuoti nuorodą ir atidaryti Claude';
@@ -16775,9 +16801,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get connectAgentKeyWhat => 'Raktas';
 
   @override
-  String get connectAgentYourAgents => 'Kiti agentai';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Atjungti $name?';
   }
@@ -16805,6 +16828,12 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Kita';
+
+  @override
+  String get moreAgents => 'Daugiau agentų';
+
+  @override
+  String get moreApps => 'Daugiau programėlių';
 
   @override
   String get connectAgentAgents => 'Agentai';
@@ -17977,18 +18006,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Kopijuoti balso sąrankos užklausą';
 
   @override
-  String get leadAgentStatusListening => 'Pagrindinis · Klauso';
-
-  @override
-  String get leadAgentStatusWebhook => 'Pagrindinis · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Pagrindinis · Eilėje neprisijungus';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Balsas paruoštas';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Išsiųsta: $name';
   }
@@ -18371,32 +18388,56 @@ class AppLocalizationsLt extends AppLocalizations {
   String get waitingForSound => 'Laukiama garso';
 
   @override
-  String get pendantButtonTitle => 'Pakabuko mygtukas';
+  String get agentHandoffNotDelivered => 'Nepristatyta';
 
   @override
-  String get pendantButtonOmi => 'Omi (numatytasis)';
+  String get agentHandoffUnconfirmedTitle => 'Nepatvirtinta';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name galbūt jau tai gavo. Prieš prašydami dar kartą, patikrinkite $name.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name pasiekė limitą';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name neprijungtas';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Neišsiųsta. Omi pats to padaryti negali.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Kartu siunčiamos ir naujausios pokalbio žinutės.';
+
+  @override
+  String get agentHandoffIncluded => 'Įtraukta į vėlesnę užklausą.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Kitą kartą Omi išsiųs iškart, prireikus su naujausiomis žinutėmis.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name vietoj Omi atsakys ir į jūsų pakabuko mygtuką. Tai galite pakeisti skiltyje „Integracijos“.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Pakabuko mygtukas';
 
   @override
   String get pendantButtonOmiDetail => 'Atsako į jūsų pakabuko mygtuką';
 
   @override
-  String get pendantButtonLiveWebhook => 'Tiesiogiai · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Tiesiogiai · Klausosi';
-
-  @override
-  String get pendantButtonQueuing => 'Pasirengęs · Eilėje neprisijungus';
+  String pendantButtonPressOnce(String name) {
+    return 'Paspauskite vieną kartą, kad kalbėtumėte su $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Reikia balso sąrankos';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Nustatyti agentą balsui…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Palieskite šio sąrašo agentą, kad jį prijungtumėte arba nukopijuotumėte jo balso sąrankos užklausą.';
 
   @override
   String get pendantButtonSendTest => 'Siųsti testą';
@@ -18437,4 +18478,20 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Atnaujinti mokėjimo būdą';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Garso įrašas be patvirtintos atsarginės kopijos ($duration) gali būti prarastas visam laikui.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi nepavyko įtraukti visų jūsų duomenų. Joks failas nebuvo bendrintas.';
+
+  @override
+  String get exportSaveFailed =>
+      'Nepavyko išsaugoti eksporto šiame įrenginyje. Patikrinkite laisvą saugyklos vietą ir bandykite dar kartą.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi nepavyko įkelti šio formato failo. Jei reikia pagalbos, susisiekite su pagalbos centru.';
 }

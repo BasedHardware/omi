@@ -12,6 +12,7 @@ and enforces max redemptions, expiry and first-time restrictions. The existing w
 
 import calendar
 import logging
+import re
 import time
 from datetime import datetime, timezone
 from typing import Optional
@@ -26,7 +27,7 @@ from database import users as users_db
 from models.users import PlanType, SubscriptionStatus
 from utils import monthly_coupon, play_stripe_guard, prepaid_trial, subscription_mutation
 from utils import stripe as stripe_utils
-from utils.log_sanitizer import sanitize
+from utils.promotion_lookup import typed_code_lookup
 from utils.subscription import (
     PLAY_CHECK_UNAVAILABLE_REASON,
     play_admission_refusal,
@@ -49,6 +50,14 @@ HAS_PLAN = 'has_plan'
 NOT_PREPAID = 'not_prepaid'
 NOT_ELIGIBLE = 'not_eligible'
 TRY_AGAIN = 'try_again'
+REASONS = frozenset({INVALID, USED, EXPIRED, HAS_PLAN, NOT_PREPAID, NOT_ELIGIBLE, TRY_AGAIN})
+
+CODE_KINDS = (
+    ('OMIYEAR', re.compile(r'OMIYEAR[0-9]{0,4}')),
+    ('OMI-', re.compile(r'OMI-[A-Z0-9-]+')),
+    ('LATESHIP', re.compile(r'LATESHIP[A-Z0-9-]*')),
+    ('PRO', re.compile(r'PRO-?[0-9][A-Z0-9-]*')),
+)
 
 
 class PrepaidCodeError(Exception):
@@ -61,6 +70,16 @@ class PrepaidCodeError(Exception):
 def normalize_code(code: str) -> str:
     # Stripe matches codes case-insensitively; pasted codes often carry spaces.
     return ''.join((code or '').split())
+
+
+def code_kind(code: str) -> str:
+    text = normalize_code(code).upper()
+    return next((kind for kind, pattern in CODE_KINDS if pattern.fullmatch(text)), 'other')
+
+
+def log_refusal(code: str, reason: str) -> None:
+    """Only the kind and the reason: never the typed text, its length or the reader."""
+    logger.info('prepaid_code_refused kind=%s reason=%s', code_kind(code), reason if reason in REASONS else 'other')
 
 
 def add_months(ts: int, months: int) -> int:
@@ -108,7 +127,8 @@ def prepaid_months(coupon: dict, monthly: dict, annual_amount: Optional[int]) ->
 
 
 def _promotion(code: str) -> dict:
-    promos = stripe.PromotionCode.list(code=code, limit=1, expand=['data.coupon']).data
+    with typed_code_lookup():
+        promos = stripe.PromotionCode.list(code=code, limit=1, expand=['data.coupon']).data
     if not promos:
         raise PrepaidCodeError(400, INVALID)
     return promos[0].to_dict()
@@ -329,7 +349,7 @@ def _release_before_create(promotion_code_id: str, uid: str) -> None:
     try:
         redemptions_db.release(promotion_code_id)
     except Exception as error:
-        logger.error(f"Prepaid code claim release failed for {uid}: {type(error).__name__}")
+        logger.error(f"Prepaid code claim release failed: {type(error).__name__}")
 
 
 def redeem_prepaid_code(uid: str, raw_code: str) -> dict:
@@ -408,7 +428,7 @@ def _redeem(uid: str, raw_code: str, trial_subscription_id: Optional[str]) -> di
         raise
     except Exception as error:
         # A storage read failed. Nothing was created, so free the code and ask the reader to retry.
-        logger.error(f"Prepaid code re-check failed for {uid}: {type(error).__name__}")
+        logger.error(f"Prepaid code re-check failed: {type(error).__name__}")
         _release_before_create(promo['id'], uid)
         raise PrepaidCodeError(503, TRY_AGAIN) from error
     if play_now:
@@ -419,12 +439,12 @@ def _redeem(uid: str, raw_code: str, trial_subscription_id: Optional[str]) -> di
         subscription = _create_subscription(uid, promo, monthly['id'], ends_at)
     except stripe.InvalidRequestError as error:
         # Stripe refused the code itself: nothing was created, so the claim is released.
-        logger.warning(f"Prepaid code refused by Stripe for {uid}: {sanitize(str(error))}")
-        redemptions_db.release(promo['id'])
+        logger.warning(f"Prepaid code refused by Stripe: {type(error).__name__}")
+        _release_before_create(promo['id'], uid)
         raise PrepaidCodeError(400, _stripe_reason(error)) from error
     except stripe.StripeError as error:
         # Unknown outcome: keep the claim so a retry replays the same idempotent create.
-        logger.error(f"Prepaid code redemption failed for {uid}: {sanitize(str(error))}")
+        logger.error(f"Prepaid code redemption failed: {type(error).__name__}")
         raise PrepaidCodeError(503, TRY_AGAIN) from error
 
     _record_subscription(uid, promo['id'], subscription, trial, ends_at)

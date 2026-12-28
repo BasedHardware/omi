@@ -245,6 +245,7 @@ jobs:
             .github
             backend
             backend-go/cmd/pushd/testdata
+            backend-go/internal/queue/migrations
             backend-go/parity/port_goldens
             contracts
             scripts
@@ -255,7 +256,7 @@ jobs:
         timeout-minutes: 10
         env:
           TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
-          SPARSE_PATTERNS: .github backend backend-go/cmd/pushd/testdata backend-go/parity/port_goldens contracts scripts
+          SPARSE_PATTERNS: .github backend backend-go/cmd/pushd/testdata backend-go/internal/queue/migrations backend-go/parity/port_goldens contracts scripts
         run: |
           # Ride out a transient github.com outage inside the step ceiling
           # (FC-checkout-retry-window-shorter-than-outage).

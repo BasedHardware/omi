@@ -5,6 +5,7 @@ intent is written before it; a stable provenance action makes interrupted
 applications recoverable without ever writing legacy memory projections.
 """
 
+from database.review_change_sources import require_visible_change
 from datetime import datetime, timezone
 from uuid import NAMESPACE_URL, uuid5
 
@@ -93,14 +94,13 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
     from utils.memory.knowledge_ledger import LedgerProvenance, amend_user_fact
 
     ref = store.user(uid).collection('review_changes').document(store.safe_id(change_id))
-    if data['change']['undone'] == undone and data.get('phase') == 'applied':
-        return parse_payload_strict(ReviewChange, data['change'], document_path=ref.path)
     desired = 'undo' if undone else 'redo'
     marker = store.user(uid).collection('review_do_not_redo').document(store.safe_id(data['edit_key']))
 
     @firestore.transactional
     def reserve(tx):
         current = store.require_doc(uid, ref.get(transaction=tx).to_dict())
+        require_visible_change(uid, current, tx)
         if current.get('phase') not in {'applied', desired}:
             raise store.ReviewConflict('Memory change is in progress')
         if current['phase'] == 'applied' and current['change']['undone'] == undone:
@@ -154,6 +154,7 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
     @firestore.transactional
     def finish(tx):
         latest = store.require_doc(uid, ref.get(transaction=tx).to_dict())
+        # Reserve checked visibility. The memory is already written, so this always settles the change.
         if latest['revision'] != current['revision'] or latest['phase'] not in {desired, 'applied'}:
             raise store.ReviewConflict('Memory change is in progress')
         if latest['phase'] == 'applied':
@@ -162,4 +163,5 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
         return change
 
     result = finish(store.client().transaction())
+    require_visible_change(uid, data, None)
     return parse_payload_strict(ReviewChange, result, document_path=ref.path)

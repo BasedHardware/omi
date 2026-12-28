@@ -19,7 +19,12 @@ from typing import Any
 from config.conversations_v3 import quality_guards_enabled, r20261026_02_gate_enabled
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.user_authority import protected_from_stored_media
-from utils.conversations.v3.word_floor import MIN_HOME_WORDS, has_unspaced_script, text_word_count
+from utils.conversations.v3.word_floor import (
+    BELOW_MINIMUM_REASONS,
+    MIN_HOME_WORDS,
+    has_unspaced_script,
+    text_word_count,
+)
 
 PASSIVE_KINDS = frozenset({'media', 'background', 'bystander', 'noise'})
 PASSIVE_CONTENT_KINDS = frozenset({'media', 'noise'})
@@ -83,6 +88,16 @@ def _user_authority(conversation: Any) -> bool:
 def admit_to_life_graph(conversation: Any) -> bool:
     """The positive form of ``excluded_by_r20261026_02``."""
     return not excluded_by_r20261026_02(conversation)
+
+
+def is_fragment(conversation: Any) -> bool:
+    """Under the Home word minimum, and neither a task in it nor its owner says that it matters."""
+    return bool(
+        _field(conversation, 'home_hidden_reason') in BELOW_MINIMUM_REASONS
+        and not _field(_field(conversation, 'structured'), 'action_items')
+        and not user_curated(conversation)
+        and not protected_from_stored_media(conversation)
+    )
 
 
 def owner_absence_conclusive(segments: Any, resolution: Any = None) -> bool:

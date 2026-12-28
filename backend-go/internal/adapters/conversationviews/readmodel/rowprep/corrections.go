@@ -212,7 +212,7 @@ func anchoredSegment(segments []map[string]any, correction map[string]any, index
 		if missing != nil {
 			return nil, missing
 		}
-		anchors = append(anchors, legacySegmentID(conversation, index))
+		anchors = append(anchors, LegacySegmentID(conversation, index))
 	}
 	sid, err := required(correction, "segment_id")
 	if err != nil {
@@ -246,9 +246,9 @@ func containsEqual(values []any, v any) bool {
 	return false
 }
 
-// legacySegmentID is models.transcript_segment.legacy_conversation_segment_id:
+// LegacySegmentID is models.transcript_segment.legacy_conversation_segment_id:
 // uuid5(NAMESPACE_URL, 'omi/conversations/{id}/transcript-segments/{index}').
-func legacySegmentID(conversation, index any) string {
+func LegacySegmentID(conversation, index any) string {
 	name := "omi/conversations/" + pyStr(conversation) + "/transcript-segments/" + pyStr(index)
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(name)).String()
 }
@@ -344,7 +344,7 @@ func segmentTargets(row, segment map[string]any, index int, metadata map[string]
 		if !present {
 			return nil, fmt.Errorf("rowprep: row has no id: %w", errPython)
 		}
-		key = legacySegmentID(conversation, int64(index))
+		key = LegacySegmentID(conversation, int64(index))
 	}
 	if !hashable(key) {
 		return nil, fmt.Errorf("rowprep: unhashable segment id: %w", errPython)

@@ -188,6 +188,8 @@ class ListReadBudget:
         self._list_scan: tuple[int, int | None] = (0, None)
         self._list_markers: tuple[int, int | None] = (0, None)
         self.visibility_pending = False
+        self.visibility_incomplete = False
+        self.visibility_checked_rows = 0
         self.large_conversation_page = False
         self.standard_conversation_page = False
         self.used_deadline_queries = False
@@ -346,6 +348,26 @@ class ListReadBudget:
                 # allowing the verification reads to charge the same budget.
                 self._exhaustion = None
                 self.mark_partial()
+
+    @contextmanager
+    def reserve_documents(self, documents: int) -> Iterator[None]:
+        """Hold back reads for a later check. They stay payable even if this stage overshoots."""
+        previous = self._exhaustion
+        self._remaining_documents -= documents
+        try:
+            yield
+        finally:
+            self._remaining_documents += documents
+            if documents and previous is None and self._exhaustion in (None, 'documents'):
+                self._remaining_documents = max(self._remaining_documents, documents)
+                if self._exhaustion:
+                    self._exhaustion = None
+                    self.mark_partial()
+
+    def set_document_limit(self, limit: int) -> None:
+        """Change the ceiling without resetting charges, deadlines or exhaustion."""
+        self._remaining_documents += limit - self._max_documents
+        self._max_documents = limit
 
     def mark_exhausted(self, reason: BudgetExhaustionReason) -> None:
         """Flag truncation without raising; partial results still ship."""

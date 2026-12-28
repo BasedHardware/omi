@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 //go:embed migrations/002_privacy.sql
@@ -39,13 +40,14 @@ var purgeWaitSchema string
 
 // Store maintains session privacy projections and purge requests in Postgres.
 type Store struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	locked session.LockedUploads
 	// DiscardProvisional retires a device witness or an unacknowledged named placeholder.
 	DiscardProvisional func(ctx context.Context, uid, id string, device bool) error
 }
 
 // New constructs a privacy store using the supplied pool.
-func New(pool *pgxpool.Pool) Store { return Store{pool: pool} }
+func New(pool *pgxpool.Pool) Store { return Store{pool: pool, locked: session.LockedInDecember()} }
 
 // Check the Ready and PurgeReady dependencies in the catalogs. Even LIMIT 0
 // would take read locks on the application tables before the advisory lock. A missing

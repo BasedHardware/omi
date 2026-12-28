@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -56,6 +57,31 @@ void main() {
       source: ConversationSource.phone.name,
     );
   }
+
+  test('display stays closed while resolving, after a failed open and on a blocked reconnect', () async {
+    await SharedPreferencesUtil().saveString('uid', 'owner');
+    final capture = _RecordingSocketCapture();
+    bool allowed() => capture.liveWordsRoute.allowsDisplay(customSocket: capture.liveWordsUseCustomStt);
+    for (final mode in ['managed', 'blocked']) {
+      final entered = Completer<void>();
+      final release = Completer<bool>();
+      SttModeResolver.instance = SttModeResolver(
+        flagReader: () => true,
+        killSwitchReader: () {
+          entered.complete();
+          return release.future;
+        },
+        allowanceReader: () => TranscriptionAllowanceSnapshot(mode: mode, reason: 'fixture'),
+      );
+      final pending = start(capture);
+      await entered.future.timeout(const Duration(seconds: 5));
+      expect(allowed(), false);
+      release.complete(false);
+      await pending;
+      expect(allowed(), false, reason: mode);
+    }
+    expect(capture.openCalls, 1);
+  });
 
   test('pendant keeps its at-cap decision, then respects a cloud choice made while paused', () async {
     final directory = await Directory.systemTemp.createTemp('stt-pendant-');

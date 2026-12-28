@@ -12,7 +12,7 @@ import (
 
 func TestDarkManifest(t *testing.T) {
 	u := Unit(Ports{})
-	apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+	apitest.Open(t, u, apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
 	if len(u.Routes) != 9 {
 		t.Fatal(len(u.Routes))
 	}

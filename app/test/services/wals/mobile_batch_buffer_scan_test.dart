@@ -390,19 +390,19 @@ void main() {
     expect(fileCapped.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse,
         reason: 'exactly 2 retained batch files fill maxFiles=2');
 
-    // Budget of 10 files and 15 bytes: 10 retained bytes leave room for one 5-byte frame, not two.
+    // Budget of 10 files and 17 bytes: 10 retained audio bytes plus the 2-byte journal leave room for one 5-byte frame, not two.
     final byteCapped = MobileBatchBuffer(
       directory: directory,
       maxFiles: 10,
-      maxBytes: 15,
+      maxBytes: 17,
       publish: (_) async {},
     );
     addTearDown(byteCapped.close);
     await byteCapped.initialize();
     expect(byteCapped.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue,
-        reason: '10 existing + 5 new = 15 <= maxBytes');
+        reason: '10 audio + 2 journal + 5 new = 17 <= maxBytes');
     expect(byteCapped.append([2], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse,
-        reason: '15 + 5 = 20 > maxBytes');
+        reason: '17 + 5 = 22 > maxBytes');
   });
 
   // SCA-9445 (M7 trace): the budget counted every batch file in Documents, so a heavy user's synced copies,

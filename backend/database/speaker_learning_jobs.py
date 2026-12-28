@@ -306,6 +306,7 @@ def _authority_check(
                 conversation_id,
                 job.get('segment_ids') or [],
                 job.get('generation'),
+                allow_cut=True,  # the job teaches from what is left
             ):
                 return 'superseded'
             if _person_stored(person, job, user_ref.id):
@@ -319,6 +320,7 @@ def _authority_check(
             job.get('segment_ids'),
             job.get('generation'),
             job.get('card_generation'),
+            allow_cut=True,
         ):
             return 'superseded'
         if _owner_stored(user_doc, job):

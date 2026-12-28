@@ -155,7 +155,15 @@ func truthy(value any) bool {
 	return pyvalue.WithNumber(value)
 }
 
+func wireDateUTC(value any) (string, bool) {
+	return formatDate(value, true, true)
+}
+
 func wireDate(value any, assumeUTC bool) (string, bool) {
+	return formatDate(value, assumeUTC, false)
+}
+
+func formatDate(value any, assumeUTC, normalize bool) (string, bool) {
 	const base = "2006-01-02T15:04:05"
 	var stamp time.Time
 	aware := true
@@ -178,6 +186,9 @@ func wireDate(value any, assumeUTC bool) (string, bool) {
 		}
 	default:
 		return "", false
+	}
+	if normalize {
+		stamp = stamp.UTC()
 	}
 	layout := base
 	if stamp.Nanosecond()/1000 != 0 {

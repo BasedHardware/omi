@@ -886,9 +886,10 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildSyncErrorCard(SyncProvider syncProvider) {
+    final invalid = syncProvider.syncError == SyncProvider.invalidSyncFileCode;
     return SyncErrorCard(
-      message: _formatErrorMessage(context, syncProvider.syncError!),
-      onRetry: () => syncProvider.retrySync(),
+      message: invalid ? context.l10n.syncInvalidFile : _formatErrorMessage(context, syncProvider.syncError!),
+      onRetry: invalid ? null : () => syncProvider.retrySync(),
     );
   }
 

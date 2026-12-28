@@ -11,8 +11,8 @@ output is buffered to 256 KiB, so decoded memory does not grow with recording du
 may cross read chunks; complete frames before a truncated tail retain the existing behavior.
 Missing local files, corrupt Opus packets and unreadable WAV artifacts retain the established
 skip behavior for best-effort recovery. Classic Sync's Share Recording requires every selected
-file to contribute audio. It decodes the selected sources directly because unrelated recordings can
-share a playback cache ID. The sheet and the export check the account session and each source's
+file to contribute audio. It decodes the selected sources directly so a cached WAV cannot mask
+a missing original. The sheet and the export check the account session and each source's
 row key. If either changes during export the temporary file is discarded before sharing.
 Each share keeps its own copy until the platform returns, then removes it even on error.
 Missing, empty or unreadable parts cancel that share and leave the individual files available. Native-library, file-read/write and incompatible-format failures propagate.
@@ -25,8 +25,8 @@ only the fixed 44-byte PCM header, validates available payload length, streams c
 and publishes by renaming a completed staging file beside the destination. Failure removes
 staging and preserves a previous complete destination. The shared header rejects RIFF overflow.
 
-Single-file playback results and whole-recording share files remain in platform temporary storage
-for playback or receiving apps. Concurrent recording shares have different output directories.
+Playback and best-effort sharing can reuse decoded audio keyed by the recording row.
+Concurrent recording shares have different output directories.
 
 Save (`shareWalsAsAudio`) and Download all (`shareLocalAudio`) write each WAV, named for when its
 recording started (`omi-2026-12-13_14-05-32.wav`, `-2` on a same-second clash), into a folder of

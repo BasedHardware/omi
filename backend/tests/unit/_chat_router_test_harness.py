@@ -16,6 +16,7 @@ import importlib.util
 import os
 import shutil
 import sys
+from collections import namedtuple
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -137,6 +138,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     sys.modules.pop('utils.chat_turn', None)
     # Rebind the Lead Agent hand-off to this harness's database and executor stubs.
     sys.modules.pop('utils.voice_inbox', None)
+    sys.modules.pop('utils.agent_handoff', None)
     # Rebind the session resolver to this harness's database.chat stub.
     sys.modules.pop('utils.chat_session_target', None)
     # These suites exercise chat responses, not the real billing observer.
@@ -165,9 +167,12 @@ def wire_common_stubs(install) -> SimpleNamespace:
     chat_db.get_chat_session = MagicMock(return_value=None)
     chat_db.get_messages = MagicMock(return_value=[])
     chat_db.get_cache_aligned_messages = MagicMock(return_value=[])
-    chat_db.add_message = MagicMock(side_effect=lambda uid, message_data, *, voice_upload=False: message_data)
+    chat_db.add_message = MagicMock(
+        side_effect=lambda uid, message_data, *, voice_upload=False, document_id=None: message_data
+    )
     chat_db.add_message_to_chat_session = MagicMock()
     install('database.conversations')
+    install('database.live_language_profile').get_live_language_sessions = MagicMock(return_value=[])
     apps_db = install('database.apps')
     apps_db.record_app_usage = MagicMock()
     llm_usage_db = install('database.llm_usage')
@@ -191,7 +196,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     # utils.voice_inbox (the Lead Agent hand-off) reads and writes Firestore through these.
     install('database.lead_agent').stored_lead_agent_id = MagicMock(return_value=None)
     install('database.button_agents')
-    install('database.voice_inbox')
+    install('database.voice_inbox').DeliveryState = namedtuple('DeliveryState', ['status', 'error'])
     redis_db = install('database.redis_db')
     redis_db.try_acquire_goal_extraction_lock = MagicMock(return_value=False)
     redis_db.check_rate_limit = MagicMock(return_value=(True, 99, 0))

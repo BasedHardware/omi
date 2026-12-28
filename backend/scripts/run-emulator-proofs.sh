@@ -324,8 +324,16 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_smart_merge_deleted_marker_emulator.py
   run_proof "conversation effects read the deletion marker (summary, tasks, export, push, memories)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_deleted_conversation_effects_emulator.py
+  # The timing runner has Redis but no Postgres. Deal this node once to
+  # a regular shard and require both crash points with and without SQL.
+  local replay_node=tests/integration/test_conversation_batch_purge_emulator.py::test_account_wipe_fences_late_intake_mark_and_redefer
+  local replay_command=("$PYTHON" -m pytest -q -p no:cacheprovider)
+  if [[ "$phase" == inventory || "${GITHUB_ACTIONS:-}" == true || -n "$proof_dsn" ]]; then
+    replay_command=(env TEST_DATABASE_URL="$proof_dsn" "$PYTHON" -m testing.required_proof --expected-count 4)
+  fi
+  run_proof "account wipe replay with the worker queue" "${replay_command[@]}" "$replay_node"
   run_proof "conversation purge (coalescing, pre-PR consumers, rollback and WAL)" \
-    "$PYTHON" -m pytest -q -p no:cacheprovider \
+    "$PYTHON" -m pytest -q -p no:cacheprovider --deselect "$replay_node" \
     tests/integration/test_owner_data_registry_emulator.py \
     tests/integration/test_conversation_batch_purge_emulator.py \
     tests/integration/test_delayed_purge_emulator.py \
@@ -373,7 +381,9 @@ run_proof "v3 locked-closure save stopped between batches (dead process, lost le
 run_proof "v3 outline_keep_stored against the baseline (late pieces, speaker writes, app open, failed outline, bounds, live capture)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_outline_keep_stored_firestore.py
 run_proof "app reads during a conversation deletion (each step seen by the next read, page same as single cards)" \
-  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_integration_deleted_pieces_emulator.py
+  "$PYTHON" -m pytest -q -p no:cacheprovider \
+  tests/integration/test_integration_deleted_pieces_emulator.py \
+  tests/integration/test_outgoing_conversation_emulator.py
 run_proof "desktop screen sync frame request delivery, expiry and quota" \
   "$PYTHON" -m pytest -q tests/integration/test_screen_sync_frame_queue_emulator.py
 

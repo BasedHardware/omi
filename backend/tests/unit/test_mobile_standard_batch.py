@@ -10,6 +10,7 @@ import pytest
 
 from utils.audio_timeline import CaptureTimeline
 from utils.other import storage
+from utils.observability.sync_upload import log_ingest_failure
 from routers.listen import receiver as receiver_module
 from routers.listen.contracts import ListenSessionState
 from routers.listen.demand_routing import LiveDemandRouting
@@ -175,3 +176,34 @@ async def test_mobile_lease_preserves_shared_live_demand_and_visibility_tracking
         assert event.mobile_standard_batch is True
     assert receiver.host.state.realtime_demand.reports == 2
     assert receiver.host.refresh_mobile_batch_admission.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_ingest_deadline_logs_only_operation_and_duration(mobile_sync_router, monkeypatch, caplog):
+    from google.api_core.exceptions import DeadlineExceeded
+
+    module, _, bytes_io = mobile_sync_router
+    # The fast-path fixture stubs the observability package. Exercise the real logger.
+    monkeypatch.setattr(module, 'log_ingest_failure', log_ingest_failure)
+    intake = module.go_session_intake
+    monkeypatch.setattr(intake, 'step0_session_cohort_contains', lambda uid: False)
+    monkeypatch.setattr(intake, 'production_session_cohort', lambda: True)
+    monkeypatch.setattr(intake, 'valid_uid', lambda uid: True)
+    monkeypatch.setattr(intake, 'warm_go_intake', AsyncMock())
+    monkeypatch.setattr(intake, 'external_intake_open', lambda: True)
+    monkeypatch.setattr(intake, 'external_bucket_contains', lambda uid: True)
+    store = Mock(namespace='test')
+    reference = store.client.collection.return_value.document.return_value
+    reference.get.side_effect = DeadlineExceeded('private-document 192.0.2.1')
+    monkeypatch.setattr(intake, '_default_pin_store', lambda: store)
+    filename = 'audio_omimobilebatch001_opus_16000_1_fs160_1000.bin'
+    uploads = [UploadFile(filename=filename, file=bytes_io(b'original'))]
+    with pytest.raises(module.HTTPException) as rejected:
+        await module.sync_local_files_v2(files=uploads, uid='test-uid')
+    assert rejected.value.status_code == 500
+    reference.get.assert_called_once_with(timeout=2, retry=None)
+    (line,) = [r.message for r in caplog.records if 'event=sync_ingest outcome=failed' in r.message]
+    assert 'exception_type=DeadlineExceeded operation=utils.batch_pipeline.go_session_intake.owner_pin:' in line
+    assert line.split('elapsed_ms=')[-1].isdigit()
+    for private in ('test-uid', filename, 'private-document', '192.0.2.1'):
+        assert private not in line

@@ -37,19 +37,41 @@ a percentage rollout can refuse. It counts uploads, not accounts, and retries co
   A consumed, expired or missing grant cannot fund a request. Redelivery,
   renewal failure, another invoice and calendar changes never extend it.
 - A Free account's first pendant pairing funds one seven-day window (R-20261223-01).
-  It starts at the stored `users/{uid}.first_device_paired_at`, which the pairing
-  transaction writes once and later pairings never move. Expiry is exclusive.
-  A missing or malformed value funds nothing. There is no new field, write or
-  migration. The window answers before the 48-hour grace and support credit. Credit is derived from the
-  month's usage total, so seconds transcribed in the window still count against a
-  grant the account already holds once the window ends.
-  The window also covers percentage users outside the upload gate: they keep
-  monthly credits, and only when those run out does the resolver read the pairing
-  time and answer `first_pairing_window`. That is one projected read per resolve
-  for an enrolled, exhausted Free account, with or without support credit, and none
-  for anyone else.
+  Ring sync writes `users/{uid}.first_device_paired_at` once and may arrive late.
+  Expiry is exclusive. An expired stamp or Omi pendant use at least seven days ago
+  closes the window even with a newer stamp. Otherwise a live stamp or recent use
+  funds it. Use means a non-quarantined conversation
+  created with source `omi` or legacy `friend`. Limitless imports cannot establish
+  Omi pairing. Shadow sampling stays stamp-only.
+  Named and full enforcement check history before grace and support credit.
+  Monthly usage, including seconds transcribed in the window, counts against grants.
+
+  **1% phone-first canary exception.** The percentage upload gate reads only the
+  user projection for pairing. Either an expired stamp or a verified pendant use
+  at least seven days ago permits refusal unless grace or support credit applies.
+  Without either proof, keep the monthly answer. The gate never queries history
+  or writes a user document.
+
+  Release runs `scripts.admin.backfill_pendant_use` across user documents.
+  It resolves the subscription without provisioning, so missing subscriptions
+  and expired paid plans qualify when the upload gate treats them as Basic.
+  The sweep queries history only for effective Free
+  accounts. It stores one Firestore timestamp, `users/{uid}.pendant_use_by_v1`,
+  proving use on or before that time. The same bounded history probes below
+  prefer expired evidence. A recent witness can establish expiry seven days
+  later, potentially later than the actual first use. Repeat with a fresh
+  checkpoint for new accounts or previously missing evidence. Failed reads
+  leave the page retryable. Undo removes only this field, even after upgrade.
+
+  At monthly exhaustion, `_percentage_pairing_window` checks history for enrolled
+  Free accounts. As in named and full enforcement, an expired stamp needs no
+  history query. Otherwise check for use through the cutoff, then through now
+  only if neither stamp nor older use exists. Each indexed query projects creation
+  time and quarantine markers for at most five rows, skipping quarantined and
+  malformed rows. A late stamp cannot restart a window closed by earlier use.
+
   `transcription_allowance.pairing_cloud_window_ends_at` (Unix seconds) tells the
-  app when it ends or ended. It is omitted for paid and BYOK accounts, accounts with
+  app the stamp-based end, which may be late. History is admission-only. It is omitted for paid and BYOK accounts, accounts with
   no recorded pairing, and accounts the policy does not cover, so no client
   announces an ending that will not happen.
 - BYOK requires enrollment and the request's provider key. It cannot fund an

@@ -26,6 +26,13 @@ from routers.developer import UpdateConversationRequest
 pytestmark = pytest.mark.usefixtures('nothing_deleted')
 
 
+@pytest.fixture(autouse=True)
+def reminders(monkeypatch):
+    """test_action_item_source_answers_emulator.py runs the real look at the tasks."""
+    monkeypatch.setattr(dev_routes, 'cancel_unsourced_reminders', cancel := MagicMock())
+    return cancel
+
+
 def _make_conversation(deleted: bool = False, locked: bool = False, conversation_id: str = 'conv-1') -> dict:
     return {
         'id': conversation_id,
@@ -143,7 +150,7 @@ class TestDevApiDeletedConversationGuard:
         result = dev_routes.delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid')
         assert result == {"success": True}
         mock_record_deletion.assert_called_once_with(
-            'test-uid', 'conv-1', expected_exists=True, owes=DeleteScope.CONVERSATION
+            'test-uid', 'conv-1', expected_exists=True, seen_open=False, owes=DeleteScope.CONVERSATION
         )
         mock_prompt_cache.assert_called_once_with('test-uid', 'conv-1')
         mock_audio.assert_called_once_with(

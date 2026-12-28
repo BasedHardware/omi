@@ -248,7 +248,7 @@ void main() {
             shares.add(path);
             shared[path] = await File(path).readAsBytes();
           }
-          return ''; // The mock native sheet has closed.
+          return ''; // Native sheet closed after reading the files.
         },
       );
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -528,7 +528,7 @@ void main() {
       expect((await File(cached!).readAsBytes()).sublist(44), [9, 9]);
     });
 
-    for (final change in ['account', 'source']) {
+    for (final change in ['account', 'source', 'audio job generation']) {
       test('complete share drops prepared audio on a change of $change', () async {
         final one = await pcmFile(3200, [1, 2]);
         final two = await pcmFile(3210, [3, 4]);
@@ -536,8 +536,11 @@ void main() {
         final export = player.shareRecordingAsAudio([one, two], requireAllParts: true);
         if (change == 'account') {
           await SharedPreferencesUtil().saveString('uid', 'different-session');
-        } else {
+        } else if (change == 'source') {
           one.filePath = two.filePath;
+        } else {
+          // Clearing the player must invalidate pending shares even if the account stays the same.
+          await player.clearUserData();
         }
         await export;
         expect(shares, isEmpty);
@@ -622,7 +625,8 @@ void main() {
         player.shareRecordingAsAudio([a, b])
       ]);
       expect(shares.toSet(), hasLength(2));
-      expect(shared.values.map((bytes) => bytes.length), unorderedEquals([46, 48]));
+      final sizes = shares.map((p) => shared[p]!.length);
+      expect(sizes, unorderedEquals([46, 48]));
       for (final path in shares) {
         expect(await File(path).parent.exists(), isFalse);
       }
