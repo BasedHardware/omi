@@ -43,7 +43,7 @@ from database.account_deletion_marker import (
     get_user_deletion_wipe_status as get_user_deletion_wipe_status,
 )
 import database.account_deletion_grace as account_deletion_grace_db
-from database import go_paid_release, guarded_scan, legal_holds, stripe_checkout
+from database import go_paid_release, guarded_scan, legal_holds, stripe_checkout, stripe_renewal
 from utils.observability.fallback import record_fallback
 from database.batch_account_authority import (
     account_authority_writer_enabled,
@@ -3012,6 +3012,9 @@ def get_user_valid_subscription(
         period_end_dt = datetime.fromtimestamp(subscription.current_period_end, tz=timezone.utc)
         if period_end_dt >= datetime.now(timezone.utc):
             return subscription
+        provisional = stripe_renewal.access(uid, subscription, firestore_client=firestore_client)
+        if provisional is not None:
+            return provisional
 
     # Fallback to default basic subscription
     return get_default_basic_subscription()

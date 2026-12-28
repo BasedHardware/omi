@@ -63,6 +63,7 @@ def _install_stub_modules() -> None:
         "database.redis_db",
         "database.locked_content",
         "database.stripe_checkout",
+        "database.stripe_renewal",
         "database.users",
         "database.conversations",
         "database.memories",

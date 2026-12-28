@@ -26,7 +26,7 @@ import pytest
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
 from models.users import PlanType
-from testing.import_isolation import load_module_fresh, stub_modules
+from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 
 _BACKEND = Path(__file__).resolve().parents[2]
 BASIC_CAP = 18_000  # 300 min, the catalog value (and production's overlay value)
@@ -38,14 +38,9 @@ def sub():
     """A fresh `utils.subscription` against stubbed circular-import deps (same pattern as test_subscription_plans)."""
     announcements_stub = ModuleType('database.announcements')
     announcements_stub.compare_versions = lambda a, b: 0
-    client_stub = ModuleType('database._client')
-    client_stub.get_customer_firestore_client = MagicMock()
-    client_stub.get_data_plane_firestore_client = MagicMock()
-    client_stub.get_firestore_client = MagicMock()
-    client_stub.run_transactional = MagicMock()
     fakes = {
         'database.announcements': announcements_stub,
-        'database._client': client_stub,
+        'database._client': AutoMockModule('database._client'),
         'database.users': ModuleType('database.users'),
         'database.user_usage': ModuleType('database.user_usage'),
     }

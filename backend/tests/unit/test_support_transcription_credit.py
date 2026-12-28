@@ -16,7 +16,7 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401,E402
 from config.support_credit import FIELD  # noqa: E402
 from models.users import PlanType  # noqa: E402
-from testing.import_isolation import load_module_fresh, stub_modules  # noqa: E402
+from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules  # noqa: E402
 from utils import support_credit  # noqa: E402
 from utils.support_credit import CreditUnreadable, Grant, parse_grants, remaining_by_grant, retained  # noqa: E402
 
@@ -212,15 +212,9 @@ def test_absent_credit_is_no_grants():
 def sub():
     announcements_stub = ModuleType('database.announcements')
     announcements_stub.compare_versions = lambda a, b: 0
-    client_stub = ModuleType('database._client')
-    client_stub.get_customer_firestore_client = MagicMock()
-    client_stub.run_transactional = MagicMock()
-    # scripts.support.ops imports dsar_export, which reads these at import time while this stub is live.
-    client_stub.get_data_plane_firestore_client = MagicMock()
-    client_stub.get_firestore_client = MagicMock()
     fakes = {
         'database.announcements': announcements_stub,
-        'database._client': client_stub,
+        'database._client': AutoMockModule('database._client'),
         'database.users': ModuleType('database.users'),
         'database.user_usage': ModuleType('database.user_usage'),
     }

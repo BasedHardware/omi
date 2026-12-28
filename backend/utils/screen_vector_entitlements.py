@@ -146,6 +146,9 @@ def _billed_price(uid: str, subscription: Any, *, force_refresh: bool, stripe_sn
 
 
 def needs_billed_identity(subscription: Any, *, force_refresh: bool = False) -> bool:
+    # A verified outage decision already pins the paid price. Never substitute a different live plan.
+    if getattr(subscription, '_renewal_access_until', 0):
+        return False
     # Legacy-only hot paths can use the stored identity. The explicit GET
     # refresh still checks the billed price used by the UI and allowance.
     return bool(

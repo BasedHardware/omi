@@ -149,6 +149,8 @@ firestore_collections:
   selfheal_pilot_runs: {"retention_class": "user_data", "owner": "code"}
   shopify_prepaid_grants: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   space_keys: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  stripe_renewal_stops: {"retention_class": "internal_ttl:7d", "owner": "none", "notes": "Unmatched Stripe reversal deduplication. Opaque invoice or charge digest key and expires_at only. No account identifier."}
+  stripe_verified_renewals: {"retention_class": "user_data", "owner": "field:uid", "notes": "One verified Stripe period and hashed veto lookups. Account erasure removes all receipts including expired terms."}
   stripe_webhook_events: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   stripe_webhook_subscription_order: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   stuck_backfill_runs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
