@@ -26,6 +26,7 @@ from google.cloud import firestore
 from prometheus_client import Counter
 
 from config.batch_language_recovery import language_guarded, words_repair_eligible, REPAIR_EPOCH, REPAIR_PROVIDER
+from config.batch_pipeline_retention import SESSION_AUDIO_FOLDERS
 from config.firestore_read_levers import lever_enabled
 from config.policy import RecoveryPolicy
 from config.record_wal_storage import canonical_archive_buckets
@@ -1436,8 +1437,9 @@ def purge_batch_storage_owner(
 
 
 def purge_go_staging_owner(uid: str, namespace: str, *, storage_client: Any = None) -> None:
-    """Sweep only workerd's audio staging; artifacts under ``owners/`` stay with their receipts."""
-    _sweep_owner_prefix(uid, namespace, 'session-staging/owners', storage_client)
+    """Empty both of workerd's audio folders, or raise; artifacts under ``owners/`` stay with their receipts."""
+    for folder in SESSION_AUDIO_FOLDERS:
+        _sweep_owner_prefix(uid, namespace, f'{folder}/owners', storage_client)
 
 
 def _sweep_owner_prefix(uid: str, namespace: str, root: str, storage_client: Any = None) -> None:

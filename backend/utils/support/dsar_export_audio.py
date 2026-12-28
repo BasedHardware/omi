@@ -1,10 +1,10 @@
 """Staging audio, speech-profile discovery/decryption, and UTC audio manifest for ``dsar export``.
 
-Owns optional batch-staging (``owners/{owner_key}/audio/`` and ``session-staging/``) and
+Owns optional batch-staging (``owners/{owner_key}/audio/`` and the two session audio folders) and
 ``speech-profiles/`` inclusion plus ``audio/audio_manifest.json`` generation for DSAR exports.
 Upholds three constraints:
 1. No import-time dependency on ``utils.encryption``, ``ENCRYPTION_SECRET``, or Prometheus
-   collectors (all non-stdlib imports stay lazy so lightweight CLI commands never load them).
+   collectors (every import but pure ``config`` stays lazy so lightweight CLI commands never load them).
 2. Bounded Firestore reads: direct document reads (``get`` / ``get_all`` with ``field_paths``) for
    user, conversation, job, result, and artifact metadata; the bounded ``holds.held_deferred_deletes``
    tombstone scan runs only when ``legal_holds/{uid}`` exists.
@@ -25,6 +25,8 @@ import re
 import struct
 from datetime import datetime, timezone
 from typing import Any
+
+from config.batch_pipeline_retention import SESSION_AUDIO_FOLDERS
 
 DEFAULT_STAGING_BUCKET = "based-hardware-batch-pipeline-staging"
 STAGING_BUCKET_ENV = "BUCKET_BATCH_PIPELINE"
@@ -285,15 +287,19 @@ def parse_staging_owner_audio_path(blob_name: str, owner_key: str) -> tuple[str,
     return None
 
 
+def _session_audio_prefixes(namespace: str, owner_key: str) -> list[str]:
+    return [f"batch-pipeline/{namespace}/{folder}/owners/{owner_key}/" for folder in SESSION_AUDIO_FOLDERS]
+
+
 def parse_session_staging_audio_path(blob_name: str, owner_key: str) -> tuple[str, str] | None:
-    """Return ``(namespace, segment_id)`` for ``batch-pipeline/{ns}/session-staging/owners/{ok}/{seg}/audio``."""
+    """Return ``(namespace, segment_id)`` for ``{owner's session folder}/{seg}/audio`` in either folder."""
     for ns in STAGING_NAMESPACES:
-        prefix = f"batch-pipeline/{ns}/session-staging/owners/{owner_key}/"
-        if blob_name.startswith(prefix):
-            rest = blob_name[len(prefix) :]
-            parts = rest.split("/")
-            if len(parts) == 2 and parts[0] and parts[1] == "audio":
-                return ns, parts[0]
+        for prefix in _session_audio_prefixes(ns, owner_key):
+            if blob_name.startswith(prefix):
+                rest = blob_name[len(prefix) :]
+                parts = rest.split("/")
+                if len(parts) == 2 and parts[0] and parts[1] == "audio":
+                    return ns, parts[0]
     return None
 
 
@@ -396,7 +402,7 @@ def select_staging_audio(
     *,
     chunk_coverage: dict[str, list[tuple[float, float]]] | None = None,
 ) -> dict[str, Any]:
-    """List and classify sole-copy staging audio and session-staging objects for one account."""
+    """List and classify sole-copy staging audio and session audio of both folders for one account."""
     from database.batch_pipeline_privacy import privacy_owner_key
     from database.batch_pipeline_staging import artifact_id as batch_artifact_id
 
@@ -408,7 +414,7 @@ def select_staging_audio(
     )
 
     owners_candidates: list[tuple[str, str, str, Any]] = []
-    session_items: list[dict[str, Any]] = []
+    session_by_chunk: dict[tuple[str, str], dict[str, Any]] = {}
 
     for ns in STAGING_NAMESPACES:
         audio_prefix = f"batch-pipeline/{ns}/owners/{owner_key}/audio/"
@@ -417,13 +423,14 @@ def select_staging_audio(
             if parsed is not None:
                 owners_candidates.append((*parsed, blob))
 
-        ss_prefix = f"batch-pipeline/{ns}/session-staging/owners/{owner_key}/"
-        for blob in storage_client.list_blobs(bucket, prefix=ss_prefix):
-            parsed_ss = parse_session_staging_audio_path(blob.name, owner_key)
-            if parsed_ss is not None:
-                ss_ns, seg_id = parsed_ss
-                session_items.append(
-                    {
+        for ss_prefix in _session_audio_prefixes(ns, owner_key):
+            for blob in storage_client.list_blobs(bucket, prefix=ss_prefix):
+                parsed_ss = parse_session_staging_audio_path(blob.name, owner_key)
+                if parsed_ss is not None:
+                    ss_ns, seg_id = parsed_ss
+                    # The key comes from the sound itself, so a chunk in both folders is one sound. The later
+                    # folder's copy replaces the first, which goes by age or at the end of a move.
+                    session_by_chunk[parsed_ss] = {
                         "kind": "session_staging",
                         "namespace": ss_ns,
                         "segment_id": seg_id,
@@ -431,7 +438,6 @@ def select_staging_audio(
                         "job": None,
                         "artifact": None,
                     }
-                )
 
     jobs_by_ns: dict[str, dict[str, dict[str, Any]]] = {}
     results_by_ns: dict[str, dict[str, dict[str, Any]]] = {}
@@ -497,7 +503,7 @@ def select_staging_audio(
             }
         )
 
-    session_items.sort(key=lambda item: item["blob"].name)
+    session_items = sorted(session_by_chunk.values(), key=lambda item: item["blob"].name)
     return {
         "staging_items": staging_items,
         "session_staging_items": session_items,
@@ -691,7 +697,7 @@ def decrypt_staging_owner_audio(
 
 
 def decrypt_session_staging_audio(sealed: bytes, *, uid: str, segment_id: str) -> bytes:
-    """Decrypt a Go-batch ``session-staging/.../audio`` object per ``session_objects.py``."""
+    """Decrypt a Go-batch session ``audio`` object of either folder per ``session_objects.py``."""
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     raw = base64.b64decode(sealed, validate=True)

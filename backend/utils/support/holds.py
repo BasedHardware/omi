@@ -32,6 +32,7 @@ from typing import Any, Callable, Iterator
 
 from google.cloud import storage
 
+from config.batch_pipeline_retention import SESSION_AUDIO_FOLDERS
 from database import legal_holds
 from database.account_deletion_marker import account_deletion_firestore_client
 from database.account_deletion_operational_holds import (
@@ -180,7 +181,11 @@ def _syncing_local_bucket() -> str:
 
 def _session_staging_prefixes(uid: str) -> tuple[str, ...]:
     owner = privacy_owner_key(uid)
-    return tuple(f"batch-pipeline/{namespace}/session-staging/owners/{owner}/" for namespace in STAGING_NAMESPACES)
+    return tuple(
+        f"batch-pipeline/{namespace}/{folder}/owners/{owner}/"
+        for folder in SESSION_AUDIO_FOLDERS
+        for namespace in STAGING_NAMESPACES
+    )
 
 
 def _owner_staging_prefixes(uid: str) -> tuple[str, ...]:
@@ -189,7 +194,7 @@ def _owner_staging_prefixes(uid: str) -> tuple[str, ...]:
 
 
 def _staging_prefixes(uid: str) -> tuple[str, ...]:
-    # Order urgency-first: all session-staging (7-day Delete) prefixes before all owners prefixes.
+    # Order urgency-first: all session-staging (7-day Delete) prefixes, then session-waiting, then owners.
     return _session_staging_prefixes(uid) + _owner_staging_prefixes(uid)
 
 
@@ -618,7 +623,7 @@ def place(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) ->
 
     # Urgency order:
     # 1. syncing-local custom_time != None (daysSinceCustomTime: 0 Delete)
-    # 2. staging session-staging/ (7-day Delete)
+    # 2. staging session-staging/ (7-day Delete), then session-waiting/ (no age rule)
     # 3. syncing-local regular objects (custom_time is None)
     # 4. staging owners/ (60-day Coldline / pipeline cleanup)
     try:

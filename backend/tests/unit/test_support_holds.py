@@ -175,6 +175,7 @@ class _Storage:
 OWNER_KEY = hashlib.sha256(UID.encode()).hexdigest()
 STAGED = f"batch-pipeline/batch_pipeline_prod/owners/{OWNER_KEY}/seg-1/audio.enc"
 SESSION = f"batch-pipeline/batch_pipeline_prod/session-staging/owners/{OWNER_KEY}/seg-2/part.bin"
+WAITING = SESSION.replace("/session-staging/", "/session-waiting/")
 OTHER = f"batch-pipeline/batch_pipeline_prod/owners/{hashlib.sha256(b'someone-else').hexdigest()}/seg/audio.enc"
 SYNC_REGULAR = f"syncing/{UID}/audio_fs320_1000.wav"
 SYNC_EXPIRING = f"syncing/{UID}/audio_fs320_2000.wav"
@@ -720,8 +721,59 @@ def test_staging_prefixes_put_all_session_staging_before_owners():
     prefixes = holds._staging_prefixes(UID)
     assert prefixes[0].startswith("batch-pipeline/batch_pipeline_prod/session-staging/")
     assert prefixes[1].startswith("batch-pipeline/batch_pipeline_dev/session-staging/")
-    assert prefixes[2].startswith("batch-pipeline/batch_pipeline_prod/owners/")
-    assert prefixes[3].startswith("batch-pipeline/batch_pipeline_dev/owners/")
+    assert prefixes[2].startswith("batch-pipeline/batch_pipeline_prod/session-waiting/")
+    assert prefixes[3].startswith("batch-pipeline/batch_pipeline_dev/session-waiting/")
+    assert prefixes[4].startswith("batch-pipeline/batch_pipeline_prod/owners/")
+    assert prefixes[5].startswith("batch-pipeline/batch_pipeline_dev/owners/")
+    assert len(prefixes) == len(set(prefixes)) == 6
+
+
+def test_a_hold_covers_the_same_chunk_in_both_session_audio_folders_once_each(client):
+    staged = client.storage.add(SESSION, size=100)
+    waiting = client.storage.add(WAITING, size=100, temporary_hold=True, metadata={"operational": "staging_custody"})
+    stranger = client.storage.add(WAITING.replace(OWNER_KEY, hashlib.sha256(b"someone-else").hexdigest()))
+
+    dry, _ = _run(holds.place, _ctx(), review_by=None)
+    assert dry["staging"]["objects"] == 2 and dry["staging"]["would_hold"] == 2 and dry["staging"]["bytes"] == 200
+
+    result, record = _run(holds.place, _ctx(apply=True), review_by=None)
+    assert result["staging"]["held"] == 2 and record.summary["staging_failed"] == 0
+    assert client.storage.patches == [SESSION, WAITING]
+    status, _ = _run(holds.status, _ctx())
+    assert status["staging"]["objects"] == 2 and status["staging"]["legal_held"] == 2
+
+    client.storage.patches.clear()
+    result, record = _run(holds.release, _ctx(apply=True))
+    assert result["staging"]["released"] == 2 and record.summary["staging_marked"] == 2
+    assert client.storage.patches == [SESSION, WAITING]
+    assert staged._stored == {"temporary_hold": False, "metadata": {}}
+    assert waiting._stored == {"temporary_hold": True, "metadata": {"operational": "staging_custody"}}
+    assert stranger._stored == {"temporary_hold": False, "metadata": {}}
+
+
+@pytest.mark.parametrize("folder", ["session-staging", "session-waiting"])
+def test_a_session_audio_folder_that_cannot_be_listed_fails_the_hold_and_the_release(client, monkeypatch, folder):
+    blobs = [client.storage.add(name) for name in (SESSION, WAITING)]
+    listed, broken = client.storage.list_blobs, True
+
+    def list_blobs(bucket, prefix, **kwargs):
+        if broken and f"/{folder}/" in prefix:
+            raise PermissionError("403")
+        return listed(bucket, prefix, **kwargs)
+
+    monkeypatch.setattr(client.storage, "list_blobs", list_blobs)
+    with pytest.raises(holds.HoldCommandError, match="rerun hold place"):
+        _run(holds.place, _ctx(apply=True), review_by=None)
+    broken = False
+    _run(holds.place, _ctx(apply=True), review_by=None)
+    assert all(blob._stored["temporary_hold"] for blob in blobs)
+
+    broken = True
+    with pytest.raises(holds.HoldCommandError, match="rerun hold release"):
+        _run(holds.release, _ctx(apply=True))
+    broken = False
+    _run(holds.release, _ctx(apply=True))
+    assert all(blob._stored == {"temporary_hold": False, "metadata": {}} for blob in blobs)
 
 
 def test_place_urgency_order_and_tmp_prefix_owner_boundary(client, monkeypatch):

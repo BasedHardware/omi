@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import Forbidden, NotFound
 
 from database import batch_pipeline_purge as purge, conversation_tombstones
 from database.batch_pipeline_privacy import privacy_owner_key
@@ -162,14 +162,14 @@ def test_owner_orphan_sweep_stays_inside_owner_namespace_and_checks_versions(mon
 
 
 @pytest.mark.parametrize('reason', ['deleted', 'data_protection'])
-def test_only_an_account_wipe_sweeps_the_go_staging_prefix(monkeypatch, reason):
-    # Erasing the owner's Go queue drops the rows that name these objects, so the wipe lists the prefix itself.
+def test_only_an_account_wipe_sweeps_the_go_audio_folders(monkeypatch, reason):
+    # Erasing the owner's Go queue drops the rows that name these objects, so the wipe lists both folders itself.
     monkeypatch.setenv('BUCKET_BATCH_PIPELINE', 'synthetic-batch')
     key = privacy_owner_key('synthetic-owner')
     stored = {
         f'batch-pipeline/{namespace}/{root}/{owner}/chunk/audio'
         for namespace in purge.NAMESPACES
-        for root in ('owners', 'session-staging/owners')
+        for root in ('owners', 'session-staging/owners', 'session-waiting/owners')
         for owner in (key, privacy_owner_key('other-owner'))
     }
 
@@ -181,6 +181,18 @@ def test_only_an_account_wipe_sweeps_the_go_staging_prefix(monkeypatch, reason):
             if name.startswith(prefix)
         ]
 
+    _only_storage(monkeypatch, list_blobs)
+
+    purge.purge_batch_owner('synthetic-owner', firestore_client=MagicMock(), reason=reason)
+
+    left = {name for name in stored if key in name}
+    assert len(left) == (0 if reason == 'deleted' else 2 * len(purge.NAMESPACES))
+    assert all('/session-staging/' in name or '/session-waiting/' in name for name in left)
+    assert sum(key not in name for name in stored) == 3 * len(purge.NAMESPACES)
+
+
+def _only_storage(monkeypatch, list_blobs):
+    """An owner without rows, so a purge is its storage sweep. Returns the finished purges."""
     client = MagicMock()
     client.bucket.return_value.list_blobs.side_effect = list_blobs
     monkeypatch.setattr('utils.other.local_storage.create_storage_client', lambda: client)
@@ -188,16 +200,49 @@ def test_only_an_account_wipe_sweeps_the_go_staging_prefix(monkeypatch, reason):
     monkeypatch.setattr(purge.queries, 'owner_documents', lambda *a, **k: [])
     monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])
     monkeypatch.setattr(purge, 'begin_privacy_purge', lambda *a, **k: (1, None))
-    monkeypatch.setattr(purge, 'finish_privacy_purge', lambda *a, **k: None)
+    finish = MagicMock()
+    monkeypatch.setattr(purge, 'finish_privacy_purge', finish)
     monkeypatch.setattr(purge, '_purge_owner_fairness', lambda *a, **k: None)
     monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda *a, **k: 0)
+    return finish
 
-    purge.purge_batch_owner('synthetic-owner', firestore_client=MagicMock(), reason=reason)
 
-    left = {name for name in stored if key in name}
-    assert all('/session-staging/' in name for name in left)
-    assert bool(left) is (reason != 'deleted')
-    assert sum(key not in name for name in stored) == 2 * len(purge.NAMESPACES)
+@pytest.mark.parametrize('folder', ['session-staging', 'session-waiting'])
+@pytest.mark.parametrize('failing', ['list', 'check after the deletes', 'held file'])
+def test_an_account_wipe_is_finished_only_when_both_audio_folders_are_clean(monkeypatch, folder, failing):
+    monkeypatch.setenv('BUCKET_BATCH_PIPELINE', 'synthetic-batch')
+    prefix = 'batch-pipeline/{}/{}/owners/' + privacy_owner_key('synthetic-owner') + '/'
+    folders = ('session-staging', 'session-waiting')
+    stored = {prefix.format(ns, one) + 'chunk/audio' for ns in purge.NAMESPACES for one in folders}
+    broken = True
+
+    def fails(kind, name):
+        if broken and failing == kind and f'/{folder}/' in name:
+            raise Forbidden('synthetic')
+
+    def delete(name):
+        fails('held file', name)
+        stored.remove(name)
+
+    def list_blobs(prefix, versions, max_results=None):
+        fails('list' if max_results is None else 'check after the deletes', prefix)
+        return [
+            SimpleNamespace(generation='7', delete=lambda if_generation_match, name=name: delete(name))
+            for name in sorted(stored)
+            if name.startswith(prefix)
+        ]
+
+    finish = _only_storage(monkeypatch, list_blobs)
+    for _ in range(2):
+        with pytest.raises(Forbidden):
+            purge.purge_batch_owner('synthetic-owner', firestore_client=MagicMock(), reason='deleted')
+    finish.assert_not_called()
+    assert stored
+
+    broken = False
+    purge.purge_batch_owner('synthetic-owner', firestore_client=MagicMock(), reason='deleted')
+    finish.assert_called_once()
+    assert not stored
 
 
 def test_completion_ttl_targets_the_production_database(monkeypatch):

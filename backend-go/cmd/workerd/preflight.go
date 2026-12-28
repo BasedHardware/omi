@@ -9,6 +9,10 @@ import (
 
 	"sync"
 	"time"
+
+	"google.golang.org/api/option"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 )
 
 // workerd preflight checks the runtime wiring a deployment configures before it serves.
@@ -119,7 +123,7 @@ type preflightProbes struct {
 	sessionSchema  func(ctx context.Context, databaseURL string) error
 	credentials    func(ctx context.Context) error
 	marker         func(ctx context.Context, project, database string) error
-	staging        func(ctx context.Context, bucket, prefix string) error
+	staging        func(ctx context.Context, bucket string, roots [2]string, opts ...option.ClientOption) error
 	summaryQueue   func(ctx context.Context, name string) error
 	keyPair        func(cert, key string) error
 	probeTimeout   time.Duration
@@ -132,12 +136,10 @@ func livePreflightProbes() preflightProbes {
 		sessionSchema: probeSessionSchema,
 		credentials:   probeCredentials,
 		marker:        probeMarker,
-		staging: func(ctx context.Context, bucket, prefix string) error {
-			return probeStaging(ctx, bucket, prefix)
-		},
-		summaryQueue: func(ctx context.Context, name string) error { return probeSummaryQueue(ctx, name) },
-		keyPair:      func(cert, key string) error { return probeKeyPair(cert, key, time.Now()) },
-		probeTimeout: preflightProbeTimeout, overallTimeout: preflightOverallTimeout,
+		staging:       probeStaging,
+		summaryQueue:  func(ctx context.Context, name string) error { return probeSummaryQueue(ctx, name) },
+		keyPair:       func(cert, key string) error { return probeKeyPair(cert, key, time.Now()) },
+		probeTimeout:  preflightProbeTimeout, overallTimeout: preflightOverallTimeout,
 	}
 }
 
@@ -159,7 +161,7 @@ func (cfg *config) preflightPlan(p preflightProbes, emulator bool) []plannedChec
 		})},
 		{checkSessionMarker, when(enabled, func(ctx context.Context) error { return p.marker(ctx, cfg.firestoreProject, cfg.firestoreDatabase) })},
 		{checkSessionStaging, when(enabled, func(ctx context.Context) error {
-			return p.staging(ctx, s.bucket, "batch-pipeline/"+s.namespace+"/session-staging/owners/")
+			return p.staging(ctx, s.bucket, batchobjects.SessionRoots(s.namespace))
 		})},
 		{checkSummaryQueue, when(s.summary.Queue != "", func(ctx context.Context) error { return p.summaryQueue(ctx, s.summary.Queue) })},
 		{checkModulateKey, when(enabled, present(s.modulateKey != ""))},

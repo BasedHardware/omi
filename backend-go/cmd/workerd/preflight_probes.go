@@ -239,15 +239,19 @@ func readProbeMarker(ctx context.Context, markers deletionMarkerReader) error {
 	return err
 }
 
-// probeStaging lists at most one staging object name (not returned: only the page token
-// field is requested), checks object permissions and verifies abandoned upload cleanup.
-func probeStaging(ctx context.Context, bucket, prefix string, opts ...option.ClientOption) error {
+// probeStaging lists at most one object name in each session audio folder (not returned: only
+// the page token field is requested), checks object permissions and verifies abandoned upload
+// cleanup. Every erasure lists both folders, so one that cannot be listed stops all of them.
+// The permission test is on the bucket and so speaks for deletes in both. Only the first has a rule.
+func probeStaging(ctx context.Context, bucket string, roots [2]string, opts ...option.ClientOption) error {
 	service, err := gcs.NewService(ctx, opts...)
 	if err != nil {
 		return errors.Join(errProbeCredentials, err)
 	}
-	if _, listErr := service.Objects.List(bucket).Prefix(prefix).MaxResults(1).Fields("nextPageToken").Context(ctx).Do(); listErr != nil {
-		return listErr
+	for _, root := range roots {
+		if _, listErr := service.Objects.List(bucket).Prefix(root).MaxResults(1).Fields("nextPageToken").Context(ctx).Do(); listErr != nil {
+			return listErr
+		}
 	}
 	granted, err := service.Buckets.TestIamPermissions(bucket, stagingPermissions).Context(ctx).Do()
 	if err != nil {
@@ -260,7 +264,7 @@ func probeStaging(ctx context.Context, bucket, prefix string, opts ...option.Cli
 	if err != nil {
 		return errors.Join(errProbeCredentials, err)
 	}
-	err = batchobjects.CheckStagingLifecycle(ctx, client, service.BasePath, bucket, strings.TrimSuffix(prefix, "owners/"), time.Now())
+	err = batchobjects.CheckStagingLifecycle(ctx, client, service.BasePath, bucket, strings.TrimSuffix(roots[0], "owners/"), time.Now())
 	if errors.Is(err, batchobjects.ErrStagingLifecycle) {
 		return errProbeInvalid
 	}

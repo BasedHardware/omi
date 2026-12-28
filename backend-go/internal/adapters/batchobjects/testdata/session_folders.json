@@ -1,0 +1,8 @@
+{
+  "uid": "synthetic-owner",
+  "namespace": "batch_pipeline_dev",
+  "owner_folders": [
+    "batch-pipeline/batch_pipeline_dev/session-staging/owners/90f9d7c2dc3a74b071652feddec532207e1aad02a37030875aa70b9266e8a4e8/",
+    "batch-pipeline/batch_pipeline_dev/session-waiting/owners/90f9d7c2dc3a74b071652feddec532207e1aad02a37030875aa70b9266e8a4e8/"
+  ]
+}

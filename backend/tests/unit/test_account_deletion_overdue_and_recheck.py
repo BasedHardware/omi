@@ -322,16 +322,36 @@ def test_a_recreated_user_record_or_a_nested_row_is_found(stores):
     assert result['residual'] is True
 
 
-def test_batch_owners_checked_at_t0_and_session_staging_checked_a_week_later(stores):
+@pytest.mark.parametrize('folder', ['session-staging', 'session-waiting'])
+def test_batch_owners_checked_at_t0_and_session_audio_checked_a_week_later(stores, folder):
     key = recheck.privacy_owner_key(UID)
     db = _UserTree()
     stores.objects['batch'] = [f'batch-pipeline/batch_pipeline_prod/owners/{key}/audio/a']
     assert recheck.verify_account_deletion(UID, firestore_client=db)['gcs_nonempty_buckets'] == ['batch']
 
-    stores.objects['batch'] = [f'batch-pipeline/batch_pipeline_prod/session-staging/owners/{key}/seg-1/a']
+    stores.objects['batch'] = [f'batch-pipeline/batch_pipeline_prod/{folder}/owners/{key}/seg-1/a']
     assert recheck.verify_account_deletion(UID, firestore_client=db)['clean'] is True
     week_later = recheck.verify_account_deletion(UID, include_expiring=True, firestore_client=db)
     assert week_later['gcs_nonempty_buckets'] == ['batch']
+    assert week_later['residual'] is True and week_later['clean'] is False
+
+    stores.objects['batch'] = [f'batch-pipeline/batch_pipeline_prod/{folder}/owners/another-owner/seg-1/a']
+    assert recheck.verify_account_deletion(UID, include_expiring=True, firestore_client=db)['clean'] is True
+
+
+@pytest.mark.parametrize('folder', ['session-staging', 'session-waiting'])
+def test_a_session_audio_folder_that_cannot_be_listed_is_never_a_clean_result(stores, monkeypatch, folder):
+    listed = _Bucket.list_blobs
+
+    def list_blobs(self, *, prefix, **kwargs):
+        if f'/{folder}/' in prefix:
+            raise PermissionError('denied')
+        return listed(self, prefix=prefix, **kwargs)
+
+    monkeypatch.setattr(_Bucket, 'list_blobs', list_blobs)
+    result = recheck.verify_account_deletion(UID, include_expiring=True, firestore_client=_UserTree())
+    assert result['probe_errors'] == ['gcs:batch:PermissionError']
+    assert result['clean'] is False
 
 
 def test_an_unreadable_bucket_is_reported_without_hiding_the_others(stores):

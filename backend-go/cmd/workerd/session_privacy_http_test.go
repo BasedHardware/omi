@@ -202,11 +202,14 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 	const refused, allowed = "2026-12-05T02:00:00Z", "2026-12-05T02:00:01Z"
 	var prefixes []string
 	staging := make(map[string]bool)
+	chunks := 0
 	stage := func(chunk session.Chunk) {
-		prefix := fmt.Sprintf("batch-pipeline/batch_pipeline_dev/session-staging/owners/%x/%s/",
-			sha256.Sum256([]byte(chunk.UID)), chunk.Key)
-		prefixes = append(prefixes, prefix)
-		staging[prefix] = true
+		chunks++
+		for _, root := range batchobjects.SessionRoots("batch_pipeline_dev") {
+			prefix := fmt.Sprintf("%s%x/%s/", root, sha256.Sum256([]byte(chunk.UID)), chunk.Key)
+			prefixes = append(prefixes, prefix)
+			staging[prefix] = true
+		}
 	}
 	if err := q.Tenant(ctx, "e2ee-owner", func(sc *queue.Scope) error {
 		a := sc.Admitting()
@@ -351,7 +354,7 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 	var receipts, paidCalls int
 	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM session_chunks WHERE state='failed'
 		AND object_uri IS NULL AND staging_purge_at IS NULL), (SELECT COALESCE(sum(paid_calls),0) FROM owner_usage)`).Scan(&receipts, &paidCalls); err != nil ||
-		receipts != len(prefixes) || paidCalls != 0 {
+		receipts != chunks || paidCalls != 0 {
 		t.Fatalf("terminal receipts=%d paid calls=%d, %v", receipts, paidCalls, err)
 	}
 	checkDispatch()

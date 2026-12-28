@@ -7,6 +7,12 @@ the owner prefix and conversation purge uses only the chunk keys selected by
 session privacy. `TestStagingRemovesOnlyExactVersionInChunkPrefix` exercises
 generation-specific cleanup with a local storage fixture.
 
+`session-waiting/` beside `session-staging/` has the same layout and is for audio that
+waits. The bucket has no age rule for it, and this adapter does not write there.
+`SessionRoots` names both. `RemoveStaged` empties both and reports "gone" only when
+both are, so a purge stays open and tries again after a failure in either one
+(`TestErasureIsDoneOnlyWhenBothFoldersAreClean`).
+
 `Stored` reads only metadata, and only the bucket's 404 for that exact generation
 means the copy is gone (`TestStoredFindsOnlyTheExactGeneration`).
 

@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from firebase_admin import auth as firebase_auth
 
+from config.batch_pipeline_retention import SESSION_AUDIO_FOLDERS
 from config.llm_spend import pinecone_enabled
 from database import account_deletion_recheck as recheck_db
 from database import account_redis_keys
@@ -63,7 +64,7 @@ def _offline() -> bool:
 
 
 def _storage_targets(uid: str, *, include_expiring: bool) -> list[tuple[str, tuple[str, ...]]]:
-    """Every configured place the wipe purges; expiring session-staging is expected empty a week later."""
+    """Every configured place the wipe purges; both session audio folders are expected empty a week later."""
     targets: list[tuple[str | None, tuple[str, ...]]] = [
         *storage_util.owner_storage_targets(uid),
         (storage_util.conversation_recordings_bucket(), (f'{uid}/',)),
@@ -75,7 +76,9 @@ def _storage_targets(uid: str, *, include_expiring: bool) -> list[tuple[str, tup
         owner = privacy_owner_key(uid)
         batch_prefixes = [f'batch-pipeline/batch_pipeline_{stage}/owners/{owner}/']
         if include_expiring:
-            batch_prefixes.append(f'batch-pipeline/batch_pipeline_{stage}/session-staging/owners/{owner}/')
+            batch_prefixes += [
+                f'batch-pipeline/batch_pipeline_{stage}/{folder}/owners/{owner}/' for folder in SESSION_AUDIO_FOLDERS
+            ]
         targets.append((batch_bucket, tuple(batch_prefixes)))
     return [(bucket, prefixes) for bucket, prefixes in targets if bucket]
 

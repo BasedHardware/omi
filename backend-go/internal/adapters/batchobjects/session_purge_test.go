@@ -36,7 +36,8 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 		query := r.URL.Query()
 		switch r.Method {
 		case http.MethodGet:
-			if query.Get("prefix") != prefix || query.Get("versions") != "true" {
+			waiting := strings.Replace(prefix, "/session-staging/", "/session-waiting/", 1)
+			if (query.Get("prefix") != prefix && query.Get("prefix") != waiting) || query.Get("versions") != "true" {
 				t.Errorf("wrong listing scope: %s", r.URL.RawQuery)
 				w.WriteHeader(http.StatusBadRequest)
 				return

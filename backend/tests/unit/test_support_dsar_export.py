@@ -1442,6 +1442,70 @@ def test_profile_absence_requires_an_eligible_owner(seams, allowed):
         assert "audio/speech_profile.wav" not in archive.namelist()
 
 
+def test_session_audio_of_both_folders_is_selected_once_per_chunk():
+    from utils.support import dsar_export_audio
+
+    key, ns = b"\x42" * 32, "batch_pipeline_prod"
+    owner = hashlib.sha256(UID.encode()).hexdigest()
+    bucket = dsar_export_audio.staging_bucket_name()
+
+    def path(folder, segment, namespace=ns, owner_key=owner, name="audio"):
+        return f"batch-pipeline/{namespace}/{folder}/owners/{owner_key}/{segment}/{name}"
+
+    def sealed(segment, body):
+        return _seal_session_staging(key, body, segment_id=segment)
+
+    staged, waiting, both = "a" * 64, "b" * 64, "c" * 64
+    objects = {
+        path("session-staging", staged): sealed(staged, b"staged"),
+        path("session-waiting", waiting): sealed(waiting, b"waiting"),
+        path("session-staging", both): sealed(both, b"both"),
+        path("session-waiting", both): sealed(both, b"both"),
+        # The same key in another namespace is another chunk.
+        path("session-waiting", both, namespace="batch_pipeline_dev"): sealed(both, b"dev"),
+        path("session-waiting", "d" * 64, name="result"): b"not audio",
+        path("session-waiting", staged, owner_key="another-owner"): b"another owner",
+    }
+    client = FakeClient({}, bucket_objects={bucket: objects})
+    selected = dsar_export_audio.select_staging_audio(client, None, UID, [])["session_staging_items"]
+
+    with patch.object(dsar_export_audio, "_derive_owner_key", return_value=key):
+        exported = {
+            (item["namespace"], item["segment_id"]): dsar_export_audio.decrypt_session_staging_audio(
+                item["blob"].download_as_bytes(), uid=UID, segment_id=item["segment_id"]
+            )
+            for item in selected
+        }
+    assert len(selected) == len(exported)
+    assert exported == {
+        (ns, staged): b"staged",
+        (ns, waiting): b"waiting",
+        (ns, both): b"both",
+        ("batch_pipeline_dev", both): b"dev",
+    }
+    # The staged copy may go while the export runs, so the other one is read.
+    assert {item["blob"].name for item in selected if item["segment_id"] == both and item["namespace"] == ns} == {
+        path("session-waiting", both)
+    }
+
+
+@pytest.mark.parametrize("folder", ["session-staging", "session-waiting"])
+def test_an_export_fails_when_a_session_audio_folder_cannot_be_listed(monkeypatch, folder):
+    from utils.support import dsar_export_audio
+
+    client = FakeClient({}, bucket_objects={dsar_export_audio.staging_bucket_name(): {}})
+    listed = client.list_blobs
+
+    def list_blobs(bucket, prefix):
+        if f"/{folder}/" in prefix:
+            raise PermissionError("403")
+        return listed(bucket, prefix)
+
+    monkeypatch.setattr(client, "list_blobs", list_blobs)
+    with pytest.raises(PermissionError):
+        dsar_export_audio.select_staging_audio(client, None, UID, [])
+
+
 @pytest.mark.parametrize('apply', [False, True])
 def test_staging_artifact_quarantine_checked_before_download(seams, monkeypatch, apply):
     from utils.support import dsar_export_audio
