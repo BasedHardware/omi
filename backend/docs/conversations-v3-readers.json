@@ -215,6 +215,10 @@
     "policy": "storage",
     "reason": "Reads only the created_at of the owner's newest conversation, across every status and layer, to certify the Home index cutoff. Returns no rows to any client."
   },
+  "backend/database/import_removal_jobs.py:collection": {
+    "policy": "storage",
+    "reason": "The rest of an import removal: reads by id only whether this job hid the owner's row, then deletes it. Returns no content."
+  },
   "backend/database/lifecycle_metrics_queries.py:collection_group": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."

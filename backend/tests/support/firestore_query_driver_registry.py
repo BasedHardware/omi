@@ -200,6 +200,11 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.review_journal_erasure._pages': '9ea7466660dce32fc4dde2bbdbcaadd18c63fdad53735af736dec202ba01b46d',
+    'database.review_journal_erasure._give': 'ed660c0c3068d833bdaf705d01a8d863c013999926160e41d4a7b7fb0aaa95dc',
+    'database.review_journal_erasure._delete_named': '81e34e5fe2f2a4baf6c99063f5b53c37029b3605da4bb1e1b8b95398a27c6bcb',
+    'database.review_journal_erasure.delete_with_entries': '9d7f20bf85004b39b05dc3ab074a1ca548b49ef59da60b6d7596db8f95bdcbca',
+    'database.review_journal_erasure.has_entries': 'fec98c7a4e226b0bf8624669393116cdaa8673cffde0f5ac21df848da8a66dbc',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
     'database.conversation_batch_purge_jobs.owner_batch': 'bda70df9bc1a88e5f02ef92e8c43da2cf56bb2f6431b894e9a433595c6a063c9',
@@ -559,6 +564,14 @@ _add(
             ],
             'post_window': [False, True],
         },
+    )
+)
+# Import removals that a lost request left: one single-field ``due_at`` range, oldest first.
+_add(
+    DriverEntry(
+        'database.import_removal_jobs.due',
+        base={'limit': 3},
+        neutrals={'now': _NOW, 'client': (None, 'defaults to the shared Firestore client')},
     )
 )
 # Daily count of deletes that left the conversation: one collection-group ``deleted_at`` range.

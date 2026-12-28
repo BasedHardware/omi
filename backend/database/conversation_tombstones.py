@@ -515,6 +515,30 @@ def marked_by_merge(uid: str, conversation_id: str) -> bool:
     return bool((mark.to_dict() or {}).get('sync_merged_into'))
 
 
+def deleted_by_owner(uid: str, conversation_id: str) -> bool:
+    """Another merge can remove a merged card too, but its mark names the card that took it in."""
+    return is_deleted(uid, conversation_id) and not marked_by_merge(uid, conversation_id)
+
+
+def accept_like_owner(uid: str, conversation_id: str, **options: Any) -> None:
+    """The delete a user's request makes, also under a legal hold: hidden now, erased by the runner."""
+    from database.legal_holds import LegalHoldActive
+
+    try:
+        accept_deletion(uid, conversation_id, **options)
+    except LegalHoldActive:
+        accept_deletion(uid, conversation_id, legal_hold_deferred=True, **options)
+
+
+def accept_with_merged_card(uid: str, conversation_id: str, merged_card: str) -> bool:
+    """A source goes with the merged card that its owner deleted. False if the owner did not delete that card."""
+    if not deleted_by_owner(uid, merged_card):
+        return False
+    # Its voice samples went into the merge, so the merged card's own delete decides about them.
+    accept_like_owner(uid, conversation_id, voice_samples_too=None)
+    return True
+
+
 def deletion_of(client: Any, uid: str, conversation_id: str, *, transaction: Any = None) -> dict | None:
     """The mark of the owner's delete, read live. None without one, or if a merge removed the card."""
     ref = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)

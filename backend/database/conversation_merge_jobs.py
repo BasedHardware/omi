@@ -309,6 +309,33 @@ def wait_for_audio(job_id: str, epoch: int, *, delay: timedelta, limit: timedelt
     return result
 
 
+def postpone_cleanup(job_id: str, epoch: int, *, delay: timedelta, firestore_client: Any = None) -> bool:
+    """Leave a sealed clean-up queued until ``delay`` is over, without using up one of its attempts."""
+    client = client_for(firestore_client)
+    ref = client.collection(COLLECTION).document(job_id)
+
+    @firestore.transactional
+    def commit(transaction: Any) -> bool:
+        row = ref.get(transaction=transaction).to_dict() or {}
+        now = _now()
+        if not owned(row, epoch, now) or row.get('phase') != 'source_cleanup':
+            return False
+        transaction.update(
+            ref,
+            dict(
+                status='queued',
+                # Fences the delivery that brought this run.
+                dispatch_generation=int(row.get('dispatch_generation') or 1) + 1,
+                attempt_count=max(0, int(row.get('attempt_count') or 0) - 1),
+                updated_at=now,
+                reconcile_after_at=now + delay,
+            ),
+        )
+        return True
+
+    return commit(client.transaction())
+
+
 def finish(job_id: str, epoch: int, *, firestore_client: Any = None) -> bool:
     client = client_for(firestore_client)
     ref = client.collection(COLLECTION).document(job_id)

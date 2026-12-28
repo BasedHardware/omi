@@ -2,9 +2,9 @@
 
 from models.visibility_response import VisibilityResponse
 from datetime import datetime
-from typing import Literal, Optional, get_args
+from typing import Iterable, Literal, Optional, get_args
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator, model_serializer
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PrivateAttr, model_validator, model_serializer
 
 from models.dream_edit import Edit, MemoryHygieneEdit, Term
 from models.agent_edit import HarnessEdit
@@ -357,6 +357,22 @@ class ReviewChange(BaseModel):
             'Released clients ignore it. Never a whole transcript.'
         ),
     )
+    # The conversations that were read as evidence for this change. Never sent to a client.
+    _evidence_conversation_ids: frozenset[str] = PrivateAttr(default=frozenset())
+    _excerpt_conversation_id: Optional[str] = PrivateAttr(default=None)
+
+    @property
+    def cited_conversation_ids(self) -> frozenset[str]:
+        return self._evidence_conversation_ids | {ref.id for ref in self.refs if ref.type == 'conversation'}
+
+    @property
+    def excerpt_conversation_id(self) -> Optional[str]:
+        """The conversation that ``context`` shows words from."""
+        return self._excerpt_conversation_id
+
+    def set_evidence_conversations(self, conversation_ids: Iterable[str], excerpt: Optional[str] = None) -> None:
+        self._evidence_conversation_ids = frozenset(conversation_ids)
+        self._excerpt_conversation_id = excerpt
 
     @model_serializer(mode='wrap')
     def omit_empty_diff(self, handler):

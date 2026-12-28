@@ -164,6 +164,24 @@ class _FakeWriteBatch:
         self._deletes.clear()
 
 
+class _FakeTransaction(_FakeWriteBatch):
+    """The part of a Firestore transaction that ``@firestore.transactional`` uses."""
+
+    _max_attempts, _read_only, _id = 1, False, b'transaction'
+
+    def _clean_up(self):
+        self._deletes.clear()
+
+    def _begin(self, retry_id=None):
+        pass
+
+    def _rollback(self):
+        self._deletes.clear()
+
+    def _commit(self):
+        self.commit()
+
+
 class _FakeConversationsQuery:
     def __init__(self, store, filters):
         self._store = store
@@ -197,11 +215,30 @@ class _FakeConversationsCollection:
         return _FakeConversationsQuery(self._store, [filter])
 
 
+class _EmptyEditJournal:
+    """No conversation here has an edit; the live query has its own emulator proof."""
+
+    def where(self, *, filter):
+        assert (filter.field_path, filter.op_string) == ('conversation_ids', 'array_contains_any')
+        return self
+
+    def select(self, fields):
+        return self
+
+    def limit(self, count):
+        return self
+
+    def stream(self, transaction=None):
+        return []
+
+
 class _FakeUserDoc:
     def __init__(self, store):
         self._store = store
 
     def collection(self, name):
+        if name == 'review_changes':
+            return _EmptyEditJournal()
         assert name == 'conversations'
         return _FakeConversationsCollection(self._store)
 
@@ -226,8 +263,8 @@ class _FakeFirestoreForSelectiveDelete:
         assert name == 'users'
         return _FakeUsersCollection(self)
 
-    def batch(self):
-        return _FakeWriteBatch(self)
+    def transaction(self):
+        return _FakeTransaction(self)
 
 
 class TestSelectiveDeleteLimitlessConversations:

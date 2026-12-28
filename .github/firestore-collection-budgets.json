@@ -207,6 +207,17 @@
       "reviewed": "2026-12-25"
     },
     {
+      "collection": "import_removal_jobs",
+      "owner": "backend conversation deletion (import removals that one commit cannot take)",
+      "unit": "imported conversation with more journal entries than one commit takes",
+      "reads_per_unit_budget": 10,
+      "reads_per_day_budget": 5000,
+      "basis": "planning-bound",
+      "source": "Read path in database/import_removal_jobs.py: the request that owes the row only writes and deletes it. A job left by a lost request costs 1 read for each due scan that finds it, at most 3 rows a pass, and is looked at once an hour while a hold or an account deletion keeps it. Empty scans by the reconciler: 1,440/day. Volume: needs one imported conversation with more than about 500 journal entries, so a few at most.",
+      "retention": "No TTL: a row is a removal still owed. The commit that deletes the conversation deletes it.",
+      "reviewed": "2026-12-27"
+    },
+    {
       "collection": "session_audio_purge_jobs",
       "owner": "Go Batch playable audio (SCA-7612)",
       "unit": "delete of a conversation or recording, a source or rolled-back target a manual merge removes, or a playable-audio save that died, failed or lost its target",

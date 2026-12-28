@@ -5,7 +5,7 @@ from unittest.mock import Mock, call
 import pytest
 from utils.conversations import merge_conversations_job as coordinator
 from utils.conversations import merge_conversations as merge
-from database import conversation_tombstones, conversations
+from database import conversation_tombstones, conversations, legal_holds, review_journal_erasure
 from database.legal_holds import LegalHoldActive
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils import notification_dispatch
@@ -25,6 +25,22 @@ def deleted_by_owner(monkeypatch):
     monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda _owner, cid: cid in marks)
     monkeypatch.setattr(conversation_tombstones, 'marked_by_merge', lambda *_: False)
     return marks
+
+
+@pytest.fixture(autouse=True)
+def hold(monkeypatch):
+    check = Mock()
+    monkeypatch.setattr(legal_holds, 'assert_account_deletion_permitted', check)
+    return check
+
+
+@pytest.fixture(autouse=True)
+def left_edits(monkeypatch):
+    """Sources whose entries an interrupted clean-up left. These tests have no store for them."""
+    left = set()
+    monkeypatch.setattr(review_journal_erasure, 'has_entries', lambda _owner, cid, *, client: cid in left)
+    monkeypatch.setattr(review_journal_erasure, 'release_conversation', Mock())
+    return left
 
 
 @pytest.mark.parametrize('failed_source', ['a', 'b'])
@@ -98,6 +114,23 @@ def test_cleanup_refuses_to_delete_a_rebound_source(monkeypatch):
     with pytest.raises(coordinator.MergeLeaseLost):
         coordinator.resume_source_cleanup(job)
     delete.assert_not_called()
+
+
+@pytest.mark.parametrize('sources_before_the_hold', [0, 1])
+def test_a_legal_hold_keeps_the_sources_that_are_left(monkeypatch, hold, sources_before_the_hold):
+    rows = {cid: {'id': cid, 'merge_job_id': 'job', 'transcript_corrections_moved_to': 'target'} for cid in ['a', 'b']}
+    delete, notify = Mock(), Mock()
+    monkeypatch.setattr(coordinator, 'checkpoint', lambda *_args: None)
+    monkeypatch.setattr(conversations, 'get_conversation', lambda *_: {'id': 'target'})
+    monkeypatch.setattr(conversations, 'get_conversation_raw_snapshot', lambda _owner, cid: rows.get(cid))
+    monkeypatch.setattr(merge, 'delete_merged_source', delete)
+    monkeypatch.setattr(notification_dispatch, 'dispatch_merge_completed', notify)
+    free = [None, None] if sources_before_the_hold else []  # One check at the start, one for each source.
+    hold.side_effect = [*free, LegalHoldActive('held')]
+    with pytest.raises(LegalHoldActive):
+        coordinator.resume_source_cleanup(JOB)
+    assert [c.args[1] for c in delete.call_args_list] == ['a'][:sources_before_the_hold]
+    notify.assert_not_called()
 
 
 @pytest.fixture
@@ -275,7 +308,7 @@ def test_a_delete_that_may_be_another_recordings_neither_deletes_nor_returns_the
 
 
 @pytest.mark.parametrize('case', ['no mark', 'removed by another merge', 'kept by a merge', 'sources of another merge'])
-def test_a_rolled_back_merge_hands_its_sources_back_otherwise(rolled_back, case):
+def test_a_rolled_back_merge_hands_its_sources_back_otherwise(rolled_back, left_edits, case):
     sources, rows, order, reconcile = rolled_back
     if case == 'removed by another merge':
         rows[MARK] = {'merge_target_job_id': 'job', 'sync_merged_into': 'other-card'}
@@ -284,6 +317,7 @@ def test_a_rolled_back_merge_hands_its_sources_back_otherwise(rolled_back, case)
     if case == 'sources of another merge':
         rows[MARK] = {'merge_target_job_id': 'job'}
         sources.update(a={'id': 'a', 'merge_job_id': 'new-job'}, b=None)
+        left_edits.add('b')  # That merge has not moved them yet.
     assert reconcile() == 'rolled_back'
     assert steps(order) == ['release'] and 'hold' not in order.release.call_args.kwargs
 
@@ -301,4 +335,4 @@ def test_the_version_before_this_one_reads_a_mark_with_the_jobs_id(deleted_by_ow
     store = StrictFirestore({MARK: dict(NAMED)})
     monkeypatch.undo()
     monkeypatch.setattr(conversation_tombstones, 'db', store)
-    assert coordinator._owner_deleted('owner', 'target')
+    assert conversation_tombstones.deleted_by_owner('owner', 'target')

@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 LAST_WRITE_SECONDS = 60
 AUDIO_WAIT = timedelta(seconds=HOLD_SECONDS + LAST_WRITE_SECONDS)
 AUDIO_WAIT_STEP = timedelta(seconds=30)
+HOLD_RECHECK = timedelta(hours=1)
 
 
 # ``held``: the sources stay claimed until a person decides. ``target_kept``: they are back, and a merged row was left.
@@ -89,6 +90,12 @@ def _wait_for_audio(job: dict) -> str:
     return 'waiting_for_audio'
 
 
+def _wait_for_hold(job: dict) -> str:
+    """The reconciler queues the clean-up again after the delay. A legal hold can last longer than its attempts."""
+    waiting = store.postpone_cleanup(job['job_id'], job['lease_epoch'], delay=HOLD_RECHECK)
+    return 'held' if waiting else 'fenced'
+
+
 async def run(job_id: str, generation: int | None = None) -> str:
     job = await run_blocking(db_executor, store.claim, job_id, generation=generation)
     if job is None:
@@ -131,6 +138,10 @@ async def run(job_id: str, generation: int | None = None) -> str:
         return 'recovery_pending'
     except conversation_merge_policy.UploadPending:
         return await run_blocking(db_executor, _wait_for_audio, job)
+    except legal_holds.LegalHoldActive:
+        if job.get('phase') != 'source_cleanup':
+            raise
+        return await run_blocking(db_executor, _wait_for_hold, job)
     finally:
         stop.set()
         await heartbeat
@@ -250,18 +261,9 @@ def clean_leftovers(job_id: str, *, firestore_client: Any = None) -> str:
     return merge_leftovers.clean(job_id, firestore_client=firestore_client)
 
 
-def _owner_deleted(owner: str, target: str) -> bool:
-    """The owner deleted this merged card. Another merge can remove it too, but its mark names the card that took it in."""
-    from database import conversation_tombstones
-
-    return conversation_tombstones.is_deleted(owner, target) and not conversation_tombstones.marked_by_merge(
-        owner, target
-    )
-
-
 def _delete_sources(job: dict, *, sealed: bool = False) -> None:
     """The owner deleted the merged card. Its sources hold the same speech and go with it."""
-    from database import conversations
+    from database import conversation_tombstones, conversations, review_journal_erasure
 
     owner, target = job['uid'], job['merge_target_id']
     for cid in job['conversation_ids']:
@@ -270,40 +272,34 @@ def _delete_sources(job: dict, *, sealed: bool = False) -> None:
         # Raw: the erasure of a source that an earlier try deleted can already have taken its transcript.
         source = conversations.get_conversation_raw_snapshot(owner, cid)
         if source is None:
+            # The lost worker may have stopped right after the row went, before its edits moved to the merged card.
+            # Before the seal another merge took it, and the edits are that merge's.
+            if sealed and review_journal_erasure.has_entries(owner, cid, client=conversations.db):
+                conversation_tombstones.accept_like_owner(owner, cid, voice_samples_too=None)
             continue
         bound = source.get('merge_job_id') == job['job_id']
         if sealed and not (bound and source.get('transcript_corrections_moved_to') == target):
             raise MergeLeaseLost('merge source binding changed; retain it')
         redirected = source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source
         if bound and not redirected:
-            _accept_owner_delete(owner, cid)
-
-
-def _accept_owner_delete(owner: str, cid: str) -> None:
-    """The delete a user's request makes, also under a legal hold: hidden now, erased by the runner."""
-    from database import conversation_tombstones
-    from database.legal_holds import LegalHoldActive
-
-    try:
-        conversation_tombstones.accept_deletion(owner, cid)
-    except LegalHoldActive:
-        conversation_tombstones.accept_deletion(owner, cid, legal_hold_deferred=True)
+            conversation_tombstones.accept_like_owner(owner, cid)
 
 
 def resume_source_cleanup(job: dict) -> bool:
     """Replay only sealed source cleanup: no transcription or paid notes call.
 
-    If the owner deleted the merged card meanwhile, its sources go with it.
+    If the owner deleted the merged card meanwhile, its sources go with it. Else a legal hold stops it here.
     """
-    from database import conversations, conversations_v3
+    from database import conversation_tombstones, conversations, conversations_v3, review_journal_erasure
     from utils.conversations import merge_conversations
     from utils.notification_dispatch import dispatch_merge_completed
 
     owner, target = job['uid'], job['merge_target_id']
     checkpoint(job['job_id'], job['lease_epoch'])
-    if _owner_deleted(owner, target):
+    if conversation_tombstones.deleted_by_owner(owner, target):
         _delete_sources(job, sealed=True)
         return True
+    legal_holds.assert_account_deletion_permitted(owner)
     survivor = conversations.get_conversation(owner, target)
     if not survivor or survivor.get('deleted'):
         raise MergeLeaseLost('merge survivor unavailable; retain remaining sources')
@@ -318,13 +314,17 @@ def resume_source_cleanup(job: dict) -> bool:
         conversations_v3.transfer_claims(owner, cards, survivor, resumed=True)
     for cid in job['conversation_ids']:
         checkpoint(job['job_id'], job['lease_epoch'])
+        legal_holds.assert_account_deletion_permitted(owner)
         source = conversations.get_conversation_raw_snapshot(owner, cid)
         if source is None:
+            # The lost worker may have stopped right after the row went.
+            review_journal_erasure.release_conversation(owner, cid, merged_into=target, client=conversations.db)
             continue
         if source.get('merge_job_id') != job['job_id'] or source.get('transcript_corrections_moved_to') != target:
             raise MergeLeaseLost('merge source binding changed; retain it')
         if source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source:
-            # The prior delivery already replaced this Go-bound source with its redirect.
+            # The prior delivery already replaced this Go-bound source with its redirect. It may have stopped right after.
+            review_journal_erasure.release_conversation(owner, cid, merged_into=target, client=conversations.db)
             continue
         if enforces_audio(job):
             claim = store.CleanupClaim(job['job_id'], job['lease_epoch'], target)
