@@ -510,5 +510,30 @@ class TestConversationMergeStampFailure:
         marker.assert_not_called()
 
 
+class TestPermanentSourceUnreadable:
+    async def test_permanent_unreadable_source_is_terminal_on_first_attempt(self):
+        from utils.other.playback_identity import PlaybackSourceUnreadable
+
+        conversation = {
+            'started_at': '2026-01-01T00:00:00+00:00',
+            'audio_files': [{'id': 'af1', 'chunk_timestamps': [100.0, 101.0]}],
+        }
+        payload = {'uid': 'u1', 'conversation_id': 'c1', 'fingerprint': 'fp1'}
+
+        def unreadable(*args, **kwargs):
+            raise PlaybackSourceUnreadable(['missing_blob'])
+
+        patches = TestConversationMergeStartedAtCoercion._patched(conversation, unreadable)
+        marker = MagicMock()
+        with ExitStack() as stack:
+            for patcher in patches:
+                stack.enter_context(patcher)
+            stack.enter_context(patch.object(routers_sync, 'mark_conversation_playback_unavailable', marker))
+            result = await routers_sync._run_conversation_merge_job(payload, task_retry_count=0)
+        assert result.status_code == 200
+        assert b'source_unreadable' in result.body
+        marker.assert_called_once_with('u1', 'c1', 'fp1', 'source_unreadable')
+
+
 if __name__ == '__main__':
     sys.exit(pytest.main([__file__, '-v']))

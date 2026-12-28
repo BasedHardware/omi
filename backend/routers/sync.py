@@ -12,7 +12,7 @@ from utils.conversations.media_disclosure import audio_allowed
 from utils import backfill_hours_cap
 from utils.sync import future_capture_request, minimal_redrive, playback_build, upload_response_attribution
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
-from utils.other.playback_identity import PlaybackSourceChanged
+from utils.other.playback_identity import PlaybackSourceChanged, PlaybackSourceUnreadable
 from utils.capture.coverage_endpoint import router as coverage_router
 from utils.capture import shared_receipt_http
 from utils.sync.owner_cancel_endpoint import router as owner_cancel_router
@@ -2662,6 +2662,44 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
             ):
                 return retry
             return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': 'chunks_missing'})
+        except PlaybackSourceUnreadable as e:
+            if e.permanent:
+                logger.error(
+                    'audio_merge_source_unreadable conv=%s file=%s reasons=%s',
+                    conversation_id,
+                    audio_file_id,
+                    ','.join(e.reasons),
+                )
+                if retry := await _mark_unavailable_or_defer(
+                    payload,
+                    task_retry_count,
+                    mark_playback_unavailable,
+                    uid,
+                    conversation_id,
+                    audio_file_id,
+                    'source_unreadable',
+                ):
+                    return retry
+                return JSONResponse(status_code=200, content={'status': 'unavailable', 'reason': 'source_unreadable'})
+            max_attempts = get_sync_tasks_max_attempts()
+            if task_retry_count >= max_attempts - 1:
+                logger.error(f'audio_merge_failed_final conv={conversation_id} file={audio_file_id}: {e}')
+                if retry := await _mark_unavailable_or_defer(
+                    payload,
+                    task_retry_count,
+                    mark_playback_unavailable,
+                    uid,
+                    conversation_id,
+                    audio_file_id,
+                    'merge_failed',
+                ):
+                    return retry
+                return JSONResponse(status_code=200, content={'status': 'failed_final'})
+            logger.warning(
+                f'audio_merge: attempt {task_retry_count + 1} failed conv={conversation_id} '
+                f'file={audio_file_id}, will retry: {e}'
+            )
+            return JSONResponse(status_code=500, content={'status': 'retry'})
         except Exception as e:
             if isinstance(e, DestructiveOperationInProgress):
                 deferred = await _defer_merge_for_destructive_operation(payload)
@@ -2952,6 +2990,42 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
             ):
                 return retry
             return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': 'chunks_missing'})
+        except PlaybackSourceUnreadable as e:
+            if e.permanent:
+                logger.error(
+                    'audio_merge_source_unreadable conversation artifact conv=%s reasons=%s',
+                    conversation_id,
+                    ','.join(e.reasons),
+                )
+                if retry := await _mark_unavailable_or_defer(
+                    payload,
+                    task_retry_count,
+                    mark_conversation_playback_unavailable,
+                    uid,
+                    conversation_id,
+                    fingerprint,
+                    'source_unreadable',
+                ):
+                    return retry
+                return JSONResponse(status_code=200, content={'status': 'unavailable', 'reason': 'source_unreadable'})
+            max_attempts = get_sync_tasks_max_attempts()
+            if task_retry_count >= max_attempts - 1:
+                logger.error(f'audio_merge_failed_final conversation artifact conv={conversation_id}: {e}')
+                if retry := await _mark_unavailable_or_defer(
+                    payload,
+                    task_retry_count,
+                    mark_conversation_playback_unavailable,
+                    uid,
+                    conversation_id,
+                    fingerprint,
+                    'merge_failed',
+                ):
+                    return retry
+                return JSONResponse(status_code=200, content={'status': 'failed_final'})
+            logger.warning(
+                f'audio_merge: conversation attempt {task_retry_count + 1} failed conv={conversation_id}, will retry: {e}'
+            )
+            return JSONResponse(status_code=500, content={'status': 'retry'})
         except Exception as e:
             if isinstance(e, DestructiveOperationInProgress):
                 deferred = await _defer_merge_for_destructive_operation(payload)

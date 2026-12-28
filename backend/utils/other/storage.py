@@ -37,7 +37,7 @@ from config import audio_archive
 from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
 from utils.other.audio_singleflight import coalesce_rebuild
 from utils.other.playback_cache import write_once, cached_manifest
-from utils.other.playback_identity import playback_manifest_recovery_enabled
+from utils.other.playback_identity import PlaybackSourceUnreadable, playback_manifest_recovery_enabled
 from config.repeat_work import playback_on_demand
 from utils.other.audio_archive_metrics import ARCHIVE_OBJECTS, ARCHIVE_BYTES
 from utils.other.audio_raw_read_metrics import log_failure
@@ -1442,12 +1442,22 @@ def download_and_decode_chunk_blob(
     """Download one stored chunk blob (single or batch) and decode/decrypt it by extension to PCM16."""
     if path.startswith(f'raw-live/{uid}/'):
         if not audio_archive.admitted(uid, 'READ'):
+            if on_failure:
+                on_failure('raw_archive_read_disabled')
             return None
         try:
             return read_pack(bucket, path, uid, download_kwargs, sample_rate, memo=raw_memo)
-        except Exception:
+        except Exception as error:
+            # Name the failure for the task verdict without including capture
+            # bytes or host detail. _read_pack logs its own decode metrics when
+            # it reaches the decoder; failures before that (route lookup,
+            # generation checks) previously vanished silently here.
+            logger.warning(
+                'audio_raw_read failed reason=raw_pack_unreadable exception_type=%s',
+                type(error).__name__,
+            )
             if on_failure:
-                on_failure('decode_failed')
+                on_failure(f'raw_pack_unreadable:{type(error).__name__}')
             return None
     projection_read = audio_archive.admitted(uid, 'READ') and path.startswith(f'chunks/{uid}/') and sample_rate == 16000
     metageneration = (
@@ -1565,7 +1575,7 @@ def download_and_decode_chunk_blob(
         return align_pcm16_frames(pcm_data, path)
     except Exception:
         if on_failure:
-            on_failure('decode_failed')
+            on_failure(failure_result)
         log_failure(failure_result, 'opus' if is_opus else 'pcm16')
         return None
 
@@ -1596,6 +1606,13 @@ def download_audio_chunks_and_merge(
     """
 
     bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
+
+    failure_records: list[tuple[str, str]] = []
+    failure_lock = threading.Lock()
+
+    def _record_failure(reason: str, path: str) -> None:
+        with failure_lock:
+            failure_records.append((reason, path))
 
     raw_memo = ReadMemo() if raw_memo is None and chunk_loader is None else raw_memo
     actual_chunks = (
@@ -1659,6 +1676,7 @@ def download_audio_chunks_and_merge(
                 if strict_sources or (entry.get('bucket') and path.startswith(f'raw-live/{uid}/'))
                 else None
             ),
+            on_failure=lambda reason, failed_path=path: _record_failure(reason, failed_path),
             raw_memo=raw_memo,
             **(
                 {'observed_generation': entry['generation']}
@@ -1681,6 +1699,7 @@ def download_audio_chunks_and_merge(
             'opus',
             'bin',
         ]
+        attempted_paths: list[str] = []
 
         for ext in extensions_to_try:
             chunk_path = f'chunks/{uid}/{conversation_id}/{formatted_timestamp}.{ext}'
@@ -1700,11 +1719,18 @@ def download_audio_chunks_and_merge(
             )
             if strict_sources and not entry:
                 continue
-            pcm_data = _download_and_decode_blob(entry.get('path', chunk_path))
+            path = entry.get('path', chunk_path)
+            attempted_paths.append(path)
+            pcm_data = _download_and_decode_blob(path)
             if pcm_data is not None:
                 return timestamp, pcm_data
 
         logger.warning(f"Warning: Chunk not found for timestamp {formatted_timestamp}")
+        if strict_sources:
+            with failure_lock:
+                named = any(path in attempted_paths for _, path in failure_records)
+            if not named:
+                _record_failure('chunk_not_found', formatted_timestamp)
         return (timestamp, None)
 
     chunk_results: Dict[float, bytes] = {}
@@ -1780,6 +1806,12 @@ def download_audio_chunks_and_merge(
                         failed_download = True
             except Exception as e:
                 failed_download = True
+                reason = (
+                    'fragment_incomplete'
+                    if 'incomplete sample coverage' in str(e)
+                    else f'download_error:{type(e).__name__}'
+                )
+                _record_failure(reason, str(key))
                 if kind == 'framed':
                     log_failure('other')
                 else:
@@ -1792,7 +1824,8 @@ def download_audio_chunks_and_merge(
                 break
 
     if strict_sources and failed_download:
-        raise RuntimeError('stamped playback source could not be read')
+        reasons = [reason for reason, _path in failure_records] or ['unknown']
+        raise PlaybackSourceUnreadable(reasons)
 
     # Merge chunks
     merged_data = bytearray()

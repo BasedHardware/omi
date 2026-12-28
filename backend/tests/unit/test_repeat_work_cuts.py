@@ -571,3 +571,54 @@ def test_inline_requests_share_one_build_with_only_playback_flag(monkeypatch):
         finish.set()
         assert first.result() == second.result() == 'same-source'
     counter.assert_called_once()
+
+
+def test_cut_raw_fragment_carries_integer_sample_offset_and_slices_at_boundary():
+    from utils.other import raw_audio_read
+
+    start = 1798154828.7540936
+    end = 1798154829.8540936
+    raw_pack = {
+        'timestamp': start,
+        'path': 'raw-live/u/c/pack.bin.enc',
+        'generation': 1,
+        'size': 35232,
+        'is_batch': False,
+        'span': {'start': start, 'samples': 17600, 'sample_rate': 16000},
+        'raw_end': end,
+    }
+    covered_chunk = {
+        'timestamp': start,
+        'path': 'chunks/u/c/1798154828.754.batch.enc',
+        'span': {'start': start, 'samples': 17600, 'sample_rate': 16000},
+    }
+    fragments = raw_audio_read.uncovered_raw_packs([raw_pack], [covered_chunk])
+    assert len(fragments) == 1
+    fragment = fragments[0]
+    assert fragment['span']['samples'] == 1
+    assert fragment['raw_offset_samples'] == 17599
+    assert fragment['raw_source_start'] == start
+    assert raw_audio_read.select_raw_pcm(bytes(35200), fragment, 16000) == bytes(2)
+
+
+def test_stamped_unreadable_source_names_reason_and_is_permanent(monkeypatch):
+    from utils.other import storage
+    from utils.other.playback_identity import PlaybackSourceUnreadable
+
+    def missing(bucket, path, uid, sample_rate, *, on_failure=None, **kwargs):
+        if on_failure:
+            on_failure('missing_blob')
+        return None
+
+    monkeypatch.setattr(storage, 'download_and_decode_chunk_blob', missing)
+    monkeypatch.setattr(storage.audio_archive, 'admitted', lambda *_: False)
+    bucket = Mock()
+    client = Mock()
+    client.bucket.return_value = bucket
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
+    listing = [dict(path='chunks/u/c/1000.000.bin', timestamp=1000.0, generation='7', size=32)]
+    with pytest.raises(PlaybackSourceUnreadable) as raised:
+        storage.download_audio_chunks_and_merge('u', 'c', [1000.0], listed_chunks=listing, strict_sources=True)
+    assert raised.value.reasons == ('missing_blob',)
+    assert raised.value.permanent is True
+    assert 'missing_blob' in str(raised.value)
