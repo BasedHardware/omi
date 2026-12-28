@@ -34,12 +34,12 @@ var (
 	ErrScanBudget = errors.New("filtered conversation count exceeds scan budget")
 )
 
-// TranscriptUnavailable carries only the permitted projection of a visible conversation.
-type TranscriptUnavailable struct {
+// TranscriptUnavailableError carries only the permitted projection of a visible conversation.
+type TranscriptUnavailableError struct {
 	Preview json.RawMessage
 }
 
-func (TranscriptUnavailable) Error() string { return "transcript unavailable" }
+func (TranscriptUnavailableError) Error() string { return "transcript unavailable" }
 
 // DetailQuery is a request for one owner conversation.
 type DetailQuery struct {
@@ -214,7 +214,7 @@ func Reasons() []apix.Reason {
 }
 
 func responseError(err error) error {
-	var unavailableTranscript TranscriptUnavailable
+	var unavailableTranscript TranscriptUnavailableError
 	switch {
 	case errors.Is(err, ErrPrivate):
 		return &apix.Error{Status: 404, Reason: private, Detail: "Conversation is private"}

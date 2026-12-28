@@ -516,8 +516,8 @@ func TestDetailUnreadableMultipart(t *testing.T) {
 			continue
 		}
 		var failure struct {
-			Detail       string
-			Conversation map[string]json.RawMessage
+			Detail       string                     `json:"detail"`
+			Conversation map[string]json.RawMessage `json:"conversation"`
 		}
 		if res.Code != http.StatusServiceUnavailable || json.Unmarshal(res.Body.Bytes(), &failure) != nil || failure.Detail != "transcript_unavailable" {
 			t.Errorf("missing part: %d %s", res.Code, res.Body)

@@ -1194,7 +1194,10 @@ A client that sends `X-Omi-Transcript-Preview: 1` can also receive a `conversati
 `finished_at`, `source`, `status`, `discarded`, `structured` and `apps_results`. Both `transcript_segments`
 and `transcript_segments_compressed` are absent. Display this preview read-only, never cache it or
 replace a full copy, and retry the same read for the transcript. Without a preview, keep the retry
-available. Timeouts, deleted rows and access refusals retain their existing responses.
+available. For a recording-backed note, every recording must confirm its claim and the claims
+must cover the card, allowing pauses between recordings. A deletion outside the card does not
+block it. Any overlapping deletion, withheld or uncertain source, or unverified merge origin
+leaves only the error code. Timeouts, deleted rows and access refusals retain their existing responses.
 
 When Firestore rejects the speaker-retraction source update of a delete for document size, retraction retries in a fresh transaction that requires the existing deletion tombstone and leaves the source for the hard-delete cascade. The tombstone already fences speaker publication.
 

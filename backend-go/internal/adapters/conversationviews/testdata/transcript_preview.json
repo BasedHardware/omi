@@ -16,5 +16,9 @@
   {"name": "missing merge origin", "preview": false, "card": {"external_data": {"merge_metadata": {"source_conversation_ids": ["original"]}}}, "docs": {}, "markers": []},
   {"name": "marked merge origin", "preview": false, "card": {"external_data": {"merge_metadata": {"source_conversation_ids": ["original"]}}}, "docs": {"original": {"deleted": false}}, "markers": ["original"]},
   {"name": "marked recording donor", "preview": false, "card": {"v3_recording_ids": ["r"]}, "docs": {"r": {"recording": true, "claims": [{"conversation_id": "visible", "start": "2026-01-01T00:00:00Z", "end": "2026-01-01T00:00:10Z"}], "sync_merged_from": ["original"]}}, "markers": ["original"]},
-  {"name": "marked sync donor", "preview": false, "card": {"sync_merged_from": ["original"]}, "docs": {}, "markers": ["original"]}
+  {"name": "marked sync donor", "preview": false, "card": {"sync_merged_from": ["original"]}, "docs": {}, "markers": ["original"]},
+  {"name": "checked merge origin", "preview": true, "card": {"external_data": {"merge_metadata": {"source_conversation_ids": ["original"]}}}, "docs": {"original": {"deleted": false}}, "markers": []},
+  {"name": "deleted earlier origin", "preview": false, "card": {"external_data": {"merge_metadata": {"source_conversation_ids": ["original"], "earlier_source_ids": ["earlier"]}}}, "docs": {"original": {"deleted": false}, "earlier": {"deleted": true}}, "markers": []},
+  {"name": "unreadable neighbour", "preview": false, "card": {"v3_recording_ids": ["r"]}, "docs": {"r": {"recording": true, "claims": [{"conversation_id": "visible", "start": "2026-01-01T00:00:00Z", "end": "2026-01-01T00:00:10Z"}, {"conversation_id": "other"}]}}, "markers": []},
+  {"name": "wrong card owner", "preview": false, "card": {"owner_uid": "other"}, "docs": {}, "markers": []}
 ]

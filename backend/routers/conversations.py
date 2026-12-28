@@ -379,7 +379,7 @@ def _get_valid_conversation_by_id(
     conversation = conversations_db.get_conversation(
         uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID
     )
-    return _validate_conversation(
+    conversation = _validate_conversation_access(
         uid,
         conversation_id,
         conversation,
@@ -388,8 +388,17 @@ def _get_valid_conversation_by_id(
         allow_hidden_history=allow_hidden_history,
     )
 
+    if follow_sync_bridge:
+        card = read_card(uid, conversation['id'], conversation).view
+        if card is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        if card is not conversation:
+            _assert_detail_visible(conversation, None)
+            return card
+    return conversation
 
-def _validate_conversation(
+
+def _validate_conversation_access(
     uid: str,
     conversation_id: str,
     conversation: dict | None,
@@ -435,13 +444,6 @@ def _validate_conversation(
     if not allow_recording and not allow_hidden_history:
         history_gate.require_readable(uid, conversation)
 
-    if follow_sync_bridge:
-        card = read_card(uid, conversation['id'], conversation).view
-        if card is None:
-            raise HTTPException(status_code=404, detail="Conversation not found")
-        if card is not conversation:
-            _assert_detail_visible(conversation, None)
-            return card
     return conversation
 
 
@@ -2386,12 +2388,12 @@ def get_conversation_by_id(
         raw.pop('transcript_segments', None)
         raw.pop('transcript_segments_compressed', None)
         prepared = conversations_db.prepare_conversation_for_read(raw, uid)
-        visible = _validate_conversation(uid, conversation_id, prepared, follow_sync_bridge=True)
+        visible = _validate_conversation_access(uid, conversation_id, prepared, follow_sync_bridge=True)
         _assert_detail_request(visible, source, include_discarded)
         if (
             request is None
             or request.headers.get('X-Omi-Transcript-Preview') != '1'
-            or isinstance(visible, media_disclosure.IntervalView)
+            or not media_disclosure.preview_allowed(uid, conversation_id, visible)
         ):
             # Older clients may log error bodies. A cut card cannot disclose the original note.
             raise HTTPException(status_code=503, detail='transcript_unavailable') from None
