@@ -34,7 +34,7 @@ import logging
 import os
 from typing import Any, Dict, Iterable, List, Optional, Protocol, Tuple, cast, overload
 from database import chat_edits
-from database.dream_dirty import after_write
+from database.dream_dirty import after_write, notify
 from google.api_core.exceptions import (
     DeadlineExceeded as FirestoreDeadlineExceeded,
     GoogleAPICallError,
@@ -1144,12 +1144,15 @@ def _remove(uid: str, ids: list[str]) -> int:
     refs = [user.collection('action_items').document(i) for i in ids]
 
     count = 0
+    deleted_ids: list[str] = []
 
     def write(tx):
-        nonlocal count
+        nonlocal count, deleted_ids
         rows = {snap.id: typed_doc(snap) for snap in db.get_all(refs, transaction=tx) if snap.exists}
         # A commit whose reply was lost can leave a retry with no rows.
         count = max(count, len(rows))
+        if rows:
+            deleted_ids = list(rows)
         grouped: dict[str, dict] = {}
         for task_id, row in rows.items():
             if cid := row.get('conversation_id'):
@@ -1202,6 +1205,8 @@ def _remove(uid: str, ids: list[str]) -> int:
         return count
     for i in ids:
         _purge_proactivity_source(uid, i)
+    if deleted_ids:
+        notify(uid, [('action_items', i) for i in deleted_ids])
     if count:
         bump_action_items_list_version(uid)
     return count
@@ -1712,9 +1717,10 @@ class FirestoreActionItems:
         self._document_write(action_item_ref, 'delete')
         self._post_commit(lambda: _purge_proactivity_source(uid, action_item_id))
         self._post_commit(lambda: bump_action_items_list_version(uid))
+        self._post_commit(lambda: notify(uid, [('action_items', action_item_id)]))
         return True
 
-    def delete_documents(self, action_item_ids: List[str]) -> List[str]:
+    def delete_documents(self, action_item_ids: List[str], *, notify_dream: bool = True) -> List[str]:
         uid = self.space_id
         '\n        Delete multiple action items by id, chunking into 500-op Firestore batches.\n\n        Skips per-id existence reads: batch.delete() is a no-op for missing\n        docs, and downstream vector + FCM cleanup are both idempotent for\n        unknown ids.\n        '
         if not action_item_ids:
@@ -1723,16 +1729,20 @@ class FirestoreActionItems:
         user_ref = self.client.collection('users').document(uid)
         action_items_ref = user_ref.collection(action_items_collection)
         batch = self._batch()
-        count = 0
+        batch_ids: List[str] = []
         for item_id in action_item_ids:
             self._transaction_write(batch, 'delete', action_items_ref.document(item_id))
-            count += 1
-            if count >= 499:
+            batch_ids.append(item_id)
+            if len(batch_ids) >= 499:
                 self._commit_batch(batch)
+                if notify_dream:
+                    self._post_commit(lambda ids=list(batch_ids): notify(uid, [('action_items', i) for i in ids]))
                 batch = self._batch()
-                count = 0
-        if count > 0:
+                batch_ids = []
+        if batch_ids:
             self._commit_batch(batch)
+            if notify_dream:
+                self._post_commit(lambda ids=list(batch_ids): notify(uid, [('action_items', i) for i in ids]))
         for item_id in action_item_ids:
             self._post_commit(lambda item_id=item_id: _purge_proactivity_source(uid, item_id))
         self._post_commit(lambda: bump_action_items_list_version(uid))
@@ -1750,20 +1760,22 @@ class FirestoreActionItems:
             docs = list(docs)
             self._check_bulk_transaction_budget(len(docs))
         batch = self._batch()
-        count = 0
+        batch_ids: List[str] = []
         total = 0
         removed_ids = []
         for doc in docs:
             self._transaction_write(batch, 'delete', doc.reference)
             removed_ids.append(doc.id)
-            count += 1
+            batch_ids.append(doc.id)
             total += 1
-            if count >= 499:
+            if len(batch_ids) >= 499:
                 self._commit_batch(batch)
+                self._post_commit(lambda ids=list(batch_ids): notify(uid, [('action_items', i) for i in ids]))
                 batch = self._batch()
-                count = 0
-        if count > 0:
+                batch_ids = []
+        if batch_ids:
             self._commit_batch(batch)
+            self._post_commit(lambda ids=list(batch_ids): notify(uid, [('action_items', i) for i in ids]))
         for item_id in removed_ids:
             self._post_commit(lambda item_id=item_id: _purge_proactivity_source(uid, item_id))
         if total > 0:
@@ -1784,7 +1796,7 @@ class FirestoreActionItems:
             .where(filter=FieldFilter('conversation_id', '==', conversation_id))
         )
         batch = self._batch()
-        count = 0
+        batch_ids: List[str] = []
         total = 0
         removed_ids = []
         now = datetime.now(timezone.utc)
@@ -1806,14 +1818,16 @@ class FirestoreActionItems:
                 },
             )
             removed_ids.append(doc.id)
-            count += 1
+            batch_ids.append(doc.id)
             total += 1
-            if count >= 499:
+            if len(batch_ids) >= 499:
                 self._commit_batch(batch)
+                self._post_commit(lambda ids=list(batch_ids): notify(uid, [('action_items', i) for i in ids]))
                 batch = self._batch()
-                count = 0
-        if count > 0:
+                batch_ids = []
+        if batch_ids:
             self._commit_batch(batch)
+            self._post_commit(lambda ids=list(batch_ids): notify(uid, [('action_items', i) for i in ids]))
         for item_id in removed_ids:
             self._post_commit(lambda item_id=item_id: _purge_proactivity_source(uid, item_id))
         if total > 0:
@@ -2165,7 +2179,7 @@ class FirestoreActionItems:
             raise ValueError('purge must belong to this space')
         owner = self.client.collection('users').document(space_id)
         refs = list(owner.collection(action_items_collection).stream())
-        self.delete_documents([row.id for row in refs])
+        self.delete_documents([row.id for row in refs], notify_dream=False)
         count = len(refs)
         for receipt in owner.collection('port_mutations').stream():
             if (receipt.to_dict() or {}).get('entity') == 'action_items':
@@ -2203,6 +2217,7 @@ class FirestoreActionItems:
         if operation == 'delete':
             self._transaction_write(self.transaction, operation, ref)
             self._post_commit(lambda: _purge_proactivity_source(self.space_id, action_item_id))
+            self._post_commit(lambda: notify(self.space_id, [('action_items', action_item_id)]))
             return
         self._transaction_write(
             self.transaction,
