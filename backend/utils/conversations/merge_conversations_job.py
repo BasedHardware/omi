@@ -285,11 +285,20 @@ def _accept_owner_delete(owner: str, cid: str, target: str) -> None:
     It covers what the delete of the merged card covers. Where that is not known, only the conversation goes.
     """
     from database import conversation_tombstones
-    from database.legal_holds import LegalHoldActive
 
     scope = conversation_tombstones.owner_scope(owner, target)
     if scope is None:
         logger.warning('event=conversation_merge outcome=source_delete_scope_unknown')
+    _accept_as_far(owner, cid, target, scope)
+    # A repeated delete can have widened the card's record meanwhile, and looked at this source too early.
+    if (now := conversation_tombstones.owner_scope(owner, target)) not in (scope, None):
+        _accept_as_far(owner, cid, target, now)
+
+
+def _accept_as_far(owner: str, cid: str, target: str, scope: Any) -> None:
+    from database import conversation_tombstones
+    from database.legal_holds import LegalHoldActive
+
     covers: dict[str, Any] = {
         'owes': scope or conversation_tombstones.DeleteScope.CONVERSATION,
         'follows': () if scope else (target,),  # Its record is all that the source's record can say then.
