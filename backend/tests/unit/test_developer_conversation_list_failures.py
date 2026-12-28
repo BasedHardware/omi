@@ -93,8 +93,10 @@ def test_offset_marker_deadlines_retain_operation_and_counter(page, capsys, oper
     rpc.side_effect = DeadlineExceeded('private-error')
     counter = CONVERSATION_LIST_503.labels(route=PATH, reason='marker_read')
     before = counter._value.get()
-    event = _failure(page.client.get(PATH, params={'limit': limit, 'offset': 325}), capsys)
-    assert rpc.call_count == 2
+    response = page.client.get(PATH, params={'limit': limit, 'offset': 325})
+    event = _failure(response, capsys)
+    assert response.headers['Retry-After'] == '60'
+    assert [call.kwargs['timeout'] for call in rpc.call_args_list] == [2, 2]
     assert counter._value.get() == before + 1
     assert event['operation'] == f'marker_{operation}' and event['marker_attempt'] == 2
     assert event['first_marker_timeout'] == operation
@@ -103,10 +105,10 @@ def test_offset_marker_deadlines_retain_operation_and_counter(page, capsys, oper
     assert event['limit'] == limit and event['paging'] == 'offset' and event['transcript'] is False
 
 
-def test_later_cursor_batch_failure_withholds_page(page, capsys):
+def test_later_cursor_batch_timeout_without_visible_prefix_withholds_page(page, capsys):
     page.cards.stream.return_value = [SimpleNamespace(id=str(i), update_time=None, to_dict=_row) for i in range(40)]
     error = DeadlineExceeded('private-error')
-    page.query.side_effect = [[SimpleNamespace(id='0')], error, error]
+    page.query.side_effect = [[SimpleNamespace(id=str(i)) for i in range(30)], error, error]
     cursor = conversation_list_cursor_after(
         'private-owner', {'id': 'private-position', 'created_at': CREATED}, cursor_kind='developer_conversations'
     )
@@ -114,6 +116,46 @@ def test_later_cursor_batch_failure_withholds_page(page, capsys):
     assert event['paging'] == 'cursor' and event['limit'] == 200 and cursor not in json.dumps(event)
     assert event['operation'] == 'marker_query' and event['checked_before_failure'] == 30
     assert event['marker_attempt'] == 2 and event['reason'] == 'firestore_deadline'
+
+
+@pytest.mark.parametrize('paging', ['cursor', 'offset'])
+def test_later_marker_timeout_resumes_before_first_unchecked_card(page, paging):
+    docs = [SimpleNamespace(id=str(i), update_time=None, to_dict=_row) for i in range(40)]
+    page.cards.stream.side_effect = [docs, docs[30:]]
+    page.cards.document.side_effect = lambda key: key
+    error = DeadlineExceeded('private-error')
+    # Hide 0 in the initial check and 1 during disclosure. Group two is
+    # unreadable until the next request, where 30 turns out to be deleted.
+    page.query.side_effect = [
+        [SimpleNamespace(id='0')],
+        error,
+        error,
+        [SimpleNamespace(id='1')],
+        [SimpleNamespace(id='30')],
+    ]
+    page.store.get_all.return_value = [SimpleNamespace(id=str(i), exists=False) for i in range(31, 40)]
+    cursor = conversation_list_cursor_after(
+        'private-owner', {'id': 'private-position', 'created_at': CREATED}, cursor_kind='developer_conversations'
+    )
+    params = {'cursor': cursor} if paging == 'cursor' else {'offset': 325}
+    response = page.client.get(PATH, params={'limit': 200, **params})
+    assert response.status_code == 200, response.text
+    assert [row['id'] for row in response.json()] == [str(i) for i in range(2, 30)]
+    assert response.headers['X-Omi-List-Truncated'] == response.headers['X-Omi-Has-More'] == 'true'
+    assert 'X-Omi-Next-Offset' not in response.headers
+    following = page.client.get(PATH, params={'limit': 200, 'cursor': response.headers['X-Omi-Next-Cursor']})
+    assert following.status_code == 200, following.text
+    assert page.cards.start_after.call_args.args[0]['__name__'] == '29'
+    assert [row['id'] for row in following.json()] == [str(i) for i in range(31, 40)]
+    assert 'X-Omi-List-Truncated' not in following.headers
+
+
+def test_checked_prefix_still_fails_closed_on_disclosure_timeout(page, capsys):
+    page.cards.stream.return_value = [SimpleNamespace(id=str(i), update_time=None, to_dict=_row) for i in range(40)]
+    error = DeadlineExceeded('private-error')
+    page.query.side_effect = [[], error, error, error, error]
+    event = _failure(page.client.get(PATH, params={'limit': 200}), capsys)
+    assert event['operation'] == 'marker_query' and event['disclosure_markers']
 
 
 def test_retry_document_charge_fails_before_second_query(page, monkeypatch, capsys):

@@ -1676,7 +1676,6 @@ def get_conversations(
                         "folder_id",
                         *transcribing_hold.READ_FIELDS,
                     ],
-                    marker_timeout_limit=budget.remaining_seconds if budget is not None else None,
                     **budget_kwargs,
                 )
             except ToolExecutionError as exc:
