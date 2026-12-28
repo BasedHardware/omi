@@ -878,13 +878,12 @@ def test_real_cli_missing_mount_exits_successfully(mercury, tmp_path):
 
 
 def test_successful_cloudrun_job_surfaces_mercury_skip(mercury, monkeypatch, capsys):
-    import subprocess
     from types import SimpleNamespace
 
     entry = load('cloudrun_entry')
     monkeypatch.setattr(
-        subprocess,
-        'run',
+        entry,
+        '_run_producer',
         lambda *a, **kw: SimpleNamespace(
             returncode=0,
             stdout='done',
