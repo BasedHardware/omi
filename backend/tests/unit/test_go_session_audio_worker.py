@@ -268,7 +268,7 @@ def test_usd_stop_waits_for_sigterm_only_in_deployment(monkeypatch, trial):
             meter_storage=lambda: None, wait_seconds=lambda: 0, exhausted=lambda: True
         ),
     )
-    monkeypatch.setattr(worker.sys, 'argv', ['worker', '--trial'] if trial else ['worker'])
+    monkeypatch.setenv('GO_BATCH_AUDIO_SAVER_TRIAL', 'true' if trial else '')
     monkeypatch.setenv('GO_BATCH_AUDIO_SAVER_REPLICAS', '1')
 
     def idle(delay):

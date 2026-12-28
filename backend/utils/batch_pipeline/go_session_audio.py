@@ -55,7 +55,7 @@ from utils.sync.stage import current_stage
 
 logger = logging.getLogger(__name__)
 
-CHECKED = Counter('omi_go_audio_saver_checked', 'New playback files read back by the saver.', ['outcome'])
+CHECKED = Counter('omi_go_session_audio_checked', 'New playback files read back by the saver.', ['outcome'])
 PIECES = Counter(
     'omi_go_session_audio_chunks_total',
     'Transcribed Go Batch pieces by what a save did with their playable audio; stored is one object written',

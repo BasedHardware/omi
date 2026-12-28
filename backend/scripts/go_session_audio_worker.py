@@ -169,7 +169,7 @@ def run(stop: Event, budget: Budget, parallel: int = 1, *, stop_saves=0, check_s
 def main():
     stopped = Event()
     stop_saves = int(os.environ.get('GO_BATCH_AUDIO_SAVER_STOP_SAVES') or 0)
-    trial = '--trial' in sys.argv[1:]
+    trial = os.environ.get('GO_BATCH_AUDIO_SAVER_TRIAL') == 'true'
     armed = Event()
 
     def terminate(*_):

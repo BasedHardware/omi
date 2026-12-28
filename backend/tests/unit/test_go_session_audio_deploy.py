@@ -43,7 +43,7 @@ def test_a_trial_is_one_pod_that_nothing_starts_again():
     pod = spec['template']['spec']
     assert pod.pop('restartPolicy') == 'Never'
     pod['containers'][0]['env'].remove({'name': 'GO_BATCH_AUDIO_SAVER_STOP_USD', 'value': '2'})
-    assert pod['containers'][0].pop('args') == ['--trial']
+    pod['containers'][0]['env'].remove({'name': 'GO_BATCH_AUDIO_SAVER_TRIAL', 'value': 'true'})
     assert pod['containers'][0]['command'] == ['python', 'scripts/go_session_audio_worker.py']
     deployment = documents(*ENABLE)['Deployment', NAME]['spec']['template']['spec']
     assert pod == deployment

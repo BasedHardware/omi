@@ -79,9 +79,6 @@ spec:
         - name: saver
           image: "{{ required "image.repository required" .Values.image.repository }}@{{ required "image.digest required" .Values.image.digest }}"
           command: [python, scripts/go_session_audio_worker.py]
-          {{- if $s.stopUsd }}
-          args: [--trial]
-          {{- end }}
           ports: [{name: metrics, containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /metrics, port: metrics}
@@ -104,6 +101,7 @@ spec:
             - {name: GO_BATCH_AUDIO_SAVER_CHECK_SHARE, value: {{ $s.checkShare | quote }}}
             {{- with $s.stopUsd }}
             - {name: GO_BATCH_AUDIO_SAVER_STOP_USD, value: {{ . | quote }}}
+            - {name: GO_BATCH_AUDIO_SAVER_TRIAL, value: "true"}
             {{- end }}
             - name: GO_BATCH_AUDIO_SAVER_KEY
               valueFrom:

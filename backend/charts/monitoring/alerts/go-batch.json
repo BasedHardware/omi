@@ -1660,7 +1660,7 @@
       "threshold": "Any pod reports a cost or read-back stop.",
       "user_impact": "Recordings may stay without playback until the saver resumes.",
       "scope": "Excludes the planned file count stop.",
-      "verification": "Inspect omi_go_audio_saver_stopped by pod and reason and omi_go_audio_saver_checked_total by outcome.",
+      "verification": "Inspect omi_go_audio_saver_stopped by pod and reason and omi_go_session_audio_checked_total by outcome.",
       "safe_next_action": "Check the stop reason and save errors. Follow the standalone saver stop steps in batch-runtime-ramp.md. Do not restart a pod to reset a limit.",
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
     },
