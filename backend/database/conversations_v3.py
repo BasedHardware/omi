@@ -4137,7 +4137,12 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
             if row.get('deleted'):
                 raise Conflict('merge_recording_unavailable')
         stored_rows = {cid: snap.to_dict() or {} for cid, snap in source_rows}
-        parts = [{**row, **{key: stored_rows[row['id']].get(key) for key in MARKS_BESIDE}} for row in sources]
+        # A resumed merge took some over before. They can lack what the target was cleaned of since.
+        parts = [
+            {**row, **{key: stored_rows[row['id']].get(key) for key in MARKS_BESIDE}}
+            for row in sources
+            if stored_rows[row['id']].get('v3_claims_transferred_to') != target['id']
+        ]
         markers = client.collection('users').document(uid).collection('deleted_conversations')
         merged = {**target_row, 'id': target['id']}
         marks = merged_marks(tx, uid, markers, merged, parts, {rid: snap.to_dict() or {} for rid, snap in records})

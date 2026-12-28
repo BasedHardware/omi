@@ -703,6 +703,29 @@ def three(world, **extra):
     )
 
 
+async def test_a_deletion_a_minute_later_does_not_vouch_for_the_old_title(world):
+    """It only marks the conversation as compared. The title is as old as before, and the next deletion lies inside."""
+    near = (163, 200, 'boats and harbours and sails were what this one was about')
+    own = [('live', 50, 95, OWN), ('mac', 101, 103, MORE)]
+    world.store(
+        [
+            recording('live', (0, 50, GONE), (50, 95, OWN), near),
+            recording('mac', (20, 21, 'well'), (101, 103, MORE), device='mac'),
+        ],
+        [
+            conversation('gone', 0, 50, [('live', 0, 50, GONE)]),
+            conversation(
+                'kept', 40, 103, own, title='Striped animals', claims={'live': [(50, 95)], 'mac': [(40, 103)]}
+            ),
+            conversation('near', near[0], near[1], [('live', *near)]),
+        ],
+    )
+    world.delete('near')
+    assert world.cards['kept'][CLEAN_OF] == ['near'] and world.shown()[0] == 'Striped animals'
+    world.delete('gone')
+    assert world.shown() == ('', '') and world.cards['kept']['v3_process_pending']
+
+
 @pytest.mark.parametrize('notes_between', [True, False])
 async def test_two_deletions_one_after_the_other(world, notes_between):
     three(world)
@@ -897,6 +920,24 @@ async def test_a_merged_conversation_stops_being_clean_with_a_source_that_is_not
     store.transfer_claims('u', [second], first, firestore_client=client)
     assert client.rows[path('conversations', 'first')][CLEAN_OF] == []
     assert CLEANED_AT not in client.rows[path('conversations', 'first')]
+
+
+@pytest.mark.parametrize('taken, clean', [(True, ['gone']), (False, [])])
+async def test_a_resumed_merge_leaves_what_the_merged_conversation_was_cleaned_of_since(world, taken, clean):
+    """The worker was lost after the transfer. The deletion came next: it cleans the merged one, not its sources."""
+    first, second = conversation('first', 10, 50, [('live', 10, 50, OWN)]), conversation('second', 60, 90, [])
+    world.store([recording('live', (10, 50, OWN))], [first, second])
+    world.cards.update(first=first, second=second)
+    client = world.firestore()
+    merged = client.rows[path('conversations', 'merged')] = {'v3_derived': True, 'v3_recording_ids': ['live']}
+    if taken:
+        store.transfer_claims('u', [first, second], {'id': 'merged'}, firestore_client=client)
+    merged = client.rows[path('conversations', 'merged')]
+    merged.update({CLEAN_OF: ['gone'], CLEANED_AT: at(0)})
+    spans = [{'conversation_id': 'gone', 'start': at(30), 'end': at(40)}]
+    client.rows[path('conversations', 'live')]['deleted_spans'] = spans
+    store.transfer_claims('u', [first, second], {'id': 'merged'}, resumed=True, firestore_client=client)
+    assert client.rows[path('conversations', 'merged')][CLEAN_OF] == clean
 
 
 @pytest.mark.parametrize('title', [None, f'The {SECRET}'])
@@ -1430,6 +1471,26 @@ async def test_first_notes_are_no_rewrite(world):
     world.delete('gone')
     card = world.cards['kept']
     assert card['v3_process_pending'] and policy.REWRITE_WAS_QUIET not in card and not card.get('v3_quiet_repair')
+
+
+@pytest.mark.parametrize('opened', [False, True], ids=['late speech joined', 'its page was opened first'])
+async def test_a_first_pass_that_is_still_owed_makes_tasks_and_memories(world, opened):
+    """A rewrite is notes only. This pass is no rewrite, though the conversation has a summary already."""
+    beside_each_other(world, 'before', shared=True, v3_process_pending=True, summary_covers_through=None)
+    client = world.firestore()
+    if opened:
+        client.rows[path('conversations', 'kept')].update(v3_notes_written=False, structured={'title': ''})
+        until = datetime.now(timezone.utc) + timedelta(minutes=5)
+        client.rows['users', 'u', leases.LEASE_COLLECTION, 'summary-kept'] = {'token': 'token', 'until': until}
+        notes, covers = {'title': 'On opening', 'overview': OWN, 'sections': []}, world.cards['kept']['finished_at']
+        writers.store_summary('u', 'kept', 'token', None, notes, covers, firestore_client=client)
+        apply_field_deletes(client)
+        world.reload(client)
+    assert world.cards['kept']['v3_notes_written'] and world.cards['kept']['v3_process_pending']
+    world.delete('gone', client=client)
+    card = world.cards['kept']
+    assert card['v3_process_pending'] and world.shown() == ('', '')
+    assert policy.REWRITE_WAS_QUIET not in card and not card.get('v3_quiet_repair')
 
 
 async def test_a_delivery_still_owed_waits_for_the_new_notes(world, stored_notes):
