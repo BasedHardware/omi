@@ -387,6 +387,7 @@ def test_non_cascade_delete_purges_prompt_evidence_and_primary_audio_after_inten
         'released_audio_purge_paused': lambda: True,
         'delete_vector': MagicMock(),
         'delete_transcript_chunk_vectors': MagicMock(),
+        '_cancel_unsourced_reminders': MagicMock(),
         'record_product_event': MagicMock(),
         'conversations_db': SimpleNamespace(
             get_conversation_raw_snapshot=lambda uid, cid, **kw: store.rows.get(f'users/{uid}/conversations/{cid}')
@@ -500,6 +501,7 @@ def test_user_delete_records_intent_before_retraction_and_cleanup(store, failure
         'delete_conversation_screen_frames': cleanup,
         'delete_conversation_and_frame_evidence': hard_delete,
         'action_items_db': MagicMock(get_action_items_by_conversation=MagicMock(return_value=[])),
+        '_cancel_unsourced_reminders': MagicMock(),
         'delete_privacy_conversation_audio': MagicMock(),
         'released_audio_purge_paused': lambda: True,
         'delete_owner_prompt_embedding_cache': MagicMock(),

@@ -73,6 +73,7 @@ def real_sync(world, monkeypatch):
             world.store.rows[task_path(task_id)]['sync_requested'] = True
 
     monkeypatch.setattr(task_sync, 'run_blocking', blocking)
+    monkeypatch.setattr('database.conversation_markers.deleted_ids', lambda *args, **kwargs: set())
     monkeypatch.setattr(task_sync.users_db, 'get_default_task_integration', lambda uid: 'todoist')
     monkeypatch.setattr(task_sync.users_db, 'get_task_integration', lambda *args: {'connected': True})
     monkeypatch.setattr(

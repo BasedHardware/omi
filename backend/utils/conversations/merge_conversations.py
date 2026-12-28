@@ -31,6 +31,7 @@ from google.api_core import exceptions as google_exceptions
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
 from database import conversation_tombstones, conversations_v3_backfill_runs, merged_sources, recording_cuts
+from database.conversation_tombstones import DeleteScope
 from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
@@ -1195,6 +1196,16 @@ def _delete_conversation_tasks(uid: str, conversation_id: str, merged_into: Opti
     _forget_deleted_tasks(uid, conversation_id, items)
 
 
+def _cancel_kept_task_reminders(uid: str, conversation_id: str) -> None:
+    """No list shows the tasks of a deleted conversation, so the phone does not remind of them either."""
+    import database.action_items as action_items_db
+
+    try:
+        _cancel_open_dated_task_reminders(uid, action_items_db.get_action_items_by_conversation(uid, conversation_id))
+    except Exception as e:
+        logger.error(f"Error cancelling task reminders for {conversation_id}: {e}")
+
+
 def _forget_deleted_tasks(uid: str, conversation_id: str, items: List[Dict]) -> None:
     try:
         _cancel_open_dated_task_reminders(uid, items)
@@ -1300,10 +1311,10 @@ def delete_conversation_with_sync_sources(
     merged_into: Optional[str] = None,
     merge_claim=None,
     conversation_row: Optional[Dict] = None,
+    claimed_sources: Optional[List[str]] = None,
 ) -> None:
     """User/source deletion owns retained bridge artifacts, unlike raw DB deletion."""
-    # An explicit lake purge may already have removed the transcript object.
-    # Reuse its raw inventory rather than losing donors through decoded reads.
+    # Reuse the lake purge's raw inventory and claims after it removes the transcript object.
     row = (
         conversation_row
         if conversation_row is not None
@@ -1315,39 +1326,29 @@ def delete_conversation_with_sync_sources(
         )
         or {}
     )
-    # A listed source that has moved on to another conversation stays, with its row and its files.
-    listed = (
-        conversation_tombstones.source_list(row.get('sync_merged_from'))
-        if merged_into
-        else merged_sources.named_by(row)
-    )
-    row = {**row, 'sync_merged_from': merged_sources.claim(uid, conversation_id, listed, merging=bool(merged_into))}
+    if claimed_sources is None:
+        listed = (
+            conversation_tombstones.source_list(row.get('sync_merged_from'))
+            if merged_into
+            else merged_sources.named_by(row)
+        )
+        claimed_sources = merged_sources.claim(uid, conversation_id, listed, merging=merged_into)
+    row = {**row, 'sync_merged_from': claimed_sources}
     # A stopped attempt can have a prior before the row is stamped. Use the requested ID even
     # on a retry without row metadata, and purge the known lineage before deleting its rows.
-    _purge_rederive_priors(uid, [conversation_id, *(row.get('sync_merged_from') or [])])
+    _purge_rederive_priors(uid, [conversation_id, *claimed_sources])
     # A merge keeps the words, so it keeps the voices taught from them. If the marker does not say, neither do theirs.
     voice_samples_too = None if merged_into else conversation_tombstones.erases_voice_samples(uid, conversation_id)
-    for source_id in row.get('sync_merged_from', []):
-        if source_id != conversation_id:
-            # Erasure must invalidate the donor's custody fence before any
-            # prefix is removed. Leave the cascade retryable on write failure.
-            # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
-            if not (merged_into and _go_bound(uid, source_id)):
-                conversation_tombstones.record_deletion(
-                    uid,
-                    source_id,
-                    voice_samples_too=voice_samples_too,
-                    **({'kept_by_merge': True} if merged_into else {}),
-                )
-            _delete_conversation_and_related_data(
-                uid,
-                source_id,
-                purge_sync_sources=False,
-                merged_into=merged_into,
-            )
+    sources = [source_id for source_id in claimed_sources if source_id != conversation_id]
+    # Read before the row goes: a repeat finds the same answer until the erasure is settled.
+    scope = None
+    if sources and not merged_into:
+        store = conversation_tombstones.db
+        scope = conversation_tombstones.owner_scope(uid, conversation_id, firestore_client=store)
+    for source_id in sources:
+        erase_claimed_source(uid, source_id, voice_samples_too, merged_into, scope=scope)
     if voice_samples_too:
-        joined_ids = row.get('sync_merged_from') or []
-        delete_voice_samples_taught_from(uid, [conversation_id, *joined_ids], **_merged_by_hand(row))
+        delete_voice_samples_taught_from(uid, [conversation_id, *claimed_sources], **_merged_by_hand(row))
     _delete_document(uid, conversation_id, merged_into, merge_claim)
     record_survivor_deleted(uid, conversation_id, row)
 
@@ -1364,6 +1365,30 @@ def delete_conversation_with_sync_sources(
             logger.error(f"Error refreshing folder {folder_id} count after deleting {conversation_id}: {e}")
 
 
+def _kept_by(scope: Optional[DeleteScope]) -> Dict[str, bool]:
+    """What the delete of a merged conversation leaves of its sources. If its scope is unknown, it leaves both."""
+    if scope is None:
+        logger.info('event=conversation_merge_source outcome=source_delete_scope_unknown')
+    if scope is DeleteScope.EVERYTHING:
+        return {}
+    return {'keep_tasks': True, 'keep_memories': scope is not DeleteScope.WITH_MEMORIES}
+
+
+def erase_claimed_source(uid, source_id, voice_samples_too, merged_into=None, *, scope: Optional[DeleteScope] = None):
+    # Erasure must invalidate the donor's custody fence before any
+    # prefix is removed. Leave the cascade retryable on write failure.
+    # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
+    if not (merged_into and _go_bound(uid, source_id)):
+        conversation_tombstones.record_deletion(
+            uid,
+            source_id,
+            voice_samples_too=voice_samples_too,
+            **({'kept_by_merge': True} if merged_into else {}),
+        )
+    kept = {} if merged_into else _kept_by(scope)
+    _delete_conversation_and_related_data(uid, source_id, purge_sync_sources=False, merged_into=merged_into, **kept)
+
+
 def _delete_conversation_and_related_data(
     uid: str,
     conversation_id: str,
@@ -1374,13 +1399,15 @@ def _delete_conversation_and_related_data(
     purge_sync_sources: bool = True,
     merged_into: Optional[str] = None,
     merge_claim=None,
+    keep_memories: bool = False,
+    keep_tasks: bool = False,
 ) -> None:
     """
     Delete a conversation and all its generated/related data.
 
     Deletes:
-    - Memories linked to this conversation
-    - Action items linked to this conversation (standalone collection)
+    - Memories linked to this conversation, unless ``keep_memories``
+    - Action items linked to this conversation (standalone collection), unless ``keep_tasks``
     - Photos subcollection
     - Audio chunks in GCS
     - Vector embedding
@@ -1392,7 +1419,7 @@ def _delete_conversation_and_related_data(
         )
     try:
         memory_service = MemoryService(db_client=firestore_db)
-        skip_retraction = retraction_can_be_skipped(
+        skip_retraction = keep_memories or retraction_can_be_skipped(
             uid,
             conversation_id,
             memory_service=memory_service,
@@ -1428,7 +1455,10 @@ def _delete_conversation_and_related_data(
 
     owner_source = not purge_sync_sources and not merged_into and not retain_capture
     try:
-        _delete_conversation_tasks(uid, conversation_id, merged_into)
+        if keep_tasks:
+            _cancel_kept_task_reminders(uid, conversation_id)
+        else:
+            _delete_conversation_tasks(uid, conversation_id, merged_into)
     except Exception as e:
         logger.error(f"Error deleting action items for {conversation_id}: {e}")
         if retain_capture or merged_into or owner_source:

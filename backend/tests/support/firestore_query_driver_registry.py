@@ -229,7 +229,9 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.merged_sources.claim': 'f86860fda115335ae6795450f35eddbe6396f9a80ca1522302d59d297c4e533c',
+    'database.merged_sources._claim_one': '81f4d65eaf686d18776fe7fffae9dc1786e0b142081781a2ca5a008d3a625d24',
+    'database.merged_sources.recheck': '47e03c6e976b4b10b921a98dfa2e2ac8ec8fa402a5ba10a1dfd8823d1ae56348',
+    'database.merged_sources.claim': 'f06d37186368b34b923ce20a9b2ae8b682e22121d934f4742eef4293e4dbca31',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
     'database.conversations_v3.commit_projection': 'e91485839d6d401b0935adb136096e349cabec79d2d2e5b605f05f65e07b6cfd',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
@@ -4808,9 +4810,24 @@ _add(
 
 _add(
     SkipEntry(
+        'database.merged_sources._claim_one',
+        reason='Source decisions read documents by id. The listing and open merge queries have their own drivers.',
+        body_digest=BODY_DIGEST['database.merged_sources._claim_one'],
+    )
+)
+
+_add(
+    SkipEntry(
+        'database.merged_sources.recheck',
+        reason='Source decisions read documents by id. The listing and open merge queries have their own drivers.',
+        body_digest=BODY_DIGEST['database.merged_sources.recheck'],
+    )
+)
+
+_add(
+    SkipEntry(
         'database.merged_sources.claim',
-        reason='AST doc-get false positive: point reads and writes by id. Its queries are in listed_by_a_living and '
-        '_open_merge, which have their own drivers.',
+        reason='Source decisions read documents by id. The listing and open merge queries have their own drivers.',
         body_digest=BODY_DIGEST['database.merged_sources.claim'],
     )
 )
@@ -5966,7 +5983,11 @@ for _entry in (
     DriverEntry(
         'database.merged_sources.listed_by_a_living',
         base={'uid': UID, 'source': 'conv-1', 'besides': 'conv-2'},
-        domains={'tx': [None, ref_transaction()], 'lists': [merged_sources.LISTS, merged_sources.NAMES]},
+        domains={
+            'tx': [None, ref_transaction()],
+            'lists': [merged_sources.LISTS, merged_sources.NAMES],
+            'into': [None, 'conv-3'],
+        },
     ),
     DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',
