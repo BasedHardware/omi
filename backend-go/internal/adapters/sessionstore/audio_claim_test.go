@@ -82,7 +82,7 @@ func checkAudioPlan(t *testing.T, s *Store, mode string) {
 	if _, err = tx.Exec(ctx, "SET LOCAL plan_cache_mode="+mode+"; PREPARE claim AS "+audioPageSQL); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := tx.Query(ctx, `EXPLAIN (ANALYZE, BUFFERS) EXECUTE claim('2026-12-15 00:02Z',256,'2026-12-28 00:00Z','2026-12-28 01:00Z','2026-12-01 00:00Z')`)
+	rows, err := tx.Query(ctx, `EXPLAIN (ANALYZE, BUFFERS) EXECUTE claim('2026-12-15 00:02Z',256,'2026-12-28 00:00Z','2026-12-28 01:00Z')`)
 	if err != nil {
 		t.Fatal(err)
 	}

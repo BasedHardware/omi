@@ -50,12 +50,12 @@ included. NULL is a piece no save has settled. A conflict is not retried on a ti
 again gives the same answer.
 
 In pull mode, `ClaimAudio` walks `session_audio_age` from the oldest write the bucket can still hold.
-Settlement stopped deleting staged copies on December 23, 2026 at 04:29 UTC. A copy written earlier
-and settled at or after that time keeps its place in write order. A session with only deleted names
-waits until the listing pass. The saver can then settle missing copies.
+Settlement deleted most staged copies until December 23, 2026 at 04:29 UTC but left their names. Some
+still exist and the row cannot tell which, so they keep their place in write order. The saver checks
+each object once and settles a missing one for good.
 
 The first page takes 256 pieces. After a page without waiting copies the next takes 8,192. Equal write
-times stay together. The walk filters deleted names after the page limit, groups pieces by recording
+times stay together. The walk filters after the page limit, groups pieces by recording
 and looks up each session by primary key. Owners with storage off, deletion in progress or a pending
 staging purge are skipped without changing their retry marks. See the [claim order](../../../../backend/docs/listen_pusher_pipeline/audio-custody-and-playback.md#playback-saver-claims).
 

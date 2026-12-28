@@ -123,7 +123,7 @@ func (s *Store) claimAudio(ctx, budget context.Context, now time.Time, limit int
 	var more bool
 	err = pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var walkErr error
-		claims, more, walkErr = p.claim(ctx, tx, now, floor, s.AudioSince, limit, budget.Done())
+		claims, more, walkErr = p.claim(ctx, tx, now, floor, limit, budget.Done())
 		return walkErr
 	})
 	s.audioWalk.finish(p, leader, !more, err)
@@ -146,7 +146,7 @@ func audioHorizon(now time.Time) time.Time {
 // *after* LIMIT so even a page made entirely of them advances. The index has
 // no tiebreaker, so finish a timestamp before moving past it.
 const audioPageSQL = `WITH pieces AS MATERIALIZED (
-	SELECT c.uid,c.session_id,COALESCE(c.result_revision,0) AS revision,` + copyWritten + ` AS written,c.settled_at,
+	SELECT c.uid,c.session_id,COALESCE(c.result_revision,0) AS revision,` + copyWritten + ` AS written,
 		c.staging_purge_at IS NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false) AS usable
 	FROM session_chunks c
 	WHERE c.state='complete' AND c.result IS NOT NULL AND c.object_uri IS NOT NULL
@@ -155,7 +155,7 @@ const audioPageSQL = `WITH pieces AS MATERIALIZED (
 ), recordings AS (
 	SELECT uid,session_id,min(written) AS oldest,max(revision) AS latest,
 		array_agg(written) AS ages,array_agg(revision) AS revisions
-	FROM pieces WHERE usable AND (written >= $5 OR settled_at >= $5) GROUP BY uid,session_id
+	FROM pieces WHERE usable GROUP BY uid,session_id
 ), waiting AS MATERIALIZED (
 	SELECT r.uid,r.session_id,s.audio_retry_at,
 		CASE WHEN r.latest<=s.flushed THEN r.oldest ELSE
@@ -198,14 +198,14 @@ func (p *audioPlace) advance(page audioPage) {
 
 // Between pages, check the soft budget independently of the route's hard
 // deadline. A short call commits the leases it already took.
-func (p *audioPlace) claim(ctx context.Context, tx pgx.Tx, now, floor, since time.Time, limit int, stop <-chan struct{}) ([]AudioTarget, bool, error) {
+func (p *audioPlace) claim(ctx context.Context, tx pgx.Tx, now, floor time.Time, limit int, stop <-chan struct{}) ([]AudioTarget, bool, error) {
 	var claims []AudioTarget
 	start, from, pinned := p.from, p.from, false
 	size := 256
 	reserve := limit > 1
 	for {
 		var page audioPage
-		err := tx.QueryRow(ctx, audioPageSQL, from, size, now, p.expires, since).Scan(&page.last, &page.done, &page.retryFrom, &page.retryAt, &page.owners, &page.ids, &page.first)
+		err := tx.QueryRow(ctx, audioPageSQL, from, size, now, p.expires).Scan(&page.last, &page.done, &page.retryFrom, &page.retryAt, &page.owners, &page.ids, &page.first)
 		if err != nil {
 			return nil, false, err
 		}
@@ -217,7 +217,7 @@ func (p *audioPlace) claim(ctx context.Context, tx pgx.Tx, now, floor, since tim
 		if page.first != nil {
 			size = 256
 			reserve = reserve && page.first.After(audioHorizon(now))
-			batch, takeErr := page.take(ctx, tx, now, floor, since, limit-len(claims), reserve)
+			batch, takeErr := page.take(ctx, tx, now, floor, limit-len(claims), reserve)
 			if takeErr != nil {
 				return nil, false, takeErr
 			}
@@ -234,7 +234,7 @@ func (p *audioPlace) claim(ctx context.Context, tx pgx.Tx, now, floor, since tim
 		default:
 		}
 		if page.done {
-			listing, listingErr := leaseAudio(ctx, tx, now, limit-len(claims), listingAudioSQL, floor, since)
+			listing, listingErr := leaseAudio(ctx, tx, now, limit-len(claims), listingAudioSQL, floor)
 			return append(claims, listing...), false, listingErr
 		}
 		from = page.last.Add(time.Microsecond)
@@ -248,7 +248,7 @@ func hasRecentAudio(claims []AudioTarget, now time.Time) bool {
 
 // Take the first slots in order. Only if none was recent may the last
 // slot go to a recent recording from outside this page.
-func (page audioPage) take(ctx context.Context, tx pgx.Tx, now, floor, since time.Time, limit int, reserve bool) ([]AudioTarget, error) {
+func (page audioPage) take(ctx context.Context, tx pgx.Tx, now, floor time.Time, limit int, reserve bool) ([]AudioTarget, error) {
 	if !reserve {
 		return leaseAudio(ctx, tx, now, limit, claimAudioSQL, page.owners, page.ids)
 	}
@@ -257,7 +257,7 @@ func (page audioPage) take(ctx context.Context, tx pgx.Tx, now, floor, since tim
 		return first, err
 	}
 	if !hasRecentAudio(first, now) {
-		recent, recentErr := leaseAudio(ctx, tx, now, 1, recentAudioSQL, floor, since, now.Add(-24*time.Hour), page.owners, page.ids)
+		recent, recentErr := leaseAudio(ctx, tx, now, 1, recentAudioSQL, floor, now.Add(-24*time.Hour), page.owners, page.ids)
 		if recentErr != nil || len(recent) > 0 {
 			return append(first, recent...), recentErr
 		}
@@ -282,7 +282,7 @@ const claimAudioSQL = `WITH due AS (
 
 // The recent slot and the listing pass must agree with the age walk about
 // which names still refer to a copy.
-const retainedAudio = unsavedAudio + ` AND ` + copyWritten + ` >= $4 AND (` + copyWritten + ` >= $5 OR c.settled_at >= $5)`
+const retainedAudio = unsavedAudio + ` AND ` + copyWritten + ` >= $4`
 
 // There is no index on publication time for flushed sessions. Prefer a
 // recent publication on this age page, then check the newest retry marks.
@@ -292,11 +292,11 @@ const recentAudioSQL = `WITH newest AS MATERIALIZED (
 	WHERE audio_retry_at<=$1 AND deleted_at IS NULL
 	ORDER BY audio_retry_at DESC LIMIT 256
 ), candidates AS (
-	SELECT uid,session_id,ord FROM unnest($7::text[],$8::text[]) WITH ORDINALITY p(uid,session_id,ord)
+	SELECT uid,session_id,ord FROM unnest($6::text[],$7::text[]) WITH ORDINALITY p(uid,session_id,ord)
 	UNION ALL SELECT uid,session_id,NULL FROM newest
 ), due AS (
 	SELECT s.uid,s.session_id,candidates.ord AS priority FROM candidates JOIN sessions s USING(uid,session_id)
-	WHERE s.audio_retry_at<=$1 AND s.deleted_at IS NULL AND COALESCE(s.last_result_at,s.last_chunk_at)>=$6
+	WHERE s.audio_retry_at<=$1 AND s.deleted_at IS NULL AND COALESCE(s.last_result_at,s.last_chunk_at)>=$5
 		AND ` + storesAudio + `
 		AND EXISTS (SELECT FROM session_chunks c WHERE ` + retainedAudio + ` OFFSET 0)
 	ORDER BY priority LIMIT $2 FOR NO KEY UPDATE OF s SKIP LOCKED

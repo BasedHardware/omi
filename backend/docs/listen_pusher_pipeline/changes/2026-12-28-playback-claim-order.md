@@ -8,10 +8,9 @@ A recent recording already selected counts. For the last place, workerd checks t
 the newest 256 due retry marks. Other recent recordings keep their expiry order.
 
 The walk starts 14 days back, or seven days back from January 11, 2027 at 18:00 UTC. Settlement
-stopped deleting staged copies on December 23, 2026 at 04:29 UTC. A copy written before that cutoff
-and settled at or after it keeps its place in write order. The walk skips names left by earlier
-settlements after taking each page. Sessions with only deleted names come last so the saver can
-settle missing copies.
+deleted most staged copies until December 23, 2026 at 04:29 UTC but left their names. Some still exist
+and the row cannot tell which, so they keep their place in write order. The saver checks each object
+once and settles a missing one for good. Its first hours can therefore report many `staged_missing`.
 
 Workerd skips owners with storage off, deletion in progress or a pending staging purge. Their retry
 marks stay in place. A refresh after 59 minutes picks up owners who have enabled storage again.

@@ -394,13 +394,12 @@ func TestAudioClaimRevisitsOldMarks(t *testing.T) {
 	wantAudioClaim(t, f, now.Add(time.Hour), 2, "a b")
 }
 
-// A late settlement preserves the earlier write. A deleted name cannot take
-// the recent slot even if it is the only recent publication.
-func TestAudioClaimLeavesDeletedCopiesForLast(t *testing.T) {
+// Settlement stopped deleting copies on December 23, 2026 at 04:29 UTC. Some copies settled before that
+// still exist, and the row cannot tell which, so write order alone decides.
+func TestAudioClaimOrdersOldSettlementsByWriteTime(t *testing.T) {
 	f := newSessionAudioFixture(t)
 	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
 	cutoff := time.Date(2026, 12, 23, 4, 29, 0, 0, time.UTC)
-	f.s.AudioSince = cutoff
 	for id, written := range map[string]time.Time{
 		"gone": cutoff.Add(-2 * time.Hour), "late": cutoff.Add(-time.Hour), "edge": cutoff,
 		"first": now.Add(-72 * time.Hour), "second": now.Add(-48 * time.Hour),
@@ -411,9 +410,9 @@ func TestAudioClaimLeavesDeletedCopiesForLast(t *testing.T) {
 	f.exec("UPDATE session_chunks SET settled_at=$1 WHERE session_id='late'", cutoff)
 	f.exec("UPDATE sessions SET audio_retry_at=$1,last_result_at=$2", now, now.Add(-48*time.Hour))
 	f.exec("UPDATE sessions SET last_result_at=$1 WHERE session_id='gone'", now)
-	wantAudioClaim(t, f, now, 2, "late edge")
-	wantAudioClaim(t, f, now, 2, "first second")
-	wantAudioClaim(t, f, now, 2, "gone")
+	wantAudioClaim(t, f, now, 2, "gone late")
+	wantAudioClaim(t, f, now, 2, "edge first")
+	wantAudioClaim(t, f, now, 2, "second")
 	wantAudioClaim(t, f, now, 2, "")
 	// The bucket's own age rule moves the floor on.
 	f.exec("UPDATE sessions SET audio_retry_at=$1", now)
