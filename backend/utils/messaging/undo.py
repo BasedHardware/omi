@@ -11,6 +11,7 @@ from database.messaging import MessagingStore
 from utils import encryption
 from utils.messaging.projection import surface_runtime, chat_write_runtime
 from utils.messaging.contracts import ActionReceipt, UndoResult
+from utils.observability.fallback import record_fallback
 from models.chat import EditReceiptBlock, UndoChatReceiptResponse
 
 UNDO_MINUTES = 5
@@ -424,6 +425,34 @@ def record_created_memory(uid, memory_id):
     return record_write(uid, 'memory', memory_id, None, item.content)
 
 
+def _sync_restored_reminder(uid, object_id, restored, due_at, deleted):
+    from fastapi import HTTPException
+    from utils.notifications import sync_action_item_reminder
+    from utils.unsourced_reminders import unsourced
+
+    try:
+        deleted = deleted or unsourced(uid, restored)
+    except HTTPException:
+        # The undo is committed and never replayed. The phone keeps the reminder it has.
+        record_fallback(
+            component='other',
+            from_mode='task_reminder_source_check',
+            to_mode='task_write_only',
+            reason='other',
+            outcome='degraded',
+        )
+        return
+    sync_action_item_reminder(
+        uid,
+        object_id,
+        restored.get('description', ''),
+        bool(restored.get('completed')),
+        due_at,
+        status=restored.get('status'),
+        deleted=deleted,
+    )
+
+
 def apply_inverse(uid, payload):
     kind, object_id = payload['kind'], payload['object_id']
     if kind in {'memory_edit', 'memory_deleted'}:
@@ -455,7 +484,6 @@ def apply_inverse(uid, payload):
         return
     if isinstance(payload.get('before'), dict) and '_snapshot' in payload['before']:
         from database import chat_edits, conversations, action_items
-        from utils.notifications import sync_action_item_reminder
 
         chat_edits.restore(uid, kind, object_id, payload['after']['_snapshot'], payload['before']['_snapshot'])
         if kind == 'conversation':
@@ -468,33 +496,16 @@ def apply_inverse(uid, payload):
                 action_items.mirror_completion_to_conversation(
                     uid, object_id, bool(restored.get('completed')), restored
                 )
-            sync_action_item_reminder(
-                uid,
-                object_id,
-                restored.get('description', ''),
-                bool(restored.get('completed')),
-                restored.get('due_at'),
-                status=restored.get('status'),
-                deleted=bool(restored.get('deleted')),
-            )
+            _sync_restored_reminder(uid, object_id, restored, restored.get('due_at'), bool(restored.get('deleted')))
         return
     if kind == 'task':
         from database import action_items
-        from utils.notifications import sync_action_item_reminder
 
         before = payload['before']
         if not action_items.restore_channel_write(uid, object_id, payload['after'], before):
             raise PermissionError('Task changed after this write; undo refused')
         restored = before or {}
-        sync_action_item_reminder(
-            uid,
-            object_id,
-            restored.get('description', ''),
-            bool(restored.get('completed')),
-            _date(restored.get('due_at')),
-            status=restored.get('status'),
-            deleted=before is None,
-        )
+        _sync_restored_reminder(uid, object_id, restored, _date(restored.get('due_at')), before is None)
     elif kind == 'memory_closed':
         from database._client import get_data_plane_firestore_client
         from utils.memory.memory_service import MemoryService

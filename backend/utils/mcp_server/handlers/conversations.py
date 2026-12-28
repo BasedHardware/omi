@@ -122,7 +122,7 @@ def _visible_cards(
     if standalone:
         budget = ListReadBudget.for_request(None, route='mcp_conversation_detail', owner_uid=uid)
     try:
-        with _retry_if_unreadable():
+        with _retry_if_unreadable(), search_timing.step('privacy_disclosure'):
             cards = media_disclosure.visible_cards(uid, rows, owner=True, load=load if listed else None, budget=budget)
     except ListReadBudgetExhausted as exc:
         if not standalone:
@@ -1359,6 +1359,7 @@ def search_conversation_hits(
     budget = ListReadBudget(deadline_monotonic=started + LIST_READ_DEFAULT_BUDGET_SECONDS)
 
     # Recheck hydrated dates so stale indexes cannot widen the authorized window.
+    @search_timing.timed_hydration
     def hydrate(ids: List[str]) -> List[Dict[str, Any]]:
         if not ids:
             return []
@@ -1369,7 +1370,7 @@ def search_conversation_hits(
                 )
         except ListReadBudgetExhausted as exc:
             raise ToolExecutionError('Search temporarily unavailable.', code=-32009, http_status=503) from exc
-        with _retry_if_unreadable():
+        with _retry_if_unreadable(), search_timing.step('privacy_disclosure'):
             # Both indexes rank titles and overviews, and a cut card has neither.
             rows = media_disclosure.uncut(rows)
         return [
@@ -1384,8 +1385,7 @@ def search_conversation_hits(
     ranked = search_views.merge_search_ids(vector_ids, keyword_ids, len(vector_ids) + len(keyword_ids))
     conversations = hydrate(ranked[:limit])
     if len(conversations) < limit and len(ranked) > limit:
-        # Stale index ids (deleted or moved records) leave room for the next hits.
-        # ranked holds at most 2*limit ids, so this second read stays bounded.
+        # Backfill stale index hits from at most another limit ids.
         conversations += hydrate(ranked[limit:])
     # Degraded when either index could not be asked, or no semantic hit survived hydration.
     if not keyword_ok or (

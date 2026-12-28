@@ -134,6 +134,7 @@ from utils.mcp_server.handlers.conversations import conversation_cards_page_core
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.helpers import conversation_participants
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
+from utils.unsourced_reminders import cancel_unsourced_reminders
 from utils.byok import has_byok_keys
 from utils.cloud_tasks import is_listen_finalization_dispatch_configured, is_listen_finalization_dispatch_enabled
 from utils.conversations.process_conversation import process_conversation
@@ -1126,7 +1127,7 @@ def update_action_item(
     """
     # Check if action item exists
     action_item = action_items_db.get_action_item(uid, action_item_id)
-    if not action_item:
+    if not action_item or not visible_action_items(uid, [action_item], include_evidence=True):
         raise HTTPException(status_code=404, detail="Action item not found")
     if action_item.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this action item.")
@@ -2994,6 +2995,7 @@ def delete_conversation_endpoint(
                 # because Firestore does not cascade and the GCS objects have no other cleanup.
                 delete_conversation_screen_frames(uid, conversation_id)
 
+            cancel_unsourced_reminders(uid, conversation_id)
             # Decide the last source only after audio succeeds. Keep the same gate until the
             # parent and its joined sources are gone, so two overlapping cascades serialize here.
             try:

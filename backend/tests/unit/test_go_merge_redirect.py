@@ -203,6 +203,8 @@ def test_only_a_deletion_tombstones_a_go_bound_donor(monkeypatch, merged_into, b
     monkeypatch.setattr(merge, 'record_survivor_deleted', MagicMock())
     monkeypatch.setattr(merge, 'delete_voice_samples_taught_from', MagicMock())
     monkeypatch.setattr(merge.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
+    everything = merge.conversation_tombstones.DeleteScope.EVERYTHING
+    monkeypatch.setattr(merge.conversation_tombstones, 'owner_scope', lambda *_a, **_k: everything)
     cleanup, record, delete_row = MagicMock(), MagicMock(), MagicMock()
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', cleanup)
     monkeypatch.setattr(merge.conversation_tombstones, 'record_deletion', record)

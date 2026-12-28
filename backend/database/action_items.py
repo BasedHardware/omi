@@ -1260,9 +1260,9 @@ def retire_action_items_for_conversation(
 # *****************************
 
 
-def batch_set_sync_requested(uid: str, item_ids: List[str]) -> None:
-    """Mark multiple action items as sync_requested in a single batch write."""
-    return FirestoreActionItems(uid, firestore_client=db).request_sync_documents(item_ids)
+def batch_set_sync_requested(uid: str, item_ids: List[str], *, requested: bool = True) -> None:
+    """Set sync_requested on multiple action items in a single batch write."""
+    return FirestoreActionItems(uid, firestore_client=db).request_sync_documents(item_ids, requested=requested)
 
 
 def get_pending_apple_reminders_sync(uid: str) -> Dict[str, Any]:
@@ -1841,9 +1841,9 @@ class FirestoreActionItems:
             self._post_commit(lambda: bump_action_items_list_version(uid))
         return total
 
-    def request_sync_documents(self, item_ids: List[str]) -> None:
+    def request_sync_documents(self, item_ids: List[str], *, requested: bool = True) -> None:
         uid = self.space_id
-        'Mark multiple action items as sync_requested in a single batch write.'
+        'Set sync_requested on multiple action items in a single batch write.'
         if not item_ids:
             return
         user_ref = self.client.collection('users').document(uid)
@@ -1853,7 +1853,7 @@ class FirestoreActionItems:
         count = 0
         for item_id in item_ids:
             doc_ref = action_items_ref.document(item_id)
-            self._transaction_write(batch, 'update', doc_ref, {'sync_requested': True, 'updated_at': now})
+            self._transaction_write(batch, 'update', doc_ref, {'sync_requested': requested, 'updated_at': now})
             count += 1
             if count >= 499:
                 self._commit_batch(batch)
