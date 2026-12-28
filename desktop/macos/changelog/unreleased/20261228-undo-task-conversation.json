@@ -1,0 +1,3 @@
+{
+  "change": "Fixed undoing a deleted task so it stays linked to its conversation"
+}
