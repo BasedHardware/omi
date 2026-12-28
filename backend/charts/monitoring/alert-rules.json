@@ -41876,6 +41876,136 @@
     "record": null
   },
   {
+    "uid": "omi-go-session-staging-erase-unmeasured",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Go Batch does not measure how long sound that has to go is still stored",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "(sum(increase(omi_session_privacy_purge_failures_total{job=\"prod-omi-workerd\",stage=\"age_read\"}[15m])) or vector(0)) + 1000 * max(absent(omi_session_privacy_pending_age_seconds{job=\"prod-omi-workerd\",kind=\"staging\"}) or vector(0))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 3",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-28T03:40:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "Workerd cannot read which staged Go Batch copies are due, or exports no age for them",
+      "threshold": "more than 3 failed reads in 15m, or no kind=staging series, for 15m",
+      "user_impact": "None by itself. The alert on overdue erases stays quiet meanwhile, whatever waits.",
+      "scope": "gmp-cloud-run omi_session_privacy_purge_failures_total stage=age_read and omi_session_privacy_pending_age_seconds from workerd. After a failed read the age keeps its last value.",
+      "verification": "A value of 1000 or more means the series is gone. Below that it is the number of failed reads. Workerd reads every 15 seconds, and a read that hangs is given up after 150 seconds, so a pod that never succeeds fails at least 6 times in 15 minutes. In the 7 days before Dec 28 2026 no read failed and the series was never gone.",
+      "safe_next_action": "Look at omi_session_privacy_purge_failures_total by cause and at the workerd log line \"session log pass failed\" with operation privacy_purge. Series gone: check the workerd pods and their PodMonitoring. Do not take the age for true until this is quiet.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-go-session-staging-erase-unmeasured",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
     "uid": "omi-live-audio-unreceipted",
     "orgID": 1,
     "folderUID": "betdycdziadc0e",

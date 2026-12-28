@@ -88,3 +88,22 @@ def test_an_erase_of_staged_sound_that_is_an_hour_late_opens_a_ticket():
     condition = next(n for n in rule['data'] if n['refId'] == 'C')['model']['expression']
     assert not math_expression(condition, {'A': 3600}) and math_expression(condition, {'A': 3601})
     assert rule['for'] == '15m' and rule['labels']['tier'] == 'agent' and not rule['isPaused']
+
+
+def test_an_age_that_is_not_measured_opens_a_ticket_too():
+    """The gauge keeps its last value after a failed read, and the alert above takes a missing one for zero."""
+    source = (MONITORING.parents[2] / 'backend-go/cmd/workerd/session_privacy_purge.go').read_text()
+    assert 'Name: "omi_session_privacy_purge_failures_total"' in source and 'WithLabelValues("age_read", ' in source
+    rule = RULES['omi-go-session-staging-erase-unmeasured']
+    failed = 'increase(omi_session_privacy_purge_failures_total{job="prod-omi-workerd",stage="age_read"}[15m])'
+    # absent() can keep the labels of its selector. Without max() the sum would then miss it.
+    gone = '1000 * max(absent(omi_session_privacy_pending_age_seconds{job="prod-omi-workerd",kind="staging"}) or vector(0))'
+    assert expr(rule) == f'(sum({failed}) or vector(0)) + {gone}'
+    condition = next(n for n in rule['data'] if n['refId'] == 'C')['model']['expression']
+    # A pod whose every read hangs for its 150 seconds fails six times in 15 minutes.
+    assert not math_expression(condition, {'A': 3}) and math_expression(condition, {'A': 5})
+    assert math_expression(condition, {'A': 1000})
+    sibling = RULES['omi-go-session-staging-erase-overdue']
+    assert rule['for'] == sibling['for'] == '15m' and not rule['isPaused']
+    assert rule['labels'] == sibling['labels'] | {'alert_identity': 'omi-go-session-staging-erase-unmeasured'}
+    assert rule['notification_settings'] == sibling['notification_settings']
