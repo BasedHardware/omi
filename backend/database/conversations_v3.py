@@ -2719,6 +2719,7 @@ def commit_projection(
         checked = row.get(CHECKED_ENCODING)
         if checked is not None:
             encoded = copy.deepcopy(checked)
+            transcript_pointer.require_own_reference(uid, encoded['id'], encoded, 'builder')
         elif admit_parts or stored_multipart is not None:
             encoded = encode_row(uid, row, prior, allow_offload=False)
         else:
@@ -2757,6 +2758,9 @@ def commit_projection(
             ) != prior.get('data_protection_level', 'standard'):
                 # Rollback leaves changed speech pending and the stored manifest readable.
                 raise Conflict('v3_multipart_writer_disabled')
+            transcript_pointer.require_own_reference(
+                uid, encoded['id'], {'transcript_segments': stored_multipart}, 'builder'
+            )
             encoded[transcript_multipart.STAGED_FIELD] = {'manifest': stored_multipart, 'writes': {}}
         return encoded
 
