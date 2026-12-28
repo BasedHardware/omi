@@ -335,9 +335,9 @@ def _finalized(world):
     return _finalize(world, route='queued')
 
 
-def _ended_here(world, during=lambda: None, after=lambda: True, taken=lambda: False):
-    """Finish without the durable queue: the request itself writes the notes. ``after`` says if they were saved, and
-    ``taken`` if the conversation had changed when this request took it."""
+def _ended_here(world, during=lambda: None, after=lambda: True, taken=lambda: False, admitted=lambda: True):
+    """Finish without the durable queue: the request itself writes the notes. ``after`` says if they were saved,
+    ``taken`` if the conversation had changed when this request took it, and ``admitted`` if it could take it."""
     row = world.rows['new']
     row['status'] = 'in_progress'
     world.patch(app_routes, _get_valid_conversation_by_id=world.one, resolve_geolocation=lambda *_a: None)
@@ -346,6 +346,8 @@ def _ended_here(world, during=lambda: None, after=lambda: True, taken=lambda: Fa
     report = {}
 
     def admit(*_a, **_k):
+        if not admitted():
+            return False
         row['status'] = 'processing'
         report['source_changed'] = taken()
         return True
@@ -574,15 +576,19 @@ def test_words_that_came_while_finish_wrote_are_read_again_without_the_deleted_l
     assert taken_out or not [note for note in NOTES if note in str(answer)]
 
 
-@pytest.mark.parametrize('when', ['taken', 'after'])
-def test_finish_answers_what_another_request_made_of_it_less_the_deleted_line(world, when):
+@pytest.mark.parametrize('how', ['named', 'only the recording says so'])
+@pytest.mark.parametrize('when', ['admitted', 'taken', 'after'])
+def test_finish_answers_what_another_request_made_of_it_less_the_deleted_line(world, when, how):
+    delete = _recorded(world)
+
     def finished_elsewhere():
-        world.rows['new'].update({UNMARKED: NAMED, 'status': 'completed'})
+        delete() if how != 'named' else world.rows['new'].update({UNMARKED: NAMED})
+        world.rows['new']['status'] = 'completed'
         return when == 'taken'
 
     answer = _ended_here(world, **{when: finished_elsewhere})
     assert answer.conversation.status == 'completed' and world.told == []
-    assert not [note for note in NOTES if note in str(answer)]
+    assert 'Other words' in str(answer) and not [note for note in NOTES if note in str(answer)]
 
 
 @pytest.mark.parametrize('named', [False, True])

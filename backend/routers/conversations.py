@@ -1035,7 +1035,7 @@ def process_in_progress_conversation(
             latest_conversation,
             request.client_processing if request is not None else None,
         )
-        return _finish_answer(latest, latest_conversation)
+        return _finish_held_back(uid, latest) or _finish_answer(latest, latest_conversation)
 
     # The admission CAS reports whether the submitted projection bound.
     # A follow-up read would race a later request's write and could strand
@@ -1080,7 +1080,7 @@ def process_in_progress_conversation(
             if bind_report.get('source_changed'):
                 latest, conversation, owned = read_claimed_source()
                 if not owned:
-                    return _finish_answer(latest, conversation)
+                    return _finish_held_back(uid, latest) or _finish_answer(latest, conversation)
                 client_projection = None  # The current row already carries any still-bound projection.
             for attempt in range(2):
                 conversation.geolocation = geolocation
@@ -1105,7 +1105,7 @@ def process_in_progress_conversation(
                     break
                 latest, conversation, owned = read_claimed_source()
                 if not owned or (conversation.sync_content_revision or 0) <= revision:
-                    return _finish_answer(latest, conversation)
+                    return _finish_held_back(uid, latest) or _finish_answer(latest, conversation)
                 if attempt:
                     raise HTTPException(status_code=503, detail='Transcript is still arriving. Please retry Finish.')
                 client_projection = None
