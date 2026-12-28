@@ -14,7 +14,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database import _client
 from database.cloud_admission_grace import PENDANT_USE_BY, pendant_use_by
-from utils.cloud_admission import FIRST_PAIRING_WINDOW_SECONDS
+from utils.subscription import FIRST_PAIRING_WINDOW_SECONDS
 
 
 def process(client, user, now, *, apply, undo):
