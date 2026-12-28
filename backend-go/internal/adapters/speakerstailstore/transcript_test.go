@@ -3,6 +3,7 @@ package speakerstailstore
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -37,7 +38,7 @@ func (b bench) lines(t *testing.T, want int, contains string) {
 		text += string(raw)
 	}
 	if failed {
-		text, _ = refused.Detail.(string)
+		text = fmt.Sprint(refused.Detail)
 	}
 	if !strings.Contains(text, contains) {
 		t.Fatalf("recording lines %q lack %q", text, contains)
