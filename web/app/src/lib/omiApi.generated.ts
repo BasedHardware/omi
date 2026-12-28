@@ -683,6 +683,7 @@ export interface AttentionItem {
 
 export interface AttentionItemsPage {
   enabled: boolean;
+  incomplete?: boolean;
   items: Array<AttentionItem>;
   unseen_count: number;
 }
@@ -3232,6 +3233,7 @@ export interface GoalDeleteResponse {
 export interface GoalDetailProjection {
   active_threads: Array<Workstream>;
   goal: GoalResponse;
+  incomplete?: boolean;
   progress_events: Array<GoalProgressEvent>;
   tasks: Array<ActionItemResponse>;
 }
@@ -3506,6 +3508,7 @@ export interface HomeFeedPreparationResponse {
 export interface HomeFeedResponse {
   generation: string;
   has_more?: boolean;
+  incomplete?: boolean;
   items?: Array<HomeFeedCard>;
   next_cursor?: string | null;
   truncated?: boolean;
@@ -4511,6 +4514,7 @@ export interface PendingWorkSnapshot {
   attention_unseen_count: number;
   enabled: boolean;
   home_processing_today?: boolean;
+  incomplete?: boolean;
   items: Array<PendingWorkItem>;
 }
 
@@ -5356,11 +5360,13 @@ export interface ReviewItemV2 {
 }
 
 export interface ReviewItemsResponse {
+  incomplete?: boolean;
   items: Array<ReviewItem>;
   remaining_today: number;
 }
 
 export interface ReviewItemsResponseV2 {
+  incomplete?: boolean;
   items: Array<ReviewItemV2>;
   remaining_today: number;
 }
@@ -6459,6 +6465,7 @@ export interface TaskConversationPageRequest {
 }
 
 export interface TaskConversationPageResponse {
+  incomplete?: boolean;
   items: Array<Conversation>;
   next_cursor?: string | null;
   partial?: boolean;
@@ -7203,6 +7210,7 @@ export interface WorkstreamCreateCandidate {
 export interface WorkstreamDetailProjection {
   artifacts: Array<ArtifactDescriptor>;
   checkpoints: Array<ContinuationCheckpoint>;
+  incomplete?: boolean;
   recent_events: Array<WorkstreamEvent>;
   tasks: Array<ActionItemResponse>;
   workstream: Workstream;

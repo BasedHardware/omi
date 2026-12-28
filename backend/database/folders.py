@@ -15,6 +15,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database._client import get_firestore_client, run_transactional
+from database import conversation_markers
 from database.conversation_markers import deleted_ids
 from database.document_ids import system_folder_doc_id
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
@@ -562,66 +563,57 @@ class FirestoreFolders:
         return count
 
     def move_conversation(self, conversation_id: str, folder_id: str | None, *, mutation_id: str | None = None) -> bool:
-        if self.transaction is not None or mutation_id is not None:
-            if self.transaction is None:
+        if self.transaction is None:
+            try:
                 return self._atomic('move_conversation', conversation_id, folder_id, mutation_id=mutation_id)
-            return bool(self._move_many([conversation_id], folder_id, mutation_id, 'move'))
-        ref = self.owner.collection('conversations').document(conversation_id)
-        doc = ref.get()
-        if not getattr(doc, 'exists', False):
-            return False
-        old = _typed_doc(doc).get('folder_id')
-        try:
-            ref.update({'folder_id': folder_id, 'folder_user_set': True})
-        except NotFound:
-            return False
-        if old:
-            self.refresh_conversation_count(str(old))
-        if folder_id:
-            self.refresh_conversation_count(folder_id)
-        return True
+            except NotFound:
+                return False
+        return bool(self._move_many([conversation_id], folder_id, mutation_id, 'move'))
 
     def bulk_move_conversations(
         self, conversation_ids: list[str], folder_id: str, *, mutation_id: str | None = None
     ) -> int:
-        if self.transaction is not None or mutation_id is not None:
-            if self.transaction is None:
-                return self._atomic('bulk_move_conversations', conversation_ids, folder_id, mutation_id=mutation_id)
-            return self._move_many(conversation_ids, folder_id, mutation_id, 'bulk_move')
         if not conversation_ids:
             return 0
-        ref = self.owner.collection('conversations')
-        docs = self.client.get_all([ref.document(cid) for cid in conversation_ids])
-        affected: Set[str] = set()
-        batch = self.client.batch()
-        moved = count = 0
-        for doc in docs:
-            if doc is None or not getattr(doc, 'exists', False):
-                continue
-            old = _typed_doc(doc).get('folder_id')
-            if old:
-                affected.add(str(old))
-            batch.update(doc.reference, {'folder_id': folder_id, 'folder_user_set': True})
-            moved += 1
-            count += 1
-            if count >= 450:
-                batch.commit()
-                batch = self.client.batch()
-                count = 0
-        if count:
-            batch.commit()
-        affected.add(folder_id)
-        for fid in affected:
-            self.refresh_conversation_count(fid)
-        return moved
+        if self.transaction is None:
+            return self._atomic('bulk_move_conversations', conversation_ids, folder_id, mutation_id=mutation_id)
+        return self._move_many(conversation_ids, folder_id, mutation_id, 'bulk_move')
 
     def _move_many(self, ids: list[str], target: str | None, mutation_id: str | None, operation: str) -> int:
         digest = port_mutation_digest('folders', operation, [ids, target])
+        refs = [self.owner.collection('conversations').document(cid) for cid in dict.fromkeys(ids)]
+        fields = [
+            'id',
+            'folder_id',
+            'discarded',
+            'deleted',
+            'dream_duplicate_of',
+            'status',
+            'pre_pairing_quarantined',
+            'home_hidden_reason',
+            'recording',
+        ]
+        docs = list(self.client.get_all(refs, field_paths=fields, transaction=self.transaction))
+        keys = {
+            doc.id: conversation_markers.marker_ids(doc.id, _typed_doc(doc).get('id')) for doc in docs if doc.exists
+        }
+        markers = self.owner.collection('deleted_conversations')
+        names = {key for group in keys.values() for key in group}
+        snapshots = (
+            self.client.get_all(
+                [markers.document(key) for key in names], field_paths=['id'], transaction=self.transaction
+            )
+            if names
+            else ()
+        )
+        found = {doc.id: doc.exists for doc in snapshots}
+        if found.keys() != names:
+            raise conversation_markers.MarkerReadUnavailable('Conversation visibility unavailable')
+        visible = {key for key, exists in found.items() if exists is False}
+        docs = [doc for doc in docs if doc.exists and visible.issuperset(keys[doc.id])]
         receipt = read_port_mutation(self.owner, self.transaction, mutation_id, digest)
         if receipt is not None:
             return receipt['count']
-        docs = [self._read(self.owner.collection('conversations').document(cid)) for cid in dict.fromkeys(ids)]
-        docs = [doc for doc in docs if doc.exists]
         deltas: dict[str, int] = {}
         for doc in docs:
             data = _typed_doc(doc)
