@@ -1,0 +1,53 @@
+package main
+
+import (
+	"context"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+)
+
+const playbackInterval = 15 * time.Minute
+
+type playbackCollector struct {
+	last                           sessionstore.PlaybackSample
+	observed                       time.Time
+	gaps, expiry, waiting, notKept *prometheus.Desc
+}
+
+func newPlaybackCollector() playbackCollector {
+	return playbackCollector{
+		gaps:    prometheus.NewDesc("omi_go_batch_session_audio_unmarked", "Sampled sessions published in the last 14 days with an eligible piece and no playback mark.", nil, nil),
+		expiry:  prometheus.NewDesc("omi_go_batch_session_audio_expiring", "Sampled unsettled pieces expiring in the next 48 hours, with or without a playback mark.", nil, nil),
+		notKept: prometheus.NewDesc("omi_go_batch_session_audio_copy_not_kept", "Sampled pieces settled before staged copies were retained.", nil, nil),
+		waiting: prometheus.NewDesc("omi_go_batch_session_audio_pull_waiting", "Sampled eligible marked pieces in pull mode, including outstanding leases.", nil, nil),
+	}
+}
+
+func (c *ageCollector) refreshPlayback(ctx context.Context) error {
+	if !c.leader.Acquire(ctx) {
+		return nil
+	}
+	pass, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	sample, err := c.store.PlaybackSample(pass, c.now())
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.playback.last, c.playback.observed = sample, c.now()
+	c.mu.Unlock()
+	return nil
+}
+
+func (p playbackCollector) collect(ch chan<- prometheus.Metric, now time.Time) {
+	if p.observed.IsZero() || now.Sub(p.observed) > 2*playbackInterval {
+		return
+	}
+	ch <- prometheus.MustNewConstMetric(p.gaps, prometheus.GaugeValue, float64(p.last.Unmarked))
+	ch <- prometheus.MustNewConstMetric(p.expiry, prometheus.GaugeValue, float64(p.last.Expiring))
+	ch <- prometheus.MustNewConstMetric(p.notKept, prometheus.GaugeValue, float64(p.last.CopyNotKept))
+	ch <- prometheus.MustNewConstMetric(p.waiting, prometheus.GaugeValue, float64(p.last.Waiting))
+}
