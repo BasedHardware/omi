@@ -9213,6 +9213,9 @@ class AppLocalizationsMr extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'सध्याच्या योजनेवर लागू करा';
 
   @override
+  String get monthlyProCodeOnly => 'हा कोड Omi Pro च्या मासिक प्लॅनसाठी आहे.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -13680,13 +13683,10 @@ class AppLocalizationsMr extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPT कनेक्ट करा';
 
   @override
-  String get connectChatGptStepOpen => 'आम्ही ChatGPT मध्ये Omi उघडतो';
-
-  @override
   String get connectChatGptStepApprove => '\"कनेक्ट करा\" वर टॅप करा, मग Omi मध्ये साइन इन करा';
 
   @override
-  String get connectChatGptStepReturn => 'Omi वर परत या';
+  String get connectChatGptStepSend => 'आम्ही तुमच्यासाठी लिहिलेला संदेश पाठवा';
 
   @override
   String get openChatGpt => 'ChatGPT उघडा';
@@ -13736,11 +13736,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get copyPrompt => 'प्रॉम्प्ट कॉपी करा';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name कनेक्ट आहे';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return '$name ची की रद्द करायची?';
   }
@@ -13755,11 +13750,6 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'अधिक प्रवेश आवश्यक आहे. निराकरणासाठी पुन्हा कनेक्ट करा.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name अजून कनेक्ट झालेला नाही';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'अद्याप सारांश केलेला नाही';
@@ -15284,6 +15274,11 @@ class AppLocalizationsMr extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'तुमचा Omi प्लॅन सुरू झाला नाही. तो सुरू करण्यासाठी तुमचे कार्ड अपडेट करा.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return '$plan सुरू ठेवण्यासाठी कार्ड अपडेट करा';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan परत मिळवण्यासाठी कार्ड अपडेट करा';
   }
@@ -16149,6 +16144,19 @@ class AppLocalizationsMr extends AppLocalizations {
   String get activityOnThisPhone => 'या फोनवर';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'या फोनवरील $count रेकॉर्डिंग कोणत्या खात्यातून केली ते समजले नाही. ती याच फोनवर राहतील.',
+      many: 'या फोनवरील $count रेकॉर्डिंग कोणत्या खात्यातून केली ते समजले नाही. ती याच फोनवर राहतील.',
+      few: 'या फोनवरील $count रेकॉर्डिंग कोणत्या खात्यातून केली ते समजले नाही. ती याच फोनवर राहतील.',
+      one: 'या फोनवरील $count रेकॉर्डिंग कोणत्या खात्यातून केले ते समजले नाही. ते याच फोनवर राहील.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16261,9 +16269,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get pairingHelpOtherDevices => 'दुसरे डिव्हाइस वापरत आहात? सर्व समर्थित डिव्हाइस पहा';
 
   @override
-  String get connectAgentChatApps => 'चॅट अॅप्स';
-
-  @override
   String get connectClaudeTitle => 'Claude कनेक्ट करा';
 
   @override
@@ -16274,6 +16279,30 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'जोडा, मग कनेक्ट करा टॅप करा आणि Omi मध्ये साइन इन करा';
+
+  @override
+  String get connectClaudeStepRoutine => 'त्याला Omi नाव द्या आणि आम्ही कॉपी केलेले पेस्ट करा';
+
+  @override
+  String get connectClaudeStepApi => 'API, मग तयार करा टॅप करा';
+
+  @override
+  String get connectClaudeStepToken => 'टोकन कॉपी करा, परत या आणि पेस्ट करा';
+
+  @override
+  String get connectClaudePasteEmpty => 'पेस्ट करण्यासाठी काहीही नाही. आधी ते Claude मध्ये कॉपी करा.';
+
+  @override
+  String get connectClaudeTokenMissing => 'हे टोकन नाही. ते Claude मध्ये कॉपी करा आणि येथे पेस्ट करा.';
+
+  @override
+  String get connectClaudeRejected => 'Claude ने हे टोकन स्वीकारले नाही. Claude मध्ये नवीन तयार करा आणि पेस्ट करा.';
+
+  @override
+  String get connectClaudeStepLink => 'पूर्ण झाले टॅप करा, API लिंक कॉपी करा, परत या आणि पेस्ट करा';
+
+  @override
+  String get connectClaudeLinkMissing => 'ही API लिंक नाही. ती Claude मध्ये कॉपी करा आणि येथे पेस्ट करा.';
 
   @override
   String get connectClaudeOpen => 'लिंक कॉपी करा आणि Claude उघडा';
@@ -16750,9 +16779,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get connectAgentKeyWhat => 'की';
 
   @override
-  String get connectAgentYourAgents => 'इतर एजंट';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return '$name ची जोडणी तोडायची का?';
   }
@@ -16780,6 +16806,12 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'इतर';
+
+  @override
+  String get moreAgents => 'आणखी एजंट';
+
+  @override
+  String get moreApps => 'आणखी अ‍ॅप्स';
 
   @override
   String get connectAgentAgents => 'एजंट्स';
@@ -17944,18 +17976,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'व्हॉइस सेटअप प्रॉम्प्ट कॉपी करा';
 
   @override
-  String get leadAgentStatusListening => 'मुख्य · ऐकत आहे';
-
-  @override
-  String get leadAgentStatusWebhook => 'मुख्य · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'मुख्य · ऑफलाइन रांगेत';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'व्हॉइस तयार आहे';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'पाठवले: $name';
   }
@@ -18339,29 +18359,15 @@ class AppLocalizationsMr extends AppLocalizations {
   String get pendantButtonTitle => 'पेंडंट बटण';
 
   @override
-  String get pendantButtonOmi => 'Omi (डीफॉल्ट)';
-
-  @override
   String get pendantButtonOmiDetail => 'तुमच्या पेंडंट बटणाला प्रतिसाद देते';
 
   @override
-  String get pendantButtonLiveWebhook => 'लाइव्ह · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'लाइव्ह · ऐकत आहे';
-
-  @override
-  String get pendantButtonQueuing => 'तयार · ऑफलाइन रांगेत';
+  String pendantButtonPressOnce(String name) {
+    return '$name शी बोलण्यासाठी एकदा दाबा';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'व्हॉइस सेटअप आवश्यक';
-
-  @override
-  String get pendantButtonSetUpAgent => 'व्हॉइससाठी एजंट सेट अप करा…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'ते कनेक्ट करण्यासाठी किंवा त्याचा व्हॉइस सेटअप प्रॉम्प्ट कॉपी करण्यासाठी या यादीतील एजंटवर टॅप करा.';
 
   @override
   String get pendantButtonSendTest => 'टेस्ट पाठवा';
@@ -18399,4 +18405,22 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'टेस्ट पाठवता आला नाही. पुन्हा प्रयत्न करा.';
+
+  @override
+  String get updatePaymentMethod => 'पेमेंट पद्धत अपडेट करा';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'पुष्टीकृत बॅकअप नसलेला ऑडिओ ($duration) कायमचा हरवू शकतो.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi तुमचा सर्व डेटा समाविष्ट करू शकला नाही. कोणतीही फाइल शेयर केली गेली नाही.';
+
+  @override
+  String get exportSaveFailed =>
+      'या डिव्हाइसवर निर्यात सेव्ह करू शकली नाही. उपलब्ध स्टोरेज तपासा आणि पुन्हा प्रयत्न करा.';
+
+  @override
+  String get syncInvalidFile => 'Omi या फॉरमॅटमधील फाइल अपलोड करू शकला नाही. मदतीसाठी सपोर्टशी संपर्क साधा.';
 }

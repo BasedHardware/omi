@@ -213,7 +213,8 @@ def reconcile(
                 'notes': None,
             }  # Which tasks the person removed is no longer known: add none.
         refs = task_refs(user, conversation_id, transaction)
-        rows = {ref.id: typed_doc(ref.get(transaction=transaction)) for ref in refs}
+        snapshots = [ref.get(transaction=transaction) for ref in refs]
+        rows = {snap.id: typed_doc(snap) for snap in snapshots}
         donor_rows, donor_receipt = None, None
         if donor_id is not None:
             donor = typed_doc(user.collection('conversations').document(donor_id).get(transaction=transaction))
@@ -272,7 +273,12 @@ def reconcile(
                     user.collection('conversations').document(donor_id), {RECEIPT: firestore.DELETE_FIELD}
                 )
             transaction.update(conversation_ref, {RECEIPT: receipt})
-        if (notes := _followed_notes(conversation, receipt['keys'], after)) is not None:
+        untouched = {
+            snap.id
+            for snap in snapshots
+            if after[snap.id].get('spoken_date_at') and _nobody_touched(snap, after[snap.id]) is True
+        }
+        if (notes := _followed_notes(conversation, receipt['keys'], after, untouched)) is not None:
             transaction.update(
                 conversation_ref, {'structured.action_items': notes, ACTION_ITEMS_EDIT_REVISION: uuid.uuid4().hex}
             )
@@ -395,7 +401,7 @@ def undo_merge(
             if row.get('deleted'):
                 return None, row
             goes = _nobody_touched(snapshot, row) or from_deleted(row)
-            patch = {'deleted': True} if goes else {'conversation_id': None}
+            patch = {'deleted': True} if goes else {'conversation_id': None, 'provenance': []}
             space_tx.action_items.stage_write('update', ref.id, patch)
             return ('deleted', row) if goes else ('kept_unknown' if goes is None else 'kept', None)
 
@@ -419,10 +425,12 @@ class Rewrite:
     notes: list | None = None  # The notes' own task list, when it had to follow the person.
 
 
-def _followed_notes(conversation: dict, ledger: dict[str, list[str]], rows: dict[str, dict]) -> list | None:
+def _followed_notes(
+    conversation: dict, ledger: dict[str, list[str]], rows: dict[str, dict], untouched: set[str]
+) -> list | None:
     """The notes' task list as the person left the tasks; None when it already says so."""
     lines = (conversation.get('structured') or {}).get('action_items')
-    if not isinstance(lines, list) or (followed := policy.follow_person(lines, ledger, rows)) == lines:
+    if not isinstance(lines, list) or (followed := policy.follow_person(lines, ledger, rows, untouched)) == lines:
         return None
     return followed
 
@@ -491,7 +499,7 @@ def stage_rewrite(
                 space_tx.after_commit(lambda: bump_action_items_list_version(uid))
             tasks.delete_documents(removed)
             after = {**{i: row for i, row in rows.items() if i not in removed}, **created}
-            if (notes := _followed_notes(conversation, ledger, after)) is not None:
+            if (notes := _followed_notes(conversation, ledger, after, untouched)) is not None:
                 patch.update({'structured.action_items': notes, ACTION_ITEMS_EDIT_REVISION: uuid.uuid4().hex})
             result = Rewrite(
                 live=[{**after[task_id], 'id': task_id} for task_id in (*sorted(stay), *created)],
@@ -577,9 +585,10 @@ def carry_touched(
         moved: dict[str, dict] = {}
         copies: dict[str, dict] = {}
         if survivor and not survivor[1]:
-            moved = {task_id: {**row, 'conversation_id': None} for task_id, row in kept.items()}
+            detached = {'conversation_id': None, 'provenance': []}
+            moved = {task_id: {**row, **detached} for task_id, row in kept.items()}
             for task_id in moved:
-                stage('update', task_id, {'conversation_id': None})
+                stage('update', task_id, detached)
         elif survivor:  # Else its owner deleted the merged conversation, and these tasks go with it.
             target_ref, target = survivor
             state = user.collection('task_intelligence_control').document('state').get(transaction=transaction)

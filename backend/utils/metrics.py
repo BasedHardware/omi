@@ -184,6 +184,11 @@ PUSHER_SESSION_DEGRADED = Gauge(
     'Number of sessions currently in degraded mode (pusher unavailable)',
 )
 
+OMI_JOURNEY_TRANSCRIPT_OMISSIONS_TOTAL = Counter(
+    'omi_journey_transcript_omissions_total',
+    'Conversation rows or search quotes omitted because a stored row or transcript could not be read',
+    ['site', 'reason'],
+)
 OMI_JOURNEY_ACCEPTED_TOTAL = Counter(
     'omi_journey_accepted_total',
     'Accepted real-traffic product journeys by closed journey name',
@@ -1472,6 +1477,11 @@ OMI_SYNC_INTAKE_TOTAL = Counter(
     ['outcome', 'projected_size_bucket'],
 )
 
+# DELETE /v2/sync-local-files/{job_id}: uploads in workerd's queue (queue=go) whose request must be repeated.
+OMI_SYNC_OWNER_CANCEL_TOTAL = Counter(
+    'omi_sync_owner_cancel_total', 'Owner deletions of uploaded recordings', ['queue', 'outcome']
+)
+
 # One decision per safety-WAL upload that carries a recording id and audio
 # bounds (utils/sync/recording_lineage.py). Emitted from backend-sync, so the
 # matching `event=sync_lineage_resolve` log line is the queryable backup.
@@ -1599,22 +1609,22 @@ OMI_CONVERSATION_LIST_PAGES_TOTAL = Counter(
     ['paging', 'include_discarded'],
 )
 
+OMI_CONVERSATION_PLAIN_SEARCH_TOTAL = Counter(
+    'omi_conversation_plain_search_total',
+    'Plain conversation Typesense calls by long-query guard and duration of at least four seconds',
+    ['long_query_guard', 'over_4s'],
+)
+
 LIST_READ_REQUEST_TOTAL = Counter(
-    'list_read_requests_total',
-    'Bounded list GET read outcomes by route',
-    ['route', 'outcome'],
+    'list_read_requests_total', 'Bounded list GET read outcomes by route', ['route', 'outcome']
 )
 
 LIST_READ_DOCUMENTS_TOTAL = Counter(
-    'list_read_documents_total',
-    'Documents scanned by bounded list GET reads by route',
-    ['route'],
+    'list_read_documents_total', 'Documents scanned by bounded list GET reads by route', ['route']
 )
 
 LIST_READ_SECONDS = Histogram(
-    'list_read_seconds',
-    'Wall-clock seconds spent in bounded list GET reads by route',
-    ['route'],
+    'list_read_seconds', 'Wall-clock seconds spent in bounded list GET reads by route', ['route']
 )
 
 for _list_route in ('action-items', 'conversations', 'memories'):

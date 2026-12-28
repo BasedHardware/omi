@@ -208,8 +208,13 @@ func candidatePage(tx docstore.TenantReadTx, scan docstore.GroupScan, generation
 }
 
 func scanAll(tx docstore.TenantReadTx, scan docstore.GroupScan, budget int, visit func(docstore.ScanRow)) error {
-	for ; budget > 0; budget -= scan.Limit {
-		scan.Limit = min(500, budget)
+	// Compatibility ranks across the whole collection. Other callers impose
+	// a row budget and must never receive a partial projection.
+	for {
+		scan.Limit = 500
+		if budget > 0 {
+			scan.Limit = min(scan.Limit, budget)
+		}
 		page, err := tx.ScanChildren(nil, scan)
 		if err != nil {
 			return err
@@ -220,33 +225,24 @@ func scanAll(tx docstore.TenantReadTx, scan docstore.GroupScan, budget int, visi
 		if len(page) < scan.Limit {
 			return nil
 		}
+		if budget > 0 {
+			budget -= len(page)
+			if budget == 0 {
+				return scanLimit()
+			}
+		}
 		scan, err = scan.AfterRow(page[len(page)-1])
 		if err != nil {
 			return err
 		}
 	}
-	return scanLimit()
 }
 
 // Projection reads historical and compatibility rows under one generation snapshot.
 func (s *Store) Projection(ctx context.Context, call apix.Call) (legacy, candidates []stagedtasks.Document, err error) {
 	err = s.read(ctx, call, func(tx docstore.TenantReadTx, generation int64) error {
-		scan := docstore.GroupScan{Collection: "staged_tasks", Fields: []string{
-			"description", "completed", "created_at", "updated_at", "due_at", "source",
-			"priority", "metadata", "category", "relevance_score", "conversation_id",
-		}}
-		if scanErr := scanAll(tx, scan, maxScanRows, func(row docstore.ScanRow) {
-			row.Fields["id"] = path.Base(row.Path)
-			legacy = append(legacy, row.Fields)
-		}); scanErr != nil {
-			return scanErr
-		}
-		if scanErr := scanAll(tx, candidateScan(generation), maxScanRows, func(row docstore.ScanRow) {
-			if data := candidateDocument(row.Fields, generation); data != nil {
-				candidates = append(candidates, data)
-			}
-		}); scanErr != nil {
-			return scanErr
+		if e := projectionRows(tx, generation, &legacy, &candidates, maxScanRows); e != nil {
+			return e
 		}
 		return closeDeletedRows(tx, legacy, candidates)
 	})
@@ -371,4 +367,25 @@ func overrideScan(generation int64, now time.Time) docstore.GroupScan {
 		},
 		Orders: []docstore.ScanOrder{{Field: "expires_at"}},
 	}
+}
+
+func projectionRows(tx docstore.TenantReadTx, generation int64, legacy, candidates *[]stagedtasks.Document, budget int) error {
+	scan := docstore.GroupScan{Collection: "staged_tasks", Fields: []string{
+		"description", "completed", "created_at", "updated_at", "due_at", "source",
+		"priority", "metadata", "category", "relevance_score", "conversation_id",
+	}}
+	if scanErr := scanAll(tx, scan, budget, func(row docstore.ScanRow) {
+		row.Fields["id"] = path.Base(row.Path)
+		*legacy = append(*legacy, row.Fields)
+	}); scanErr != nil {
+		return scanErr
+	}
+	if scanErr := scanAll(tx, candidateScan(generation), budget, func(row docstore.ScanRow) {
+		if data := candidateDocument(row.Fields, generation); data != nil {
+			*candidates = append(*candidates, data)
+		}
+	}); scanErr != nil {
+		return scanErr
+	}
+	return nil
 }

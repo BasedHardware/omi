@@ -250,17 +250,20 @@ HomeModel buildHome(HomeInputs i) {
   final byDay = <DateTime, List<(DateTime, HomeRow)>>{};
   void add(DateTime day, DateTime at, HomeRow row) => (byDay[day] ??= []).add((at, row));
 
-  final liveId = i.defaultView && usableLiveConversation(i.live) ? i.live!.id : null;
+  // A list update can beat the next live poll, including when that poll fails offline.
+  // A closed window cannot reopen under the same id.
+  var liveId = i.defaultView && usableLiveConversation(i.live) ? i.live!.id : null;
   final lockedByDay = <DateTime, List<ServerConversation>>{};
   final olderByDay = <DateTime, List<DateTime>>{};
   var index = 0;
   final seen = <String>{};
   for (final c in i.listed) {
     final at = index++;
-    if (!seen.add(c.id) ||
-        c.id == liveId ||
-        i.hiddenIds.contains(c.id) ||
-        !listedOnHome(c, showFiltered: i.showFiltered)) {
+    if (c.id == liveId) {
+      if (c.v3?.tileState == null || c.v3?.tileState == ConversationTileState.live) continue;
+      liveId = null;
+    }
+    if (!seen.add(c.id) || i.hiddenIds.contains(c.id) || !listedOnHome(c, showFiltered: i.showFiltered)) {
       continue;
     }
     final day = homeDay(_startOf(c));
@@ -322,7 +325,7 @@ HomeModel buildHome(HomeInputs i) {
 
   if (i.defaultView) {
     final kind = homeLiveKind(
-      live: i.preferLocalCapture && i.streaming ? null : i.live,
+      live: liveId == null || (i.preferLocalCapture && i.streaming) ? null : i.live,
       streaming: i.streaming,
       callActive: i.callActive,
       listeningSuppressed: i.listeningSuppressed,

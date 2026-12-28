@@ -57,7 +57,8 @@ void main() {
         asked.add(count);
         return reply;
       };
-  Future<void> audio(int start) => File('${dir.path}/${name(start)}').writeAsBytes([4, 0, 0, 0, 1, 1, 2, 2]);
+  Future<void> audio(int start) async =>
+      nativeReceipt(await File('${dir.path}/${name(start)}').writeAsBytes([4, 0, 0, 0, 1, 1, 2, 2]));
 
   test('saving one recording or all of them leaves every WAL, file and custody state unchanged', () async {
     await audio(1720000000);
@@ -429,7 +430,7 @@ void main() {
         reason: 'nothing is adopted into the WAL index');
   });
 
-  test('the real census lists a finished batch recording nothing adopted, never one still being written', () async {
+  test('Save All waits for native ownership, including after the file has closed', () async {
     await audio(1710000000);
     final ledger = await custodyLedger();
     await NativeRecordingIntake(ledger).scan(); // adopted: a recording row, never listed again here
@@ -447,8 +448,8 @@ void main() {
       ),
     );
 
-    expect([for (final f in files) f.path], [finished.path]);
-    expect(files.single.info.timerStart, 1720000000);
+    expect(files, isEmpty);
+    expect(ledger.nativeWalForFileName(name(1710000000))?.ownerUid, 'owner');
     expect(finished.readAsBytesSync(), [4, 0, 0, 0, 1, 1, 2, 2]);
   });
 

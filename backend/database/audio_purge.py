@@ -14,7 +14,7 @@ from google.cloud import firestore
 from google.cloud.storage.retry import DEFAULT_RETRY
 from prometheus_client import Counter
 
-from database import legal_holds as holds
+from database import archive_links, legal_holds as holds, session_audio_purge_jobs as jobs
 
 logger = logging.getLogger(__name__)
 GCS_DELETES = Counter(
@@ -36,21 +36,36 @@ def recoverable() -> bool:
     return not (os.getenv('BUCKET_CANONICAL_AUDIO') or os.getenv('OMI_LOCAL_STORAGE_ROOT'))
 
 
-def _shared(metadata, conversation_id):
+def _shared(metadata, conversation_id, *, finished=False):
     """Whether an original may belong to another conversation. Links that cannot be read count as shared."""
     raw, owner = metadata.get('conversation_ids'), metadata.get('conversation_id')
     try:
         links = [] if raw is None else json.loads(raw)
+        if finished and archive_links.final_ids(metadata) - {conversation_id}:
+            return True
     except (TypeError, ValueError):
+        links = None
+    if not isinstance(links, list) or any(not isinstance(link, str) for link in links):
+        from database.merged_sources import SOURCES
+
+        SOURCES.labels('kept', 'unreadable_links').inc()
         return True
-    return not isinstance(links, list) or any(link != conversation_id for link in [*links, owner or conversation_id])
+    return any(link != conversation_id for link in [*links, owner or conversation_id])
 
 
-def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs, keep_shared=False):
-    # Original sync files may span conversations; deleting a linked
-    # conversation removes the shared original too, so its audio cannot
-    # remain in another conversation's canonical object. ``keep_shared`` leaves
-    # it for now: its links and the deletion tombstone still say what is owed.
+def _open_paths(uid):
+    try:
+        return archive_links.open_paths(uid)  # Its one query has a two-second deadline and no retry.
+    except Exception:
+        return None
+
+
+def delete_linked_originals(
+    bucket, uid, conversation_id, *, real_gcs, keep_shared=False, owner_delete=False, replay=False
+):
+    follow = replay or (owner_delete and archive_links.cleanup_enabled())
+    checked = pending = shared = False
+    paths = None
     for prefix in ('raw-sync', 'raw-mobile-batch'):
         for blob in list(bucket.list_blobs(prefix=f'{prefix}/{uid}/', versions=True)):
             metadata = blob.metadata or {}
@@ -58,14 +73,29 @@ def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs, keep_shar
                 links = json.loads(metadata.get('conversation_ids', '[]'))
             except (TypeError, ValueError):
                 links = []
-            if metadata.get('conversation_id') == conversation_id or conversation_id in links:
-                if keep_shared and _shared(metadata, conversation_id):
-                    logger.info('event=conversation_audio_purge outcome=shared_original_kept')
+            if metadata.get('conversation_id') != conversation_id and conversation_id not in links:
+                continue
+            if follow:
+                if not checked:
+                    paths = _open_paths(uid)
+                    checked = True
+                if paths is None or blob.name in paths:
+                    pending = True
                     continue
-                if real_gcs and holds.audio_purge_authority() is not None:
-                    delete_generation(blob)
-                else:
-                    blob.delete()
+                if _shared(metadata, conversation_id, finished=True):
+                    shared = True
+                    continue
+            elif keep_shared and _shared(metadata, conversation_id):
+                logger.info('event=conversation_audio_purge outcome=shared_original_kept')
+                continue
+            if real_gcs and (follow or holds.audio_purge_authority() is not None):
+                delete_generation(blob)
+            else:
+                blob.delete()
+    outcome = 'open' if pending else 'shared' if shared else 'erased'
+    if follow and not replay and (pending or shared):
+        jobs.owe_originals(uid, conversation_id, outcome)
+    return outcome
 
 
 def _check_target(uid, path, generation, metageneration):

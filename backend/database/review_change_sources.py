@@ -5,6 +5,9 @@ Mirrors changeConversations, changeTasks and shownMemories in backend-go/interna
 
 from __future__ import annotations
 
+from database import conversation_markers
+from utils.action_item_visibility import task_sources, task_visible
+from database.conversation_sources import memory_conversation_ids
 from typing import Any, Iterable, Mapping, Sequence
 
 from database import review_store as store
@@ -69,36 +72,87 @@ def _memory_ids(row: Mapping[str, Any]) -> set[str]:
     return {name for name in ids if isinstance(name, str)}
 
 
-def _stored(uid: str, collection: str, ids: Iterable[str], fields: Sequence[str]) -> dict[str, dict]:
+def _stored(uid: str, collection: str, ids: Iterable[str], fields: Sequence[str], transaction=None) -> dict[str, dict]:
     names = sorted({name for name in ids if name and '/' not in name})
     refs = [store.user(uid).collection(collection).document(name) for name in names]
     return {
         snapshot.id: snapshot.to_dict() or {}
         for start in range(0, len(refs), 100)
-        for snapshot in store.client().get_all(refs[start : start + 100], field_paths=fields)
+        for snapshot in store.client().get_all(
+            refs[start : start + 100],
+            field_paths=fields,
+            **({"transaction": transaction} if transaction is not None else {}),
+        )
         if snapshot.exists
     }
 
 
-def without_marked(uid: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def require_visible_change(uid, row, transaction):
+    if not without_marked(uid, [row], transaction=transaction):
+        raise store.ReviewConflict('Edit target no longer available')
+
+
+def without_marked(uid: str, rows: list[dict[str, Any]], *, transaction=None) -> list[dict[str, Any]]:
     """The changes that show nothing of a marked recording: not its text, nor a task or a memory made from it."""
     marks = list(PAIRING_READ_FIELDS)
     named = [(_conversations(row), _named(row, 'task', 'action_items'), _memories(row)) for row in rows]
     memory_ids = [_memory_ids(row) for row in rows]
-    stored = _stored(uid, 'memory_items', {i for ids in memory_ids for i in ids}, [*WITHHELD_FIELDS])
+    stored = _stored(
+        uid,
+        'memory_items',
+        {i for ids in memory_ids for i in ids},
+        [*WITHHELD_FIELDS, 'evidence', 'source_conversation_id', 'provenance'],
+        transaction,
+    )
+    for (_, _, groups), ids in zip(named, memory_ids):
+        groups.extend({key for key in memory_conversation_ids(stored[name]) if key} for name in ids if name in stored)
     withheld = {name for name, memory in stored.items() if is_withheld(memory)}
-    tasks = _stored(uid, 'action_items', (i for _, ids, _ in named for i in ids), [*marks, 'conversation_id'])
+    tasks = _stored(
+        uid,
+        'action_items',
+        (i for _, ids, _ in named for i in ids),
+        [*marks, 'conversation_id', 'provenance'],
+        transaction,
+    )
     sources = {i for ids, _, memories in named for group in (ids, *memories) for i in group}
-    sources |= {str(task.get('conversation_id') or '') for task in tasks.values()}
-    marked = {
-        name for name, row in _stored(uid, 'conversations', sources, marks).items() if is_pre_pairing_quarantined(row)
-    }
+    sources |= {key for task in tasks.values() for key in task_sources(task) if key}
+    sources.discard('')
+    parents = _stored(uid, 'conversations', sources, [*marks, 'id'], transaction)
+    marked = {name for name, row in parents.items() if is_pre_pairing_quarantined(row)}
+    keys = {key: conversation_markers.marker_ids(key, parents.get(key, {}).get('id')) for key in sources}
+
+    quarantined = marked.copy()
+    merged = set()
+    if transaction is not None:
+        marked.update(
+            key
+            for key in sources
+            if conversation_markers.deleted_in(
+                transaction, store.user(uid), key, parents.get(key, {}).get('id'), merged=merged
+            )
+        )
+    elif sources:
+        removed = conversation_markers.deleted_ids(
+            uid,
+            (value for group in keys.values() for value in group),
+            client=store.client(),
+            compact=True,
+            merged=merged,
+        )
+        marked.update(key for key, group in keys.items() if not removed.isdisjoint(group))
+        deleted = removed - merged
+        merged = {key for key, group in keys.items() if not merged.isdisjoint(group) and deleted.isdisjoint(group)}
 
     def shown(conversations: set[str], task_ids: list[str], memories: list[set[str]]) -> bool:
         behind = [tasks[i] for i in task_ids if i in tasks]
         return not (
             conversations & marked
-            or any(is_pre_pairing_quarantined(task) or task.get('conversation_id') in marked for task in behind)
+            or any(
+                is_pre_pairing_quarantined(task)
+                or not quarantined.isdisjoint(task_sources(task))
+                or not task_visible(task, marked, merged)
+                for task in behind
+            )
             or any(memory and memory <= marked for memory in memories)
         )
 

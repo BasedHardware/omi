@@ -12,6 +12,7 @@ import (
 	gcs "google.golang.org/api/storage/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	pb "github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Only published routes prove regional custody. Never infer a route from a bucket listing.
@@ -35,7 +36,7 @@ func (s Chunks) routes(ctx context.Context, uid, rid string) ([]receipt, error) 
 			for _, row := range rows {
 				data, e := json.Marshal(row.Fields["receipt"])
 				var r receipt
-				if e != nil || json.Unmarshal(data, &r) != nil || r.Path != row.Fields["path"] || !strings.HasSuffix(row.Path, "/"+checksum([]byte(strings.TrimSuffix(r.Path, ".enc")))) || len(out) >= 10000 {
+				if e != nil || json.Unmarshal(data, &r) != nil || r.Path != row.Fields["path"] || !strings.HasSuffix(row.Path, "/"+checksum([]byte(strings.TrimSuffix(r.Path, ".enc")))) || !s.streaming && len(out) >= 10000 {
 					return errRetry
 				}
 				out = append(out, r)
@@ -106,7 +107,7 @@ func (s Chunks) rawInventory(ctx context.Context, bucket, uid, rid string) ([]ch
 		if e != nil {
 			return nil, e
 		}
-		if len(routes)+len(rows) > 10000 {
+		if !s.streaming && len(routes)+len(rows) > 10000 {
 			return nil, errRetry
 		}
 		for _, r := range routes {
@@ -115,7 +116,7 @@ func (s Chunks) rawInventory(ctx context.Context, bucket, uid, rid string) ([]ch
 				return nil, e
 			}
 			packs = append(packs, entries...)
-			if len(packs) > 10000 {
+			if !s.streaming && len(packs) > 10000 {
 				return nil, errRetry
 			}
 		}
@@ -176,7 +177,7 @@ func (s Chunks) privatePacks(ctx context.Context, bucket, uid, rid string, rows 
 			return nil, e
 		}
 		packs = append(packs, entries...)
-		if len(packs) > 10000 {
+		if !s.streaming && len(packs) > 10000 {
 			return nil, errRetry
 		}
 	}
@@ -205,10 +206,10 @@ func (s Chunks) pack(ctx context.Context, uid, rid string, o *gcs.Object, r rece
 	default:
 		return nil, nil
 	}
-	c := chunk{obj: o, bucket: r.Bucket, raw: true, stamp: start, legacy: start, until: end}
+	c := chunk{streaming: s.streaming, obj: o, bucket: r.Bucket, raw: true, stamp: start, legacy: start, until: end}
 	if !framed && gaps == 0 && r.Version == "" {
 		c.count = rawSamples(o)
-		if c.count <= 0 {
+		if c.count <= 0 || !s.streaming && end-start > float64(pb.Limit)/32000 {
 			return nil, errRetry
 		}
 		c.expected = c.count

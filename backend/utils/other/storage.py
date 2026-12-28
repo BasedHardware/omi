@@ -63,8 +63,9 @@ from utils.executors import postprocess_executor, storage_executor
 from utils.other.account_purge_pool import account_purge_pool
 from utils.other import audio_opus
 from utils.other.audio_opus import decode_opus_to_pcm, encode_pcm_to_opus
-from google.api_core.exceptions import PreconditionFailed
+from google.api_core.exceptions import Forbidden, PreconditionFailed
 from google.cloud.exceptions import NotFound, NotFound as BlobNotFound
+from google.cloud.storage.retry import DEFAULT_RETRY
 
 from database.redis_db import (
     cache_signed_url,
@@ -126,11 +127,21 @@ OPUS_FRAME_SIZE = audio_opus.OPUS_FRAME_SIZE
 
 storage_client = None
 _storage_client_lock = threading.Lock()
+_worker_storage = threading.local()
+
+
+def isolate_worker_storage():
+    """Dedicated saver threads must never share an AuthorizedSession."""
+    _worker_storage.isolated = True
 
 
 def _get_storage_client() -> Any:
     """Return the GCS client lazily so importing this module never probes ADC/GCE metadata."""
     global storage_client
+    if getattr(_worker_storage, 'isolated', False):
+        if not hasattr(_worker_storage, 'client'):
+            _worker_storage.client = create_storage_client()
+        return _worker_storage.client
     if storage_client is None:
         with _storage_client_lock:
             if storage_client is None:
@@ -459,14 +470,36 @@ def get_additional_profile_recordings(uid: str, download: bool = False) -> List[
 # ********************************************
 
 
+class VoiceSampleHeld(RuntimeError):
+    """A storage hold keeps the file."""
+
+
+def names_a_hold(exc: Forbidden) -> bool:
+    """Storage says why it refused. A refusal by Firestore carries other objects here, and it is not a hold."""
+    return any(isinstance(error, dict) and error.get('reason') == 'objectUnderActiveHold' for error in exc.errors)
+
+
+def _delete_voice_sample(blob: Any) -> bool:
+    """Delete a person's sample, waiting out a short storage outage."""
+    try:
+        blob.delete(timeout=10, retry=DEFAULT_RETRY.with_timeout(30))  # The client does not retry deletes itself.
+    except NotFound:
+        return False
+    except Exception as error:
+        if isinstance(error, Forbidden) and names_a_hold(error):
+            logger.warning('event=voice_sample_delete outcome=held')
+            raise VoiceSampleHeld('voice sample is held') from None
+        logger.error('event=voice_sample_delete outcome=failed exception_type=%s', type(error).__name__)
+        raise RuntimeError('voice sample delete failed') from None  # The storage error text names the path.
+    return True
+
+
 def delete_user_person_speech_sample(uid: str, person_id: str, file_name: str) -> None:
     bucket = _get_speech_profiles_bucket()
     if bucket is None:
         return
 
-    blob = bucket.blob(f'{uid}/people_profiles/{person_id}/{file_name}')
-    if blob.exists():
-        blob.delete()
+    _delete_voice_sample(bucket.blob(f'{uid}/people_profiles/{person_id}/{file_name}'))
 
 
 def delete_user_person_speech_samples(uid: str, person_id: str) -> None:
@@ -476,7 +509,7 @@ def delete_user_person_speech_samples(uid: str, person_id: str) -> None:
 
     blobs = bucket.list_blobs(prefix=f'{uid}/people_profiles/{person_id}/')
     for blob in blobs:
-        blob.delete()
+        _delete_voice_sample(blob)
 
 
 def upload_person_speech_sample_from_bytes(
@@ -513,23 +546,6 @@ def get_user_people_ids(uid: str) -> List[str]:
 
     blobs = bucket.list_blobs(prefix=f'{uid}/people_profiles/')
     return [blob.name.split("/")[-2] for blob in blobs]
-
-
-def get_user_person_speech_samples(uid: str, person_id: str, download: bool = False) -> List[str]:
-    bucket = _get_speech_profiles_bucket()
-    if bucket is None:
-        return []
-
-    blobs = bucket.list_blobs(prefix=f'{uid}/people_profiles/{person_id}/')
-    if download:
-        paths: List[str] = []
-        for blob in blobs:
-            file_path = f'_temp/{uid}_person_{blob.name.split("/")[-1]}'
-            blob.download_to_filename(file_path)
-            paths.append(file_path)
-        return paths
-
-    return [_get_signed_url(blob, 60) for blob in blobs]
 
 
 def get_speech_sample_signed_urls(paths: List[str]) -> List[str]:
@@ -1345,7 +1361,12 @@ def count_retained_raw_conversation_objects(uid: str, conversation_id: str) -> i
 
 
 def delete_conversation_audio_files(
-    uid: str, conversation_id: str, *, merged_into: str | None = None, keep_shared_originals: bool = False
+    uid: str,
+    conversation_id: str,
+    *,
+    merged_into: str | None = None,
+    keep_shared_originals: bool = False,
+    owner_delete: bool = False,
 ) -> None:
     """Purge canonical and derived conversation objects, including old generations."""
     if os.getenv('BUCKET_CANONICAL_AUDIO') and merged_into:
@@ -1379,6 +1400,7 @@ def delete_conversation_audio_files(
                 conversation_id,
                 real_gcs=uses_real_gcs_bucket(bucket),
                 keep_shared=keep_shared_originals,
+                owner_delete=owner_delete,
             )
         invalidate_pack_index(bucket, uid, conversation_id)
     if blocked:
@@ -2519,7 +2541,7 @@ def delete_speech_profile_blob(path: str) -> bool:
     """
     if not speech_profiles_bucket:
         return False
-    return delete_blob(speech_profiles_bucket, path)
+    return _delete_voice_sample(_get_storage_client().bucket(speech_profiles_bucket).blob(path))
 
 
 def _get_signed_url(blob: Any, minutes: int) -> str:
@@ -3241,14 +3263,32 @@ def audio_purge_gate(uid: str):
     )
 
 
+def sweep_originals(uid, cid, allowed):
+    with audio_purge_gate(uid):
+        if not allowed():
+            return 'unowned'
+        bucket = get_private_cloud_sync_bucket()
+        return audio_purge.delete_linked_originals(bucket, uid, cid, real_gcs=uses_real_gcs_bucket(bucket), replay=True)
+
+
 def delete_privacy_conversation_audio(
-    uid: str, conversation_id: str, *, source_ids: List[str] | None = None, keep_shared_originals: bool = False
+    uid: str,
+    conversation_id: str,
+    *,
+    source_ids: List[str] | None = None,
+    keep_shared_originals: bool = False,
+    owner_delete: bool = False,
 ) -> None:
     """Keep the account fenced across pack rewrites and replayable prefix deletes."""
     with audio_purge_gate(uid):
         if os.getenv('BUCKET_CANONICAL_AUDIO'):
             canonical = get_canonical_audio_bucket()
-            for cid in {conversation_id, *(source_ids or [])}:
+            from database import merged_sources
+
+            # The caller's list can be older than a source's move to another conversation.
+            for cid in {conversation_id, *merged_sources.claim(uid, conversation_id, source_ids or [])}:
                 audio_packs.delete_conversation(canonical, uid, cid)
         with delegated_audio_prefixes(uid) if not os.getenv('OMI_LOCAL_STORAGE_ROOT') else nullcontext():
-            delete_conversation_audio_files(uid, conversation_id, keep_shared_originals=keep_shared_originals)
+            delete_conversation_audio_files(
+                uid, conversation_id, keep_shared_originals=keep_shared_originals, owner_delete=owner_delete
+            )

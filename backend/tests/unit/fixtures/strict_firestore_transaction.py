@@ -37,9 +37,10 @@ from threading import RLock
 from typing import Any
 
 from google.cloud.firestore_v1.base_query import FieldFilter, Or
-from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, Increment
+from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, ArrayUnion, Increment
 from google.cloud.firestore_v1.field_path import FieldPath
 
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, WITHHELD_FIELDS
 
 
@@ -146,6 +147,33 @@ class StrictFirestoreSnapshot:
         return deepcopy(self._data)
 
 
+_VISIBILITY_MASKS = (
+    ['pre_pairing_quarantined', 'home_hidden_reason', 'id'],
+    ['pre_pairing_quarantined', 'home_hidden_reason', 'conversation_id', 'provenance'],
+    [
+        'pre_pairing_quarantined',
+        'home_hidden_reason',
+        'hidden',
+        'suppressed',
+        'promotion',
+        'evidence',
+        'source_conversation_id',
+        'provenance',
+    ],
+    [
+        'id',
+        'folder_id',
+        'discarded',
+        'deleted',
+        'dream_duplicate_of',
+        'status',
+        'pre_pairing_quarantined',
+        'home_hidden_reason',
+    ],
+    ['id', 'kept_by_merge', 'sync_merged_into'],
+)
+
+
 def _field_mask(data: dict[str, Any], field_paths: list[str]) -> dict[str, Any]:
     """Firestore's field mask: each listed path, dotted ones nested, and nothing else."""
     masked: dict[str, Any] = {}
@@ -206,6 +234,32 @@ class StrictFirestoreDocument:
             # semantics as the already supported projection below.
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
+                *_VISIBILITY_MASKS,
+                [
+                    'deleted',
+                    'is_deleted',
+                    'v3_owner_deleted',
+                    'discarded',
+                    'is_locked',
+                    'backfilled',
+                    'imported',
+                    'sync_merged_into',
+                    'home_hidden',
+                    'hidden',
+                    'home_content_invalidated',
+                    'v3_audio_erased',
+                    'v3_recording_text_erased',
+                    'v3_silent_recovery',
+                    'processing_tier',
+                    'pre_pairing_quarantined',
+                    'home_hidden_reason',
+                    'data_protection_level',
+                    'v3_manual_end',
+                    'v3_manual_end_requested',
+                    'v3_pending',
+                    'sync_content_revision',
+                    'v3_speech_landed_at',
+                ],
                 ['id'],
                 ['retained_without_transcription_at'],
                 ['stripe_checkout_state'],
@@ -231,6 +285,7 @@ class StrictFirestoreDocument:
                 ['processing_tier'],
                 ['cloud_admission_grace', 'first_device_paired_at'],
                 ['deleted'],
+                ['deleted', 'discarded', 'sync_merged_into'],
                 ['action_item_refresh', 'structured.action_items', 'deleted', 'discarded', 'sync_relevance_user_kept'],
                 ['sync_merged_into'],
                 [
@@ -328,8 +383,12 @@ class StrictFirestoreDocument:
                     'deleted',
                     'sync_merged_from',
                     'sync_merged_into',
+                    'unresolved_source_ids',
+                    'transcript_corrections_moved_to',
                     'status',
+                    'merge_target_job_id',
                     'sync_batch_session_id',
+                    'claims',
                     'finished_at',
                     'v3_derived',
                     'v3_recording_ids',
@@ -426,6 +485,18 @@ class StrictFirestoreDocument:
                     'manual_speaker_assignments',
                     'manual_speaker_assignments_compressed',
                 ],
+                # session_audio_purge_jobs.split_sources: the same, and what earlier merges passed on.
+                ['deleted', 'sync_merged_into', 'unresolved_source_ids'],
+                # merged_sources.claim: where a listed merge source now belongs.
+                [
+                    'deleted',
+                    'sync_merged_into',
+                    'sync_merged_from',
+                    'created_at',
+                    'started_at',
+                    'external_data',
+                    'sync_batch_session_id',
+                ],
                 # conversation_idle_policy: the idle and operator title claims.
                 [
                     'idle_backlog',
@@ -436,6 +507,8 @@ class StrictFirestoreDocument:
                     'home_hidden_reason',
                     'finished_at',
                 ],
+                # speech_profile_deletion: whether a merge has taken its source over.
+                ['deleted', 'transcript_corrections_moved_to'],
                 *_EARLY_RECORDING_FIELDS,
             ):
                 raise UnsupportedFirestoreOperationError(
@@ -474,6 +547,11 @@ class StrictFirestoreCollection:
 
     def document(self, name: str) -> StrictFirestoreDocument:
         return StrictFirestoreDocument(self._database, (*self._path, name))
+
+    def select(self, fields):
+        if self.id != 'deleted_conversations' or fields != []:
+            raise UnsupportedFirestoreOperationError('unsupported projection')
+        return StrictFirestoreIdQuery(self._database, self._path).select(())
 
     def where(self, *args: Any, filter: Any = None) -> StrictFirestoreIdQuery | StrictFirestoreKeyRangeProbe:
         if args or filter is None:
@@ -631,7 +709,21 @@ class StrictFirestoreIdQuery:
         result._limit = count
         return result
 
-    def stream(self, *, transaction: StrictFirestoreTransaction | None = None):
+    def stream(self, *, transaction: StrictFirestoreTransaction | None = None, retry=None, timeout=None):
+        if (
+            self._path[-1] == 'deleted_conversations'
+            and self._projection == ()
+            and self._limit == 1
+            and transaction is None
+        ):
+            for path in self._database.rows:
+                if path[:-1] == self._path:
+                    snapshot = StrictFirestoreSnapshot({})
+                    snapshot.reference = StrictFirestoreDocument(self._database, path)
+                    return [snapshot]
+            return []
+        if retry is not None or timeout is not None:
+            raise UnsupportedFirestoreOperationError('unexpected query options')
         # A rewrite of a conversation's tasks reads them whole, in its transaction.
         whole = transaction is not None and self._path[-1] == 'action_items' and self._projection is None
         if not (self._filters or self._any) or (self._projection is None and not whole) or self._limit is None:
@@ -733,10 +825,25 @@ class StrictFirestoreTransaction:
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)
                 self._database.rows[ref.path] = prior
+            elif (
+                len(ref.path) == 4
+                and ref.path[0] == 'users'
+                and ref.path[2] == 'deleted_conversations'
+                and set(data) == {'unresolved_source_ids'}
+                and isinstance(data['unresolved_source_ids'], ArrayUnion)
+            ):
+                row = self._database.rows.setdefault(ref.path, {})
+                prior_ids = row.get('unresolved_source_ids', [])
+                row['unresolved_source_ids'] = list(dict.fromkeys([*prior_ids, *data['unresolved_source_ids'].values]))
             elif ref.path[0] == 'batch_pipeline_privacy' and len(ref.path) == 2 and data == {'go_batch_custody': True}:
                 # The Go enrollment marker merges one scalar into existing revocation state.
                 self._database.rows.setdefault(ref.path, {}).update(payload)
-            elif ref.path[0] in ('conversation_erasure_jobs', 'session_audio_purge_jobs') and len(ref.path) == 2:
+            elif len(ref.path) == 2 and ref.path[0] in (
+                'conversation_batch_purge_jobs',
+                'conversation_erasure_jobs',
+                'conversation_partial_erasure_jobs',
+                'session_audio_purge_jobs',
+            ):
                 # A delete's obligation merges flat fields into any earlier arm.
                 self._database.rows.setdefault(ref.path, {}).update(deepcopy(payload))
             elif ref.path[0] == 'users' and len(ref.path) == 2:
@@ -862,12 +969,16 @@ class StrictFirestore:
         retry: Any = None,
         transaction: StrictFirestoreTransaction | None = None,
     ) -> list[StrictFirestoreSnapshot]:
-        if timeout is not None:
+        if timeout is not None and field_paths == ['id', 'kept_by_merge', 'sync_merged_into']:
+            assert 0 < timeout <= 3 and retry is FIRESTORE_NO_RETRY
+        elif timeout is not None:
             assert 0 < timeout <= 3 and (retry is None or field_paths == ['id'])
         # Whole-document BatchGet (no field mask), the folder-membership mask and the v3 size quarantine's
         # pending-marker masks (a non-transactional read of one or two fields) are modelled,
         # and so is the existence check of conversation markers.
         if field_paths is not None and field_paths not in (
+            *_VISIBILITY_MASKS,
+            [*_VISIBILITY_MASKS[3], 'recording'],
             _MOBILE_LATE_FIELDS,
             _STT_DISPATCH_FIELDS,
             ['processing_tier'],

@@ -239,12 +239,6 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               tag: SettingsTag(l10n.beta, OmiColors.textSecondary),
             ),
             _row(
-              SettingsDestination.connectAgent,
-              key: 'settings_row_connect_agent',
-              icon: FontAwesomeIcons.terminal,
-              title: l10n.connectAnAgent,
-            ),
-            _row(
               SettingsDestination.getOmiForMac,
               key: 'settings_row_get_omi_for_mac',
               icon: FontAwesomeIcons.laptop,

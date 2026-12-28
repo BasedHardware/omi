@@ -10,11 +10,13 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
-// Objects reads only metadata and issues signed GET URLs for one speech-profiles bucket.
+// Objects provides access to the configured speech-profiles bucket.
 type Objects interface {
+	Delete(context.Context, string) error
 	Exists(context.Context, string) (bool, error)
 	List(context.Context, string) ([]string, error)
 	SignGET(context.Context, string, time.Duration) (string, error)
@@ -22,13 +24,22 @@ type Objects interface {
 
 // Profile reads the profile metadata with the shared Python Redis keys.
 type Profile struct {
-	objects Objects
-	cache   *redisx.Client
+	objects       Objects
+	SampleSkipped func()
+	cache         *redisx.Client
 }
 
 // NewProfile creates the S4 adapter. Nil objects denotes an unconfigured bucket.
 func NewProfile(objects Objects, cache *redisx.Client) *Profile {
 	return &Profile{objects: objects, cache: cache}
+}
+
+// Exists checks only the main object, even when other samples remain.
+func (p *Profile) Exists(ctx context.Context, call apix.Call) (bool, error) {
+	if p.objects == nil || call.Err() != nil {
+		return false, call.Err()
+	}
+	return p.objects.Exists(ctx, call.Tenant()+"/speech_profile.wav")
 }
 
 const signatureTTL = time.Hour
@@ -53,7 +64,7 @@ func (p *Profile) Status(ctx context.Context, call apix.Call) (speakers.SpeechSt
 	}
 	result.HasProfile = hasProfile
 	if hasProfile {
-		result.DurationSeconds = p.duration(ctx, owner)
+		result.DurationSeconds = apix.Float(p.duration(ctx, owner))
 	}
 	result.SampleCount, err = p.signedSampleCount(ctx, call, owner)
 	if err != nil {
@@ -112,7 +123,13 @@ func (p *Profile) signed(ctx context.Context, call apix.Call, path string) (stri
 		if !utf8.ValidString(value.Str) {
 			return "", errors.New("speakerstore: invalid cached URL encoding")
 		}
-		return value.Str, nil
+		ttl, ttlErr := p.cache.Do(ctx, "TTL", key)
+		if ttlErr != nil {
+			return "", ttlErr
+		}
+		if ttl.Int >= int64(signatureTTL/time.Second)/4 {
+			return value.Str, nil
+		}
 	}
 	signed, err := p.objects.SignGET(ctx, path, signatureTTL)
 	if err != nil {
@@ -144,4 +161,26 @@ func cacheWriteFailOpen(err error) bool {
 	default:
 		return false
 	}
+}
+
+// SampleURLs signs stored samples in their original order without listing objects.
+func (p *Profile) SampleURLs(ctx context.Context, call apix.Call, id string, paths []string) ([]string, error) {
+	urls := []string{}
+	if p.objects == nil {
+		return urls, nil
+	}
+	for _, path := range paths {
+		if !docstore.StorableID(id) || !ownSample(call.Tenant(), id, path) {
+			if p.SampleSkipped != nil {
+				p.SampleSkipped()
+			}
+			continue
+		}
+		url, err := p.signed(ctx, call, path)
+		if err != nil {
+			return nil, err
+		}
+		urls = append(urls, url)
+	}
+	return urls, nil
 }

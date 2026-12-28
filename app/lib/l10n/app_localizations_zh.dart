@@ -9056,6 +9056,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get applyCodeToCurrentPlan => '应用于当前套餐';
 
   @override
+  String get monthlyProCodeOnly => '此代码适用于 Omi Pro 月付方案。';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -13458,13 +13461,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectChatGptTitle => '连接 ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => '我们会在 ChatGPT 中打开 Omi';
-
-  @override
   String get connectChatGptStepApprove => '点按“连接”，然后登录 Omi';
 
   @override
-  String get connectChatGptStepReturn => '返回 Omi';
+  String get connectChatGptStepSend => '发送我们已为你写好的消息';
 
   @override
   String get openChatGpt => '打开 ChatGPT';
@@ -13513,11 +13513,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get copyPrompt => '复制提示词';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name 已连接';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return '要撤销 $name 的密钥吗？';
   }
@@ -13532,11 +13527,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => '需要更多权限。重新连接以修复。';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name 尚未连接';
-  }
 
   @override
   String get summaryNotSummarizedYet => '尚未生成摘要';
@@ -15026,6 +15016,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get trialChargeDeclinedMessage => '您的 Omi 方案未能开始。更新银行卡即可开启。';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return '更新银行卡以继续使用 $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '更新银行卡以恢复使用 $plan';
   }
@@ -15872,6 +15867,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get activityOnThisPhone => '在此手机上';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '无法确定此手机上的 $count 条录音是用哪个账号录制的。这些录音会保留在此手机上。',
+      many: '无法确定此手机上的 $count 条录音是用哪个账号录制的。这些录音会保留在此手机上。',
+      few: '无法确定此手机上的 $count 条录音是用哪个账号录制的。这些录音会保留在此手机上。',
+      one: '无法确定此手机上的 $count 条录音是用哪个账号录制的。这些录音会保留在此手机上。',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -15982,9 +15990,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingHelpOtherDevices => '正在使用其他设备？查看所有支持的设备';
 
   @override
-  String get connectAgentChatApps => '聊天应用';
-
-  @override
   String get connectClaudeTitle => '连接 Claude';
 
   @override
@@ -15995,6 +16000,30 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => '点击 Add，再点击 Connect，然后登录 Omi';
+
+  @override
+  String get connectClaudeStepRoutine => '将名称设为 Omi，并粘贴我们已复制的内容';
+
+  @override
+  String get connectClaudeStepApi => '点击 API，再点击 Create';
+
+  @override
+  String get connectClaudeStepToken => '复制令牌，返回这里并粘贴';
+
+  @override
+  String get connectClaudePasteEmpty => '没有可粘贴的内容。请先在 Claude 中复制。';
+
+  @override
+  String get connectClaudeTokenMissing => '这不是令牌。请在 Claude 中复制令牌，然后粘贴到这里。';
+
+  @override
+  String get connectClaudeRejected => 'Claude 没有接受这个令牌。请在 Claude 中新建一个并粘贴。';
+
+  @override
+  String get connectClaudeStepLink => '点击 Done，复制 API 链接，返回这里并粘贴';
+
+  @override
+  String get connectClaudeLinkMissing => '这不是 API 链接。请在 Claude 中复制链接，然后粘贴到这里。';
 
   @override
   String get connectClaudeOpen => '复制链接并打开 Claude';
@@ -16459,9 +16488,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectAgentKeyWhat => '密钥';
 
   @override
-  String get connectAgentYourAgents => '其他智能体';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return '断开 $name 的连接？';
   }
@@ -16489,6 +16515,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => '其他';
+
+  @override
+  String get moreAgents => '更多智能体';
+
+  @override
+  String get moreApps => '更多应用';
 
   @override
   String get connectAgentAgents => '智能体';
@@ -17625,18 +17657,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get leadAgentCopySetupPrompt => '复制语音设置提示词';
 
   @override
-  String get leadAgentStatusListening => '主导 · 正在聆听';
-
-  @override
-  String get leadAgentStatusWebhook => '主导 · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => '主导 · 离线排队中';
-
-  @override
-  String get leadAgentStatusVoiceReady => '语音已就绪';
-
-  @override
   String leadAgentSentTo(String name) {
     return '已发送给 $name';
   }
@@ -18013,28 +18033,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pendantButtonTitle => '挂坠按钮';
 
   @override
-  String get pendantButtonOmi => 'Omi（默认）';
-
-  @override
   String get pendantButtonOmiDetail => '响应你的挂坠按钮';
 
   @override
-  String get pendantButtonLiveWebhook => '在线 · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => '在线 · 监听中';
-
-  @override
-  String get pendantButtonQueuing => '就绪 · 离线排队中';
+  String pendantButtonPressOnce(String name) {
+    return '按一下即可与 $name 对话';
+  }
 
   @override
   String get pendantButtonNeedsSetup => '需要设置语音';
-
-  @override
-  String get pendantButtonSetUpAgent => '为语音设置智能体…';
-
-  @override
-  String get pendantButtonSetUpHint => '点按此列表中的智能体以连接它，或复制其语音设置提示词。';
 
   @override
   String get pendantButtonSendTest => '发送测试';
@@ -18072,4 +18079,21 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => '无法发送测试。请重试。';
+
+  @override
+  String get updatePaymentMethod => '更新支付方式';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return '尚未确认备份的音频（$duration）可能会永久丢失。';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi 无法包含您的所有数据。未分享任何文件。';
+
+  @override
+  String get exportSaveFailed => '无法在此设备上保存导出的文件。请检查可用存储空间，然后重试。';
+
+  @override
+  String get syncInvalidFile => 'Omi 无法上传此格式的文件。如需帮助，请联系客服。';
 }

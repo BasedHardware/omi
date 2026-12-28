@@ -2876,8 +2876,7 @@ class MemoryService:
                     budget=budget,
                     **options,
                 )
-                # The merge can finish after its last budget check. With no RPC
-                # headroom the checkable prefix ends at the first linked row.
+                # If the merge used the last RPC headroom, stop before the first linked row.
                 if developer_budget is not None and developer_budget.remaining_seconds <= LIST_READ_MIN_RPC_SECONDS:
                     developer_budget.mark_exhausted('deadline')
                 prefix = _checkable_memory_prefix(rows, budget)
@@ -2885,8 +2884,7 @@ class MemoryService:
             except ConversationMarkersUnavailable:
                 if developer_budget is None:
                     raise
-                # The verifier already owns retries. Never replay the scan or
-                # advance past the first row with unknown visibility.
+                # The verifier owns retries. Stop at the first unknown row without replaying the scan.
                 developer_budget.mark_partial()
                 for memory in prefix:
                     if any(memory_conversation_ids(memory)):
@@ -2902,6 +2900,8 @@ class MemoryService:
             if end == maximum:
                 if budget is not None:
                     budget.mark_partial()
+                else:
+                    mark_search_incomplete()
                 break
             scanned = end
             end = self._next_historical_scan_limit(end, step=target - len(visible))

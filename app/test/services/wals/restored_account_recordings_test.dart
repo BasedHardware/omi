@@ -75,7 +75,7 @@ class _SignIn extends AuthenticationProvider {
   Future<ApiResult<AccountDeletionStatus>> requestDeletionStatus({required bool allowCachedOfflineAccount}) =>
       AccountDeletionApi(
         baseUrl: 'https://api.example',
-        send: (_) async => http.Response(jsonEncode({'pending_deletion': false, 'status': status}), 200),
+        send: (_) async => http.Response(jsonEncode({'pending_deletion': status == 'pending', 'status': status}), 200),
       ).status();
 }
 
@@ -491,7 +491,7 @@ void main() {
       db.dispose();
     }
     await saveDeletedAccountUids(['deferred']);
-    await clearFinishedDeletion(_LeftScreen(), _owner);
+    await clearFinishedDeletion(_LeftScreen(), accountToDelete(), confirmed: true);
 
     final remaining = sqlite3.open(file.path, mode: OpenMode.readOnly);
     try {
@@ -503,8 +503,30 @@ void main() {
     expect(await file.exists(), isFalse);
   });
 
+  for (final deleting in [true, false]) {
+    test(
+        'a late answer ${deleting ? 'after the account was restored erases nothing' : 'to a deletion that stands erases'}',
+        () async {
+      AuthService.installLocalHarnessTokenGateway(_Session());
+      final provider = _SignIn()..status = deleting ? 'pending' : 'cancelled';
+      addTearDown(provider.dispose);
+      final asked = accountToDelete();
+      await provider.checkAccountDeletion();
+      provider.status = 'cancelled';
+      await provider.checkAccountDeletion(refresh: true);
+      final files = await record(_owner);
+
+      await clearFinishedDeletion(_LeftScreen(), asked, confirmed: true);
+      await (await restart()).stop();
+      await restart();
+
+      expect(await kept(files), deleting ? allKept(files) : noneKept(files));
+      expect(await readDeletedAccountUids(), deleting ? isEmpty : [_owner]);
+    });
+  }
+
   test('the deletion screen holds back an older answer until it is finished', () async {
-    final finished = clearFinishedDeletion(_LeftScreen(), _owner);
+    final finished = clearFinishedDeletion(_LeftScreen(), accountToDelete(), confirmed: true);
     expect(finishingDeletionUid, _owner);
     await finished;
     expect(finishingDeletionUid, isNull);

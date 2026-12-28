@@ -184,6 +184,32 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum by (reason) (increase(omi_sync_conversation_erasure_passes_total{result=~\"overdue|error\"}[30m])) or vector(0)",
+      "file": "alerts/backend-sync.json",
+      "issues": [],
+      "metrics": [
+        "omi_sync_conversation_erasure_passes_total"
+      ],
+      "owner_title": "A deleted conversation still owes its erasure after three hours",
+      "owner_uid": "omi-conversation-erasure-overdue",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_sync_conversation_erasure_passes_total{result=~\"overdue|error\",reason!=\"held_merge\"}[30m])) or vector(0)",
+      "file": "alerts/backend-sync.json",
+      "issues": [],
+      "metrics": [
+        "omi_sync_conversation_erasure_passes_total"
+      ],
+      "owner_title": "A deleted conversation still owes its erasure after three hours",
+      "owner_uid": "omi-conversation-erasure-overdue",
+      "panel": null,
+      "pointer": "/data/1/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "(sum(max_over_time(omi_sync_second_audio_disagreements_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[10m])) or vector(0)) + (sum(max_over_time(omi_sync_second_audio_stop_failed_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[10m])) or vector(0))",
       "file": "alerts/backend-sync.json",
       "issues": [],
@@ -884,6 +910,20 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "max(omi_batch_pipeline_privacy_post_window_future_starts{project_id=\"based-hardware\"} and topk by (project_id) (1, (omi_batch_pipeline_privacy_post_window_future_starts_observed_at_seconds{project_id=\"based-hardware\"} > 0) and (time() - omi_batch_pipeline_privacy_post_window_future_starts_observed_at_seconds{project_id=\"based-hardware\"} < 1500) and omi_batch_pipeline_privacy_post_window_future_starts{project_id=\"based-hardware\"})) or ((max(max_over_time(omi_batch_pipeline_privacy_post_window_future_starts_observed_at_seconds{project_id=\"based-hardware\"}[1d])) or vector(0)) < bool (time() - 84600))",
+      "file": "alerts/batch-privacy-late-sweep.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_privacy_post_window_future_starts",
+        "omi_batch_pipeline_privacy_post_window_future_starts_observed_at_seconds"
+      ],
+      "owner_title": "Delayed erasure start time is in the future or its count is stale",
+      "owner_uid": "omi-bpp-delayed-erasure-future-start",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "((max(time() - omi_batch_pipeline_metrics_refreshed_at_seconds{namespace=\"prod-omi-backend\"}) >= bool 900) or vector(1)) + (count(count by (priority) (omi_batch_pipeline_oldest_age_seconds{namespace=\"prod-omi-backend\"} != omi_batch_pipeline_oldest_age_seconds{namespace=\"prod-omi-backend\"})) or vector(0)) + (count(count by (priority) (omi_batch_pipeline_retry_age_seconds{namespace=\"prod-omi-backend\"} != omi_batch_pipeline_retry_age_seconds{namespace=\"prod-omi-backend\"})) or vector(0))",
       "file": "alerts/batch-queue-safety.json",
       "issues": [],
@@ -1080,6 +1120,32 @@
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "explicit-bridge"
+    },
+    {
+      "expression": "sum by (reason) (increase(omi_conversations_v3_recent_speech_blocked_total[75m]))",
+      "file": "alerts/conversations-v3.json",
+      "issues": [],
+      "metrics": [
+        "omi_conversations_v3_recent_speech_blocked_total"
+      ],
+      "owner_title": "V3 background park events with recent unplaced speech",
+      "owner_uid": "omi-v3-recent-speech-park",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (reason) (increase(omi_conversations_v3_backoff_owners_total[75m]))",
+      "file": "alerts/conversations-v3.json",
+      "issues": [],
+      "metrics": [
+        "omi_conversations_v3_backoff_owners_total"
+      ],
+      "owner_title": "V3 owners in builder back-off over two hours with recent speech",
+      "owner_uid": "omi-v3-backoff-owners",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
     },
     {
       "expression": "(((max(omi_batch_timeliness_backlog_units{leg=\"assignment_held\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200))) > 1000) and on() (delta((max(omi_batch_timeliness_backlog_units{leg=\"assignment_held\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200))))[1h:5m]) > 50)) or (max(omi_batch_timeliness_backlog_units{leg=\"assignment_held\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200))) >= 10000) or on() vector(0))",
@@ -1486,6 +1552,33 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "max(omi_session_privacy_pending_age_seconds{job=\"prod-omi-workerd\",kind=\"staging\"}) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_session_privacy_pending_age_seconds"
+      ],
+      "owner_title": "Go Batch sound that has to go is still stored after an hour",
+      "owner_uid": "omi-go-session-staging-erase-overdue",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(sum(increase(omi_session_privacy_purge_failures_total{job=\"prod-omi-workerd\",stage=\"age_read\"}[15m])) or vector(0)) + 1000 * max(absent(omi_session_privacy_pending_age_seconds{job=\"prod-omi-workerd\",kind=\"staging\"}) or vector(0))",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_session_privacy_pending_age_seconds",
+        "omi_session_privacy_purge_failures_total"
+      ],
+      "owner_title": "Go Batch does not measure how long sound that has to go is still stored",
+      "owner_uid": "omi-go-session-staging-erase-unmeasured",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(increase(omi_go_batch_route_chunks_total{job=\"prod-omi-workerd\",route=\"gpu\",outcome=\"failed\"}[1h])) or vector(0)",
       "file": "alerts/go-batch.json",
       "issues": [],
@@ -1521,6 +1614,19 @@
       ],
       "owner_title": "Phones are sending far more failed audio again",
       "owner_uid": "omi-go-batch-reopened-chunks-surge",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_go_batch_extra_try_total{job=\"prod-omi-workerd\"}[24h])) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_batch_extra_try_total"
+      ],
+      "owner_title": "Go Batch granted more than 20 final vendor tries in 24 hours",
+      "owner_uid": "omi-go-batch-extra-try-surge",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -2496,6 +2602,32 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum(increase(omi_conversation_merge_leftover_objects_total{outcome=\"failed\"}[6h])) or vector(0)",
+      "file": "alerts/processing-recovery.json",
+      "issues": [],
+      "metrics": [
+        "omi_conversation_merge_leftover_objects_total"
+      ],
+      "owner_title": "Copies left by a stopped merge could not be removed",
+      "owner_uid": "omi-merge-leftovers-failed",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_conversation_merge_needs_person_total{outcome=\"held\"}[6h])) or vector(0)",
+      "file": "alerts/processing-recovery.json",
+      "issues": [],
+      "metrics": [
+        "omi_conversation_merge_needs_person_total"
+      ],
+      "owner_title": "A stopped merge waits for a person",
+      "owner_uid": "omi-merge-held-for-a-person",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(increase(omi_capture_finalization_failures_total{reason=~\"memory_fence|memory_config\"}[5m])) or vector(0)",
       "file": "alerts/pusher-finalization.json",
       "issues": [],
@@ -3242,6 +3374,19 @@
       ],
       "owner_title": "Enrichment repair stock observer stale",
       "owner_uid": "omi-enrichment-repair-stock-stale",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (site, reason) ((increase(omi_journey_transcript_omissions_total{cluster=\"__run__\"}[15m]) > 0) or ((omi_journey_transcript_omissions_total{cluster=\"__run__\"} > 0) unless omi_journey_transcript_omissions_total{cluster=\"__run__\"} offset 15m)) or vector(0)",
+      "file": "alerts/resilience.json",
+      "issues": [],
+      "metrics": [
+        "omi_journey_transcript_omissions_total"
+      ],
+      "owner_title": "Conversation missing from a read",
+      "owner_uid": "omi-transcript-omissions",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -4462,6 +4607,96 @@
         "title": "Depth over time (log scale)"
       },
       "pointer": "/panels/21/panels/1/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.5, sum by (le) (increase(omi_go_batch_capture_to_text_seconds_bucket{arrival=\"on_time\"}[$__interval])))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_go_batch_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 112,
+        "title": "End of sound \u2192 its words in the conversation (7 days)"
+      },
+      "pointer": "/panels/21/panels/2/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (le) (increase(omi_go_batch_capture_to_text_seconds_bucket{arrival=\"on_time\"}[$__interval])))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_go_batch_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 112,
+        "title": "End of sound \u2192 its words in the conversation (7 days)"
+      },
+      "pointer": "/panels/21/panels/2/targets/1/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (le) (increase(omi_go_batch_capture_to_text_seconds_bucket{arrival=~\"late|backlog\"}[$__interval])))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_go_batch_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 112,
+        "title": "End of sound \u2192 its words in the conversation (7 days)"
+      },
+      "pointer": "/panels/21/panels/2/targets/2/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.5, sum by (le) (increase(omi_batch_pipeline_capture_to_text_seconds_bucket[$__interval])))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_batch_pipeline_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 112,
+        "title": "End of sound \u2192 its words in the conversation (7 days)"
+      },
+      "pointer": "/panels/21/panels/2/targets/3/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (le) (increase(omi_batch_pipeline_capture_to_text_seconds_bucket[$__interval])))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_batch_pipeline_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 112,
+        "title": "End of sound \u2192 its words in the conversation (7 days)"
+      },
+      "pointer": "/panels/21/panels/2/targets/4/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -7735,7 +7970,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 501
+    "query_consumers": 516
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

@@ -64,6 +64,7 @@ async def test_transaction_commit_is_marked_before_post_commit_reply_fault(world
     processor.host = host
     processor.cache = transcripts.ConversationCache(None)
     processor.cache.data = deepcopy(store.rows[path])
+    processor.cache.conversation_id = 'c'
     processor._legacy_segments_committed = False
     monkeypatch.setattr(transcripts, 'late_audio_intake_enabled', lambda: False)
     monkeypatch.setattr(transcripts, 'publish_committed', AsyncMock(side_effect=ValueError('synthetic reply fault')))
@@ -361,6 +362,7 @@ async def test_committed_speech_is_not_replayed_after_photo_failure(world, monke
     processor.host.speakers.segment_identity_status = {}
     processor.cache = transcripts.ConversationCache(None, monotonic=lambda: clock[0])
     processor.cache.data = deepcopy(store.rows[path])
+    processor.cache.conversation_id = 'c'
     processor.cache.conversation_id = 'c'
     processor.cache.loaded_at = clock[0]
     processor.photo_buffer.append(SimpleNamespace(id='synthetic-photo'))

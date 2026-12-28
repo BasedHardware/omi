@@ -24,6 +24,22 @@ final class RecordingRotationAccountTests: XCTestCase {
   private var hadStartedCapture = false
   private var previousRecordingMode = AssistantSettings.AudioRecordingMode.off
 
+  #if DEBUG
+    // A finalizer can build its request between test cases. Keep the synthetic
+    // device for the whole suite so those requests also stay out of Keychain.
+    nonisolated(unsafe) private static var previousInstallId: String?
+
+    override class func setUp() {
+      super.setUp()
+      previousInstallId = ClientDeviceService.shared.replaceInstallIdForTesting(UUID().uuidString)
+    }
+
+    override class func tearDown() {
+      ClientDeviceService.shared.replaceInstallIdForTesting(previousInstallId)
+      super.tearDown()
+    }
+  #endif
+
   override func setUp() async throws {
     let owners = RuntimeOwnerAuthorityTestFixture()
     self.owners = owners
@@ -181,11 +197,15 @@ final class RecordingRotationAccountTests: XCTestCase {
     }
   }
 
-  func testAShortSleepWhileARotationWaitsLosesNothing() async throws {
+  func testMeetingHandoffKeepsAudioInOrderUnlessSleepEndsRecording() async throws {
     let account = try XCTUnwrap(RecordingOwnerScope.session)
     for sleeps in [false, true] {
       let state = try await startRecording()
       let row = try XCTUnwrap(state.currentSessionId)
+      let old = try XCTUnwrap(state.transcriptionService)
+      let mixer = try XCTUnwrap(state.audioMixer)
+      state.startCloudMixer()
+      mix(1, into: mixer)
       // The row is still being written, so the opening words wait for it.
       state.currentSessionId = nil
       let (gate, release) = AsyncStream<Void>.makeStream()
@@ -194,9 +214,23 @@ final class RecordingRotationAccountTests: XCTestCase {
         return row
       }
       state.handleBackendSegments([segment("opening words")])
-      let rotation = Task { await state.finishConversation(allowEmptyRotation: true) }
+      let rotation = Task {
+        await state.finishConversation(
+          finalizationReason: .meetingStarted, allowEmptyRotation: true, nextConversationRole: .meeting)
+      }
       await wait { state.sessionCreationTask == nil }
 
+      #if DEBUG
+        // Keep the replacement offline until we inspect its queue. No DNS or
+        // token-refresh callback may decide the timing of this handoff.
+        state.transcriptionService?.connectHookForTesting = {}
+      #endif
+      mix(2, into: mixer)
+      // A full capture rebuild replaces the mixer without ending the recording.
+      mixer.stop()
+      state.audioMixer = AudioMixer()
+      state.startCloudMixer()
+      mix(3, into: try XCTUnwrap(state.audioMixer))
       if sleeps {
         let slept = await state.stopCaptureForSleep()
         XCTAssertFalse(state.isTranscribing)
@@ -211,9 +245,86 @@ final class RecordingRotationAccountTests: XCTestCase {
       let nextRow = await state.sessionCreationTask?.value
       XCTAssertNotNil(nextRow)
       XCTAssertNotEqual(nextRow, row)
+      let next = try XCTUnwrap(state.transcriptionService)
+      XCTAssertFalse(next === old)
+      XCTAssertTrue(old.stop().isEmpty)
+      let meeting = try await TranscriptionStorage.shared.getSession(id: XCTUnwrap(nextRow))
+      XCTAssertNotEqual(next.clientConversationId, old.clientConversationId)
+      XCTAssertEqual(meeting?.clientConversationId, next.clientConversationId)
+      if !sleeps {
+        XCTAssertEqual(meeting?.conversationRole, .meeting)
+      }
+      state.startCloudMixer()
+      mix(4, into: try XCTUnwrap(state.audioMixer))
+      let expected: [UInt8] = sleeps ? [4] : [1, 2, 3, 4]
+      XCTAssertEqual(next.stop(), expected.reduce(into: Data()) { $0.append(Data(repeating: $1, count: 3200)) })
       let words = try await TranscriptionStorage.shared.getSegments(sessionId: row)
       XCTAssertEqual(words.map(\.text), ["opening words"], "sleeps=\(sleeps)")
     }
+  }
+
+  #if DEBUG
+    func testPartialAudioBeforeMeetingGoesOnlyToTheOldSocket() async throws {
+      let state = makeState()
+      let account = try XCTUnwrap(RecordingOwnerScope.session)
+      let old = try TranscriptionService(account: account)
+      state.transcriptionService = old
+      state.audioMixer = AudioMixer()
+      var retired = Data()
+      old.audioFrameSinkForTesting = {
+        retired.append($0)
+        return true
+      }
+      old.isConnected = true
+      state.startCloudMixer()
+      let mixer = try XCTUnwrap(state.audioMixer)
+      let tail = Data(repeating: 7, count: 1600)
+      mixer.setMicAudio(tail)
+
+      try state.handOffCloudAudio(
+        account: account, clientConversationId: "next", role: .meeting, reason: .meetingStarted)
+      let next = try XCTUnwrap(state.transcriptionService)
+      mix(8, into: mixer)
+      mix(9, into: mixer)
+      XCTAssertEqual(retired, tail)
+      XCTAssertEqual(next.stop(), Data(repeating: 8, count: 3200) + Data(repeating: 9, count: 3200))
+    }
+  #endif
+
+  func testStopOrSignOutDuringHandoffDiscardsAudio() async throws {
+    for signOut in [false, true] {
+      let state = try await startRecording()
+      let mixer = try XCTUnwrap(state.audioMixer)
+      state.startCloudMixer()
+      let row = state.currentSessionId
+      state.currentSessionId = nil
+      let (gate, release) = AsyncStream<Void>.makeStream()
+      state.sessionCreationTask = Task {
+        for await _ in gate {}
+        return row
+      }
+      let rotation = Task { await state.finishConversation(allowEmptyRotation: true) }
+      await wait { state.sessionCreationTask == nil }
+      mix(5, into: mixer)
+      let pending = state.transcriptionService
+      if signOut {
+        await Self.signIn(bob, deadline: 0.01)
+      } else {
+        state.stopTranscription()
+      }
+      release.finish()
+      _ = await rotation.value
+      XCTAssertFalse(state.isTranscribing)
+      XCTAssertNil(state.transcriptionService)
+      XCTAssertEqual(pending?.shouldReconnect, false)
+      XCTAssertEqual(pending?.stop(), Data())
+      await state.waitForStopWrites()
+    }
+  }
+
+  private func mix(_ byte: UInt8, into mixer: AudioMixer) {
+    mixer.setMicAudio(Data(repeating: byte, count: 3200))
+    mixer.setSystemAudio(Data(repeating: 0, count: 3200))
   }
 
   // MARK: - Helpers

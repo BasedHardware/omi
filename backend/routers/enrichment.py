@@ -29,7 +29,7 @@ from config.batch_pipeline_vendor_failover import held_redrive_enabled
 from database import outbox_firestore
 from database.firestore_transaction_retry import transaction_retry_deadline_scope
 from database.outbox_firestore import provider_stt_outbox
-from utils.enrichment import fresh_demotion
+from utils.enrichment import fresh_demotion, tail_repair
 from utils.db_preflight import DbPreflightExpired, db_preflight_budget
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.observability import enrichment_route, recovery
@@ -302,6 +302,10 @@ def maintain(now: float) -> dict[str, int]:
         logger.warning(
             'event=owner_identity_availability outcome=refresh_unavailable exception_type=%s', type(error).__name__
         )
+    try:
+        tail_repair.sweep(now=now)
+    except Exception as error:
+        logger.error('event=live_tail_repair outcome=sweep_failed exception_type=%s', type(error).__name__)
     try:
         swept = outbox_firestore.ENRICHMENT_OUTBOX.sweep(now=now)
         rewoken, discarded, errors = swept.rewoken, swept.discarded, swept.errors

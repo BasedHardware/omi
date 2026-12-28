@@ -64,13 +64,17 @@ type Store struct {
 	observeInterrupted func(route session.Route, cause VendorFailure, outcome string, count int)
 	// observeAudioEvent counts audio seconds per committed transition (RegisterAudioEvents).
 	observeAudioEvent func(AudioEvent)
-	custody           custodyBounds
 	// observeReleaseFailed counts a releaseSettled transaction that failed.
 	observeReleaseFailed func()
 	// DisableRepeatCheck counts new files immediately. Pending files still resolve.
 	DisableRepeatCheck bool
-	observeRepeat      func(outcome string, seconds float64)
-	speechAfter        string // where the next ResolveOverdueSpeech pass starts
+	// SecondError permits a final vendor send after two transient errors.
+	SecondError   bool
+	observeFinal  func(string, int)
+	observeRepeat func(outcome string, seconds float64)
+	speechAfter   string // where the next ResolveOverdueSpeech pass starts
+	// crowded is when ResolveOverdueSpeech last read an owner past recordedReads.
+	crowded map[string]time.Time
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
 	// each of which may still have outstanding work in other sessions.
 	ReceiptCandidates func(context.Context, string, []string)

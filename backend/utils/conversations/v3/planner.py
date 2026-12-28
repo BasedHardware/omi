@@ -5,6 +5,7 @@ from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     absorb_late_speech_enabled,
     home_lists_short,
+    live_title_enabled,
     outline_tail_bleed_guard_enabled,
     quality_guards_enabled,
     stale_overview_reset_enabled,
@@ -1256,6 +1257,10 @@ def build(
                     claims[rid] = [{'start': a, 'end': b} for a, b in sorted(held)]
     if window['finished']:
         row.pop(policy.LIVE_SUMMARY_FIELD, None)
+        if policy.EARLY_NAME in row:
+            row[policy.EARLY_NAME] = policy.closed_name(row[policy.EARLY_NAME])
+    elif live_title_enabled() and all(policy.name_allowed(recordings.get(rid, {})) for rid in row['v3_recording_ids']):
+        policy.plan_name(row, recordings)
     row.pop('updated_at', None)
     return row
 
@@ -1464,9 +1469,13 @@ def _fragment(window, lines):
     if len(lines) == len(window['lines']) or TOPICS_FIELD not in window or not outline_tail_bleed_guard_enabled():
         return {**window, 'lines': lines}
     topics = section_clip.own(window[TOPICS_FIELD], lines)
-    if any(topic.get('title') == window['title'] for topic in topics):
-        return {**window, 'lines': lines}
-    named = topics[0] if topics else {}
+    # Titles can repeat across the cut. Keep only the overview and people from this side.
+    named = next((topic for topic in topics if topic.get('title') == window['title']), None)
+    if named:
+        people = list(dict.fromkeys(name for topic in topics for name in topic.get('people') or []))
+        named = {**named, 'people': people}
+    else:
+        named = topics[0] if topics else {}
     blank = {'title': '', 'line': '', 'people': [], 'emoji': '💬'}
     return {**window, 'lines': lines, **{key: named.get(key) or value for key, value in blank.items()}}
 

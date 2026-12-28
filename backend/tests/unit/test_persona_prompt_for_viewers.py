@@ -99,7 +99,7 @@ def routes(monkeypatch, persona):
     monkeypatch.setattr(chat_turn, 'resolve_chat_target', lambda uid, app_id, session: ResolvedChatTarget(None, app_id))
     monkeypatch.setattr(chat_turn, 'goals_background_llm_enabled', lambda: False)
     monkeypatch.setattr(chat_turn, 'record_app_usage', lambda *args, **kwargs: None)
-    monkeypatch.setattr(chat_turn, '_persist_message', lambda uid, message: saved.append(message))
+    monkeypatch.setattr(chat_turn, '_persist_message', lambda uid, message, **_: saved.append(message))
     monkeypatch.setattr(chat_turn.chat_db, 'get_cache_aligned_messages', lambda *args, **kwargs: saved[:1])
     monkeypatch.setattr(chat_utils, 'acquire_chat_session', lambda uid, app_id=None: {'id': 's'})
     monkeypatch.setattr(chat_utils.chat_db, 'get_messages', lambda *args, **kwargs: [])

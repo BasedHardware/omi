@@ -40,6 +40,10 @@ PAIRING_FIELDS = (
 )
 
 
+# How far a chain of merges is followed, and how many merged conversations the page of one card may ask about.
+_MERGES_IN_A_ROW = 16
+_MERGED_AT_MOST = 500
+
 # A delete releases its claims right after it writes its marker. An older marker is not waited for.
 _RELEASE_TIME = timedelta(minutes=10)
 
@@ -299,7 +303,7 @@ def _merged_from(row: dict[str, Any]) -> list[str] | None:
 
 def _followed(sources: dict[str, _Source], rid: str) -> Iterator[dict[str, Any]]:
     """The row, then every row it was merged into."""
-    for _ in range(16):
+    for _ in range(_MERGES_IN_A_ROW):
         source = sources[rid][0] if rid in sources else None
         if source is None:
             return
@@ -334,6 +338,39 @@ def _origins_kept(uid: str, row: dict[str, Any], page: _Page, client: Any, marke
         if source and source.get('deleted') and not moved:
             return False
     return True
+
+
+def _merge_kept(
+    uid: str,
+    cid: str,
+    row: dict[str, Any],
+    sources: dict[str, _Source],
+    client: Any,
+    user: Any,
+    markers: Any,
+) -> bool:
+    """``_origins_kept`` for a card that is read alone. A card that nothing was merged into costs no read.
+
+    False also for one that would need too many.
+    """
+    found = [source for source, _ in sources.values() if source]
+    donors = set[str]().union(*(_ids(item.get('sync_merged_from')) for item in [row, *found]))
+    if _merged_from(row) == [] and not any(item.get('sync_merged_from') for item in [row, *found]):
+        return True
+    sources, wanted = dict(sources), _ids(_merged_from(row))
+    asked = set(donors)
+    for _ in range(_MERGES_IN_A_ROW):
+        wanted -= sources.keys()
+        asked |= wanted
+        if not wanted or len(asked) > _MERGED_AT_MOST:
+            break
+        sources.update(_load(client, user, [*wanted]))
+        wanted = _ids([source for source, _ in sources.values()], 'sync_merged_into')
+    if wanted - sources.keys() or len(donors) > _MERGED_AT_MOST:
+        return False
+    gone = deleted_ids(uid, donors, client=client)
+    deleted = {markers.document(rid).path: rid in gone for rid in donors}
+    return _origins_kept(uid, {**row, 'id': cid}, (sources, deleted, {}), client, markers)
 
 
 def _project(
@@ -568,11 +605,16 @@ def read_card(
     With ``page`` an app gets nothing of a card if one of its recordings was deleted or is missing, the card as stored
     if no deleted time and no locked recording reaches it, and otherwise only the lines the check leaves. Its owner
     gets the card as stored if nothing was taken from it. No view of a ``listed`` one, read without its lines, means
-    that only they can tell.
+    that only they can tell. Without ``page`` a stranger gets nothing of a card that a deleted conversation was merged
+    into, as an app does.
     """
     ids = row.get('v3_recording_ids')
+    # A page has asked by now what was merged into its cards.
+    asks_origins = page is None and not owner
     if ids is None or ids == []:
-        return CardRead(row)
+        if not asks_origins or _merged_from(row) == [] and not row.get('sync_merged_from'):
+            return CardRead(row)
+        ids = []
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
         return CardRead(None, holds_deleted=True)
     releasing = False
@@ -580,7 +622,7 @@ def read_card(
         client = firestore_client if firestore_client is not None else get_firestore_client()
         user = client.collection('users').document(uid)
         markers = user.collection('deleted_conversations')
-        sources = page[0] if page else _load(client, user, ids)
+        sources = page[0] if page else _load(client, user, ids) if ids else {}
         anchors = page[2] if page else None
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []
@@ -613,6 +655,8 @@ def read_card(
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
             reads.append(source['updated_at'])
+        if not ids:
+            return CardRead(row if _merge_kept(uid, cid, row, sources, client, user, markers) else None)
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
             refs = [markers.document(other) for other in others]
@@ -651,6 +695,8 @@ def read_card(
             view = _owner_text(row) if owner and clear else None
         else:
             view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere)
+        if asks_origins and view is not None and not _merge_kept(uid, cid, row, sources, client, user, markers):
+            return CardRead(None)
         if view is not None and view is not row:
             if cuts and (owner or page is None):
                 # A cut must supersede the cached full card, including on the owner's list.
@@ -661,7 +707,7 @@ def read_card(
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
         return CardRead(view, bool(cuts), holds_deleted, releasing)
-    except (*READ_ERRORS, KeyError) as error:
+    except (*READ_ERRORS, KeyError, ConversationMarkersUnavailable) as error:
         raise CardUnreadable from error
     except (ValueError, OverflowError):
         return CardRead(None, holds_deleted=True, releasing=releasing)

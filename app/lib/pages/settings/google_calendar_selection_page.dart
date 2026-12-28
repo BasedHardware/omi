@@ -9,9 +9,12 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 class GoogleCalendarSelectionPage extends StatefulWidget {
-  const GoogleCalendarSelectionPage({super.key, this.request = googleCalendarSelection});
+  const GoogleCalendarSelectionPage({super.key, this.request = googleCalendarSelection, this.onDisconnect});
 
   final Future<GoogleCalendarSelection> Function(String owner, {GoogleCalendarSelection? selection}) request;
+
+  /// Asks and disconnects the account; resolves whether it did, which closes the page. Null hides the button.
+  final Future<bool> Function()? onDisconnect;
 
   @override
   State<GoogleCalendarSelectionPage> createState() => _GoogleCalendarSelectionPageState();
@@ -87,6 +90,10 @@ class _GoogleCalendarSelectionPageState extends State<GoogleCalendarSelectionPag
     }
   }
 
+  Future<void> _disconnect() async {
+    if (await widget.onDisconnect!() && mounted) Navigator.of(context).pop();
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = _loadedOwner == GoogleCalendarService.meetingCacheOwner ? _data : null;
@@ -138,6 +145,20 @@ class _GoogleCalendarSelectionPageState extends State<GoogleCalendarSelectionPag
                         },
                       ),
                     ),
+                ],
+                if (widget.onDisconnect != null) ...[
+                  const SizedBox(height: OmiSpacing.xl),
+                  OmiButton.destructive(
+                    key: const ValueKey('google_calendar_disconnect'),
+                    label: context.l10n.disconnect,
+                    expand: true,
+                    // Block-bodied: a Future-returning handler would spin while the question is open.
+                    onPressed: _busy
+                        ? null
+                        : () {
+                            _disconnect();
+                          },
+                  ),
                 ],
               ],
             ),

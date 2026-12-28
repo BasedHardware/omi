@@ -9,7 +9,7 @@ or a `hume_tools_token` query parameter.
 
 Fails closed (503) when HUME_TOOLS_SECRET is unset so the service surface
 is never silently unauthenticated in production. Same pattern as
-`plugins/omi-github-app/github_tools_auth.py`.
+`plugins/omi-hermes-agent-app/tools_auth.py`.
 """
 
 import hmac

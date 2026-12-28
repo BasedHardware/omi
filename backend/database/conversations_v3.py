@@ -106,6 +106,7 @@ from config.conversations_v3 import (
     commit_lease_renewal_enabled,
     head_set_aside_enabled,
     head_set_aside_filters,
+    live_title_enabled,
     multipart_backfill_bound,
     multipart_transcript_write_enabled,
     new_row_photo_marker_enabled,
@@ -644,6 +645,18 @@ def freeze_size_held(row):
     return owed
 
 
+def _observe_backoff_owner(row, since, finish, now):
+    if now - since <= timedelta(hours=2) or not isinstance(finish, datetime) or finish.tzinfo is None:
+        return False
+    if not timedelta(0) <= now - finish <= timedelta(days=7):
+        return False
+    # Persist across reason changes and commits. Two workers must share the same alert window.
+    last = row.get('v3_backoff_owner_observed_at')
+    return not (
+        isinstance(last, datetime) and last.tzinfo is not None and timedelta(0) <= now - last < timedelta(minutes=75)
+    )
+
+
 def record_blocked(
     uid,
     token,
@@ -654,6 +667,8 @@ def record_blocked(
     full_card=False,
     head=None,
     size_head=None,
+    rejected_kind=None,
+    speech_finish=None,
     pulled=(),
     firestore_client=None,
 ):
@@ -676,13 +691,16 @@ def record_blocked(
     if reason == 'document_too_large':
         head = size_head if not (on_open or quarantine) else None
     heading = head is not None and reason in HEAD_SET_ASIDE_REASONS and head_set_aside_filters()
-    heading = heading and not (reason in HEAD_BUDGET_REASONS and locked_closure_owner(uid))
+    exempt = heading and reason in HEAD_BUDGET_REASONS and locked_closure_owner(uid)
+    heading = heading and not exempt
     # Pruning only runs while live seeding skips held ids (the switch and bounded pending on): otherwise
     # the park is today's exactly, with no extra read and no list change.
     pulling = bool(pulled) and reason in HEAD_SET_ASIDE_REASONS and head_set_aside_filters()
     pruning = heading or pulling or (reason == 'document_too_large' and size_quarantine_filters())
     settled, before, owed = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {}, {})
     stopped_since = None
+    observed_owner = False
+    observation: dict[str, str] = {}
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
     extend = due and reason in HEAD_BUDGET_REASONS and extend_budget_group(uid)
@@ -696,7 +714,9 @@ def record_blocked(
 
     @firestore.transactional
     def park(tx):
-        nonlocal stopped_since
+        nonlocal stopped_since, observed_owner
+        observed_owner = False
+        observation.clear()
         row = ref.get(transaction=tx).to_dict() or {}
         now = datetime.now(timezone.utc)
         if row.get('token') != token or row.get('until', datetime.min.replace(tzinfo=timezone.utc)) <= now:
@@ -740,6 +760,7 @@ def record_blocked(
         lapsed = [rid for rid in stored if rid in listable and rid not in gone and rid not in live]
         lapsed = lapsed if pruning and head_set_aside_enabled() else []
         outcome, added = None, [rid for rid in dict.fromkeys(quarantine) if rid not in held]
+        ripe = False
         # Heads this park's load pulled back in (held then, perhaps lapsed since): released, and kept on the list
         # as not to be set aside again.
         release = {'document_too_large'} if reason == 'document_too_large' else {*HEAD_SET_ASIDE_REASONS, FULL_CARD}
@@ -784,6 +805,35 @@ def record_blocked(
             update[BLOCKED_HEAD_FIELD] = None if outcome == 'set_aside' else run
         elif added and pruning:  # Only set aside what live seeding will actually skip.
             outcome = 'set_aside' if len({*held, *lapsed, *added}) <= SIZE_QUARANTINE_MAX else 'full'
+        if not on_open:
+            if reason != 'account_deletion' and _observe_backoff_owner(row, stopped_since, speech_finish, now):
+                update['v3_backoff_owner_observed_at'] = now
+                observed_owner = True
+            decision = outcome
+            if not decision:
+                if head and reasons.get(head) == PULLED_BACK:
+                    decision = PULLED_BACK
+                elif quarantine and not added:
+                    decision = 'already_held'
+                elif quarantine and not pruning:
+                    decision = 'filter_disabled'
+                elif exempt:
+                    decision = 'locked_closure_exemption'
+                elif heading:
+                    decision = 'unproven' if ripe else 'immature'
+                else:
+                    decision = 'no_attribution'
+            update['v3_park_decision'] = decision
+            update['v3_park_decided_at'] = now
+            kind = None
+            if reason == 'request_too_large':
+                kind = 'request_too_large'
+            elif reason == 'document_too_large':
+                kind = (
+                    rejected_kind if rejected_kind in ('source', 'derived_card', 'indirect_dependency') else 'unknown'
+                )
+            update['v3_park_rejected_kind'] = kind
+            observation.update(decision=decision, rejected_kind=kind or 'none')
         added = added if outcome == 'set_aside' else []
         listed = [*(rid for rid in stored if rid in (*held, *lapsed) and rid not in added), *added]
         if added:
@@ -813,6 +863,10 @@ def record_blocked(
         return outcome or True
 
     result = run_preloaded_transaction_with_contention_retry(client, park)
+    if result and observed_owner:
+        metrics.safe_metric(lambda: metrics.BACKOFF_OWNERS.labels(reason).inc())
+    if result and observation:
+        metrics.safe_metric(lambda: metrics.PARK_DECISIONS.labels(**observation).inc())
     if isinstance(result, str):
         # Count indirect holds separately. Only direct size quarantine proves the recording itself is full.
         kind = 'oversize_dependency' if reason == 'document_too_large' and (heading or pulling) else reason
@@ -2909,10 +2963,10 @@ def commit_projection(
             if photo_marker and row['id'] in created:
                 # This transaction proved the document absent (target_exists above), so it has no photos yet.
                 row.setdefault('has_photos', False)
-            row.pop(PROJECTED_ORIGINAL_IDS_FIELD, None)
-            projected = (observed.get(row['id']) or {}).get(PROJECTED_ORIGINAL_IDS_FIELD)
-            if projected:
-                row[PROJECTED_ORIGINAL_IDS_FIELD] = projected
+            for field in (PROJECTED_ORIGINAL_IDS_FIELD, session_audio_purge_jobs.UNRESOLVED_SOURCES):
+                row.pop(field, None)
+                if stored := (observed.get(row['id']) or {}).get(field):
+                    row[field] = stored
             # Planner reads omit the task receipt. Only the transaction knows its current value.
             row.pop('action_item_refresh', None)
             current = observed.get(row['id']) or {}
@@ -3985,8 +4039,8 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
                 # live upload and merge publication refuse a tombstoned donor.
                 tx.set(tombstones.document(donor), deletion_metadata(donor, donor_row, now))
             stale = _custody_clear(donor_row)
-            if snapshot.exists and (stale or not donor_row.get('v3_audio_erased')):
-                tx.update(conversations_ref.document(donor), {**stale, 'v3_audio_erased': True})
+            if snapshot.exists and (stale or not (donor_row.get('deleted') and donor_row.get('v3_audio_erased'))):
+                tx.update(conversations_ref.document(donor), {**stale, 'deleted': True, 'v3_audio_erased': True})
         lineage = {}
         retained_lineage = successor.get(RETAINED_DONORS_FIELD) or []
         if rid in retained_lineage:
@@ -4141,43 +4195,105 @@ def outline_attempt(uid, token, fingerprint, source_ids=(), *, key='builder', pr
     return run_preloaded_transaction_with_contention_retry(client, begin)
 
 
-def write_live_title_preview(uid, token, cid, revision, *, title=None, firestore_client=None):
-    """Claim one provider attempt or publish its result, conditional on the same live row."""
+def update_early_name(uid, cid, wake, *, attempt=None, result=None, refund=False, retry=False, firestore_client=None):
+    """Only the waiting task may claim. Only its exact input may publish or refund."""
     client = firestore_client or get_firestore_client()
-    ref = user_conversations(client, uid).document(cid)
-    held = leases.lease_ref(client, uid, 'builder')
+    coll = user_conversations(client, uid)
+    ref = coll.document(cid)
     deletion_ref = account_deletion_document(uid, firestore_client=client)
 
     @firestore.transactional
     def write(tx):
-        lease = held.get(transaction=tx).to_dict() or {}
-        if lease.get('token') != token or not lease.get('until') or lease['until'] <= datetime.now(timezone.utc):
-            return False
+        snapshot = ref.get(transaction=tx)
+        row = snapshot.to_dict() or {}
+        state = dict(row.get(policy.EARLY_NAME) or {})
+        revision = row.get('sync_content_revision')
+        if not (
+            live_title_enabled()
+            and revision
+            and isinstance(row.get('finished_at'), datetime)
+            and policy.live_title_candidate(row)
+            and state.get('covered') != revision
+        ):
+            return {}
+        if attempt is None:
+            if state.get('wake') != wake:
+                # A prior delivery may have moved the wake but failed to enqueue its successor.
+                return {'wake': state['wake']} if retry and state.get('wake') else {}
+            if (state.get('attempt') or [None])[0] == revision:
+                return {}
+        elif state.get('attempt') != attempt or revision != attempt[0]:
+            return {}
         deletion = deletion_ref.get(transaction=tx)
         if account_deletion_marker_blocks_access(
             marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
         ):
-            return False
-        row = ref.get(transaction=tx).to_dict() or {}
-        if row.get('sync_content_revision') != revision or not policy.live_title_candidate(row):
-            return False
-        state = policy.LIVE_TITLE_STATE
-        if title is None and row.get(state) is None:
-            tx.update(ref, {state: 'attempted'})
-            return True
-        if title and row.get(state) == 'attempted':
-            first = metrics.first_title_stamp(row, {'structured': {'title': title}}, datetime.now(timezone.utc))
-            row['structured'] = {**(row.get('structured') or {}), 'title': title}
-            tx.update(
-                ref,
-                {
-                    'structured': row['structured'],
-                    state: 'published',
-                    **stamp_home_display(uid, row, 'conversation'),
-                    **first,
-                },
-            )
-            return True
-        return False
+            return {}
+        now = datetime.now(timezone.utc)
+        due = policy.quiet_deadline(row)
+        if due > now.timestamp():
+            if attempt is not None:
+                return {}
+            state['wake'] = [revision, due]
+            tx.update(ref, {policy.EARLY_NAME: state})
+            return {'wake': state['wake']}
+
+        # Both writers mark their recording pending before its words reach the derived card.
+        sources = state.get('sources') or []
+        for i, rid in enumerate(row.get('v3_recording_ids') or ()):
+            source = coll.document(rid).get(transaction=tx, field_paths=policy.NAME_SOURCE_FIELDS).to_dict() or {}
+            if (
+                not source
+                or not policy.name_allowed(source)
+                or source.get('v3_manual_end')
+                or source.get('v3_manual_end_requested')
+            ):
+                return {}
+            planned = sources[i] if i < len(sources) else None
+            moved = sync_landing_changed(planned, source) if planned else source.get('v3_pending')
+            if moved:
+                if attempt is None:
+                    # These words are owed a builder pass. It plans the next wake, always under a new task name.
+                    state['after'] = state.pop('wake')[1]
+                    tx.update(ref, {policy.EARLY_NAME: state})
+                return {}
+
+        if attempt is None:
+            decoded = decode_row(uid, snapshot)
+            transcript, words = policy.name_input((decoded or {}).get('transcript_segments') or [])
+            if words < policy.MIN_TASK_WORDS:
+                return {}
+            state.pop('wake')
+            if not policy.name_due(words, state.get('words', 0)):
+                # Count from the last saved name, even across several additions.
+                state['covered'] = revision
+                tx.update(ref, {policy.EARLY_NAME: state})
+                return {}
+            state['attempt'] = [revision, words]
+            state.setdefault('first_due', due)
+            tx.update(ref, {policy.EARLY_NAME: state})
+            return {'attempt': state['attempt'], 'transcript': transcript}
+        if refund:
+            state.pop('attempt')
+            state['wake'] = wake
+            tx.update(ref, {policy.EARLY_NAME: state})
+            return {}
+        if not result:
+            return {}
+        title, gist = result
+        state.update(covered=revision, words=attempt[1], ciphertext=encrypt(gist, uid))
+        first = 'first_at' not in state
+        state.setdefault('first_at', now)
+        row['structured'] = {**(row.get('structured') or {}), 'title': title}
+        tx.update(
+            ref,
+            {
+                'structured': row['structured'],
+                policy.LIVE_TITLE_STATE: 'published',
+                policy.EARLY_NAME: state,
+                **stamp_home_display(uid, row, 'conversation'),
+            },
+        )
+        return {'delay': now.timestamp() - due, 'first': first}
 
     return run_preloaded_transaction_with_contention_retry(client, write)

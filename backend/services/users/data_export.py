@@ -9,6 +9,7 @@ from typing import IO, Any, Collection, Generator, Iterable, Iterator, Mapping, 
 
 from database import chat as chat_db
 from database.conversation_disclosure import Disclosure, disclose
+from utils.conversations.list_rows import readable_list_transcript
 from utils.conversations.media_disclosure import pairing_allows, project_card
 from database import conversations as conversations_db
 from database.action_item_refresh_policy import RECEIPT
@@ -38,6 +39,7 @@ from utils.other.portability_read import (
     iter_portability_guarded,
     portability_read_scope,
 )
+from utils.speakers.person_pool import HELD_KEY
 
 JsonRecord = dict[str, Any]
 
@@ -307,7 +309,8 @@ def _iter_user_data_export_from_spool(
     profile = cast(JsonRecord | None, get_user_profile(uid))
     if audio is not None:
         audio.account(profile or {})
-    yield ('  "profile": ' + _dumps_record(profile if profile else {}, indent=2) + ",\n")
+    profile = {key: value for key, value in (profile or {}).items() if key != 'held_owner_voice_confirmations'}
+    yield ('  "profile": ' + _dumps_record(profile, indent=2) + ",\n")
 
     yield '  "conversations": [\n'
     first = True
@@ -402,7 +405,12 @@ def _iter_user_data_export_from_spool(
                 continue
             elif isinstance(conv_id, str) and conv_id:
                 claim_status_cache[conv_id] = 'active'
-            visible = disclose(uid, conv)
+            # The archive preserves legacy binary values losslessly. Other unreadable speech
+            # uses the existing incomplete-export path, including its linked-record exclusions.
+            if isinstance(conv.get('transcript_segments'), bytes) or readable_list_transcript(conv, 'export'):
+                visible = disclose(uid, conv)
+            else:
+                visible = Disclosure(None, True)
             if visible.row is not conv:
                 restricted = True
             if visible.row is not None and conv.get('v3_recording_ids') not in (None, []) and not conv.get('recording'):
@@ -502,7 +510,10 @@ def _iter_user_data_export_from_spool(
 
     # Soft-dismissed people stay in the user's portable archive even though
     # normal product and MCP reads hide them.
-    people = cast(Sequence[Mapping[str, Any]], get_people(uid, include_dismissed=True))
+    people = [
+        {key: value for key, value in person.items() if key != HELD_KEY}
+        for person in cast(Sequence[Mapping[str, Any]], get_people(uid, include_dismissed=True))
+    ]
     yield '  "people": ' + _dumps_record(list(sources.people(people)), indent=2) + ",\n"
 
     # Plugins-service connections (Notion CRM, Zapier, Multion) live outside users/{uid}.

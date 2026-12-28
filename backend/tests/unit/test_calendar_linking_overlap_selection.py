@@ -237,10 +237,13 @@ class TestSelectOverlappingCalendarEvent:
             is longer
         )
 
-    def test_all_day_event_does_not_keep_a_short_clip(self):
+    @pytest.mark.parametrize('extra', [{}, {'dateTime': None}])
+    def test_all_day_event_does_not_keep_a_short_clip(self, extra):
         conversation_start = WINDOW_START + timedelta(minutes=5)
         conversation_end = conversation_start + timedelta(seconds=25)
         out_of_office = _all_day_event('2026-08-18', '2026-08-25', event_id='evt-ooo')
+        out_of_office['start'].update(extra)
+        out_of_office['end'].update(extra)
 
         assert (
             cl.select_overlapping_calendar_event(

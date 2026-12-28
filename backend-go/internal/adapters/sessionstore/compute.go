@@ -197,6 +197,14 @@ func (s *Store) claimWith(ctx context.Context, query string, route session.Route
 	return out, rows.Err()
 }
 
+// A grant can wait behind a writer until after the lease expires.
+// Lock the matching reservation before comparing its deadline to the database clock.
+const unexpiredLease = `(
+    SELECT lease_until FROM session_chunks
+    WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved'
+    FOR NO KEY UPDATE
+) > clock_timestamp()`
+
 // Heartbeat extends a current compute lease.
 func (s *Store) Heartbeat(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, lease time.Duration) (time.Time, error) {
 	if err := a.Err(); err != nil {
@@ -226,8 +234,10 @@ const activeComputeReservation = liveComputeReservation + `
           AND ((c.route<>'gpu' AND NOT ` + failedOnce + `) OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1 AND t.entitlement_check_at IS NULL))
           AND (NOT ` + failedOnce + ` OR (` + visibleSession + `))`
 
-const authorizeSQL = `UPDATE session_chunks c SET authorized_at=statement_timestamp()
-		FROM sessions s WHERE c.authorized_at IS NULL AND ` + activeComputeReservation
+const authorizeSQL = `UPDATE session_chunks c SET authorized_at=clock_timestamp()
+		FROM sessions s WHERE c.authorized_at IS NULL AND ` + unexpiredLease + ` AND ` + activeComputeReservation + `
+ AND (NOT ` + finalTry + ` OR ($4 AND EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1
+ AND NOT ` + keepNoAudio + ` AND ` + recoveryFences + ` AND ` + addsNothingNew + `)))`
 
 // Authorize is a one-shot grant. A repeated call, including a retry after an
 // ambiguous response, cannot return another grant.
@@ -235,8 +245,15 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	tag, err := s.pool.Exec(ctx, authorizeSQL+" AND s.journal_generation IS NULL", a.Tenant(), key, token)
-	return tag.RowsAffected() == 1, err
+	var extra bool
+	err := s.pool.QueryRow(ctx, authorizeSQL+" AND s.journal_generation IS NULL RETURNING "+finalTry, a.Tenant(), key, token, s.SecondError).Scan(&extra)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err == nil && extra {
+		s.finalOutcome("granted", 1)
+	}
+	return err == nil, err
 }
 
 const recheckGPUSQL = `SELECT s.journal_generation FROM session_chunks c, sessions s

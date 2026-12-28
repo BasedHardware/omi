@@ -10,6 +10,7 @@ import { useGoals } from '@/hooks/useGoals';
 import { useHomeTasks } from '@/hooks/useHomeTasks';
 import { useScrollEdges } from '@/hooks/useScrollEdges';
 import { ChatComposer, type ChatComposerHandle } from '@/components/chat/ChatComposer';
+import { ChatHistoryButton } from '@/components/chat/ChatHistoryButton';
 import { ChatTranscript } from '@/components/chat/ChatTranscript';
 import { RecordingStage } from '@/components/chat/RecordingStage';
 import { useGeminiLive } from '@/hooks/useGeminiLive';
@@ -62,6 +63,7 @@ export function HomePage() {
 
   const {
     items: tasks,
+    hasMore: tasksHaveMore,
     loading: tasksLoading,
     error: tasksError,
     refresh: refreshTasks,
@@ -83,7 +85,11 @@ export function HomePage() {
 
   const [composerOpen, setComposerOpen] = useState(false);
   const [openGoalId, setOpenGoalId] = useState<string | null>(null);
-  const [exchangeStart, setExchangeStart] = useState<number | null>(null);
+  // Remember how many live messages predate this exchange. A history retry
+  // can prepend older rows and replace temporary ids in the same read.
+  const [exchangeOffset, setExchangeOffset] = useState<number | null>(null);
+  const beginExchange = () =>
+    setExchangeOffset((current) => current ?? messages.length - chat.historyLength);
   const askRef = useRef<ChatComposerHandle>(null);
   const currentsRef = useRef<HTMLDivElement>(null);
   const { ref: scrollRef, edges } = useScrollEdges<HTMLDivElement>();
@@ -103,7 +109,7 @@ export function HomePage() {
   useEffect(() => {
     let active = true;
     readerOwnsViewportRef.current = false;
-    setExchangeStart(null);
+    setExchangeOffset(null);
     void loadHistoryRef.current().finally(() => {
       if (!active || readerOwnsViewportRef.current) return;
       window.requestAnimationFrame(() => {
@@ -129,7 +135,7 @@ export function HomePage() {
   }, []);
 
   const handleSend = async (text: string, files: MessageFile[]): Promise<boolean> => {
-    setExchangeStart((current) => current ?? messages.length);
+    beginExchange();
     return sendMessage(
       text,
       files.map((file) => file.id),
@@ -139,9 +145,10 @@ export function HomePage() {
   };
 
   const name = firstName(user?.displayName);
-  const historyMessages =
-    exchangeStart === null ? messages : messages.slice(0, exchangeStart);
-  const exchangeMessages = exchangeStart === null ? [] : messages.slice(exchangeStart);
+  const exchangeStart =
+    exchangeOffset === null ? messages.length : chat.historyLength + exchangeOffset;
+  const historyMessages = messages.slice(0, exchangeStart);
+  const exchangeMessages = messages.slice(exchangeStart);
 
   return (
     <div className="flex h-full flex-col">
@@ -182,7 +189,7 @@ export function HomePage() {
           onTouchMove={markReaderOwned}
           onPointerDown={markReaderOwned}
         >
-          {isLoading && messages.length === 0 ? (
+          {isLoading && messages.length === 0 && chat.historyStatus !== 'unavailable' ? (
             <div className="mx-auto max-w-3xl px-4 py-5 sm:px-6 sm:py-6">
               <ChatTranscript
                 messages={[]}
@@ -194,11 +201,14 @@ export function HomePage() {
             </div>
           ) : (
             <>
-              {historyMessages.length > 0 && (
+              {(historyMessages.length > 0 ||
+                chat.historyStatus === 'unavailable' ||
+                chat.historyStatus === 'more') && (
                 <section
                   aria-label="Chat history"
-                  className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10"
+                  className="mx-auto max-w-3xl space-y-6 px-4 py-8 sm:px-6 sm:py-10"
                 >
+                  <ChatHistoryButton />
                   <ChatTranscript
                     messages={historyMessages}
                     isLoading={false}
@@ -217,7 +227,7 @@ export function HomePage() {
                 transition={{ duration: 0.25 }}
                 className={cn(
                   'mx-auto flex max-w-[560px] flex-col items-center justify-center px-4 py-8 sm:px-6 sm:py-12',
-                  historyMessages.length > 0
+                  historyMessages.length > 0 || chat.historyStatus === 'unavailable'
                     ? 'min-h-[calc(100%-14rem)] scroll-mt-56'
                     : 'min-h-full',
                 )}
@@ -239,6 +249,7 @@ export function HomePage() {
                   </h2>
                   <HomeTaskList
                     items={tasks}
+                    hasMore={tasksHaveMore}
                     loading={tasksLoading}
                     error={tasksError}
                     onRetry={refreshTasks}
@@ -333,7 +344,7 @@ export function HomePage() {
                   )}
                 </section>
               </motion.section>
-              {(exchangeStart !== null || isStreaming) && (
+              {(exchangeOffset !== null || isStreaming) && (
                 <section
                   aria-label="Current chat"
                   className="mx-auto flex min-h-full max-w-3xl flex-col justify-end px-4 py-8 sm:px-6 sm:py-10"
@@ -382,7 +393,7 @@ export function HomePage() {
               isActive: isLive,
               level: live.level,
               onStart: () => {
-                setExchangeStart((current) => current ?? messages.length);
+                beginExchange();
                 void live.start();
               },
               onStop: live.stop,

@@ -1,0 +1,7 @@
+{
+  "version": "0.12.609",
+  "date": "2026-12-27",
+  "changes": [
+    "Fixed missing speech when meetings change, the network reconnects or the Mac clock moves backward"
+  ]
+}

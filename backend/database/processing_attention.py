@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from database import conversation_markers
 import hashlib
 import os
 from datetime import datetime, timedelta, timezone
@@ -118,6 +119,13 @@ def timing(row: dict[str, Any]) -> dict[str, Any]:
     return {'started_at': start, 'duration_seconds': duration}
 
 
+def read_for_creation(transaction, conversation_ref, row):
+    ref = conversation_ref.parent.parent.collection('processing_attention_items').document(
+        item_id(conversation_ref.id, row)
+    )
+    return None if ref.get(transaction=transaction).exists else ref
+
+
 def create_in_transaction(
     transaction: Any,
     uid: str,
@@ -126,13 +134,12 @@ def create_in_transaction(
     updates: dict[str, Any],
     failure_code: str,
     now: datetime,
+    *,
+    missing_ref: Any = None,
 ) -> None:
-    """Call before ANY writes, after photo reads. The job's fence prevents duplicate terminals."""
-    ref = conversation_ref.parent.parent.collection('processing_attention_items').document(
-        item_id(conversation_ref.id, row)
-    )
-    snapshot = ref.get(transaction=transaction)
-    if snapshot.exists:
+    """Use the reference checked before Batch writes. The job's fence prevents duplicate terminals."""
+    ref = missing_ref if missing_ref is not None else read_for_creation(transaction, conversation_ref, row)
+    if ref is None:
         return
     retryable = bool(updates.get('summary_retryable'))
     if retryable and failure_code not in PERMANENTLY_NON_RETRYABLE_FAILURE_CODES:
@@ -241,7 +248,7 @@ def list_items(
         )
         if item.get('failure_code') == SIZE_QUARANTINE:
             # Raw recordings are private sources. Only read timing and the outstanding obligation.
-            fields = ['v3_pending', 'deleted', 'is_deleted', 'started_at', 'finished_at', 'created_at']
+            fields = ['id', 'v3_pending', 'deleted', 'is_deleted', 'started_at', 'finished_at', 'created_at']
             fields += [QUARANTINE_FIELD, 'home_hidden_reason']
             source = conv_ref.get(field_paths=fields).to_dict() or {}
             if is_pre_pairing_quarantined(source):
@@ -251,6 +258,8 @@ def list_items(
                 continue
             item.pop('generation', None)
             item.pop('active', None)
+            if source.get('id') and source['id'] != item['conversation_id']:
+                item['_stored_id'] = source['id']
             result.append({**item, **timing(source), 'title': None})
             if limit is not None and len(result) >= limit:
                 return result
@@ -284,6 +293,8 @@ def list_items(
             last_failure = max((moment for moment in moments if moment is not None), default=None)
             if last_failure and (now - last_failure).total_seconds() >= cutoff:
                 home_step.PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.AGED_UNRESOLVED).inc()
+        if row and row.get('id') and row['id'] != item['conversation_id']:
+            item['_stored_id'] = row['id']
         item['title'] = (row or {}).get('user_title') or ((row or {}).get('structured') or {}).get('title')
         item.pop('generation', None)
         item.pop('active', None)
@@ -340,6 +351,8 @@ def claim_in_transaction(
     row = snapshot.to_dict() if snapshot.exists else None
     item_snapshot = attention_ref.get(transaction=transaction) if attention_ref is not None else None
     if not row or row.get('deleted') or row.get('is_deleted') or is_pre_pairing_quarantined(row):
+        raise ClaimRejected('not_found')
+    if conversation_markers.deleted_in(transaction, conv_ref.parent.parent, conv_ref.id, row.get('id')):
         raise ClaimRejected('not_found')
     revision = generation(row)
     if row.get('recording') and item_snapshot is not None and item_snapshot.exists:
@@ -603,6 +616,7 @@ def pending_conversations(uid: str, *, exclude: Callable[[dict[str, Any]], bool]
                             else ('queued' if row.get('finalization_status') == 'queued' else 'summarizing')
                         ),
                         'conversation_ids': [snapshot.id],
+                        **({'_stored_id': row['id']} if row.get('id') and row['id'] != snapshot.id else {}),
                         **timing(row),
                         'updated_at': row.get('updated_at')
                         or row.get('processing_admitted_at')

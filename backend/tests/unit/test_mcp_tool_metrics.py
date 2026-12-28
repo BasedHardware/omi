@@ -74,6 +74,18 @@ def test_success_counts_the_call_its_duration_size_and_truncation():
     assert tool_metrics.MCP_TOOL_TRUNCATED_TOTAL.labels(tool)._value.get() == truncated + 1
 
 
+def test_only_successful_conversation_list_results_count_toward_partial_rate():
+    counter = tool_metrics.MCP_CONVERSATION_RESULTS
+    partial, normal = counter.labels('true'), counter.labels('false')
+    before = partial._value.get(), normal._value.get()
+    _call('get_conversations', result={'conversations': [], 'has_more': False})
+    _call('get_conversations', result={'conversations': [], 'truncated_by': 'response_budget'})
+    _call('get_conversations', result={'conversations': [{'id': 'sample'}], 'partial': True, 'has_more': False})
+    _call('get_conversations', error=ToolExecutionError('unavailable', code=-32009, http_status=503))
+    _call('get_memories', result={'partial': True})
+    assert (partial._value.get(), normal._value.get()) == (before[0] + 1, before[1] + 2)
+
+
 def test_model_visible_errors_are_counted_by_category():
     before = calls('search_conversations', 'other_registered', 'error', 'validation')
     response = _call('search_conversations', error=ToolExecutionError('bad date', code=-32602))

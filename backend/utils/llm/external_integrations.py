@@ -35,6 +35,7 @@ from utils.llm.output_language import normalize_language
 from utils.llms.memory import get_prompt_memories
 from utils.log_sanitizer import sanitize, sanitize_validation_error
 from utils.observability.fallback import record_fallback
+from utils.other import recap_window
 import logging
 
 logger = logging.getLogger(__name__)
@@ -423,10 +424,8 @@ def generate_comprehensive_daily_summary(
     assert stats_start_date_utc is not None and stats_end_date_utc is not None
 
     memories_created = memories_db.count_memories_created(uid, stats_start_date_utc, stats_end_date_utc)
-    created_action_items = action_items_db.get_action_items(
-        uid,
-        start_date=stats_start_date_utc,
-        end_date=stats_end_date_utc,
+    created_action_items = recap_window.tasks_as_shown(
+        uid, action_items_db.get_action_items(uid, start_date=stats_start_date_utc, end_date=stats_end_date_utc)
     )
     action_items_created = len(created_action_items)
     total_conversations = daily_summaries_db.get_day_recording_count(uid, stats_start_date_utc, stats_end_date_utc)

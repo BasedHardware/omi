@@ -58,7 +58,8 @@ def delivery(strict, monkeypatch):
             key[-1] for key, row in strict.rows.items() if key[2] == 'conversations' and row.get('v3_created_pending')
         ],
     )
-    monkeypatch.setattr(created.conversations_db, 'get_conversation', lambda uid, cid: dict(strict.rows[C]))
+    monkeypatch.setattr(created, 'stored_row', lambda uid, cid: dict(strict.rows[C]))
+    monkeypatch.setattr(created, 'visible_cards', lambda _uid, rows, budget: rows)
     monkeypatch.setattr(created, 'deserialize_conversation', lambda data: SimpleNamespace(id=data['id']))
     sent, wakes, failures = [], [], []
 
@@ -354,7 +355,7 @@ async def test_marked_created_delivery_preserves_claim_and_owed_marker(strict, d
         strict.rows[C].update(finalization_engine=engine, finalization_owner_epoch=1)
         return dict(strict.rows[C])
 
-    monkeypatch.setattr(created.conversations_db, 'get_conversation', read_after_claim)
+    monkeypatch.setattr(created, 'stored_row', read_after_claim)
     assert await created.deliver('synthetic') == 0
     blocked = dict(strict.rows[C])
     assert not delivery.sent and not delivery.wakes
@@ -376,6 +377,7 @@ async def test_delivery_is_exactly_once_across_redrains_and_re_notes(strict, del
     assert len(delivery.sent) == 1
     uid, cid, kwargs = delivery.sent[0]
     assert (uid, cid) == ('synthetic', 'c')
+    assert kwargs.pop('still_owed') and kwargs.pop('on_refused')
     assert kwargs == {'idempotency_key': 'v3-created:c', 'require_delivery': True, 'last_delivery_attempt': False}
     assert strict.rows[C]['v3_created_pending'] is False and strict.rows[C]['v3_created_delivered_at']
 
@@ -614,8 +616,8 @@ async def test_a_row_that_turned_private_after_its_claim_is_never_sent(strict, d
     strict.rows[C] = derived()
     settle(strict)
     monkeypatch.setattr(
-        created.conversations_db,
-        'get_conversation',
+        created,
+        'stored_row',
         lambda uid, cid: {**strict.rows[C], 'data_protection_level': 'private'},
     )
     assert await created.deliver('synthetic') == 0
@@ -627,7 +629,7 @@ async def test_a_row_that_turned_private_after_its_claim_is_never_sent(strict, d
 async def test_an_unreadable_payload_stays_owed_instead_of_counting_as_delivered(strict, delivery, monkeypatch):
     strict.rows[C] = derived()
     settle(strict)
-    monkeypatch.setattr(created.conversations_db, 'get_conversation', lambda uid, cid: None)
+    monkeypatch.setattr(created, 'stored_row', lambda uid, cid: None)
     assert await created.deliver('synthetic') == 0
     assert delivery.sent == [] and strict.rows[C]['v3_created_pending'] is True
     assert 'v3_created_delivered_at' not in strict.rows[C] and len(delivery.wakes) == 1
