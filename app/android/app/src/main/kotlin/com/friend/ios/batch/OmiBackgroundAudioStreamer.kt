@@ -31,6 +31,7 @@ class OmiBackgroundAudioStreamer internal constructor(
     private val lock: Any = Any(),
     private val dispatchUpload: (file: File, connected: Boolean) -> Unit = { _, _ -> },
     private val availableBytes: (File) -> Long = { StatFs(it.absolutePath).availableBytes },
+    private val unattendedCaptureEnabled: Boolean = UNATTENDED_CAPTURE_ENABLED,
 ) {
     constructor(context: Context) : this(
         SharedPreferencesValues(context.getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE)),
@@ -73,7 +74,7 @@ class OmiBackgroundAudioStreamer internal constructor(
             }
     }
 
-    private val settingsReader = NativeBleStreamSettingsReader(preferences)
+    private val settingsReader = NativeBleStreamSettingsReader(preferences, readConfigUid = unattendedCaptureEnabled)
 
     @Volatile
     private var hasNativeState = false
@@ -142,7 +143,7 @@ class OmiBackgroundAudioStreamer internal constructor(
 
     // Caller holds lock. Returns whether the socket had stayed open.
     private fun forgetSocket(): Boolean {
-        val kept = socketKept()
+        val kept = unattendedCaptureEnabled && socketKept()
         if (kept) undeliveredMs = 0L
         socket = null
         connecting = false
@@ -247,7 +248,7 @@ class OmiBackgroundAudioStreamer internal constructor(
                     continue
                 }
                 ensureSocket(settings)
-                if (!countedUndelivered) {
+                if (unattendedCaptureEnabled && !countedUndelivered) {
                     countUndelivered()
                     countedUndelivered = true
                 }
@@ -404,7 +405,8 @@ class OmiBackgroundAudioStreamer internal constructor(
             activeSettings = settings
         }
         if ((connecting || connected) && socket != null) return
-        if (nowMs() - lastFailureAtMs in 0L until RECONNECT_BACKOFF_MS) return
+        val sinceFailure = nowMs() - lastFailureAtMs
+        if (sinceFailure < RECONNECT_BACKOFF_MS && (!unattendedCaptureEnabled || sinceFailure >= 0L)) return
         if (awaitingRenewal(settings)) return
 
         val request = buildRequest(buildUrl(settings), settings)
@@ -484,7 +486,7 @@ class OmiBackgroundAudioStreamer internal constructor(
                 }
                 connecting = false
                 connected = true
-                openedAtMs = nowMs()
+                if (unattendedCaptureEnabled) openedAtMs = nowMs()
                 log(Log.INFO, "Background transcription socket connected")
                 while (pendingFrames.isNotEmpty()) {
                     val pending = pendingFrames.removeFirst()
@@ -518,7 +520,8 @@ class OmiBackgroundAudioStreamer internal constructor(
             synchronized(lock) {
                 if (webSocket != socket) return
                 // 1012 (restart) and 1013 ask for a new socket at once; any other early close is a refusal.
-                if (!forgetSocket() && code != 1012 && code != 1013) lastFailureAtMs = nowMs()
+                val kept = forgetSocket()
+                if (unattendedCaptureEnabled && !kept && code != 1012 && code != 1013) lastFailureAtMs = nowMs()
             }
             log(Log.INFO, "Background transcription socket closed (code=$code)")
         }

@@ -8,6 +8,7 @@ import com.friend.ios.R
 import com.friend.ios.batch.LimitlessBatchAudioWriter
 import com.friend.ios.batch.OmiBackgroundAudioStreamer
 import com.friend.ios.batch.SharedPreferencesValues
+import com.friend.ios.batch.UNATTENDED_CAPTURE_ENABLED
 import com.friend.ios.batch.UnattendedCapture
 import com.friend.ios.fgs.ForegroundStartContract
 import com.friend.ios.limitless.LimitlessFlashDrainEngine
@@ -421,7 +422,7 @@ class OmiBleForegroundService : Service() {
         // so native keeps receiving audio after the Flutter engine is gone. Never deferred
         // to Dart: enabling notifications is idempotent, and waiting on an engine that is
         // gone left the characteristic subscribed by nobody (issue #10847).
-        unattendedCapture.reconcile(online && !serverUnreachable)
+        if (UNATTENDED_CAPTURE_ENABLED) unattendedCapture.reconcile(online && !serverUnreachable)
         val target = backgroundAudioStreamer.configuredAudioTargetFor(address)
             ?: batchAudioWriter.configuredAudioTargetFor(address)
             ?: return
@@ -467,7 +468,9 @@ class OmiBleForegroundService : Service() {
     }
 
     /** Main thread. The Flutter engine is gone, and with it whatever it knew about the server. */
-    fun onFlutterEngineEnded() = retryServer(engineEnded = true)
+    fun onFlutterEngineEnded() {
+        if (UNATTENDED_CAPTURE_ENABLED) retryServer(engineEnded = true)
+    }
 
     /**
      * Main thread. Call when the network, the server or the Flutter engine changed under a connected
@@ -951,8 +954,10 @@ class OmiBleForegroundService : Service() {
             RECEIVER_NOT_EXPORTED
         )
         registerReceiver(powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), RECEIVER_NOT_EXPORTED)
-        registerReceiver(retryServerReceiver, IntentFilter(ACTION_RETRY_SERVER), RECEIVER_NOT_EXPORTED)
-        watchNetwork()
+        if (UNATTENDED_CAPTURE_ENABLED) {
+            registerReceiver(retryServerReceiver, IntentFilter(ACTION_RETRY_SERVER), RECEIVER_NOT_EXPORTED)
+            watchNetwork()
+        }
         bleManager.connectionListener = connectionListener
         bleManager.characteristicValueListener = object : OmiBleManager.CharacteristicValueListener {
             override fun onCharacteristicValue(
@@ -969,7 +974,9 @@ class OmiBleForegroundService : Service() {
                 // their respective prefs); calling all sinks is safe — each self-gates.
                 if (batchAudioWriter.handleCharacteristic(address, serviceUuid, characteristicUuid, value)) return true
                 backgroundAudioStreamer.handleCharacteristic(address, serviceUuid, characteristicUuid, value)
-                if (backgroundAudioStreamer.undeliverable()) handler.post { onServerUnreachable() }
+                if (UNATTENDED_CAPTURE_ENABLED && backgroundAudioStreamer.undeliverable()) {
+                    handler.post { onServerUnreachable() }
+                }
                 limitlessDrainEngine.handleCharacteristic(address, serviceUuid, characteristicUuid, value)
                 return false
             }
@@ -1074,7 +1081,7 @@ class OmiBleForegroundService : Service() {
     override fun onDestroy() {
         Log.d(TAG, "Service destroying")
         isDestroying = true
-        if (serverUnreachable) alarms.cancel(retryServerAlarm)
+        if (UNATTENDED_CAPTURE_ENABLED && serverUnreachable) alarms.cancel(retryServerAlarm)
         backgroundAudioStreamer.stop("service_destroyed")
         batchAudioWriter.stop("service_destroyed")
         limitlessDrainEngine.stop("service_destroyed")
@@ -1098,8 +1105,10 @@ class OmiBleForegroundService : Service() {
         try { unregisterReceiver(bluetoothReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(bondStateReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(powerReceiver) } catch (_: Exception) {}
-        try { unregisterReceiver(retryServerReceiver) } catch (_: Exception) {}
-        try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(networkCallback) } catch (_: Exception) {}
+        if (UNATTENDED_CAPTURE_ENABLED) {
+            try { unregisterReceiver(retryServerReceiver) } catch (_: Exception) {}
+            try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(networkCallback) } catch (_: Exception) {}
+        }
 
         super.onDestroy()
     }

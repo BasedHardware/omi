@@ -41,12 +41,16 @@ internal data class NativeBleStreamSettings(
 
 /** Read security gates synchronously: SharedPreferences listeners can lag BLE callbacks.
  * Only JSON decoding is cached; every use observes the current preference values. */
-internal class NativeBleStreamSettingsReader(private val prefs: NativeBlePreferences) {
+internal class NativeBleStreamSettingsReader(
+    private val prefs: NativeBlePreferences,
+    private val readConfigUid: Boolean = UNATTENDED_CAPTURE_ENABLED,
+) {
     private var configRaw: String? = null
     private var config: NativeBleStreamConfig? = null
     private var policyRaw: String? = null
     private var allowsForwarding = false
 
+    @Synchronized
     fun config(): NativeBleStreamConfig? =
         if (prefs.boolean("nativeBleStreamingEnabled")) forwardableConfig() else null
 
@@ -93,7 +97,8 @@ internal class NativeBleStreamSettingsReader(private val prefs: NativeBlePrefere
                 deviceId, json.optString("codec", "pcm8"), json.optInt("sampleRate", 16000),
                 json.optString("source"), json.optString("apiBaseUrl"), serviceUuid, characteristicUuid,
                 json.optString("deviceType"), json.optJSONObject("geolocation")?.toString(),
-                json.optString("uid"),
+                // Adding the writer uid to an old config must not invalidate buffered frames.
+                if (readConfigUid) json.optString("uid") else "",
                 json.optString("recordingSessionId").takeIf { it.isNotBlank() },
             )
         }

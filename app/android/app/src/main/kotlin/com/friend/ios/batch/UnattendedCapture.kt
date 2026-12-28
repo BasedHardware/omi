@@ -1,5 +1,8 @@
 package com.friend.ios.batch
 
+// Keep the 1.0.618 reconnect path until real pendant storage and recovery are verified.
+internal const val UNATTENDED_CAPTURE_ENABLED = false
+
 /**
  * Background Mode capture while no Flutter engine runs.
  *
@@ -16,9 +19,10 @@ internal class UnattendedCapture(
     private val prefs: NativeBlePreferences,
     private val flutterAlive: () -> Boolean,
     private val firmware: (deviceId: String) -> String?,
+    private val enabled: Boolean = UNATTENDED_CAPTURE_ENABLED,
     private val setStreaming: (Boolean) -> Unit,
 ) {
-    private val settingsReader = NativeBleStreamSettingsReader(prefs)
+    private val settingsReader = NativeBleStreamSettingsReader(prefs, readConfigUid = enabled)
 
     /**
      * Sets the streaming switch to [deliverable] where that is allowed. Returns the device to
@@ -26,7 +30,7 @@ internal class UnattendedCapture(
      * switch and subscribing, so a switch that is already on is returned too.
      */
     fun reconcile(deliverable: Boolean, engineEnded: Boolean = false): NativeBleStreamConfig? {
-        if (flutterAlive() || !prefs.boolean("backgroundModeEnabled")) return null
+        if (!enabled || flutterAlive() || !prefs.boolean("backgroundModeEnabled")) return null
         val unchanged = prefs.boolean("nativeBleStreamingEnabled") == deliverable
         if (unchanged && !(engineEnded && deliverable)) return null
         val config = settingsReader.forwardableConfig() ?: return null
