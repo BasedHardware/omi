@@ -131,7 +131,7 @@ allowlist before any client opens.
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
 | conversation-entities | 1 | 1 | 1 | 1 | 1 |
 | conversations | 8 | 4 | 4 | 4 | 4 |
-| convwrite | 7 | 0 | 0 | 0 | 0 |
+| convwrite | 8 | 1 | 1 | 1 | 1 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
 | desktop-chat | 1 | 0 | 0 | 0 | 0 |
 | desktop-control | 7 | 0 | 0 | 0 | 0 |

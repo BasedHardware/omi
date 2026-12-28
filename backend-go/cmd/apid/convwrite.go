@@ -21,7 +21,8 @@ func (b *batch) convwrite() (apix.Unit, error) {
 		return convwrite.Actions(nil), nil
 	}
 	s := livepoll.New(b.docs, b.redis, clock.System{}, crypt.New(b.secret), os.LookupEnv)
-	if s.SubscriptionLaunch.IsZero() {
+	// A read-only process serves only the preview, which never checks a plan.
+	if b.mode != ModeReadOnly && s.SubscriptionLaunch.IsZero() {
 		return apix.Unit{}, errors.New("convwrite requires a valid SUBSCRIPTION_LAUNCH_DATE")
 	}
 	s.SetUsagePlane(b.primary.Project, b.primary.Database)
@@ -29,10 +30,10 @@ func (b *batch) convwrite() (apix.Unit, error) {
 		return apix.Unit{}, err
 	}
 	s.RefusePaidLock = b.conversationReads.RefuseActionRecovery
-	if os.Getenv("FIRESTORE_EMULATOR_HOST") == "" {
+	if b.mode != ModeReadOnly && os.Getenv("FIRESTORE_EMULATOR_HOST") == "" {
 		s.WithOwnerLookup(b.primary.Project, "")
 	}
-	if host := os.Getenv("TYPESENSE_HOST"); host != "" && !strings.ContainsAny(host, "/:?#@") {
+	if host := os.Getenv("TYPESENSE_HOST"); b.mode != ModeReadOnly && host != "" && !strings.ContainsAny(host, "/:?#@") {
 		if port := os.Getenv("TYPESENSE_HOST_PORT"); port != "" {
 			host = net.JoinHostPort(host, port)
 		}
