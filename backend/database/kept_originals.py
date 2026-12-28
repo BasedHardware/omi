@@ -110,6 +110,42 @@ def leave(bucket, uid, conversation_id, merged_into):
     KEPT.labels(record).inc(count)
 
 
+def forward(uid, source, target, ancestors):
+    """Append a sealed merge step only to existing records whose chain reaches this source."""
+    try:
+        ids = list(dict.fromkeys(ancestors()))
+        if not ids:
+            return
+        client = get_firestore_client()
+        # Bound work for this source. Unrecorded steps confer no permission after job expiry.
+        refs = [jobs.originals_ref(client, uid, cid) for cid in ids[:64]]
+
+        def write(tx):
+            with external_write_fence(uid, firestore_client=client, transaction=tx):
+                rows = list(client.get_all(refs, transaction=tx, timeout=5, retry=None))
+                for snapshot in rows:
+                    row = snapshot.to_dict() or {}
+                    if row.get('original_owner') != uid or row.get('original_conflict'):
+                        continue
+                    steps = row.get('original_steps', {})
+                    current = row.get('original_merged_into')
+                    for _ in range(8):
+                        if current == source:
+                            if source not in steps:
+                                tx.update(snapshot.reference, {'original_steps': {**steps, source: target}})
+                            elif steps[source] != target:
+                                tx.update(snapshot.reference, {'original_conflict': True})
+                            break
+                        if current not in steps:
+                            break
+                        current = steps[current]
+
+        run_in_transaction(client, write)
+    except Exception as error:
+        KEPT.labels('uncounted').inc()
+        logger.warning('event=merge_original_forward error_type=%s', type(error).__name__)
+
+
 def owe(uid, sources):
     """Record the time of owner intent on existing merge rows. This timestamp grants no authority."""
     try:
@@ -142,6 +178,8 @@ def record_destination(uid, conversation_id, row, merged_into, paused):
 
     if not merged_into:
         owe(uid, ancestors)
+    elif paused():
+        forward(uid, conversation_id, merged_into, ancestors)
 
 
 def handle_originals(bucket, uid, cid, merged_into, keep_shared, owner_delete, source_of, real_gcs):

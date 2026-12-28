@@ -1,11 +1,12 @@
 """Merge and owner erasure through the admitted jobs, using local storage."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from google.cloud.firestore_v1.base_query import FieldFilter
 
-from database import conversation_batch_purge_jobs as queue, conversation_tombstones
+from database import conversation_batch_purge_jobs as queue, conversation_tombstones, kept_originals
 from database import session_audio_purge_jobs as jobs
 from database._client import get_firestore_client
 from routers.conversations import erase_accepted_conversation
@@ -55,7 +56,7 @@ def expire(world):
         snapshot.reference.delete()
 
 
-@pytest.mark.parametrize('later', [''])
+@pytest.mark.parametrize('later', ['', 'c', 'cd'])
 @pytest.mark.parametrize('expired', [False, True])
 def test_the_owner_deletes_the_merge_result(merged, later, expired):
     originals = [put(merged, 'a', 'b'), put(merged, 'b')]
@@ -69,3 +70,49 @@ def test_the_owner_deletes_the_merge_result(merged, later, expired):
     delete(merged, target)
     assert not any(blob.exists() for blob in originals)
     assert not jobs.shared_originals(merged.uid)
+
+
+@pytest.mark.parametrize('case', ['missing', 'undone', 'loop', 'retry', 'concurrent'])
+def test_an_intermediate_merge_without_its_own_upload(merged, case):
+    blob = put(merged, 'a')
+    middle = merged.merge('a', 'b')
+    target = merged.merge(middle, 'c')
+    client = get_firestore_client()
+    ref = jobs.originals_ref(client, merged.uid, 'a')
+    expire(merged)
+    before = ref.get().to_dict()
+    assert before['original_steps'] == {middle: target}
+    if case == 'missing':
+        ref.update({'original_steps': {}})
+    elif case == 'undone':
+        client.collection('conversation_finalization_jobs').document().set(
+            dict(
+                uid=merged.uid,
+                kind='conversation_merge',
+                status='completed',
+                phase='rolled_back',
+                conversation_ids=[middle],
+                merge_target_id=target,
+            )
+        )
+    elif case == 'loop':
+        ref.update({'original_steps': {middle: 'a'}})
+    elif case == 'retry':
+        kept_originals.forward(merged.uid, middle, target, lambda: ['a', 'absent'])
+        assert ref.get().to_dict() == before
+        assert not jobs.originals_ref(client, merged.uid, 'absent').get().exists
+    else:
+        ref.update({'original_steps': {}})
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(
+                pool.map(
+                    lambda dest: kept_originals.forward(merged.uid, middle, dest, lambda: ['a']), [target, 'other']
+                )
+            )
+        row = ref.get().to_dict()
+        assert row['original_conflict'] and row['original_steps'][middle] in (target, 'other')
+        assert {key: value for key, value in row.items() if key not in ('original_steps', 'original_conflict')} == {
+            key: value for key, value in before.items() if key != 'original_steps'
+        }
+    delete(merged, target)
+    assert blob.exists() == (case != 'retry')
