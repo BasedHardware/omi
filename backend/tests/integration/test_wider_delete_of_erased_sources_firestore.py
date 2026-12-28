@@ -2,7 +2,8 @@
 
 import pytest
 
-from tests.integration.test_card_delete_atomic_firestore import _mark  # noqa: F401
+from database import conversation_tombstones as tombstones
+from tests.integration.test_card_delete_atomic_firestore import _mark, _rows  # noqa: F401
 from tests.integration.test_owed_source_scope_firestore import (  # noqa: F401
     APP,
     DEVELOPER,
@@ -104,3 +105,26 @@ def test_a_source_that_another_conversation_took_stays(merged, monkeypatch, rout
     _run_erasures(monkeypatch, route)
     assert _left(merged, 'action_items') == _left(merged, 'memories') == {*SOURCES, 'neighbour'}
     assert _left(merged, 'conversations') >= {*SOURCES, 'neighbour'}
+
+
+@REPEATS
+@pytest.mark.parametrize('used', SOURCES)
+def test_a_source_in_use_does_not_stop_the_others(merged, monkeypatch, route, first, path, scope, used):  # noqa: F811
+    """A living conversation claims one of the recordings: it is left out, and the answer says to ask again."""
+    _erased(monkeypatch, merged, route, first)
+    rows = _rows(merged)
+    rows.document('other').set({'id': 'other', 'status': 'completed'})
+    claim = {'conversation_id': 'other', 'start_offset': 0, 'end_offset': 1}
+    rows.document(used).set({'id': used, 'recording': True, 'deleted': True, 'claims': [claim]})
+    _mark(merged, used).reference.update({tombstones.UNUSED_RECORDING: True})
+    for _ in range(2):
+        _delete(route, path, True, status=503)
+    said = {cid: _mark(merged, cid).to_dict()[tombstones.DELETE_SCOPE] for cid in ('merged', *SOURCES)}
+    assert said == {**dict.fromkeys(said, scope), used: 'conversation'}
+
+    for cid in ('other', used):
+        rows.document(cid).delete()
+    _delete(route, path, True)
+    assert set(_run_erasures(monkeypatch, route)) == {'erased'}
+    _covers(merged, scope)
+    _nothing_is_left_to_do(monkeypatch, merged, route, path)
