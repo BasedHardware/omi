@@ -7,6 +7,7 @@ import pytest
 
 from database import conversations_v3_processing as writers
 from tests.unit.test_conversations_v3_equal_final_turn import (
+    END,
     REAL_PREPARE,
     UID,
     derived,
@@ -19,8 +20,10 @@ from tests.unit.test_conversations_v3_equal_final_turn import (
     segment,
     store,
     strict,
+    versions,
 )
 from utils.conversations import home_step
+from utils.conversations.summary_delivery import present
 
 
 @pytest.mark.asyncio
@@ -114,3 +117,62 @@ async def test_matching_final_restarts_notes_after_failure(strict, monkeypatch, 
     assert writers.begin_processing(UID, card, token, firestore_client=strict) is True
     (claimed,) = derived(strict)
     assert not claimed.get('v3_process_failed') and not claimed.get('v3_process_failure_reason')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('result', ['title', 'empty', 'whitespace', 'owed', 'section'])
+async def test_matching_final_after_notes_write(strict, monkeypatch, result):
+    monkeypatch.setattr(store.conversations, '_prepare_conversation_for_write', REAL_PREPARE)
+    loader = production_loader(strict, monkeypatch)
+    text = 'Please read the short list slowly and check the numbers before you leave today'.split()
+    row, card = versions([(0, 14.9, 10), (15.1, 30, 4)], 20, 0.1, text, text)
+    row.update(source='omi', language='en')
+    card.pop('summary_covers_through')
+    card.pop('v3_notes_written')
+    card.update(source='omi', language='en', data_protection_level='enhanced', structured=dict(title='List'))
+    output = dict(title='List')
+    if result == 'empty':
+        output.update(overview='', sections=[])
+    if result == 'whitespace':
+        output.update(overview=' ', sections=[dict(body_markdown='\t')])
+    if result == 'owed':
+        output.update(overview='The group reviewed the list.')
+    if result == 'section':
+        output.update(sections=[dict(heading='Checklist', body_markdown='Review the numbers.')])
+
+    def read(raw):
+        return store.conversations.prepare_conversation_for_read(deepcopy(raw), UID)
+
+    for item, level in ((card, 'enhanced'), (row, 'standard')):
+        strict.rows[path(item['id'])] = REAL_PREPARE(
+            {k: deepcopy(v) for k, v in item.items() if not k.startswith('_v3_')}, UID, level, allow_offload=False
+        )
+    key = 'summary-' + card['id']
+    token = store.leases.acquire(UID, key, firestore_client=strict)
+    writers.store_summary(UID, card['id'], token, 1, output, card['finished_at'], firestore_client=strict)
+    store.leases.release(UID, key, token, firestore_client=strict)
+    if result == 'owed':
+        # Keep a body but remove the output receipt to exercise this guard independently.
+        strict.rows[path(card['id'])].update(summary_due_at=END.timestamp(), summary_output_present=False)
+    prior = read(strict.rows[path(card['id'])])
+    assert prior['v3_notes_written'] is True and prior['summary_covers_through'] == card['finished_at']
+    assert present(prior['structured']) == (result in ('section', 'owed'))
+
+    for turn in range(3):
+        strict.rows[path('live')].update(v3_pending=True, v3_pending_since=END + timedelta(minutes=turn + 2))
+        await reconcile_at(strict, monkeypatch, END + timedelta(minutes=turn + 15), loader=loader)
+        (saved,) = derived(strict)
+        current = read(saved)
+        assert current['id'] == card['id'] and not strict.rows[path('live')].get('v3_pending')
+        if result == 'section':
+            assert current['transcript_segments'] == prior['transcript_segments']
+            assert current['structured']['sections'] == prior['structured']['sections']
+            assert current['sync_content_revision'] == 1 and not current.get('v3_process_pending')
+            assert home_step.classify(current) == home_step.READY
+        else:
+            assert planner.word_count(current['transcript_segments']) == 28
+            assert current['sync_content_revision'] == 2 and current['v3_process_pending']
+            assert home_step.classify(current) == home_step.WRITING_NOTES
+    if result != 'section':
+        token = store.leases.acquire(UID, key, firestore_client=strict)
+        assert writers.begin_processing(UID, current, token, firestore_client=strict) is True

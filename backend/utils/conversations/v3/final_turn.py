@@ -4,6 +4,8 @@ from datetime import datetime, timedelta
 from math import isfinite
 
 from utils.batch_pipeline.record_upload_lines import landed_units
+from utils.conversations.home_titles import summary_owed
+from utils.conversations.summary_delivery import present
 from utils.conversations.v3 import policy, quality_guards
 from utils.conversations.v3.receipt_copy import ANCHOR
 from utils.sync.capture_end import units_landed
@@ -59,6 +61,8 @@ def _notes_settled(card, stored):
         card.get('status') == 'completed'
         and card.get('tile_state') == 'done'
         and card.get('v3_notes_written') is True
+        and present(card.get('structured'))
+        and not summary_owed(card)
         and isinstance(covers, datetime)
         # A prior identical pass can extend the card past the last stored phone word.
         and covers >= card['started_at'] + timedelta(seconds=stored[-1]['end'])

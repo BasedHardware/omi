@@ -78,6 +78,7 @@ def versions(cuts=TWO, offset=25.197940, shift=0.744916, heard=WORDS, final_word
         row['transcript_segments'].append(segment(index, offset + left, offset + right, heard[:count]))
         heard = heard[count:]
     prior = build(row)
+    prior['structured']['overview'] = 'The group reviewed the list.'
     prior.update(
         manual_end=True,
         v3_manual_cut_at=END,
@@ -798,14 +799,21 @@ def test_short_manual_turn_preserves_every_line_and_speaker(case):
         dict(tile_state='transcribing'),
         dict(v3_process_failed=True),
         dict(v3_process_failure_reason='outline'),
+        dict(v3_process_attempts=1),
         dict(v3_process_attempts=2),
         dict(v3_process_pending=True),
+        dict(v3_process_retry_after=START - timedelta(seconds=1)),
         dict(v3_process_retry_after=END),
         dict(v3_process_started_at=START),
         dict(summary_retryable=True),
         dict(record_upload_failed=True),
         dict(finalization_status='dead_letter'),
         dict(v3_notes_written=False),
+        dict(v3_notes_written=1),
+        dict(structured={}),
+        dict(structured=dict(overview='  ', sections=[dict(body_markdown='\t')])),
+        dict(summary_due_at=END.timestamp()),
+        dict(summary_due_at=END.timestamp(), summary_output_present=False),
         dict(summary_covers_through=None),
         dict(summary_covers_through=START),
     ],
@@ -818,3 +826,28 @@ def test_unsettled_cards_keep_the_ordinary_append_path(patch, monkeypatch):
         expected = build(deepcopy(row), deepcopy(card))
     assert build(row, card) == expected
     assert '_v3_exact_capture_input' not in row
+
+
+@pytest.mark.parametrize('field', ['v3_notes_written', 'tile_state', 'structured'])
+def test_missing_notes_fields_keep_both(field):
+    row, card = versions()
+    card.pop(field)
+    assert len(words(build(row, card))) == 134
+
+
+@pytest.mark.parametrize('coverage', ['first_line', 'microsecond_short', 'exact'])
+def test_notes_must_cover_the_last_phone_word(coverage):
+    row, card = versions()
+    first, last = card['transcript_segments']
+    through = first if coverage == 'first_line' else last
+    card['summary_covers_through'] = card['started_at'] + timedelta(seconds=through['end'])
+    if coverage == 'microsecond_short':
+        card['summary_covers_through'] -= timedelta(microseconds=1)
+    assert len(words(build(row, card))) == (67 if coverage == 'exact' else 134)
+
+
+@pytest.mark.parametrize('field', ['v3_process_pending', 'summary_retryable'])
+def test_explicit_false_is_settled(field):
+    row, card = versions()
+    card[field] = False
+    assert len(words(build(row, card))) == 67
