@@ -185,8 +185,9 @@ checkpoints (`pendant_custody_checkpoints`, SCA-7213). `wals.json`, `wals_backup
   rows without a file, as `WalIndexRebaser` keys them. `Wal.id` collides and is never a key.
 - **Two writers.** The foreground engine and the headless on-device engine share the store.
   Each commit carries the generation its ledger last saw. If no other engine committed since, the delta is
-  written as is. Otherwise it is rebased field by field, with exactly `WalIndexRebaser`'s rules: a removal
-  needs the stored row to equal its original, and a field both engines changed fails the whole
+  written as is. Otherwise it is rebased field by field with `WalIndexRebaser`'s rules: a removal
+  needs the stored row to load as its original (a row saved before a field existed still matches; a
+  row another engine changed stays), and a field both engines changed fails the whole
   delta (`WalSqliteConflict`), which stays pending.
 - **Import.** The first foreground launch with the store on imports the JSON index once, through
   the normal JSON reader (journal replay, backup fallback, quarantine), inside one transaction

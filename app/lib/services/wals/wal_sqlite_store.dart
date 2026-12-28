@@ -244,7 +244,7 @@ class WalSqliteStore {
   /// this writer's load or last commit) and the writer has never rebased, the
   /// delta is written as is, exactly like the single-writer JSON index.
   /// Otherwise every row is rebased the way `WalIndexRebaser` does: a removal
-  /// needs the stored row to equal its original, an update applies only the
+  /// needs the stored row to load as its original, an update applies only the
   /// fields this writer changed and fails with [WalSqliteConflict] when another
   /// writer changed the same field. Any conflict aborts the whole delta.
   WalSqliteCommit applyDelta({
@@ -289,7 +289,7 @@ class WalSqliteStore {
           if (current == null) continue;
           // A different stored image is another writer's (or an in-memory duplicate's) row: never
           // delete it on this writer's stale view.
-          if (!_equality.equals(current, original)) {
+          if (!_removalMatches(current, original)) {
             if (direct) continue;
             throw WalSqliteConflict(key);
           }
@@ -332,6 +332,18 @@ class WalSqliteStore {
       }
       return (generation: _bumpGeneration(), upserted: upserted, removed: removed);
     });
+  }
+
+  /// True when [stored] is the row the writer removed. [original] is written by today's
+  /// `Wal.toJson`, so a row saved before a field existed never equals it byte for byte:
+  /// read it the way the ledger did, then compare every field.
+  static bool _removalMatches(Map<String, dynamic> stored, Map<String, dynamic> original) {
+    if (_equality.equals(stored, original)) return true;
+    try {
+      return _equality.equals(decodeWalIndexRow(stored).toJson(), original);
+    } catch (_) {
+      return false; // A row the loader refuses was never shown to this writer.
+    }
   }
 
   /// Field-wise rebase, identical to `WalIndexRebaser.rebase` for one row.
