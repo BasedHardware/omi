@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <errno.h>
+#include <setjmp.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -234,7 +235,29 @@ bool app_settings_get_ever_synced_time(void)
 /* sd_card.c counts storage errors for diagnostics; this suite does not assert them. */
 void omi_diagnostics_inc_storage_error(void) {}
 
+/* Stop the real, single-threaded worker on its next queue poll at the fake-clock deadline. */
+static jmp_buf worker_exit;
+static int64_t worker_stop_ms;
+static int worker_msgq_get(struct k_msgq *q, void *data, k_timeout_t timeout)
+{
+    if (worker_stop_ms && z_stub_now_ms >= worker_stop_ms) {
+        longjmp(worker_exit, 1);
+    }
+    return k_msgq_get(q, data, timeout);
+}
+
+#define k_msgq_get worker_msgq_get
 #include "../src/sd_card.c"
+#undef k_msgq_get
+
+static void run_worker_for(int ms)
+{
+    worker_stop_ms = z_stub_now_ms + ms;
+    if (setjmp(worker_exit) == 0) {
+        sd_worker_thread();
+    }
+    worker_stop_ms = 0;
+}
 
 static int failures;
 #define CHECK(cond)                                                                                                    \
@@ -477,6 +500,7 @@ static void test_commit_failures(void)
         CHECK(ring_state.write_seq == ws_before);
         CHECK(current_batch_dirty);
         CHECK(z_marks_count == 0);
+        z_stub_now_ms += 250;
         CHECK(flush_current_batch(true) == 0);
         CHECK(ring_state.write_seq == ws_before + 3);
         CHECK(!current_batch_dirty);
@@ -500,7 +524,9 @@ static void test_pending_meta_sync_clear(void)
     CHECK(pending_commit_valid);
     CHECK(ring_state.ring_id == old_id);
     z_sync_fail_remaining = 1;
+    z_stub_now_ms += 250;
     CHECK(advance_read_seq_internal(0, old_id, true) == -EIO);
+    z_stub_now_ms += 500;
     CHECK(pending_commit_valid);
     CHECK(advance_read_seq_internal(0, old_id, true) == -ESTALE);
     CHECK(!pending_commit_valid);
@@ -534,6 +560,7 @@ static void test_pending_retry(void)
     CHECK(current_batch_dirty);
     CHECK(ring_state.write_seq == 0);
     CHECK(z_marks_count == 0);
+    z_stub_now_ms += 250;
     ret = flush_current_batch(true);
     CHECK(ret == 0);
     CHECK(!pending_commit_valid);
@@ -781,6 +808,7 @@ static void test_write_block_clears_after_commit(void)
     z_data_write_fail_remaining = 6;
     for (int i = 0; i < 6; i++) {
         CHECK(flush_current_batch(false) == -EIO);
+        z_stub_now_ms += 250 << i;
     }
     CHECK(sd_write_blocked);
     CHECK(writing_error_counter == 6);
@@ -790,6 +818,7 @@ static void test_write_block_clears_after_commit(void)
     CHECK(flush_current_batch(false) == -EIO);
     CHECK(sd_write_blocked);
     CHECK(writing_error_counter == 7);
+    z_stub_now_ms += 16000;
     CHECK(sd_ring_write_record(rec, MAX_WRITE_SIZE, 0, 0) == 0);
     CHECK(flush_current_batch(false) == 0);
     CHECK(!sd_write_blocked);
@@ -818,6 +847,7 @@ static void test_pending_clear_undo(void)
     CHECK(pending_commit_valid);
     CHECK(ring_state.ring_id == old_id);
     CHECK(current_batch_dirty);
+    z_stub_now_ms += 250;
     CHECK(flush_current_batch(true) == 0);
     CHECK(!pending_commit_valid);
     CHECK(ring_state.ring_id != old_id);
@@ -851,6 +881,10 @@ static void test_full_dirty_batch_retained(void)
     push_records(2, 0x22, 0, 0);
     CHECK(current_batch_packets == RAW_PACKETS_PER_BATCH);
     CHECK(current_batch_dirty);
+    CHECK(z_data_write_fail_remaining == 1);
+    z_stub_now_ms += 250;
+    CHECK(flush_current_batch(true) == -EIO);
+    z_stub_now_ms += 500;
     CHECK(flush_current_batch(true) == 0);
     CHECK(ring_state.write_seq == RAW_PACKETS_PER_BATCH);
     uint8_t buf[RAW_AUDIO_PACKET_BYTES];
@@ -876,10 +910,14 @@ static void test_poweroff_drain_retention(void)
         memset(w.u.write.buf, 0x62 + i, MAX_WRITE_SIZE);
         CHECK(k_msgq_put(&sd_msgq, &w, K_NO_WAIT) == 0);
     }
+    CHECK(drain_pending_write_queue_for_shutdown() < 0);
+    CHECK(k_msgq_num_used_get(&sd_msgq) == 4);
+    z_stub_now_ms += 250;
     z_sync_fail_remaining = 1;
     CHECK(drain_pending_write_queue_for_shutdown() < 0);
     CHECK(k_msgq_num_used_get(&sd_msgq) == 4);
     CHECK(pending_commit_valid);
+    z_stub_now_ms += 500;
     CHECK(drain_pending_write_queue_for_shutdown() == 0);
     CHECK(k_msgq_num_used_get(&sd_msgq) == 0);
     CHECK(ring_state.write_seq == 1);
@@ -1139,6 +1177,99 @@ static int count_ops(char kind)
         }
     }
     return n;
+}
+
+/* Fail each stage through the cap. A failed final sync retries only that sync. */
+static void test_dirty_batch_backoff(void)
+{
+    const int delays[] = {250, 500, 1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000};
+    const char *stages[] = {"data", "data sync", "journal", "journal sync"};
+    for (int stage = 0; stage < 4; stage++) {
+        disk_reset();
+        ram_reset();
+        CHECK(sd_mount() == 0);
+        ble_connected = stage != 1;
+        z_data_write_fail_remaining = stage == 0 ? 10000 : 0;
+        z_sync_fail_remaining = stage == 1 ? 10000 : 0;
+        z_meta_write_fail_remaining = stage == 2 ? 10000 : 0;
+        z_sync_fail_at = stage == 3 ? z_sync_call_count + 2 : 0;
+        z_ops_record = true;
+        push_records(RAW_PACKETS_PER_BATCH, 0x73, 0, 0);
+        if (stage == 3) {
+            z_sync_fail_remaining = 10000;
+        }
+
+        char op = stage == 3 ? 'S' : 'D';
+        int initial = count_ops(op);
+        CHECK(initial == (stage == 3 ? 2 : 1));
+        for (unsigned i = 0; i < sizeof(delays) / sizeof(delays[0]); i++) {
+            run_worker_for(delays[i]);
+            int attempts = count_ops(op) - initial + 1;
+            if (attempts != (int) i + 1) {
+                printf(
+                    "%s: %d attempts before %d ms deadline, expected %u\n", stages[stage], attempts, delays[i], i + 1);
+                failures++;
+                break;
+            }
+            CHECK(current_batch_dirty && batch_sole_copy_pending && current_batch_packets == RAW_PACKETS_PER_BATCH);
+            CHECK(ring_state.write_seq == 0 && pending_commit_valid == (stage == 3));
+        }
+        if (stage == 3) {
+            CHECK(count_ops('D') == 1 && count_ops('M') == 1);
+        }
+
+        z_data_write_fail_remaining = z_sync_fail_remaining = z_meta_write_fail_remaining = 0;
+        CHECK(flush_current_batch(false) == 0);
+        CHECK(!current_batch_dirty && !pending_commit_valid && !sd_write_blocked);
+        CHECK(ring_state.write_seq == RAW_PACKETS_PER_BATCH);
+        for (unsigned i = 0; i < RAW_PACKETS_PER_BATCH; i++) {
+            uint8_t expected[MAX_WRITE_SIZE];
+            memset(expected, 0x73, sizeof(expected));
+            size_t offset = RAW_BATCH_HEADER_BYTES + i * RAW_AUDIO_PACKET_BYTES + RAW_AUDIO_TIMESTAMP_BYTES;
+            CHECK(memcmp((uint8_t *) fake_disk + RAW_META_SECTORS * 512 + offset, expected, sizeof(expected)) == 0);
+        }
+
+        /* Recovery starts the next failure at 250 ms again, even for a partial batch. */
+        push_records(1, 0x74, 0, 0);
+        z_data_write_fail_remaining = 1;
+        CHECK(flush_current_batch(false) == -EIO);
+        int writes = count_ops('D');
+        z_stub_now_ms += 249;
+        CHECK(flush_current_batch(true) < 0 && count_ops('D') == writes);
+        z_stub_now_ms++;
+        CHECK(flush_current_batch(false) == 0 && ring_state.write_seq == RAW_PACKETS_PER_BATCH + 1);
+        z_ops_record = false;
+    }
+    ble_connected = false;
+    atomic_set(&sd_boot_ready, 0);
+    printf("dirty_batch_backoff: %d failures so far\n", failures);
+}
+
+static void test_retry_during_power_off(void)
+{
+    disk_reset();
+    ram_reset();
+    CHECK(sd_mount() == 0);
+    z_sync_fail_remaining = 1;
+    CHECK(flush_current_batch(true) == -EIO);
+    int syncs = z_sync_call_count;
+    CHECK(sd_unmount() < 0 && is_mounted && z_sync_call_count == syncs);
+    z_stub_now_ms += 250;
+    CHECK(flush_current_batch(true) == 0);
+
+    push_records(1, 0x75, 0, 0);
+    z_data_write_fail_remaining = 1;
+    CHECK(flush_current_batch(false) == -EIO);
+    CHECK(sd_unmount() < 0 && current_batch_dirty && is_mounted);
+    /* Only the final System OFF request may attempt the drain early. */
+    sd_req_t req = {.type = REQ_UNMOUNT};
+    CHECK(k_msgq_put(&sd_prio_msgq, &req, K_NO_WAIT) == 0);
+    omi_sd_power_on_shutdown(&sd_power_fsm);
+    run_worker_for(250);
+    CHECK(!is_mounted && !current_batch_dirty && ring_state.write_seq == 1);
+    omi_sd_power_fsm_init(&sd_power_fsm);
+    atomic_set(&sd_boot_ready, 0);
+    printf("retry_during_power_off ok\n");
 }
 
 /* A part-filled batch of records the phone already received live waits for
@@ -1437,6 +1568,8 @@ int main(void)
     test_full_live_batch_single_write();
     test_peek_info_never_writes();
     test_peek_info_clamps_to_capacity();
+    test_dirty_batch_backoff();
+    test_retry_during_power_off();
     test_ble_change_requests_flush();
     printf("sd_card harness: %d failures\n", failures);
     return failures ? 1 : 0;
