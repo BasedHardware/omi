@@ -76,3 +76,17 @@ func TestLockedAudioWaitsForTheRest(t *testing.T) {
 		t.Fatalf("second = %+v", got)
 	}
 }
+
+// Audio that is gone is nothing to wait for.
+func TestLockedAudioDoesNotWaitForAudioThatIsGone(t *testing.T) {
+	f := newCoverFixture(t)
+	for _, start := range []float64{1000, 2000} {
+		admitRecording(t, f.Store, "owner", start, 40)
+	}
+	f.expireThrough("owner", 2000)
+	f.lockCopy(1000, 20*day)
+	f.bucket.changed[clipKey(2000)] = 0
+	if got := f.release("one", fullCover, false); got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 40, Reopened: 1, Gone: 1}) {
+		t.Fatalf("release = %+v", got)
+	}
+}
