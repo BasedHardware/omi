@@ -272,6 +272,10 @@ def _run_fsr_loop(loop_name, callback, interval_seconds):
             return callback()
 
     on_skip = withdraw_queue_oldest_ready_ages if loop_name == 'publish_all_queue_oldest_ready_ages' else None
+    if loop_name == 'reconcile_conversation_batch_purges':
+        from database.conversation_batch_purge_jobs import clear_source_observations
+
+        on_skip = clear_source_observations
     return loop_lease(loop_name).run(attributed, interval_seconds, on_skip=on_skip) or {}
 
 

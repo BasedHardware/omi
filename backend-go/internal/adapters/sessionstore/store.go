@@ -25,10 +25,10 @@ var migrations embed.FS
 // MigrationFiles returns the same immutable SQL used by Ready and Migrate.
 func MigrationFiles() embed.FS { return migrations }
 
-// CopyLookup reports, for each chunk, whether its staged audio still exists at
+// CopyLookup reports, for each chunk, what the bucket has of its staged audio at
 // exactly the generation its row names.
 type CopyLookup interface {
-	Stored(context.Context, queue.Admitting, []session.Chunk) ([]bool, error)
+	Stored(context.Context, queue.Admitting, []session.Chunk) ([]session.StagedCopy, error)
 }
 
 // Store persists session and chunk state in Postgres.
@@ -45,6 +45,7 @@ type Store struct {
 	Plans             *PlanReader
 	// Copies answers ReleasePaid whether expired chunks still have their audio.
 	Copies CopyLookup
+	locked session.LockedUploads
 	// SummaryRevision is the serving image revision. Empty disables cohort measurement.
 	SummaryRevision string
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
@@ -100,7 +101,9 @@ type Store struct {
 var _ session.Store = (*Store)(nil)
 
 // New constructs a session store using the supplied pool and queue.
-func New(pool *pgxpool.Pool, q *queue.Store) *Store { return &Store{pool: pool, queue: q} }
+func New(pool *pgxpool.Pool, q *queue.Store) *Store {
+	return &Store{pool: pool, queue: q, locked: session.LockedInDecember()}
+}
 
 // MigrationLock serializes manual and install-time migrations.
 const MigrationLock = 6617271580795099304

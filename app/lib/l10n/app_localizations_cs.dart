@@ -1541,7 +1541,8 @@ class AppLocalizationsCs extends AppLocalizations {
   String get enterApiKey => 'Zadejte svůj API klíč';
 
   @override
-  String get storedLocallyNeverShared => 'Uloženo v tomto telefonu. Odesíláno pouze vašemu poskytovateli přepisu.';
+  String get storedLocallyNeverShared =>
+      'Klíč API je uložen v tomto telefonu a odesílá se vašemu poskytovateli přepisu.';
 
   @override
   String get host => 'Hostitel';
@@ -13680,13 +13681,10 @@ class AppLocalizationsCs extends AppLocalizations {
   String get connectChatGptTitle => 'Připojit ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Otevřeme Omi v ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Klepněte na „Připojit“ a přihlaste se do Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Vraťte se do Omi';
+  String get connectChatGptStepSend => 'Odešlete zprávu, kterou jsme za vás napsali';
 
   @override
   String get openChatGpt => 'Otevřít ChatGPT';
@@ -13735,11 +13733,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get copyPrompt => 'Kopírovat prompt';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name je připojen';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Odvolat klíč pro $name?';
   }
@@ -13754,11 +13747,6 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Potřebuje větší přístup. Připojte znovu a opravte to.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name se zatím nepřipojil';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Zatím neshrnuto';
@@ -14056,7 +14044,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Souhrn byl také vytvořen v tomto iPhonu.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Vše uchováváte v tomto telefonu, proto souhrn není k dispozici.';
+  String get onDeviceWhyNoSummary => 'Souhrny přepisů vytvořených v zařízení jsou vypnuté, proto tu souhrn není.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Proč tento souhrn vytvořil Omi Cloud';
@@ -14076,10 +14064,11 @@ class AppLocalizationsCs extends AppLocalizations {
   String get onDeviceRedoHint => 'Přejděte na Omi Pro pro rozlišení mluvčích a vyšší přesnost';
 
   @override
-  String get onDeviceKeepEverything => 'Uchovávat vše v tomto telefonu';
+  String get onDeviceKeepEverything => 'Vynechat souhrny přepisů vytvořených v zařízení';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Jen přepisy, bez souhrnů';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Pro přepisy vytvořené v zařízení se automaticky nevytvářejí souhrny. Omi může dál přijímat zvuk při živém přepisu a synchronizaci s cloudem a text při chatování, úpravách nebo po vypnutí této volby.';
 
   @override
   String get onDeviceAfterLiveHours => 'Když dosáhnete svého limitu';
@@ -16150,6 +16139,19 @@ class AppLocalizationsCs extends AppLocalizations {
   String get activityOnThisPhone => 'V tomto telefonu';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Neznáme účet, ze kterého bylo na tomto telefonu pořízeno $count nahrávek. Zůstávají v telefonu.',
+      many: 'Neznáme účet, ze kterého bylo na tomto telefonu pořízeno $count nahrávek. Zůstávají v telefonu.',
+      few: 'Neznáme účet, ze kterého byly na tomto telefonu pořízeny $count nahrávky. Zůstávají v telefonu.',
+      one: 'Neznáme účet, ze kterého byla na tomto telefonu pořízena $count nahrávka. Zůstává v telefonu.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16262,9 +16264,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Používáte jiné zařízení? Zobrazit všechna podporovaná zařízení';
 
   @override
-  String get connectAgentChatApps => 'Chatovací aplikace';
-
-  @override
   String get connectClaudeTitle => 'Připojit Claude';
 
   @override
@@ -16275,6 +16274,30 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Klepněte na „Přidat“, potom na „Připojit“ a přihlaste se do Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Zadejte název Omi a vložte, co jsme zkopírovali';
+
+  @override
+  String get connectClaudeStepApi => 'Klepněte na API a potom na „Vytvořit“';
+
+  @override
+  String get connectClaudeStepToken => 'Zkopírujte token, vraťte se a vložte ho';
+
+  @override
+  String get connectClaudePasteEmpty => 'Není co vložit. Nejdřív to zkopírujte v Claude.';
+
+  @override
+  String get connectClaudeTokenMissing => 'To není token. Zkopírujte ho v Claude a vložte ho sem.';
+
+  @override
+  String get connectClaudeRejected => 'Claude tento token nepřijal. Vytvořte v Claude nový a vložte ho.';
+
+  @override
+  String get connectClaudeStepLink => 'Klepněte na „Hotovo“, zkopírujte odkaz API, vraťte se a vložte ho';
+
+  @override
+  String get connectClaudeLinkMissing => 'To není odkaz API. Zkopírujte ho v Claude a vložte ho sem.';
 
   @override
   String get connectClaudeOpen => 'Zkopírovat odkaz a otevřít Claude';
@@ -16750,9 +16773,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get connectAgentKeyWhat => 'Klíč';
 
   @override
-  String get connectAgentYourAgents => 'Další agenti';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Odpojit $name?';
   }
@@ -16780,6 +16800,12 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Jiné';
+
+  @override
+  String get moreAgents => 'Další agenti';
+
+  @override
+  String get moreApps => 'Další aplikace';
 
   @override
   String get connectAgentAgents => 'Agenti';
@@ -17943,18 +17969,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Kopírovat výzvu pro nastavení hlasu';
 
   @override
-  String get leadAgentStatusListening => 'Hlavní · Poslouchá';
-
-  @override
-  String get leadAgentStatusWebhook => 'Hlavní · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Hlavní · Čeká offline';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Hlas je připraven';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Odesláno agentovi $name';
   }
@@ -18335,32 +18349,56 @@ class AppLocalizationsCs extends AppLocalizations {
   String get waitingForSound => 'Čekání na zvuk';
 
   @override
-  String get pendantButtonTitle => 'Tlačítko přívěsku';
+  String get agentHandoffNotDelivered => 'Nedoručeno';
 
   @override
-  String get pendantButtonOmi => 'Omi (výchozí)';
+  String get agentHandoffUnconfirmedTitle => 'Nepotvrzeno';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name to už možná má. Než požádáte znovu, podívejte se do $name.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name dosáhl limitu';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name není připojen';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Neodesláno. Omi to sám udělat nemůže.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Odešlou se i nedávné zprávy z chatu.';
+
+  @override
+  String get agentHandoffIncluded => 'Zahrnuto do pozdějšího požadavku.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Příště Omi odešle rovnou, v případě potřeby i s nedávnými zprávami.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name bude místo Omi odpovídat i na tlačítko vašeho přívěsku. Změnit to můžete v části Integrace.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Tlačítko přívěsku';
 
   @override
   String get pendantButtonOmiDetail => 'Odpovídá na tlačítko vašeho přívěsku';
 
   @override
-  String get pendantButtonLiveWebhook => 'Živě · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Živě · Naslouchá';
-
-  @override
-  String get pendantButtonQueuing => 'Připraven · Ve frontě offline';
+  String pendantButtonPressOnce(String name) {
+    return 'Stiskněte jednou a mluvte s $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Vyžaduje nastavení hlasu';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Nastavit agenta pro hlas…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Klepnutím na agenta v tomto seznamu jej připojíte nebo zkopírujete jeho výzvu k nastavení hlasu.';
 
   @override
   String get pendantButtonSendTest => 'Odeslat test';

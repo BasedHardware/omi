@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Generated client types for the server side of passing a chat request on to a connected agent. No screen uses them yet; the app change that does carries its own note."
+}

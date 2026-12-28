@@ -77,6 +77,7 @@ type capture struct{ source, device string }
 type coveredChunk struct {
 	key        session.IdempotencyKey
 	expired    bool
+	canWait    bool
 	generation int64
 	at         span
 	by         capture
@@ -88,7 +89,7 @@ type coveredChunk struct {
 func (c coveredChunk) seconds() float64 { return c.at.end - c.at.start }
 
 func scanCovered(row pgx.CollectableRow) (c coveredChunk, err error) {
-	return c, row.Scan(&c.key, &c.expired, &c.at.start, &c.at.end, &c.generation, &c.by.source, &c.by.device, &c.dated)
+	return c, row.Scan(&c.key, &c.expired, &c.canWait, &c.at.start, &c.at.end, &c.generation, &c.by.source, &c.by.device, &c.dated)
 }
 
 // recordedSeconds looks up how many seconds of each chunk a release may return are
@@ -103,7 +104,7 @@ func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies m
 }
 
 func (s *Store) coveredChunks(ctx context.Context, uid string) ([]coveredChunk, error) {
-	rows, err := s.pool.Query(ctx, coveredSQL, uid)
+	rows, err := s.pool.Query(ctx, coveredSQL, uid, s.locked.From, s.locked.Until)
 	if err != nil {
 		return nil, err
 	}
@@ -111,10 +112,15 @@ func (s *Store) coveredChunks(ctx context.Context, uid string) ([]coveredChunk, 
 }
 
 func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks []coveredChunk, copies map[stagedCopy]bool, look *recordingLook) (map[session.IdempotencyKey]float64, error) {
+	found := func(c coveredChunk) bool { return !c.expired || copies[stagedCopy{c.key, c.generation}] }
+	// Locked audio waits for a call that has nothing else, so that it takes no reads from the rest.
+	if slices.ContainsFunc(chunks, func(c coveredChunk) bool { return !c.canWait && found(c) }) {
+		chunks = slices.DeleteFunc(chunks, func(c coveredChunk) bool { return c.canWait })
+	}
 	// Recordings can be months apart, so read only around the chunks, oldest first.
 	var around []span
 	for _, c := range chunks {
-		if c.dated && (!c.expired || copies[stagedCopy{c.key, c.generation}]) {
+		if c.dated && found(c) {
 			around = append(around, span{c.at.start - longestRecording, c.at.end})
 		}
 	}
@@ -125,7 +131,7 @@ func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks
 	compared := false
 	for _, c := range chunks {
 		switch {
-		case c.expired && !copies[stagedCopy{c.key, c.generation}]:
+		case !found(c):
 		case !c.dated:
 			out[c.key] = 0
 		// The oldest goes by what was read, or one crowded half day would block the rest.

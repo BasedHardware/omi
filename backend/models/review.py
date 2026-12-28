@@ -1,5 +1,6 @@
 """Review v1 wire contract shared with the mobile client."""
 
+from models.visibility_response import VisibilityResponse
 from datetime import datetime
 from typing import Literal, Optional, get_args
 
@@ -213,12 +214,12 @@ class ReviewItemV2(BaseModel):
         return self
 
 
-class ReviewItemsResponse(BaseModel):
+class ReviewItemsResponse(VisibilityResponse):
     items: list[ReviewItem] = Field(max_length=3)
     remaining_today: int = Field(ge=0, le=3)
 
 
-class ReviewItemsResponseV2(BaseModel):
+class ReviewItemsResponseV2(VisibilityResponse):
     items: list[ReviewItemV2] = Field(max_length=3)
     remaining_today: int = Field(ge=0, le=3)
 

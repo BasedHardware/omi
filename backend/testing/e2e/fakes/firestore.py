@@ -94,6 +94,15 @@ def _patch_document_id_query_ordering():
 
     FakeQuery._apply_cursor = _apply_cursor
 
+    # Firestore leaves a row with an empty field out of a range query; the fake compares None and raises.
+    original_compare = FakeQuery._compare_func
+
+    def _compare_func(self, op):
+        compare = original_compare(self, op)
+        return (lambda x, y: x is not None and compare(x, y)) if op in ('<', '<=', '>', '>=') else compare
+
+    FakeQuery._compare_func = _compare_func
+
     original_query_stream = FakeQuery.stream
     original_get_all = MockFirestore.get_all
 

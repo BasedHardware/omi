@@ -227,14 +227,14 @@ def test_all_lane_cost_prices_provider_cached_input_from_the_proxy_cache(tmp_pat
 # ---- synthetic runs ----------------------------------------------------------------------------------------
 
 
-def write_run(root: Path, run_id: str, rows, calls=(), recordings=()):
+def write_run(root: Path, run_id: str, rows, calls=(), recordings=(), day='2026-12-07'):
     run = root / 'runs' / run_id
     (run / 'conversations').mkdir(parents=True)
     for row in rows:
         (run / 'conversations' / f'{row["id"]}.json').write_text(json.dumps(row))
     (run / 'llm_calls.jsonl').write_text(''.join(json.dumps(call) + '\n' for call in calls))
     (run / 'v3_recordings.json').write_text(json.dumps({'rows': list(recordings)}))
-    (run / 'run.json').write_text('{}')
+    (run / 'run.json').write_text(json.dumps({'run_id': run_id, 'day_id': day, 'status': 'complete'}))
     return run
 
 
@@ -286,17 +286,24 @@ def test_slug_and_project_id_are_valid_and_distinct():
         experiment.slug('__')
 
 
+@pytest.fixture(autouse=True)
+def backend_tree(monkeypatch):
+    # The synthetic checkout has no Git history.
+    monkeypatch.setattr(experiment.CodeState, '__init__', lambda self, repo: None)
+    monkeypatch.setattr(experiment.CodeState, 'tree_key', lambda self: 'tree-a')
+
+
 class FakeLaunch:
     """Writes a run per launch; ``bad`` lists run ids whose LLM log carries a 502."""
 
     def __init__(self, root, bad=(), exit_codes=None):
         self.root, self.bad, self.exit_codes, self.runs = root, set(bad), exit_codes or {}, []
 
-    def __call__(self, *, run_id, overlay, **_):
+    def __call__(self, *, run_id, overlay, day, **_):
         assert json.loads(overlay.read_text())['env']['X'] == '1'
         self.runs.append(run_id)
         calls = [_call('conversation_v3_outline', status=502 if run_id in self.bad else 200)]
-        write_run(self.root, run_id, [card(0, 'a')], calls)
+        write_run(self.root, run_id, [card(0, 'a')], calls, day=day)
         return self.exit_codes.get(run_id, 0)
 
 
@@ -324,6 +331,7 @@ def test_runner_retries_a_502_run_once_against_the_same_cache(tmp_path):
     assert manifest['status'] == 'ok'
     assert manifest['runs']['2026-12-07/s1']['run_id'] == '2026-12-07-s1-r1'
     saved = json.loads((tmp_path / 'experiments' / 'exp.json').read_text())
+    assert saved['measurement_validity'] == 'valid'
     assert saved['runs']['2026-12-07/s1']['status'] == 'ok'
 
 
@@ -331,6 +339,7 @@ def test_runner_fails_fast_when_the_retry_still_has_502s(tmp_path):
     launch = FakeLaunch(tmp_path, bad={'2026-12-07-s1', '2026-12-07-s1-r1'})
     manifest = _run(tmp_path, launch, arms=('S1', 'bc'), days=('2026-12-07', '2026-12-08'))
     assert manifest['status'] == 'failed'
+    assert manifest['measurement_validity'] == 'invalid-test'
     assert launch.runs == ['2026-12-07-s1', '2026-12-07-s1-r1']  # nothing after the failure
     assert manifest['runs']['2026-12-07/s1']['status'] == 'failed'
 
@@ -351,7 +360,8 @@ def test_runner_resumes_past_accepted_runs(tmp_path):
 def test_runner_keeps_earlier_arms_and_days_in_the_manifest(tmp_path):
     _run(tmp_path, FakeLaunch(tmp_path))
     manifest = _run(tmp_path, FakeLaunch(tmp_path), arms=('bc',), days=('2026-12-08',))
-    assert manifest['arms'] == ['S1', 'bc'] and manifest['days'] == ['2026-12-07', '2026-12-08']
+    assert manifest['measurement_validity'] == 'invalid-test'
+    assert manifest['arms'] == ['s1', 'bc'] and manifest['days'] == ['2026-12-07', '2026-12-08']
 
 
 # ---- compare --------------------------------------------------------------------------------------------------
@@ -383,13 +393,13 @@ def test_compare_unions_speech_and_weights_fragmentation_by_total_speech(tmp_pat
     first['segments'][0]['end'] = 120
     second = card(1, 'Second')
     second['segments'][0]['end'] = 120
-    run = write_run(tmp_path, 'day1-base', [first, second])
+    run = write_run(tmp_path, 'day1-base', [first, second], day='day1')
     summary = {
         'highlights': [{'conversation_ids': ['a', 'b']}, {'conversation_ids': ['b']}],
         'overview': 'Recap\n- One (18m)\n- Two (8m)\n- Three',
     }
     (run / 'day.json').write_text(json.dumps({'daily_summary': summary}))
-    write_run(tmp_path, 'day2-base', [first, {**second, 'discarded': True}])
+    write_run(tmp_path, 'day2-base', [first, {**second, 'discarded': True}], day='day2')
     result = experiment.compare(root=tmp_path, arms=['base'], days=['day1', 'day2'], baseline='base')
     totals = result['totals']['base']
     assert totals['daily_highlight_episodes'] == 2
@@ -402,7 +412,12 @@ def test_compare_refuses_a_manifest_run_recorded_as_failed(tmp_path):
     _arm_runs(tmp_path, 's1', dups=False, notes_calls=1)
     _arm_runs(tmp_path, 'bc', dups=False, notes_calls=1)
     (tmp_path / 'experiments').mkdir()
-    manifest = {'runs': {'2026-12-07/bc': {'status': 'failed', 'run_id': '2026-12-07-bc'}}}
+    manifest = {
+        'runs': {
+            '2026-12-07/s1': {'status': 'ok', 'run_id': '2026-12-07-s1'},
+            '2026-12-07/bc': {'status': 'failed', 'run_id': '2026-12-07-bc'},
+        }
+    }
     (tmp_path / 'experiments' / 'exp.json').write_text(json.dumps(manifest))
     with pytest.raises(experiment.ExperimentError, match='recorded as failed'):
         experiment.compare(root=tmp_path, arms=['bc'], days=['2026-12-07'], baseline='S1', name='exp')
@@ -431,3 +446,109 @@ def test_cli_compare_prints_numbers_only(tmp_path, capsys):
     code = cli_main(['--root', str(tmp_path), 'experiment', 'compare', '--arms', 'zz', '--baseline', 's1',
                      '--days', '2026-12-07'])  # fmt: skip
     assert code == 2
+
+
+@pytest.mark.parametrize('days', [[], [''], ['day', 'day'], ['D_1', 'd-1']])
+def test_bad_days_never_launch_or_score(tmp_path, days):
+    launch = FakeLaunch(tmp_path)
+    with pytest.raises(experiment.ExperimentError, match='day'):
+        _run(tmp_path, launch, days=days)
+    assert not launch.runs
+    with pytest.raises(experiment.ExperimentError, match='day'):
+        experiment.compare(root=tmp_path, arms=['x'], baseline='x', days=days)
+
+
+def test_colliding_arms_and_noise_are_refused(tmp_path):
+    labels = ['H15_on', 'h15-on']
+    plan = tmp_path / 'plan.json'
+    plan.write_text(json.dumps(_plan(tmp_path, labels)))
+    with pytest.raises(experiment.ExperimentError, match='duplicate arm'):
+        experiment.load_plan(plan)
+    with pytest.raises(experiment.ExperimentError, match='duplicate arm'):
+        _run(tmp_path, FakeLaunch(tmp_path), arms=labels)
+    with pytest.raises(experiment.ExperimentError, match='duplicate arm'):
+        experiment.compare(root=tmp_path, arms=labels, baseline='base', days=['d'])
+    with pytest.raises(experiment.ExperimentError, match='noise arm'):
+        experiment.compare(root=tmp_path, arms=['bc'], baseline=labels[0], noise_arm=labels[1], days=['d'])
+
+
+@pytest.mark.parametrize('change', ['overlay', 'backend', 'code', 'llm_mode', 'llm_upstream', 'budget_usd', 'day'])
+def test_resume_rejects_changed_inputs_without_disclosing_them(tmp_path, change, monkeypatch):
+    launch = FakeLaunch(tmp_path)
+    plan = _plan(tmp_path)
+    options = dict(root=tmp_path, name='exp', days=['d'], plan=plan, budget_usd=1.0, launch=launch)
+    manifest = experiment.run_experiment(**options)
+    assert str(tmp_path) not in json.dumps(manifest)
+    if change == 'overlay':
+        Path(plan['S1']['overlay']).write_text('{"env":{"X":"secret"}}')
+    elif change == 'backend':
+        plan['S1']['worktree'] = str(tmp_path / 'other')
+    elif change == 'code':
+        monkeypatch.setattr(experiment.CodeState, 'tree_key', lambda self: 'tree-b')
+    elif change == 'day':
+        folder = tmp_path / 'corpus/d'
+        folder.mkdir(parents=True)
+        (folder / 'day.json').write_text('{"source_snapshot":"changed"}')
+    else:
+        options[change] = {'llm_mode': 'replay', 'llm_upstream': 'secret', 'budget_usd': 2.0}[change]
+    with pytest.raises(experiment.ExperimentError, match='inputs') as error:
+        experiment.run_experiment(**options)
+    assert 'secret' not in str(error.value) and launch.runs == ['d-s1']
+
+
+def test_resume_requires_an_intact_accepted_run(tmp_path):
+    launch = FakeLaunch(tmp_path)
+    _run(tmp_path, launch)
+    (tmp_path / 'runs/2026-12-07-s1/run.json').unlink()
+    with pytest.raises(experiment.ExperimentError, match='missing'):
+        _run(tmp_path, launch)
+    assert len(launch.runs) == 1
+
+
+def test_zero_exit_without_artifacts_is_invalid(tmp_path):
+    receipt = _run(tmp_path, lambda **kw: 0)
+    assert receipt['measurement_validity'] == 'invalid-test' and receipt['status'] == 'failed'
+
+
+def test_named_compare_requires_acceptance_except_explicit_other_store(tmp_path):
+    other = tmp_path / 'other'
+    _arm_runs(tmp_path, 's1', dups=False, notes_calls=1)
+    _arm_runs(tmp_path, 'bc', dups=False, notes_calls=1)
+    _arm_runs(other, 'bc', dups=True, notes_calls=2)
+    options = dict(root=tmp_path, arms=['bc'], days=['2026-12-07'], baseline='s1', name='exp')
+    with pytest.raises(experiment.ExperimentError, match='manifest'):
+        experiment.compare(**options)
+    (tmp_path / 'experiments').mkdir()
+    runs = {'2026-12-07/s1': {'status': 'ok', 'run_id': '2026-12-07-s1'}}
+    path = tmp_path / 'experiments/exp.json'
+    path.write_text(json.dumps({'runs': runs}))
+    with pytest.raises(experiment.ExperimentError, match='no accepted run'):
+        experiment.compare(**options)
+    result = experiment.compare(**options, roots={'bc': other})
+    assert result['measurement_validity'] == 'valid' and result['totals']['bc']['live_cards'] == 3
+    runs['2026-12-07/bc'] = runs['2026-12-07/s1']
+    path.write_text(json.dumps({'runs': runs}))
+    with pytest.raises(experiment.ExperimentError, match='duplicate run'):
+        experiment.compare(**options)
+
+
+def test_cli_rejected_comparison_is_invalid(tmp_path, capsys):
+    code = cli_main(
+        [
+            '--root',
+            str(tmp_path),
+            'experiment',
+            'compare',
+            '--name',
+            'x',
+            '--arms',
+            'bc',
+            '--days',
+            'd,',
+            '--baseline',
+            'base',
+            '--json',
+        ]
+    )
+    assert code == 2
+    assert json.loads(capsys.readouterr().err)['measurement_validity'] == 'invalid-test'

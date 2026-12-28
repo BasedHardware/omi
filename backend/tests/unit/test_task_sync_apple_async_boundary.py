@@ -42,6 +42,10 @@ def _loaded_task_sync() -> Iterator[tuple[ModuleType, ModuleType, list[list[dict
     stubs = {
         'database.users': users_db,
         'database.action_items': action_items_db,
+        'utils.action_item_visibility': _module(
+            'utils.action_item_visibility',
+            visible_action_items=lambda _uid, rows, **_kwargs: rows,
+        ),
         'utils.notifications': _module(
             'utils.notifications',
             send_apple_reminders_sync_push_async=send_apple_reminders_sync_push_async,

@@ -95,7 +95,7 @@ func TestConversationEditConflict(t *testing.T) {
 				}
 				return
 			}
-			if got.Code != c.Then.Status || !same(t, normal(t, in.mask(responseBody(got))), normal(t, c.Then.Body)) {
+			if got.Code != c.Then.Status || !same(t, normal(t, in.mask(responseBody(got, c.ID))), normal(t, c.Then.Body)) {
 				t.Errorf("status/body mismatch: Go %d %s, Python %d %s", got.Code, got.Body, c.Then.Status, compact(t, c.Then.Body))
 			}
 			after := changed(t, before, emulator.dump(t))

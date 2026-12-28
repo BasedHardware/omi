@@ -1142,6 +1142,18 @@ def test_merge_target_erases_every_donor_before_completing(strict, purge_world):
     assert row['v3_audio_purge_pending'] is False and row[store.AUDIO_PURGE_DONORS_FIELD] == []
 
 
+@pytest.mark.parametrize(
+    ('record', 'said'),
+    [(None, 'not_by_person'), ({}, None), ({'delete_scope': 'conversation'}, 'conversation')],
+)
+def test_a_donor_says_what_the_delete_of_its_recording_says(strict, purge_world, record, said):
+    _merge_target_world(strict)
+    if record is not None:
+        strict.rows[_tombstone('r')] = {'conversation_id': 'r', **record}
+    service.purge_audio('synthetic', 'r')
+    assert [_live(strict.rows[_tombstone(cid)]).get('delete_scope') for cid in ('r', 'd1', 'd2')] == [said] * 3
+
+
 @pytest.mark.parametrize('step', ['intakes', 'prefixes'])
 def test_partial_donor_erasure_retries_without_completing(strict, purge_world, monkeypatch, step):
     _merge_target_world(strict)

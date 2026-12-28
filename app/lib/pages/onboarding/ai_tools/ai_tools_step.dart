@@ -1,5 +1,5 @@
 // Onboarding's "Give your AI a memory" step: example notifications from AI apps arrive in a live
-// stack, over a grid of those apps. Tapping one opens its setup in Connect an Agent.
+// stack, over a grid of those apps. Tapping one opens its setup in Integrations.
 
 import 'dart:async';
 import 'dart:math';
@@ -8,8 +8,8 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
-import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
 import 'package:omi/pages/settings/connect_agent/connect_agent_widgets.dart';
+import 'package:omi/pages/settings/integrations_page.dart';
 import 'package:omi/services/agent_connect/agent_card_gate.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/ui/ui.dart';
@@ -25,44 +25,32 @@ class AiToolChoice {
   /// Stable key part for tests.
   final String id;
 
-  /// The setup Connect an Agent opens on arrival; null opens the full list (Other).
-  final ConnectAgentStart? start;
+  /// The agent whose setup Integrations opens on arrival; null opens the list (Other).
+  final ConnectableAgent? start;
 
-  static const chatGpt = AiToolChoice._('chatgpt', ConnectAgentStart.chatGpt);
-  static const claude = AiToolChoice._('claude', ConnectAgentStart.claude);
-  static const muse = AiToolChoice._('muse', ConnectAgentStart.muse);
-  static const grokBot = AiToolChoice._('grok_bot', ConnectAgentStart.grokBot);
-  static const instinct = AiToolChoice._('instinct', ConnectAgentStart.instinct);
-  static const hermes = AiToolChoice._('hermes', ConnectAgentStart.hermes);
-  static const openClaw = AiToolChoice._('openclaw', ConnectAgentStart.openClaw);
+  static const chatGpt = AiToolChoice._('chatgpt', HostedAgent.chatGpt);
+  static const claude = AiToolChoice._('claude', HostedAgent.claude);
+  static const muse = AiToolChoice._('muse', KeyAgent.muse);
+  static final grokBot = AiToolChoice._('grok_bot', KeyAgent.listed(ComputerAgent.grokBot));
+  static final instinct = AiToolChoice._('instinct', KeyAgent.listed(ComputerAgent.instinct));
+  static final hermes = AiToolChoice._('hermes', KeyAgent.listed(ComputerAgent.hermes));
+  static final openClaw = AiToolChoice._('openclaw', KeyAgent.listed(ComputerAgent.openClaw));
   static const other = AiToolChoice._('other', null);
 
-  static const all = [chatGpt, claude, muse, grokBot, instinct, hermes, openClaw, other];
+  static final all = [...senders, other];
 
   /// The apps that send the example notifications: every tile but Other.
-  static const senders = [chatGpt, claude, muse, grokBot, instinct, hermes, openClaw];
+  static final senders = [chatGpt, claude, muse, grokBot, instinct, hermes, openClaw];
 
-  String label(AppLocalizations l10n) => switch (start) {
-        ConnectAgentStart.chatGpt => chatGptBrandName,
-        ConnectAgentStart.claude => claudeBrandName,
-        ConnectAgentStart.muse => museBrandName,
-        final start? => start.agent!.brandName,
-        null => l10n.onboardingAiToolsOther,
-      };
+  String label(AppLocalizations l10n) => start?.displayName ?? l10n.onboardingAiToolsOther;
 
-  String? get logo => switch (start) {
-        ConnectAgentStart.chatGpt => AgentLogos.chatGpt,
-        ConnectAgentStart.claude => AgentLogos.claude,
-        ConnectAgentStart.muse => AgentLogos.muse,
-        final start? => AgentLogos.forAgent(KeyAgent.listed(start.agent!)),
-        null => null,
-      };
+  String? get logo => switch (start) { final agent? => AgentLogos.forAgent(agent), null => null };
 }
 
 /// Onboarding's AI step. Example notifications from the apps in the grid arrive one after another
 /// in a stack, at an uneven pace, so the person sees what a connected AI does before choosing one.
-/// Tapping an app opens its setup in Connect an Agent right away (which records the answer for
-/// Home's agent row); Other opens the full list. When Connect an Agent closes, onboarding moves on.
+/// Tapping an app opens its setup in Integrations right away (which records the answer for
+/// Home's agent row); Other opens the list of agents. When Integrations closes, onboarding moves on.
 ///
 /// "I don't use AI tools" keeps Home's agent card away. Skip records nothing and defers the card.
 class AiToolsStep extends StatefulWidget {
@@ -73,7 +61,7 @@ class AiToolsStep extends StatefulWidget {
   /// Test seam; defaults to [AgentCardGate.instance].
   final AgentCardGate? gate;
 
-  /// Test seam for Connect an Agent; production uses the live API.
+  /// Test seam for Integrations; production uses the live API.
   final AgentConnectService? service;
 
   /// Test seam for the order and pace of the examples.
@@ -112,7 +100,7 @@ class _AiToolsStepState extends State<AiToolsStep> {
     try {
       await routeToPage(
         context,
-        ConnectAgentPage(
+        IntegrationsPage(
           surface: AgentConnectOptionTappedSurface.onboarding,
           service: widget.service,
           start: choice.start,
@@ -318,7 +306,7 @@ const agentExampleMaxGap = Duration(milliseconds: 2500);
 /// and fade, like a phone's notification stack. Lines come from a shuffled bag, so every line shows
 /// once before any repeats and a second pass reads differently; the sender is never one of the
 /// last two. The stack holds still on one example under Reduce Motion or a screen reader, and
-/// whenever the step is covered (Connect an Agent open).
+/// whenever the step is covered (Integrations open).
 class AgentExampleStack extends StatefulWidget {
   const AgentExampleStack({super.key, this.random, this.onShow});
 

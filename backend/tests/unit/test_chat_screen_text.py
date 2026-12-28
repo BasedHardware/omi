@@ -118,7 +118,7 @@ def test_blocks_saved_earlier_do_not_reach_the_model_again(monkeypatch):
         'enforce_chat_quota': lambda *a, **k: None,
         'resolve_chat_target': lambda *a: SimpleNamespace(app_id=None, session=None),
         '_record_chat_quota_question': lambda *a, **k: None,
-        '_persist_message': lambda *a: None,
+        '_persist_message': lambda *a, **k: None,
         'get_available_app_by_id': lambda *a: None,
         'chat_db': SimpleNamespace(get_cache_aligned_messages=lambda *a, **k: rows),
         'execute_chat_stream': model,

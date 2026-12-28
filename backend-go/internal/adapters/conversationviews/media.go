@@ -141,16 +141,8 @@ func (s *Store) Shared(ctx context.Context, call apix.Call, id string) (Detail, 
 	}
 	var detail Detail
 	err = s.docs.ReadTenant(ctx, sharedOwner{owner: owner, canceled: ctx.Err}, func(tx docstore.TenantReadTx) error {
-		detail = Detail{}
-		row, version, readErr := readOwnerRow(tx, owner, id)
-		if readErr != nil {
-			return readErr
-		}
-		visibility := valueOr(row.Visibility, "private")
-		if visibility != "public" && visibility != "shared" {
-			return conversations.ErrPrivate
-		}
-		detail, readErr = s.decodeDetail(owner, row, version, true, false)
+		var readErr error
+		detail, readErr = s.sharedDetail(ctx, tx, owner, id)
 		return readErr
 	})
 	switch {

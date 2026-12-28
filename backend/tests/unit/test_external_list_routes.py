@@ -13,6 +13,7 @@ from google.api_core.exceptions import DeadlineExceeded
 from requests.exceptions import Timeout as RequestsTimeout
 
 from database import auth as auth_db
+from database import conversation_markers
 from database import folders as folders_db
 from database.conversation_markers import ConversationMarkersUnavailable
 from dependencies import ApiKeyAuth
@@ -754,3 +755,25 @@ def test_developer_item_omits_a_marked_conversation(routes, monkeypatch):
     )
     monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: [])
     assert client.get('/v1/dev/user/conversations/hidden').status_code == 404
+
+
+def test_cached_developer_tasks_recheck_every_source(routes, monkeypatch):
+    client, state, calls, _ = routes
+    state.rows = [
+        {
+            'id': 'accepted',
+            'description': 'Pay the plumber',
+            'completed': False,
+            'provenance': [{'kind': 'conversation', 'scope': 'canonical', 'id': 'source'}],
+        }
+    ]
+    removed = set()
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda *args, **kwargs: set(removed))
+    headers = {'Authorization': 'Bearer synthetic-key'}
+    first = client.get(PATHS[2], headers=headers)
+    assert [row['id'] for row in first.json()] == ['accepted']
+    assert 'provenance' not in first.json()[0]
+    assert client.get(PATHS[2], headers=headers).content == first.content
+    removed.add('source')
+    assert client.get(PATHS[2], headers=headers).json() == []
+    assert calls.actions.call_count == 1

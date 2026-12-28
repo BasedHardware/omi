@@ -11,6 +11,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart' show PaymentIssueRow;
+import 'package:omi/pages/paywall/code_check_page.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
@@ -535,6 +536,8 @@ class _PlansSheetState extends State<PlansSheet> {
     bool confirmedByStorefront = false,
   }) async {
     final provider = context.read<UsageProvider>();
+    // A code sent earlier may be about to bring the plan this would pay for.
+    if (provider.codePending && (await CodeCheckPage.holdsOffer(context) || !mounted)) return;
     final l10n = context.l10n;
     final plansRoute = ModalRoute.of(context);
 

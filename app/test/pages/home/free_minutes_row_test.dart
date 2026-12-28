@@ -416,6 +416,14 @@ void main() {
 
   // Google Play's plans put the code entry under Subscribe, so the row is not shown on a build that
   // sells there: its Upgrade never puts a paid button ahead of a code the reader already bought.
+  test('no row while a sent Omi Pro code has no answer', () {
+    final usage = withClock(Clock(() => _now), () => _usage(_response(percent: 50)))..addPendingCode('OMI-TEST-CODE');
+    addTearDown(usage.dispose);
+    expect(withClock(Clock(() => _now), () => FreeMinutesWarning.of(usage)), isNull);
+    usage.removePendingCode('OMI-TEST-CODE');
+    expect(withClock(Clock(() => _now), () => FreeMinutesWarning.of(usage)), isNotNull);
+  });
+
   test('a build that sells through Google Play shows no row; the same answer elsewhere does', () {
     const play = PlayBillingConfig(
       productId: 'omi_pro',
