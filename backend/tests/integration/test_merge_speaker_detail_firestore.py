@@ -55,6 +55,10 @@ def test_owner_reads_the_same_people_after_merging_two_cards_from_one_recording(
         status='completed',
         language='en',
         recording=True,
+        v3_pending=True,
+        v3_pending_since=ROOT,
+        claims=[],
+        visibility='private',
         source='omi',
         discarded=False,
         deleted=False,
@@ -67,12 +71,12 @@ def test_owner_reads_the_same_people_after_merging_two_cards_from_one_recording(
     records.document('recording').set(
         conversations.encode_conversation_for_write(user.id, row, 'standard', allow_offload=False)
     )
-    asyncio.run(one_pass(client, user, outline_every=None))
+    build = asyncio.run(one_pass(client, user, outline_every=None))
     cards = sorted(
         [snap.to_dict() for snap in records.stream() if snap.to_dict().get('v3_derived')],
         key=lambda card: card['started_at'],
     )
-    assert len(cards) >= 2
+    assert len(cards) >= 2, build['result']
     for card in cards[:2]:
         if card['status'] == 'processing':
             assert routes.lifecycle_service.complete(user.id, card['id'])
