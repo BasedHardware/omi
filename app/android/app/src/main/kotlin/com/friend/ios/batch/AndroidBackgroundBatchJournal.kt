@@ -21,6 +21,8 @@ internal class AndroidBackgroundBatchJournal(
     private val availableBytes: () -> Long = { StatFs(directory.absolutePath).availableBytes },
     private val openAudio: (File) -> RandomAccessFile = { RandomAccessFile(it, "rw") },
     fileToken: String = UUID.randomUUID().toString().replace("-", ""),
+    private val checkpointIntervalSeconds: Long = DEFAULT_CHECKPOINT_INTERVAL_SECONDS,
+    private val maxBytes: Long = MAX_BYTES,
 ) {
     companion object {
         const val MAX_BYTES = 256L * 1024 * 1024
@@ -28,6 +30,8 @@ internal class AndroidBackgroundBatchJournal(
         const val MIN_FREE_BYTES = 512L * 1024 * 1024
         const val MAX_SECONDS = 60L
         const val MAX_FRAME_BYTES = 1275
+        const val DEFAULT_CHECKPOINT_INTERVAL_SECONDS = 10L
+        private const val SIDECAR_HEADROOM_RESERVE_BYTES = 2048L
     }
 
     private val frameSize: Int = when (codec) {
@@ -51,8 +55,13 @@ internal class AndroidBackgroundBatchJournal(
     private var lastCheckpointMs = nowMs()
     private var frames = 0L
     private var bytes = 0L
+    private var budgetBytesRemaining = 0L
     private var sealed = false
     var sealReason: String? = null
+        private set
+    internal var budgetScansForTesting = 0
+        private set
+    internal var periodicCheckpointsForTesting = 0
         private set
 
     init {
@@ -60,6 +69,8 @@ internal class AndroidBackgroundBatchJournal(
         require(recordingSessionId.isNotBlank())
         require(deviceId.isNotBlank())
         require(fileToken.matches(Regex("[0-9a-f]{32}"))) { "Invalid batch journal token: $fileToken" }
+        require(checkpointIntervalSeconds > 0L) { "checkpointIntervalSeconds must be positive" }
+        require(maxBytes > 0L) { "maxBytes must be positive" }
     }
 
     val file: File get() = audio
@@ -74,34 +85,41 @@ internal class AndroidBackgroundBatchJournal(
             return false
         }
         try {
-            ensureOpen()
             val encoded = ByteArray(frame.size + 4)
             encoded[0] = frame.size.toByte()
             encoded[1] = (frame.size ushr 8).toByte()
             encoded[2] = (frame.size ushr 16).toByte()
             encoded[3] = (frame.size ushr 24).toByte()
             frame.copyInto(encoded, 4)
-            NativeBatchFileFlock.lock(File(directory, ".budget.lock")).use {
-                if (!hasBudget(encoded.size.toLong())) {
+            if (!ensureOpen(encoded.size.toLong())) {
+                seal("disk_budget")
+                return false
+            }
+            if (encoded.size.toLong() > budgetBytesRemaining) {
+                if (!refreshBudget(encoded.size.toLong())) {
                     seal("disk_budget")
                     return false
                 }
-                val before = output!!.length()
-                try {
-                    output!!.write(encoded)
-                } catch (_: Exception) {
-                    output!!.setLength(before)
-                    output!!.fd.sync()
-                    seal("write_error")
-                    return false
-                }
             }
+            val before = bytes
+            try {
+                output!!.write(encoded)
+            } catch (_: Exception) {
+                output!!.setLength(before)
+                output!!.fd.sync()
+                seal("write_error")
+                return false
+            }
+            budgetBytesRemaining -= encoded.size.toLong()
             digest.update(encoded)
             frames += 1
             bytes += encoded.size
-            if (frames % framesPerSecond == 0L || nowMs() - lastCheckpointMs >= 1000L) {
+            val checkpointFrames = framesPerSecond * checkpointIntervalSeconds
+            val checkpointIntervalMs = checkpointIntervalSeconds * 1000L
+            if (frames % checkpointFrames == 0L || nowMs() - lastCheckpointMs >= checkpointIntervalMs) {
                 output!!.fd.sync()
                 checkpoint()
+                periodicCheckpointsForTesting += 1
             }
             return true
         } catch (_: Exception) {
@@ -128,32 +146,59 @@ internal class AndroidBackgroundBatchJournal(
         }
     }
 
-    private fun ensureOpen() {
-        if (output != null) return
+    private fun ensureOpen(firstFrameBytes: Long): Boolean {
+        if (output != null) return true
         directory.mkdirs()
         val budgetFile = File(directory, ".budget.lock")
-        NativeBatchFileFlock.lock(budgetFile).use {
-            if (!hasBudget(0)) {
-                throw IllegalStateException("batch journal disk budget exhausted")
-            }
+        return NativeBatchFileFlock.lock(budgetFile).use {
+            val headroom = measureBudgetHeadroom(firstFrameBytes + SIDECAR_HEADROOM_RESERVE_BYTES)
+                ?: return@use false
             // Publish the owner-stamped sidecar durably before creating or writing frame zero.
             writeJournal()
             val lockFile = File(audio.path + ".lock")
             heldLock = NativeBatchFileFlock.lock(lockFile)
             output = openAudio(audio)
+            budgetBytesRemaining = (headroom - journal.length()).coerceAtLeast(0L)
             lastCheckpointMs = nowMs()
+            true
         }
     }
 
-    /** Caller holds .budget.lock. Audio and sidecars use the same ceiling as MobileBatchBuffer. */
-    private fun hasBudget(additionalBytes: Long): Boolean {
+    private fun refreshBudget(additionalBytes: Long): Boolean {
+        val budgetFile = File(directory, ".budget.lock")
+        return NativeBatchFileFlock.lock(budgetFile).use {
+            val headroom = measureBudgetHeadroom(additionalBytes) ?: return@use false
+            budgetBytesRemaining = headroom
+            true
+        }
+    }
+
+    /**
+     * Caller holds .budget.lock. Scans retained audio + sidecar bytes once per
+     * segment open (or when cached headroom runs out) instead of on every BLE frame.
+     * Returns remaining byte headroom under [maxBytes], or null when over budget.
+     */
+    private fun measureBudgetHeadroom(additionalBytes: Long): Long? {
+        budgetScansForTesting += 1
         val entries = directory.listFiles().orEmpty()
-        val files = entries.count { it.isFile && (it.name.endsWith(".bin") || it.name.endsWith(".bin.torn")) }
-        val usedBytes = entries.filter {
-            it.isFile && (it.name.endsWith(".bin") || it.name.endsWith(".bin.torn") || it.name.endsWith(".batch-journal"))
-        }.sumOf { it.length() }
+        var files = 0
+        var usedBytes = 0L
+        for (entry in entries) {
+            if (!entry.isFile) continue
+            val name = entry.name
+            if (name.endsWith(".bin") || name.endsWith(".bin.torn")) {
+                files += 1
+                usedBytes += entry.length()
+            } else if (name.endsWith(".batch-journal")) {
+                usedBytes += entry.length()
+            }
+        }
         val hasFileSlot = if (audio.exists()) files <= MAX_FILES else files < MAX_FILES
-        return hasFileSlot && usedBytes + additionalBytes <= MAX_BYTES && availableBytes() >= MIN_FREE_BYTES
+        val remaining = maxBytes - usedBytes
+        if (!hasFileSlot || remaining < additionalBytes || availableBytes() < MIN_FREE_BYTES) {
+            return null
+        }
+        return remaining
     }
 
     private fun checkpoint(jobId: String? = null, keptOnDevice: Boolean = false) {

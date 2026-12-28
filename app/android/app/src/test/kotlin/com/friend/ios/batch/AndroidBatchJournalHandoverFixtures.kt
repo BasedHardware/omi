@@ -124,6 +124,7 @@ internal object AndroidBatchJournalHandoverFixtures {
             nowMs = { startMs },
             availableBytes = { 1024L * 1024L * 1024L },
             fileToken = spec.fileToken,
+            checkpointIntervalSeconds = 1L,
         )
         val totalCompleteFrames = spec.checkpointFrames + spec.tailFrames
         for (index in 0 until totalCompleteFrames) {
