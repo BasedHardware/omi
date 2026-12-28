@@ -18340,8 +18340,11 @@ class AppLocalizationsEt extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Pole kohale toimetatud';
 
   @override
+  String get agentHandoffUnconfirmedTitle => 'Kinnitamata';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return 'Kinnitamata. Enne uuesti küsimist vaata agenti $name.';
+    return '$name võib selle juba saanud olla. Enne uuesti küsimist vaata agenti $name.';
   }
 
   @override

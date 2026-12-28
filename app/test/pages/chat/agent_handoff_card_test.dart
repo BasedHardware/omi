@@ -390,8 +390,10 @@ void main() {
     final asked = _asked('m1', 'Pay the invoice', agentId: 'agent:claude', agent: 'Claude', status: 'pending')
       ..deliveryError = 'unconfirmed';
     await pump(tester, [asked, _question('m1', 'Pay the invoice')..text = 'Send this to Claude?']);
-    expect(find.text('Sent to Claude'), findsOneWidget);
-    expect(find.text('Not confirmed. Check Claude before you ask again.'), findsOneWidget);
+    expect(find.text('Not confirmed'), findsOneWidget);
+    expect(find.text('Pay the invoice'), findsNWidgets(2));
+    expect(find.text('Claude may already have this. Check Claude before you ask again.'), findsOneWidget);
+    expect(find.text('Sent to Claude'), findsNothing);
     expect(find.text('Try Again'), findsNothing);
     expect(find.text('Send'), findsNothing);
     await captureRenderFrame(tester, 'unconfirmed');

@@ -18326,8 +18326,11 @@ class AppLocalizationsBn extends AppLocalizations {
   String get agentHandoffNotDelivered => 'পৌঁছায়নি';
 
   @override
+  String get agentHandoffUnconfirmedTitle => 'নিশ্চিত নয়';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return 'নিশ্চিত নয়। আবার বলার আগে $name দেখে নিন।';
+    return '$name হয়তো এটি আগেই পেয়ে গেছে। আবার বলার আগে $name দেখে নিন।';
   }
 
   @override

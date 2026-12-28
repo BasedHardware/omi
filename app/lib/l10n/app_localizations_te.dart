@@ -18413,8 +18413,11 @@ class AppLocalizationsTe extends AppLocalizations {
   String get agentHandoffNotDelivered => 'డెలివరీ కాలేదు';
 
   @override
+  String get agentHandoffUnconfirmedTitle => 'నిర్ధారణ కాలేదు';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return 'నిర్ధారణ కాలేదు. మళ్లీ అడిగే ముందు $name చూడండి.';
+    return '$name కు ఇది ఇప్పటికే అంది ఉండవచ్చు. మళ్లీ అడిగే ముందు $name చూడండి.';
   }
 
   @override

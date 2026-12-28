@@ -18380,8 +18380,11 @@ class AppLocalizationsLv extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Nav piegādāts';
 
   @override
+  String get agentHandoffUnconfirmedTitle => 'Nav apstiprināts';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return 'Nav apstiprināts. Pirms lūdzat vēlreiz, pārbaudiet $name.';
+    return '$name, iespējams, to jau ir saņēmis. Pirms lūdzat vēlreiz, pārbaudiet $name.';
   }
 
   @override

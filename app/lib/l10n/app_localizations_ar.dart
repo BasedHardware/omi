@@ -18227,8 +18227,11 @@ class AppLocalizationsAr extends AppLocalizations {
   String get agentHandoffNotDelivered => 'لم يتم التسليم';
 
   @override
+  String get agentHandoffUnconfirmedTitle => 'غير مؤكد';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return 'غير مؤكد. تحقق من $name قبل أن تطلب مرة أخرى.';
+    return 'ربما وصل هذا إلى $name بالفعل. تحقق من $name قبل أن تطلب مرة أخرى.';
   }
 
   @override

@@ -18333,8 +18333,11 @@ class AppLocalizationsFa extends AppLocalizations {
   String get agentHandoffNotDelivered => 'تحویل داده نشد';
 
   @override
+  String get agentHandoffUnconfirmedTitle => 'تأیید نشده';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return 'تأیید نشده. پیش از درخواست دوباره، $name را بررسی کنید.';
+    return 'شاید $name این را قبلاً دریافت کرده باشد. پیش از درخواست دوباره، $name را بررسی کنید.';
   }
 
   @override

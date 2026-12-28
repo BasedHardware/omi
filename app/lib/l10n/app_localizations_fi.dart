@@ -18358,8 +18358,11 @@ class AppLocalizationsFi extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Ei toimitettu';
 
   @override
+  String get agentHandoffUnconfirmedTitle => 'Ei vahvistettu';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return 'Ei vahvistettu. Tarkista $name ennen kuin pyydät uudelleen.';
+    return '$name on ehkä jo saanut tämän. Tarkista $name ennen kuin pyydät uudelleen.';
   }
 
   @override

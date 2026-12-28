@@ -22867,9 +22867,13 @@
     "@agentHandoffNotDelivered": {
         "description": "Status on a chat card: the AI agent did not get the request. Try Again is beside it."
     },
-    "agentHandoffUnconfirmed": "Not confirmed. Check {name} before you ask again.",
+    "agentHandoffUnconfirmedTitle": "Not confirmed",
+    "@agentHandoffUnconfirmedTitle": {
+        "description": "Title of the card of a request that the agent may have received, although no answer came back"
+    },
+    "agentHandoffUnconfirmed": "{name} may already have this. Check {name} before you ask again.",
     "@agentHandoffUnconfirmed": {
-        "description": "Status on a chat card, under 'Sent to {name}'. Omi sent the request to {name} (an AI agent such as Claude) but got no answer, so the agent may be working on it. Asking again could do it twice.",
+        "description": "Text on a chat card, under the title 'Not confirmed'. Omi sent the request to {name} (an AI agent such as Claude) but got no answer, so the agent may be working on it. Asking again could do it twice.",
         "placeholders": {
             "name": {
                 "type": "String"

@@ -18488,8 +18488,11 @@ class AppLocalizationsEl extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Δεν παραδόθηκε';
 
   @override
+  String get agentHandoffUnconfirmedTitle => 'Δεν επιβεβαιώθηκε';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return 'Δεν επιβεβαιώθηκε. Ελέγξτε το $name πριν το ζητήσετε ξανά.';
+    return 'Το $name ίσως το έχει ήδη λάβει. Ελέγξτε το $name πριν το ζητήσετε ξανά.';
   }
 
   @override

@@ -18048,8 +18048,11 @@ class AppLocalizationsJa extends AppLocalizations {
   String get agentHandoffNotDelivered => '未配信';
 
   @override
+  String get agentHandoffUnconfirmedTitle => '未確認';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return '未確認です。もう一度頼む前に$nameを確認してください。';
+    return '$nameにはすでに届いている可能性があります。もう一度頼む前に$nameを確認してください。';
   }
 
   @override

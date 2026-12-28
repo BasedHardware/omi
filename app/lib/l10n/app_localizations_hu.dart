@@ -18414,8 +18414,11 @@ class AppLocalizationsHu extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Nincs kézbesítve';
 
   @override
+  String get agentHandoffUnconfirmedTitle => 'Nincs megerősítve';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return 'Nincs megerősítve. Mielőtt újra kérnéd, nézd meg itt: $name.';
+    return 'Lehet, hogy már megkapta: $name. Mielőtt újra kérnéd, nézd meg itt: $name.';
   }
 
   @override

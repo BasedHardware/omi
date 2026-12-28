@@ -18398,8 +18398,11 @@ class AppLocalizationsRu extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Не доставлено';
 
   @override
+  String get agentHandoffUnconfirmedTitle => 'Не подтверждено';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return 'Не подтверждено. Проверьте $name, прежде чем просить снова.';
+    return 'Возможно, $name уже получил этот запрос. Проверьте $name, прежде чем просить снова.';
   }
 
   @override

@@ -18336,8 +18336,11 @@ class AppLocalizationsDa extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Ikke leveret';
 
   @override
+  String get agentHandoffUnconfirmedTitle => 'Ikke bekræftet';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return 'Ikke bekræftet. Tjek $name, før du spørger igen.';
+    return '$name har måske allerede fået dette. Tjek $name, før du spørger igen.';
   }
 
   @override

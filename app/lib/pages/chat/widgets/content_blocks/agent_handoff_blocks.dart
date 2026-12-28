@@ -106,7 +106,11 @@ class _AgentHandoffBlockState extends State<AgentHandoffBlock> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  delivery.state.isUndelivered ? name : l10n.leadAgentSentTo(name),
+                  switch (delivery.state) {
+                    AgentDeliveryState.unconfirmed => l10n.agentHandoffUnconfirmedTitle,
+                    final state when state.isUndelivered => name,
+                    _ => l10n.leadAgentSentTo(name),
+                  },
                   style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600),
                 ),
                 if (_block.task.isNotEmpty)

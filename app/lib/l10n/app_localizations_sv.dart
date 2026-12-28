@@ -18362,8 +18362,11 @@ class AppLocalizationsSv extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Inte levererat';
 
   @override
+  String get agentHandoffUnconfirmedTitle => 'Inte bekräftat';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return 'Inte bekräftat. Kolla $name innan du ber igen.';
+    return '$name kan redan ha fått detta. Kolla $name innan du ber igen.';
   }
 
   @override

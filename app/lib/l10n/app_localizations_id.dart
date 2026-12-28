@@ -18367,8 +18367,11 @@ class AppLocalizationsId extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Tidak terkirim';
 
   @override
+  String get agentHandoffUnconfirmedTitle => 'Belum terkonfirmasi';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return 'Belum terkonfirmasi. Periksa $name sebelum meminta lagi.';
+    return '$name mungkin sudah menerima ini. Periksa $name sebelum meminta lagi.';
   }
 
   @override

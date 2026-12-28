@@ -18400,8 +18400,11 @@ class AppLocalizationsKn extends AppLocalizations {
   String get agentHandoffNotDelivered => 'ತಲುಪಿಲ್ಲ';
 
   @override
+  String get agentHandoffUnconfirmedTitle => 'ದೃಢಪಟ್ಟಿಲ್ಲ';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return 'ದೃಢಪಟ್ಟಿಲ್ಲ. ಮತ್ತೆ ಕೇಳುವ ಮೊದಲು $name ಪರಿಶೀಲಿಸಿ.';
+    return '$name ಗೆ ಇದು ಈಗಾಗಲೇ ತಲುಪಿರಬಹುದು. ಮತ್ತೆ ಕೇಳುವ ಮೊದಲು $name ಪರಿಶೀಲಿಸಿ.';
   }
 
   @override

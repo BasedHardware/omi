@@ -18497,8 +18497,11 @@ class AppLocalizationsTa extends AppLocalizations {
   String get agentHandoffNotDelivered => 'வழங்கப்படவில்லை';
 
   @override
+  String get agentHandoffUnconfirmedTitle => 'உறுதிப்படுத்தப்படவில்லை';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return 'உறுதிப்படுத்தப்படவில்லை. மீண்டும் கேட்பதற்கு முன் $name ஐப் பாருங்கள்.';
+    return '$name இதை ஏற்கனவே பெற்றிருக்கலாம். மீண்டும் கேட்பதற்கு முன் $name ஐப் பாருங்கள்.';
   }
 
   @override

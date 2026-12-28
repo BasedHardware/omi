@@ -18383,8 +18383,11 @@ class AppLocalizationsUk extends AppLocalizations {
   String get agentHandoffNotDelivered => 'Не доставлено';
 
   @override
+  String get agentHandoffUnconfirmedTitle => 'Не підтверджено';
+
+  @override
   String agentHandoffUnconfirmed(String name) {
-    return 'Не підтверджено. Перевірте $name, перш ніж просити знову.';
+    return 'Можливо, $name уже отримав цей запит. Перевірте $name, перш ніж просити знову.';
   }
 
   @override
