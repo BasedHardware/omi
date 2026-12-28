@@ -304,9 +304,10 @@ func (b *batch) notifications() (apix.Unit, error) {
 func (b *batch) content() (apix.Unit, error) {
 	c := clock.System{}
 	s := usercontentstore.New(b.docs, b.redis, c, rand.Text)
-	b.bindPeople(s)
-	u := usercontent.Unit(usercontent.Ports{Ratings: s, Usage: s, Recaps: s, Profiles: s, People: s}, c)
-	extra := usercontentstore.NewSliceB(s, usercontentstore.SliceBConfig{})
+	people := usercontentstore.New(b.docs, b.redis, c, nil)
+	b.bindPeople(people)
+	u := usercontent.Unit(usercontent.Ports{Ratings: s, Usage: s, Recaps: people, Profiles: s, People: people}, c)
+	extra := usercontentstore.NewSliceB(s, usercontentstore.SliceBConfig{ShareIndex: usercontentstore.RedisRecapShareIndex{Cache: b.redis}})
 	v := usercontent.SliceBUnit(extra, extra)
 	u.Routes = append(u.Routes, v.Routes...)
 	for _, reason := range v.Reasons {

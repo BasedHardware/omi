@@ -18438,4 +18438,20 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Ödeme yöntemini güncelle';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Onaylanmış yedeği olmayan ses kaydı ($duration) kalıcı olarak kaybolabilir.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi, verilerinizin tamamını dahil edemedi. Hiçbir dosya paylaşılmadı.';
+
+  @override
+  String get exportSaveFailed =>
+      'Dışa aktarılan dosya bu cihaza kaydedilemedi. Kullanılabilir depolama alanını kontrol edin ve tekrar deneyin.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi bu biçimdeki bir dosyayı yükleyemedi. Yardım için destek ekibiyle iletişime geçin.';
 }

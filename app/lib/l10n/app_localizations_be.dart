@@ -18461,4 +18461,20 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Абнавіць спосаб аплаты';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Аўдыя без пацверджанай рэзервовай копіі ($duration) можа быць страчана назаўсёды.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi не змог уключыць усе вашы даныя. Ніводзін файл не быў абагулены.';
+
+  @override
+  String get exportSaveFailed =>
+      'Не атрымалася захаваць экспарт на гэтай прыладзе. Праверце даступную памяць і паспрабуйце яшчэ раз.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi не змог загрузіць файл у гэтым фармаце. Звярніцеся ў службу падтрымкі за дапамогай.';
 }

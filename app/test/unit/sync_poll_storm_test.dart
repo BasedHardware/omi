@@ -89,6 +89,40 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test('partial failure paces exhausted files across network reset and restart without releasing audio', () async {
+    SharedPreferencesUtil().uid = 'owner';
+    final sync = LocalWalSyncImpl(
+      _Listener(),
+      now: () => now,
+      persistWals: (_) async {},
+      jobStatusFetcher: (_) async => SyncJobFetch(
+          syncJobFetchOutcomeForStatusCode(200),
+          SyncJobStatusResponse.fromJson({
+            'job_id': 'job-1',
+            'status': 'partial_failure',
+            'total_segments': 2,
+            'processed_segments': 2,
+            'successful_segments': 1,
+            'failed_segments': 1,
+          })),
+    );
+    final wal = pending(1)..retryCount = walMaxAutoRetries - 1;
+    final sibling = pending(2)..jobId = wal.jobId;
+    sync.testWals = [wal, sibling];
+    await sync.reconcileUploadedWals();
+    expect(wal.status, WalStatus.miss);
+    expect(sibling.status, WalStatus.miss);
+    expect(await sync.resetExhaustedAutoRetries(), 1);
+    final restored = Wal.fromJson(wal.toJson());
+    final seconds = now.millisecondsSinceEpoch ~/ 1000;
+    expect(isAutoUploadEligible(restored, nowSeconds: seconds), isFalse);
+    expect(isAutoUploadEligible(sibling, nowSeconds: seconds), isTrue);
+    expect(isAutoUploadEligible(restored, nowSeconds: seconds + 1800), isTrue);
+    restored.prepareManualRetry();
+    expect(isAutoUploadEligible(restored, nowSeconds: seconds), isTrue);
+    expect(restored.status, WalStatus.miss);
+  });
+
   test('reconnect wakes join one pass and completed passes are spaced, including transient retry', () async {
     var active = 0, maxActive = 0, calls = 0;
     var gate = Completer<SyncJobFetch>();

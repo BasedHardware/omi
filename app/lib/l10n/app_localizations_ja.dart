@@ -18127,4 +18127,18 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => '支払い方法を更新';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return '確認済みのバックアップがない音声（$duration）は永久に失われる可能性があります。';
+  }
+
+  @override
+  String get exportIncomplete => 'Omiですべてのデータを含めることができませんでした。ファイルは共有されませんでした。';
+
+  @override
+  String get exportSaveFailed => 'このデバイスにエクスポートを保存できませんでした。空き容量を確認して、もう一度お試しください。';
+
+  @override
+  String get syncInvalidFile => 'Omiではこの形式のファイルをアップロードできませんでした。サポートにお問い合わせください。';
 }

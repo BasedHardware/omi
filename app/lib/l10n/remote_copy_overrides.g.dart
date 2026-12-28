@@ -1568,6 +1568,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'exportConversationsToJson',
     'exportDataDesc',
     'exportFailedTryAgain',
+    'exportIncomplete',
+    'exportSaveFailed',
     'exportShared',
     'exportStarted',
     'exportStartedMayTakeFewSeconds',
@@ -4027,6 +4029,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'syncHealthAlerts',
     'syncHealthAlertsDescription',
     'syncInProgress',
+    'syncInvalidFile',
     'syncKeepOnPhone',
     'syncNow',
     'syncPhoneReviewFailed',
@@ -5186,6 +5189,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'storageDeleteAllBackupsNote': ['duration'],
     'storageDeleteAllMessage': ['duration'],
     'storageDeleteAllTitle': ['duration'],
+    'storageDeleteAllUnconfirmedNote': ['duration'],
     'storageDeleteBackupsTitle': ['duration'],
     'storageDeleteOmiTitle': ['duration'],
     'storageDeletePendingTitle': ['duration'],
@@ -11932,6 +11936,12 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get exportFailedTryAgain =>
       RemoteCopy.active?.text('exportFailedTryAgain', localeName) ?? super.exportFailedTryAgain;
+
+  @override
+  String get exportIncomplete => RemoteCopy.active?.text('exportIncomplete', localeName) ?? super.exportIncomplete;
+
+  @override
+  String get exportSaveFailed => RemoteCopy.active?.text('exportSaveFailed', localeName) ?? super.exportSaveFailed;
 
   @override
   String get exportShared => RemoteCopy.active?.text('exportShared', localeName) ?? super.exportShared;
@@ -21369,6 +21379,11 @@ mixin RemoteCopyOverrides on AppLocalizations {
       super.storageDeleteAllTitle(duration);
 
   @override
+  String storageDeleteAllUnconfirmedNote(String duration) =>
+      RemoteCopy.active?.format('storageDeleteAllUnconfirmedNote', localeName, [duration]) ??
+      super.storageDeleteAllUnconfirmedNote(duration);
+
+  @override
   String get storageDeleteAllUploadedMessage =>
       RemoteCopy.active?.text('storageDeleteAllUploadedMessage', localeName) ?? super.storageDeleteAllUploadedMessage;
 
@@ -22095,6 +22110,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get syncInProgress => RemoteCopy.active?.text('syncInProgress', localeName) ?? super.syncInProgress;
+
+  @override
+  String get syncInvalidFile => RemoteCopy.active?.text('syncInvalidFile', localeName) ?? super.syncInvalidFile;
 
   @override
   String get syncKeepOnPhone => RemoteCopy.active?.text('syncKeepOnPhone', localeName) ?? super.syncKeepOnPhone;

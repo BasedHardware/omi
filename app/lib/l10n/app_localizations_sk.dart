@@ -18417,4 +18417,19 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Aktualizovať platobnú metódu';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Audio bez potvrdenej zálohy ($duration) môže byť natrvalo stratené.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi sa nepodarilo zahrnúť všetky vaše údaje. Nebol zdieľaný žiadny súbor.';
+
+  @override
+  String get exportSaveFailed =>
+      'Nepodarilo sa uložiť export na tomto zariadení. Skontrolujte dostupné úložisko a skúste to znova.';
+
+  @override
+  String get syncInvalidFile => 'Omi sa nepodarilo nahrať súbor v tomto formáte. Pre pomoc kontaktujte podporu.';
 }

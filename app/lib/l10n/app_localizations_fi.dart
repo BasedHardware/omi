@@ -18438,4 +18438,19 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Päivitä maksutapa';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Ääni ilman vahvistettua varmuuskopiota ($duration) voi kadota pysyvästi.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi ei voinut sisällyttää kaikkia tietojasi. Tiedostoa ei jaettu.';
+
+  @override
+  String get exportSaveFailed =>
+      'Vientiä ei voitu tallentaa tälle laitteelle. Tarkista käytettävissä oleva tallennustila ja yritä uudelleen.';
+
+  @override
+  String get syncInvalidFile => 'Omi ei voinut ladata tiedostoa tällaisessa muodossa. Ota yhteyttä tukeen.';
 }

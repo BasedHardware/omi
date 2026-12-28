@@ -32120,6 +32120,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Update payment method'**
   String get updatePaymentMethod;
+
+  /// Warning before deleting all phone recordings. Duration is a compact time such as 2h.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio without a confirmed backup ({duration}) may be lost permanently.'**
+  String storageDeleteAllUnconfirmedNote(String duration);
+
+  /// A data export was incomplete and cannot be shared.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi couldn’t include all your data. No file was shared.'**
+  String get exportIncomplete;
+
+  /// Saving an exported file failed on the device.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t save the export on this device. Check available storage and try again.'**
+  String get exportSaveFailed;
+
+  /// Offline recording sync encountered an invalid local file. Trying again cannot change the format.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi couldn’t upload a file in this format. Contact support for help.'**
+  String get syncInvalidFile;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

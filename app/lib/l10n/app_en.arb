@@ -22987,5 +22987,26 @@
     "updatePaymentMethod": "Update payment method",
     "@updatePaymentMethod": {
         "description": "Main button on the Plan & Usage card after the charge for the user's plan failed. It opens the Stripe billing page, where the card is changed and the open invoice is paid."
+    },
+    "storageDeleteAllUnconfirmedNote": "Audio without a confirmed backup ({duration}) may be lost permanently.",
+    "@storageDeleteAllUnconfirmedNote": {
+        "description": "Warning before deleting all phone recordings. Duration is a compact time such as 2h.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "exportIncomplete": "Omi couldn’t include all your data. No file was shared.",
+    "@exportIncomplete": {
+        "description": "A data export was incomplete and cannot be shared."
+    },
+    "exportSaveFailed": "Couldn’t save the export on this device. Check available storage and try again.",
+    "@exportSaveFailed": {
+        "description": "Saving an exported file failed on the device."
+    },
+    "syncInvalidFile": "Omi couldn’t upload a file in this format. Contact support for help.",
+    "@syncInvalidFile": {
+        "description": "Offline recording sync encountered an invalid local file. Trying again cannot change the format."
     }
 }

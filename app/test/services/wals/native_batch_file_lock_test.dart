@@ -1,6 +1,4 @@
-import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,42 +7,140 @@ import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/native_batch_file_lock.dart';
 import 'package:omi/services/wals/wal.dart';
 
+import '../../support/android_batch_journal_fixtures.dart';
+
 void main() {
-  test('native journal job handle is recovered as an uploaded WAL', () async {
-    final directory = await Directory.systemTemp.createTemp(
-      'native-batch-recover-',
-    );
+  test(
+      'writer-backed Android fixtures recover both Opus formats, torn tails, and persisted jobs without inferring receipts',
+      () async {
+    final fixtures = loadAndroidHandoverFixtures();
+    final directory = await Directory.systemTemp.createTemp('native-batch-recover-');
     addTearDown(() => directory.delete(recursive: true));
-    const fileName = 'audio_omimobilebatch0123456789abcdef0123456789abcdef_opus_16000_1_fs320_1700000000.bin';
-    final audio = File('${directory.path}/$fileName');
-    final bytes = Uint8List.fromList([3, 0, 0, 0, 9, 8, 7]);
-    await audio.writeAsBytes(bytes);
-    await File('${audio.path}.batch-journal').writeAsString(
-      jsonEncode({
-        'timer_start': 1700000000,
-        'codec': BleAudioCodec.opus.toString(),
-        'channel': 1,
-        'sample_rate': 16000,
-        'status': 'uploaded',
-        'storage': 'disk',
-        'file_path': fileName,
-        'seconds': 1,
-        'device': 'omimobilebatch0123456789abcdef0123456789abcdef',
-        'storage_total_bytes': bytes.length,
-        'total_frames': 1,
-        'frame_size': 320,
-        'recording_session_id': 'session-a',
-        'owner_uid': 'owner-a',
-        'file_sha256': sha256.convert(bytes).toString(),
-        'syncJobId': 'bp_native_job',
-      }),
-    );
+
+    final fs160Torn = fixtures['opus_fs160_checkpoint_tail_torn']!;
+    final fs320Torn = fixtures['opus_fs320_checkpoint_tail_torn']!;
+    final fs160Job = fixtures['opus_fs160_persisted_job']!;
+    final fs320Job = fixtures['opus_fs320_persisted_job']!;
+
+    for (final fixture in [fs160Torn, fs320Torn, fs160Job, fs320Job]) {
+      await fixture.writeTo(directory);
+    }
 
     final recovered = await MobileBatchBuffer.recover(directory, []);
-    expect(recovered, hasLength(1));
-    expect(recovered.single.jobId, 'bp_native_job');
-    expect(recovered.single.status, WalStatus.uploaded);
-    expect(recovered.single.filePath, fileName);
+    expect(recovered, hasLength(4));
+    final byFile = {for (final wal in recovered) wal.filePath!: wal};
+
+    // Checkpoint + complete tail + torn final frame (both opus fs160 and opus_fs320 fs320).
+    for (final tornCase in [
+      (fixture: fs160Torn, codec: BleAudioCodec.opus, frameSize: 160, expectedSeconds: 2),
+      (fixture: fs320Torn, codec: BleAudioCodec.opusFS320, frameSize: 320, expectedSeconds: 2),
+    ]) {
+      final f = tornCase.fixture;
+      final wal = byFile[f.audioFilename]!;
+      expect(wal.codec, tornCase.codec);
+      expect(wal.frameSize, tornCase.frameSize);
+      expect(wal.ownerUid, f.ownerUid);
+      expect(wal.recordingSessionId, f.recordingSessionId);
+      expect(wal.status, WalStatus.miss);
+      expect(wal.jobId, isNull);
+      expect(wal.audioEvidence, isNull, reason: 'K-112: unpolled recovery must never infer a receipt');
+      expect(wal.syncedAt, 0);
+      expect(wal.totalFrames, f.expectedCompleteFrames);
+      expect(wal.seconds, tornCase.expectedSeconds);
+      expect(wal.storageTotalBytes, f.expectedCompleteBytes);
+      expect(wal.fileSha256, sha256.convert(f.expectedCompleteAudioBytes).toString());
+      expect(wal.recoveredBatchJournal, isTrue);
+
+      final repairedAudio = File('${directory.path}/${f.audioFilename}');
+      expect(await repairedAudio.readAsBytes(), f.expectedCompleteAudioBytes);
+      final tornBackup = File('${repairedAudio.path}.torn');
+      expect(await tornBackup.exists(), isTrue);
+      expect(await tornBackup.readAsBytes(), f.rawAudioBytes);
+    }
+
+    // Persisted job before polling (both opus fs160 and opus_fs320 fs320).
+    for (final jobCase in [
+      (fixture: fs160Job, codec: BleAudioCodec.opus, frameSize: 160),
+      (fixture: fs320Job, codec: BleAudioCodec.opusFS320, frameSize: 320),
+    ]) {
+      final f = jobCase.fixture;
+      final wal = byFile[f.audioFilename]!;
+      expect(wal.codec, jobCase.codec);
+      expect(wal.frameSize, jobCase.frameSize);
+      expect(wal.ownerUid, f.ownerUid);
+      expect(wal.recordingSessionId, f.recordingSessionId);
+      expect(wal.status, WalStatus.uploaded);
+      expect(wal.jobId, f.jobId);
+      expect(wal.uploadedAt, f.uploadedAt);
+      expect(wal.audioEvidence, isNull, reason: 'K-112: persisted 202 job before polling is not a completion receipt');
+      expect(wal.syncedAt, 0);
+      expect(wal.totalFrames, f.expectedCompleteFrames);
+      expect(wal.storageTotalBytes, f.expectedCompleteBytes);
+      expect(await File('${directory.path}/${f.audioFilename}').readAsBytes(), f.expectedCompleteAudioBytes);
+      expect(await File('${directory.path}/${f.audioFilename}.torn').exists(), isFalse);
+    }
+  });
+
+  test('MobileBatchBuffer.recover never demotes terminal or rejected warm rows or clears transcriptOnly evidence',
+      () async {
+    final fixtures = loadAndroidHandoverFixtures();
+    final fs160Job = fixtures['opus_fs160_persisted_job']!;
+    final directory = await Directory.systemTemp.createTemp('native-batch-terminal-');
+    addTearDown(() => directory.delete(recursive: true));
+    await fs160Job.writeTo(directory);
+
+    for (final terminalStatus in [
+      WalStatus.synced,
+      WalStatus.corrupted,
+      WalStatus.outsideRecoveryWindow,
+      WalStatus.unsupportedAudio,
+      WalStatus.uploadRejected,
+    ]) {
+      final existing = Wal.fromJson(fs160Job.journalJson)
+        ..status = terminalStatus
+        ..jobId = fs160Job.jobId
+        ..uploadedAt = fs160Job.uploadedAt + 10;
+      if (terminalStatus == WalStatus.synced) {
+        existing.syncedAt = fs160Job.uploadedAt + 20;
+        existing.audioEvidence = WalAudioEvidence.transcriptOnly;
+      }
+
+      final recovered = await MobileBatchBuffer.recover(directory, [existing]);
+      expect(recovered, hasLength(1));
+      expect(recovered.single.status, terminalStatus, reason: 'stale sidecar must not demote $terminalStatus');
+      expect(recovered.single.jobId, fs160Job.jobId);
+      expect(recovered.single.uploadedAt, fs160Job.uploadedAt + 10);
+      if (terminalStatus == WalStatus.synced) {
+        expect(
+          recovered.single.audioEvidence,
+          WalAudioEvidence.transcriptOnly,
+          reason: 'stale sidecar replay must not trigger wal.dart:278 transcriptOnly evidence clearing',
+        );
+      }
+    }
+
+    // Same-owner miss row still adopts the persisted native job cleanly.
+    final missRow = Wal.fromJson(fs160Job.journalJson)
+      ..status = WalStatus.miss
+      ..jobId = null
+      ..uploadedAt = 0;
+    final folded = await MobileBatchBuffer.recover(directory, [missRow]);
+    expect(folded, hasLength(1));
+    expect(folded.single.status, WalStatus.uploaded);
+    expect(folded.single.jobId, fs160Job.jobId);
+    expect(folded.single.uploadedAt, fs160Job.uploadedAt);
+
+    // Cross-owner miss row must never adopt another account's native job.
+    final otherOwnerRow = Wal.fromJson(fs160Job.journalJson)
+      ..ownerUid = 'owner-b'
+      ..status = WalStatus.miss
+      ..jobId = null
+      ..uploadedAt = 0;
+    final isolated = await MobileBatchBuffer.recover(directory, [otherOwnerRow]);
+    expect(isolated, hasLength(1));
+    expect(isolated.single.ownerUid, 'owner-b');
+    expect(isolated.single.status, WalStatus.miss);
+    expect(isolated.single.jobId, isNull);
   });
 
   test('same-process flock serializes two handles inside the same Dart process', () async {

@@ -6,6 +6,7 @@
 // cooldown and UI intents must all reach the same request owner or concurrent
 // passes double-upload (app/lib/services/capture/OWNERSHIP.md,
 // app/lib/services/wals/CUSTODY.md).
+import 'package:omi/utils/wal_sync_upload.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/analytics/lag_work_registry.dart';
 import 'dart:async';
@@ -82,6 +83,7 @@ extension SyncedHistoryAccess on SyncProvider {
 class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSyncProgressListener {
   /// Machine-readable error state consumed by sync surfaces, which own the
   /// localized copy. Providers must not embed user-facing English in state.
+  static const invalidSyncFileCode = InvalidWalContainer.code;
   static const pendingUploadErrorCode = 'sync_pending_upload';
 
   static bool isPendingUploadError(String? message) => message == pendingUploadErrorCode;
@@ -321,7 +323,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _sortedSource = _allWals;
     _sortedViewRevision = sortRevision;
     _sortedInput = [for (final wal in _allWals) (wal, wal.timerStart)];
-    final list = List<Wal>.from(_allWals);
+    final list = _allWals.where((wal) => !wal.isRingMarker).toList();
     list.sort((a, b) => b.timerStart.compareTo(a.timerStart));
     _sortedCache = list;
     return list;
@@ -919,7 +921,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     final delta = eligible == null && _stallSnapshotBuilder.applyPhoneDelta(changes!, isEligible);
     return _stallSnapshotBuilder.build(
       phoneItems: delta ? null : eligible ?? _uploadEligible(views),
-      phonePendingSeconds: _backlog.seconds,
+      phonePendingSeconds: _backlog.transportSeconds,
       hasNetwork: ConnectivityService().isConnected,
       connectedDeviceId: _deviceSyncs?.attachedDeviceId,
       missingItems: views.missingOnDeviceMembers,
@@ -959,16 +961,16 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       // changes a row or two of a backlog that can hold thousands: update only those.
       final changes = views.takeMissingChanges();
       final eligible = changes == null ? _uploadEligible(views) : null;
+      final observedAt = _captureWedgeMonitor.backlogObservationTime;
       if (eligible != null) {
-        _backlog.update(eligible);
+        _backlog.update(eligible, observedAt);
       } else {
         refreshRowsVisitedForTesting += changes!.length;
-        _backlog.applyDelta(changes, (w) => views.isMissing(w) && _isUploadStallCandidate(w));
+        _backlog.applyDelta(changes, (w) => views.isMissing(w) && _isUploadStallCandidate(w), observedAt);
       }
-      final oldest = _backlog.oldest;
       _captureWedgeMonitor.observeWalBacklog(
         pendingCount: _backlog.count,
-        oldestPendingAt: oldest == null ? null : DateTime.fromMillisecondsSinceEpoch(oldest * 1000),
+        oldestPendingAt: _backlog.oldest,
         pendingSeconds: _backlog.seconds,
       );
       unawaited(_captureWedgeMonitor.observeCaptureStall(_captureStallSnapshot(views, changes, eligible)));
@@ -1544,8 +1546,9 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   }
 
   String _formatSyncError(dynamic error, Wal? wal) {
-    var baseMessage = error.toString().replaceAll('Exception: ', '');
+    var baseMessage = error is StateError ? error.message : error.toString().replaceAll('Exception: ', '');
 
+    if (baseMessage == invalidSyncFileCode) return invalidSyncFileCode;
     if (baseMessage.toLowerCase().contains('timeout')) {
       baseMessage = 'Device did not respond';
     } else if (baseMessage.toLowerCase().contains('could not be processed')) {
@@ -1554,7 +1557,11 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       baseMessage = 'Recording is too large to upload';
     } else if (baseMessage.toLowerCase().contains('temporarily unavailable')) {
       baseMessage = 'Server is temporarily unavailable. Try again later';
-    } else if (baseMessage.toLowerCase().contains('upload failed')) {
+    } else if (baseMessage.startsWith(SDCardWalSyncImpl.readRejectionMessagePrefix)) {
+      // Preserve only the device status for the disconnect/reset check.
+      const prefix = SDCardWalSyncImpl.readRejectionMessagePrefix;
+      return prefix + (RegExp(r'^[0-9a-fA-F]{2}').stringMatch(baseMessage.substring(prefix.length)) ?? '');
+    } else {
       // Keep state locale-neutral; the sync pages resolve this code through
       // AppLocalizations at render time.
       return pendingUploadErrorCode;
@@ -1978,43 +1985,50 @@ class _BacklogBlocks {
     final time = a.start.compareTo(b.start);
     return time != 0 ? time : a.sequence.compareTo(b.sequence);
   });
-  // Start time -> fragments starting then, for the oldest pending start.
-  final _starts = SplayTreeMap<int, int>();
+  // Recording dates can predate this install. Age a wait only while the fragment stays eligible.
+  final _waits = SplayTreeMap<DateTime, int>();
+  // The capture diagnostic includes transport copies. Activity, like Sync details, excludes them.
+  int transportSeconds = 0;
   int _sequence = 0, _revision = 0, _count = 0, _seconds = 0;
   int changes = 0;
   int get count => _count;
 
   /// Sum of the fragments' positive seconds.
   int get seconds => _seconds;
-  int? get oldest => _starts.isEmpty ? null : _starts.firstKey();
+  DateTime? get oldest => _waits.isEmpty ? null : _waits.firstKey();
 
-  _Fragment _upsert(Wal wal) {
+  _Fragment _upsert(Wal wal, DateTime observedAt) {
     var row = _rows[wal];
-    if (row == null || row.start != wal.timerStart || row.seconds != wal.seconds || row.device != wal.device) {
+    final waiting = !walIsConversationCopy(wal);
+    if (row == null ||
+        row.start != wal.timerStart ||
+        row.seconds != wal.seconds ||
+        row.device != wal.device ||
+        (row.waitingSince != null) != waiting) {
       if (row != null) _change(row, false);
-      row = _rows[wal] = _Fragment(wal, _sequence++);
+      row = _rows[wal] = _Fragment(wal, _sequence++, waiting ? observedAt : null);
       _change(row, true);
     }
     return row;
   }
 
   /// [update] over the current rows, given only those that may have changed since.
-  void applyDelta(Iterable<Wal> changed, bool Function(Wal) included) {
+  void applyDelta(Iterable<Wal> changed, bool Function(Wal) included, DateTime observedAt) {
     changes = 0;
     for (final wal in changed) {
       if (included(wal)) {
-        _upsert(wal);
+        _upsert(wal, observedAt);
       } else if (_rows.remove(wal) case final row?) {
         _change(row, false);
       }
     }
   }
 
-  void update(List<Wal> rows) {
+  void update(List<Wal> rows, DateTime observedAt) {
     changes = 0;
     _revision++;
     for (final wal in rows) {
-      _upsert(wal).seen = _revision;
+      _upsert(wal, observedAt).seen = _revision;
     }
     if (_rows.length != rows.length) {
       _rows.removeWhere((_, row) {
@@ -2036,10 +2050,13 @@ class _BacklogBlocks {
 
   void _change(_Fragment row, bool insert) {
     changes++;
+    final sign = insert ? 1 : -1;
+    if (row.seconds > 0) transportSeconds += sign * row.seconds;
+    final waitingSince = row.waitingSince;
+    if (waitingSince == null) return;
     final older = _ordered.lastKeyBefore(row);
     final newer = _ordered.firstKeyAfter(row);
     final delta = _boundary(older, row) + _boundary(row, newer) - _boundary(older, newer);
-    final sign = insert ? 1 : -1;
     if (insert) {
       _ordered[row] = true;
     } else {
@@ -2047,17 +2064,18 @@ class _BacklogBlocks {
     }
     _count += sign * delta;
     if (row.seconds > 0) _seconds += sign * row.seconds;
-    final starts = _starts.update(row.start, (n) => n + sign, ifAbsent: () => sign);
-    if (starts == 0) _starts.remove(row.start);
+    final waiting = _waits.update(waitingSince, (n) => n + sign, ifAbsent: () => sign);
+    if (waiting == 0) _waits.remove(waitingSince);
   }
 }
 
 class _Fragment {
-  _Fragment(Wal wal, this.sequence)
+  _Fragment(Wal wal, this.sequence, this.waitingSince)
       : device = wal.device,
         start = wal.timerStart,
         seconds = wal.seconds;
   final String device;
   final int start, seconds, sequence;
+  final DateTime? waitingSince;
   int seen = 0;
 }

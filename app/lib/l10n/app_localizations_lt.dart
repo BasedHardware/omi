@@ -18453,4 +18453,20 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Atnaujinti mokėjimo būdą';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Garso įrašas be patvirtintos atsarginės kopijos ($duration) gali būti prarastas visam laikui.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi nepavyko įtraukti visų jūsų duomenų. Joks failas nebuvo bendrintas.';
+
+  @override
+  String get exportSaveFailed =>
+      'Nepavyko išsaugoti eksporto šiame įrenginyje. Patikrinkite laisvą saugyklos vietą ir bandykite dar kartą.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi nepavyko įkelti šio formato failo. Jei reikia pagalbos, susisiekite su pagalbos centru.';
 }

@@ -18581,4 +18581,21 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'பணம் செலுத்தும் முறையைப் புதுப்பிக்க';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'உறுதிப்படுத்தப்பட்ட காப்புப்பிரதி இல்லாத ஆடியோ ($duration) நிரந்தரமாக இழக்கப்படலாம்.';
+  }
+
+  @override
+  String get exportIncomplete =>
+      'Omi உங்கள் அனைத்துத் தரவுகளையும் சேர்க்க முடியவில்லை. எந்தக் கோப்பும் பகிரப்படவில்லை.';
+
+  @override
+  String get exportSaveFailed =>
+      'ஏற்றுமதியை இந்தச் சாதனத்தில் சேமிக்க முடியவில்லை. கிடைக்கும் சேமிப்பு இடத்தைச் சரிபார்த்து மீண்டும் முயலுங்கள்.';
+
+  @override
+  String get syncInvalidFile =>
+      'இந்த வடிவத்திலான கோப்பை Omi பதிவேற்ற முடியவில்லை. உதவிக்கு ஆதரவு அணியைத் தொடர்பு கொள்ளுங்கள்.';
 }

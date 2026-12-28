@@ -12961,5 +12961,9 @@
     "pendantButtonTestStatus": "Webhook вярнуў код {code}",
     "pendantButtonTestRateLimited": "Занадта шмат тэстаў. Пачакайце хвіліну і паспрабуйце яшчэ раз.",
     "pendantButtonTestFailed": "Не ўдалося даслаць тэст. Паспрабуйце яшчэ раз.",
-    "updatePaymentMethod": "Абнавіць спосаб аплаты"
+    "updatePaymentMethod": "Абнавіць спосаб аплаты",
+    "storageDeleteAllUnconfirmedNote": "Аўдыя без пацверджанай рэзервовай копіі ({duration}) можа быць страчана назаўсёды.",
+    "exportIncomplete": "Omi не змог уключыць усе вашы даныя. Ніводзін файл не быў абагулены.",
+    "exportSaveFailed": "Не атрымалася захаваць экспарт на гэтай прыладзе. Праверце даступную памяць і паспрабуйце яшчэ раз.",
+    "syncInvalidFile": "Omi не змог загрузіць файл у гэтым фармаце. Звярніцеся ў службу падтрымкі за дапамогай."
 }

@@ -18418,4 +18418,19 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Opdater betalingsmetode';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Lyd uden en bekræftet sikkerhedskopi ($duration) kan gå permanent tabt.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi kunne ikke medtage alle dine data. Ingen fil blev delt.';
+
+  @override
+  String get exportSaveFailed =>
+      'Kunne ikke gemme eksporten på denne enhed. Tjek den tilgængelige lagerplads, og prøv venligst igen.';
+
+  @override
+  String get syncInvalidFile => 'Omi kunne ikke uploade en fil i dette format. Kontakt supporten for at få hjælp.';
 }

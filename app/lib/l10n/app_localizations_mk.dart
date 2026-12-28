@@ -18506,4 +18506,20 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Ажурирај начин на плаќање';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Аудиото без потврдена резервна копија ($duration) може трајно да се изгуби.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi не можеше да ги вклучи сите ваши податоци. Ниедна датотека не беше споделена.';
+
+  @override
+  String get exportSaveFailed =>
+      'Не можеше да се зачува извозот на овој уред. Проверете го достапниот простор за складирање и обидете се повторно.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi не можеше да прикачи датотека во овој формат. Контактирајте со поддршката за помош.';
 }

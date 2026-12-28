@@ -18389,4 +18389,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Update payment method';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Audio without a confirmed backup ($duration) may be lost permanently.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi couldn’t include all your data. No file was shared.';
+
+  @override
+  String get exportSaveFailed => 'Couldn’t save the export on this device. Check available storage and try again.';
+
+  @override
+  String get syncInvalidFile => 'Omi couldn’t upload a file in this format. Contact support for help.';
 }

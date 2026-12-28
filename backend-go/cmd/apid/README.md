@@ -151,7 +151,8 @@ allowlist before any client opens.
 | review | 4 | 4 | 4 | 4 | 4 |
 | screen-admission | 1 | 1 | 1 | 0 | 0 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
-| speakers | 5 | 4 | 4 | 4 | 4 |
+| speakers | 12 | 5 | 5 | 5 | 5 |
+| speakerstail | 4 | 1 | 1 | 0 | 0 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
 | staged-writes | 4 | 0 | 0 | 0 | 0 |

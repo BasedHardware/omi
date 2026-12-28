@@ -338,6 +338,7 @@ class WalRetentionRisk {
 extension _DrainWaits on LocalWalSyncImpl {
   /// When a refused row's next daily or weekly retry comes due, for a row the drain may not send yet.
   int _refusalRetryAt(Wal wal, int nowSeconds) {
+    if (wal.status == WalStatus.miss && wal.jobRetryPaused(nowSeconds)) return wal.autoJobRetryAt * 1000;
     if (wal.status != WalStatus.uploadRejected || wal.uploadRefusalLastAttemptAt == 0) {
       return SyncUploadDrain.untilChanged;
     }
@@ -383,7 +384,10 @@ bool isAutoUploadEligible(Wal wal, {int? nowSeconds}) =>
     wal.canAttemptCloudUpload &&
     ((wal.status == WalStatus.uploadRejected &&
             wal.refusalRetryDue(nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000)) ||
-        (wal.status == WalStatus.miss && wal.retryCount < walMaxAutoRetries));
+        (wal.status == WalStatus.miss &&
+            wal.retryCount < walMaxAutoRetries &&
+            (wal.autoJobRetryAt == 0 ||
+                !wal.jobRetryPaused(nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000))));
 
 /// Pause tolerance for saved utterance gaps and WAL edges. Coverage suppresses the automatic repair
 /// upload and starts synced retention, so speech lost inside a gap this short is never repaired on its

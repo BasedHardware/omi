@@ -5487,5 +5487,9 @@
     "pendantButtonTestStatus": "Webhook hat {code} zurückgegeben",
     "pendantButtonTestRateLimited": "Zu viele Tests. Warte eine Minute und versuch es erneut.",
     "pendantButtonTestFailed": "Test konnte nicht gesendet werden. Versuch es erneut.",
-    "updatePaymentMethod": "Zahlungsmethode aktualisieren"
+    "updatePaymentMethod": "Zahlungsmethode aktualisieren",
+    "storageDeleteAllUnconfirmedNote": "Audio ohne bestätigtes Backup ({duration}) kann dauerhaft verloren gehen.",
+    "exportIncomplete": "Omi konnte nicht alle Ihre Daten einschließen. Es wurde keine Datei geteilt.",
+    "exportSaveFailed": "Der Export konnte auf diesem Gerät nicht gespeichert werden. Prüfen Sie den verfügbaren Speicherplatz und versuchen Sie es erneut.",
+    "syncInvalidFile": "Omi konnte eine Datei in diesem Format nicht hochladen. Wenden Sie sich für Hilfe an den Support."
 }
