@@ -208,12 +208,15 @@ def test_external_text_extraction_waits_out_the_flex_budget_only_inside_a_scope(
     assert memories_llm._flex_deadline() is None
 
 
-@pytest.mark.parametrize('named, extracted', [('said', 0), ('other', 1)])
-def test_no_memory_is_made_from_a_line_the_owner_deleted_beside_it(budgets, named, extracted):
+def test_a_line_the_owner_deleted_beside_it_keeps_the_memories_owed(budgets):
+    """Nothing is made while the line is stored, and the stage is not over: it runs once the line is gone."""
     row = {**_row(datetime.now(timezone.utc)), 'transcript_segments': [{'id': 'said', 'start': 0, 'end': 1}]}
-    row['v3_beside_unmarked'] = [{'conversation_id': 'gone', 'ids': [named]}]
-    memory._extract('u', 'c', row)
-    assert len(budgets) == extracted
+    row['v3_beside_unmarked'] = [{'conversation_id': 'gone', 'ids': ['said']}]
+    with pytest.raises(media_disclosure.CardUnreadable):
+        memory._extract('u', 'c', row)
+    assert budgets == []
+    memory._extract('u', 'c', {**row, 'transcript_segments': [{'id': 'other', 'start': 0, 'end': 1}]})
+    assert len(budgets) == 1
 
 
 def test_memories_wait_while_nobody_can_tell_what_stays(budgets, monkeypatch):
