@@ -11,7 +11,7 @@ import pytest
 from config import server_batch
 from config.batch_live_preview import capture_snapshot
 from database import conversations, redis_db, server_batch_audio
-from routers.listen import conversations as listen
+from routers.listen import conversations as listen, generation_cleanup
 from tests.unit.test_listen_v3_rotation_continuation import _connect, _harness
 from tests.unit.test_audio_durable_outbox import remote, host as archive_host  # noqa: F401
 from utils.batch_pipeline.live import register_recording
@@ -69,7 +69,7 @@ async def setup_rotation(monkeypatch, *, requested='en', resolved='en', stored='
         calls[fn.__name__] += 1
         if fn is lifecycle.create_in_progress_conversation:
             return fn(*args, **kwargs)
-        if fn is listen.close_server_batch_audio:
+        if fn is server_batch_audio.close_server_batch_audio:
             return True
         if fn is lifecycle.delete_empty_recording_conversation:
             return harness.delete_empty(*args)
@@ -165,6 +165,7 @@ async def test_attempt_limit_restores_binding_and_audio(remote, monkeypatch):  #
     prior = host.batch_record_capture
     outcomes = []
     monkeypatch.setattr(listen, 'record_rotation', outcomes.append)
+    monkeypatch.setattr(generation_cleanup, 'record_rotation', outcomes.append)
     monkeypatch.setattr(listen, 'server_batch_capture_compatible', lambda *_: False)
     audio = archive_host()
     host.request.client_device_context = audio.request.client_device_context
@@ -251,6 +252,7 @@ async def test_bound_session_without_a_committed_row_also_reports_kept(monkeypat
     controller, current, sealed, calls, written, harness = await setup_rotation(monkeypatch)
     outcomes = []
     monkeypatch.setattr(listen, 'record_rotation', outcomes.append)
+    monkeypatch.setattr(generation_cleanup, 'record_rotation', outcomes.append)
 
     def fail_before_commit(uid, data):
         raise RecursionError
