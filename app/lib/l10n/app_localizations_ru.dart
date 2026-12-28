@@ -1545,7 +1545,8 @@ class AppLocalizationsRu extends AppLocalizations {
   String get enterApiKey => 'Введите ваш API-ключ';
 
   @override
-  String get storedLocallyNeverShared => 'Сохранено на этом телефоне. Отправляется только поставщику транскрибации.';
+  String get storedLocallyNeverShared =>
+      'Ключ API хранится на этом телефоне и отправляется вашему провайдеру расшифровки.';
 
   @override
   String get host => 'Хост';
@@ -14087,7 +14088,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Резюме тоже создано на этом iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Вы храните всё на этом телефоне, поэтому резюме нет.';
+  String get onDeviceWhyNoSummary => 'Резюме для расшифровок на телефоне выключены, поэтому его нет.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Почему резюме создал Omi Cloud';
@@ -14107,10 +14108,11 @@ class AppLocalizationsRu extends AppLocalizations {
   String get onDeviceRedoHint => 'Перейдите на Omi Pro для разделения говорящих и большей точности';
 
   @override
-  String get onDeviceKeepEverything => 'Хранить всё на этом телефоне';
+  String get onDeviceKeepEverything => 'Без резюме для расшифровок на телефоне';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Только расшифровки, без резюме';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Для расшифровок на телефоне резюме не создаётся автоматически. Omi всё равно может получать звук при расшифровке в реальном времени и облачной синхронизации, а текст при чате, правках и после выключения этой настройки.';
 
   @override
   String get onDeviceAfterLiveHours => 'Когда вы достигнете лимита';

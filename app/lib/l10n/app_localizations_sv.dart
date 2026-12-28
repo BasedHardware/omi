@@ -1542,7 +1542,8 @@ class AppLocalizationsSv extends AppLocalizations {
   String get enterApiKey => 'Ange din API-nyckel';
 
   @override
-  String get storedLocallyNeverShared => 'Sparat i telefonen. Skickas bara till din transkriptionsleverantör.';
+  String get storedLocallyNeverShared =>
+      'API-nyckeln sparas på den här telefonen och skickas till din transkriberingstjänst.';
 
   @override
   String get host => 'Värd';
@@ -14055,7 +14056,8 @@ class AppLocalizationsSv extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Sammanfattningen skrevs också på den här iPhonen.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Du behåller allt på den här telefonen, så det finns ingen sammanfattning.';
+  String get onDeviceWhyNoSummary =>
+      'Det finns ingen sammanfattning eftersom sammanfattningar för transkriberingar på enheten är avstängda.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Varför Omi Cloud skrev den här sammanfattningen';
@@ -14075,10 +14077,11 @@ class AppLocalizationsSv extends AppLocalizations {
   String get onDeviceRedoHint => 'Uppgradera till Omi Pro för talarseparering och högre precision';
 
   @override
-  String get onDeviceKeepEverything => 'Behåll allt på den här telefonen';
+  String get onDeviceKeepEverything => 'Hoppa över sammanfattningar av transkriberingar som gjorts på enheten';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Bara transkriptioner, inga sammanfattningar';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Transkriberingar på enheten sammanfattas inte automatiskt. Omi kan fortfarande ta emot ljud från direkttranskribering och molnsynkronisering samt text när du chattar, redigerar eller stänger av inställningen.';
 
   @override
   String get onDeviceAfterLiveHours => 'När du når din gräns';

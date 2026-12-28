@@ -1544,7 +1544,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get enterApiKey => 'Masukkan kunci API Anda';
 
   @override
-  String get storedLocallyNeverShared => 'Disimpan di ponsel ini. Hanya dikirim ke penyedia transkripsi.';
+  String get storedLocallyNeverShared => 'Kunci API disimpan di ponsel ini dan dikirim ke penyedia transkripsi Anda.';
 
   @override
   String get host => 'Host';
@@ -14054,7 +14054,8 @@ class AppLocalizationsId extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Ringkasan juga dibuat di iPhone ini.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Anda menyimpan semuanya di ponsel ini, jadi tidak ada ringkasan.';
+  String get onDeviceWhyNoSummary =>
+      'Tidak ada ringkasan karena ringkasan untuk transkrip yang dibuat di perangkat dinonaktifkan.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Mengapa Omi Cloud membuat ringkasan ini';
@@ -14074,10 +14075,11 @@ class AppLocalizationsId extends AppLocalizations {
   String get onDeviceRedoHint => 'Upgrade ke Omi Pro untuk pemisahan pembicara dan akurasi lebih tinggi';
 
   @override
-  String get onDeviceKeepEverything => 'Simpan semuanya di ponsel ini';
+  String get onDeviceKeepEverything => 'Lewati ringkasan untuk transkrip yang dibuat di perangkat';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Hanya transkrip, tanpa ringkasan';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Transkrip yang dibuat di perangkat tidak diringkas otomatis. Omi masih dapat menerima audio dari transkripsi langsung dan sinkronisasi cloud, serta teks saat Anda mengobrol, mengedit, atau menonaktifkan pengaturan ini.';
 
   @override
   String get onDeviceAfterLiveHours => 'Saat Anda mencapai batas';

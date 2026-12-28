@@ -1536,7 +1536,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get enterApiKey => 'Enter your API key';
 
   @override
-  String get storedLocallyNeverShared => 'Saved on this phone. Only sent to your transcription provider.';
+  String get storedLocallyNeverShared =>
+      'Your API key is stored on this phone and sent to your transcription provider.';
 
   @override
   String get host => 'Host';
@@ -14025,7 +14026,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'The summary was written on this iPhone too.';
 
   @override
-  String get onDeviceWhyNoSummary => 'You keep everything on this phone, so there\'s no summary.';
+  String get onDeviceWhyNoSummary => 'Summaries are off for on-device transcripts, so there’s no summary.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Why Omi Cloud wrote this summary';
@@ -14045,10 +14046,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get onDeviceRedoHint => 'Upgrade to Omi Pro for speaker separation and higher accuracy';
 
   @override
-  String get onDeviceKeepEverything => 'Keep everything on this phone';
+  String get onDeviceKeepEverything => 'Skip summaries for on-device transcripts';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Transcripts only, no summaries';
+  String get onDeviceKeepEverythingSubtitle =>
+      'On-device transcripts get no automatic summary. Omi can still get audio from live transcription and cloud sync, and text when you chat, edit or turn this off.';
 
   @override
   String get onDeviceAfterLiveHours => 'When you reach your limit';

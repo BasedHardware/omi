@@ -1544,7 +1544,8 @@ class AppLocalizationsSk extends AppLocalizations {
   String get enterApiKey => 'Zadajte svoj API kľúč';
 
   @override
-  String get storedLocallyNeverShared => 'Uložené v tomto telefóne. Odosiela sa len vášmu poskytovateľovi prepisu.';
+  String get storedLocallyNeverShared =>
+      'Kľúč API sa ukladá v tomto telefóne a odosiela sa vášmu poskytovateľovi prepisu.';
 
   @override
   String get host => 'Hostiteľ';
@@ -14038,7 +14039,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Aj zhrnutie vzniklo v tomto iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Všetko uchovávate v tomto telefóne, takže zhrnutie nie je k dispozícii.';
+  String get onDeviceWhyNoSummary => 'Zhrnutia prepisov vytvorených v zariadení sú vypnuté, preto tu zhrnutie nie je.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Prečo toto zhrnutie napísal Omi Cloud';
@@ -14058,10 +14059,11 @@ class AppLocalizationsSk extends AppLocalizations {
   String get onDeviceRedoHint => 'Prejdite na Omi Pro na rozlíšenie hovoriacich a vyššiu presnosť';
 
   @override
-  String get onDeviceKeepEverything => 'Uchovávať všetko v tomto telefóne';
+  String get onDeviceKeepEverything => 'Vynechať zhrnutia prepisov vytvorených v zariadení';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Iba prepisy, žiadne zhrnutia';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Pre prepisy vytvorené v zariadení sa automaticky nevytvárajú zhrnutia. Omi môže naďalej prijímať zvuk pri živom prepise a synchronizácii s cloudom a text pri četovaní, úpravách alebo po vypnutí tejto možnosti.';
 
   @override
   String get onDeviceAfterLiveHours => 'Keď dosiahnete svoj limit';
