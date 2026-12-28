@@ -545,6 +545,7 @@ async def process_voice_message_segment_stream(
     *,
     register_answer: Callable[[str, Callable[[], Awaitable[int]]], None],
     lead_agent: Optional[LeadAgent] = None,
+    recognized: Callable[[], None] = lambda: None,
 ) -> AsyncGenerator[str, None]:
     if not language:
         language = await run_blocking(db_executor, resolve_voice_message_language, uid, None)
@@ -579,6 +580,7 @@ async def process_voice_message_segment_stream(
     if fragment_languages and await run_blocking(db_executor, _user_never_speaks, uid, fragment_languages, language):
         logger.info('Voice question treated as no speech: stray fragment uid=%s', uid)
         return
+    recognized()
 
     # create message
     message = Message(
@@ -596,9 +598,17 @@ async def process_voice_message_segment_stream(
         message.chat_session_id = chat_session.id
         await run_blocking(db_executor, chat_db.add_message_to_chat_session, uid, chat_session.id, message.id)
 
-    # A routed prompt is acknowledged by message id, so its document carries that id.
-    document_id = {'document_id': message.id} if lead_agent else {}
-    await run_blocking(db_executor, chat_db.add_message, uid, message.model_dump(), voice_upload=True, **document_id)
+    async def save():
+        # Its own id: an agent acknowledges a prompt by it, and saving it again cannot add a second one.
+        data = message.model_dump()
+        await run_blocking(db_executor, chat_db.add_message, uid, data, voice_upload=True, document_id=message.id)
+
+    try:
+        await save()
+    except Exception as error:
+        # It may be saved although no answer came.
+        logger.warning('Voice question: saving again after %s uid=%s', type(error).__name__, uid)
+        await save()
 
     from database.voice_chat_wake import publish_voice_message
 

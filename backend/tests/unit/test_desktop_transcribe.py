@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -705,7 +705,6 @@ def _stub_router_deps():
     limiter_stub.check_budget = MagicMock(return_value=(True, 0, 7200000))
     limiter_stub.try_reserve_session_budget = MagicMock(return_value=(True, 120000, 120000, 7080000))
     limiter_stub.settle_reserved_duration = MagicMock()
-    limiter_stub.record_actual_duration = MagicMock()
     limiter_stub.MAX_SESSION_DURATION_S = 120
     sys.modules['utils.voice_duration_limiter'] = limiter_stub
     subscription_stub = sys.modules.setdefault('utils.subscription', MagicMock())
@@ -1253,7 +1252,7 @@ class TestTranscribeStreamWebSocket:
             mock_dg_socket.send.assert_called_once_with(b'\x00' * 960)
             mock_dg_socket.finalize.assert_not_called()
             mock_dg_socket.finish.assert_called_once()
-            mock_record_duration.assert_called_once_with('test-uid', 120000, 0)
+            mock_record_duration.assert_called_once_with('test-uid', ANY, 0)
         finally:
             _cleanup_chat_client(saved)
 
@@ -1435,7 +1434,7 @@ class TestTranscribeStreamWebSocket:
             assert selector_calls[1] == frozenset({'modulate'})
             attempt.fail.assert_called_once_with('provider_error')
             attempt.succeed.assert_not_called()
-            mock_record_duration.assert_called_once_with('test-uid', 120000, 0)
+            mock_record_duration.assert_called_once_with('test-uid', ANY, 0)
         finally:
             _cleanup_chat_client(saved)
 
@@ -1471,7 +1470,7 @@ class TestTranscribeStreamWebSocket:
             mock_dg_socket.send.assert_called_once_with(b'\x00' * 500)
             mock_dg_socket.finalize.assert_called_once()
             mock_dg_socket.finish.assert_called_once()
-            mock_record_duration.assert_called_once_with('test-uid', 120000, 0)
+            mock_record_duration.assert_called_once_with('test-uid', ANY, 0)
         finally:
             _cleanup_chat_client(saved)
 
@@ -1791,7 +1790,7 @@ class TestFailedTranscriptionGivesTheTimeBack:
     """A failed transcription returns no text, so it must not use up the daily limit."""
 
     @staticmethod
-    def _run(send, *, used_ms=90_000, charged_ms=60_000, result=RuntimeError('provider down')):
+    def _run(send, *, charged_ms=60_000, result=RuntimeError('provider down')):
         client, module, saved = _make_chat_client()
         outcome = {'side_effect': result} if isinstance(result, Exception) else {'return_value': result}
 
@@ -1801,7 +1800,7 @@ class TestFailedTranscriptionGivesTheTimeBack:
             yield 'message: e30=\n\n'
 
         try:
-            with patch.object(module, 'try_consume_budget', return_value=(True, used_ms, 1)), patch.object(
+            with patch.object(module, 'try_consume_budget', return_value=(True, 90_000, 1)) as charge, patch.object(
                 module, 'read_wav_duration_ms', return_value=charged_ms
             ), patch.object(module, 'compute_pcm_duration_ms', return_value=charged_ms), patch.object(
                 module, 'retrieve_file_paths', return_value=['/tmp/test_vm.bin']
@@ -1817,7 +1816,9 @@ class TestFailedTranscriptionGivesTheTimeBack:
                 module, 'settle_reserved_duration'
             ) as settle:
                 send(client)
-                return [call.args[1:] for call in settle.call_args_list]
+                [charged] = charge.call_args_list
+                assert charged.args[1] == charged_ms
+                return [call.args[1:] == (charged.args[2], 0) for call in settle.call_args_list]
         finally:
             _cleanup_chat_client(saved)
 
@@ -1836,11 +1837,7 @@ class TestFailedTranscriptionGivesTheTimeBack:
 
     @pytest.mark.parametrize('route', ['_pcm', '_multipart', '_chat'])
     def test_provider_failure_refunds_exactly_what_was_charged(self, route):
-        assert self._run(getattr(self, route)) == [(60_000, 0)]
-
-    @pytest.mark.parametrize('route', ['_pcm', '_multipart', '_chat'])
-    def test_nothing_is_refunded_when_redis_recorded_no_charge(self, route):
-        assert self._run(getattr(self, route), used_ms=0) == [(0, 0)]
+        assert self._run(getattr(self, route)) == [True]
 
     @pytest.mark.parametrize('route', ['_pcm', '_multipart', '_chat'])
     def test_success_keeps_the_charge(self, route):
@@ -1919,7 +1916,7 @@ class TestFailedTranscriptionGivesTheTimeBack:
             asyncio.run(listen(ask))
 
         reason = 'stt_upstream_error' if failure == 'provider down' else 'stt_timeout'
-        assert steps == [('u', duration_ms or 120_000, 0), reason]
+        assert steps == [('u', ANY, 0), reason]
 
     @pytest.mark.parametrize('other', ['question', 'dictation', 'live session'])
     @pytest.mark.parametrize('ending', ['words', 'failure', 'the other was first'])
@@ -2076,7 +2073,7 @@ class TestWsBudgetAndSessionCap:
                                 while not mock_dg_socket.send.called and time.time() < deadline:
                                     time.sleep(0.01)
                             # After WS close, finally block should have settled the reservation
-                            mock_record.assert_called_once_with('test-uid', 120000, 1000)
+                            mock_record.assert_called_once_with('test-uid', ANY, 1000)
         finally:
             _cleanup_chat_client(saved)
 
@@ -2372,7 +2369,7 @@ class TestWsMidSessionBudgetEnforcement:
                                     time.sleep(0.1)
                                     ws.receive_json()  # should fail — WS closed due to budget
                             # Triggering frame not accepted; settle refunds the full reservation.
-                            mock_record.assert_called_once_with('test-uid', 500, 0)
+                            mock_record.assert_called_once_with('test-uid', ANY, 0)
         finally:
             _cleanup_chat_client(saved)
 
@@ -2436,7 +2433,7 @@ class TestWsMidSessionBudgetEnforcement:
                                     time.sleep(0.1)
                                     ws.receive_json()
                             # Frame 1 accepted (1000ms); settle reserved 1500 → actual 1000
-                            mock_record.assert_called_once_with('test-uid', 1500, 1000)
+                            mock_record.assert_called_once_with('test-uid', ANY, 1000)
         finally:
             _cleanup_chat_client(saved)
 

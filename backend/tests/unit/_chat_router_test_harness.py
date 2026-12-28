@@ -168,7 +168,9 @@ def wire_common_stubs(install) -> SimpleNamespace:
     chat_db.get_chat_session = MagicMock(return_value=None)
     chat_db.get_messages = MagicMock(return_value=[])
     chat_db.get_cache_aligned_messages = MagicMock(return_value=[])
-    chat_db.add_message = MagicMock(side_effect=lambda uid, message_data, *, voice_upload=False: message_data)
+    chat_db.add_message = MagicMock(
+        side_effect=lambda uid, message_data, *, document_id=None, voice_upload=False: message_data
+    )
     chat_db.add_message_to_chat_session = MagicMock()
     install('database.conversations')
     install('database.live_language_profile').get_live_language_sessions = MagicMock(return_value=[])
@@ -457,7 +459,6 @@ def wire_common_stubs(install) -> SimpleNamespace:
     limiter.check_budget = MagicMock(return_value=(True, 0, 7200000))
     limiter.try_reserve_session_budget = MagicMock(return_value=(True, 120000, 120000, 7080000))
     limiter.settle_reserved_duration = MagicMock()
-    limiter.record_actual_duration = MagicMock()
     limiter.MAX_SESSION_DURATION_S = 120
 
     multipart = install('multipart', ModuleType('multipart'))

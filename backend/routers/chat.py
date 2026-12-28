@@ -142,7 +142,6 @@ from utils.voice_duration_limiter import (
     try_consume_budget,
     try_reserve_session_budget,
     settle_reserved_duration,
-    record_actual_duration,
 )
 from utils.stt.failure_diagnostics import transcription_failure_categories
 from testing.parity_pack_v0.live_capture import SurfaceParityCapture
@@ -466,7 +465,8 @@ def create_voice_message_stream(
         first_wav = wav_paths[0]
         duration_ms = read_wav_duration_ms(first_wav)
         budget_duration_ms = duration_ms if duration_ms is not None else MAX_SESSION_DURATION_S * 1000
-        allowed, used_ms, remaining_ms = try_consume_budget(uid, budget_duration_ms)
+        charge_id = uuid.uuid4().hex
+        allowed, _, _ = try_consume_budget(uid, budget_duration_ms, charge_id)
         if not allowed:
             raise HTTPException(status_code=429, detail='Daily transcription budget exhausted')
     except TranscriptionFailure as failure:
@@ -503,6 +503,7 @@ def create_voice_message_stream(
             audio_seconds=duration_ms / 1000 if duration_ms is not None else None,
         )
         quota_recorded = False
+        delivered = False
         try:
             async with aclosing(
                 process_voice_message_segment_stream(
@@ -512,11 +513,11 @@ def create_voice_message_stream(
                     platform=x_app_platform,
                     register_answer=delivery.register,
                     lead_agent=lead_agent,
+                    recognized=lambda: attempt.finish(TranscriptionOutcome.SUCCESS),
                 )
             ) as stream:
                 async for chunk in stream:
-                    if chunk.startswith('message: '):
-                        attempt.finish(TranscriptionOutcome.SUCCESS)
+                    delivered = delivered or chunk.startswith('message: ')
                     if lead_agent is None and not quota_recorded and chunk.startswith('message: '):
                         payload = chunk.removeprefix('message: ').strip()
                         try:
@@ -546,12 +547,15 @@ def create_voice_message_stream(
                 }
                 yield f"error: {json.dumps(no_speech, separators=(',', ':'))}\n\n"
         except Exception as error:
-            failure = failure_from_exception(error, provider=stt_provider)
-            # After a successful transcription the answer stage failed: keep that outcome, still end with error.
-            if not attempt.finished:
+            if attempt.finished:
+                # The words were there. Saving or answering them failed, which is no failure of the recognition.
+                failure = TranscriptionFailure(TranscriptionOutcome.UPSTREAM_ERROR, provider=stt_provider)
+            else:
+                failure = failure_from_exception(error, provider=stt_provider)
                 attempt.finish(failure.outcome)
-                # The person got no text: give the time back (used_ms is 0 when nothing could be recorded).
-                await run_blocking(db_executor, settle_reserved_duration, uid, min(used_ms, budget_duration_ms), 0)
+            if not delivered:
+                # The person got no text: give the time back.
+                await run_blocking(db_executor, settle_reserved_duration, uid, charge_id, 0)
             yield f"error: {json.dumps(failure.as_detail(), separators=(',', ':'))}\n\n"
         finally:
             if not attempt.finished:
@@ -672,7 +676,8 @@ async def transcribe_voice_message(
 
         # Daily budget check
         duration_ms = compute_pcm_duration_ms(len(audio_bytes), sample_rate, channels)
-        allowed, used_ms, remaining_ms = try_consume_budget(uid, duration_ms)
+        charge_id = uuid.uuid4().hex
+        allowed, _, _ = try_consume_budget(uid, duration_ms, charge_id)
         if not allowed:
             del audio_bytes
             raise HTTPException(status_code=429, detail='Daily transcription budget exhausted')
@@ -724,7 +729,7 @@ async def transcribe_voice_message(
             failure = failure_from_exception(error, provider=stt_provider)
             attempt.finish(failure.outcome)
             billed_seconds = 0  # The person got no text: nothing counts against the free allowance either.
-            await run_blocking(db_executor, settle_reserved_duration, uid, min(used_ms, duration_ms), 0)
+            await run_blocking(db_executor, settle_reserved_duration, uid, charge_id, 0)
             raise _transcription_http_error(failure, error=error) from error
         finally:
             if not attempt.finished:
@@ -821,7 +826,8 @@ async def transcribe_voice_message(
                 # unreadable file still charges the budget worst case above
                 # but must not inflate provider minutes.
                 measured_duration_ms += duration_ms
-        allowed, used_ms, remaining_ms = try_consume_budget(uid, total_duration_ms)
+        charge_id = uuid.uuid4().hex
+        allowed, _, _ = try_consume_budget(uid, total_duration_ms, charge_id)
         if not allowed:
             raise HTTPException(status_code=429, detail='Daily transcription budget exhausted')
 
@@ -859,7 +865,7 @@ async def transcribe_voice_message(
                     detected_languages.append(detected_language)
         except Exception:
             daily_budget_seconds = 0
-            await run_blocking(db_executor, settle_reserved_duration, uid, min(used_ms, total_duration_ms), 0)
+            await run_blocking(db_executor, settle_reserved_duration, uid, charge_id, 0)
             raise
 
         if is_multi:
@@ -1037,7 +1043,7 @@ async def transcribe_voice_message_stream(
     # Daily budget reservation is taken inside the session try/finally so every
     # exit path (including STT connect failure) can settle/refund.
     budget_remaining_ms = None  # None = fail-open (no mid-session enforcement)
-    budget_reserved_ms = 0
+    charge_id = uuid.uuid4().hex
 
     websocket_active = True
     dg_socket = None
@@ -1295,11 +1301,7 @@ async def transcribe_voice_message_stream(
         actual_duration_ms = (
             compute_pcm_duration_ms(accepted_audio_bytes, sample_rate, channels) if accepted_audio_bytes > 0 else 0
         )
-        if budget_reserved_ms > 0:
-            settle_reserved_duration(uid, budget_reserved_ms, actual_duration_ms)
-        elif actual_duration_ms > 0:
-            # Fail-open path never reserved; keep force-record tracking.
-            record_actual_duration(uid, actual_duration_ms)
+        settle_reserved_duration(uid, charge_id, actual_duration_ms)
         usage_recorded = True
         from utils.stt.allowance_watch import observe_async
         from utils.stt_cap_dispatch import customer_funded
@@ -1318,8 +1320,7 @@ async def transcribe_voice_message_stream(
         nonlocal usage_recorded
         if usage_recorded:
             return
-        if budget_reserved_ms > 0:
-            settle_reserved_duration(uid, budget_reserved_ms, 0)
+        settle_reserved_duration(uid, charge_id, 0)
         usage_recorded = True
         scope = current_allowance_operation.get()
         if scope is not None:
@@ -1358,17 +1359,16 @@ async def transcribe_voice_message_stream(
 
     try:
         # Atomically reserve up to one session before opening a provider.
-        # Probe-only check_budget + force-record at end lets concurrent WS
+        # Probe-only check_budget + recording at end lets concurrent WS
         # sessions each freeze the same remaining slice and overspend.
         try:
             allowed, reserved_ms, _used_ms, _remaining_ms = try_reserve_session_budget(
-                uid, MAX_SESSION_DURATION_S * 1000
+                uid, MAX_SESSION_DURATION_S * 1000, charge_id
             )
             if not allowed:
                 await websocket.close(code=1008, reason='Daily transcription budget exhausted')
                 return
             if reserved_ms > 0:
-                budget_reserved_ms = reserved_ms
                 budget_remaining_ms = reserved_ms
         except Exception:
             pass  # Fail-open

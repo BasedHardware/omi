@@ -2,7 +2,11 @@ import io
 from pathlib import Path
 from unittest.mock import patch
 
+from starlette.datastructures import UploadFile
+
 from tests.unit.test_chat_quota_counting_router import _cleanup, _make_chat_client
+from utils.other.owned_paths import cleanup_temp_voice_wavs
+from utils.sync.files import retrieve_file_paths, sync_wav_path
 
 
 def test_voice_question_wav_in_syncing_dir_is_deleted_after_the_stream(monkeypatch, tmp_path):
@@ -72,3 +76,15 @@ def test_cleanup_requires_a_direct_child_of_the_owned_directory(monkeypatch, tmp
             unlink.assert_called_once_with(Path('/tmp/test-uid_clip.wav'))
     finally:
         _cleanup(saved)
+
+
+def test_two_uploads_of_one_recording_keep_their_own_sound(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    name = 'recording_pcm16_16000_1_fs160_1726790400.bin'
+    first, second = (
+        retrieve_file_paths([UploadFile(io.BytesIO(sound), filename=name)], 'test-uid') for sound in (b'one', b'two')
+    )
+    wavs = [sync_wav_path(path) for path in first + second]
+    assert len(set(wavs)) == 2
+    cleanup_temp_voice_wavs(first, 'test-uid')
+    assert Path(second[0]).read_bytes() == b'two' and not Path(first[0]).exists()

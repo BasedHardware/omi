@@ -4,6 +4,7 @@ import logging
 import os
 import shutil
 import struct
+import uuid
 import wave
 from typing import Any, List, Optional
 
@@ -203,11 +204,10 @@ def retrieve_file_paths(files: List[UploadFile], uid: str) -> List[str]:
         ):
             raise HTTPException(status_code=400, detail=f"Invalid file format {filename}, invalid timestamp")
 
-        path = os.path.join(directory, filename)
-        if os.path.islink(path):
-            raise HTTPException(status_code=400, detail='Invalid sync file')
+        # Two uploads of one recording can be read at the same time: each has its own file.
+        path = os.path.join(directory, f'{uuid.uuid4().hex}_{filename}')
         try:
-            with open(path, "wb") as buffer:
+            with open(path, "xb") as buffer:
                 shutil.copyfileobj(file.file, buffer)
             paths.append(path)
         except Exception as e:

@@ -367,7 +367,8 @@ def test_v2_voice_messages_answer_failure_after_message_ends_with_error_frame(ch
 
         attempt.finish.side_effect = finish
 
-        async def failing_voice_stream(*args, **kwargs):
+        async def failing_voice_stream(*args, recognized, **kwargs):
+            recognized()
             yield 'message: not-base64\n\n'
             raise RuntimeError('answer stage failed')
 
