@@ -18,6 +18,9 @@ import (
 )
 
 const (
+	// Independent of the admission minimum. Only two clean empty replies qualify.
+	emptyReplyLimitSeconds = 2
+
 	vendorTimeout = 6 * time.Minute
 	vendorLease   = vendorTimeout + 30*time.Second
 	// serve waits at least 25 s for vendor calls after shutdown starts. A call still
@@ -160,6 +163,29 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 		}
 		if ok, checkErr := s.replyAllowed(ctx, a, held, transcript); !ok {
 			return checkErr
+		}
+		if len(transcript.Utterances) == 0 && c.Kind == session.ExternalUpload &&
+			m.GPUHandover == nil && m.VendorJob == "" && speechSeconds < emptyReplyLimitSeconds {
+			switch m.VendorResend {
+			case "":
+				_, err := s.store.FailVendor(ctx, a, held, sessionstore.VendorEmpty, false)
+				if transcript.Release != nil {
+					transcript.Release()
+				}
+				return errors.Join(session.ErrInvalid, err)
+			case string(sessionstore.VendorEmpty):
+				if transcript.Release != nil {
+					defer transcript.Release()
+				}
+				changed, err := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true})
+				if err != nil {
+					return err
+				}
+				if changed && s.observeQuiet != nil {
+					s.observeQuiet(c.Route)
+				}
+				return s.releaseStaged(ctx, a, c)
+			}
 		}
 		s.language.reply(c.Route, m.Language, transcript.Utterances)
 		return s.finishVendor(ctx, a, held, transcript, speechSeconds, spans)

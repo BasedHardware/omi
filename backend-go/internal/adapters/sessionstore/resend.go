@@ -21,6 +21,8 @@ const (
 	// VendorJobPending is a Soniox job cut off by shutdown or its deadline. The
 	// chunk can resume it without another paid send.
 	VendorJobPending VendorFailure = "job_pending"
+	// VendorEmpty distinguishes a valid empty response from unusable words.
+	VendorEmpty VendorFailure = "empty_reply"
 	// VendorNoWords is a billed reply without usable words.
 	VendorNoWords VendorFailure = "no_words"
 	// leaseExpired is a granted reservation whose worker never reported.
@@ -100,6 +102,9 @@ func (s *Store) FailVendor(ctx context.Context, a queue.Admitting, held Lease, c
 		cause = VendorUnresolved
 	}
 	reason := string(cause)
+	if cause == VendorEmpty {
+		cause = VendorNoWords // Keep existing cost and interruption categories.
+	}
 	if vendorError && s.SecondError && cause != VendorNoWords {
 		reason = "error"
 	}

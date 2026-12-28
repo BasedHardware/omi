@@ -22,6 +22,8 @@ import (
 )
 
 type sessionGPU struct {
+	observeQuiet func(session.Route)
+
 	logger      *slog.Logger
 	queue       *queue.Store
 	store       *sessionstore.Store
