@@ -13,6 +13,16 @@ disabled="$(render --set migration.enabled=false)"
 enabled="$(render --set migration.enabled=true)"
 [[ "$disabled" == *'terminationGracePeriodSeconds: 65'* ]] ||
   { echo 'workerd requires 65s for drain, claim release and shutdown' >&2; exit 1; }
+# A voluntary disruption can take at most one replica. Keep autoscaler
+# scale-down away from serving pods, including releases with a chart SHA.
+for manifest in "$disabled" "$(render --set-string chartSourceCommit=fixture)"; do
+  [[ "$manifest" == *'      annotations:'*'        cluster-autoscaler.kubernetes.io/safe-to-evict: "false"'* ]] ||
+    { echo 'workerd pod permits autoscaler eviction' >&2; exit 1; }
+done
+budget="$(render --show-only templates/pdb.yaml)"
+[[ "$budget" == *'kind: PodDisruptionBudget'*'maxUnavailable: 1'*'matchLabels:'*'app.kubernetes.io/name: workerd'*'app.kubernetes.io/instance: prod-omi-workerd'* ]] ||
+  { echo 'workerd disruption budget does not cover this release' >&2; exit 1; }
+
 for fragment in 'kind: Job'; do
   if [[ "$disabled" == *"$fragment"* || "$enabled" != *"$fragment"* ]]; then
     echo "Unexpected boolean switch behavior for $fragment" >&2

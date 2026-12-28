@@ -67,7 +67,8 @@ func newCustodyFailures() *prometheus.CounterVec {
 
 func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, logger *slog.Logger) (*sessionRuntime, error) {
 	s := cfg.session
-	store, privacy, docs, closeRuntime, err := openSessionStores(ctx, startup, cfg, q, newSessionFirestoreAccounting(registry), logger)
+	database := docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase}
+	store, privacy, docs, closeRuntime, err := openSessionStores(ctx, startup, cfg, database, q, newSessionFirestoreAccounting(registry), logger)
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +229,7 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	return operations, intakes, invalid, steps, releases
 }
 
-func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store, accounting docstore.Accounting, logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {
+func openSessionStores(ctx, startup context.Context, cfg config, database docstore.Config, q *queue.Store, accounting docstore.Accounting, logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {
 	pool, err := openPostgresPool(startup, cfg.databaseURL)
 	if err != nil {
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
@@ -256,13 +257,13 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		pool.Close()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session privacy Postgres pool")
 	}
-	docs, err := docstore.Open(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase}, accounting)
+	docs, err := docstore.Open(ctx, database, accounting)
 	if err != nil {
 		pool.Close()
 		privacyPool.Close()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session document adapter")
 	}
-	deletions, err := docstore.OpenDeletionReader(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase}, accounting)
+	deletions, err := docstore.OpenDeletionReader(ctx, database, accounting)
 	if err != nil {
 		pool.Close()
 		privacyPool.Close()
@@ -282,17 +283,28 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 			logger.Warn("could not close session document adapter")
 		}
 	}
-	if readyErr := store.Ready(startup); readyErr != nil {
-		closeRuntime()
-		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session log schema is unavailable")
-	}
 	privacy := sessionprivacy.New(privacyPool)
-	if readyErr := errors.Join(privacy.Ready(startup), privacy.PurgeReady(startup)); readyErr != nil {
+	if err := checkSessionStores(startup, store, privacy, deletions); err != nil {
 		closeRuntime()
-		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session privacy schema is unavailable")
+		return nil, sessionprivacy.Store{}, nil, nil, err
 	}
 	store.NativeDocs = docs
 	return store, privacy, docs, closeRuntime, nil
+}
+
+// Exercise both SQL pools and the dedicated Firestore reader before workers
+// can claim audio. Keep remote reads off the recurring readiness probe.
+func checkSessionStores(ctx context.Context, store *sessionstore.Store, privacy sessionprivacy.Store, deletions *docstore.DeletionReader) error {
+	if err := store.Ready(ctx); err != nil {
+		return errors.New("session log schema is unavailable")
+	}
+	if err := errors.Join(privacy.Ready(ctx), privacy.PurgeReady(ctx)); err != nil {
+		return errors.New("session privacy schema is unavailable")
+	}
+	if err := deletions.Warm(ctx, preflightMarkerProbeID); err != nil {
+		return errors.New("session deletion reader is unavailable")
+	}
+	return nil
 }
 
 // v3Waker bounds the wake: a publication holds its session while it runs, and Python's
