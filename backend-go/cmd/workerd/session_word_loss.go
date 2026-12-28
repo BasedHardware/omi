@@ -106,16 +106,17 @@ type wordLossWindow struct {
 	observed time.Time
 }
 
+const wordLossMetricPrefix = "omi_go_batch_no_words_"
+
 func newWordLossWindow(client *redisx.Client, stage string, secret []byte, reg *prometheus.Registry, lead *leader) *wordLossWindow {
-	const prefix = "omi_go_batch_no_words_"
 	w := &wordLossWindow{client: client, key: "omi:" + stage + ":no-words:v1", secret: secret, lead: lead,
-		dropped: prometheus.NewCounter(prometheus.CounterOpts{Name: prefix + "unconfirmed_total", Help: "Terminal observations not confirmed by Redis, including capacity errors."})}
+		dropped: prometheus.NewCounter(prometheus.CounterOpts{Name: wordLossMetricPrefix + "unconfirmed_total", Help: "Terminal observations not confirmed by Redis, including capacity errors."})}
 	for i, group := range []string{"both", "single", "unknown", "gpu_words"} {
 		for j, unit := range []string{"pieces", "source_seconds", "recordings"} {
-			w.desc[3*i+j] = prometheus.NewDesc(prefix+group+"_"+unit+"_last_hour", "Terminal no-words "+unit+" in the last hour for "+group+". GPU words overlap vendor classes.", nil, nil)
+			w.desc[3*i+j] = prometheus.NewDesc(wordLossMetricPrefix+group+"_"+unit+"_last_hour", "Terminal no-words "+unit+" in the last hour for "+group+". GPU words overlap vendor classes.", nil, nil)
 		}
 	}
-	w.desc[12] = prometheus.NewDesc(prefix+"urgent_last_hour", "One when the last hour meets a no-words escalation threshold.", nil, nil)
+	w.desc[12] = prometheus.NewDesc(wordLossMetricPrefix+"urgent_last_hour", "One when the last hour meets a no-words escalation threshold.", nil, nil)
 	reg.MustRegister(w, w.dropped)
 	return w
 }
