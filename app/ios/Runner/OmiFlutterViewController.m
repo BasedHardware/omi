@@ -8,6 +8,9 @@
 /// So the system's own layout is kept, and this makes sure the side safe area (`MediaQuery.padding`)
 /// covers whatever stands there. `OmiPanes` keeps pages out of it.
 ///
+/// `OmiSideRail` puts a page's own controls in the rest of that column, so it is told where the
+/// system's items end (`com.omi/side_strip`). A Live Activity makes the island taller.
+///
 /// Objective-C because the check is for the SDK, which Swift cannot ask about: `compiler(>=6.4)` is
 /// also true of Xcode 27.0, whose SDK does not have this API.
 @interface OmiFlutterViewController : FlutterViewController
@@ -15,6 +18,20 @@
 
 @implementation OmiFlutterViewController {
     NSString *_loggedLayout;
+    FlutterMethodChannel *_sideStrip;
+    NSNumber *_systemItemsEnd;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    _sideStrip = [FlutterMethodChannel methodChannelWithName:@"com.omi/side_strip"
+                                             binaryMessenger:self.binaryMessenger];
+    __weak typeof(self) weakSelf = self;
+    [_sideStrip setMethodCallHandler:^(FlutterMethodCall *call, FlutterResult result) {
+        typeof(self) strongSelf = weakSelf;
+        if (![call.method isEqualToString:@"systemItemsEnd"]) return result(FlutterMethodNotImplemented);
+        result(strongSelf ? strongSelf->_systemItemsEnd : nil);
+    }];
 }
 
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
@@ -30,6 +47,7 @@
     const CGFloat width = self.view.bounds.size.width;
     CGFloat left = 0;
     CGFloat right = 0;
+    CGFloat end = 0;
     NSMutableArray<NSString *> *occlusions = [NSMutableArray array];
     for (UIViewReservedRegion *region in
          [self.view reservedRegionsOfKind:UIViewReservedRegionKind.occlusionRegionKind]) {
@@ -39,8 +57,16 @@
         // Only what stands at a side edge. Status items lying along the top are 200 by 82 in the corner,
         // and the top safe area covers them.
         if (frame.size.width >= width * 0.35 || frame.size.width > frame.size.height) continue;
-        if (CGRectGetMaxX(frame) >= width - 24) right = MAX(right, width - CGRectGetMinX(frame));
-        if (CGRectGetMinX(frame) <= 24) left = MAX(left, CGRectGetMaxX(frame));
+        const BOOL atRight = CGRectGetMaxX(frame) >= width - 24;
+        const BOOL atLeft = CGRectGetMinX(frame) <= 24;
+        if (atRight) right = MAX(right, width - CGRectGetMinX(frame));
+        if (atLeft) left = MAX(left, CGRectGetMaxX(frame));
+        if (atRight || atLeft) end = MAX(end, CGRectGetMaxY(frame));
+    }
+    NSNumber *systemItemsEnd = end > 0 ? @(end) : nil;
+    if (systemItemsEnd != _systemItemsEnd && ![systemItemsEnd isEqual:_systemItemsEnd]) {
+        _systemItemsEnd = systemItemsEnd;
+        [_sideStrip invokeMethod:@"systemItemsEnd" arguments:systemItemsEnd];
     }
 
     const UIEdgeInsets safeArea = self.view.safeAreaInsets;

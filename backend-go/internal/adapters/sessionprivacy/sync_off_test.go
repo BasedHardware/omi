@@ -18,7 +18,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-var syncOffAt = time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+// syncOffAt is later than every upload of a test, as a switch is later than the audio it finds.
+var syncOffAt = time.Date(2099, 12, 25, 0, 0, 0, 0, time.UTC)
 
 func syncOff() Notice {
 	return Notice{UID: "owner", Revision: syncOffAt, PurgeStaging: true}
@@ -95,8 +96,8 @@ func (s Store) states(t *testing.T) map[string]string {
 	return got
 }
 
-// Cloud sync off stops keeping audio. It does not stop the transcription of audio the server already accepted.
-func TestCloudSyncOffKeepsAcceptedAudioUntilItIsTranscribed(t *testing.T) {
+// Cloud sync off takes nothing new. Audio the server already accepted is transcribed and keeps its normal expiry.
+func TestCloudSyncOffKeepsAcceptedAudio(t *testing.T) {
 	s := openAcceptedAudio(t)
 	ctx := t.Context()
 	accepted := map[string]string{"queued": "pending", "held": "pending", "sent": "reserved+text", "unpublished": "complete+text", "expired": "failed"}
@@ -118,16 +119,21 @@ func TestCloudSyncOffKeepsAcceptedAudioUntilItIsTranscribed(t *testing.T) {
 	if err != nil || !slices.Contains(targets, PublicationTarget{"owner", "s"}) {
 		t.Fatalf("publication targets = %v, %v", targets, err)
 	}
-	// Only transcribed audio goes, with the part of an upload that never finished.
+	// Only the part of an upload that never finished goes: the phone still has that recording.
+	all := []string{"expired", "held", "queued", "sent", "unpublished"}
 	removed, kept := s.audioLeft(t)
-	if !slices.Equal(removed, []string{"part", "unpublished"}) || !slices.Equal(kept, []string{"expired", "held", "queued", "sent"}) {
+	if !slices.Equal(removed, []string{"part"}) || !slices.Equal(kept, all) {
 		t.Fatalf("removed %v, kept %v", removed, kept)
 	}
 	if got := s.states(t); !maps.Equal(got, accepted) {
 		t.Fatalf("the cleanup changed accepted audio: %v", got)
 	}
 
-	// A settlement that raced the notice is found by the next refresh of the same revision.
+	// Audio that arrived after the switch goes once it is transcribed. A settlement that raced the notice is
+	// found by the next refresh of the same revision.
+	if _, err = s.pool.Exec(ctx, "UPDATE session_chunks SET received_at=$1 WHERE chunk_key IN ('sent','queued')", syncOffAt.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = s.pool.Exec(ctx, "UPDATE session_chunks SET state='complete',settled_at=now(),lease_until=NULL WHERE chunk_key='sent'"); err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +142,18 @@ func TestCloudSyncOffKeepsAcceptedAudioUntilItIsTranscribed(t *testing.T) {
 	}
 	if removed, _ = s.audioLeft(t); !slices.Equal(removed, []string{"sent"}) {
 		t.Fatalf("removed %v after a late settlement", removed)
+	}
+}
+
+func TestQuickSwitchesEraseNothingAccepted(t *testing.T) {
+	s := openAcceptedAudio(t)
+	for i := range 7 {
+		if err := s.Apply(t.Context(), Notice{UID: "owner", Revision: syncOffAt.Add(time.Duration(i) * time.Second), PurgeStaging: i%2 == 0}); err != nil {
+			t.Fatal(err)
+		}
+		if removed, kept := s.audioLeft(t); slices.Contains(removed, "unpublished") || len(kept) != 5 {
+			t.Fatalf("switch %d removed %v, kept %v", i, removed, kept)
+		}
 	}
 }
 
@@ -157,8 +175,8 @@ func TestCloudSyncOffRefusesNewUploadsUntilItIsOn(t *testing.T) {
 	if stored, err := upload(); !stored || err != nil {
 		t.Fatalf("upload with cloud sync on again: stored %t, %v", stored, err)
 	}
-	// Off and on again leaves the audio that still waits, and an upload that can now finish.
-	if removed, kept := s.audioLeft(t); !slices.Equal(removed, []string{"unpublished"}) || !slices.Equal(kept, []string{"expired", "held", "queued", "sent"}) {
+	// Off and on again leaves the accepted audio, and an upload that can now finish.
+	if removed, kept := s.audioLeft(t); len(removed) != 0 || !slices.Equal(kept, []string{"expired", "held", "queued", "sent", "unpublished"}) {
 		t.Fatalf("removed %v, kept %v", removed, kept)
 	}
 }
