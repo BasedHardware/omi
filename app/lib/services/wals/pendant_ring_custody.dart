@@ -1637,6 +1637,10 @@ class PendantRingCustody with RingCustodyProgress {
     return Future.wait([for (final id in _deferred.keys.toList()) _queueDeferred(id)]);
   }
 
+  /// Wait for saves already queued without firing the deferred checkpoint early.
+  @visibleForTesting
+  Future<void> get pendingCheckpointWritesForTesting => _saveQueue;
+
   @visibleForTesting
   bool get hasDeferredCheckpoint => _deferred.isNotEmpty;
 
