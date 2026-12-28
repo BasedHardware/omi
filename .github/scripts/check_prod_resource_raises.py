@@ -8,6 +8,8 @@ import argparse
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import io
+import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -79,8 +81,11 @@ def quantity(raw):
     return Decimal(match[1]) * UNITS.get(match[2] or '', 1)
 
 
+COST = re.compile(r'\d+(?:\.\d+)?')
+
+
 def lease(cost, expires, today):
-    if not re.fullmatch(r'\d+(?:\.\d+)?', str(cost)):
+    if not COST.fullmatch(str(cost)):
         return False
     try:
         end = date.fromisoformat(str(expires))
@@ -89,8 +94,12 @@ def lease(cost, expires, today):
     return today <= end <= today + timedelta(days=14)
 
 
+def declaration_fields(body):
+    return re.findall(r'(?m)^[ \t]*(cost-delta-usd-day|expires):[ \t]*(\S+)[ \t]*$', body)
+
+
 def declared(body, today):
-    fields = re.findall(r'(?m)^[ \t]*(cost-delta-usd-day|expires):[ \t]*(\S+)[ \t]*$', body)
+    fields = declaration_fields(body)
     return len(fields) == 2 and lease(dict(fields).get('cost-delta-usd-day'), dict(fields).get('expires'), today)
 
 
@@ -370,6 +379,46 @@ def check(base, head, today):
             yield f'{chart}: {issue}'
 
 
+def pr_labels():
+    env = os.environ.copy()
+    if env.get('GITHUB_TOKEN') and not env.get('GH_TOKEN'):
+        env['GH_TOKEN'] = env['GITHUB_TOKEN']
+    if env.get('GITHUB_EVENT_NAME') == 'pull_request':
+        # Event labels predate any approval added before a re-run.
+        number = json.loads(Path(env['GITHUB_EVENT_PATH']).read_text())['pull_request']['number']
+        command = ['gh', 'api', f"repos/{env['GITHUB_REPOSITORY']}/pulls/{number}"]
+    else:
+        command = ['gh', 'pr', 'view', '--json', 'labels']
+    result = subprocess.run(command, capture_output=True, text=True, env=env)
+    if result.returncode and not env.get('GITHUB_EVENT_NAME') and 'no pull requests found' in result.stderr:
+        return None
+    result.check_returncode()
+    return {label['name'] for label in json.loads(result.stdout)['labels']}
+
+
+def approval_ok(body):
+    if os.environ.get('GITHUB_EVENT_NAME') not in (None, 'pull_request'):
+        return True
+    if not any(
+        key == 'cost-delta-usd-day' and COST.fullmatch(value) and Decimal(value) > 20
+        for key, value in declaration_fields(body)
+    ):
+        return True
+    message = "Above $20/day, David's approval is required. Re-run this job after the deploy-approved label is added."
+    try:
+        labels = pr_labels()
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as exc:
+        print(f'Cannot read live PR labels: {exc}. {message}')
+        return False
+    if labels is None:
+        print(f'Warning: no PR yet. {message}')
+        return True
+    if 'deploy-approved' not in labels:
+        print(message)
+        return False
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', default='origin/main')
@@ -377,8 +426,12 @@ def main():
     parser.add_argument('--pr-body-file', type=Path)
     args = parser.parse_args()
     today = datetime.now(timezone.utc).date()
-    if args.pr_body_file and declared(args.pr_body_file.read_text(), today):
-        return 0
+    if args.pr_body_file:
+        body = args.pr_body_file.read_text()
+        if not approval_ok(body):
+            return 1
+        if declared(body, today):
+            return 0
     errors = list(check(args.base, None if args.head == 'HEAD' else args.head, today))
     if errors:
         print(*errors, sep='\n')
