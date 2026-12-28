@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -30,14 +29,6 @@ const copyWritten = `CASE WHEN c.object_generation>1000000000000000
 // copyKept holds while the bucket's age rule isn't about to delete the chunk's stored copy.
 const copyKept = copyWritten + `>statement_timestamp()-
   CASE WHEN statement_timestamp()<'2027-01-11 14:00:00+00'::timestamptz THEN interval '13 days 20 hours' ELSE interval '6 days 20 hours' END`
-
-// lockedUploads is when the copies were written that an operator locks in the bucket
-// for up to 60 days, because audio that waits for minutes had no other copy.
-type lockedUploads struct{ from, until time.Time }
-
-func lockedInDecember() lockedUploads {
-	return lockedUploads{time.Date(2026, 12, 23, 20, 45, 0, 0, time.UTC), time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)}
-}
 
 // copyMayBeLocked holds while a lock may still keep a chunk's stored copy past copyKept.
 // The row does not know, so only expiredCopies decides. Without the bounds in $2 and $3
@@ -128,7 +119,7 @@ type stagedCopy struct {
 // calls run before the release takes any lock. It stops after the first batch that
 // found a copy, so missing ones never hide the rest.
 func (s *Store) expiredCopies(ctx context.Context, a queue.Admitting) (map[stagedCopy]bool, error) {
-	rows, err := s.pool.Query(ctx, expiredSQL, a.Tenant(), s.locked.from, s.locked.until)
+	rows, err := s.pool.Query(ctx, expiredSQL, a.Tenant(), s.locked.From, s.locked.Until)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +168,7 @@ type coverPick struct {
 func (s *Store) pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies map[stagedCopy]bool, recorded map[session.IdempotencyKey]float64) (coverPick, PaidRelease, error) {
 	var pick coverPick
 	var out PaidRelease
-	rows, err := tx.Query(ctx, coveredSQL+` FOR UPDATE OF c`, uid, s.locked.from, s.locked.until)
+	rows, err := tx.Query(ctx, coveredSQL+` FOR UPDATE OF c`, uid, s.locked.From, s.locked.Until)
 	if err != nil {
 		return pick, out, err
 	}
@@ -339,7 +330,7 @@ type CoverDueOwner struct {
 // is the last owner it looked at, or empty at the end. The edge decides which of
 // them are covered.
 func (s *Store) CoverDue(ctx context.Context, after string, limit int) (due []CoverDueOwner, next string, err error) {
-	rows, err := s.pool.Query(ctx, coverDueSQL, after, s.locked.from, s.locked.until, limit)
+	rows, err := s.pool.Query(ctx, coverDueSQL, after, s.locked.From, s.locked.Until, limit)
 	if err != nil {
 		return nil, "", err
 	}

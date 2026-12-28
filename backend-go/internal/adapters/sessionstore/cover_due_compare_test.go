@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 // Reference page before the candidate index rewrite.
@@ -25,7 +27,7 @@ const oldCoverDueSQL = `WITH page AS (SELECT DISTINCT uid FROM sessions WHERE ui
 func TestCoverDueMatchesOwnerScan(t *testing.T) {
 	s, _ := testStore(t)
 	now := time.Now()
-	s.locked = lockedUploads{now.AddDate(0, 0, -17), now.AddDate(0, 0, -15)}
+	s.locked = session.LockedUploads{From: now.AddDate(0, 0, -17), Until: now.AddDate(0, 0, -15)}
 	ctx := t.Context()
 	exec := func(sql string) {
 		t.Helper()
@@ -67,7 +69,7 @@ func TestCoverDueMatchesOwnerScan(t *testing.T) {
 		for _, after := range []string{"", "u050", "u100", "u150", "u190", "u200"} {
 			for _, limit := range []int{1, 50, 200} {
 				var equal bool
-				if err := s.pool.QueryRow(ctx, compare, after, s.locked.from, s.locked.until, limit).Scan(&equal); err != nil || !equal {
+				if err := s.pool.QueryRow(ctx, compare, after, s.locked.From, s.locked.Until, limit).Scan(&equal); err != nil || !equal {
 					t.Fatalf("after %q limit %d equal %v: %v", after, limit, equal, err)
 				}
 			}
@@ -94,7 +96,7 @@ func TestCoverDueMatchesOwnerScan(t *testing.T) {
 	exec(`INSERT INTO session_chunks(uid,session_id,chunk_key,capture_start_s,capture_end_s,state)
  SELECT 'u001','1',i,1,2,'complete' FROM generate_series(1,10000) i;
  ANALYZE sessions; ANALYZE session_chunks`)
-	for mode, plan := range uploadPlans(t, s, coverDueSQL, "", s.locked.from, s.locked.until, 50) {
+	for mode, plan := range uploadPlans(t, s, coverDueSQL, "", s.locked.From, s.locked.Until, 50) {
 		indexes := map[string]bool{}
 		plan.walk(func(n uploadPlanNode) { indexes[n.Index] = true })
 		for _, name := range []string{"session_unfunded_expiry", "session_cover_due"} {

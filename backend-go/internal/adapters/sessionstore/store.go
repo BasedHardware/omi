@@ -45,7 +45,7 @@ type Store struct {
 	Plans             *PlanReader
 	// Copies answers ReleasePaid whether expired chunks still have their audio.
 	Copies CopyLookup
-	locked lockedUploads
+	locked session.LockedUploads
 	// SummaryRevision is the serving image revision. Empty disables cohort measurement.
 	SummaryRevision string
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
@@ -99,7 +99,7 @@ var _ session.Store = (*Store)(nil)
 
 // New constructs a session store using the supplied pool and queue.
 func New(pool *pgxpool.Pool, q *queue.Store) *Store {
-	return &Store{pool: pool, queue: q, locked: lockedInDecember()}
+	return &Store{pool: pool, queue: q, locked: session.LockedInDecember()}
 }
 
 // MigrationLock serializes manual and install-time migrations.

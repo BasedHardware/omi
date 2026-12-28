@@ -82,7 +82,7 @@ func newCoverFixture(t *testing.T) coverFixture {
 	}
 	s.Plans = &PlanReader{Docs: b.Store, Clock: clock.Fixed{T: time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)}}
 	bucket := &stagingBucket{changed: map[session.IdempotencyKey]int64{}, held: map[session.IdempotencyKey]bool{}}
-	s.Copies, s.locked = bucket, lockedUploads{} // The real hours would let old copies in on some days of the year.
+	s.Copies, s.locked = bucket, session.LockedUploads{} // The real hours would let old copies in on some days of the year.
 	return coverFixture{Store: s, t: t, bucket: bucket, docs: b}
 }
 

@@ -18,7 +18,7 @@ func (f coverFixture) lockCopy(age time.Duration) {
 	written := time.Now().Add(-age)
 	f.exec(`UPDATE session_chunks SET object_generation=$1 WHERE uid='owner' AND capture_start_s=1000`, written.UnixMicro())
 	f.bucket.held[clipKey(1000)] = true
-	f.locked = lockedUploads{written.Add(-time.Hour), written.Add(time.Hour)}
+	f.locked = session.LockedUploads{From: written.Add(-time.Hour), Until: written.Add(time.Hour)}
 }
 
 // The bucket's age rule leaves a copy alone while it is under a hold, so the audio is still there to pay for.
@@ -33,8 +33,8 @@ func TestALockedCopyOutlivesTheAgeRule(t *testing.T) {
 		"locked":               {age: 20 * day, want: PaidRelease{State: "processing", Chunks: 1, Seconds: 40, Reopened: 1}, lookups: 1},
 		"the lock is off":      {age: 20 * day, change: func(f coverFixture) { delete(f.bucket.held, clipKey(1000)) }, want: PaidRelease{State: "none", Gone: 1}, lookups: 1},
 		"deleted":              {age: 20 * day, change: func(f coverFixture) { f.bucket.changed[clipKey(1000)] = 0 }, want: PaidRelease{State: "none", Gone: 1}, lookups: 1},
-		"written before":       {age: 20 * day, change: func(f coverFixture) { f.locked.from = f.locked.until }, want: none},
-		"written after":        {age: 20 * day, change: func(f coverFixture) { f.locked.until = f.locked.from }, want: none},
+		"written before":       {age: 20 * day, change: func(f coverFixture) { f.locked.From = f.locked.Until }, want: none},
+		"written after":        {age: 20 * day, change: func(f coverFixture) { f.locked.Until = f.locked.From }, want: none},
 		"a day before its end": {age: 59*day - time.Hour, want: PaidRelease{State: "processing", Chunks: 1, Seconds: 40, Reopened: 1}, lookups: 1},
 		"on the last day":      {age: 59*day + time.Hour, want: none},
 	} {
@@ -57,6 +57,11 @@ func TestALockedCopyOutlivesTheAgeRule(t *testing.T) {
 			}
 			if n := f.transcribe(4); n != int(c.want.Chunks) {
 				t.Fatalf("transcribed %d", n)
+			}
+			// sessionprivacy's Refresh finds the copy by its own time once it is transcribed, too.
+			if n := f.one(`SELECT count(*) FROM session_chunks WHERE state='complete' AND object_uri IS NOT NULL
+				AND object_generation>1000000000000000 AND received_at>now()-interval '1 day'`); n != float64(c.want.Chunks) {
+				t.Fatalf("transcribed with their copy still named = %v", n)
 			}
 		})
 	}
@@ -189,7 +194,10 @@ func TestHeldAudioWithAnOldCopyDoesNotWait(t *testing.T) {
 
 // The uploads that got a lock are those from December 23, 20:45 UTC to the end of December 25.
 func TestTheHoursOfTheLocks(t *testing.T) {
-	want := lockedUploads{time.Date(2026, time.December, 23, 20, 45, 0, 0, time.UTC), time.Date(2026, time.December, 26, 0, 0, 0, 0, time.UTC)}
+	want := session.LockedUploads{
+		From:  time.Date(2026, time.December, 23, 20, 45, 0, 0, time.UTC),
+		Until: time.Date(2026, time.December, 26, 0, 0, 0, 0, time.UTC),
+	}
 	if got := New(nil, nil).locked; got != want {
 		t.Fatalf("locked = %v", got)
 	}

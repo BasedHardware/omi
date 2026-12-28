@@ -56,7 +56,7 @@ func (s *Store) releaseFitting(ctx context.Context, a queue.Admitting, period st
 	uid := a.Tenant()
 	fits := false
 	err := s.withLeft(ctx, uid, period, func(tx pgx.Tx, left float64) error {
-		return tx.QueryRow(ctx, heldFitsSQL, uid, s.locked.from, s.locked.until, left).Scan(&fits)
+		return tx.QueryRow(ctx, heldFitsSQL, uid, s.locked.From, s.locked.Until, left).Scan(&fits)
 	})
 	if err != nil || !fits {
 		return err
