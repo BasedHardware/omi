@@ -75,14 +75,14 @@ func validateStagingLifecycle(resp *http.Response, name, prefix string, now time
 		if age == "7" {
 			return nil
 		}
-		// #29267: tolerate only the incident rule, or its 21-day form. Restoring
+		// #29267: tolerate only the incident rule, or its 21-day or 35-day form. Restoring
 		// seven days early works without another rollout. This does not change
 		// compute eligibility. The end leaves time to save lasting audio copies
 		// first (SCA-10711).
-		if (age == "14" || age == "21") && len(prefixes) == 1 && name == "based-hardware-batch-pipeline-staging" &&
+		if (age == "14" || age == "21" || age == "35") && len(prefixes) == 1 && name == "based-hardware-batch-pipeline-staging" &&
 			prefix == "batch-pipeline/batch_pipeline_prod/session-staging/" &&
 			!now.Before(time.Date(2026, time.December, 22, 0, 0, 0, 0, time.UTC)) &&
-			now.Before(time.Date(2027, time.January, 27, 0, 0, 0, 0, time.UTC)) {
+			now.Before(time.Date(2027, time.February, 10, 0, 0, 0, 0, time.UTC)) {
 			return nil
 		}
 	}
