@@ -27,39 +27,6 @@ type coverFixture struct {
 	docs   docstoretest.Bench
 }
 
-// stagingBucket has every copy at the generation its row names, unless a test
-// deletes it (zero) or replaces it (another generation). A copy goes by its age unless
-// a test puts it under a hold.
-type stagingBucket struct {
-	mu      sync.Mutex
-	changed map[session.IdempotencyKey]int64
-	held    map[session.IdempotencyKey]bool
-	fail    error
-	during  func()
-	lookups int
-}
-
-func (b *stagingBucket) Stored(_ context.Context, _ queue.Admitting, chunks []session.Chunk) ([]session.StagedCopy, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.lookups += len(chunks)
-	if b.during != nil {
-		b.during()
-	}
-	stored := make([]session.StagedCopy, len(chunks))
-	for i, c := range chunks {
-		generation, changed := b.changed[c.Key]
-		switch {
-		case changed && generation != c.Object.Generation:
-		case b.held[c.Key]:
-			stored[i] = session.CopyHeld
-		default:
-			stored[i] = session.CopyStored
-		}
-	}
-	return stored, b.fail
-}
-
 func clipKey(start float64) session.IdempotencyKey {
 	return session.Key("owner", start, sha256.Sum256([]byte("clip")))
 }
