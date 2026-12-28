@@ -36,9 +36,9 @@ def pendant_use_by(uid: str, cutoff: float, *, firestore_client=None) -> int | N
     )
     if not rows:
         return None
-    row = rows[0].to_dict()
+    row = rows[0].to_dict() or {}
     if is_pre_pairing_quarantined(row) or not isinstance(row.get('created_at'), datetime):
-        raise LookupError('Uncertain pendant history')
+        return None
     return int(row['created_at'].timestamp())
 
 

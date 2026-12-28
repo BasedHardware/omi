@@ -1567,6 +1567,7 @@ def _funding_facts(
             trialing = getattr(subscription, 'status', None) == 'trialing'
             return Facts(now, paid=True, trialing=trialing), None if limit is None else limit - used
 
+    uncertain = False
     credit_enabled = credits.enabled()
     if paid:
         if credit_enabled and support_credit is credits.UNREAD:
@@ -1589,19 +1590,18 @@ def _funding_facts(
         grace = Grace(**raw) if raw is not None else None
         if grace and grace.live(now):
             return Facts(now, grace=grace), None
-        if (
+        uncertain = (
             first_paired_at is None
             and shadow_data is None
             and cloud_admission_upload_scope(uid, phone_first=True) == 'percent'
-        ):
-            # Sync falls through to monthly admission when the canary cannot establish first use.
-            return Facts(now, unavailable=True), 0
+        )
+        # Unknown history falls through to monthly admission only after checking support credit.
         if read_credit:
             support_credit = stored
 
     grants = credits.retained(credits.parse_grants(support_credit), now) if credit_enabled else []
     if not grants:
-        return Facts(now), 0
+        return Facts(now, unavailable=uncertain), 0
     if used is None:
         used = seconds_used()
         if used is None:
@@ -1609,7 +1609,7 @@ def _funding_facts(
     if shadow_data is not None and credits.month_of(grants[0].granted_at) != credits.month_of(now):
         raise LookupError('Shadow admission never loads prior months')
     balance = credits.balance(uid, grants, used=used, allowance=limit if paid else 0, now=now)
-    return Facts(now, support_seconds=balance), balance
+    return Facts(now, support_seconds=balance, unavailable=uncertain and not balance), balance
 
 
 def _with_go_published(allowance: TranscriptionAllowance, usage: Any) -> TranscriptionAllowance:

@@ -591,3 +591,56 @@ def test_percent_paid_and_byok_skip_history(sub, monkeypatch, paid, byok):
     monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', read)
     assert sub.resolve_transcription_allowance('uid', enforce=True).managed
     read.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'funding,reason',
+    [
+        ('stamp', 'first_pairing_window'),
+        ('grace', 'trial_charge_declined'),
+        ('credit', 'support_credit'),
+        ('spent', 'allowance_unavailable'),
+        ('none', 'allowance_unavailable'),
+        ('malformed', 'allowance_unavailable'),
+    ],
+)
+def test_unusable_pendant_row_preserves_other_funding(sub, monkeypatch, funding, reason):
+    from datetime import datetime, timezone
+
+    read = sub.cloud_admission_grace.read_funding
+    _situate(monkeypatch, sub, plan=PlanType.basic, used_seconds=BASIC_CAP)
+    _enroll(monkeypatch, 'percent')
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', read)
+    monkeypatch.setattr(sub.time, 'time', lambda: WINDOW_END)
+    monkeypatch.setattr(sub.credits, 'enabled', lambda: True)
+    data = {}
+    if funding == 'stamp':
+        data['first_device_paired_at'] = WINDOW_END - 1
+    elif funding == 'grace':
+        data['cloud_admission_grace'] = dict(
+            invoice_id='invoice', started_at=WINDOW_END, expires_at=WINDOW_END + 172800, consumed_at=None
+        )
+    elif funding in ('credit', 'spent'):
+        data[sub.credits.FIELD] = {
+            'grant': dict(
+                seconds=BASIC_CAP + 60 if funding == 'credit' else 60,
+                granted_at=WINDOW_END - 1,
+                expires_at=WINDOW_END + 86400,
+            )
+        }
+    client = MagicMock()
+    user = client.collection.return_value.document.return_value
+    user.get.return_value.to_dict.return_value = data
+    query = user.collection.return_value
+    for method in (query.where, query.order_by, query.limit, query.select):
+        method.return_value = query
+    row = MagicMock()
+    row.to_dict.return_value = (
+        {'created_at': 'invalid'}
+        if funding == 'malformed'
+        else {'created_at': datetime.fromtimestamp(PAIRED - 1, timezone.utc), 'pre_pairing_quarantined': True}
+    )
+    query.get.return_value = [row]
+    answer = sub.resolve_transcription_allowance('uid', enforce=True, firestore_client=client)
+    assert answer.reason == reason
+    assert query.get.call_count == (1 if funding == 'stamp' else 2)
