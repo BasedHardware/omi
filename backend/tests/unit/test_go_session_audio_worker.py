@@ -766,7 +766,7 @@ def test_files_of_one_recording_share_a_live_check_for_five_seconds(monkeypatch)
             guard.allow(first)
 
 
-@pytest.mark.parametrize('fault,delete_fails', [('bytes', False), ('bytes', True), ('span', True)])
+@pytest.mark.parametrize('fault,delete_fails', [('bytes', False), ('bytes', True), ('span', True), ('clock', True)])
 def test_two_uncapped_pods_cannot_settle_a_bad_generation(world, playback, monkeypatch, fault, delete_fails):
     world.chunks = world.chunks[:1]
     upload = world.bucket.blob
@@ -776,7 +776,7 @@ def test_two_uncapped_pods_cannot_settle_a_bad_generation(world, playback, monke
         write = blob.upload_from_string
 
         def damaged(payload, **options):
-            if fault == 'span':
+            if fault in ('span', 'clock'):
                 blob.metadata['v2_samples'] = '1'
                 write(payload, **options)
             else:
@@ -800,6 +800,8 @@ def test_two_uncapped_pods_cannot_settle_a_bad_generation(world, playback, monke
     assert first.reason == 'check' and not world.states and not world.projected
     (name,) = playback.reads
     old = world.bucket.generations[name]
+    if fault == 'clock':  # The retry's clock differs under a millisecond and rounds to the same name.
+        world.bucket.metadata[name]['saver_check_start'] = repr(START + 0.0003)
     monkeypatch.setattr(world.bucket, 'blob', upload)
     monkeypatch.setattr(go_session_audio, 'random', lambda: 0.99)
     second = go_session_audio.SaverGuard(0, 0.01)

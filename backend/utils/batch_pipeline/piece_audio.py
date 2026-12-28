@@ -134,7 +134,8 @@ def store(
             # Otherwise a retry can write beside the bad file and list both.
             if (
                 result == 'conflict'
-                and (blob.metadata or {}).get('saver_check_start') == repr(at)
+                and 'saver_check_start' in (blob.metadata or {})
+                and abs(float(blob.metadata['saver_check_start']) - at) <= TOLERANCE
                 and blob.metadata.get('pcm_sha256') == hashlib.sha256(pcm[2 * offset :]).hexdigest()
             ):
                 on_match(blob, encode(offset), offset, beside, None)
