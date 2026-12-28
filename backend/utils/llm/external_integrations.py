@@ -1,4 +1,5 @@
 from utils.daily_summary_read_contract import screen_observation_by_hour, screen_observation_minutes
+from utils.action_item_visibility import TASK_SOURCE_FIELDS
 from utils.conversations.relevance_content import exclude_from_derived
 from utils.conversations.v3 import daily_synthesis
 from utils.mcp_data import action_item_source
@@ -425,7 +426,10 @@ def generate_comprehensive_daily_summary(
 
     memories_created = memories_db.count_memories_created(uid, stats_start_date_utc, stats_end_date_utc)
     created_action_items = recap_window.tasks_as_shown(
-        uid, action_items_db.get_action_items(uid, start_date=stats_start_date_utc, end_date=stats_end_date_utc)
+        uid,
+        action_items_db.get_action_items(
+            uid, start_date=stats_start_date_utc, end_date=stats_end_date_utc, extra_fields=TASK_SOURCE_FIELDS
+        ),
     )
     action_items_created = len(created_action_items)
     total_conversations = daily_summaries_db.get_day_recording_count(uid, stats_start_date_utc, stats_end_date_utc)

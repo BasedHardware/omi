@@ -1,12 +1,15 @@
 """Synthetic speech through the quiet task and the live read model."""
 
+import re
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 
 import fakeredis
 import pytest
+import yaml
 from starlette.routing import Match
 
 from database import conversations_v3 as store, conversations_v3_live as live
@@ -17,6 +20,7 @@ from tests.unit.test_conversations_v3_claim_growth import strict, owners_import,
 from utils import encryption
 from utils.conversations.v3 import metrics, models, policy, service, triggers
 
+BACKEND = Path(__file__).resolve().parents[2]
 CID = 'synthetic-card'
 NAME = ('Planning the release', 'Ship in October.')
 
@@ -311,6 +315,7 @@ async def test_projection_during_call_preserves_both(strict, card, answer):
 
 @pytest.mark.asyncio
 async def test_gist_hidden_then_recovered_and_twenty_cumulative_new_words(strict, card):
+    # A short talk: half of it is fewer than the 20-word minimum.
     task, calls = card
     await tasks.early_name(task, 0)
     for added in (19, 1):
@@ -322,6 +327,60 @@ async def test_gist_hidden_then_recovered_and_twenty_cumulative_new_words(strict
         await tasks.early_name(request(row), 0)
         assert live.early_overview(UID, strict.rows[path(CID)]) == NAME[1]
         assert len(calls) == (1 if added == 19 else 2)
+
+
+async def add_words(strict, count):
+    row = strict.rows[path(CID)]
+    row['sync_content_revision'] += 1
+    row['transcript_segments'][0]['text'] += 'new ' * count
+    policy.plan_name(row)
+    await tasks.early_name(request(row), 0)
+    return strict.rows[path(CID)][policy.EARLY_NAME]
+
+
+@pytest.mark.asyncio
+async def test_a_long_talk_is_named_again_only_after_it_grew_by_half(strict, card):
+    calls = card[1]
+    strict.rows[path(CID)] = make_card(words=200)
+    await tasks.early_name(request(strict.rows[path(CID)]), 0)
+    # Counted from the last saved name: 200 words need 100 more, then 300 need 150 more.
+    for added, named, total in ((60, 200, 1), (39, 200, 1), (1, 300, 2), (149, 300, 2), (1, 450, 3)):
+        state = await add_words(strict, added)
+        assert (state['words'], len(calls)) == (named, total)
+        assert live.early_overview(UID, strict.rows[path(CID)]) == NAME[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('outcome', ['refused', 'failed'])
+async def test_an_unsaved_name_neither_counts_nor_retries_by_itself(strict, card, answer, outcome):
+    calls = card[1]
+    strict.rows[path(CID)] = make_card(words=200)
+    await tasks.early_name(request(strict.rows[path(CID)]), 0)
+    working, tried = models.early_name, []
+
+    def broken(uid, text):
+        tried.append(text)
+        if outcome == 'failed':
+            raise RuntimeError('synthetic')
+
+    answer(broken)
+    state = await add_words(strict, 100)
+    row = strict.rows[path(CID)]
+    policy.plan_name(row)
+    assert len(tried) == 1 and state['words'] == 200
+    assert 'wake' not in row[policy.EARLY_NAME] and row['structured']['title'] == NAME[0]
+    answer(working)
+    state = await add_words(strict, 1)
+    assert (state['words'], len(calls)) == (301, 2)
+
+
+def test_the_series_survive_the_backend_sync_scrape_allow_list():
+    config = yaml.safe_load((BACKEND / 'deploy' / 'cloud_run_gmp_backend_sync.yaml').read_text())
+    rules = [rule['regex'] for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep']
+    series = [f'{name}_total' for name in ('calls', 'usd', 'tasks')]
+    series += [f'delay_seconds_{suffix}' for suffix in ('bucket', 'count', 'sum')]
+    for name in series:
+        assert any(re.fullmatch(rule, f'omi_conversations_v3_early_name_{name}') for rule in rules), name
 
 
 @pytest.mark.asyncio

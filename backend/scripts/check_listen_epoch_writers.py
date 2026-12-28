@@ -145,6 +145,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Updates users/{uid}/recording_sessions/{id}.capture_end only (capture_end.py:37-42, 82)',
     ),
+    'backend/database/cloud_admission_grace.py::stamp': _writer(
+        NOT_LIVE,
+        'Writes only the user grace field and a Go paid release job via go_paid_release.owe.',
+    ),
     'backend/database/conversation_finalization_jobs.py::_abandon_byok_finalization_job_txn': _writer(
         NOT_LIVE,
         "The row write needs status=='processing' and not deferred (conversation_finalization_jobs.py:3590) before update at 3649",

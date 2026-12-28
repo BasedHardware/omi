@@ -8,6 +8,9 @@ import pytest
 
 from testing.import_isolation import load_module_fresh, stub_modules
 
+# Loaded once here: a fresh recap_window would otherwise load the Firestore SDK a second time.
+import utils.action_item_visibility  # noqa: F401
+
 NOW = datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc)
 DAY_START = datetime(2026, 12, 3, 5, 0, tzinfo=timezone.utc)
 

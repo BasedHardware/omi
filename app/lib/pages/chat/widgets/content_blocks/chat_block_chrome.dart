@@ -251,19 +251,20 @@ class ChatBlockLinkCard extends StatelessWidget {
   }
 }
 
-/// A card that is one button: [child], then [actionIcon] at the right end, or a spinner while busy.
+/// A card that is one button: [child], then [actionIcon] at the right end, or a spinner while busy. Without an icon
+/// the action is spelled out there.
 class ChatBlockActionCard extends StatelessWidget {
   const ChatBlockActionCard({
     super.key,
     required this.actionTitle,
-    required this.actionIcon,
     required this.onAction,
     required this.child,
+    this.actionIcon,
     this.isBusy = false,
   });
 
   final String actionTitle;
-  final IconData actionIcon;
+  final IconData? actionIcon;
   final VoidCallback onAction;
   final bool isBusy;
   final Widget child;
@@ -279,14 +280,17 @@ class ChatBlockActionCard extends StatelessWidget {
             children: [
               Expanded(child: child),
               const SizedBox(width: OmiSpacing.sm),
-              SizedBox.square(
-                dimension: 20,
-                child: Center(
-                  child: isBusy
-                      ? OmiSpinner(size: OmiSpinnerSize.small, color: OmiColors.textSecondary)
-                      : Icon(actionIcon, size: 20, color: OmiColors.textSecondary, semanticLabel: actionTitle),
+              if (actionIcon == null && !isBusy)
+                Text(actionTitle, style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600))
+              else
+                SizedBox.square(
+                  dimension: 20,
+                  child: Center(
+                    child: isBusy
+                        ? OmiSpinner(size: OmiSpinnerSize.small, color: OmiColors.textSecondary)
+                        : Icon(actionIcon, size: 20, color: OmiColors.textSecondary, semanticLabel: actionTitle),
+                  ),
                 ),
-              ),
             ],
           ),
         ),
