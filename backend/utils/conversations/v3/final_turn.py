@@ -57,11 +57,20 @@ def _timed(line):
 def _notes_settled(card, stored):
     # A normal append can be what restarts notes after a failed transcription.
     covers = card.get('summary_covers_through')
+    structured = card.get('structured') or {}
+
+    def has_text(body):
+        return isinstance(body, str) and _has_word(body)
+
     return (
         card.get('status') == 'completed'
         and card.get('tile_state') == 'done'
         and card.get('v3_notes_written') is True
-        and present(card.get('structured'))
+        and present(structured)
+        and (
+            has_text(structured.get('overview'))
+            or any(has_text(section.get('body_markdown')) for section in structured.get('sections') or [])
+        )
         and not summary_owed(card)
         and isinstance(covers, datetime)
         # A prior identical pass can extend the card past the last stored phone word.

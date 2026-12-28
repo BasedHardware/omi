@@ -120,7 +120,24 @@ async def test_matching_final_restarts_notes_after_failure(strict, monkeypatch, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('result', ['title', 'empty', 'whitespace', 'owed', 'section'])
+@pytest.mark.parametrize(
+    'result',
+    [
+        'title',
+        'empty',
+        'whitespace',
+        'owed',
+        'punct',
+        'zero_width',
+        'punct_section',
+        'section',
+        'japanese',
+        'arabic',
+        'hindi',
+        'number',
+        'later_section',
+    ],
+)
 async def test_matching_final_after_notes_write(strict, monkeypatch, result):
     monkeypatch.setattr(store.conversations, '_prepare_conversation_for_write', REAL_PREPARE)
     loader = production_loader(strict, monkeypatch)
@@ -137,8 +154,20 @@ async def test_matching_final_after_notes_write(strict, monkeypatch, result):
         output.update(overview=' ', sections=[dict(body_markdown='\t')])
     if result == 'owed':
         output.update(overview='The group reviewed the list.')
-    if result == 'section':
+    if result == 'punct':
+        output.update(overview='...')
+    if result == 'zero_width':
+        output.update(overview='\u200b')
+    if result == 'punct_section':
+        output.update(sections=[dict(heading='Checklist', body_markdown='---')])
+    if result in ('section', 'later_section'):
         output.update(sections=[dict(heading='Checklist', body_markdown='Review the numbers.')])
+        if result == 'later_section':
+            output['sections'].insert(0, dict(heading='First', body_markdown='---'))
+    overviews = dict(japanese='確認', arabic='مراجعة', hindi='सूची', number='42')
+    if result in overviews:
+        output.update(overview=overviews[result])
+    healthy = result in overviews or result in ('section', 'later_section')
 
     def read(raw):
         return store.conversations.prepare_conversation_for_read(deepcopy(raw), UID)
@@ -156,7 +185,9 @@ async def test_matching_final_after_notes_write(strict, monkeypatch, result):
         strict.rows[path(card['id'])].update(summary_due_at=END.timestamp(), summary_output_present=False)
     prior = read(strict.rows[path(card['id'])])
     assert prior['v3_notes_written'] is True and prior['summary_covers_through'] == card['finished_at']
-    assert present(prior['structured']) == (result in ('section', 'owed'))
+    assert present(prior['structured']) == (result not in ('title', 'empty', 'whitespace'))
+    if result in ('punct', 'zero_width', 'punct_section'):
+        assert prior['summary_output_present'] is True
 
     for turn in range(3):
         strict.rows[path('live')].update(v3_pending=True, v3_pending_since=END + timedelta(minutes=turn + 2))
@@ -164,15 +195,18 @@ async def test_matching_final_after_notes_write(strict, monkeypatch, result):
         (saved,) = derived(strict)
         current = read(saved)
         assert current['id'] == card['id'] and not strict.rows[path('live')].get('v3_pending')
-        if result == 'section':
+        if healthy:
             assert current['transcript_segments'] == prior['transcript_segments']
-            assert current['structured']['sections'] == prior['structured']['sections']
+            if result in overviews:
+                assert current['structured']['overview'] == overviews[result]
+            else:
+                assert current['structured']['sections'] == prior['structured']['sections']
             assert current['sync_content_revision'] == 1 and not current.get('v3_process_pending')
             assert home_step.classify(current) == home_step.READY
         else:
             assert planner.word_count(current['transcript_segments']) == 28
             assert current['sync_content_revision'] == 2 and current['v3_process_pending']
             assert home_step.classify(current) == home_step.WRITING_NOTES
-    if result != 'section':
+    if not healthy:
         token = store.leases.acquire(UID, key, firestore_client=strict)
         assert writers.begin_processing(UID, current, token, firestore_client=strict) is True
