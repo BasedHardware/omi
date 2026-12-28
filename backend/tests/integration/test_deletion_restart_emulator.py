@@ -7,6 +7,7 @@ Skipped without a loopback emulator unless ``OMI_REQUIRE_STORE_BACKENDS`` names 
 import hashlib
 import time
 import uuid
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -30,6 +31,7 @@ from utils.batch_pipeline.provider_stt import ProviderSttStore
 from utils.batch_pipeline.provider_stt_admission import ELIGIBILITY_SOURCE_REDRIVE, SttRoute, provider_enqueue
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.batch_pipeline.vendor_route_contracts import VendorAttemptOutcome
+from utils.sync.capture import chunk_identity
 
 pytestmark = pytest.mark.integration
 NAMESPACE = 'batch_pipeline_dev'
@@ -152,13 +154,15 @@ class Account:
     def mark(self):
         return self.marker.get().to_dict().get(restarts.FIELD, {})
 
+    def walked(self, walks):
+        self.marker.update({f'{restarts.FIELD}.dev.walks': walks})
+
     def later(self, seconds=3600):
         """The reconciler's step, that long after the restore: every time on the marker moves back instead."""
         marker, past = self.marker.get().to_dict(), timedelta(seconds=seconds)
         moved = {name: marker[name] - past for name in ('wipe_intent_at', 'wipe_restored_at')}
         for stage, mark in self.mark().items():
-            times = (name for name in ('due_at', 'trying_since') if name in mark)
-            moved |= {f'{restarts.FIELD}.{stage}.{name}': mark[name] - past for name in times}
+            moved[f'{restarts.FIELD}.{stage}.due_at'] = mark['due_at'] - past
         self.marker.update(moved)
         deletion_restart.restart_due()
 
@@ -267,7 +271,7 @@ def test_a_pass_that_runs_out_of_time_goes_on_where_it_stopped(account):
     assert [account.job(unit)['state'] for unit in units] == ['retry', 'privacy_blocked', 'privacy_blocked']
     after = account.mark()['dev']['after']
     assert (after['state'], after['segment_id']) == ('privacy_blocked', units[0])
-    assert 'trying_since' not in account.mark()['dev']
+    assert account.mark()['dev']['walks'] == 0
     deletion_restart.restart_due()
     assert [account.job(unit)['state'] for unit in units] == ['retry'] * 3
     account.later()
@@ -317,6 +321,21 @@ def test_a_unit_that_does_not_say_when_it_was_recorded_stays_closed(account):
     assert account.run() == {'undated': 3, 'restarted': 1}
     assert [account.job(unit)['state'] for unit in (undated, reset, vendor)] == ['privacy_blocked'] * 3
     assert account.job(dated)['state'] == 'retry' and account.job(vendor)['merge_pending'] is False
+
+
+def test_a_row_from_before_the_clock_field_proves_its_time_by_its_anchor(account):
+    recorded, reset, named = units = [account.admit(600.0 * index) for index in range(1, 4)]
+    account.stop(*units)
+    anchor = lambda at: chunk_identity(account.uid, 'omi', 'pendant', False, at)
+    old = {'capture_clock_reset': DELETE_FIELD}
+    account.change(recorded, conversation_id=anchor(account.job(recorded)['capture_at']), **old)
+    account.change(reset, conversation_id=anchor(788918400.0), **old)
+    account.change(named, conversation_id='talk', **old)
+    account.take_back()
+    assert account.run() == {'restarted': 1, 'undated': 2}
+    assert [account.job(unit)['state'] for unit in units] == ['retry', 'privacy_blocked', 'privacy_blocked']
+    # A recording's own pieces never got their time from the server.
+    assert not deletion_restart._undated({'projection_binding': {'native_record': True}})
 
 
 def test_what_the_owner_ended_by_hand_or_another_rule_ended_is_not_touched(account):
@@ -476,6 +495,19 @@ def test_a_vendor_unit_ended_by_the_fence_never_pays_an_open_call_twice(account,
     assert account.row(unit)['state'] == 'open'
 
 
+@pytest.mark.parametrize('trust', [None, 'untrusted'])
+def test_a_call_under_way_during_a_short_deletion_still_brings_its_words(account, trust):
+    unit, vendor = account.admit(3600.0, vendor=True, trust=trust), ProviderSttStore(account.store)
+    assert vendor.start(unit, 'call', time.time(), 'modulate')
+    account.request()
+    account.outbox.sweep(now=time.time())
+    assert account.row(unit)['state'] == 'closed'
+    account.take_back()
+    assert account.run() == {'restarted': 1}
+    assert account.row(unit)['state'] == 'open'
+    assert vendor.settle(unit, 'call', time.time(), 'gs://synthetic/result', audio_seconds=30.0) == 'settled'
+
+
 def test_a_refused_vendor_unit_leaves_the_owners_merge(account):
     unit, free = account.admit(3600.0, vendor=True), account.admit(9000.0, vendor=True)
     account.request()
@@ -559,63 +591,57 @@ def test_every_page_is_read_also_behind_units_that_stay_closed(account, monkeypa
     assert [account.job(unit)['state'] for unit in units] == ['privacy_blocked', 'retry', 'retry']
 
 
-def test_units_that_cannot_be_judged_are_given_up_after_a_day(account):
+def test_units_that_cannot_be_judged_are_given_up_after_a_day_of_walks(account, caplog):
     unit = account.admit(3600.0)
     account.stop(unit)
     account.storage.held = {unit}
-    account.restored()
-    account.later(80000)
-    assert 'dev' in account.mark()
-    account.later(10000)
-    assert 'dev' not in account.mark() and account.job(unit)['state'] == 'privacy_blocked'
-
-
-def test_the_day_begins_with_the_first_look_and_not_with_the_restore(account):
-    """The hold on the account goes first and the holds on its files a little later."""
-    unit = account.admit(3600.0)
-    account.stop(unit)
-    account.storage.held = {unit}
-    legal_holds.place_legal_hold(account.uid, issuer='admin', firestore_client=account.client)
     account.restored()
     account.later(2 * 86400)
-    account.client.document(f'legal_holds/{account.uid}').update({'active': False})
+    assert account.mark()['dev']['walks'] == 2, 'days in which nobody looked are not counted'
+    account.walked(deletion_restart.WALKS - 2)
     account.later()
-    assert account.due() == pytest.approx(deletion_restart.RETRY_SECONDS, abs=60)
-    account.storage.held = set()
+    assert account.due() == pytest.approx(deletion_restart.RETRY_SECONDS, abs=60) and 'gave_up' not in caplog.text
     account.later()
-    assert account.job(unit)['state'] == 'retry'
+    assert 'dev' not in account.mark() and account.job(unit)['state'] == 'privacy_blocked'
+    assert 'gave_up' in caplog.text
 
 
-def test_a_later_walk_that_runs_out_of_time_does_not_begin_the_day_anew(account):
+def test_a_unit_given_up_in_an_earlier_pass_of_the_walk_is_logged(account, caplog):
+    held, last = account.admit(7200.0), account.admit(3600.0)
+    account.stop(held, last)
+    account.storage.held = {held}
+    account.take_back()
+    account.run(clock=iter([time.time() + at for at in (0, 0, 100, 100)]).__next__, seconds=50)
+    account.walked(deletion_restart.WALKS - 1)
+    account.later()
+    assert account.job(last)['state'] == 'retry' and 'dev' not in account.mark()
+    assert 'gave_up' in caplog.text
+
+
+def test_only_a_whole_walk_counts(account):
     units = [account.admit(7200.0), account.admit(3600.0)]
     account.stop(*units)
     account.storage.held = set(units)
     account.restored()
     account.later()
-    since = account.mark()['dev']['trying_since']
     account.run(clock=iter([time.time() + at for at in (0, 0, 100, 100)]).__next__, seconds=50)
     mark = account.mark()['dev']
-    assert mark['after']['segment_id'] == units[0] and mark['trying_since'] == since
-
-
-def test_a_legal_hold_in_between_begins_the_day_anew(account):
-    unit = account.admit(3600.0)
-    account.stop(unit)
-    account.storage.held = {unit}
-    account.restored()
+    assert mark['after']['segment_id'] == units[0] and mark['walks'] == 2
     legal_holds.place_legal_hold(account.uid, issuer='admin', firestore_client=account.client)
-    account.later(80000)
-    assert 'trying_since' not in account.mark()['dev']
+    account.later()
+    account.later()
+    assert account.mark()['dev']['walks'] == 2 and account.due() > deletion_restart.HOLD_SECONDS - 60
     account.client.document(f'legal_holds/{account.uid}').update({'active': False})
-    account.later(20000)
-    account.later(80000)
-    assert 'dev' in account.mark()
-    account.later(10000)
-    assert 'dev' not in account.mark() and account.job(unit)['state'] == 'privacy_blocked'
+    account.later()
+    assert account.mark()['dev']['walks'] == 3
+    account.storage.held = set()
+    account.later()
+    assert [account.job(unit)['state'] for unit in units] == ['retry'] * 2
 
 
 def test_an_account_that_used_up_a_pass_is_behind_the_others_in_the_next(account, monkeypatch):
-    big, small = account, Account(account.client, account.storage, account.wakes)
+    big, small, asked = account, Account(account.client, account.storage, account.wakes), account.storage.asked
+    slow = SimpleNamespace(time=lambda: time.time() + (deletion_restart.PASS_SECONDS + 5) * len(asked))
     try:
         units = [big.admit(7200.0 - 600 * index) for index in range(3)]
         big.stop(*units)
@@ -623,20 +649,11 @@ def test_an_account_that_used_up_a_pass_is_behind_the_others_in_the_next(account
         small.stop(only)
         big.take_back()
         small.take_back()
-        judged, judge = [], deletion_restart.OwnerRestart._unit
-
-        def one_a_pass(self, mark, job):
-            judged.append(job['segment_id'])
-            self.clock = lambda: time.time() + 100
-            return judge(self, mark, job)
-
-        monkeypatch.setattr(deletion_restart.OwnerRestart, '_unit', one_a_pass)
-        monkeypatch.setattr(deletion_restart, 'PASS_SECONDS', 5.0)
-        monkeypatch.setattr(deletion_restart.time, 'time', lambda real=time.time: real() + 10 * len(judged))
+        monkeypatch.setattr(deletion_restart, 'time', slow)
         deletion_restart.restart_due()
-        assert judged == units[:1]
+        assert asked == units[:1]
         deletion_restart.restart_due()
-        assert judged == [units[0], only]
+        assert asked == [units[0], only]
     finally:
         small.close()
 
@@ -658,9 +675,12 @@ def test_a_unit_only_python_merges_waits_while_its_account_is_with_the_other_eng
     owner.update({'batch_engine': engine, 'batch_engine_epoch': 3})
     before = account.job(unit)
     account.take_back()
+    account.storage.asked.clear()
     assert account.run() == {'other_engine': 1, 'restarted': 2, 'undated': 1}
+    assert unit not in account.storage.asked, 'waiting costs no reads of its own'
     assert account.job(unit) == before and account.job(native)['state'] == 'retry'
     assert account.row(vendor)['state'] == 'open', 'it never left the merge'
+    account.walked(deletion_restart.WALKS)
     account.later(3 * 86400)
     account.later(3 * 86400)
     assert account.job(unit) == before and account.due() > deletion_restart.HOLD_SECONDS - 60
@@ -669,24 +689,33 @@ def test_a_unit_only_python_merges_waits_while_its_account_is_with_the_other_eng
     assert account.job(unit)['state'] == 'retry'
 
 
-def test_an_account_whose_pass_fails_is_put_off_and_keeps_its_place(account, monkeypatch):
+def test_a_long_list_that_waits_for_the_other_engine_is_walked_once_an_hour(account):
+    waiting, last = account.admit(7200.0), account.admit(3600.0, trust='untrusted')
+    account.stop(waiting, last)
+    owner = account.client.document(f'{NAMESPACE}_owners/{owner_key(account.uid)}')
+    owner.update({'batch_engine': 'go', 'batch_engine_epoch': 3})
+    account.take_back()
+    assert account.run(clock=iter([time.time() + at for at in (0, 0, 100, 100)]).__next__, seconds=50) == {
+        'other_engine': 1
+    }
+    account.later()
+    assert account.mark()['dev'].get('after') is None, 'the walk is over, and its last pass met no waiting unit'
+    assert account.due() > deletion_restart.HOLD_SECONDS - 60
+
+
+def test_an_account_whose_pass_fails_is_put_off_and_keeps_its_place(account):
     unit = account.admit(3600.0)
     account.stop(unit)
     account.take_back()
     mark = restarts.read(account.client, account.uid, 'dev')
-    place = ('privacy_blocked', 5.0, 'unit')
-    assert restarts.move(account.client, mark, 'dev', time.time(), after=place, again=True, since=account.now)
-    read = restarts.units_in_state
-
-    def failing(*args, **kwargs):
-        raise TimeoutError
-
-    monkeypatch.setattr(restarts, 'units_in_state', failing)
+    place = ('a state of another version', 5.0, 'unit')
+    kept = replace(mark, after=place, again=True, waits=True, walks=7)
+    assert restarts.move(account.client, kept, 'dev', time.time())
     deletion_restart.restart_due()
     assert account.due() == pytest.approx(deletion_restart.RETRY_SECONDS, abs=30)
-    kept = restarts.read(account.client, account.uid, 'dev')
-    assert (kept.after, kept.again, kept.trying_since) == (place, True, pytest.approx(account.now, abs=0.01))
-    monkeypatch.setattr(restarts, 'units_in_state', read)
+    assert restarts.read(account.client, account.uid, 'dev') == kept
+    account.marker.update({f'{restarts.FIELD}.dev.after.state': 'privacy_blocked'})
+    account.later()
     account.later()
     assert account.job(unit)['state'] == 'retry'
 
@@ -706,15 +735,15 @@ def test_one_failed_read_stops_neither_the_other_units_nor_the_other_accounts(ac
     assert account.run() == {'later': 1, 'restarted': 1}
     assert (account.job(broken)['state'], account.job(fine)['state']) == ('privacy_blocked', 'retry')
 
-    seen = []
-    monkeypatch.setattr(
-        deletion_restart.OwnerRestart, 'run', lambda self, uid, deadline: seen.append(uid) or {}[f'{uid} fails']
-    )
-    deletion_restart._restart(['one', 'two'], account.client, 'dev')
-    assert seen == ['one', 'two']
-    monkeypatch.setattr(restarts, 'read', lambda *args: {}['fails too'])
-    deletion_restart._restart(['three', 'four'], account.client, 'dev')
-    assert seen == ['one', 'two', 'three', 'four']
+    unreadable = account.client.document(f'account_deletions/{account.uid}-other')
+    unreadable.set({'wipe_status': 'cancelled', restarts.FIELD: {'dev': {'due_at': datetime.now(timezone.utc)}}})
+    other = account.admit(5400.0)
+    account.change(other, state='privacy_blocked', merge_pending=False, privacy_blocked_reason='account_deleted')
+    try:
+        deletion_restart._restart([unreadable.id, account.uid], account.client, 'dev')
+    finally:
+        unreadable.delete()
+    assert account.job(other)['state'] == 'retry'
 
 
 def test_a_stage_restarts_only_its_own_units(account, monkeypatch):

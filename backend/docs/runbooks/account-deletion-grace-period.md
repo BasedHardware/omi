@@ -85,13 +85,19 @@ its original's text (`database/record_recovery_gate.py`) names no reason and is 
   cannot rule that out (`backlog_release_checks.deleted`), when its sound has a result, is in another recording or
   in another unit of the same source and device, when nothing says at what time it was recorded (`undated`), or when
   its stored input is gone. A refusal by the fence replaces the reason on the row.
+- A row from before `capture_clock_reset` proves its time by its anchor, which intake named after the time in the
+  file. If it cannot, it is `undated` too, as is every unit of such an upload that named its conversation. Another
+  unit without that field counts at its stored time, so a second copy of the same sound from a recorder with a reset
+  clock is not recognised there.
+- A vendor call that is under way goes on also for an undated unit: it brings its words with or without this pass.
 - While the account is with the Go engine, a unit that only the Python engine merges waits (`other_engine`): back in
-  the merge, it would hold up the recordings that still commit there. The pass looks again every hour, without an end.
+  the merge, it would hold up the recordings that still commit there. The list is walked again every hour, without an
+  end.
 - An active legal hold stops the pass; it looks again every hour. A later deletion removes the entry, and its own
-  restore writes a new one. Units that could not be judged are tried every 15 minutes for a day, counted from the
-  first time the whole list was walked and anew after a legal hold. Then the pass logs
-  `event=deletion_restart outcome=gave_up` and removes the entry. Setting
-  `stopped_units_restart.<stage>.due_at` on the marker to the current time starts a new walk.
+  restore writes a new one. While some units cannot be judged, the list is walked every 15 minutes, 96 times (`walks`
+  in the entry). A pass that a hold, an error or its time limit ended is not counted as a walk. Then the pass logs
+  `event=deletion_restart outcome=gave_up` and removes the entry. Setting `stopped_units_restart.<stage>.due_at` on
+  the marker to the current time starts a new walk.
 
 Each pass logs `event=deletion_restart outcome=pass` with counts per outcome.
 

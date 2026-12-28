@@ -43,16 +43,17 @@ class Mark:
     """One stage's restart of one account.
 
     ``after`` is where an earlier pass stopped: state, capture time, unit. ``again`` says that a unit before that needs
-    another look. ``trying_since`` is when the whole list had been walked once.
+    another look, ``waits`` that one waits for the Python engine. ``walks`` counts the whole walks that left something.
     """
 
     uid: str
     cancelled: bool
     intent_at: float
     restored_at: float
-    after: tuple[str, float, str] | None
-    again: bool
-    trying_since: float | None = None
+    after: tuple[str, float, str] | None = None
+    again: bool = False
+    waits: bool = False
+    walks: int = 0
 
 
 def read(client: Any, uid: str, stage: str) -> Mark | None:
@@ -60,7 +61,7 @@ def read(client: Any, uid: str, stage: str) -> Mark | None:
     mark = (marker.get(FIELD) or {}).get(stage)
     if mark is None:
         return None
-    after, since, restored_at = mark.get('after'), mark.get('trying_since'), marker['wipe_restored_at']
+    after, restored_at = mark.get('after'), marker['wipe_restored_at']
     return Mark(
         uid,
         marker.get('wipe_status') == 'cancelled',
@@ -68,7 +69,8 @@ def read(client: Any, uid: str, stage: str) -> Mark | None:
         restored_at.timestamp(),
         (after['state'], after['capture_at'], after['segment_id']) if after else None,
         mark.get('again') is True,
-        since.timestamp() if since else None,
+        mark.get('waits') is True,
+        mark.get('walks', 0),
     )
 
 
@@ -83,26 +85,16 @@ def due_owners(client: Any, stage: str, now: datetime, limit: int) -> list[str]:
     return [doc.id for doc in query.stream(timeout=READ_TIMEOUT_SECONDS)]
 
 
-def move(
-    client: Any,
-    mark: Mark,
-    stage: str,
-    due_at: float | None,
-    *,
-    after: tuple[str, float, str] | None = None,
-    again: bool = False,
-    since: float | None = None,
-) -> bool:
-    """Make the restart due at ``due_at``, or take the mark away. A mark of a later restore stays as it is."""
+def move(client: Any, mark: Mark, stage: str, due_at: float | None) -> bool:
+    """Write the mark, due at ``due_at``, or take it away. A mark of a later restore stays as it is."""
     reference = account_deletion_document(mark.uid, firestore_client=client)
     value: Any = firestore.DELETE_FIELD
     if due_at is not None:
-        value = {'due_at': datetime.fromtimestamp(due_at, timezone.utc)}
-        if after is not None:
-            value['after'] = {'state': after[0], 'capture_at': after[1], 'segment_id': after[2]}
-            value['again'] = again
-        if since is not None:
-            value['trying_since'] = datetime.fromtimestamp(since, timezone.utc)
+        value = {'due_at': datetime.fromtimestamp(due_at, timezone.utc), 'walks': mark.walks}
+        if mark.after is not None:
+            state, capture_at, segment_id = mark.after
+            value['after'] = {'state': state, 'capture_at': capture_at, 'segment_id': segment_id}
+            value |= {'again': mark.again, 'waits': mark.waits}
 
     @firestore.transactional
     def write(transaction):

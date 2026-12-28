@@ -24,13 +24,14 @@ written in its own transaction, so two passes at once restart it once.
 import logging
 import time
 from collections import Counter
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any
 
 from config.record_drain import capture_age_priority
 from database import batch_pipeline_deletion_restart as restarts
 from database._client import get_data_plane_firestore_client
-from database.batch_engine_pin import read_pin
+from database.batch_engine_pin import is_reserved_recording, read_pin
 from database.batch_pipeline_allowance_hold import restore_retry
 from database.batch_pipeline_privacy import STRUCTURAL_REASONS, BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
@@ -48,7 +49,6 @@ from utils.batch_pipeline.backlog_release_checks import (
     same_device,
 )
 from utils.batch_pipeline.contracts import MAX_CAPTURE_DURATION_SECONDS
-from utils.batch_pipeline.merge import _reserved_recording  # pyright: ignore[reportPrivateUsage]
 from utils.batch_pipeline.provider_stt import ProviderSttStore
 from utils.batch_pipeline.provider_stt_admission import (
     ELIGIBILITY_SOURCE_FIELD,
@@ -57,6 +57,7 @@ from utils.batch_pipeline.provider_stt_admission import (
     PENDING,
 )
 from utils.batch_pipeline.scheduler import owner_key
+from utils.sync.capture import chunk_identity
 from utils.sync.stage import InvalidSyncStage, current_stage
 
 logger = logging.getLogger(__name__)
@@ -70,7 +71,8 @@ PASS_SECONDS = 45.0
 SETTLE_SECONDS = 120.0
 RETRY_SECONDS = 900.0
 HOLD_SECONDS = 3600.0
-GIVE_UP_SECONDS = 86400.0
+# A day of whole walks, RETRY_SECONDS apart. Only a finished walk counts: a failed pass or a stopped reconciler doesn't.
+WALKS = 96
 # Other units of this owner in the time of one unit. A full page cannot show that its sound is not in one of them.
 NEIGHBOURS = 1_000
 # Units in these states give their sound no words.
@@ -94,24 +96,44 @@ class DeletedAgain(Exception):
     """A new deletion of the account is pending or running."""
 
 
-def _undated(job: dict) -> bool:
-    """Its time is when the server received it, not when it was recorded."""
+def _received(job: dict) -> bool:
+    """The row says that its time is when the server received it, not when it was recorded."""
     return job.get('capture_time_trust') == 'untrusted' or bool(job.get('capture_clock_reset'))
+
+
+def _undated(job: dict) -> bool:
+    """Whether nothing says when it was recorded."""
+    if _received(job):
+        return True
+    binding = job.get('projection_binding') or {}
+    if 'capture_clock_reset' in job or binding.get('native_record'):
+        return False
+    # A row from before that field. Intake names a unit's anchor after the time in the file, so the name of the stored
+    # time is the same only if that is the time in the file.
+    source, device = binding.get('source', 'omi'), binding.get('client_device_id')
+    named = chunk_identity(job['owner_id'], source, device, binding.get('is_locked', False), job['capture_at'])
+    return job.get('conversation_id') != named
+
+
+def _call_under_way(job: dict) -> bool:
+    intent = job.get('provider_intent') or {}
+    return bool(intent.get('token')) and intent.get('settled_at') is None
 
 
 def _merges_here(owner: dict, job: dict) -> bool:
     """Whether the Python engine commits this unit. ``merge`` stops at the first one it does not."""
     pin = read_pin(owner)
-    return pin.merges_python or (pin.permits_reserved_recording(owner) and _reserved_recording(job))
+    return pin.merges_python or (pin.permits_reserved_recording(owner) and is_reserved_recording(job))
 
 
 class OwnerRestart:
     """One account's restart in one stage. ``run`` is one bounded pass."""
 
-    def __init__(self, client: Any, stage: str, *, store: Any, outbox: Any, facts: Any, clock=time.time):
-        self.client, self.stage, self.clock = client, stage, clock
+    def __init__(self, client: Any, stage: str, *, store: Any, outbox: Any, facts: Any, clock: Any = None):
+        self.client, self.stage, self.clock = client, stage, clock or time.time
         self.store, self.outbox, self.facts = store, outbox, facts
         self.fence = RecoveryFence(store)
+        self.owner: dict | None = None  # Read once in each pass; a unit's own write reads it again.
 
     def run(self, uid: str, deadline: float) -> Counter:
         tally: Counter = Counter()
@@ -121,7 +143,7 @@ class OwnerRestart:
         if not mark.cancelled:
             restarts.move(self.client, mark, self.stage, None)
             return tally
-        cursor, due_at, since = None, None, mark.trying_since
+        cursor, due_at = None, None
         try:
             # Asked first as well: under a hold the sound files carry one too, and no unit gets as far as its write.
             if restarts.legal_hold(self.client, uid):
@@ -129,26 +151,26 @@ class OwnerRestart:
             cursor = self._walk(mark, deadline, tally)
         except LegalHold:
             tally['legal_hold'] += 1
-            cursor, due_at, since = mark.after, began + HOLD_SECONDS, None
+            cursor, due_at = mark.after, began + HOLD_SECONDS
         except DeletedAgain:
             tally['deleted_again'] += 1
             return tally  # The next pass takes the mark away, unless that deletion is taken back first.
         settled_at = mark.restored_at + SETTLE_SECONDS
         # A unit before the cursor may need another look: the list is walked once more from its start.
-        again = mark.again or bool(tally['later'] or tally['other_engine']) or began < settled_at
-        if tally['other_engine']:
-            since = None
+        waits = mark.waits or bool(tally['other_engine'])
+        again = mark.again or waits or bool(tally['later']) or began < settled_at
         if due_at is not None or cursor is not None:
-            restarts.move(self.client, mark, self.stage, due_at or began, after=cursor, again=again, since=since)
+            place = replace(mark, after=cursor, again=again, waits=waits)
+            restarts.move(self.client, place, self.stage, due_at or began)
             return tally
-        # The day begins once every unit was looked at. A hold, another engine or a long list does not use it up.
-        since = since or began
-        if again and began < since + GIVE_UP_SECONDS:
-            due_at = began + (HOLD_SECONDS if tally['other_engine'] else RETRY_SECONDS)
-            restarts.move(self.client, mark, self.stage, settled_at if began < settled_at else due_at, since=since)
+        walks = mark.walks + 1
+        if again and (waits or walks < WALKS):
+            due_at = settled_at if began < settled_at else began + (HOLD_SECONDS if waits else RETRY_SECONDS)
+            start = replace(mark, after=None, again=False, waits=False, walks=mark.walks if waits else walks)
+            restarts.move(self.client, start, self.stage, due_at)
             return tally
-        if tally['later']:
-            logger.error('event=deletion_restart outcome=gave_up units=%d', tally['later'])
+        if again:
+            logger.error('event=deletion_restart outcome=gave_up')
         restarts.move(self.client, mark, self.stage, None)
         return tally
 
@@ -156,12 +178,12 @@ class OwnerRestart:
         """A pass that failed as a whole comes again later, so it does not stand before the other accounts."""
         mark = restarts.read(self.client, uid, self.stage)
         if mark is not None:
-            due_at, since = self.clock() + RETRY_SECONDS, mark.trying_since
-            restarts.move(self.client, mark, self.stage, due_at, after=mark.after, again=mark.again, since=since)
+            restarts.move(self.client, mark, self.stage, self.clock() + RETRY_SECONDS)
 
     def _walk(self, mark: restarts.Mark, deadline: float, tally: Counter) -> tuple[str, float, str] | None:
         """Every stopped unit after the cursor. Returns where the time ran out, or None at the end."""
         key = owner_key(mark.uid)
+        self.owner = None
         state, after = STATES[0], None
         if mark.after:
             state, after = mark.after[0], (mark.after[1], mark.after[2])
@@ -195,7 +217,11 @@ class OwnerRestart:
         if not self._stopped(mark, job):
             return None
         try:
-            refusal = self._refusal(job)
+            refusal = 'undated' if _undated(job) else None
+            if refusal is None:
+                if job['state'] == CLOSED and not _merges_here(self._owner(job['owner_key']), job):
+                    return 'other_engine'  # Asked first: such a unit may wait for long, and the rest costs its reads.
+                refusal = self._refusal(job)
             if refusal == 'later':
                 return 'later'
             wake: list[str] = []
@@ -221,6 +247,11 @@ class OwnerRestart:
                 pass  # The row is open; the outbox sweep wakes it.
         return outcome
 
+    def _owner(self, key: str) -> dict:
+        if self.owner is None:
+            self.owner = self.store.run(lambda tx: tx.get('owners', key))
+        return self.owner or {}
+
     def _stopped(self, mark: restarts.Mark, job: dict, tx: Any = None) -> bool:
         """Whether the taken-back deletion is what stopped this unit."""
         if job.get('result') or job.get('audio_erased_at') or job.get('owner_cancelled_at'):
@@ -238,8 +269,6 @@ class OwnerRestart:
 
     def _refusal(self, job: dict) -> str | None:
         """What only reads outside the transaction can say, moments before it."""
-        if _undated(job):
-            return 'undated'
         uid, end = job['owner_id'], job['capture_at'] + job['duration_seconds']
         by_hand = self.facts.deleted_time(job)
         if by_hand is not None:
@@ -271,7 +300,7 @@ class OwnerRestart:
                 theirs = other.get('projection_binding') or {}
                 if (
                     other.get('state') not in WORDLESS
-                    and not _undated(other)
+                    and not _received(other)
                     and theirs.get('content_id') != binding.get('content_id')  # Pieces of one upload never overlap.
                     and same_device(binding, theirs)
                 ):
@@ -285,6 +314,8 @@ class OwnerRestart:
         if restarts.legal_hold(self.client, mark.uid, tx):
             raise LegalHold
         self.fence.checked(tx, segment_id)
+        if refusal == 'undated' and job['state'] != CLOSED and _call_under_way(job):
+            refusal = None  # The call is paid for and brings its words with or without this pass.
         if tx.get('results', segment_id):
             refusal = refusal or 'recorded'
         closed = job['state'] == CLOSED
@@ -312,10 +343,8 @@ class OwnerRestart:
 
     def _to_vendor(self, tx: Any, job: dict, now: float, wake: list[str]) -> None:
         if job['state'] == CLOSED:
-            intent = job.get('provider_intent') or {}
             # A call that was under way is settled by its own token first, so it is never paid twice.
-            under_way = bool(intent.get('token')) and intent.get('settled_at') is None
-            job.update(state='provider_running' if under_way else PENDING, merge_pending=True)
+            job.update(state='provider_running' if _call_under_way(job) else PENDING, merge_pending=True)
         if job['state'] == PENDING:
             job[ELIGIBLE_AT_FIELD], job[ELIGIBILITY_SOURCE_FIELD] = now, ELIGIBILITY_SOURCE_REDRIVE
         segment_id = job['segment_id']

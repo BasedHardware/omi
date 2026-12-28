@@ -56,7 +56,7 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
             # back (utils/batch_pipeline/deletion_restart.py), so the row says what ended it.
             # A GPU unit that kept merge_pending stayed the owner's head forever: OrderedMerge
             # never skips privacy_blocked, so every later capture, fresh ones included, waited
-            # behind it (2026-12-03: 1,167 such heads across 65 owners, 9-28 days old).
+            # behind it (2026-12-03).
             update = {
                 'state': 'privacy_blocked',
                 'token': '',
