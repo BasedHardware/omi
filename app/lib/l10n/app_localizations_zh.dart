@@ -18134,4 +18134,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi 无法上传此格式的文件。如需帮助，请联系客服。';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

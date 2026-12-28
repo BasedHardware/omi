@@ -18532,4 +18532,7 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi ఈ ఫార్మాట్‌లో ఉన్న ఫైల్‌ను అప్‌లోడ్ చేయలేకపోయింది. సహాయం కోసం సపోర్ట్‌ను సంప్రదించండి.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

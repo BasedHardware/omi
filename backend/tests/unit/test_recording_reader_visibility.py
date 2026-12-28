@@ -16,6 +16,7 @@ from firebase_admin.exceptions import UnavailableError as FirebaseUnavailable
 from google.api_core.exceptions import ServiceUnavailable
 
 from database import _client, conversation_tombstones, conversations_v3, redis_db, sync_capture_clock, vector_db
+from database import transcript_multipart, transcript_pointer
 from models.conversation import SearchRequest
 from routers import conversations as routes, integration, screen_frames, sync
 from tests.unit.test_mcp_conversation_cards_dream_duplicates import UID, _Client, _Snapshot
@@ -639,3 +640,38 @@ def test_detail_readers_require_visible_source_before_enrichment(store, monkeypa
     with pytest.raises(HTTPException) as error:
         read('visible', uid=UID)
     assert error.value.status_code == 404
+
+
+@pytest.mark.parametrize(
+    'case, status',
+    [('unreadable', 503), ('temporary', 500), ('deleted', 404), ('marked', 404), ('not-owned', 404), ('locked', 402)],
+)
+def test_detail_transcript_read_failure(store, monkeypatch, case, status):
+    row = store._rows['visible']
+    row['transcript_segments'] = {'format': transcript_multipart.FORMAT, 'parts': []}
+    if case == 'temporary':
+        monkeypatch.setattr(
+            transcript_pointer, 'resolve_pointer', Mock(side_effect=transcript_pointer.MultipartPointerReadExpired())
+        )
+    elif case == 'deleted':
+        row['deleted'] = True
+    elif case == 'marked':
+        store.tombstones.add('visible')
+    elif case == 'locked':
+        row['is_locked'] = True
+        monkeypatch.setattr(routes.paid_lock_recovery, 'heal_conversations', lambda *args: None)
+
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: UID
+    with TestClient(app, raise_server_exceptions=False) as http:
+        answer = http.get('/v1/conversations/other' if case == 'not-owned' else '/v1/conversations/visible')
+    assert answer.status_code == status
+    if case == 'unreadable':
+        assert answer.json() == {'detail': 'transcript_unavailable'}
+    elif status == 404:
+        assert answer.json() == {'detail': 'Conversation not found'}
+    elif status == 402:
+        assert answer.json() == {'detail': 'A paid plan is required to access this conversation.'}
+    else:
+        assert 'transcript_unavailable' not in answer.text

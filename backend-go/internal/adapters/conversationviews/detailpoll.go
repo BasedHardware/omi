@@ -204,9 +204,19 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	if hiddenHistory(tx, history, stored.Fields, now) {
 		return nil, conversations.ErrHistory
 	}
-	t := storedcodec.Transcript(s.codec, owner, stored.Fields, s.parts(ctx, tx, stored.ID, b, new(error)))
+	var readErr error
+	t := storedcodec.Transcript(s.codec, owner, stored.Fields, s.parts(ctx, tx, stored.ID, b, &readErr))
 	if t.Outcome == "unavailable" {
-		// Python raises here (a multipart part missing or corrupt, a lake pointer): 500.
+		// A failed storage request says nothing about the parts. Only a verified
+		// read failure on a visible row gets the transcript-specific response.
+		if t.Form == "multipart" && readErr == nil {
+			metadata := maps.Clone(stored.Fields)
+			delete(metadata, "transcript_segments")
+			if _, _, err := shownCard(cards, metadata, q, now); err != nil {
+				return nil, err
+			}
+			return nil, refusal{reasonTranscript, conversations.ErrTranscriptUnavailable}
+		}
 		return nil, raise(reasonTranscript)
 	}
 	facts := rowfacts.New(tx, owner, s.codec, l.clk, l.cfg.Zones, nil)

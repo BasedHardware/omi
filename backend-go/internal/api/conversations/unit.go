@@ -21,6 +21,8 @@ var (
 	ErrHistory = errors.New("conversation outside the free history")
 	// ErrUnsupported reports a projection unavailable in the draft.
 	ErrUnsupported = errors.New("conversation projection unavailable")
+	// ErrTranscriptUnavailable means the visible conversation failed multipart verification.
+	ErrTranscriptUnavailable = errors.New("transcript unavailable")
 	// ErrPendingAudio marks a failed lookup of the synthetic processing row.
 	ErrPendingAudio = errors.New("pending audio temporarily unavailable")
 	// ErrSource reports an unsupported provenance constraint.
@@ -220,6 +222,8 @@ func responseError(err error) error {
 		}
 	case errors.Is(err, ErrScanBudget):
 		return &apix.Error{Status: 503, Reason: scanBudget, Detail: "Filtered conversation count exceeds scan budget"}
+	case errors.Is(err, ErrTranscriptUnavailable):
+		return &apix.Error{Status: 503, Reason: refused, Detail: "transcript_unavailable"}
 	case errors.Is(err, ErrPendingAudio):
 		return &apix.Error{Status: 503, Reason: refused, Detail: "Pending audio temporarily unavailable", Header: map[string]string{"Retry-After": "2"}}
 	case errors.Is(err, ErrUnsupported):

@@ -12971,5 +12971,6 @@
     "storageDeleteAllUnconfirmedNote": "تصدیق شدہ بیک اپ کے بغیر آڈیو ({duration}) مستقل طور پر کھو سکتی ہے۔",
     "exportIncomplete": "Omi آپ کا تمام ڈیٹا شامل نہیں کر سکا۔ کوئی فائل شیئر نہیں کی گئی۔",
     "exportSaveFailed": "ایکسپورٹ اس ڈیوائس پر محفوظ نہیں ہو سکا۔ دستیاب اسٹوریج چیک کریں اور براہ کرم دوبارہ کوشش کریں۔",
-    "syncInvalidFile": "Omi اس فارمیٹ کی فائل اپ لوڈ نہیں کر سکا۔ مدد کے لیے سپورٹ سے رابطہ کریں۔"
+    "syncInvalidFile": "Omi اس فارمیٹ کی فائل اپ لوڈ نہیں کر سکا۔ مدد کے لیے سپورٹ سے رابطہ کریں۔",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

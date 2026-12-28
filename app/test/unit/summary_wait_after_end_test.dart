@@ -31,7 +31,7 @@ Map<String, dynamic> _row(String tile) => {
     };
 
 ConversationByIdResult _read(String tile) =>
-    (item: ServerConversation.fromJson(_row(tile)), ok: true, inaccessible: false);
+    (item: ServerConversation.fromJson(_row(tile)), ok: true, inaccessible: false, transcriptUnavailable: false);
 
 void main() {
   tearDown(() => ReliabilityExperiments.overrideForTesting(null));
@@ -98,6 +98,7 @@ void main() {
           item: ServerConversation.fromJson(titled),
           ok: true,
           inaccessible: false,
+          transcriptUnavailable: false,
         );
         var answers = 0;
         final applied = <(String, bool)>[];

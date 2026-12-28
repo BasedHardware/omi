@@ -477,3 +477,26 @@ func TestQuarantineReads(t *testing.T) {
 		})
 	}
 }
+
+func TestDetailUnreadableMultipart(t *testing.T) {
+	t.Parallel()
+	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	for _, id := range []string{"visible", "deleted"} {
+		f.capture(id, listNow.Add(-time.Hour), map[string]any{
+			"deleted": id == "deleted", "data_protection_level": "standard",
+			"transcript_segments": map[string]any{
+				"format": multipartFormat, "conversation_id": id,
+				"parts": []any{strings.Repeat("0", 64)}, "tail": multipartBlob(t, "must not be returned"),
+			},
+		})
+	}
+	for _, id := range []string{"deleted", "other"} {
+		if res := f.detail(id, ""); res.Code != http.StatusNotFound {
+			t.Errorf("%s: %d %s", id, res.Code, res.Body)
+		}
+	}
+	res := f.detail("visible", "")
+	if res.Code != http.StatusServiceUnavailable || res.Body.String() != `{"detail":"transcript_unavailable"}` {
+		t.Errorf("missing part: %d %s", res.Code, res.Body)
+	}
+}

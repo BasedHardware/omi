@@ -123,7 +123,7 @@ ApiResult<T> _decodeSuccess<T>(String body, T Function(String) decode, {bool tru
 
 const monthlyProCodeDetail = 'This code is for the monthly Omi Pro plan.';
 
-String? _boundedDetail(String body) {
+String? apiProblemDetail(String body) {
   try {
     final decoded = jsonDecode(body);
     final detail = decoded is Map ? decoded['detail'] : null;
@@ -149,7 +149,7 @@ ApiResult<T> _classifyResponse<T>(http.Response response, T Function(String) dec
       retryAfter:
           kind == ApiProblemKind.rateLimited || response.statusCode == 503 ? parseApiRetryAfter(response, now) : null,
       // The lock's reason travels as a header, so the body stays the one released apps know.
-      detail: _boundedDetail(response.body) ??
+      detail: apiProblemDetail(response.body) ??
           (response.headers['x-omi-lock-reason'] == 'history' ? lockedByHistoryDetail : null),
     ),
   );
@@ -253,7 +253,7 @@ Future<ApiResult<Uint8List>> executeApiBytes({
         retryAfter: kind == ApiProblemKind.rateLimited || response.statusCode == 503
             ? parseApiRetryAfter(response, clock)
             : null,
-        detail: _boundedDetail(response.body),
+        detail: apiProblemDetail(response.body),
       ),
     );
   } on AuthTokenUnavailableException catch (e) {

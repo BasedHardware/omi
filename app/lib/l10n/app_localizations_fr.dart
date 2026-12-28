@@ -18639,4 +18639,7 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi n\'a pas pu téléverser un fichier dans ce format. Contactez l\'assistance pour obtenir de l\'aide.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }
