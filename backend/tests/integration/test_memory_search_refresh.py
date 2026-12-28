@@ -1,6 +1,9 @@
 """Synthetic Firestore only. Run with a fresh loopback emulator and an empty HOME."""
 
+import json
 import os
+import runpy
+import sys
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
@@ -9,10 +12,10 @@ import pytest
 from google.auth.credentials import AnonymousCredentials
 from google.cloud.firestore_v1 import Client
 
-from database import legal_holds
+from database import _client, legal_holds
 from jobs import memory_search_refresh as job
 from tests.unit.test_memory_outbox_worker import UID, _control, _event, _item
-from utils.memory import canonical_memory_adapter as adapter
+from utils.memory import atom_keyword_index, canonical_memory_adapter as adapter
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("FIRESTORE_EMULATOR_HOST", "").startswith("127.0.0.1:")
@@ -852,17 +855,17 @@ def test_weighted_sample(db, monkeypatch):
     batch.commit()
     stats = job.Run(db, preview=True).run(sample=10401)
     assert stats["candidates"] == 400 and stats["accounts"] == 200
-    assert stats["largest"] == 10002 and stats["memories"] == 10201
-    assert stats["oversized_share"] == 10002 / 10401
+    assert stats["largest"] == 10002 and stats["memories"] == 200
+    assert stats["oversized_share"] == 10002 / 10401 and stats["oversized"] == 1
     assert stats["reads"] == 1011 and stats["writes"] == stats["requests"] == 0
-    assert stats["waiting_usd"] == pytest.approx(stats["projected_usd"])
-    assert stats["waiting_usd"] == pytest.approx(stats["usd_per_memory"] * 10401)
-    # Oversampling the largest twofold would add at least 120,000 units.
-    assert 160000 < stats["waiting_usd"] * job.DOLLAR < 200000
-    assert stats["estimated_writes"] == 500 and stats["estimated_requests"] == 500
+    assert stats["projected_usd"] == pytest.approx(stats["usd_per_memory"] * 10401)
+    assert stats["waiting_usd"] == pytest.approx(stats["usd_per_memory"] * 399)
+    assert stats["estimated_writes"] == 400 and stats["estimated_requests"] == 400
     monkeypatch.setattr(job, "PREVIEW_LIMIT", 6)
     partial = job.Run(db, preview=True).run(sample=10401)
-    assert partial["preview_limit"] and partial["reads"] == 6 and "waiting_usd" not in partial
+    assert partial["preview_limit"] and partial["partial"] and partial["reads"] == 6
+    assert partial["candidates"] == 3 and 0 < partial["namespace_share"] < 1
+    assert 0 < partial["waiting_usd"] < partial["projected_usd"]
 
 
 def test_barrier_after_start(db):
@@ -875,3 +878,158 @@ def test_barrier_after_start(db):
 
     assert AddedAfterStart(db, Index(db)).run(True)["retired"] == 1
     assert [row.id for row in outbox.stream()] == ["late"]
+
+
+def test_measured_strata(db, monkeypatch):
+    # 195 pairs, five singletons, one oversized. No other account may be touched.
+    monkeypatch.setattr(job, "MAX_ITEMS", 6)
+    batch = db.batch()
+    for i in range(396):
+        uid = f"account{i:03}"
+        user = db.document(f"users/{uid}")
+        batch.set(user.collection("memory_state").document("apply_control"), dict(_control(), uid=uid))
+        batch.set(user.collection("memory_outbox").document("evt-1"), dict(_event(), uid=uid))
+        for j in range(max(1, i - 388)):
+            batch.set(user.collection("memory_items").document(str(j)), _item(str(j), uid=uid))
+        if len(batch) >= 300:
+            batch.commit()
+            batch = db.batch()
+    batch.commit()
+    index = Index(db)
+    result = job.Run(db, index).run(True, sample=820)
+    assert result["accounts"] == result["success"] == result["index_equal"] == len(index.entries) == 200
+    assert result["oversized_share"] == 7 / 417
+    assert {int(uid[-3:]) // 2 for uid in index.entries if uid < "account390"} == set(range(195))
+    assert sorted(uid for uid in index.entries if uid >= "account390") == [f"account{i}" for i in range(390, 395)]
+    # A one-memory refresh costs 13 reads, 1 note, 2 requests, 2 deletes and ordinary seek/checkpoint.
+    expected = (395 * (13 * 3 + 9 + 20 + 2 + 12) + 15 * 6) / job.DOLLAR
+    assert result["waiting_usd"] == pytest.approx(expected)
+    assert result["projected_usd"] == pytest.approx(2 * expected)
+    assert result["projected_hours"] == pytest.approx(2 * result["waiting_hours"])
+    assert result["max_seconds"] >= result["median_seconds"] > 0
+    assert "account39" not in str(result)
+
+
+def test_measured_totals(db):
+    outbox = seed(db).collection("memory_outbox")
+    outbox.document("gone").set(_event("gone", action="delete"))
+    outbox.document("bar").set(_event("bar", action="barrier", memory_id=None))
+    index = Index(db)
+    index.entries[UID] = {"old": {}}
+    result = job.Run(db, index).run(True, sample=2)
+    assert result["success"] == result["index_equal"] == result["accounts"] == 1
+    assert result["scanned"] == 2 and result["sent"] == result["removed"] == 1
+    assert result["retired_upsert"] == result["retired_delete"] == result["retired_barrier"] == 1
+    assert result["reads"] == 19 and result["writes"] == 5 and result["deletes"] == result["requests"] == 4
+    assert result["used_usd"] == (19 * 3 + 5 * 9 + 4 + 40) / job.DOLLAR
+    assert result["reserved_usd"] == db.document(job.CONTROL).get().get("backlog.total") / job.DOLLAR
+    assert result["used_usd_per_memory"] == result["used_usd"]
+    assert result["reserved_usd"] > result["used_usd"] and result["skipped"] == result["provider_errors"] == 0
+    assert not db.document(job.NOTES + "/" + UID).get().exists
+
+
+def test_sample_guard(db):
+    user = seed(db)
+    cursor = user.collection("memory_outbox").document("end")
+    repair = db.document(job.NOTES + "/other")
+    repair.set(dict(attempt="before", sent=PAST))
+    control = db.document(job.CONTROL)
+    control.set(dict(backlog=dict(cursor=cursor, repair=repair, total=113)))
+    index = Index(db)
+    assert job.Run(db, index).run(True, sample=2)["success"] == 1
+    state = control.get().get("backlog")
+    assert state["cursor"] == cursor and state["repair"] == repair and repair.get().exists
+    assert state["total"] > 113 and state["sample_started"]
+    seed(db)
+    assert job.Run(db, index).run(True, sample=2)["sample_refused"]
+    assert control.get().get("backlog") == state
+    assert job.Run(db, index).run(True, sample=2, again=True)["success"] == 1
+    assert control.get().get("backlog.total") > state["total"]
+
+
+def test_sample_crash(db):
+    seed(db)
+
+    def crash(*args):
+        raise SystemExit
+
+    with pytest.raises(SystemExit):
+        job.Run(db, crash).run(True, sample=2)
+    assert db.document(job.NOTES + "/" + UID).get().exists
+    index = Index(db)
+    assert job.Run(db, index).run(True, sample=2)["sample_refused"]
+    assert job.Run(db, index).run(True, sample=2, again=True)["pending_recovery"] == 1
+    assert not index.calls
+
+
+def test_sample_partial_apply(db, monkeypatch):
+    for uid in ["A", "C", "Z"]:
+        seed(db, uid)
+    monkeypatch.setattr(job, "PREVIEW_LIMIT", 5)
+    index = Index(db)
+    result = job.Run(db, index).run(True, sample=10)
+    assert result["partial"] == 1 and result["candidates"] == result["accounts"] == result["success"] == 2
+    assert 0 < result["namespace_share"] < 0.5 and set(index.entries) == {"A", "C"}
+    assert result["projected_usd"] == pytest.approx(5 * result["waiting_usd"])
+    assert "cursor" not in db.document(job.CONTROL).get().get("backlog")
+
+
+def test_sample_confirmation(db):
+    user = seed(db)
+    index = Index(db)
+
+    def add(action):
+        if action == "send":
+            user.collection("memory_items").document("late").set(_item("late"))
+
+    index.hook = add
+    result = job.Run(db, index).run(True, sample=1)
+    assert result["success"] == 1 and result["index_equal"] == 0
+
+
+def test_sample_skips(db):
+    seed(db, "a").collection("memory_outbox").document("evt-1").update({"status": "processing"})
+    seed(db, "b")
+    seed(db, "c")
+    db.document(job.NOTES + "/b").set(dict(attempt="old", sent=PAST))
+
+    def broken(*args):
+        raise ConnectionError
+
+    result = job.Run(db, broken).run(True, sample=3)
+    assert result["accounts"] == result["skipped"] == 3
+    assert result["pending_recovery"] == result["no_eligible_rows"] == result["provider_errors"] == 1
+    assert result["ConnectionError"] == 1 and not result.get("success")
+
+
+def test_sample_cli(db, monkeypatch, capsys):
+    seed(db)
+    index = Index(db)
+    monkeypatch.setattr(_client, "get_data_plane_firestore_client", lambda: db)
+    monkeypatch.setattr(atom_keyword_index, "bulk_keywords", index)
+    monkeypatch.setattr(job.logging, "disable", lambda level: None)
+
+    def invoke(*flags):
+        monkeypatch.setattr(sys, "argv", ["job", "--sample", "--population", "10", *flags])
+        runpy.run_path(job.__file__, run_name="__main__")
+        raw = capsys.readouterr().out
+        assert UID not in raw and "mem-1" not in raw
+        return json.loads(raw)
+
+    assert invoke()["estimated_requests"] == 2 and not index.calls
+    assert invoke("--apply")["success"] == 1
+    assert invoke("--apply")["sample_refused"] == 1
+    seed(db)
+    assert invoke("--apply", "--again")["success"] == 1
+    for flags in (("--again",), ("--dry-run",), ("--apply", "--regular"), ("--apply", "--dry-run")):
+        with pytest.raises(SystemExit) as exc:
+            invoke(*flags)
+        assert exc.value.code == 2
+
+
+def test_sample_protects_recovery_reserve(db):
+    seed(db)
+    index = Index(db)
+    db.document(job.CONTROL).set(dict(backlog=dict(total=59 * job.DOLLAR)))
+    assert job.Run(db, index).run(True, sample=1)["budget"] == 1
+    assert not index.calls and not db.document(job.CONTROL).get().get("backlog").get("sample_started")
