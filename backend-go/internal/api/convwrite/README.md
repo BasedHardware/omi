@@ -1,9 +1,9 @@
 # Conversation actions
 
-Only `Actions` is registered in apid. All seven routes require explicit selection and
-the account deletion gate. Analytics and share recipients use Firebase-only
-authentication per the route manifest. GETs also have effects. Keep this unit out of serving
-allowlists. The separate legacy `Unit` and its 15 policies are exercised by
+Only `Actions` is registered in apid. All eight routes require explicit selection and
+the account deletion gate. The read-only selection mounts only the live preview.
+Analytics and share recipients use Firebase-only authentication per the route manifest.
+Keep this unit out of serving allowlists. The separate legacy `Unit` and its 15 policies are exercised by
 `TestPolicies` and `TestValidation` (see [design](../../../docs/ports/convwrite/DESIGN.md)).
 
 ## Locked conversations
@@ -54,12 +54,16 @@ have no client paging parameters.
 | Action | Go / Python reads | Source and downstream effects |
 | --- | --- | --- |
 | GET live | 3 / 4 | Refresh capability and beta markers in Redis. Scan two disjoint time bands, up to 200 rows combined (202 / 203 reads at the cap). |
+| GET live/preview | Same window scan as live | Check existing admission. Never refresh capability, beta or activity markers. |
 | PATCH starred | 6 / 9 | Set starred and return the projected card with the transcribing hold. |
 | PATCH visibility | 5 / 6 | Set visibility and owner, clearing the owner for private. Update Redis owner TTL and public set after commit. Private remains available for hidden history. |
 | PATCH title | 6 / 10 | Set structured.title and user_title, clear summary_due_at. With Typesense, upsert the indexed fields (9 / 12), delete by owner and id when excluded, or queue a failed write in conversation_search_index_jobs (10 / 12). |
 | GET share-recipients | 6 / 7 | Recheck the deletion marker, look up the owner's address, count distinct attendees and return at most five calendar proposals. |
 | GET analytics | 5 / 6 | Resolve assigned people before grouping speakers (7 / 7 for one named person). |
 | DELETE calendar-event | 5 / 7 | Store null, skip an existing null, invalidate the people stats generation even on retry. |
+
+For either live read, a card with a current draft gist costs one extra masked read per
+recording. Both readers drop the gist if speech changed ahead of the next projection.
 
 Every by-id route checks the stored owner path, recording, deletion, pairing,
 lock and applicable history rules. Paid lock recovery uses a separate account
