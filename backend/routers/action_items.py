@@ -492,9 +492,12 @@ def _action_items_list_cache_params(
     measured traffic was ``limit=500&offset=0&completed=true|false``). The
     action_items_page cohort also caches exact date/conversation predicates;
     every page shares the existing write-bumped invalidation version.
+    ``sources`` marks entries that keep source ids beside the page: a server from
+    before them must neither read these nor supply its own.
     """
     if uid and lever_enabled('action_items_page', uid):
         return {
+            'sources': 1,
             'limit': limit,
             'offset': offset,
             'completed': completed,
@@ -512,7 +515,7 @@ def _action_items_list_cache_params(
         or due_end_date is not None
     ):
         return None
-    return {"limit": limit, "offset": offset, "completed": completed}
+    return {"sources": 1, "limit": limit, "offset": offset, "completed": completed}
 
 
 def _serve_action_items_list_from_cache(
