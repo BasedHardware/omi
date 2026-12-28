@@ -510,3 +510,20 @@ def test_list_rechecks_sources_before_etag_and_filters_on_cache_miss(fake_redis)
         for call in markers.call_args_list:
             assert call.args == ('user-1', ['removed'])
             assert isinstance(call.kwargs['budget'], _Budget)
+
+
+def test_cached_page_rechecks_every_source(fake_redis):
+    task = dict(_item('accepted'), provenance=[{'kind': 'conversation', 'scope': 'canonical', 'id': 'source'}])
+    with (
+        patch.object(action_items_router.action_items_db, 'get_action_items', return_value=[task]) as query,
+        patch.object(conversation_markers, 'deleted_ids', return_value=set()) as markers,
+    ):
+        response = _Response()
+        first = _call(request=_request(), response=response)
+        assert [(item.id, item.provenance) for item in first['action_items']] == [('accepted', [])]
+        repeat = _call(request=_request())
+        assert repeat.headers['ETag'] == response.headers['ETag']
+        assert [(row['id'], row['provenance']) for row in json.loads(repeat.body)['action_items']] == [('accepted', [])]
+        markers.return_value = {'source'}
+        assert json.loads(_call(request=_request()).body)['action_items'] == []
+        query.assert_called_once()

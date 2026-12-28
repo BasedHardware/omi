@@ -36,7 +36,7 @@ import database.folders as folders_db
 import database.conversations as conversations_db
 from database.conversation_markers import ConversationMarkersUnavailable, has_markers
 import database.action_items as action_items_db
-from utils.action_item_visibility import MARKER_RESERVE_SECONDS, visible_action_items
+from utils.action_item_visibility import MARKER_RESERVE_SECONDS, TASK_SOURCE_FIELDS, source_refs, visible_action_items
 import database.goals as goals_db
 import database.users as users_db
 import database.daily_summaries as daily_summaries_db
@@ -937,7 +937,9 @@ def get_action_items(
         if cached is not None:
             rows = json.loads(bytes(cached.body))
             # Older cached projections without a source field require an origin read.
+            sources = getattr(request.state, 'external_list_sources', None) or {}
             if all(isinstance(row, dict) and 'conversation_id' in row for row in rows):
+                rows = [{**row, 'provenance': sources.get(row['id'])} for row in rows]
                 visible = visible_action_items(uid, rows, budget=budget)
                 if not budget.truncated and len(visible) == len(rows):
                     return cached
@@ -956,8 +958,12 @@ def get_action_items(
                 probe_filtered_legacy=external_lists.lever_enabled(
                     'OMI_DEV_ACTION_ITEMS_FILTERED_LEGACY_PROBE_ENABLED'
                 ),
+                extra_fields=TASK_SOURCE_FIELDS,
             )
         action_items = visible_action_items(uid, action_items, budget=budget)
+        entry = getattr(request.state, 'external_list_cache_entry', None) if request is not None else None
+        if entry is not None:
+            entry.sources = {row.get('id'): refs for row in action_items if (refs := source_refs(row))}
 
     valid_action_items = external_lists.validate_developer_action_items(action_items, ActionItemResponse, uid, logger)
     observe_action_items_rows('returned', len(valid_action_items))

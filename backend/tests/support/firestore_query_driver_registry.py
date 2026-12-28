@@ -1183,7 +1183,7 @@ _add(
         'database.action_items.get_visible_action_item_refs',
         base={'uid': UID},
         domains={'completed': [False, True]},
-        neutrals={'budget': _BUDGET},
+        neutrals={'budget': _BUDGET, 'extra_fields': _EXTRA_FIELDS},
     )
 )
 _add(DriverEntry('database.action_items.iter_all_action_items', base={'uid': UID}))
