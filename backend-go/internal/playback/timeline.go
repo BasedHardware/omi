@@ -119,25 +119,32 @@ func (t *Timeline) add(p Part, left float64, b []byte) error {
 
 // Join fills intra-part gaps and trims overlaps only for authoritative span clocks.
 func Join(dst, data []byte, cursor, start float64, spans bool) ([]byte, float64, error) {
-	gap := start - cursor
-	if math.IsNaN(gap) || math.Abs(gap) > float64(Limit)/32000 || len(data)%2 != 0 {
+	if math.Abs(start-cursor) > float64(Limit)/32000 {
 		return nil, 0, ErrInvalid
+	}
+	pad, trim, next, err := JoinOffsets(int64(len(data)), cursor, start, spans)
+	if err != nil || int64(len(dst))+pad+int64(len(data))-trim > Limit {
+		return nil, 0, ErrInvalid
+	}
+	dst = append(dst, make([]byte, pad)...)
+	return append(dst, data[trim:]...), next, nil
+}
+
+// JoinOffsets returns silence and overlap in bytes, keeping the inline
+// stream and bounded artifact encoder on exactly the same sample clock.
+func JoinOffsets(size int64, cursor, start float64, spans bool) (pad, trim int64, next float64, err error) {
+	gap := start - cursor
+	if math.IsNaN(gap) || math.Abs(gap) >= float64(math.MaxInt64)/32000 || size < 0 || size%2 != 0 {
+		return 0, 0, 0, ErrInvalid
 	}
 	if spans && start+0.001 <= cursor {
-		trim := int(-gap*Rate) * 2
-		if trim >= len(data) {
-			return dst, cursor, nil
+		trim = int64(-gap*Rate) * 2
+		if trim >= size {
+			return 0, size, cursor, nil
 		}
-		data, start = data[trim:], cursor
+		start = cursor
 	} else if gap > 0 && (!spans || start > cursor+0.001) {
-		n := int(gap*Rate) * 2
-		if len(dst)+n+len(data) > Limit {
-			return nil, 0, ErrInvalid
-		}
-		dst = append(dst, make([]byte, n)...)
+		pad = int64(gap*Rate) * 2
 	}
-	if len(dst)+len(data) > Limit {
-		return nil, 0, ErrInvalid
-	}
-	return append(dst, data...), start + float64(len(data))/32000, nil
+	return pad, trim, start + float64(size-trim)/32000, nil
 }

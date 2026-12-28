@@ -10,6 +10,7 @@ carries from one case to the next; that is what makes a recording independent of
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
 import json
 import os
 import re
@@ -70,6 +71,12 @@ def _seed_side_stores(given: dict, fake_redis, project: str) -> None:
         if not isinstance(value, str):
             raise ValueError(f'given.redis[{key!r}] must be a string value')
         fake_redis.set(key.replace(PROJECT, project), value)
+    for key, entry in given.get('intake_refusals', {}).items():
+        if entry['type'] == 'hash':
+            fake_redis.hset(key, mapping=entry['value'])
+            fake_redis.expire(key, entry['ttl'])
+        elif entry['type'] == 'zset':
+            fake_redis.zadd(key, dict(entry['value']))
     for key, members in (given.get('redis_sets') or {}).items():
         if not isinstance(members, list) or any(not isinstance(member, str) for member in members):
             raise ValueError(f'given.redis_sets[{key!r}] must be a list of strings')
@@ -188,7 +195,13 @@ emitter('chat_events')(chat_events)
 def _redis_changed(run: Run):
     """Every Redis key the request wrote or deleted. A key or value naming the run's own
     emulator project carries `<project>` instead, which a Go replay substitutes the same way."""
-    before = _redis_state(run.fake_redis)
+    given = run.case['given']
+    # fakeredis uses time.time for expiry. Seed and observe on the same clock as the request.
+    ttl = given.get('redis_ttl') if run.case['unit'].startswith('synchttp-audio-') else None
+    with _request_clock(parse_instant(given['clock'])) if ttl else nullcontext():
+        for key, seconds in (ttl or {}).items():
+            run.fake_redis.expire(key, seconds)
+        before = _redis_state(run.fake_redis)
 
     def finish():
         after = _redis_state(run.fake_redis)
@@ -322,11 +335,13 @@ def _response_headers(response) -> dict[str, str]:
     return out
 
 
-def _response_body(response) -> Any:
+def _response_body(response, unit=None) -> Any:
     if not response.content:
         return None
     if 'json' in response.headers.get('content-type', ''):
         return response.json()
+    if unit == 'synchttp-audio-file' and response.status_code in (200, 206):
+        return {'$sha256': hashlib.sha256(response.content).hexdigest()}
     return {'$text': response.text}
 
 
@@ -385,6 +400,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
     given, when = case['given'], case['when']
     unit = case['unit']
     request = _request_args(when)
+    if unit == 'synchttp-audio-file':
+        request['follow_redirects'] = False
     clock = parse_instant(given.get('clock') or DEFAULT_CLOCK)
     if abs(clock.timestamp() - time.time()) < 86400:
         return {
@@ -437,6 +454,28 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
             service = messaging._get_messaging_service(None)
             service._fcm_url = stub.url + '/v1/projects/demo-tasks/messages:send'
             service._client = _http_client.JsonHttpClient(credential=AnonymousCredentials())
+
+        if unit in {'synchttp-capture-upload', 'synchttp-capture-intake'}:
+            from routers import sync
+
+            prepare = sync.prepare_sync_uploads
+
+            def observe(files, uid):
+                for member in files:
+                    pos = member.file.tell()
+                    digest = hashlib.sha256(member.file.read()).hexdigest()
+                    member.file.seek(pos)
+                    stub.calls.append(dict(lane='sync.intake', method='POST', path=member.filename, body_sha256=digest))
+                return prepare(files, uid)
+
+            sync.prepare_sync_uploads = observe
+        if unit.startswith('synchttp-audio-') and given.get('rule'):
+            from utils import omi_flags
+
+            key = 'free-history-30d'
+            rule = omi_flags.FlagRule.from_doc(key, given['rule'])
+            omi_flags.snapshot = lambda: omi_flags.Snapshot(version=1, rules={key: rule})
+            omi_flags.snapshot_age_seconds = lambda: 0
 
         if (
             unit in ('memory-list', 'convwrite') and ['Authorization', 'Bearer synthetic-owner'] in when['headers']
@@ -570,12 +609,15 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
     errors.extend(f'outbound network attempt: {attempt}' for attempt in blocked.attempts)
     errors.extend(f'provider call matched no given.providers row: {c["method"]} {c["path"]}' for c in stub.unmatched)
 
+    # Independent chunk downloads can finish in either order.
+    if unit == 'synchttp-audio-file' and any('/o/chunks%2F' in call['path'] for call in stub.calls):
+        stub.calls.sort(key=lambda call: call['path'])
     hits: list[str] = []
     window = (min(seeded, started), finished)
     then = {
         'status': response.status_code,
         'headers': _response_headers(response),
-        'body': _mask_server_time(_response_body(response), window, hits, '/body'),
+        'body': _mask_server_time(_response_body(response, unit), window, hits, '/body'),
         'firestore_after': _mask_server_time(changed_documents(before, after), window, hits, '/firestore_after'),
         'effects': stub.calls,
         'cost': {**cost.summary(), 'llm_calls': stub.llm_calls(), 'llm_prompt_bytes': stub.prompt_bytes},

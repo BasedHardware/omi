@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/captureconfig"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdowner"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -80,12 +81,12 @@ func playFrames(t *testing.T, tc frameCase) map[string]any {
 	var e emulatorCustody
 	private := strings.HasPrefix(tc.Name, "private-")
 	if private {
-		cfg.adapters.framedPercent = custodyPercent(env(map[string]string{"AUDIO_CUSTODY_FRAMED_PERCENT": tc.Framed}), "AUDIO_CUSTODY_FRAMED_PERCENT")
+		cfg.adapters.framedPercent = captureconfig.CustodyPercent(env(map[string]string{"AUDIO_CUSTODY_FRAMED_PERCENT": tc.Framed}), "AUDIO_CUSTODY_FRAMED_PERCENT")
 		cfg.adapters.pcmLimit = 27 << 20
 		storage := adapterConfig{compressPCM: tc.Compression}
 		if tc.Regional != "" {
 			storage.regionalBucket = "regional"
-			storage.regionalPercent = custodyPercent(env(map[string]string{"AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": tc.Regional}), "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT")
+			storage.regionalPercent = captureconfig.CustodyPercent(env(map[string]string{"AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": tc.Regional}), "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT")
 		}
 		e = emulatorWithStorage(t, pushdrecord.LeaseSettings{}, strings.HasSuffix(tc.Name, "-error"), storage)
 		if tc.Name != "private-missing" && tc.Name != "private-gone" {
