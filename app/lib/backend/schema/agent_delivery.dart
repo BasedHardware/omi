@@ -61,3 +61,11 @@ class AgentDelivery {
     );
   }
 }
+
+/// What came of a tap under "Send this to ChatGPT?", and whether the agent got the pendant button that Omi had.
+typedef HandoffAnswer = ({AgentDelivery? delivery, bool tookButton});
+
+/// Reads the server's answer to that tap; it is null after a no.
+HandoffAnswer handoffAnswerFromJson(Object? json) => json is Map<String, dynamic>
+    ? (delivery: AgentDelivery.fromMessageJson(json), tookButton: json['took_button'] == true)
+    : (delivery: null, tookButton: false);

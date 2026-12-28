@@ -18378,7 +18378,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name, Omi yerine kolye düğmenizi de yanıtlar.';
+    return '$name, Omi yerine kolye düğmenizi de yanıtlar. Bunu Entegrasyonlar bölümünden değiştirebilirsiniz.';
   }
 
   @override

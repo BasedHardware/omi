@@ -18371,7 +18371,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name ће одговарати и на дугме на пенданту уместо Omi-ја.';
+    return '$name ће одговарати и на дугме на пенданту уместо Omi-ја. То можеш да промениш у одељку Интеграције.';
   }
 
   @override

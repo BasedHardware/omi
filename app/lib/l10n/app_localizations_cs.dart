@@ -18354,7 +18354,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name bude místo Omi odpovídat i na tlačítko vašeho přívěsku.';
+    return '$name bude místo Omi odpovídat i na tlačítko vašeho přívěsku. Změnit to můžete v části Integrace.';
   }
 
   @override

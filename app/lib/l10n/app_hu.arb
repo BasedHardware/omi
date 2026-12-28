@@ -5565,7 +5565,7 @@
     "agentHandoffDeclined": "Nincs elküldve. Az Omi ezt nem tudja maga megtenni.",
     "agentHandoffEarlierMessages": "A legutóbbi csevegésüzenetek is elküldésre kerülnek.",
     "agentHandoffAsksOnce": "Legközelebb az Omi azonnal elküldi, szükség esetén a legutóbbi üzenetekkel.",
-    "agentHandoffTakesButton": "Az Omi helyett {name} válaszol a medálgombra is.",
+    "agentHandoffTakesButton": "Az Omi helyett {name} válaszol a medálgombra is. Ezt az Integrációk alatt módosíthatod.",
     "pendantButtonTitle": "Medálgomb",
     "pendantButtonOmiDetail": "Válaszol a medálgombra",
     "pendantButtonPressOnce": "Nyomd meg egyszer, hogy beszélj vele: {name}",

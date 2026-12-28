@@ -5472,7 +5472,7 @@
     "agentHandoffDeclined": "未发送。Omi 无法自行完成此操作。",
     "agentHandoffEarlierMessages": "最近的聊天消息会一并发送。",
     "agentHandoffAsksOnce": "下次 Omi 会直接发送，必要时附上最近的消息。",
-    "agentHandoffTakesButton": "{name} 还会代替 Omi 响应你的挂坠按钮。",
+    "agentHandoffTakesButton": "{name} 还会代替 Omi 响应你的挂坠按钮。你可以在“集成”中更改。",
     "pendantButtonTitle": "挂坠按钮",
     "pendantButtonOmiDetail": "响应你的挂坠按钮",
     "pendantButtonPressOnce": "按一下即可与 {name} 对话",

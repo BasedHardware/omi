@@ -18508,7 +18508,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return 'Το $name θα απαντά και στο κουμπί του μενταγιόν σας αντί για το Omi.';
+    return 'Το $name θα απαντά και στο κουμπί του μενταγιόν σας αντί για το Omi. Μπορείτε να το αλλάξετε στις Ενσωματώσεις.';
   }
 
   @override

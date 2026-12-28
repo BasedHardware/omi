@@ -18518,7 +18518,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name antwortet dann auch auf deine Anhänger-Taste statt Omi.';
+    return '$name antwortet dann auch auf deine Anhänger-Taste statt Omi. Das kannst du unter Integrationen ändern.';
   }
 
   @override

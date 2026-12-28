@@ -18378,7 +18378,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name vastaa myös riipuksen painallukseen Omin sijaan.';
+    return '$name vastaa myös riipuksen painallukseen Omin sijaan. Voit muuttaa tämän kohdassa Integraatiot.';
   }
 
   @override

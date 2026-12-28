@@ -18363,7 +18363,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return 'Omi ऐवजी $name तुमच्या पेंडंट बटणालाही प्रतिसाद देईल.';
+    return 'Omi ऐवजी $name तुमच्या पेंडंट बटणालाही प्रतिसाद देईल. तुम्ही हे एकीकरण मध्ये बदलू शकता.';
   }
 
   @override

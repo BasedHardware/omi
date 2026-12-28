@@ -18037,7 +18037,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name 还会代替 Omi 响应你的挂坠按钮。';
+    return '$name 还会代替 Omi 响应你的挂坠按钮。你可以在“集成”中更改。';
   }
 
   @override

@@ -18421,7 +18421,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name antwoordt dan ook op je hangerknop in plaats van Omi.';
+    return '$name antwoordt dan ook op je hangerknop in plaats van Omi. Je kunt dit wijzigen bij Integraties.';
   }
 
   @override

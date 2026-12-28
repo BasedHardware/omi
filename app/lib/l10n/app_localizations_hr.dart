@@ -18413,7 +18413,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name će odgovarati i na gumb tvog privjeska umjesto Omija.';
+    return '$name će odgovarati i na gumb tvog privjeska umjesto Omija. To možeš promijeniti u odjeljku Integracije.';
   }
 
   @override

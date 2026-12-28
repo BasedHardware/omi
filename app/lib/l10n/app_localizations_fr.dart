@@ -18535,7 +18535,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name répondra aussi au bouton de votre pendentif à la place d\'Omi.';
+    return '$name répondra aussi au bouton de votre pendentif à la place d\'Omi. Vous pouvez changer cela dans Intégrations.';
   }
 
   @override

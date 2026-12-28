@@ -18346,7 +18346,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return 'Omi-এর বদলে $name আপনার পেন্ড্যান্ট বোতামেরও উত্তর দেবে।';
+    return 'Omi-এর বদলে $name আপনার পেন্ড্যান্ট বোতামেরও উত্তর দেবে। আপনি এটি ইন্টিগ্রেশনগুলি থেকে বদলাতে পারবেন।';
   }
 
   @override

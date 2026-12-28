@@ -12946,7 +12946,7 @@
     "agentHandoffDeclined": "ಕಳುಹಿಸಲಾಗಿಲ್ಲ. Omi ಇದನ್ನು ತಾನೇ ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ.",
     "agentHandoffEarlierMessages": "ಇತ್ತೀಚಿನ ಚಾಟ್ ಸಂದೇಶಗಳೂ ಜೊತೆಗೆ ಹೋಗುತ್ತವೆ.",
     "agentHandoffAsksOnce": "ಮುಂದಿನ ಬಾರಿ Omi ನೇರವಾಗಿ ಕಳುಹಿಸುತ್ತದೆ, ಅಗತ್ಯವಿದ್ದರೆ ಇತ್ತೀಚಿನ ಸಂದೇಶಗಳೊಂದಿಗೆ.",
-    "agentHandoffTakesButton": "Omi ಬದಲಿಗೆ {name} ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಬಟನ್‌ಗೂ ಪ್ರತಿಕ್ರಿಯಿಸುತ್ತದೆ.",
+    "agentHandoffTakesButton": "Omi ಬದಲಿಗೆ {name} ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಬಟನ್‌ಗೂ ಪ್ರತಿಕ್ರಿಯಿಸುತ್ತದೆ. ಇದನ್ನು ಸಮಾವೇಶದಲ್ಲಿ ಬದಲಾಯಿಸಬಹುದು.",
     "pendantButtonTitle": "ಪೆಂಡೆಂಟ್ ಬಟನ್",
     "pendantButtonOmiDetail": "ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಬಟನ್‌ಗೆ ಪ್ರತಿಕ್ರಿಯಿಸುತ್ತದೆ",
     "pendantButtonPressOnce": "{name} ಜೊತೆ ಮಾತನಾಡಲು ಒಮ್ಮೆ ಒತ್ತಿ",

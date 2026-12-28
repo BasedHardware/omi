@@ -18068,7 +18068,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return 'ペンダントボタンにも、Omiの代わりに$nameが応答します。';
+    return 'ペンダントボタンにも、Omiの代わりに$nameが応答します。「連携」で変更できます。';
   }
 
   @override

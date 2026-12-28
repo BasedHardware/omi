@@ -18443,7 +18443,7 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name ќе одговара и на копчето од вашиот приврзок наместо Omi.';
+    return '$name ќе одговара и на копчето од вашиот приврзок наместо Omi. Тоа може да го смените во Интеграции.';
   }
 
   @override

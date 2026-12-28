@@ -5472,7 +5472,7 @@
     "agentHandoffDeclined": "Non inviato. Omi non può farlo da solo.",
     "agentHandoffEarlierMessages": "Vengono inviati anche i messaggi recenti della chat.",
     "agentHandoffAsksOnce": "La prossima volta Omi invierà subito, con i messaggi recenti se necessario.",
-    "agentHandoffTakesButton": "{name} risponderà anche al pulsante del tuo pendente al posto di Omi.",
+    "agentHandoffTakesButton": "{name} risponderà anche al pulsante del tuo pendente al posto di Omi. Puoi cambiarlo in Integrazioni.",
     "pendantButtonTitle": "Pulsante del pendente",
     "pendantButtonOmiDetail": "Risponde al pulsante del tuo pendente",
     "pendantButtonPressOnce": "Premi una volta per parlare con {name}",

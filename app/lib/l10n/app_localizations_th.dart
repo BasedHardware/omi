@@ -18273,7 +18273,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name จะตอบเมื่อคุณกดปุ่มบนเพนดันต์แทน Omi ด้วย';
+    return '$name จะตอบเมื่อคุณกดปุ่มบนเพนดันต์แทน Omi ด้วย คุณเปลี่ยนได้ในการเชื่อมต่อ';
   }
 
   @override

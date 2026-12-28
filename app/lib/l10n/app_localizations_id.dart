@@ -18387,7 +18387,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name juga akan menjawab tombol liontin Anda, menggantikan Omi.';
+    return '$name juga akan menjawab tombol liontin Anda, menggantikan Omi. Anda dapat mengubahnya di Integrasi.';
   }
 
   @override

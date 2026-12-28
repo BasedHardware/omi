@@ -18345,7 +18345,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return 'Omi की जगह $name आपके पेंडेंट बटन का भी जवाब देगा।';
+    return 'Omi की जगह $name आपके पेंडेंट बटन का भी जवाब देगा। इसे आप एकीकरण में बदल सकते हैं।';
   }
 
   @override

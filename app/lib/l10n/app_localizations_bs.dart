@@ -18393,7 +18393,7 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name će odgovarati i na dugme vašeg medaljona umjesto Omi-ja.';
+    return '$name će odgovarati i na dugme vašeg medaljona umjesto Omi-ja. To možeš promijeniti u odjeljku Integracije.';
   }
 
   @override

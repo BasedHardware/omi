@@ -18465,7 +18465,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name també respondrà al botó del penjoll en lloc d\'Omi.';
+    return '$name també respondrà al botó del penjoll en lloc d\'Omi. Ho podeu canviar a Integracions.';
   }
 
   @override

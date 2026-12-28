@@ -18357,7 +18357,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name bude namiesto Omi odpovedať aj na tlačidlo pendantu.';
+    return '$name bude namiesto Omi odpovedať aj na tlačidlo pendantu. Zmeniť to môžete v časti Integrácie.';
   }
 
   @override

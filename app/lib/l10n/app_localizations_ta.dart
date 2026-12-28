@@ -18517,7 +18517,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return 'Omi-க்குப் பதிலாக $name உங்கள் பெண்டண்ட் பொத்தானுக்கும் பதிலளிக்கும்.';
+    return 'Omi-க்குப் பதிலாக $name உங்கள் பெண்டண்ட் பொத்தானுக்கும் பதிலளிக்கும். இதை ஒருங்கிணைப்புகள் பகுதியில் மாற்றலாம்.';
   }
 
   @override

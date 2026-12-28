@@ -5472,7 +5472,7 @@
     "agentHandoffDeclined": "No s'ha enviat. Omi no ho pot fer tot sol.",
     "agentHandoffEarlierMessages": "També s'envien els missatges recents del xat.",
     "agentHandoffAsksOnce": "La propera vegada Omi ho enviarà directament, amb missatges recents si cal.",
-    "agentHandoffTakesButton": "{name} també respondrà al botó del penjoll en lloc d'Omi.",
+    "agentHandoffTakesButton": "{name} també respondrà al botó del penjoll en lloc d'Omi. Ho podeu canviar a Integracions.",
     "pendantButtonTitle": "Botó del penjoll",
     "pendantButtonOmiDetail": "Respon quan premeu el botó del penjoll",
     "pendantButtonPressOnce": "Prem un cop per parlar amb {name}",

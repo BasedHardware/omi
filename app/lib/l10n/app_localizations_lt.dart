@@ -18393,7 +18393,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name vietoj Omi atsakys ir į jūsų pakabuko mygtuką.';
+    return '$name vietoj Omi atsakys ir į jūsų pakabuko mygtuką. Tai galite pakeisti skiltyje „Integracijos“.';
   }
 
   @override

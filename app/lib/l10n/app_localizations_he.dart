@@ -18216,7 +18216,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name יענה גם לכפתור בתליון שלך במקום Omi.';
+    return '$name יענה גם לכפתור בתליון שלך במקום Omi. אפשר לשנות את זה באינטגרציות.';
   }
 
   @override

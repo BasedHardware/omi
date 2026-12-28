@@ -18418,7 +18418,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name также будет отвечать на кнопку Pendant вместо Omi.';
+    return '$name также будет отвечать на кнопку Pendant вместо Omi. Это можно изменить в разделе «Интеграции».';
   }
 
   @override

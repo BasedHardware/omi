@@ -18460,7 +18460,7 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name risponderà anche al pulsante del tuo pendente al posto di Omi.';
+    return '$name risponderà anche al pulsante del tuo pendente al posto di Omi. Puoi cambiarlo in Integrazioni.';
   }
 
   @override

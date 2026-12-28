@@ -12946,7 +12946,7 @@
     "agentHandoffDeclined": "Није послато. Omi то не може сам да уради.",
     "agentHandoffEarlierMessages": "Шаљу се и недавне поруке из ћаскања.",
     "agentHandoffAsksOnce": "Следећи пут Omi шаље одмах, по потреби са недавним порукама.",
-    "agentHandoffTakesButton": "{name} ће одговарати и на дугме на пенданту уместо Omi-ја.",
+    "agentHandoffTakesButton": "{name} ће одговарати и на дугме на пенданту уместо Omi-ја. То можеш да промениш у одељку Интеграције.",
     "pendantButtonTitle": "Дугме на пенданту",
     "pendantButtonOmiDetail": "Одговара на дугме на пенданту",
     "pendantButtonPressOnce": "Притисни једном за разговор са {name}",

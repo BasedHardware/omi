@@ -5472,7 +5472,7 @@
     "agentHandoffDeclined": "보내지 않았습니다. Omi가 직접 할 수 없는 일입니다.",
     "agentHandoffEarlierMessages": "최근 채팅 메시지도 함께 전송됩니다.",
     "agentHandoffAsksOnce": "다음부터 Omi가 바로 전송하며, 필요하면 최근 메시지도 포함합니다.",
-    "agentHandoffTakesButton": "펜던트 버튼에도 Omi 대신 {name}이(가) 응답합니다.",
+    "agentHandoffTakesButton": "펜던트 버튼에도 Omi 대신 {name}이(가) 응답합니다. 연동에서 변경할 수 있습니다.",
     "pendantButtonTitle": "펜던트 버튼",
     "pendantButtonOmiDetail": "펜던트 버튼에 응답합니다",
     "pendantButtonPressOnce": "한 번 눌러 {name}에게 말하기",

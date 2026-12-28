@@ -18330,7 +18330,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name will also answer your pendant button instead of Omi.';
+    return '$name will also answer your pendant button instead of Omi. You can change that in Integrations.';
   }
 
   @override

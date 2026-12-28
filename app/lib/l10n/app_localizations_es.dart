@@ -18428,7 +18428,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name también responderá al botón de tu colgante en lugar de Omi.';
+    return '$name también responderá al botón de tu colgante en lugar de Omi. Puedes cambiarlo en Integraciones.';
   }
 
   @override

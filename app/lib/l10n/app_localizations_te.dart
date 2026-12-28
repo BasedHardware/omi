@@ -18433,7 +18433,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return 'Omi బదులుగా $name మీ పెండెంట్ బటన్‌కు కూడా స్పందిస్తుంది.';
+    return 'Omi బదులుగా $name మీ పెండెంట్ బటన్‌కు కూడా స్పందిస్తుంది. దీన్ని ఇంటిగ్రేషన్‌లులో మార్చవచ్చు.';
   }
 
   @override

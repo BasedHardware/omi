@@ -18400,7 +18400,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name Omi vietā atbildēs arī uz jūsu piekariņa pogu.';
+    return '$name Omi vietā atbildēs arī uz jūsu piekariņa pogu. To var mainīt sadaļā Integrācijas.';
   }
 
   @override

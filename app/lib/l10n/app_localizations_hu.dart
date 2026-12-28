@@ -18434,7 +18434,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return 'Az Omi helyett $name válaszol a medálgombra is.';
+    return 'Az Omi helyett $name válaszol a medálgombra is. Ezt az Integrációk alatt módosíthatod.';
   }
 
   @override

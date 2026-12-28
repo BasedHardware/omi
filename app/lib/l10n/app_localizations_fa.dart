@@ -18353,7 +18353,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name به‌جای Omi به دکمه آویز شما هم پاسخ می‌دهد.';
+    return '$name به‌جای Omi به دکمه آویز شما هم پاسخ می‌دهد. می‌توانید این را در ادغام‌ها تغییر دهید.';
   }
 
   @override

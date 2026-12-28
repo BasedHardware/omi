@@ -49,6 +49,13 @@
       "description": "The second question is for a person who chose Omi for the pendant button: the card says that a yes gives the button to ChatGPT.",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-button-moved.png",
+      "platform": "mobile-ios",
+      "description": "After that yes: one press of the pendant now talks to ChatGPT, and Undo gives the button back to Omi.",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }

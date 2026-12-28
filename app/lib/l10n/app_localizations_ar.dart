@@ -18247,7 +18247,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return 'سيجيب $name أيضًا عند الضغط على زر قلادتك بدلًا من Omi.';
+    return 'سيجيب $name أيضًا عند الضغط على زر قلادتك بدلًا من Omi. يمكنك تغيير ذلك في التكاملات.';
   }
 
   @override

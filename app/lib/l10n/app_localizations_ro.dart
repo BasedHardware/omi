@@ -18442,7 +18442,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name va răspunde și la butonul pendantului tău în locul Omi.';
+    return '$name va răspunde și la butonul pendantului tău în locul Omi. Poți schimba asta în Integrări.';
   }
 
   @override

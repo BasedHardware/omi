@@ -5472,7 +5472,7 @@
     "agentHandoffDeclined": "Chưa gửi. Omi không thể tự làm việc này.",
     "agentHandoffEarlierMessages": "Các tin nhắn trò chuyện gần đây cũng được gửi kèm.",
     "agentHandoffAsksOnce": "Lần sau Omi sẽ gửi ngay, kèm tin nhắn gần đây nếu cần.",
-    "agentHandoffTakesButton": "{name} cũng sẽ trả lời thay Omi khi bạn nhấn nút trên mặt dây.",
+    "agentHandoffTakesButton": "{name} cũng sẽ trả lời thay Omi khi bạn nhấn nút trên mặt dây. Bạn có thể thay đổi điều này trong Tích hợp.",
     "pendantButtonTitle": "Nút trên mặt dây",
     "pendantButtonOmiDetail": "Trả lời khi bạn nhấn nút trên mặt dây",
     "pendantButtonPressOnce": "Nhấn một lần để nói chuyện với {name}",

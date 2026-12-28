@@ -5472,7 +5472,7 @@
     "agentHandoffDeclined": "Neišsiųsta. Omi pats to padaryti negali.",
     "agentHandoffEarlierMessages": "Kartu siunčiamos ir naujausios pokalbio žinutės.",
     "agentHandoffAsksOnce": "Kitą kartą Omi išsiųs iškart, prireikus su naujausiomis žinutėmis.",
-    "agentHandoffTakesButton": "{name} vietoj Omi atsakys ir į jūsų pakabuko mygtuką.",
+    "agentHandoffTakesButton": "{name} vietoj Omi atsakys ir į jūsų pakabuko mygtuką. Tai galite pakeisti skiltyje „Integracijos“.",
     "pendantButtonTitle": "Pakabuko mygtukas",
     "pendantButtonOmiDetail": "Atsako į jūsų pakabuko mygtuką",
     "pendantButtonPressOnce": "Paspauskite vieną kartą, kad kalbėtumėte su {name}",

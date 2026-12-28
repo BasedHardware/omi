@@ -12946,7 +12946,7 @@
     "agentHandoffDeclined": "Ni poslano. Omi tega ne more narediti sam.",
     "agentHandoffEarlierMessages": "Pošljejo se tudi nedavna sporočila iz klepeta.",
     "agentHandoffAsksOnce": "Naslednjič Omi pošlje takoj, po potrebi z nedavnimi sporočili.",
-    "agentHandoffTakesButton": "{name} bo namesto Omi odgovarjal tudi na gumb na pendantu.",
+    "agentHandoffTakesButton": "{name} bo namesto Omi odgovarjal tudi na gumb na pendantu. To lahko spremeniš v razdelku Integracije.",
     "pendantButtonTitle": "Gumb na pendantu",
     "pendantButtonOmiDetail": "Odgovarja na gumb na pendantu",
     "pendantButtonPressOnce": "Pritisni enkrat za pogovor z {name}",

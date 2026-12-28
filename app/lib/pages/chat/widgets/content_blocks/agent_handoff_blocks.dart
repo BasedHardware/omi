@@ -175,7 +175,8 @@ class _AskAgentBlockState extends State<AskAgentBlock> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await context.read<MessageProvider>().answerHandoff(widget.block, send: send);
+      final tookButton = await context.read<MessageProvider>().answerHandoff(widget.block, send: send);
+      if (tookButton && mounted) _sayButtonMoved();
     } on HandoffNotSentException {
       if (mounted) OmiFeedback.error(context, context.l10n.agentHandoffNotConnected(widget.block.agentName));
     } catch (error) {
@@ -184,6 +185,32 @@ class _AskAgentBlockState extends State<AskAgentBlock> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// One tap on Undo gives the pendant button back to Omi.
+  void _sayButtonMoved() {
+    final chat = context.read<MessageProvider>();
+    // The offer stays on screen when the person scrolls this card away or leaves the chat.
+    final app = Navigator.of(context, rootNavigator: true).context;
+    OmiFeedback.undo(
+      context,
+      context.l10n.pendantButtonPressOnce(widget.block.agentName),
+      icon: Icons.touch_app_outlined,
+      onUndo: () {
+        if (!app.mounted) return;
+        applyOmiSetting<String?>(
+          app,
+          setting: 'pendant_button',
+          previous: widget.block.agentId,
+          next: null,
+          show: (_) {},
+          save: (id) async {
+            await chat.savePendantButton(id);
+            return true;
+          },
+        );
+      },
+    );
   }
 
   @override

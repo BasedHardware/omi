@@ -12946,7 +12946,7 @@
     "agentHandoffDeclined": "לא נשלח. Omi לא יכול לעשות את זה בעצמו.",
     "agentHandoffEarlierMessages": "גם הודעות אחרונות מהצ'אט יישלחו.",
     "agentHandoffAsksOnce": "בפעם הבאה Omi ישלח מיד, עם הודעות אחרונות אם צריך.",
-    "agentHandoffTakesButton": "{name} יענה גם לכפתור בתליון שלך במקום Omi.",
+    "agentHandoffTakesButton": "{name} יענה גם לכפתור בתליון שלך במקום Omi. אפשר לשנות את זה באינטגרציות.",
     "pendantButtonTitle": "כפתור התליון",
     "pendantButtonOmiDetail": "עונה לכפתור בתליון שלך",
     "pendantButtonPressOnce": "לחיצה אחת כדי לדבר עם {name}",

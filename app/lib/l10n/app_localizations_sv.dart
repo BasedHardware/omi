@@ -18382,7 +18382,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name svarar också på Pendant-knappen i stället för Omi.';
+    return '$name svarar också på Pendant-knappen i stället för Omi. Du kan ändra det under Integrationer.';
   }
 
   @override

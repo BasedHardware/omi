@@ -18403,7 +18403,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name також відповідатиме на кнопку вашого кулона замість Omi.';
+    return '$name також відповідатиме на кнопку вашого кулона замість Omi. Це можна змінити в розділі «Інтеграції».';
   }
 
   @override

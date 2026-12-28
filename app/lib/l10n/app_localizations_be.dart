@@ -18397,7 +18397,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name таксама будзе адказваць на кнопку вашага медальёна замест Omi.';
+    return '$name таксама будзе адказваць на кнопку вашага медальёна замест Omi. Гэта можна змяніць у раздзеле «Інтэграцыі».';
   }
 
   @override

@@ -18408,7 +18408,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name juga akan menjawab butang pendant anda menggantikan Omi.';
+    return '$name juga akan menjawab butang pendant anda menggantikan Omi. Anda boleh mengubahnya di Integrasi.';
   }
 
   @override

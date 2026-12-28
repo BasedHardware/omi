@@ -5507,7 +5507,7 @@
     "agentHandoffDeclined": "Non envoyé. Omi ne peut pas le faire lui-même.",
     "agentHandoffEarlierMessages": "Les messages récents du chat sont aussi envoyés.",
     "agentHandoffAsksOnce": "La prochaine fois, Omi enverra directement, avec les messages récents si nécessaire.",
-    "agentHandoffTakesButton": "{name} répondra aussi au bouton de votre pendentif à la place d'Omi.",
+    "agentHandoffTakesButton": "{name} répondra aussi au bouton de votre pendentif à la place d'Omi. Vous pouvez changer cela dans Intégrations.",
     "pendantButtonTitle": "Bouton du pendentif",
     "pendantButtonOmiDetail": "Répond au bouton de votre pendentif",
     "pendantButtonPressOnce": "Appuyez une fois pour parler à {name}",

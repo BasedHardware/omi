@@ -18087,7 +18087,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '펜던트 버튼에도 Omi 대신 $name이(가) 응답합니다.';
+    return '펜던트 버튼에도 Omi 대신 $name이(가) 응답합니다. 연동에서 변경할 수 있습니다.';
   }
 
   @override

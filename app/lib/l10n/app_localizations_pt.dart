@@ -18406,7 +18406,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name também responderá ao botão do seu Pendant no lugar do Omi.';
+    return '$name também responderá ao botão do seu Pendant no lugar do Omi. Você pode mudar isso em Integrações.';
   }
 
   @override

@@ -18363,7 +18363,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name cũng sẽ trả lời thay Omi khi bạn nhấn nút trên mặt dây.';
+    return '$name cũng sẽ trả lời thay Omi khi bạn nhấn nút trên mặt dây. Bạn có thể thay đổi điều này trong Tích hợp.';
   }
 
   @override

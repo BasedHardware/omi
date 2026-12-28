@@ -18360,7 +18360,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name vastab Omi asemel ka teie ripatsi nupule.';
+    return '$name vastab Omi asemel ka teie ripatsi nupule. Seda saab muuta jaotises Integratsioonid.';
   }
 
   @override

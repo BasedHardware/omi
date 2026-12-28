@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/agent_delivery.dart';
+import 'package:omi/backend/schema/lead_agent.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/pages/chat/widgets/ai_message.dart';
@@ -14,6 +15,7 @@ import 'package:omi/pages/chat/widgets/message_action_bar.dart';
 import 'package:omi/pages/chat/widgets/user_message.dart';
 import 'package:omi/pages/settings/integrations_page.dart';
 import 'package:omi/providers/message_provider.dart';
+import 'package:omi/services/agent_connect/lead_agent_state.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 import '../../helpers/render_shells.dart';
@@ -97,7 +99,7 @@ ServerMessage _question(String forId, String task, {bool followUp = false, bool 
     });
 
 const _recentToo = 'Recent chat messages are sent too.';
-const _button = 'ChatGPT will also answer your pendant button instead of Omi.';
+const _button = 'ChatGPT will also answer your pendant button instead of Omi. You can change that in Integrations.';
 const _nextTime = 'Next time Omi sends right away, with recent messages if needed.';
 
 AgentDelivery _delivery(AgentDeliveryState state, {String name = 'ChatGPT'}) =>
@@ -108,7 +110,7 @@ void main() {
   setUp(() async {
     PlatformManager.initializeForLocalHarness();
     Env.overrideApiBaseUrl('http://127.0.0.1:9/');
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': 'u1'});
     await SharedPreferencesUtil.init();
   });
   tearDown(Env.clearApiBaseUrlOverrideForTesting);
@@ -219,7 +221,7 @@ void main() {
         ..handoffAnswerer = (id, {required agentId, required send}) async {
           answers.add((id, agentId, send));
           await Future<void>.delayed(const Duration(milliseconds: 200));
-          return send ? _delivery(AgentDeliveryState.delivered) : null;
+          return (delivery: send ? _delivery(AgentDeliveryState.delivered) : null, tookButton: false);
         };
       await pump(
         tester,
@@ -269,6 +271,48 @@ void main() {
     await captureRenderFrame(tester, 'question-takes-button');
     await close(tester);
   });
+
+  test('the answer to a yes says whether the agent got the button', () {
+    const sent = {'routed_to_agent_key_id': _chatGpt, 'routed_to_agent_name': 'ChatGPT', 'delivery_status': 'pending'};
+    expect(handoffAnswerFromJson({...sent, 'took_button': true}).tookButton, isTrue);
+    final (:delivery, :tookButton) = handoffAnswerFromJson(sent);
+    expect((delivery?.agentId, tookButton), (_chatGpt, false));
+    expect(handoffAnswerFromJson(null), (delivery: null, tookButton: false));
+  });
+
+  for (final tookButton in [true, false]) {
+    testWidgets('after a yes the chat says who has the button, and Undo gives it back ($tookButton)', (tester) async {
+      final saved = <String?>[];
+      final provider = MessageProvider()
+        ..handoffAnswerer = ((_, {required agentId, required send}) async =>
+            (delivery: _delivery(AgentDeliveryState.delivered), tookButton: tookButton))
+        ..buttonSaver = (id) async {
+          saved.add(id);
+          if (saved.length == 1) throw Exception('offline');
+          return LeadAgentStatus(leadAgentKeyId: id);
+        };
+      await pump(tester, [_question('m1', 'Book a table', takesButton: true)], provider: provider);
+      await tester.tap(find.text('Send'));
+      await settleRenderFrames(tester);
+      expect(find.text('Sent to ChatGPT'), findsOneWidget);
+      expect(find.text('Press once to talk to ChatGPT'), tookButton ? findsOneWidget : findsNothing);
+      expect(LeadAgentState.instance.isActive, tookButton, reason: 'the next press asks the phone');
+      if (tookButton) {
+        await captureRenderFrame(tester, 'button-moved');
+        provider.messages = []; // The card is gone, the offer is not.
+        provider.notifyListeners();
+        await tester.pump();
+        await tester.tap(find.text('Undo'));
+        await settleRenderFrames(tester);
+        await tester.tap(find.text('Try Again'));
+        await settleRenderFrames(tester);
+        expect(saved, [null, null]);
+        expect(LeadAgentState.instance.isActive, isFalse);
+      }
+      await close(tester);
+      await tester.pump(const Duration(seconds: 10));
+    });
+  }
 
   testWidgets('answers from before stay after the chat was loaded again', (tester) async {
     await pump(tester, [

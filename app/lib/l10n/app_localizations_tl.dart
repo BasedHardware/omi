@@ -18519,7 +18519,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return 'Si $name na rin ang sasagot sa button ng iyong pendant sa halip na si Omi.';
+    return 'Si $name na rin ang sasagot sa button ng iyong pendant sa halip na si Omi. Mababago mo ito sa Mga Integration.';
   }
 
   @override

@@ -18387,7 +18387,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return '$name bo namesto Omi odgovarjal tudi na gumb na pendantu.';
+    return '$name bo namesto Omi odgovarjal tudi na gumb na pendantu. To lahko spremeniš v razdelku Integracije.';
   }
 
   @override

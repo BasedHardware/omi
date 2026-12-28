@@ -9,8 +9,12 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/backend/http/api/mcp_api.dart';
 import 'package:omi/backend/schema/agent_delivery.dart';
 import 'package:omi/backend/schema/chat_content_block.dart';
+import 'package:omi/backend/schema/lead_agent.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/providers/chat_history_state.dart';
+import 'package:omi/services/agent_connect/agent_connections.dart';
+import 'package:omi/services/agent_connect/lead_agent_state.dart';
+import 'package:omi/services/auth/signed_in_account.dart';
 import 'package:omi/utils/logger.dart';
 
 /// What became of the requests in this chat that went to an agent.
@@ -35,7 +39,10 @@ mixin AgentHandoffState on ChatHistoryState {
   Future<AgentDelivery?> Function(String messageId)? handoffRetrier;
 
   @visibleForTesting
-  Future<AgentDelivery?> Function(String messageId, {required String agentId, required bool send})? handoffAnswerer;
+  Future<HandoffAnswer> Function(String messageId, {required String agentId, required bool send})? handoffAnswerer;
+
+  @visibleForTesting
+  Future<LeadAgentStatus> Function(String? agentId)? buttonSaver;
 
   /// Where the person's message [messageId] stands with its agent. Null when it is not known here: a typed message
   /// has the server's id only once the chat was loaded again.
@@ -77,19 +84,27 @@ mixin AgentHandoffState on ChatHistoryState {
     return true;
   }
 
-  /// The person's answer to [question]. Throws when it did not reach Omi, or when there is nothing to send any more.
-  Future<void> answerHandoff(AskAgentContentBlock question, {required bool send}) async {
+  /// The person's answer to [question]. Resolves whether the agent got the pendant button that Omi had. Throws when
+  /// it did not reach Omi, or when there is nothing to send any more.
+  Future<bool> answerHandoff(AskAgentContentBlock question, {required bool send}) async {
     final messageId = question.messageId;
-    final delivery = await (handoffAnswerer ?? McpApi.answerHandoff)(messageId, agentId: question.agentId, send: send);
-    if (_handoffsDisposed) return;
+    final account = SignedInAccount();
+    final answer = await (handoffAnswerer ?? McpApi.answerHandoff)(messageId, agentId: question.agentId, send: send);
+    // The next press asks the phone who has the button.
+    if (answer.tookButton) LeadAgentState.instance.record(question.agentId, uid: account.uid);
+    if (_handoffsDisposed) return answer.tookButton;
     if (!send) {
       _declined.add(messageId);
       notifyListeners();
-      return;
+      return false;
     }
-    recordDelivery(messageId, delivery);
-    if (delivery?.state == AgentDeliveryState.queued) followHandoff(messageId);
+    recordDelivery(messageId, answer.delivery);
+    if (answer.delivery?.state == AgentDeliveryState.queued) followHandoff(messageId);
+    return answer.tookButton;
   }
+
+  /// Gives the pendant button to the agent [id] names, or back to Omi.
+  Future<void> savePendantButton(String? id) => AgentConnectService(saveLeadAgent: buttonSaver).setLeadAgent(id);
 
   /// Looks again until the request in [messageId] arrived or failed and the chat says so, for about two minutes.
   void followHandoff(String messageId) {

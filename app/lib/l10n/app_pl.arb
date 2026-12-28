@@ -5507,7 +5507,7 @@
     "agentHandoffDeclined": "Nie wysłano. Omi nie może zrobić tego samodzielnie.",
     "agentHandoffEarlierMessages": "Wysyłane są też ostatnie wiadomości z czatu.",
     "agentHandoffAsksOnce": "Następnym razem Omi wyśle od razu, w razie potrzeby z ostatnimi wiadomościami.",
-    "agentHandoffTakesButton": "{name} będzie też odpowiadać na przycisk pendantu zamiast Omi.",
+    "agentHandoffTakesButton": "{name} będzie też odpowiadać na przycisk pendantu zamiast Omi. Możesz to zmienić w sekcji Integracje.",
     "pendantButtonTitle": "Przycisk pendantu",
     "pendantButtonOmiDetail": "Odpowiada po naciśnięciu przycisku pendantu",
     "pendantButtonPressOnce": "Naciśnij raz, aby porozmawiać z {name}",

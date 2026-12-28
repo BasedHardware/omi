@@ -5507,7 +5507,7 @@
     "agentHandoffDeclined": "Não enviado. O Omi não consegue fazer isso sozinho.",
     "agentHandoffEarlierMessages": "As mensagens recentes do chat também são enviadas.",
     "agentHandoffAsksOnce": "Da próxima vez, o Omi envia direto, com mensagens recentes se necessário.",
-    "agentHandoffTakesButton": "{name} também responderá ao botão do seu Pendant no lugar do Omi.",
+    "agentHandoffTakesButton": "{name} também responderá ao botão do seu Pendant no lugar do Omi. Você pode mudar isso em Integrações.",
     "pendantButtonTitle": "Botão do Pendant",
     "pendantButtonOmiDetail": "Responde ao botão do seu Pendant",
     "pendantButtonPressOnce": "Pressione uma vez para falar com {name}",

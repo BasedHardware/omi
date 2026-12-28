@@ -18375,7 +18375,7 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String agentHandoffTakesButton(String name) {
-    return 'Omi کی جگہ $name آپ کے پینڈنٹ کے بٹن کا بھی جواب دے گا۔';
+    return 'Omi کی جگہ $name آپ کے پینڈنٹ کے بٹن کا بھی جواب دے گا۔ آپ اسے انضمام میں تبدیل کر سکتے ہیں۔';
   }
 
   @override
