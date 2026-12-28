@@ -37,19 +37,23 @@ a percentage rollout can refuse. It counts uploads, not accounts, and retries co
   A consumed, expired or missing grant cannot fund a request. Redelivery,
   renewal failure, another invoice and calendar changes never extend it.
 - A Free account's first pendant pairing funds one seven-day window (R-20261223-01).
-  It starts at the stored `users/{uid}.first_device_paired_at`, which the pairing
-  transaction writes once and later pairings never move. Expiry is exclusive.
-  A missing or malformed value funds nothing. There is no new field, write or
-  migration. The window answers before the 48-hour grace and support credit. Credit is derived from the
-  month's usage total, so seconds transcribed in the window still count against a
-  grant the account already holds once the window ends.
+  Ring sync writes `users/{uid}.first_device_paired_at` once and may arrive late.
+  Expiry is exclusive. An expired stamp or Omi pendant use at least seven days ago
+  closes the window even with a newer stamp. Otherwise a live stamp or recent use
+  funds it. No backfill or write occurs. Use means a non-quarantined conversation
+  created with source `omi` or legacy `friend`. Limitless imports cannot establish
+  Omi pairing. Missing evidence or uncertain history makes the percentage upload
+  gate fall through to monthly admission. Shadow sampling stays stamp-only.
+  The window answers before the 48-hour grace and support credit. Credit is derived
+  from monthly usage, including seconds transcribed in the window.
   The window also covers percentage users outside the upload gate: they keep
   monthly credits, and only when those run out does the resolver read the pairing
-  time and answer `first_pairing_window`. That is one projected read per resolve
-  for an enrolled, exhausted Free account, with or without support credit, and none
-  for anyone else.
+  time and answer `first_pairing_window`. The enrolled, exhausted Free path reads
+  the user projection and at most two indexed one-row projections of creation time
+  and quarantine markers. An expired stamp needs no query. Otherwise check for use
+  through the cutoff, then through now only if neither stamp nor older use exists.
   `transcription_allowance.pairing_cloud_window_ends_at` (Unix seconds) tells the
-  app when it ends or ended. It is omitted for paid and BYOK accounts, accounts with
+  app the stamp-based end, which may be late. History is admission-only. It is omitted for paid and BYOK accounts, accounts with
   no recorded pairing, and accounts the policy does not cover, so no client
   announces an ending that will not happen.
 - BYOK requires enrollment and the request's provider key. It cannot fund an

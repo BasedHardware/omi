@@ -529,3 +529,65 @@ def test_a_live_grace_never_hides_the_window_from_the_upload_gate(monkeypatch, p
     assert resolve_at(started, used=0, enforce=True).reason == 'first_pairing_window'
     assert resolve_at(WINDOW_END, used=0, enforce=True).reason == 'trial_charge_declined'
     assert resolve_at(WINDOW_END, used=0, enforce=False).reason == 'plan_within_allowance'
+
+
+@pytest.mark.parametrize(
+    'stamp,history,reason,reads',
+    [
+        (None, [PAIRED + 1], 'first_pairing_window', 2),
+        (None, [PAIRED - 1, WINDOW_END], 'plan_allowance_exhausted', 1),
+        (WINDOW_END - 1, [PAIRED], 'plan_allowance_exhausted', 1),
+        (PAIRED, [WINDOW_END], 'plan_allowance_exhausted', 0),
+        (PAIRED + 1, [], 'first_pairing_window', 1),
+        (None, [], 'allowance_unavailable', 2),
+        (None, None, 'allowance_unavailable', 1),
+    ],
+)
+def test_percent_upload_uses_pendant_history(sub, monkeypatch, stamp, history, reason, reads):
+    from datetime import datetime, timezone
+
+    funding = sub.cloud_admission_grace.read_funding
+    _situate(monkeypatch, sub, plan=PlanType.basic, used_seconds=BASIC_CAP)
+    _enroll(monkeypatch, 'percent')
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', funding)
+    monkeypatch.setattr(sub.time, 'time', lambda: WINDOW_END)
+    client = MagicMock()
+    user = client.collection.return_value.document.return_value
+    user.get.return_value.to_dict.return_value = {'first_device_paired_at': stamp}
+    query = user.collection.return_value
+    for method in (query.where, query.order_by, query.limit, query.select):
+        method.return_value = query
+
+    def get():
+        source, cutoff = [call.kwargs['filter'] for call in query.where.call_args_list[-2:]]
+        assert (source.field_path, source.op_string, source.value) == ('source', 'in', ['omi', 'friend'])
+        assert (cutoff.field_path, cutoff.op_string) == ('created_at', '<=')
+        if history is None:
+            raise RuntimeError('history unavailable')
+        matching = [ts for ts in history if ts <= cutoff.value.timestamp()]
+        if not matching:
+            return []
+        row = MagicMock()
+        row.to_dict.return_value = {'created_at': datetime.fromtimestamp(max(matching), timezone.utc)}
+        return [row]
+
+    query.get.side_effect = get
+    answer = sub.resolve_transcription_allowance('uid', enforce=True, firestore_client=client)
+    assert answer.reason == reason
+    assert query.get.call_count == reads
+    if reads:
+        user.collection.assert_called_with('conversations')
+        query.limit.assert_called_with(1)
+        query.select.assert_called_with(['created_at', 'pre_pairing_quarantined', 'home_hidden_reason'])
+
+
+@pytest.mark.parametrize('paid,byok', [(True, False), (False, True)])
+def test_percent_paid_and_byok_skip_history(sub, monkeypatch, paid, byok):
+    _situate(
+        monkeypatch, sub, plan=PlanType.unlimited if paid else PlanType.basic, byok_enrolled=byok, byok_header=byok
+    )
+    _enroll(monkeypatch, 'percent')
+    read = MagicMock()
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', read)
+    assert sub.resolve_transcription_allowance('uid', enforce=True).managed
+    read.assert_not_called()

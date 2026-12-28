@@ -1575,7 +1575,10 @@ def _funding_facts(
         read_credit = credit_enabled and support_credit is credits.UNREAD
         if shadow_data is None:
             raw, stored, first_paired_at = cloud_admission_grace.read_funding(
-                uid, include_credit=read_credit, firestore_client=firestore_client
+                uid,
+                include_credit=read_credit,
+                firestore_client=firestore_client,
+                window=(now - FIRST_PAIRING_WINDOW_SECONDS, now),
             )
         else:
             raw, stored = shadow_data.get(cloud_admission_grace.FIELD), shadow_data.get(credits.FIELD)
@@ -1586,6 +1589,13 @@ def _funding_facts(
         grace = Grace(**raw) if raw is not None else None
         if grace and grace.live(now):
             return Facts(now, grace=grace), None
+        if (
+            first_paired_at is None
+            and shadow_data is None
+            and cloud_admission_upload_scope(uid, phone_first=True) == 'percent'
+        ):
+            # Sync falls through to monthly admission when the canary cannot establish first use.
+            return Facts(now, unavailable=True), 0
         if read_credit:
             support_credit = stored
 
@@ -1642,14 +1652,17 @@ def pairing_cloud_window_ends_at(uid: str, subscription: Any, first_paired_at: O
 def _percentage_pairing_window(uid, subscription, now, firestore_client, *, credit_funded) -> bool:
     """Whether the window funds a percentage user whose monthly credits just ran out.
 
-    They keep monthly credits outside the upload gate, so this one read happens only at exhaustion. A failed
+    They keep monthly credits outside the upload gate, so the history check happens only at exhaustion. A failed
     read keeps a support-credit answer; with nothing else funding the user it is transient, never a denial.
     """
     if is_paid_plan(subscription.plan) or cloud_admission_upload_scope(uid, phone_first=True) is None:
         return False
     try:
         _, _, first_paired_at = cloud_admission_grace.read_funding(
-            uid, include_credit=False, firestore_client=firestore_client
+            uid,
+            include_credit=False,
+            firestore_client=firestore_client,
+            window=(now - FIRST_PAIRING_WINDOW_SECONDS, now),
         )
     except Exception:
         if credit_funded:

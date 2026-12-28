@@ -509,6 +509,21 @@ _add(DriverEntry("utils.support.dsar_export._require_audio_clearance", base={"ui
 _add(DriverEntry('database._client.get_users_uid'))
 _add(
     DriverEntry(
+        'database.cloud_admission_grace.read_funding',
+        base={'uid': UID, 'include_credit': False},
+        domains={'window': [None, (1700000000, 1700604800)]},
+        setup=_seed(f'users/{UID}', {'plan': 'basic'}),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.cloud_admission_grace.pendant_use_by',
+        ('database.cloud_admission_grace.read_funding',),
+        'Missing stamp exercises both bounded history probes.',
+    )
+)
+_add(
+    DriverEntry(
         'database.transcript_multipart.parts_for_removal',
         base={
             'transaction': ref_transaction(),
