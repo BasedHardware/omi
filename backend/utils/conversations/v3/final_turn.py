@@ -3,6 +3,7 @@
 from math import isfinite
 
 from utils.batch_pipeline.record_upload_lines import landed_units
+from utils.conversations.v3 import quality_guards
 from utils.conversations.v3.receipt_copy import ANCHOR
 from utils.sync.capture_end import units_landed
 
@@ -50,7 +51,7 @@ def _timed(line):
     )
 
 
-def already_shown(card, recording, stored, incoming):
+def already_shown(card, recording, stored, incoming, guarded=True):
     """Compare a whole phone session on one retained card. Never map speaker labels across scopes."""
     try:
         if (
@@ -92,14 +93,13 @@ def already_shown(card, recording, stored, incoming):
             or not _timed(incoming)
         ):
             return False
-        final_person = _person(incoming)
+        people = {_person(incoming)}
         end = 0
         heard = []
         for line in stored:
             if not _timed(line) or line['start'] < end or line.get('deleted') or line.get('hidden'):
                 return False
-            if final_person and _person(line) and _person(line) != final_person:
-                return False
+            people.add(_person(line))
             left, end = line['start'], line['end']
             overlap = min(end, incoming['end']) - max(left, incoming['start'])
             if overlap < 0.9 * (end - left):
@@ -108,6 +108,8 @@ def already_shown(card, recording, stored, incoming):
             if not any(map(_has_word, words)):
                 return False
             heard.extend(words)
+        if len(people - {None, ''}) > 1:
+            return False
         final = _words(incoming)
         if sum(map(_has_word, heard)) < ANCHOR or len(heard) != len(final):
             return False
@@ -116,6 +118,13 @@ def already_shown(card, recording, stored, incoming):
             if not _same_piece(old, new, previous):
                 return False
             previous = old
+        if guarded:
+            # A trim or removal could leave the final turn as the only copy of those words.
+            projected, _ = quality_guards.project_segments(
+                stored, language=recording.get('language'), resolution=card.get('speaker_resolution')
+            )
+            if projected != card['transcript_segments']:
+                return False
     except (KeyError, TypeError, AttributeError, ValueError, OverflowError):
         return False
     # A concurrent change to the source invalidates this decision, even when only speech moved.

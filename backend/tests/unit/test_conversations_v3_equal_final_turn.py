@@ -622,3 +622,126 @@ def test_case_decision_uses_previous_piece_across_the_join(prev, first, other, m
     row, card = versions([(0, 14.9, 4), (15.1, 30, 5)], 20, 0.1, prefix + [first] + suffix, prefix + [other] + suffix)
     incoming = dict(row['transcript_segments'][0], start=0.1, end=29.86)
     assert final_turn.already_shown(card, row, card['transcript_segments'], incoming) is matched
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'case,expected', [('filtered', 47), ('fast', 24), ('manual', 24), ('off', 24), ('two_people', 48)]
+)
+async def test_final_turn_survives_phone_projection(strict, monkeypatch, case, expected):
+    prefix = 'Please check the next instruction very carefully before acting on this request because the manager left a message for us about the invoice'.split()
+    instruction = '不要付款'
+    speech = [*prefix, instruction]
+    start = 28 if case == 'fast' else 27
+    row, prior = versions([(0, 12, 10), (12.1, start - 0.1, len(prefix) - 10), (start, 30, 1)], 20, 0.1, speech, speech)
+    first, _, last = prior['transcript_segments']
+    (final,) = row['transcript_segments']
+    last.update(person_id='second', speaker_label_source='auto', speaker_identity_status='not_user')
+    if case in ('manual', 'two_people'):
+        last.update(speaker_label_source='manual')
+    if case == 'two_people':
+        first.update(person_id='first', speaker_label_source='manual')
+    else:
+        final.update(person_id='second', speaker_identity_status='not_user')
+    if case == 'off':
+        monkeypatch.setenv('CONVERSATIONS_V3_QUALITY_GUARDS', 'off')
+    row.update(language='en', source='omi', v3_pending=True, v3_pending_since=END + timedelta(seconds=20))
+    prior.update(language='en', source='omi', v3_notes_written=True, tile_state='done')
+    monkeypatch.setattr(store.conversations, '_prepare_conversation_for_write', REAL_PREPARE)
+    loader = production_loader(strict, monkeypatch)
+    for data in (row, prior):
+        strict.rows[path(data['id'])] = REAL_PREPARE(
+            {k: deepcopy(v) for k, v in data.items() if not k.startswith('_v3_')}, UID, 'standard', allow_offload=False
+        )
+    for turn in range(3):
+        strict.rows[path(row['id'])]['v3_pending'] = True
+        await reconcile_at(strict, monkeypatch, END + timedelta(minutes=10 + turn), loader=loader)
+        (saved,) = derived(strict)
+        lines = decoded(saved)
+        assert any(instruction in s['text'] and s.get('person_id') == 'second' for s in lines)
+        assert sum(len(s['text'].split()) for s in lines) == expected
+        assert (final['id'] in {s['id'] for s in lines}) == (case in ('filtered', 'two_people'))
+        if case == 'filtered':
+            assert not saved.get('summary_covers_through')
+            assert saved.get('v3_process_pending')
+        if case == 'two_people':
+            assert {s.get('person_id') for s in lines if s.get('person_id')} == {'first', 'second'}
+
+
+@pytest.mark.parametrize('field,value', [('text', 'shortened'), ('id', 'other'), ('person_id', 'other'), ('end', 2)])
+def test_same_line_count_after_projection_is_not_enough(monkeypatch, field, value):
+    row, card = versions()
+    original = card['transcript_segments']
+
+    def project(lines, **kwargs):
+        if lines == original:
+            return [dict(lines[0], **{field: value}), lines[1]], 1
+        return lines, 0
+
+    monkeypatch.setattr(planner.quality_guards, 'project_segments', project)
+    result = build(row, card)
+    assert len(words(result)) == 134
+    assert '_v3_exact_capture_input' not in row
+
+
+@pytest.mark.parametrize(
+    'first,second,final,expected',
+    [
+        ({'person_id': 'one'}, {}, {'person_id': 'two'}, 134),
+        ({'is_user': True}, {}, {'person_id': 'two'}, 134),
+        ({'person_id': 'one'}, {'person_id': 'two'}, {}, 134),
+        ({'is_user': True}, {'person_id': 'two'}, {}, 134),
+        ({'person_id': 'one'}, {'person_id': 'two'}, {'person_id': 'two'}, 134),
+        ({'person_id': 'one'}, {'person_id': 'one'}, {}, 67),
+        ({'is_user': True}, {'is_user': True}, {'is_user': True}, 67),
+    ],
+)
+def test_all_known_speakers_must_agree(first, second, final, expected):
+    row, card = versions()
+    a, b = card['transcript_segments']
+    a.update(first)
+    b.update(second)
+    row['transcript_segments'][0].update(final)
+    assert len(words(build(row, card))) == expected
+
+
+@pytest.mark.parametrize(
+    'left,right,match',
+    [
+        ('K', 'k', False),
+        ('k', 'K', False),
+        ('Été', 'été', True),
+        ('a4 m', 'a4 M', False),
+        ('x² m', 'x² M', False),
+        ('Ⅲ m', 'Ⅲ M', True),
+        ('aBc', 'ABc', False),
+        ('hello', 'hello:', False),
+        ('5', '5?', False),
+        ('ab', 'a/b', False),
+        ('seven', 'other', False),
+        ('1', '1', True),
+    ],
+)
+def test_penultimate_piece_and_its_context(left, right, match):
+    prefix = 'one two three four five six'.split()
+    phone = [*prefix, *left.split(), 'eight']
+    final = [*prefix, *right.split(), 'eight']
+    row, card = versions([(0, 14.9, 4), (15.1, 30, len(phone) - 4)], 20, 0.1, phone, final)
+    incoming = dict(row['transcript_segments'][0], start=0.1, end=29.86)
+    assert final_turn.already_shown(card, row, card['transcript_segments'], incoming) is match
+
+
+@pytest.mark.parametrize('change', ['source', 'filtered', 'projection'])
+@pytest.mark.parametrize('guarded', [False, True])
+def test_exact_projection_input_is_required(change, guarded):
+    row, card = versions()
+    stored = card['transcript_segments']
+    incoming = dict(row['transcript_segments'][0], start=0.745, end=30.505)
+    if change == 'source':
+        row['transcript_segments'][0]['text'] = 'other'
+    if change == 'filtered':
+        card['transcript_segments'] = [*stored, dict(stored[-1], id='other')]
+    if change == 'projection':
+        row['record_projection_revision'] = 2
+        row['record_landed_units']['revision'] = 2
+    assert not final_turn.already_shown(card, row, stored, incoming, guarded)

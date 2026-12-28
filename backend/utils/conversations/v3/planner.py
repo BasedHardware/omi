@@ -922,6 +922,7 @@ def build(
                         'recording_file_id': af['id'],
                     }
                 )
+    phone_candidate = None
     if existing is not None and retained:
         # Finished copies own user edits and mixed-source merge speech. Append
         # new recorded lines rather than rebuilding away those edits/windows.
@@ -933,8 +934,8 @@ def build(
                 old['start'] = float(old.get('start') or 0) + shift
                 if old.get('end') is not None:
                     old['end'] = float(old['end']) + shift
-        if len(lines) == len(segments) == 1 and final_turn.already_shown(existing, first, old_segments, segments[0]):
-            segments = []
+        if len(lines) == len(segments) == 1:
+            phone_candidate = old_segments, segments[0]
         on_row = append_dedupe(old_segments, lines, recordings)
         segments = old_segments + [segment for segment, line in zip(segments, shown) if not on_row(segment, line)]
         segments.sort(key=lambda s: s['start'])
@@ -1011,7 +1012,10 @@ def build(
         )
     )
     outline_kind = window.get('outline_kind', window['kind'])
-    if quality_guards_enabled():
+    guarded = quality_guards_enabled()
+    if phone_candidate and final_turn.already_shown(existing, first, *phone_candidate, guarded):
+        segments = phone_candidate[0]
+    elif guarded:
         # Non-owner loops and cross-speaker echoes are stored once, script islands left out; recordings never change.
         segments, _ = quality_guards.project_segments(
             segments, language=first.get('language'), resolution=prior.get('speaker_resolution')

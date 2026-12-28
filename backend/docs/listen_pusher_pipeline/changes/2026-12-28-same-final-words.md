@@ -3,15 +3,21 @@
 A finished manual card can receive one final turn from its only recording after it has stored
 the phone transcript. The planner checks the first sealed projection only, at content revision
 two and projection revision one. At least two ordered phone lines and eight words are required.
-Each line must have at least 90% of its duration inside the turn. A word here is a whitespace
-piece containing a letter or number. Standalone symbols participate in comparison too.
+The card start must stay fixed. Each line must have at least 90% of its duration inside the turn.
+A word here is a whitespace piece containing a letter or number. Standalone symbols also count
+for equality.
 
 The planner compares the original text before edits, joining phone lines with a space. All
 whitespace pieces must match in order and count. One final period, comma, question mark or
 exclamation mark directly after a letter may differ. A reversible first-letter case change is
 allowed unless the previous piece contains a digit or the rest of the piece contains a capital.
 This can still equate a name and a common word such as May and may. No Unicode normalization
-is applied. A conflict between known people uses the ordinary append rules.
+is applied. Two distinct known people across the phone lines and the final turn keep the
+ordinary append rules, even if the final speaker is unknown.
+
+The planner runs the card's quality filters on the matching phone lines before accepting them.
+If the filters change or remove any line, the planner filters the ordinary append result instead.
+This keeps the complete final turn available when a short instruction would otherwise disappear.
 
 Matching keeps the phone timestamps, speaker assignments, edits, IDs and references. A voice
 recognized only by the final pass does not appear on the card. Audio placement and claims still
