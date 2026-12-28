@@ -372,12 +372,12 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('Connect an Agent opens Integrations, and the request that went out then takes its place',
+  testWidgets('Connect an Agent opens Integrations, and the question about the request then takes its place',
       (tester) async {
     final provider = MessageProvider()
       ..legacyMessagesLoader = (({appId, dropdownSelected = false}) async => [
-            _asked('m1', 'Book a table', agentId: _chatGpt, agent: 'ChatGPT', status: 'delivered'),
-            _line('m1', 'Book a table'),
+            _asked('m1', 'Book a table'),
+            _question('m1', 'Book a table'),
           ]);
     await pump(tester, [_asked('m1', 'Book a table'), _connect('m1')..id = 'other'], provider: provider);
     await tester.tap(find.byKey(const Key('chat-block-connectAgent-connect_m1')));
@@ -388,7 +388,8 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     await settleRenderFrames(tester);
     expect(find.text('Connect an Agent'), findsNothing);
-    expect(find.text('Sent to ChatGPT'), findsOneWidget);
+    expect(find.text('Send this to ChatGPT?'), findsOneWidget);
+    expect(find.text('Send'), findsOneWidget);
     await close(tester);
   });
 }

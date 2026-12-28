@@ -266,7 +266,7 @@ class _AskAgentBlockState extends State<AskAgentBlock> {
   }
 }
 
-/// Under "Connect an agent and I'll pass this on". Gone once an agent has the request.
+/// Under "Connect an agent and I'll pass this on". Gone once the chat asks whether to send the request.
 class ConnectAgentBlock extends StatelessWidget {
   const ConnectAgentBlock({super.key, required this.block});
 
@@ -275,7 +275,7 @@ class ConnectAgentBlock extends StatelessWidget {
   Future<void> _connect(BuildContext context) async {
     final chat = context.read<MessageProvider>();
     await routeToPage(context, const IntegrationsPage());
-    // Omi's server passes the request on by itself; the chat only has to show that.
+    // For the agent that was just connected Omi adds "Send this to ChatGPT?"; the chat only has to show that.
     chat.followHandoff(block.messageId);
   }
 
