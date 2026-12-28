@@ -3,8 +3,6 @@
 # CVE-fix closure floats as required. Unrelated heavy deps pinned to
 # their original versions to avoid unnecessary major churn (redis,
 # websockets, starlette, protobuf, psutil, posthog, fastapi, uvicorn).
-# openai bumped 1.x->2.x + langchain-openai->1.1.14 (#7327): closes the
-# langchain-openai SSRF advisory; openai 2.x retains all API surfaces in use.
 ./omi-plugin-sdk
 aiohappyeyeballs==2.6.1
 aiohttp==3.14.4
@@ -73,7 +71,6 @@ ipywidgets==8.1.8
 isoduration==20.11.0
 jedi==0.20.0
 jinja2==3.1.6
-jiter==0.15.0
 joblib==1.5.3
 json5==0.14.0
 jsonpatch==1.33
@@ -97,7 +94,6 @@ langchain-classic==1.0.7
 langchain-community==0.4.1
 langchain-core==1.4.0
 langchain-groq==1.1.2
-langchain-openai==1.1.14
 langchain-protocol==0.0.15
 langchain-text-splitters==1.1.2
 langgraph==1.2.0
@@ -123,7 +119,6 @@ nest-asyncio==1.6.0
 notebook==7.6.3
 notebook-shim==0.2.4
 numpy==2.4.6
-openai==2.38.0
 opencv-python==4.13.0.92
 orjson==3.11.9
 ormsgpack==1.12.2
@@ -185,7 +180,6 @@ synchronicity==0.12.2
 tenacity==9.1.4
 termcolor==3.3.0
 terminado==0.18.1
-tiktoken==0.13.0
 tinycss2==1.4.0
 toml==0.10.2
 tomli==2.4.1

@@ -23,10 +23,9 @@ MONOLITH = PLUGINS / "main.py"
 
 SDK_BANNED_IMPORTS = frozenset({"fastapi", "starlette", "requests"})
 
-# Every app registration in plugins/main.py as of 2026-12-18: 6 routers, root, /health, one static mount.
+# Every app registration in plugins/main.py: 5 routers, root, /health, one static mount.
 MONOLITH_REGISTRATIONS = frozenset(
     {
-        "include_router(basic_conversation_created_router.router)",
         "include_router(oauth_conversation_created_router.router)",
         "include_router(zapier_conversation_created_router.router)",
         "include_router(multion_router.router)",

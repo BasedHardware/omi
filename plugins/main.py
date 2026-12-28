@@ -2,7 +2,6 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from _multion import router as multion_router
-from basic import conversation_created as basic_conversation_created_router
 from oauth import conversation_created as oauth_conversation_created_router
 from zapier import conversation_created as zapier_conversation_created_router
 from subscription import main as subscription_router
@@ -35,7 +34,6 @@ async def root():
     }
 
 
-app.include_router(basic_conversation_created_router.router)
 app.include_router(oauth_conversation_created_router.router)
 app.include_router(zapier_conversation_created_router.router)
 # app.include_router(ahda_realtime_transcription_router.router)

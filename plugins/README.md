@@ -30,7 +30,7 @@ retired on 2026-12-27 along with their Railway deployments.
 `plugins/main.py` is the old all-in-one plugin API (`uvicorn main:app`, built
 by `plugins/Dockerfile`, deployed manually via
 `.github/workflows/gcp_plugins.yml` — workflow_dispatch only). It is kept
-only because that Cloud Run deploy target still exists. Its live routers: `basic/` (conversation_created),
+only because that Cloud Run deploy target still exists. Its live routers are
 `oauth/`, `zapier/`, `subscription/`, `notifications/`, and
 `_multion/` (the last legacy integration, dormant). The Mentor and ChatGPT
 routers were retired on 2026-12-01.
