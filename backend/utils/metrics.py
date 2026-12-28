@@ -825,6 +825,28 @@ OMI_QUEUE_OLDEST_READY_SAMPLE_UNKNOWN = Gauge(
 for _queue_name in OMI_QUEUE_NAMES:
     OMI_QUEUE_OLDEST_READY_SAMPLE_UNKNOWN.labels(queue=_queue_name).set(0)
 
+OMI_APP_DELIVERY_ATTEMPTS_TOTAL = Counter(
+    'omi_app_delivery_attempts_total',
+    'Conversation webhook attempts by listed app and outcome. Only delivered, rejected and dropped are final.',
+    ['app', 'outcome'],
+)
+_APP_DELIVERY_FINAL = frozenset({'delivered', 'rejected_auth', 'rejected_other', 'dropped'})
+_APP_DELIVERY_OUTCOMES = _APP_DELIVERY_FINAL | {'retry', 'refused', 'unsettled'}
+# Give increase() a zero baseline even for a single rare rejection.
+for _app in ('google_drive', 'other'):
+    for _outcome in _APP_DELIVERY_FINAL:
+        OMI_APP_DELIVERY_ATTEMPTS_TOTAL.labels(app=_app, outcome=_outcome)
+
+
+def record_app_delivery_attempt(app_id: str, outcome: str) -> None:
+    try:
+        if outcome in _APP_DELIVERY_OUTCOMES:
+            app = 'google_drive' if app_id == 'omi-google-drive-integration' else 'other'
+            OMI_APP_DELIVERY_ATTEMPTS_TOTAL.labels(app=app, outcome=outcome).inc()
+    except Exception:
+        pass
+
+
 # Closed sweep dispositions. Zero-initialize every child so an idle process
 # exports the whole set; never label by uid.
 CANDIDATE_INTEGRATION_SWEEP_DISPOSITIONS = (

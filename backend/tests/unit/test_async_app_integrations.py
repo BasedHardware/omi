@@ -9,6 +9,7 @@ import logging
 import os
 import sys
 import types
+from collections import Counter
 from unittest.mock import MagicMock, AsyncMock, patch
 
 import pytest
@@ -315,6 +316,19 @@ import importlib
 app_integrations = importlib.import_module("utils.app_integrations")
 _restore_stub_modules()
 
+from utils import metrics
+
+
+def _delivery_counts():
+    return Counter(
+        {
+            (sample.labels['app'], sample.labels['outcome']): sample.value
+            for family in metrics.OMI_APP_DELIVERY_ATTEMPTS_TOTAL.collect()
+            for sample in family.samples
+            if sample.name == 'omi_app_delivery_attempts_total'
+        }
+    )
+
 
 def _make_app(app_id: str, webhook_url: str, triggers_realtime=False, triggers_audio=False, uid=None):
     """Create a mock App that triggers the right integration type."""
@@ -332,6 +346,76 @@ def _make_app(app_id: str, webhook_url: str, triggers_realtime=False, triggers_a
 
 
 class TestDurableExternalIntegrationFanout:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        'result, last, durable, expected',
+        [
+            (204, False, True, 'delivered'),
+            (401, False, True, 'rejected_auth'),
+            (403, True, True, 'rejected_auth'),
+            (400, False, True, 'rejected_other'),
+            (408, False, True, 'retry'),
+            (425, False, True, 'retry'),
+            (429, False, True, 'retry'),
+            (503, False, True, 'retry'),
+            (503, True, True, 'dropped'),
+            (503, False, False, 'dropped'),
+            ('circuit', False, True, 'retry'),
+            ('circuit', True, True, 'dropped'),
+            ('transport', False, True, 'retry'),
+            ('transport', True, True, 'dropped'),
+            ('timeout', False, True, 'retry'),
+            ('timeout', True, True, 'dropped'),
+            ('refused', False, True, 'refused'),
+        ],
+    )
+    async def test_counts_one_outcome_per_delivery_attempt(self, monkeypatch, result, last, durable, expected):
+        app = _make_app('omi-google-drive-integration', 'https://app.test/hook')
+        conv = types.SimpleNamespace(id='c', discarded=False, is_locked=False, source=None)
+        cb = MagicMock()
+        cb.allow_request.return_value = result != 'circuit'
+        client = AsyncMock()
+        if result == 'transport':
+            client.post.side_effect = app_integrations.httpx.ConnectError('unavailable')
+        elif result == 'timeout':
+            client.post.side_effect = app_integrations.httpx.ReadTimeout('timeout')
+        else:
+            client.post.return_value = MagicMock(status_code=result, text='')
+        for name, value in {
+            'get_available_apps': [app],
+            'get_webhook_client': client,
+            'get_webhook_circuit_breaker': cb,
+            'conversation_to_dict': {},
+            'as_sent': None if result == 'refused' else conv,
+        }.items():
+            monkeypatch.setattr(app_integrations, name, MagicMock(return_value=value))
+
+        before = _delivery_counts()
+        delivery = app_integrations.trigger_external_integrations(
+            'uid-1', conv, idempotency_key='fanout-1', require_delivery=durable, last_delivery_attempt=last
+        )
+        if expected == 'retry':
+            with pytest.raises(app_integrations.ExternalIntegrationFanoutError):
+                await delivery
+        else:
+            assert await delivery == []
+        assert client.post.await_count == (0 if result in ('circuit', 'refused') else 1)
+        assert _delivery_counts() - before == {('google_drive', expected): 1}
+
+    @pytest.mark.asyncio
+    async def test_counter_failure_does_not_interrupt_delivery(self, monkeypatch):
+        app = _make_app('developer-app', 'https://app.test/hook')
+        conv = types.SimpleNamespace(id='c', discarded=False, is_locked=False, source=None)
+        client = AsyncMock()
+        client.post.return_value = MagicMock(status_code=200)
+        monkeypatch.setattr(app_integrations, 'get_available_apps', MagicMock(return_value=[app]))
+        monkeypatch.setattr(app_integrations, 'get_webhook_client', MagicMock(return_value=client))
+        monkeypatch.setattr(app_integrations, 'conversation_to_dict', MagicMock(return_value={}))
+        with patch.object(metrics.OMI_APP_DELIVERY_ATTEMPTS_TOTAL, 'labels', side_effect=RuntimeError) as labels:
+            assert await app_integrations.trigger_external_integrations('uid-1', conv, require_delivery=True) == []
+        labels.assert_called_once_with(app='other', outcome='delivered')
+        client.post.assert_awaited_once()
+
     @pytest.mark.asyncio
     @pytest.mark.parametrize('durable', [False, True])
     async def test_internal_check_failure_releases_probe_and_only_retries_durable(self, monkeypatch, durable):
@@ -602,6 +686,7 @@ class TestRetryReachesOnlyUnansweredApps:
                     'uid-1', conversation, idempotency_key=key, require_delivery=True
                 )
 
+            before = _delivery_counts()
             with pytest.raises(app_integrations.ExternalIntegrationFanoutError):
                 await deliver('fanout-1')
             assert sorted(calls) == ['down', 'refused', 'saved']
@@ -612,6 +697,11 @@ class TestRetryReachesOnlyUnansweredApps:
             await deliver('fanout-1')
             assert calls == ['down']
             add_message.assert_called_once()
+            assert _delivery_counts() - before == {
+                ('other', 'delivered'): 2,
+                ('other', 'rejected_other'): 1,
+                ('other', 'retry'): 1,
+            }
 
             calls.clear()
             await deliver('fanout-2')
@@ -620,10 +710,16 @@ class TestRetryReachesOnlyUnansweredApps:
             # Its words could not be stored: the app is not settled, and the retry stores them.
             calls.clear()
             add_message.reset_mock()
+            before = _delivery_counts()
             add_message.side_effect = [ConnectionError('sample'), 'message']
             with pytest.raises(RuntimeError):
                 await deliver('fanout-3')
             assert await deliver('fanout-3') == ['message']
+            assert _delivery_counts() - before == {
+                ('other', 'delivered'): 2,
+                ('other', 'rejected_other'): 1,
+                ('other', 'unsettled'): 1,
+            }
             assert calls.count('saved') == 2
             assert calls.count('refused') == calls.count('down') == 1
             assert [call.kwargs['delivery_key'] for call in add_message.call_args_list] == ['fanout-3', 'fanout-3']
