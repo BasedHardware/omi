@@ -61,12 +61,12 @@ async def test_the_line_below_the_name_goes_and_the_next_pass_plans_a_new_name(w
     assert row[policy.EARLY_NAME]['wake'][0] == 5
 
 
-async def test_a_finished_neighbour_keeps_when_its_name_came(world):  # noqa: F811
+async def test_a_finished_neighbour_keeps_when_its_name_came_and_is_not_written(world):  # noqa: F811
     apart(world, title='About kept', **{policy.EARLY_NAME: dict(CAME)})
-    before = deepcopy(world.cards['kept'])
-    world.delete('gone')
-    assert world.cards['kept'][policy.EARLY_NAME] == CAME
-    assert world.cards['kept']['sync_content_revision'] == before['sync_content_revision']
+    client = world.firestore()
+    stored = deepcopy(client.rows['users', 'u', 'conversations', 'kept'])
+    world.delete('gone', client=client)
+    assert client.rows['users', 'u', 'conversations', 'kept'] == stored
 
 
 async def test_a_card_that_holds_a_deleted_line_is_named_once_the_line_is_out(strict, card):  # noqa: F811
