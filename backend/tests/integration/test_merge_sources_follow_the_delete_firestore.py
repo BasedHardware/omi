@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
+from google.cloud import firestore
 import pytest
 
 from database import conversation_batch_purge_jobs as jobs
@@ -64,6 +65,10 @@ def _assert_covers(plane, scope):  # noqa: F811
     assert _left(plane, 'memories') == (set(SOURCES) if scope == 'conversation' else set())
 
 
+def _said(plane):  # noqa: F811
+    return [(_mark(plane, cid).to_dict() or {}).get(tombstones.DELETE_SCOPE) for cid in SOURCES]
+
+
 def _delete(route, *, cascade, platform='ios'):  # noqa: F811
     with TestClient(route.app) as client:
         headers = {'X-App-Platform': platform} if platform else {}
@@ -96,26 +101,47 @@ def _run_erasures(monkeypatch, route, passes=30):  # noqa: F811
     return outcomes
 
 
+@pytest.fixture(params=['its record says', 'an older record'])
+def older(request):
+    return request.param == 'an older record'
+
+
+@pytest.fixture
+def said(older):
+    """What a source's record says: nothing, if the older record of a plain delete does not show its scope."""
+    return lambda scope: None if older and scope == 'conversation' else scope
+
+
 @pytest.fixture(params=['sealed', 'before the seal'])
-def finish(request, monkeypatch, owner):
+def finish(request, monkeypatch, owner, older):
+    """Finish the merge, with a record of the card's delete that says what it covers or an older one that does not."""
     if request.param == 'sealed':
-        return _sealed_merge(monkeypatch, owner, *SOURCES)
-    monkeypatch.setattr(merge_conversations, 'cleanup_failed_merge_target', lambda *_: True)
-    return _lost_before_the_seal(owner)
+        run = _sealed_merge(monkeypatch, owner, *SOURCES)
+    else:
+        monkeypatch.setattr(merge_conversations, 'cleanup_failed_merge_target', lambda *_: True)
+        run = _lost_before_the_seal(owner)
+
+    def after_the_delete():
+        if older:
+            _mark(owner, 'merged').reference.update({tombstones.DELETE_SCOPE: firestore.DELETE_FIELD})
+        return run()
+
+    return after_the_delete
 
 
-def _assert_goes_as_far(monkeypatch, plane, route, finish, scope):  # noqa: F811
+def _assert_goes_as_far(monkeypatch, plane, route, finish, scope, said):  # noqa: F811
     assert finish()
     assert all(_mark(plane, cid).exists for cid in SOURCES)
     assert all(_rows(plane).document(cid).get().to_dict()['deleted'] for cid in SOURCES)
     full = [jobs.erasure_job_ref(plane.client, plane.uid, cid).get().exists for cid in SOURCES]
-    assert full == [scope == 'everything'] * 2
+    assert full == [scope == 'everything'] * 2 and _said(plane) == [said] * 2
 
     assert set(_run_erasures(monkeypatch, route)) == {'erased'}
     _assert_covers(plane, scope)
     assert finish(), 'a repeat finds nothing to delete'
     assert _run_erasures(monkeypatch, route) == []
     _assert_covers(plane, scope)
+    assert _said(plane) == [said] * 2
 
 
 CASCADES = pytest.mark.parametrize(('cascade', 'scope'), [(True, 'everything'), (False, 'conversation')])
@@ -123,46 +149,50 @@ CASCADES = pytest.mark.parametrize(('cascade', 'scope'), [(True, 'everything'), 
 
 @CASCADES
 @pytest.mark.parametrize('platform', ['ios', 'android', 'macos', 'web'])
-def test_sources_go_as_far_as_the_delete_of_their_card(monkeypatch, owner, route, finish, cascade, scope, platform):
+def test_sources_go_as_far_as_the_delete_of_their_card(
+    monkeypatch, owner, route, finish, said, cascade, scope, platform
+):
     """The request has done all its work by the time that the merge is finished."""
     _delete(route, cascade=cascade, platform=platform)
     assert not _rows(owner).document('merged').get().exists
-    _assert_goes_as_far(monkeypatch, owner, route, finish, scope)
+    _assert_goes_as_far(monkeypatch, owner, route, finish, scope, said(scope))
 
 
 @CASCADES
 @pytest.mark.parametrize('first', ['merge', 'erasure'])
-def test_a_delete_left_to_the_runner(monkeypatch, owner, route, finish, cascade, scope, first):
+def test_a_delete_left_to_the_runner(monkeypatch, owner, route, finish, said, cascade, scope, first):
     _busy(monkeypatch, route)
     _delete(route, cascade=cascade)
     if first == 'erasure':
         _run_erasures(monkeypatch, route)
         assert not _rows(owner).document('merged').get().exists
-    _assert_goes_as_far(monkeypatch, owner, route, finish, scope)
+    _assert_goes_as_far(monkeypatch, owner, route, finish, scope, said(scope))
 
 
 @pytest.mark.parametrize('scope', list(tombstones.DeleteScope))
 def test_a_delete_whose_request_was_lost(monkeypatch, owner, route, finish, scope):
     with tombstones.defer_batch_purges(owner.uid):
         tombstones.record_deletion(owner.uid, 'merged', owes=scope)
-    _assert_goes_as_far(monkeypatch, owner, route, finish, scope.value)
+    _assert_goes_as_far(monkeypatch, owner, route, finish, scope.value, scope.value)
 
 
 @CASCADES
-def test_a_repeated_erasure_of_a_source_takes_no_more(monkeypatch, owner, route, finish, cascade, scope):
+def test_a_repeated_erasure_of_a_source_takes_no_more(monkeypatch, owner, route, finish, said, cascade, scope):
     _delete(route, cascade=cascade)
     assert finish()
     erase = getattr(route.routes, 'erase_accepted_conversation' if cascade else 'erase_interrupted_delete')
     erase(owner.uid, 'gone', [])  # A run that was lost before it could retire its job.
     assert _run_erasures(monkeypatch, route).count('erased') >= 2
     _assert_covers(owner, scope)
+    assert _said(owner) == [said(scope)] * 2
 
 
 @CASCADES
-def test_under_a_hold_the_sources_wait_and_then_go_as_far(monkeypatch, owner, route, finish, cascade, scope):
+def test_under_a_hold_the_sources_wait_and_then_go_as_far(monkeypatch, owner, route, finish, said, cascade, scope):
     _hold(owner)
     _delete(route, cascade=cascade)
     assert finish()
+    assert _said(owner) == [said(scope)] * 2
     for cid in SOURCES:
         mark = _mark(owner, cid).to_dict()
         assert mark['legal_hold_deferred'] is True and mark['erasure_armed'] is True
@@ -179,27 +209,31 @@ def test_under_a_hold_the_sources_wait_and_then_go_as_far(monkeypatch, owner, ro
 
 @pytest.mark.parametrize('held', [False, True])
 @pytest.mark.parametrize('cascade', [False, True])
-def test_a_finished_delete_that_does_not_show_its_scope_takes_only_the_conversations(
-    monkeypatch, owner, route, finish, cascade, held, caplog
+def test_a_finished_delete_goes_by_its_record_and_an_older_one_takes_only_the_conversations(
+    monkeypatch, owner, route, finish, older, cascade, held, caplog
 ):
-    """Every plain delete, and a cascade that no person tapped."""
+    """Without its record, a plain delete does not show its scope, nor does a cascade that no person tapped."""
     caplog.set_level('INFO')
     _delete(route, cascade=cascade, platform=None)
     if held:
         _hold(owner)
     assert finish()
     lines = [record.getMessage() for record in caplog.records if 'source_delete_scope_unknown' in record.getMessage()]
-    assert len(lines) == 2 and not any(name in line for line in lines for name in (owner.uid, *SOURCES, 'merged'))
+    assert len(lines) == (2 if older else 0)
+    assert not any(name in line for line in lines for name in (owner.uid, *SOURCES, 'merged'))
     if held:
         _hold(owner, active=False)
     assert set(_run_erasures(monkeypatch, route)) == {'erased'}
-    _assert_covers(owner, 'conversation')
+    scope = 'everything' if cascade else 'conversation'
+    _assert_covers(owner, 'conversation' if older else scope)
+    assert _said(owner) == [None if older else scope] * 2
 
 
-def test_a_source_deleted_on_its_own_keeps_its_wider_delete(monkeypatch, owner, route, finish):
+def test_a_source_deleted_on_its_own_keeps_its_wider_delete(monkeypatch, owner, route, finish, said):
     tombstones.accept_deletion(owner.uid, 'gone')
     _delete(route, cascade=False)
     assert finish()
+    assert _said(owner) == ['everything', said('conversation')]
     assert set(_run_erasures(monkeypatch, route)) == {'erased'}
     assert not _left(owner, 'conversations') & {*SOURCES}
     assert _left(owner, 'action_items') == _left(owner, 'memories') == {'kept'}
