@@ -836,6 +836,19 @@
       "reviewed": "2026-11-18"
     },
     {
+      "site": "backend/utils/batch_pipeline/owner_cancel_erase.py",
+      "expression": "DELETED_CONVERSATIONS",
+      "collection_pattern": "deleted_conversations",
+      "owner": "support-packet owner cancel (DELETE /v2/sync-local-files/{job_id}) / batch-custody",
+      "unit": "one owner-cancelled batch upload with text in a conversation, including one erasure retry",
+      "reads_per_unit_budget": 100,
+      "reads_per_day_budget": 20000,
+      "basis": "planning-bound",
+      "source": "Point reads by id under users/{uid}, one for each conversation that got text of the upload, only when the owner deletes that upload and nothing of it runs any more. No query, no scan, no schedule. One unit usually has one or two conversations; planned for 200 such requests a day. Not a measurement.",
+      "reviewed": "2026-12-28",
+      "retention": "Read-only. The markers are written and kept by the conversation delete."
+    },
+    {
       "site": "backend/utils/sync/owner_cancel_legacy.py",
       "expression": "collection_name('sync_content_ledger')",
       "collection_pattern": "sync_content_ledger*",
