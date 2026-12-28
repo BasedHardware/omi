@@ -691,7 +691,7 @@ Recent activity on Twitter:\n"${enhancedDesc}" which you can use for your person
         await setDoc(doc(db, 'plugins_data', persona_id), docData);
       }
 
-      // Enable default plugins in Redis
+      // Enable default plugins
       try {
         const enableRes = await fetch('/api/enable-plugins', {
           method: 'POST',
@@ -840,7 +840,7 @@ Recent activity on Linkedin:\n"${enhancedDesc}" which you can use for your perso
           await setDoc(doc(db, 'plugins_data', persona_id), docData);
         }
 
-        // Enable default plugins in Redis
+        // Enable default plugins
         try {
           const enableRes = await fetch('/api/enable-plugins', {
             method: 'POST',
