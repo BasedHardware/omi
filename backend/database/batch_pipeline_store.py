@@ -1643,22 +1643,28 @@ def timeliness_sample(
     # age signal with a younger page. Snapshot cursors include the name tie
     # breaker, and still work when the boundary document has disappeared.
     next_cursors = {}
+    coverage_key = (namespace, epoch, 'covered')
+    covered = set(walk_cursors.get(coverage_key, ())) if walk_cursors is not None else set()
 
     def pages(query, field, limit, priority=None):
         ordered = query.order_by(field)
         head = list(ordered.limit(limit).stream())
-        if len(head) < limit or walk_cursors is None:
-            return head, len(head) == limit, None
         key = (namespace, epoch, field, priority)
+        if len(head) < limit or walk_cursors is None:
+            covered.discard(key)
+            return head, len(head) == limit, None
         previous = walk_cursors.get(key)
         next_cursors[key] = head[-1]
         if previous is None:
             return head, True, None
         tail = list(ordered.start_after(previous).limit(limit).stream())
+        # An advancing full page still leaves unseen rows. A short page
+        # completes this stream for the current round, even if it starts
+        # another pass while a different stream is still catching up.
         if len(tail) == limit:
             next_cursors[key] = tail[-1]
-        # A short page wraps directly to the current prefix boundary. A new
-        # blind tick on every wrap can keep staggered streams blind forever.
+        else:
+            covered.add(key)
         stalled = bool(tail and tail[-1].id == previous.id)
         seen = {row.id for row in head}
         rows = head + [row for row in tail if row.id not in seen]
@@ -1671,7 +1677,7 @@ def timeliness_sample(
         for candidate in walk_cursors.get(pin, ()):
             if candidate.id not in current:
                 rows.extend(ordered.start_at(candidate).end_at(candidate).limit(1).stream())
-        return rows, stalled, (pin, seen)
+        return rows, stalled or key not in covered, (pin, seen)
 
     def minimum(admitted, pin):
         if not admitted:
@@ -1867,6 +1873,11 @@ def timeliness_sample(
         },
     }
     if walk_cursors is not None:
+        # Grafana takes the maximum across legs. Reset the round once every
+        # bounded walk has established coverage, without requiring simultaneous
+        # wraps. Keep advancing all cursors and checking pinned rows throughout.
+        if projection_truncated or sample['truncated']['uncommitted']:
+            next_cursors[coverage_key] = covered
         # Commit all boundaries together only after every required query succeeded.
         walk_cursors.clear()
         walk_cursors.update(next_cursors)

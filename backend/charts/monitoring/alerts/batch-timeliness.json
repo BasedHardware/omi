@@ -424,14 +424,14 @@
     "keep_firing_for": "0s",
     "annotations": {
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
-      "summary": "A bounded timeliness walk has made no verified progress for 30 minutes or a staged input clock is unavailable.",
+      "summary": "Timeliness scans have left coverage incomplete for 30 minutes or a staged input clock is unavailable.",
       "user_impact": "A late batch transcript could go unnoticed in the blind leg.",
-      "scope": "omi_batch_timeliness_scan_truncated{leg}: a full prefix lacks continuation progress, or the staged input walk is incomplete.",
+      "scope": "omi_batch_timeliness_scan_truncated{leg}: a bounded scan may still hide an older admission, or the staged input walk is incomplete.",
       "verification": "Count the leg with the batch custody census (counts only, ro-prod) and compare its oldest admission time with the gauge.",
       "safe_next_action": "If the blind leg holds real late work, treat it as a 2h breach. If it is deliberate holds, record that and widen the bound in code.",
       "runbook": "backend/charts/monitoring/batch-projection/README.md",
       "threshold": "$A > 0 for 30m",
-      "evaluated_bad": "Synthetic: the vendor-held continuation repeatedly returns the same full page for 30 minutes.",
+      "evaluated_bad": "Synthetic: 20-row pages advance every five minutes but leave an overdue retry at position 501 unseen for over 30 minutes.",
       "evaluated_good": "Synthetic: every walk ends before its bound."
     },
     "labels": {
