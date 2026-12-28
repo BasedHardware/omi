@@ -141,6 +141,7 @@ from database.conversations_v3_source_fence import (
 from config.firestore_read_levers import lever_enabled
 from utils.conversations import terminal_settled
 from utils.conversations.home_step import PROCESS_STARTED_FIELD
+from utils.conversations.media_disclosure import without_named_lines
 from utils.conversations.v3.budget_group import extend_budget_group, stable_budget_member
 from utils.conversations.v3 import (
     Conflict,
@@ -4277,8 +4278,13 @@ def update_early_name(uid, cid, wake, *, attempt=None, result=None, refund=False
                 return {}
 
         if attempt is None:
-            decoded = decode_row(uid, snapshot)
-            transcript, words = policy.name_input((decoded or {}).get('transcript_segments') or [])
+            decoded = decode_row(uid, snapshot) or {}
+            if without_named_lines(decoded) is not decoded:
+                # It can still hold a deleted line. The pass that takes the line out plans the next wake.
+                state['after'] = state.pop('wake')[1]
+                tx.update(ref, {policy.EARLY_NAME: state})
+                return {}
+            transcript, words = policy.name_input(decoded.get('transcript_segments') or [])
             if words < policy.MIN_TASK_WORDS:
                 return {}
             state.pop('wake')

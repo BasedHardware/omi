@@ -24,7 +24,9 @@ and the check of that deletion is not still owed to one of the parts, or to a co
 **When.** A pending notes pass that could have read the deleted conversation must restart, even if its own transcript
 stayed intact. A live summary that began before the deletion is not stored either. One stored before it goes: it is
 encrypted and only a cache, so its words are not compared, and the open page asks for a new one. The same goes for a
-summary that somebody is opening at that moment (its lease says so). After erasure the
+summary that somebody is opening at that moment (its lease says so), and for the encrypted line below the early name of
+an open conversation: it goes, and the next builder pass plans a new name from the lines that stay. While an open
+conversation still names deleted lines (`v3_beside_unmarked`), it gets no name. After erasure the
 deletion wakes these conversations. The delayed purge retries a failed wake before it closes the job, up to
 `NEIGHBOUR_ATTEMPTS`. If a deletion stopped before the erasure and nobody repeats it, that purge wakes them too, and
 waits for the work. A task that came from a deleted conversation can stay in the list, but a notes pass uses none as

@@ -462,6 +462,18 @@ def _rewrite(
     return home_visibility_index.stamp(prepared, raw)
 
 
+def _unnamed(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """The patch that takes the line below an open conversation's early name away.
+
+    Without the words it was made from, the next pass plans a new name, however little was said since.
+    """
+    state = raw.get(policy.EARLY_NAME) or {}
+    if not state.get('ciphertext'):
+        return {}
+    made = ('ciphertext', 'covered', 'words')
+    return {policy.EARLY_NAME: {key: value for key, value in state.items() if key not in made}}
+
+
 def _without(uid: str, raw: Mapping[str, Any], repeats: Callable[[Iterable[Any]], bool]) -> dict[str, Any]:
     """The patch that takes away what ``repeats`` the deleted conversation in the other texts, and nothing else."""
     patch: dict[str, Any] = {}
@@ -472,9 +484,10 @@ def _without(uid: str, raw: Mapping[str, Any], repeats: Callable[[Iterable[Any]]
             patch[key] = clean or firestore.DELETE_FIELD
     if raw.get('live_summary') is not None and repeats(strings(raw['live_summary'])):
         patch['live_summary'] = firestore.DELETE_FIELD
-    # This one is encrypted, and only a cache: it goes unread, and the open page asks for a new one.
+    # These two are encrypted, and only caches: they go unread, and new ones are made while the conversation is open.
     if raw.get(policy.LIVE_SUMMARY_FIELD) is not None:
         patch[policy.LIVE_SUMMARY_FIELD] = firestore.DELETE_FIELD
+    patch.update(_unnamed(raw))
     loops = conversations.get_open_loop_extractions(uid, dict(raw))
     if loops and repeats(strings(loops)):
         patch[OPEN_LOOP_EXTRACTIONS_FIELD] = patch[OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD] = firestore.DELETE_FIELD
@@ -808,7 +821,7 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
             return 'kept'
     else:
         whole = {key: firestore.DELETE_FIELD for key in _RETOLD if raw.get(key) is not None}
-        retold = whole if lost or touching else _without(uid, raw, repeats)
+        retold = {**whole, **_unnamed(raw)} if lost or touching else _without(uid, raw, repeats)
         patch = _rewrite(uid, ref.id, raw, row, kept, shorter, retold, deleted_id)
     hidden += unread_lines.beside(deleted_id, homeless)
     if hidden or timed:

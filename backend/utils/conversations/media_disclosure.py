@@ -177,6 +177,7 @@ _RETELLS = (
     'user_corrections',
     'user_corrections_compressed',
     'live_summary',
+    'v3_early_name',
     'open_loop_extractions',
     'open_loop_extractions_compressed',
     *PROJECTION_FAMILY_FIELDS,
