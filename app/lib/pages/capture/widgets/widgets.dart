@@ -29,9 +29,13 @@ class HomePromptCardRow extends StatelessWidget {
     this.subtitle,
     this.badge = false,
     this.onDismiss,
+    this.tile,
   });
 
   final IconData icon;
+
+  /// Replaces [icon]'s tile, for a prompt about one product that shows that product's own logo.
+  final Widget? tile;
   final String label;
 
   /// One quiet line under the label, for a prompt that needs to say what it is.
@@ -43,7 +47,7 @@ class HomePromptCardRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return HomeRowShell(
-      tile: HomeRowTile(child: Icon(icon, size: 20, color: OmiColors.textPrimary)),
+      tile: tile ?? HomeRowTile(child: Icon(icon, size: 20, color: OmiColors.textPrimary)),
       title: label,
       subtitle: subtitle,
       semanticsLabel: subtitle == null ? label : '$label, $subtitle',

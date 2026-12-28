@@ -12537,6 +12537,8 @@
     "pendantStopOptionalNote": "ಟಿಪ್ಪಣಿ ಸೇರಿಸಿ (ಐಚ್ಛಿಕ)",
     "pendantStopSendNote": "ಟಿಪ್ಪಣಿ ಕಳುಹಿಸಿ",
     "pendantStopQuestionThanks": "ನಿಮ್ಮ ಅಭಿಪ್ರಾಯವನ್ನು ಹಂಚಿಕೊಂಡಿದ್ದಕ್ಕೆ ಧನ್ಯವಾದ",
+    "homeAgentPressTitle": "ನಿಮ್ಮ Omi ಒತ್ತಿ, ChatGPT ಅನ್ನು ಕೇಳಿ",
+    "homeAgentPressSubtitle": "ಒಮ್ಮೆ ಸಂಪರ್ಕಿಸಿ, ನಂತರ ಒತ್ತಿ ಮಾತನಾಡಿ",
     "connectAgentIntroTitle": "ನಿಮ್ಮ AI ಏಜೆಂಟ್‌ಗಳಿಗೆ Omi ಅನ್ನು ಸಂಪರ್ಕಿಸಿ",
     "onboardingAiToolsMemoryTitle": "ನಿಮ್ಮ AIಗೂ ನೆನಪಿನ ಶಕ್ತಿ ನೀಡಿ",
     "onboardingAgentExample1": "ಪ್ರಿಯಾಗೆ ಹಾಲ್ವೋರ್ಸನ್ ಬಿಲ್ ಗುರುವಾರದೊಳಗೆ ಬೇಕಂತೆ. ಕರಡು ಮಾಡಲೇ?",

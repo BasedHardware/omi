@@ -5063,6 +5063,8 @@
     "pendantStopOptionalNote": "Thêm ghi chú (không bắt buộc)",
     "pendantStopSendNote": "Gửi ghi chú",
     "pendantStopQuestionThanks": "Cảm ơn bạn đã chia sẻ phản hồi",
+    "homeAgentPressTitle": "Nhấn Omi và hỏi ChatGPT",
+    "homeAgentPressSubtitle": "Kết nối một lần, rồi nhấn và nói",
     "connectAgentIntroTitle": "Kết nối Omi với các agent AI của bạn",
     "onboardingAiToolsMemoryTitle": "Thêm bộ nhớ cho AI của bạn",
     "onboardingAgentExample1": "Priya cần hóa đơn Halvorsen trước hạn thứ Năm. Soạn nháp nhé?",

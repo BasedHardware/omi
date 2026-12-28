@@ -5098,6 +5098,8 @@
     "pendantStopOptionalNote": "Tambahkan catatan (opsional)",
     "pendantStopSendNote": "Kirim catatan",
     "pendantStopQuestionThanks": "Terima kasih telah membagikan masukan Anda",
+    "homeAgentPressTitle": "Tekan Omi Anda, tanya ChatGPT",
+    "homeAgentPressSubtitle": "Hubungkan sekali, lalu tekan dan bicara",
     "connectAgentIntroTitle": "Hubungkan Omi ke agen AI Anda",
     "onboardingAiToolsMemoryTitle": "Beri AI Anda ingatan",
     "onboardingAgentExample1": "Priya minta faktur Halvorsen paling lambat Kamis. Buat drafnya?",

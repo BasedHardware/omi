@@ -17174,6 +17174,12 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Nyomd meg az Omit, és kérdezd a ChatGPT-t';
+
+  @override
+  String get homeAgentPressSubtitle => 'Csatlakoztasd egyszer, aztán nyomd meg és beszélj';
+
+  @override
   String get connectAgentIntroTitle => 'Kapcsold össze az Omit az AI-ügynökeiddel';
 
   @override

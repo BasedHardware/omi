@@ -5063,6 +5063,8 @@
     "pendantStopOptionalNote": "Lisa märkus (valikuline)",
     "pendantStopSendNote": "Saada märkus",
     "pendantStopQuestionThanks": "Täname, et jagasite tagasisidet",
+    "homeAgentPressTitle": "Vajuta oma Omit ja küsi ChatGPT-lt",
+    "homeAgentPressSubtitle": "Ühenda üks kord, seejärel vajuta ja räägi",
     "connectAgentIntroTitle": "Ühenda Omi oma tehisintellektiagentidega",
     "onboardingAiToolsMemoryTitle": "Andke oma tehisarule mälu",
     "onboardingAgentExample1": "Priya tahab Halvorseni arvet neljapäevaks. Kas teen mustandi?",

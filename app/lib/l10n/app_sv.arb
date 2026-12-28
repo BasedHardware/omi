@@ -5063,6 +5063,8 @@
     "pendantStopOptionalNote": "Lägg till en anteckning (valfritt)",
     "pendantStopSendNote": "Skicka anteckning",
     "pendantStopQuestionThanks": "Tack för din återkoppling",
+    "homeAgentPressTitle": "Tryck på din Omi och fråga ChatGPT",
+    "homeAgentPressSubtitle": "Anslut en gång, tryck sedan och prata",
     "connectAgentIntroTitle": "Anslut Omi till dina AI-agenter",
     "onboardingAiToolsMemoryTitle": "Ge din AI ett minne",
     "onboardingAgentExample1": "Priya vill ha fakturan till Halvorsen senast torsdag. Ska jag skriva den?",

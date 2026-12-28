@@ -391,6 +391,7 @@ void main() {
     final card = find.byKey(const ValueKey('home_agent_card'));
     await mount(tester);
     expect(card, findsOneWidget);
+    expect(find.text('Press your Omi, ask ChatGPT'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await SharedPreferencesUtil().btDeviceForget(sampleRenderPendant.id);
     await mount(
@@ -402,6 +403,7 @@ void main() {
       readFlags: () => fail('No rule read without a pendant'),
     );
     expect(card, findsOneWidget);
+    expect(find.text('Connect Omi to your AI agents'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await SharedPreferencesUtil().btDeviceSet(sampleRenderPendant);
     await SharedPreferencesUtil().saveStringList('pairedDeviceIds:last-owner', [sampleRenderPendant.id]);

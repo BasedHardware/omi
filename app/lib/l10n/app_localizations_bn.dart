@@ -17096,6 +17096,12 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Omi চাপুন, ChatGPT-কে জিজ্ঞাসা করুন';
+
+  @override
+  String get homeAgentPressSubtitle => 'একবার যুক্ত করুন, তারপর চেপে কথা বলুন';
+
+  @override
   String get connectAgentIntroTitle => 'আপনার AI এজেন্টগুলোর সঙ্গে Omi যুক্ত করুন';
 
   @override

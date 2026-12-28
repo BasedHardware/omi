@@ -17142,6 +17142,12 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Натисніть на Omi і запитайте ChatGPT';
+
+  @override
+  String get homeAgentPressSubtitle => 'Підключіть один раз, потім натискайте й говоріть';
+
+  @override
   String get connectAgentIntroTitle => 'Підключіть Omi до своїх ШІ-агентів';
 
   @override

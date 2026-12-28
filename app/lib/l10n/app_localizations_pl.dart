@@ -17157,6 +17157,12 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Naciśnij Omi i zapytaj ChatGPT';
+
+  @override
+  String get homeAgentPressSubtitle => 'Połącz raz, potem naciśnij i mów';
+
+  @override
   String get connectAgentIntroTitle => 'Połącz Omi ze swoimi agentami AI';
 
   @override

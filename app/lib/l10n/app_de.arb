@@ -5063,6 +5063,8 @@
     "pendantStopOptionalNote": "Notiz hinzufügen (optional)",
     "pendantStopSendNote": "Notiz senden",
     "pendantStopQuestionThanks": "Danke, dass Sie Ihr Feedback geteilt haben",
+    "homeAgentPressTitle": "Drücke deinen Omi und frag ChatGPT",
+    "homeAgentPressSubtitle": "Einmal verbinden, dann drücken und sprechen",
     "connectAgentIntroTitle": "Verbinde Omi mit deinen KI-Agenten",
     "onboardingAiToolsMemoryTitle": "Geben Sie Ihrer KI ein Gedächtnis",
     "onboardingAgentExample1": "Priya braucht die Halvorsen-Rechnung bis Donnerstag. Einen Entwurf erstellen?",

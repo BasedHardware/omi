@@ -17183,6 +17183,12 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Apasă pe Omi și întreabă ChatGPT';
+
+  @override
+  String get homeAgentPressSubtitle => 'Conectează o dată, apoi apasă și vorbește';
+
+  @override
   String get connectAgentIntroTitle => 'Conectează Omi la agenții tăi AI';
 
   @override

@@ -17101,6 +17101,12 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Vajuta oma Omit ja küsi ChatGPT-lt';
+
+  @override
+  String get homeAgentPressSubtitle => 'Ühenda üks kord, seejärel vajuta ja räägi';
+
+  @override
   String get connectAgentIntroTitle => 'Ühenda Omi oma tehisintellektiagentidega';
 
   @override

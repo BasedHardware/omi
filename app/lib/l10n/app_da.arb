@@ -5105,6 +5105,8 @@
     "pendantStopOptionalNote": "Tilføj en note (valgfrit)",
     "pendantStopSendNote": "Send note",
     "pendantStopQuestionThanks": "Tak for at dele din feedback",
+    "homeAgentPressTitle": "Tryk på din Omi, og spørg ChatGPT",
+    "homeAgentPressSubtitle": "Forbind én gang, og tryk så og tal",
     "connectAgentIntroTitle": "Forbind Omi med dine AI-agenter",
     "onboardingAiToolsMemoryTitle": "Giv din AI en hukommelse",
     "onboardingAgentExample1": "Priya vil have Halvorsen-fakturaen senest torsdag. Skal jeg lave et udkast?",

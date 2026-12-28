@@ -5063,6 +5063,8 @@
     "pendantStopOptionalNote": "Lisää muistiinpano (valinnainen)",
     "pendantStopSendNote": "Lähetä muistiinpano",
     "pendantStopQuestionThanks": "Kiitos palautteen jakamisesta",
+    "homeAgentPressTitle": "Paina Omia ja kysy ChatGPT:ltä",
+    "homeAgentPressSubtitle": "Yhdistä kerran, sitten paina ja puhu",
     "connectAgentIntroTitle": "Yhdistä Omi tekoälyagentteihisi",
     "onboardingAiToolsMemoryTitle": "Anna tekoälyllesi muisti",
     "onboardingAgentExample1": "Priya pyysi Halvorsenin laskun torstaiksi. Teenko luonnoksen?",

@@ -5063,6 +5063,8 @@
     "pendantStopOptionalNote": "أضف ملاحظة (اختياري)",
     "pendantStopSendNote": "إرسال الملاحظة",
     "pendantStopQuestionThanks": "شكراً لمشاركة ملاحظاتك",
+    "homeAgentPressTitle": "اضغط على Omi واسأل ChatGPT",
+    "homeAgentPressSubtitle": "صِله مرة واحدة، ثم اضغط وتحدّث",
     "connectAgentIntroTitle": "اربط Omi بوكلاء الذكاء الاصطناعي لديك",
     "onboardingAiToolsMemoryTitle": "امنح ذكاءك الاصطناعي ذاكرة",
     "onboardingAgentExample1": "طلبت بريا فاتورة هالفورسن بحلول الخميس. أجهزها؟",

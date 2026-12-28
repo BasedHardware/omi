@@ -12537,6 +12537,8 @@
     "pendantStopOptionalNote": "टीप जोडा (ऐच्छिक)",
     "pendantStopSendNote": "टीप पाठवा",
     "pendantStopQuestionThanks": "तुमची प्रतिक्रिया सामायिक केल्याबद्दल धन्यवाद",
+    "homeAgentPressTitle": "तुमचे Omi दाबा, ChatGPT ला विचारा",
+    "homeAgentPressSubtitle": "एकदा जोडा, मग दाबा आणि बोला",
     "connectAgentIntroTitle": "Omi तुमच्या AI एजंटशी जोडा",
     "onboardingAiToolsMemoryTitle": "तुमच्या AI ला आठवण ठेवायला शिकवा",
     "onboardingAgentExample1": "प्रियाला गुरुवारपर्यंत हॅल्व्होर्सेनचं बिल हवंय. मसुदा तयार करू?",

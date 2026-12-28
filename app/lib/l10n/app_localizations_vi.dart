@@ -17113,6 +17113,12 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Nhấn Omi và hỏi ChatGPT';
+
+  @override
+  String get homeAgentPressSubtitle => 'Kết nối một lần, rồi nhấn và nói';
+
+  @override
   String get connectAgentIntroTitle => 'Kết nối Omi với các agent AI của bạn';
 
   @override

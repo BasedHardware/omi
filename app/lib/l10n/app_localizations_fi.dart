@@ -17110,6 +17110,12 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Paina Omia ja kysy ChatGPT:ltä';
+
+  @override
+  String get homeAgentPressSubtitle => 'Yhdistä kerran, sitten paina ja puhu';
+
+  @override
   String get connectAgentIntroTitle => 'Yhdistä Omi tekoälyagentteihisi';
 
   @override

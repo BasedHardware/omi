@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -76,6 +77,15 @@ void main() {
     );
     expect(find.byKey(const ValueKey('home_agent_card')), findsOneWidget);
     await shoot(tester, 'h1l-home-agent-card-light');
+  });
+
+  testWidgets('H3 Home agent card for an account with an Omi pendant, light', (tester) async {
+    SharedPreferences.setMockInitialValues({'btDevice': jsonEncode(sampleRenderPendant.toJson())});
+    await SharedPreferencesUtil.init();
+    SharedPreferencesUtil().uid = 'render-uid';
+    await pumpUnenrolledAgentHome(tester, brightness: Brightness.light);
+    expect(find.text('Press your Omi, ask ChatGPT'), findsOneWidget);
+    await shoot(tester, 'h3-home-agent-press-light');
   });
 
   testWidgets('H2 gear callout after dismissing the card, light', (

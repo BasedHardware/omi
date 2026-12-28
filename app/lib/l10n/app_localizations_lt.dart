@@ -17131,6 +17131,12 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Paspauskite Omi ir klauskite ChatGPT';
+
+  @override
+  String get homeAgentPressSubtitle => 'Prijunkite vieną kartą, tada spauskite ir kalbėkite';
+
+  @override
   String get connectAgentIntroTitle => 'Prijunkite Omi prie savo DI agentų';
 
   @override

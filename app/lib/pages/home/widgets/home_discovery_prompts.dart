@@ -159,6 +159,7 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
       fallback: widget.fallback,
       title: agentTuning.titleFor(locale),
       subtitle: agentTuning.subtitleFor(locale),
+      ownsPendant: ownsPendant,
       choose: (agent) => FutureBuilder(
         key: ValueKey(uid),
         future: _flags,

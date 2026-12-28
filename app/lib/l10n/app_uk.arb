@@ -5063,6 +5063,8 @@
     "pendantStopOptionalNote": "Додати нотатку (необов'язково)",
     "pendantStopSendNote": "Надіслати нотатку",
     "pendantStopQuestionThanks": "Дякуємо, що поділилися своїм відгуком",
+    "homeAgentPressTitle": "Натисніть на Omi і запитайте ChatGPT",
+    "homeAgentPressSubtitle": "Підключіть один раз, потім натискайте й говоріть",
     "connectAgentIntroTitle": "Підключіть Omi до своїх ШІ-агентів",
     "onboardingAiToolsMemoryTitle": "Додайте пам’ять своєму ШІ",
     "onboardingAgentExample1": "Прії потрібен рахунок Halvorsen до четверга. Підготувати чернетку?",

@@ -12537,6 +12537,8 @@
     "pendantStopOptionalNote": "একটি নোট যোগ করুন (ঐচ্ছিক)",
     "pendantStopSendNote": "নোট পাঠান",
     "pendantStopQuestionThanks": "আপনার প্রতিক্রিয়া শেয়ার করার জন্য ধন্যবাদ",
+    "homeAgentPressTitle": "Omi চাপুন, ChatGPT-কে জিজ্ঞাসা করুন",
+    "homeAgentPressSubtitle": "একবার যুক্ত করুন, তারপর চেপে কথা বলুন",
     "connectAgentIntroTitle": "আপনার AI এজেন্টগুলোর সঙ্গে Omi যুক্ত করুন",
     "onboardingAiToolsMemoryTitle": "আপনার এআইকে স্মৃতি দিন",
     "onboardingAgentExample1": "প্রিয়া বৃহস্পতিবারের মধ্যে হালভারসেনের বিল চেয়েছেন। খসড়া বানাব?",

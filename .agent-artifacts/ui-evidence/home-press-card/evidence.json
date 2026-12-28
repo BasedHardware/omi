@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-press-card.png",
+      "platform": "mobile-ios",
+      "description": "Home for a person with an Omi pendant and no connected agent.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-chatgpt-setup.png",
+      "platform": "mobile-ios",
+      "description": "What a tap on the card opens: ChatGPT's setup over Integrations.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

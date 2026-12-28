@@ -1,7 +1,7 @@
 // Home's card that offers Connect an Agent. It replaces the full-screen page that opened once a day
 // after onboarding: it waits in Home's prompt slot, after every more urgent prompt, until the person
-// connects something or swipes it away. Dismissing points at the Settings gear, where Connect an
-// Agent stays.
+// connects something or closes it. Dismissing points at the Settings gear, where Connect an Agent
+// stays. A person with an Omi pendant is told what one press can do, and the card starts ChatGPT.
 
 import 'dart:async';
 
@@ -10,10 +10,13 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/pages/capture/widgets/widgets.dart';
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
+import 'package:omi/pages/settings/connect_agent/connect_agent_widgets.dart';
 import 'package:omi/pages/settings/integrations_page.dart';
 import 'package:omi/pages/settings/connect_agent/settings_gear_hint.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/agent_connect/agent_card_gate.dart';
+import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
@@ -31,6 +34,7 @@ class HomeAgentCard extends StatefulWidget {
     this.choose,
     this.title,
     this.subtitle,
+    this.ownsPendant = false,
   });
 
   /// What the slot shows when the card does not.
@@ -40,6 +44,9 @@ class HomeAgentCard extends StatefulWidget {
   /// The card's text when its rule sends one; the app's own title otherwise.
   final String? title;
   final String? subtitle;
+
+  /// Whether the account has an Omi pendant, whose button can reach a connected agent.
+  final bool ownsPendant;
 
   /// Test seam; defaults to [AgentCardGate.instance].
   final AgentCardGate? gate;
@@ -65,10 +72,19 @@ class _HomeAgentCardState extends State<HomeAgentCard> {
 
   AgentCardGate get _gate => widget.gate ?? AgentCardGate.instance;
 
+  /// A rule's own title may be about anything, so it keeps the plain card.
+  bool get _teachesPress => widget.ownsPendant && widget.title == null;
+
   Future<void> _open() async {
     const TypedEvents().emit(const HomeAgentCardTapped());
     final open = widget.openConnect ??
-        (context) => routeToPage(context, const IntegrationsPage(surface: AgentConnectOptionTappedSurface.homeCard));
+        (context) => routeToPage(
+              context,
+              IntegrationsPage(
+                surface: AgentConnectOptionTappedSurface.homeCard,
+                start: _teachesPress ? HostedAgent.chatGpt : null,
+              ),
+            );
     await open(context);
     // Whatever happened there, look again: a connection made there retires the card.
     _gate.refresh();
@@ -109,6 +125,7 @@ class _HomeAgentCardState extends State<HomeAgentCard> {
                 gate: gate,
                 title: widget.title,
                 subtitle: widget.subtitle,
+                teachesPress: _teachesPress,
               )
             : null;
         return widget.choose?.call(agent) ?? agent ?? widget.fallback;
@@ -118,11 +135,19 @@ class _HomeAgentCardState extends State<HomeAgentCard> {
 }
 
 class _AgentCard extends StatefulWidget {
-  const _AgentCard({required this.onOpen, required this.onDismiss, required this.gate, this.title, this.subtitle});
+  const _AgentCard({
+    required this.onOpen,
+    required this.onDismiss,
+    required this.gate,
+    required this.teachesPress,
+    this.title,
+    this.subtitle,
+  });
 
   final VoidCallback onOpen;
   final VoidCallback onDismiss;
   final AgentCardGate gate;
+  final bool teachesPress;
   final String? title;
   final String? subtitle;
 
@@ -139,11 +164,14 @@ class _AgentCardState extends State<_AgentCard> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final press = widget.teachesPress;
     return HomePromptCardRow(
       key: const ValueKey('home_agent_card'),
       icon: Icons.link,
-      label: widget.title ?? context.l10n.connectAgentIntroTitle,
-      subtitle: widget.subtitle,
+      tile: press ? AgentLogo.forAgent(HostedAgent.chatGpt, size: HomeRowShell.tileExtent) : null,
+      label: widget.title ?? (press ? l10n.homeAgentPressTitle : l10n.connectAgentIntroTitle),
+      subtitle: widget.subtitle ?? (press ? l10n.homeAgentPressSubtitle : null),
       onTap: widget.onOpen,
       onDismiss: widget.onDismiss,
     );

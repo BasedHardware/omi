@@ -17145,6 +17145,12 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
+  String get homeAgentPressTitle => 'Pritisnite Omi i pitajte ChatGPT';
+
+  @override
+  String get homeAgentPressSubtitle => 'Povežite jednom, zatim pritisnite i govorite';
+
+  @override
   String get connectAgentIntroTitle => 'Povežite Omi sa svojim AI agentima';
 
   @override

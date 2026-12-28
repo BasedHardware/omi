@@ -12537,6 +12537,8 @@
     "pendantStopOptionalNote": "Додајте белешку (опционално)",
     "pendantStopSendNote": "Пошаљите белешку",
     "pendantStopQuestionThanks": "Хвала вам на повратној информацији",
+    "homeAgentPressTitle": "Притисните Omi и питајте ChatGPT",
+    "homeAgentPressSubtitle": "Повежите једном, затим притисните и говорите",
     "connectAgentIntroTitle": "Повежите Omi са својим AI агентима",
     "onboardingAiToolsMemoryTitle": "Дајте својој вештачкој интелигенцији памћење",
     "onboardingAgentExample1": "Прија тражи фактуру за Халворсена до четвртка. Да је припремим?",

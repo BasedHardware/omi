@@ -5063,6 +5063,8 @@
     "pendantStopOptionalNote": "Pridėti pastabą (neprivaloma)",
     "pendantStopSendNote": "Siųsti pastabą",
     "pendantStopQuestionThanks": "Dėkojame, kad pasidalinote savo atsiliepimu",
+    "homeAgentPressTitle": "Paspauskite Omi ir klauskite ChatGPT",
+    "homeAgentPressSubtitle": "Prijunkite vieną kartą, tada spauskite ir kalbėkite",
     "connectAgentIntroTitle": "Prijunkite Omi prie savo DI agentų",
     "onboardingAiToolsMemoryTitle": "Suteikite savo DI atmintį",
     "onboardingAgentExample1": "Prija prašo „Halvorsen“ sąskaitos iki ketvirtadienio. Parengti?",
