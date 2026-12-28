@@ -13,17 +13,20 @@ import 'package:omi/backend/http/api/audio.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/providers/conversation_provider.dart' show conversationLocalDayKey;
+import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/services/playback/local_conversation_audio.dart';
 import 'package:omi/ui/ui.dart' show OmiColors, OmiPalette, OmiRadius;
 import 'package:omi/utils/audio/audio_timeline_mapper.dart';
 import 'package:omi/utils/audio/conversation_playback_controller.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart';
 import 'package:omi/widgets/transcript.dart';
 
@@ -207,6 +210,7 @@ Future<_DetailHarness> _pumpDetail(
   Future<LocalConversationAudio> Function(ServerConversation)? findLocalAudio,
   _FakeAudioDevice? fake,
   ConversationPlaybackController? controllerParam,
+  ConversationsV3Provider? account,
 }) async {
   if (fake != null) _fakeAudioPlatform(tester, fake);
   final controller =
@@ -226,8 +230,11 @@ Future<_DetailHarness> _pumpDetail(
         GlobalCupertinoLocalizations.delegate,
       ],
       supportedLocales: AppLocalizations.supportedLocales,
-      home: ChangeNotifierProvider<ConversationDetailProvider>.value(
-        value: provider,
+      home: MultiProvider(
+        providers: [
+          ChangeNotifierProvider<ConversationDetailProvider>.value(value: provider),
+          if (account != null) ChangeNotifierProvider<ConversationsV3Provider>.value(value: account),
+        ],
         child: Scaffold(
           // As on the detail page, the bar floats over the transcript: its height (one row paused,
           // two while playing) never resizes the list's viewport.
@@ -380,6 +387,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Audio Unavailable'), findsOneWidget);
     expect(find.byKey(const Key('detail_audio_player')), findsNothing);
+    await _removeDetail(tester);
+  });
+
+  testWidgets('a live transcript tap stays silent while audio is still arriving with no_live_player off',
+      (tester) async {
+    ReliabilityExperiments.overrideForTesting({});
+    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    final account = ConversationsV3Provider(uid: () => 'owner');
+    addTearDown(account.dispose);
+    expect(account.v3, isTrue);
+    final live = ServerConversation(
+      id: 'live',
+      createdAt: _start,
+      startedAt: _start,
+      structured: Structured('Live', ''),
+      status: ConversationStatus.in_progress,
+      v3: const ConversationV3Fields(tileState: ConversationTileState.live),
+      transcriptSegments: [_segment('s1', 0, 5)],
+    );
+    final detail = await _pumpDetail(
+      tester,
+      live,
+      account: account,
+      findLocalAudio: (_) async => LocalConversationAudio.none,
+      fetch: (_) async => fail('no listed server audio'),
+    );
+    await tester.tap(find.byKey(const ValueKey('transcript_seek_s1')));
+    await tester.pumpAndSettle();
+    expect(detail.controller.pendingStrict, isTrue, reason: 'the line tap reached the playback controller');
+    expect(find.text('Audio Unavailable'), findsNothing);
     await _removeDetail(tester);
   });
 
