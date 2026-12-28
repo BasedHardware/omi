@@ -251,9 +251,22 @@ def owner_confirmation_updates(
     return owner_updates
 
 
+def observed_previous_segments(before, segments, relabeled):
+    """Attach generated ids to selected legacy rows only in the returned observation.
+
+    persist_assignment_effects selects the original dicts by reference. Use their
+    positions in the full transcript, never the index in the filtered selection.
+    """
+    if all(row.get('id') for row in relabeled):
+        return relabeled
+    generated = {id(old): new['id'] for old, new in zip(before, segments) if not old.get('id') and new.get('id')}
+    return [{**row, 'id': generated[id(row)]} if id(row) in generated else row for row in relabeled]
+
+
 def record_assignment_commit(uid, result, logger):
     """Best-effort observation must never turn a committed label into a failed outcome."""
     from database.people_stats_cache import invalidate_people_stats_cache
+    from utils.observability.speaker_edits import committed_edit
     from utils.observability.speaker_identification import record_speaker_review
 
     current, resolved, _, before = result
@@ -261,6 +274,7 @@ def record_assignment_commit(uid, result, logger):
         return
     observations = (
         lambda: invalidate_people_stats_cache(uid),
+        lambda: committed_edit(uid, before, current['transcript_segments']),
         lambda: record_speaker_review(uid, current['id'], before, current['transcript_segments']),
         lambda: learning_jobs.record_speaker_learning_job_events(current.pop(learning_jobs.JOB_EVENTS_KEY, ())),
     )

@@ -228,7 +228,13 @@ def create_completed_conversation(uid: str, conversation_data: dict[str, Any], *
 
 @sync_phase('firestore')
 def ingest_sync_conversation(
-    uid: str, incoming: dict[str, Any], *, candidate_id=None, target_id=None, recovery_checkpoint: dict | None = None
+    uid: str,
+    incoming: dict[str, Any],
+    *,
+    candidate_id=None,
+    target_id=None,
+    recovery_checkpoint: dict | None = None,
+    late_audio_reason: str | None = None,
 ):
     """Admit a retained deterministic sync row and atomically append later chunks.
 
@@ -251,7 +257,7 @@ def ingest_sync_conversation(
 
         changed(uid, assigned['id'], source='sync_assign')
     size_bucket = assigned.pop('_sync_projected_size_bucket', None)
-    record_sync_intake_outcome(created=created, projected_size_bucket=size_bucket)
+    record_sync_intake_outcome(created=created, projected_size_bucket=size_bucket, late_audio_reason=late_audio_reason)
     if created:
         observe_completed_conversation_shape(uid, assigned)
     return assigned, created, survivors

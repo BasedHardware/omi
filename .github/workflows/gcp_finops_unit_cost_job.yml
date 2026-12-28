@@ -285,14 +285,15 @@ jobs:
             --set-env-vars=FINOPS_LOCK_BUCKET=${{ vars.GCP_PROJECT_ID }}-finops-runs,FINOPS_AUTH=cloudrun,FINOPS_WRITER_SA=finops-writer@based-hardware.iam.gserviceaccount.com,FINOPS_MERCURY_ENABLED=true,FINOPS_FIRESTORE_PROJECT="$FIRESTORE_PROJECT",FIRESTORE_DATABASE_ID="$FIRESTORE_DATABASE_ID" \
             --region="${{ env.REGION }}" \
             --max-retries=1 \
-            --task-timeout=3600s \
+            --task-timeout=9000s \
             --memory=2Gi \
             --cpu=2 \
             --quiet
 
       - name: Run producer once so a missed settled day is filled
         if: github.event.inputs.run_after_deploy == 'true'
-        timeout-minutes: 45
+        # Allow two 150-minute attempts plus startup and retry overhead.
+        timeout-minutes: 320
         run: |
           gcloud run jobs execute "${{ env.SERVICE }}" \
             --project="${{ vars.GCP_PROJECT_ID }}" \

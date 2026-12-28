@@ -366,9 +366,41 @@ static bool timed_flush_due(int64_t now_ms)
     return (now_ms - batch_dirty_since_ms) >= limit_ms;
 }
 
+/* Worker-owned. All routes to a mounted card share the deadline, including
+ * priority reads/flushes. A repeated data write before a failing journal or
+ * sync is not progress: only a durable commit can release a dirty batch. */
+#define SD_WRITE_RETRY_MIN_MS 250U
+#define SD_WRITE_RETRY_MAX_MS 60000U
+static uint32_t sd_write_backoff_ms;
+static int64_t sd_write_retry_at_ms;
+
+static bool write_deferred(void)
+{
+    return is_mounted && k_uptime_get() < sd_write_retry_at_ms;
+}
+
+static void reset_write_retry(void)
+{
+    sd_write_backoff_ms = 0;
+    sd_write_retry_at_ms = 0;
+}
+
+static void defer_write_retry(void)
+{
+    sd_write_backoff_ms =
+        sd_write_backoff_ms ? MIN(sd_write_backoff_ms * 2U, SD_WRITE_RETRY_MAX_MS) : SD_WRITE_RETRY_MIN_MS;
+    sd_write_retry_at_ms = k_uptime_get() + sd_write_backoff_ms;
+}
+
 static int sync_media(void)
 {
-    return disk_access_ioctl(DISK_DRIVE_NAME, DISK_IOCTL_CTRL_SYNC, NULL);
+    int ret = disk_access_ioctl(DISK_DRIVE_NAME, DISK_IOCTL_CTRL_SYNC, NULL);
+    if (is_mounted && ret != 0) {
+        defer_write_retry();
+    } else if (ret == 0 && !current_batch_dirty) {
+        reset_write_retry();
+    }
+    return ret;
 }
 
 static int ring_generate_id(uint64_t *out)
@@ -480,6 +512,9 @@ static int write_journal_record(const sd_ring_info_t *state, uint64_t data_id)
         omi_diagnostics_inc_storage_error();
         LOG_ERR("metadata write failed at slot %u: %d", meta_next_slot, ret);
         meta_generation--;
+        if (is_mounted) {
+            defer_write_retry();
+        }
         return -EIO;
     }
 
@@ -494,6 +529,9 @@ static bool pending_commit_clear;
 
 static void publish_committed_state(const sd_ring_info_t *state, uint64_t data_id, bool is_clear)
 {
+    if (is_clear || state->write_seq > ring_state.write_seq) {
+        reset_write_retry();
+    }
     ring_state = *state;
     ring_data_id = data_id;
 
@@ -509,6 +547,9 @@ static void publish_committed_state(const sd_ring_info_t *state, uint64_t data_i
 
 static int resolve_pending_commit(void)
 {
+    if (write_deferred()) {
+        return -EAGAIN;
+    }
     int ret = sync_media();
     if (ret != 0) {
         LOG_ERR("pending metadata media sync retry failed: %d", ret);
@@ -549,6 +590,9 @@ static int commit_ring_state(const sd_ring_info_t *state, uint64_t data_id, bool
         return -EBUSY;
     }
 
+    if (write_deferred()) {
+        return -EAGAIN;
+    }
     int ret = write_journal_record(state, data_id);
     if (ret < 0) {
         return ret;
@@ -557,6 +601,11 @@ static int commit_ring_state(const sd_ring_info_t *state, uint64_t data_id, bool
     ret = sync_media();
     if (ret != 0) {
         LOG_ERR("metadata media sync failed: %d", ret);
+        /* A failed mount powers the card down. Let the next gated mount
+         * recover from its journal instead of syncing an unpowered card. */
+        if (!is_mounted) {
+            return -EIO;
+        }
         pending_commit_state = *state;
         pending_commit_data_id = data_id;
         pending_commit_clear = is_clear;
@@ -958,6 +1007,9 @@ static sd_ring_info_t ring_info_with_buffered(void)
 
 static int flush_current_batch(bool sync_requested)
 {
+    if (write_deferred()) {
+        return -EAGAIN;
+    }
     int pending_ret = ensure_pending_resolved();
     if (pending_ret < 0) {
         return pending_ret;
@@ -999,7 +1051,10 @@ static int flush_current_batch(bool sync_requested)
     int ret = disk_access_write(DISK_DRIVE_NAME, current_batch, sector, RAW_BATCH_SECTORS);
     if (ret != 0) {
         omi_diagnostics_inc_storage_error();
-        writing_error_counter++;
+        defer_write_retry();
+        if (writing_error_counter < UINT8_MAX) {
+            writing_error_counter++;
+        }
         LOG_ERR("batch write failed at sector %u: %d", sector, ret);
         if (writing_error_counter > ERROR_THRESHOLD) {
             sd_write_blocked = true;
@@ -1354,6 +1409,11 @@ static void process_write_data_req(const sd_req_t *req)
     }
 }
 
+static bool batch_blocks_writes(void)
+{
+    return current_batch_dirty && (sd_write_blocked || current_batch_packets >= RAW_PACKETS_PER_BATCH);
+}
+
 static int drain_pending_write_queue_for_shutdown(void)
 {
     while (1) {
@@ -1364,7 +1424,7 @@ static int drain_pending_write_queue_for_shutdown(void)
             }
         }
 
-        if (current_batch_packets >= RAW_PACKETS_PER_BATCH && current_batch_dirty) {
+        if (batch_blocks_writes()) {
             int ret = flush_current_batch(false);
             if (ret < 0) {
                 return ret;
@@ -1547,6 +1607,7 @@ static int sd_mount(void)
         return ret;
     }
 
+    reset_write_retry();
     is_mounted = true;
     enum omi_sd_power_action post_mount_action;
     {
@@ -1568,18 +1629,10 @@ static int sd_mount(void)
 
 static int sd_unmount(void)
 {
-    if (current_batch_dirty) {
-        int ret = flush_current_batch(true);
-        if (ret < 0) {
-            LOG_ERR("unmount aborted: dirty batch flush failed (%d)", ret);
-            return ret;
-        }
-    } else {
-        int ret = sync_media();
-        if (ret != 0) {
-            LOG_ERR("unmount aborted: media sync failed (%d)", ret);
-            return -EIO;
-        }
+    int ret = flush_current_batch(true);
+    if (ret < 0) {
+        LOG_ERR("unmount aborted: flush or media sync failed (%d)", ret);
+        return ret;
     }
 
     if (is_mounted) {
@@ -1699,6 +1752,14 @@ static int get_packet_name_for_seq(uint64_t seq, char *buf, size_t buf_size)
     return 0;
 }
 
+static bool idle_power_off_due(void)
+{
+    k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
+    bool allow_off = omi_sd_power_should_sleep(&sd_power_fsm, k_msgq_num_used_get(&sd_msgq) > 0U);
+    k_spin_unlock(&sd_power_lock, key);
+    return allow_off;
+}
+
 void sd_worker_thread(void)
 {
     sd_req_t req;
@@ -1753,30 +1814,32 @@ void sd_worker_thread(void)
             }
         }
 
-        if (pending_commit_valid) {
+        /* Keep servicing priority requests and the watchdog during backoff,
+         * without waking SPI or dequeuing audio into a full/blocked batch. */
+        bool flush_due =
+            current_batch_dirty &&
+            (sd_write_backoff_ms || current_batch_packets >= RAW_PACKETS_PER_BATCH || timed_flush_due(k_uptime_get()));
+        if ((pending_commit_valid || flush_due) && !write_deferred()) {
             sd_set_io_low_power(false);
-            (void) resolve_pending_commit();
+            if (pending_commit_valid) {
+                (void) resolve_pending_commit();
+            } else {
+                (void) flush_current_batch(false);
+            }
             sd_set_io_low_power(true);
-        }
-
-        if (timed_flush_due(k_uptime_get())) {
-            sd_set_io_low_power(false);
-            (void) flush_current_batch(false);
-            sd_set_io_low_power(true);
-        }
-
-        bool backlog_full = current_batch_packets >= RAW_PACKETS_PER_BATCH && current_batch_dirty;
-        if (backlog_full) {
-            sd_set_io_low_power(false);
-            (void) flush_current_batch(false);
-            sd_set_io_low_power(true);
-            backlog_full = current_batch_packets >= RAW_PACKETS_PER_BATCH && current_batch_dirty;
         }
 
         k_timeout_t write_wait = ble_connected ? K_MSEC(50) : K_MSEC(250);
-        if (pending_commit_valid || backlog_full) {
-            k_msleep(ble_connected ? 50 : 250);
+        if (pending_commit_valid || batch_blocks_writes()) {
+            k_sleep(write_wait);
             continue;
+        }
+
+        /* AAD sleep may outlast a failed drain or unmount. Reconcile the
+         * current policy after backoff without waiting for another edge. */
+        if (is_mounted && !write_deferred() && idle_power_off_due()) {
+            req.type = REQ_POWER_OFF;
+            goto handle_req;
         }
 
         if (k_msgq_get(&sd_msgq, &req, write_wait) != 0) {
@@ -1821,7 +1884,7 @@ void sd_worker_thread(void)
                 if (pending_commit_valid) {
                     break;
                 }
-                if (current_batch_packets >= RAW_PACKETS_PER_BATCH && current_batch_dirty) {
+                if (batch_blocks_writes()) {
                     break;
                 }
 
@@ -1889,6 +1952,9 @@ void sd_worker_thread(void)
             break;
 
         case REQ_UNMOUNT: {
+            /* One final drain before System OFF cuts power. Idle power-off and
+             * normal requests must continue to respect the retry deadline. */
+            sd_write_retry_at_ms = 0;
             int drain_res = drain_pending_write_queue_for_shutdown();
             int unmount_res = (drain_res < 0) ? drain_res : sd_unmount();
             res = (drain_res < 0) ? drain_res : unmount_res;
@@ -1911,13 +1977,7 @@ void sd_worker_thread(void)
                 }
                 /* Re-check the SD power FSM after draining: if BLE connected or
                  * the mic woke while we were flushing, stay mounted. */
-                bool allow_off;
-                {
-                    k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
-                    allow_off = omi_sd_power_should_sleep(&sd_power_fsm, k_msgq_num_used_get(&sd_msgq) > 0U);
-                    k_spin_unlock(&sd_power_lock, key);
-                }
-                if (!allow_off) {
+                if (!idle_power_off_due()) {
                     break;
                 }
                 if (sd_unmount() != 0) {

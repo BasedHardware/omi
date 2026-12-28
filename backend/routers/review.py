@@ -30,6 +30,7 @@ from models.review import (
     ReviewAnswerV2,
 )
 from utils import entity_pages, review
+from utils.observability.speaker_edits import observe_edit
 from utils.open_loops import service as open_loops_service
 from utils.other import endpoints as auth
 from utils.other.list_budget import (
@@ -78,7 +79,12 @@ def get_review_items(response: Response, uid: str = ReadUser):
     return page
 
 
-@router.post('/v1/review/items/{item_id}/answer', response_model=ReviewAnswerReceipt, tags=['review'])
+@router.post(
+    '/v1/review/items/{item_id}/answer',
+    response_model=ReviewAnswerReceipt,
+    tags=['review'],
+    dependencies=[Depends(observe_edit)],
+)
 def answer_review_item(item_id: str, answer: ReviewAnswer, background_tasks: BackgroundTasks, uid: str = WriteUser):
     if item_id.startswith('agent_proposal:'):
         raise HTTPException(status_code=409, detail='Agent proposals require Review v2')
@@ -93,7 +99,12 @@ def get_review_items_v2(response: Response, uid: str = ReadUser):
     return page
 
 
-@router.post('/v2/review/items/{item_id}/answer', response_model=ReviewAnswerReceipt, tags=['review'])
+@router.post(
+    '/v2/review/items/{item_id}/answer',
+    response_model=ReviewAnswerReceipt,
+    tags=['review'],
+    dependencies=[Depends(observe_edit)],
+)
 def answer_review_item_v2(
     item_id: str, answer: ReviewAnswerV2, background_tasks: BackgroundTasks, uid: str = WriteUser
 ):

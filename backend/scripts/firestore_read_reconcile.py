@@ -193,22 +193,28 @@ def _closed_day(day: str) -> dt.date:
     return parsed
 
 
-def fetch_day(day: str) -> tuple[float, list[dict[str, Any]]]:
-    """Read BigQuery billing and Cloud Logging records via authenticated gcloud/bq CLIs."""
-    parsed = _closed_day(day)
-    start_dt = dt.datetime.combine(parsed, dt.time(), tzinfo=dt.timezone.utc)
+def fetch_billing(start_dt: dt.datetime) -> tuple[float, int, int]:
+    """Return billed requests and UTC hour coverage before and after the SKU filter."""
     end_dt = start_dt + dt.timedelta(days=1)
     start = start_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     end = end_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-    sql = f"""SELECT COALESCE(SUM(usage.amount), 0) AS billed
-FROM `{billing_table()}`
-WHERE _PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP('{start}'), INTERVAL 2 DAY)
-  AND _PARTITIONTIME < TIMESTAMP_ADD(TIMESTAMP('{end}'), INTERVAL 2 DAY)
-  AND usage_start_time >= TIMESTAMP('{start}') AND usage_start_time < TIMESTAMP('{end}')
-  AND project.id = 'based-hardware'
-  AND service.description = 'App Engine'
-  AND sku.description = 'Cloud Firestore Read Ops'
-  AND usage.unit = 'requests'"""
+    # The ledger is project-wide. Match the same family as finops/gcp_component_classifier.sql,
+    # including named databases and regional suffixes. Keep other rows for the freshness check.
+    sql = f"""WITH project_usage AS (
+  SELECT TIMESTAMP_TRUNC(usage_start_time, HOUR) AS usage_hour, usage.amount AS amount,
+         service.description = 'App Engine'
+         AND sku.description LIKE 'Cloud Firestore Read Ops%'
+         AND usage.unit = 'requests' AS is_read
+  FROM `{billing_table()}`
+  WHERE _PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP('{start}'), INTERVAL 2 DAY)
+    AND _PARTITIONTIME < TIMESTAMP_ADD(TIMESTAMP('{end}'), INTERVAL 2 DAY)
+    AND usage_start_time >= TIMESTAMP('{start}') AND usage_start_time < TIMESTAMP('{end}')
+    AND project.id = '{PROJECT_ID}'
+)
+SELECT COALESCE(SUM(IF(is_read, amount, 0)), 0) AS billed,
+       COUNT(DISTINCT usage_hour) AS project_hours,
+       COUNT(DISTINCT IF(is_read, usage_hour, NULL)) AS read_hours
+FROM project_usage"""
     try:
         # BigQuery REST jobs.query with a token minted in-process from the
         # ambient credential via google-auth, which reads
@@ -257,8 +263,23 @@ WHERE _PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP('{start}'), INTERVAL 2 DAY)
         raise RuntimeError(
             f"bq token mint failed (rc={exc.returncode}): {detail[-1] if detail else '<no stderr>'}"
         ) from exc
-    billing_rows = [{"billed": row["f"][0]["v"]} for row in payload.get("rows", [])]
-    billed = float(billing_rows[0]["billed"]) if billing_rows else 0.0
+    # A completed scalar aggregate always returns one row, even for an empty export.
+    (row,) = payload["rows"]
+    billed, project_hours, read_hours = (field["v"] for field in row["f"])
+    return float(billed), int(project_hours), int(read_hours)
+
+
+def billing_status(billed: float, project_hours: int, read_hours: int) -> str:
+    if project_hours < 24:
+        return "export_lag"
+    if not read_hours:
+        return "no_matching_reads"
+    if read_hours < 24:
+        return "partial_reads"
+    return "ready" if billed > 0 else "zero_usage"
+
+
+def fetch_ledger(start_dt: dt.datetime) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     for hour in range(24):
         hour_start = start_dt + dt.timedelta(hours=hour)
@@ -305,20 +326,28 @@ WHERE _PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP('{start}'), INTERVAL 2 DAY)
                     continue
             payload["timestamp"] = entry.get("timestamp")
             records.append(payload)
-    return billed, records
+    return records
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--day", required=True, help="Closed UTC day YYYY-MM-DD")
     args = parser.parse_args(argv)
+    status = "query_failed"
+    billed = 0.0
+    coverage = {}
     try:
-        billed, records = fetch_day(args.day)
-        result = reconcile(args.day, billed, records)
+        start = dt.datetime.combine(_closed_day(args.day), dt.time(), tzinfo=dt.timezone.utc)
+        billed, project_hours, read_hours = fetch_billing(start)
+        coverage = {"project_hours": project_hours, "read_hours": read_hours}
+        status = billing_status(billed, project_hours, read_hours)
+        result = reconcile(args.day, billed, fetch_ledger(start))
+        if status != "ready":
+            result["outcome"] = "incomplete"
     except Exception as exc:
         print(f"firestore read reconciliation fetch failed: {exc}", file=sys.stderr)
         try:
-            result = reconcile(args.day, 0, [])
+            result = reconcile(args.day, billed, [])
         except ValueError:
             result = {
                 "day": args.day,
@@ -331,8 +360,7 @@ def main(argv: list[str] | None = None) -> int:
                 "completeness_excluded": sorted(COMPLETENESS_EXCLUDED),
                 "error_bar": dict(ERROR_BAR),
             }
-        print(json.dumps(result, separators=(",", ":"), sort_keys=True))
-        return 4
+    result.update(billing_status=status, **coverage)
     print(json.dumps(result, separators=(",", ":"), sort_keys=True))
     return {"healthy": 0, "audit_required": 2, "accounting_failure": 3, "incomplete": 4}[result["outcome"]]
 

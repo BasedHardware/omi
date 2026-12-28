@@ -18,6 +18,7 @@ CATCH_UP_ENDS = datetime(2027, 1, 12, tzinfo=timezone.utc).timestamp()
 CLASS_A, CLASS_B = 1e-5, 4e-7
 STORED_BYTE = (0.026 + 0.02) / 1e9  # The first month, and the copy to a second region.
 SAVE = 2e-5  # Firestore reads and writes of one save.
+ALLOW = 4e-6  # Six more Firestore reads: the account, the holds and both rows, right before an upload.
 HANDED_BACK = 1e-4  # Cloud Run lists the recording: two listings, its own reads and writes, and its CPU.
 # A restarted pod waits this long before its first save, so a crash loop spends little.
 START_SECONDS = 60
