@@ -310,7 +310,7 @@ void main() {
     expectNoPreview();
   });
 
-  test('clear retires the old capture before sign-out yields and resets local custody', () async {
+  test('clear retires the old capture before sign-out yields and leaves its audio route', () async {
     build();
     capture.set(state: RecordingState.deviceRecord);
     speak(2);
@@ -325,8 +325,9 @@ void main() {
     expect(vendor.ringFramesForTesting, 0);
     expect(sockets, hasLength(1));
     LocalSttCustody.selectedLocalRoute = true;
+    addTearDown(() => LocalSttCustody.selectedLocalRoute = false);
     await SharedPreferencesUtil().clear();
-    expect(LocalSttCustody.selectedLocalRoute, false);
+    expect(LocalSttCustody.selectedLocalRoute, true);
   });
 
   for (final config in [
