@@ -76,3 +76,15 @@ def test_extra_try_opens_a_ticket_only_above_twenty_in_one_day():
     sibling = RULES['omi-go-batch-reopened-chunks-surge']
     assert rule['labels'] == sibling['labels'] | {'alert_identity': 'omi-go-batch-extra-try-surge'}
     assert rule['notification_settings'] == sibling['notification_settings']
+
+
+def test_an_erase_of_staged_sound_that_is_an_hour_late_opens_a_ticket():
+    source = (MONITORING.parents[2] / 'backend-go/cmd/workerd/session_privacy_purge.go').read_text()
+    # This gauge leaves out a legal hold and an open account deletion. The one by reason does not, so it would never be quiet.
+    assert 'Name: "omi_session_privacy_pending_age_seconds"' in source
+    assert 'm.byKind.WithLabelValues("staging")' in source
+    rule = RULES['omi-go-session-staging-erase-overdue']
+    assert 'omi_session_privacy_pending_age_seconds{job="prod-omi-workerd",kind="staging"}' in expr(rule)
+    condition = next(n for n in rule['data'] if n['refId'] == 'C')['model']['expression']
+    assert not math_expression(condition, {'A': 3600}) and math_expression(condition, {'A': 3601})
+    assert rule['for'] == '15m' and rule['labels']['tier'] == 'agent' and not rule['isPaused']
