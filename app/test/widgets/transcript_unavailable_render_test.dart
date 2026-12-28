@@ -84,8 +84,16 @@ Future<ConversationDetailProvider> _pump(WidgetTester tester,
     http.Response? linkResponse,
     http.Response? retryResponse,
     bool cached = false,
+    bool rail = false,
     ConversationTab tab = ConversationTab.transcript}) async {
-  final initial = _row(cached: cached);
+  final initial = rail
+      ? ServerConversation.fromJson({
+          ..._json(cached: cached),
+          'photos': [
+            {'id': 'photo', 'base64': '', 'created_at': '2026-12-10T14:01:00Z', 'description': 'A window box'},
+          ],
+        })
+      : _row(cached: cached);
   final list = ConversationProvider(isSignedIn: () => false)..conversationDetailsFetcherOverride = (_) async => initial;
   if (!link || cached) {
     list.conversations = [initial];
@@ -110,15 +118,29 @@ Future<ConversationDetailProvider> _pump(WidgetTester tester,
   });
   tester.view.padding =
       tester.view.viewPadding = small ? const FakeViewPadding(top: 20) : const FakeViewPadding(top: 47, bottom: 34);
+  if (rail) tester.view.padding = tester.view.viewPadding = const FakeViewPadding(right: 84, bottom: 34);
+  final panes = OmiPanesController();
+  final page = ConversationDetailPage(conversation: initial, initialTab: tab);
   if (small) {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   }
   await pumpRenderApp(
     tester,
-    link ? const Scaffold(key: Key('home')) : ConversationDetailPage(conversation: initial, initialTab: tab),
+    link
+        ? const Scaffold(key: Key('home'))
+        : rail
+            ? OmiPanes(
+                controller: panes,
+                enabled: ValueNotifier(true),
+                child: OmiPaneHost(primary: page, companion: (_) => const SizedBox(), sideRail: true))
+            : page,
     brightness: brightness,
-    viewport: small ? const Size(320, 568) : defaultRenderViewport,
+    viewport: small
+        ? const Size(320, 568)
+        : rail
+            ? const Size(466, 678)
+            : defaultRenderViewport,
     providers: [
       ChangeNotifierProvider.value(value: list),
       ChangeNotifierProvider.value(value: detail),
@@ -311,6 +333,17 @@ void main() {
     expect(find.text(l10n.reprocessShort), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
+
+  for (final cached in [false, true]) {
+    testWidgets('the side rail ${cached ? 'offers' : 'leaves out'} Ask Omi ${cached ? 'with' : 'without'} a transcript',
+        variant: TargetPlatformVariant.only(TargetPlatform.iOS), (tester) async {
+      await _pump(tester, rail: true, cached: cached);
+      expect(find.byType(OmiSideRail), findsWidgets);
+      expect(find.byKey(const Key('conversation_rail_ask_omi')), cached ? findsOneWidget : findsNothing);
+      expect(find.byKey(const Key('conversation_share')), cached ? findsOneWidget : findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('a link keeps the cached transcript and back returns to Home', (tester) async {
     final detail = await _pump(tester, link: true, cached: true);
