@@ -21,6 +21,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/adminopstailstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/appsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
@@ -47,6 +48,7 @@ const registrySeriesBudget = 30_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
+	appCatalog    *appsstore.Store
 	diagnostics   adminopstailstore.DeviceStorage
 	memoryReader  *memorystore.Product
 	jobs          *queue.Store
@@ -67,8 +69,7 @@ type batch struct {
 	deletions         *docstore.DeletionReader   // delete marks and cuts, for replays of partly purged uploads
 	primary           docstore.Config            // the plane docs reads, for the marker cache's key
 	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
-	redis             *redisx.Client
-	voiceRedis        *redisx.Client
+	redis, voiceRedis *redisx.Client
 	mcpIndex          *httpx.Client
 	redisRequired     bool
 	metrics           *prometheus.Registry
@@ -167,14 +168,14 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if err = b.openMarkers(); err != nil {
 		return nil, err
 	}
-	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: mcpScope(meter.Scope), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: appScope(mcpScope(meter.Scope)), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: make([]byte, 32), QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}
 	// crypto/rand.Read always fills its buffer or terminates the process.
 	_, _ = rand.Read(cfg.LogSalt)
 	if err = b.configureProxies(&cfg, opt); err != nil {
 		return nil, err
 	}
-	server, err := apix.New(cfg, auth, b, b, b.metrics, clock.System{}, slog.Default())
+	server, err := apix.New(cfg, auth, appsstore.AppGate{Gate: b}, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
 	}
@@ -383,12 +384,11 @@ func (b *batch) configureAuth(auth apix.Authenticators, project string) error {
 			return err
 		}
 	}
-	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = registryAdmin{admin}, admin
+	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = appsstore.AdminAuth{Admin: registryAdmin{admin}}, admin
 	return nil
 }
 
-// The desktop release endpoint declares secret-key as a required FastAPI header.
-type registryAdmin struct{ apix.Authenticator }
+type registryAdmin struct{ apix.Authenticator } // Desktop releases require the secret-key header.
 
 func (a registryAdmin) Authenticate(ctx context.Context, class apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
 	if in.Path("release_id") != "" && len(in.HeaderValues("Secret-Key")) == 0 {

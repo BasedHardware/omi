@@ -57,25 +57,34 @@ type UnitDescriptor struct {
 
 type registry []UnitDescriptor
 
-// Cache approvals are scoped to a single unit and exact GET pattern.
-func registeredUnits() registry {
+func catalogDeclaration() apix.Unit {
 	catalog := appscatalog.Unit(appscatalog.Ports{})
 	catalog.Name = "appscatalog"
+	return catalog
+}
+
+// Cache approvals are scoped to a single unit and exact GET pattern.
+func registeredUnits() registry {
 	return registry{
-		// Sorted by unit name (TestRegistrySorted): a unit added on another branch lands on another line.
+		// Keep batch methods in this literal for the deletion gate test, sorted by unit name.
 		readUnit(userstail.AccountReadsDeclaration(), (*batch).accountReads),
 		mixed((*batch).actionItems),
-		readUnit(catalog, (*batch).catalog, catalogCachePaths()...),
+		full((*batch).appInstalls), full((*batch).appKeys),
+		full((*batch).appNotification),
+		readUnit(appscatalog.AuthorizeUnit(nil, appscatalog.FirebaseWeb{}, nil), (*batch).appOAuth),
+		full((*batch).appPersonas), full((*batch).appReauthorize),
+		full((*batch).appRemoval),
+		mixed((*batch).appSummary),
+		readUnit(appscatalog.TaskUnit(nil), (*batch).appTasks),
+		readUnit(catalogDeclaration(), (*batch).catalog, catalogCachePaths()...),
 		full((*batch).sessions),
-		full((*batch).acceptCandidate),
-		full((*batch).createCandidate),
+		full((*batch).acceptCandidate), full((*batch).createCandidate),
 		mixed((*batch).chatData, "/v2/messages"),
 		mixed((*batch).chats, "/v2/desktop/messages", "/v2/desktop/messages/reconcile"),
 		mixed((*batch).conversations),
 		full((*batch).convwrite),
 		readUnit(desktop.Declaration(), (*batch).desktop),
-		full((*batch).desktopChat),
-		full((*batch).desktopPublishers),
+		full((*batch).desktopChat), full((*batch).desktopPublishers),
 		readUnit(adminopstail.PromptsDeclaration(), (*batch).desktopPrompts),
 		full((*batch).desktopRealtime),
 		full((*batch).developerCards),
@@ -87,15 +96,12 @@ func registeredUnits() registry {
 		mixed((*batch).folders),
 		mixed((*batch).goals),
 		mixed((*batch).insights),
-		full((*batch).integrationCallback),
-		full((*batch).integrationURL),
-		full((*batch).integrationWrites),
-		full((*batch).integrations),
+		full((*batch).integrationCallback), full((*batch).integrationURL),
+		full((*batch).integrationWrites), full((*batch).integrations),
 		readUnit(mcpoauth.HostedReads(nil, nil, "", false), (*batch).mcpHosted, mcpoauth.WaitPath),
 		readUnit(mcpoauth.MetadataDeclaration(), (*batch).mcpMetadata),
 		reads((*batch).memories),
-		full((*batch).memoryHistory),
-		full((*batch).memoryList),
+		full((*batch).memoryHistory), full((*batch).memoryList),
 		full((*batch).memorySearch),
 		full((*batch).messagingProofs),
 		full((*batch).pendingWork),
@@ -113,16 +119,13 @@ func registeredUnits() registry {
 		receiptsWait(),
 		statusPoll(),
 		full((*batch).syncUpload),
-		full((*batch).taskAsana),
-		full((*batch).taskAttribution),
-		full((*batch).taskCallback),
-		full((*batch).taskClickUp),
+		full((*batch).taskAsana), full((*batch).taskAttribution),
+		full((*batch).taskCallback), full((*batch).taskClickUp),
 		full((*batch).taskContext),
 		readUnit(taskintegrations.ReadsDeclaration(), (*batch).taskIntegrationReads),
 		full((*batch).taskOAuth),
 		taskPresence(),
-		full((*batch).taskProvider),
-		full((*batch).taskSettings),
+		full((*batch).taskProvider), full((*batch).taskSettings),
 		mixed((*batch).telemetry),
 		readUnit(updates.Declaration(), (*batch).updates, updatesCachePaths()...),
 		readUnit(userstail.UsageQuotaDeclaration(), (*batch).usageQuota),
@@ -134,8 +137,7 @@ func registeredUnits() registry {
 		reads((*batch).voiceInbox),
 		mixed((*batch).voiceProxy),
 		full((*batch).workIntents),
-		full((*batch).workstreamDetail),
-		full((*batch).workstreams),
+		full((*batch).workstreamDetail), full((*batch).workstreams),
 		full((*batch).xAccount),
 	}
 }
