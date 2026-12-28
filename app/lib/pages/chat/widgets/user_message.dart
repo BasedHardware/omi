@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/pages/chat/widgets/files_handler_widget.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/app_channel.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/extensions/string.dart';
 import 'package:omi/widgets/text_selection_controls.dart';
@@ -12,10 +11,7 @@ class HumanMessage extends StatelessWidget {
   final ServerMessage message;
   final Function(String)? onAskOmi;
 
-  /// Test seam: the Lead Agent label shows on TestFlight only.
-  final AppChannel Function() channel;
-
-  const HumanMessage({super.key, required this.message, this.onAskOmi, this.channel = currentAppChannel});
+  const HumanMessage({super.key, required this.message, this.onAskOmi});
 
   @override
   Widget build(BuildContext context) {
@@ -78,7 +74,7 @@ class HumanMessage extends StatelessWidget {
               ),
             ],
           ),
-          if (message.routedToAgentName case final String agent when channel() == AppChannel.beta)
+          if (message.routedToAgentName case final String agent)
             Padding(
               padding: const EdgeInsets.only(top: OmiSpacing.xs),
               child: _SentToAgentLabel(agent: agent, deliveryStatus: message.deliveryStatus),

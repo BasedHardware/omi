@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
+import '../support/custody_test_helpers.dart' show nativeReceipt;
 import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/sync_job_cancel.dart';
@@ -1027,6 +1028,7 @@ void main() {
     const name = 'audio_omibatchphoneauto_opus_fs320_16000_1_fs320_1720000001.bin';
     await File('${dir.path}/$name').writeAsBytes([4, 0, 0, 0, 1, 2, 3, 4]);
     SharedPreferencesUtil().uid = 'owner';
+    await nativeReceipt(File('${dir.path}/$name'));
     await SharedPreferencesUtil().saveString('batchAudioDir', dir.path);
     await SharedPreferencesUtil().saveString('localRecordingJobs', jsonEncode({name: 'expired'}));
     var uploads = 0;
@@ -1068,6 +1070,7 @@ void main() {
     const name = 'audio_omibatchphone_opus_16000_1_fs320_1720000001.bin';
     await File('${dir.path}/$name').writeAsBytes([1, 0, 0, 0, 5]);
     SharedPreferencesUtil().uid = 'owner';
+    await nativeReceipt(File('${dir.path}/$name'));
     await SharedPreferencesUtil().saveString('batchAudioDir', dir.path);
     await SharedPreferencesUtil().saveString('localRecordingJobs', jsonEncode({name: 'phone-job'}));
     var requests = 0;

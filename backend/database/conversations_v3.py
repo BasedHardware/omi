@@ -4263,8 +4263,8 @@ def update_early_name(uid, cid, wake, *, attempt=None, result=None, refund=False
             if words < policy.MIN_TASK_WORDS:
                 return {}
             state.pop('wake')
-            if words - state.get('words', 0) < policy.MIN_TASK_WORDS:
-                # Count from the last paid name, even across several short additions.
+            if not policy.name_due(words, state.get('words', 0)):
+                # Count from the last saved name, even across several additions.
                 state['covered'] = revision
                 tx.update(ref, {policy.EARLY_NAME: state})
                 return {}

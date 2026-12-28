@@ -118,6 +118,12 @@ def _seed(path: str, data: dict):
     return apply
 
 
+def _seed_folder_move(client, combo, trial):
+    for cid in ('conv-1', 'conv-2'):
+        client.documents[f'users/{UID}/conversations/{cid}'] = {'id': cid, 'discarded': False, 'folder_id': None}
+    client.documents[f'users/{UID}/folders/folder-1'] = {'id': 'folder-1', 'name': 'Folder'}
+
+
 def _queue_conversation_scan_pages(client, combo, trial):
     """One full batch page then an empty one, forcing a ``start_after`` cursor."""
     snapshot = client.snapshot(
@@ -1541,6 +1547,17 @@ _add(
         neutrals={'window': (timedelta(hours=1), 'shifts the created_at bound only; not shape-affecting')},
     )
 )
+_add(
+    DriverEntry(
+        'database.voice_inbox.list_recent_chat',
+        base={'uid': UID, 'until': T0},
+        neutrals={
+            'window': (timedelta(minutes=15), 'shifts the created_at bound only; not shape-affecting'),
+            'limit': _LIMIT,
+        },
+    )
+)
+_add(DriverEntry('database.lead_agent.find_listening_key', base={'uid': UID}))
 _add(DriverEntry('database.button_agents._rows', base={'uid': UID, 'firestore_client': None}))
 _add(DriverEntry('database.button_agents.list_receivers', base={'uid': UID}))
 _add(DriverEntry('database.button_agents.find_receiver', base={'uid': UID, 'agent': 'chatgpt'}))
@@ -1867,9 +1884,21 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.conversation_markers.list_visibility',
+        base={'uid': UID, 'ids': ['card-1', 'card-2']},
+    )
+)
+_add(
+    DriverEntry(
         'database.conversation_markers.deleted_ids',
         base={'uid': UID, 'ids': [f'card-{i}' for i in range(12)]},
+        domains={'compact': [False, True]},
+        setup=lambda client, combo, trial: client.queue_results(
+            [client.snapshot(f'users/{UID}/deleted_conversations/card-1', {'id': 'card-1'})]
+        ),
         neutrals={
+            'merged': (None, 'only projects extra fields on the same document IDs'),
+            'reserve': (None, 'composer read allowance and timeout only'),
             'timeout_limit': (2.0, 'per-attempt timeout only; same query'),
             'read_deadline': (None, 'bounds transcript RPCs only'),
             'batch_get': (False, 'point reads need no query index'),
@@ -2480,6 +2509,7 @@ _add(
     DriverEntry(
         'database.folders.bulk_move_conversations_to_folder',
         base={'uid': UID, 'conversation_ids': ['conv-1', 'conv-2'], 'folder_id': 'folder-1'},
+        setup=_seed_folder_move,
     )
 )
 _add(
@@ -2516,7 +2546,7 @@ _add(
     DriverEntry(
         'database.folders.move_conversation_to_folder',
         base={'uid': UID, 'conversation_id': 'conv-1', 'folder_id': 'folder-1'},
-        setup=_seed(f'users/{UID}/conversations/conv-1', {'folder_id': None}),
+        setup=_seed_folder_move,
     )
 )
 _add(DriverEntry('database.folders.update_folder_conversation_count', base={'uid': UID, 'folder_id': 'folder-1'}))

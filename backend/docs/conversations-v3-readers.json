@@ -95,6 +95,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/conversation_markers.py:collection": {
+    "policy": "storage",
+    "reason": "Owner-scoped transactional read of the stored ID only, to check visibility under both the document and stored IDs."
+  },
   "backend/database/conversation_mutations.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
@@ -962,6 +966,10 @@
   "backend/utils/conversations/v3/audio.py:get_conversation": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
+  },
+  "backend/utils/conversations/outgoing.py:get_conversation": {
+    "policy": "conversations",
+    "reason": "Reads the conversation again right before it is sent to an app or a webhook, and sends what visible_cards leaves of it."
   },
   "backend/utils/conversations/v3/created.py:get_conversation": {
     "policy": "conversations",

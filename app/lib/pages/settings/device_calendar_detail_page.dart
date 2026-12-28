@@ -166,7 +166,7 @@ class _DeviceCalendarDetailPageState extends State<DeviceCalendarDetailPage> {
           width: 64,
           height: 64,
           decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.lgAll),
-          child: Icon(_app.icon, color: _app.iconColor, size: 34),
+          child: Icon(_app.icon, color: OmiColors.textPrimary, size: 34),
         ),
         const SizedBox(height: OmiSpacing.lg),
         Text(_title, style: OmiType.title2, textAlign: TextAlign.center),

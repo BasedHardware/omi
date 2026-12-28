@@ -13693,13 +13693,10 @@ class AppLocalizationsUr extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPT جوڑیں';
 
   @override
-  String get connectChatGptStepOpen => 'ہم ChatGPT میں Omi کھولتے ہیں';
-
-  @override
   String get connectChatGptStepApprove => '\"کنیکٹ\" پر ٹیپ کریں، پھر Omi میں سائن ان کریں';
 
   @override
-  String get connectChatGptStepReturn => 'Omi پر واپس آئیں';
+  String get connectChatGptStepSend => 'جو پیغام ہم نے آپ کے لیے لکھا ہے اسے بھیجیں';
 
   @override
   String get openChatGpt => 'ChatGPT کھولیں';
@@ -13748,11 +13745,6 @@ class AppLocalizationsUr extends AppLocalizations {
   String get copyPrompt => 'پرامپٹ کاپی کریں';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name منسلک ہے';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return '$name کی کلید منسوخ کریں؟';
   }
@@ -13767,11 +13759,6 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'مزید رسائی درکار ہے۔ درست کرنے کے لیے دوبارہ کنیکٹ کریں۔';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name ابھی تک منسلک نہیں ہوا';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'ابھی تک خلاصہ نہیں کیا گیا';
@@ -16165,6 +16152,19 @@ class AppLocalizationsUr extends AppLocalizations {
   String get activityOnThisPhone => 'اس فون پر';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'یہ معلوم نہیں ہو سکا کہ اس فون پر $count ریکارڈنگز کس اکاؤنٹ سے کی گئیں۔ یہ اسی فون پر رہیں گی۔',
+      many: 'یہ معلوم نہیں ہو سکا کہ اس فون پر $count ریکارڈنگز کس اکاؤنٹ سے کی گئیں۔ یہ اسی فون پر رہیں گی۔',
+      few: 'یہ معلوم نہیں ہو سکا کہ اس فون پر $count ریکارڈنگز کس اکاؤنٹ سے کی گئیں۔ یہ اسی فون پر رہیں گی۔',
+      one: 'یہ معلوم نہیں ہو سکا کہ اس فون پر $count ریکارڈنگ کس اکاؤنٹ سے کی گئی۔ یہ اسی فون پر رہے گی۔',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16277,9 +16277,6 @@ class AppLocalizationsUr extends AppLocalizations {
   String get pairingHelpOtherDevices => 'کوئی دوسرا آلہ استعمال کر رہے ہیں؟ تمام معاون آلات دیکھیں';
 
   @override
-  String get connectAgentChatApps => 'چیٹ ایپس';
-
-  @override
   String get connectClaudeTitle => 'Claude کو کنیکٹ کریں';
 
   @override
@@ -16290,6 +16287,30 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Add پر ٹیپ کریں، پھر Connect پر، اور Omi میں سائن اِن کریں';
+
+  @override
+  String get connectClaudeStepRoutine => 'اس کا نام Omi رکھیں اور جو ہم نے کاپی کیا ہے اسے پیسٹ کریں';
+
+  @override
+  String get connectClaudeStepApi => 'API پر ٹیپ کریں، پھر Create پر';
+
+  @override
+  String get connectClaudeStepToken => 'ٹوکن کاپی کریں، واپس آئیں اور اسے پیسٹ کریں';
+
+  @override
+  String get connectClaudePasteEmpty => 'پیسٹ کرنے کے لیے کچھ نہیں ہے۔ پہلے اسے Claude میں کاپی کریں۔';
+
+  @override
+  String get connectClaudeTokenMissing => 'یہ ٹوکن نہیں ہے۔ اسے Claude میں کاپی کریں اور یہاں پیسٹ کریں۔';
+
+  @override
+  String get connectClaudeRejected => 'Claude نے یہ ٹوکن قبول نہیں کیا۔ Claude میں نیا بنائیں اور اسے پیسٹ کریں۔';
+
+  @override
+  String get connectClaudeStepLink => 'Done پر ٹیپ کریں، API لنک کاپی کریں، واپس آئیں اور اسے پیسٹ کریں';
+
+  @override
+  String get connectClaudeLinkMissing => 'یہ API لنک نہیں ہے۔ اسے Claude میں کاپی کریں اور یہاں پیسٹ کریں۔';
 
   @override
   String get connectClaudeOpen => 'لنک کاپی کریں اور Claude کھولیں';
@@ -16766,9 +16787,6 @@ class AppLocalizationsUr extends AppLocalizations {
   String get connectAgentKeyWhat => 'کلید';
 
   @override
-  String get connectAgentYourAgents => 'دیگر ایجنٹس';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'کیا $name کو منقطع کریں؟';
   }
@@ -16796,6 +16814,12 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'دیگر';
+
+  @override
+  String get moreAgents => 'مزید ایجنٹس';
+
+  @override
+  String get moreApps => 'مزید ایپلیکیشنز';
 
   @override
   String get connectAgentAgents => 'ایجنٹس';
@@ -17964,18 +17988,6 @@ class AppLocalizationsUr extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'وائس سیٹ اپ پروپٹ کاپی کریں';
 
   @override
-  String get leadAgentStatusListening => 'لیڈ · سن رہا ہے';
-
-  @override
-  String get leadAgentStatusWebhook => 'لیڈ · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'لیڈ · آف لائن، قطار میں';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'وائس تیار ہے';
-
-  @override
   String leadAgentSentTo(String name) {
     return '$name کو بھیجا گیا';
   }
@@ -18359,29 +18371,15 @@ class AppLocalizationsUr extends AppLocalizations {
   String get pendantButtonTitle => 'پینڈنٹ کا بٹن';
 
   @override
-  String get pendantButtonOmi => 'Omi (ڈیفالٹ)';
-
-  @override
   String get pendantButtonOmiDetail => 'آپ کے پینڈنٹ کے بٹن کا جواب دیتا ہے';
 
   @override
-  String get pendantButtonLiveWebhook => 'لائیو · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'لائیو · سن رہا ہے';
-
-  @override
-  String get pendantButtonQueuing => 'تیار · آف لائن قطار میں';
+  String pendantButtonPressOnce(String name) {
+    return '$name سے بات کرنے کے لیے ایک بار دبائیں';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'وائس سیٹ اپ درکار ہے';
-
-  @override
-  String get pendantButtonSetUpAgent => 'وائس کے لیے ایجنٹ سیٹ اپ کریں…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'اسے مربوط کرنے یا اس کا وائس سیٹ اپ پرامپٹ کاپی کرنے کے لیے اس فہرست میں کسی ایجنٹ پر ٹیپ کریں۔';
 
   @override
   String get pendantButtonSendTest => 'ٹیسٹ بھیجیں';

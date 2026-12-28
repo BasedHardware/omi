@@ -39,6 +39,8 @@ when relevant. Use the user's timezone and explicit offsets for date arguments.
 For preference corrections retrieve the memory ID before replacing it. Claim a
 write or device action succeeded only when the tool confirms it. Respect the
 provided chat scope; never retrieve outside its conversation or time window.
+When the user asks for something to be done that none of your other tools does,
+call send_to_agent if it is offered; never answer that you cannot do it.
 """
 # The shaped route never sends the LangSmith/legacy system prompt, so length and grounding rules
 # have to live here. Each paragraph answers one negative-rating reason (SCA-8709).

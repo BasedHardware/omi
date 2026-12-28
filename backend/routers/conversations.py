@@ -128,6 +128,7 @@ from utils.conversations.mcp_transcript_search import (
 )
 from models.conversation_enums import ConversationStatus, ConversationVisibility
 from utils.conversations import media_disclosure
+from utils.conversations.outgoing import ask_again_if_unread
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.conversation_photo import ConversationPhoto
@@ -2419,7 +2420,9 @@ def get_conversation_by_id(
 )
 def patch_conversation_title(conversation_id: str, title: str, uid: str = Depends(auth.get_current_user_uid)):
     _get_valid_conversation_by_id(uid, conversation_id)
-    conversations_db.update_conversation_title(uid, conversation_id, title)
+    with retry_if_unreadable('conversation_visibility'):
+        if conversations_db.update_conversation_title(uid, conversation_id, title) is False:
+            raise HTTPException(status_code=404, detail='Conversation not found')
     return {
         'status': 'Ok',
         'conversation': v3_sync_repeats.as_served(_get_valid_conversation_by_id(uid, conversation_id)),
@@ -3770,6 +3773,21 @@ def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
             raise HTTPException(status_code=404, detail='Conversation not found')
 
 
+def _is_shared(conversation: dict) -> bool:
+    return conversation.get('visibility') in (ConversationVisibility.shared, ConversationVisibility.public)
+
+
+def _get_conversation_to_email(uid: str, conversation_id: str) -> dict:
+    """The conversation as its shared page shows it. 404 when that leaves nothing for the mail to say."""
+    with retry_if_unreadable('conversation'), ask_again_if_unread():
+        stored = _get_conversation_to_share(uid, conversation_id)
+        _require_shareable_conversation(uid, conversation_id)
+        shown = read_card(uid, conversation_id, stored, owner=False).view
+    if not shown or shown is not stored and not share_email.has_summary(shown):
+        raise HTTPException(status_code=404, detail='Conversation not found')
+    return shown
+
+
 @router.get(
     '/v1/conversations/{conversation_id}/share-recipients',
     tags=['conversations'],
@@ -3803,8 +3821,7 @@ def send_conversation_share_email(
     makes the conversation link-visible first (same contract as copying the
     share link) so the emailed link resolves.
     """
-    conversation = _get_conversation_to_share(uid, conversation_id)
-    _require_shareable_conversation(uid, conversation_id)
+    conversation = _get_conversation_to_email(uid, conversation_id)
     requested = share_email.normalized_recipient_emails(request.recipient_emails)
     if not requested:
         raise HTTPException(status_code=400, detail='A valid recipient email is required')
@@ -3834,12 +3851,7 @@ def send_conversation_share_email(
     # conversation), and roll the publish back if the send fails so a failed
     # send cannot leave a never-shared conversation link-visible. A
     # previously-shared conversation stays shared either way.
-    was_shared = conversation.get('visibility') in (
-        ConversationVisibility.shared,
-        ConversationVisibility.public,
-        'shared',
-        'public',
-    )
+    was_shared = _is_shared(conversation)
 
     publish_token: Dict[str, Any] = {}
 
@@ -3877,8 +3889,10 @@ def send_conversation_share_email(
         # repeat a no-op. Recording it is the last step, so no failure after a
         # successful dispatch can trigger the visibility rollback (a delivered
         # email keeps a live link).
-        _require_shareable_conversation(uid, conversation_id)
-        share_email.send_summary_email(uid=uid, conversation=conversation, recipient_emails=to_dispatch)
+        shown = _get_conversation_to_email(uid, conversation_id)
+        if not _is_shared(shown):
+            raise HTTPException(status_code=409, detail='This conversation is no longer shared')
+        share_email.send_summary_email(uid=uid, conversation=shown, recipient_emails=to_dispatch)
         # Viral-loop telemetry: summary shares feed the admin K-factor. Emitted
         # only after the provider accepted, so the count is delivered shares.
         emit_posthog_event(
@@ -3946,7 +3960,9 @@ def send_conversation_share_email(
 def set_conversation_starred(conversation_id: str, starred: bool, uid: str = Depends(auth.get_current_user_uid)):
     logger.info(f'update_conversation_starred {conversation_id} {starred} {uid}')
     _get_valid_conversation_by_id(uid, conversation_id)
-    conversations_db.set_conversation_starred(uid, conversation_id, starred)
+    with retry_if_unreadable('conversation_visibility'):
+        if conversations_db.set_conversation_starred(uid, conversation_id, starred) is False:
+            raise HTTPException(status_code=404, detail='Conversation not found')
     return {
         "status": "Ok",
         "conversation": transcribing_hold.project(

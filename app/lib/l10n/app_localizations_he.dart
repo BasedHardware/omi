@@ -13582,13 +13582,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get connectChatGptTitle => 'חיבור ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'אנחנו פותחים את Omi ב-ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'הקישו על \"התחבר\" ואז התחברו ל-Omi';
 
   @override
-  String get connectChatGptStepReturn => 'חזרו ל-Omi';
+  String get connectChatGptStepSend => 'שלחו את ההודעה שכתבנו עבורכם';
 
   @override
   String get openChatGpt => 'פתיחת ChatGPT';
@@ -13637,11 +13634,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get copyPrompt => 'העתקת ההנחיה';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name מחובר';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'לבטל את המפתח של $name?';
   }
@@ -13656,11 +13648,6 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'נדרשת גישה נוספת. התחבר מחדש כדי לתקן.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name עדיין לא מחובר';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'עדיין לא סוכם';
@@ -16031,6 +16018,19 @@ class AppLocalizationsHe extends AppLocalizations {
   String get activityOnThisPhone => 'בטלפון הזה';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'לא הצלחנו לזהות באיזה חשבון נוצרו $count הקלטות בטלפון הזה. הן נשארות בטלפון.',
+      many: 'לא הצלחנו לזהות באיזה חשבון נוצרו $count הקלטות בטלפון הזה. הן נשארות בטלפון.',
+      few: 'לא הצלחנו לזהות באיזה חשבון נוצרו $count הקלטות בטלפון הזה. הן נשארות בטלפון.',
+      one: 'לא הצלחנו לזהות באיזה חשבון נוצרה הקלטה אחת ($count) בטלפון הזה. היא נשארת בטלפון.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16142,9 +16142,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get pairingHelpOtherDevices => 'משתמש במכשיר אחר? הצג את כל המכשירים הנתמכים';
 
   @override
-  String get connectAgentChatApps => 'אפליקציות צ\'אט';
-
-  @override
   String get connectClaudeTitle => 'חיבור ל-Claude';
 
   @override
@@ -16155,6 +16152,30 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'יש ללחוץ על „הוספה“, ואז על „חיבור“, ולהיכנס ל-Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'תנו לו את השם Omi והדביקו את מה שהעתקנו';
+
+  @override
+  String get connectClaudeStepApi => 'הקישו על API ואז על „יצירה“';
+
+  @override
+  String get connectClaudeStepToken => 'העתיקו את האסימון, חזרו והדביקו אותו';
+
+  @override
+  String get connectClaudePasteEmpty => 'אין מה להדביק. העתיקו קודם ב-Claude.';
+
+  @override
+  String get connectClaudeTokenMissing => 'זה לא האסימון. העתיקו אותו ב-Claude והדביקו אותו כאן.';
+
+  @override
+  String get connectClaudeRejected => 'Claude לא קיבל את האסימון הזה. צרו חדש ב-Claude והדביקו אותו.';
+
+  @override
+  String get connectClaudeStepLink => 'הקישו על „סיום“, העתיקו את קישור ה-API, חזרו והדביקו אותו';
+
+  @override
+  String get connectClaudeLinkMissing => 'זה לא קישור ה-API. העתיקו אותו ב-Claude והדביקו אותו כאן.';
 
   @override
   String get connectClaudeOpen => 'העתקת הקישור ופתיחת Claude';
@@ -16624,9 +16645,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get connectAgentKeyWhat => 'מפתח';
 
   @override
-  String get connectAgentYourAgents => 'סוכנים אחרים';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'לנתק את $name?';
   }
@@ -16654,6 +16672,12 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'אחר';
+
+  @override
+  String get moreAgents => 'סוכנים נוספים';
+
+  @override
+  String get moreApps => 'אפליקציות נוספות';
 
   @override
   String get connectAgentAgents => 'סוכנים';
@@ -17807,18 +17831,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'העתק פרומפט הגדרת קול';
 
   @override
-  String get leadAgentStatusListening => 'ראשי · מאזין';
-
-  @override
-  String get leadAgentStatusWebhook => 'ראשי · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'ראשי · בתור אופליין';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'הקול מוכן';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'נשלח אל $name';
   }
@@ -18200,28 +18212,15 @@ class AppLocalizationsHe extends AppLocalizations {
   String get pendantButtonTitle => 'כפתור התליון';
 
   @override
-  String get pendantButtonOmi => 'Omi (ברירת מחדל)';
-
-  @override
   String get pendantButtonOmiDetail => 'עונה לכפתור בתליון שלך';
 
   @override
-  String get pendantButtonLiveWebhook => 'פעיל · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'חי · מקשיב';
-
-  @override
-  String get pendantButtonQueuing => 'מוכן · בתור במצב אופליין';
+  String pendantButtonPressOnce(String name) {
+    return 'לחיצה אחת כדי לדבר עם $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'נדרשת הגדרת קול';
-
-  @override
-  String get pendantButtonSetUpAgent => 'הגדר סוכן לקול…';
-
-  @override
-  String get pendantButtonSetUpHint => 'הקש על סוכן ברשימה הזאת כדי לחבר אותו או להעתיק את פרומפט הגדרת הקול שלו.';
 
   @override
   String get pendantButtonSendTest => 'שלח בדיקה';

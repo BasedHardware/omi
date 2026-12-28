@@ -77,7 +77,7 @@ class Query:
         self.fields = fields
         return self
 
-    def stream(self, transaction=None):
+    def stream(self, transaction=None, *, retry=None, timeout=None):
         if transaction:
             assert not transaction.writes
         rows = []
@@ -129,6 +129,9 @@ class Store:
 
     def collection(self, name):
         return Query(self, name)
+
+    def get_all(self, refs, *, field_paths, retry, timeout):
+        return [ref.get(field_paths=field_paths) for ref in refs]
 
     def put(self, path, data):
         self.docs[path] = data

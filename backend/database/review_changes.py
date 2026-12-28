@@ -37,7 +37,7 @@ from utils.dream_metrics import record_undo
 from utils.review_projection import sync_conversations
 from config.dream_agent import canary_uid, dream_journal_key, eligible
 from database.read_boundary import parse_payload_strict
-from database.review_change_sources import without_marked
+from database.review_change_sources import require_visible_change, without_marked
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.review import ReviewChange, ReviewChangeDiff, ReviewChangesResponse
 
@@ -384,6 +384,7 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
         data = store.decode_doc(uid, ref.get(transaction=tx).to_dict())
         if not data or data['created_at'] < now - WINDOW:
             raise store.ReviewNotFound('Change is outside the 30-day undo window')
+        require_visible_change(uid, data, tx)
         result.update(data)
         if data.get('memory_edit'):
             raise store.ReviewConflict('Canonical memory edit requires its own apply path')

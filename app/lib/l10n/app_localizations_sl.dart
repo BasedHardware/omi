@@ -13704,13 +13704,10 @@ class AppLocalizationsSl extends AppLocalizations {
   String get connectChatGptTitle => 'Povežite ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Odpremo Omi v ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Tapnite »Poveži«, nato se prijavite v Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Vrnite se v Omi';
+  String get connectChatGptStepSend => 'Pošlji sporočilo, ki smo ga napisali zate';
 
   @override
   String get openChatGpt => 'Odpri ChatGPT';
@@ -13759,11 +13756,6 @@ class AppLocalizationsSl extends AppLocalizations {
   String get copyPrompt => 'Kopiraj poziv';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name je povezan';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Prekličem ključ za $name?';
   }
@@ -13778,11 +13770,6 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Potreben je dodatni dostop. Znova poveži za popravilo.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name še ni povezan';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Še ni povzeto';
@@ -16177,6 +16164,22 @@ class AppLocalizationsSl extends AppLocalizations {
   String get activityOnThisPhone => 'Na tem telefonu';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Ni bilo mogoče ugotoviti, s katerim računom je nastalo $count posnetkov v tem telefonu. Ostanejo v telefonu.',
+      many:
+          'Ni bilo mogoče ugotoviti, s katerim računom je nastalo $count posnetkov v tem telefonu. Ostanejo v telefonu.',
+      few:
+          'Ni bilo mogoče ugotoviti, s katerim računom so nastali $count posnetki v tem telefonu. Ostanejo v telefonu.',
+      one: 'Ni bilo mogoče ugotoviti, s katerim računom je nastal $count posnetek v tem telefonu. Ostane v telefonu.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16290,9 +16293,6 @@ class AppLocalizationsSl extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Uporabljate drugo napravo? Oglejte si vse podprte naprave';
 
   @override
-  String get connectAgentChatApps => 'Aplikacije za klepet';
-
-  @override
   String get connectClaudeTitle => 'Poveži Claude';
 
   @override
@@ -16303,6 +16303,30 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Tapni Dodaj, nato Poveži in se prijavi v Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Poimenuj ga Omi in prilepi, kar smo kopirali';
+
+  @override
+  String get connectClaudeStepApi => 'Tapni API, nato Ustvari';
+
+  @override
+  String get connectClaudeStepToken => 'Kopiraj žeton, vrni se in ga prilepi';
+
+  @override
+  String get connectClaudePasteEmpty => 'Ni kaj prilepiti. Najprej kopiraj v Claudu.';
+
+  @override
+  String get connectClaudeTokenMissing => 'To ni žeton. Kopiraj ga v Claudu in ga prilepi sem.';
+
+  @override
+  String get connectClaudeRejected => 'Claude tega žetona ni sprejel. V Claudu ustvari novega in ga prilepi.';
+
+  @override
+  String get connectClaudeStepLink => 'Tapni Končano, kopiraj povezavo API, vrni se in jo prilepi';
+
+  @override
+  String get connectClaudeLinkMissing => 'To ni povezava API. Kopiraj jo v Claudu in jo prilepi sem.';
 
   @override
   String get connectClaudeOpen => 'Kopiraj povezavo in odpri Claude';
@@ -16780,9 +16804,6 @@ class AppLocalizationsSl extends AppLocalizations {
   String get connectAgentKeyWhat => 'Ključ';
 
   @override
-  String get connectAgentYourAgents => 'Drugi agenti';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Odklopiti $name?';
   }
@@ -16810,6 +16831,12 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Drugo';
+
+  @override
+  String get moreAgents => 'Več agentov';
+
+  @override
+  String get moreApps => 'Več aplikacij';
 
   @override
   String get connectAgentAgents => 'Agenti';
@@ -17975,18 +18002,6 @@ class AppLocalizationsSl extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Kopiraj navodilo za nastavitev glasu';
 
   @override
-  String get leadAgentStatusListening => 'Glavni agent · Posluša';
-
-  @override
-  String get leadAgentStatusWebhook => 'Glavni agent · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Glavni agent · V čakalni vrsti brez povezave';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Pripravljen za prejemanje glasu';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Poslano agentu $name';
   }
@@ -18371,29 +18386,15 @@ class AppLocalizationsSl extends AppLocalizations {
   String get pendantButtonTitle => 'Gumb na pendantu';
 
   @override
-  String get pendantButtonOmi => 'Omi (privzeto)';
-
-  @override
   String get pendantButtonOmiDetail => 'Odgovarja na gumb na pendantu';
 
   @override
-  String get pendantButtonLiveWebhook => 'V živo · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'V živo · Posluša';
-
-  @override
-  String get pendantButtonQueuing => 'Pripravljeno · Vrsta brez povezave';
+  String pendantButtonPressOnce(String name) {
+    return 'Pritisni enkrat za pogovor z $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Zahteva nastavitev glasu';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Nastavite agenta za glas…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Dotaknite se agenta na tem seznamu, da ga povežete, ali kopirajte njegov poziv za nastavitev glasu.';
 
   @override
   String get pendantButtonSendTest => 'Pošlji test';

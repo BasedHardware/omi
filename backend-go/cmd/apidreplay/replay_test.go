@@ -62,6 +62,7 @@ type parityCase struct {
 		Objects               map[string]any             `json:"objects"`
 		DeletionAtExpiryCheck map[string]json.RawMessage `json:"deletion_at_expiry_check"`
 		Disconnect            string                     `json:"disconnect"`
+		RedisTTL              map[string]int             `json:"redis_ttl"`
 	} `json:"given"`
 	When struct {
 		Method  string          `json:"method"`
@@ -133,6 +134,10 @@ func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 		t.Skip("no Firestore emulator: run through scripts/with-firestore.sh")
 	}
 	rdb := redistest.Open(t, os.Getenv)
+	if t.Name() == "TestChatSave" {
+		// Other packages write the same global activity marker on this server.
+		rdb = redistest.OpenDatabase(t, os.Getenv, "1")
+	}
 	files, err := filepath.Glob(filepath.Join(dir, "*-*.json"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no cases in %s: %v", dir, err)
@@ -180,7 +185,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	if c.Given.RefuseRead != "" {
 		endpoint = docstoretest.RefusingEndpoint(t, host, codes.PermissionDenied, c.Given.RefuseRead)
 	}
-	costs := memoryCosts(t, c)
+	costs := memoryCosts(t, c, raw)
 	onCall, serve := taskDisconnect(t, c.Given.Disconnect, costs)
 	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: endpoint}, costs...)
 	if err != nil {
@@ -263,7 +268,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	}
 	checkMemoryWire(t, c.ID, raw, got, want, in)
 	checkProductContent(t, c.ID, got.Body.String())
-	checkReplayResponse(t, got, want, in)
+	checkReplayResponse(t, got, want, in, c.ID)
 	changes := changed(t, before, after)
 	if strings.HasPrefix(id, "chat-data-save-") {
 		openSavedText(t, asObject(changes))
@@ -288,6 +293,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		checkSignals(t, ctx, rdb, uid, redisAfter, want.RedisChanged)
 	}
 	redisDiff := redisChanges(t, redisBefore, redisAfter)
+	mergeIntakeEffects(t, route, raw, redisDiff)
 	if strings.HasPrefix(c.ID, "developer-goals-") {
 		goalCacheJSON(t, redisDiff, credential)
 		goalCacheJSON(t, want.RedisChanged, credential)
@@ -342,19 +348,6 @@ func request(t *testing.T, c parityCase) *http.Request {
 		req.Header.Set(h[0], h[1])
 	}
 	return req
-}
-
-func responseBody(got *httptest.ResponseRecorder) any {
-	if got.Body.Len() == 0 {
-		return nil
-	}
-	if strings.Contains(got.Header().Get("Content-Type"), "json") {
-		var v any
-		if json.Unmarshal(got.Body.Bytes(), &v) == nil {
-			return v
-		}
-	}
-	return map[string]any{"$text": got.Body.String()}
 }
 
 // diffKeyed reports every key whose value differs, and keys only one side wrote.

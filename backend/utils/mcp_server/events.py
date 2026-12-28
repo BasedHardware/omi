@@ -19,6 +19,7 @@ import httpx
 import database.button_agents as button_agents_db
 import database.lead_agent as lead_agent_db
 from config.mcp_agents import agent_for_oauth_client, button_agent_id
+from utils.agent_handoff import agent_connected
 from utils.button_agents import EVENT_NAME, event_signing_key, signed_event
 from utils.executors import db_executor, run_blocking
 from utils.http_client import UnsafeWebhookURLError
@@ -142,6 +143,7 @@ async def _subscribe(
         await run_blocking(
             db_executor, lead_agent_db.switch_lead_agent, auth.uid, button_agent_id(agent), keep='chosen'
         )
+        agent_connected(auth.uid, button_agent_id(agent))
     return {
         'id': subscription_id,
         'refreshBefore': expires_at.isoformat().replace('+00:00', 'Z'),

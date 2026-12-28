@@ -4620,6 +4620,11 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/AttentionItem"
@@ -6023,8 +6028,19 @@
         "type": "object"
       },
       "ButtonAgentSetup": {
-        "description": "What the person sends to the agent so that it answers the button, and the page to send it from.",
+        "description": "What the person sends to the agent so that it answers the button, and the page to send it from.\n\n``app_url`` opens that page in the agent's own app. It is missing when only the browser can do this step.",
         "properties": {
+          "app_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Url"
+          },
           "message": {
             "title": "Message",
             "type": "string"
@@ -20654,6 +20670,11 @@
           "goal": {
             "$ref": "#/components/schemas/GoalResponse"
           },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "progress_events": {
             "items": {
               "$ref": "#/components/schemas/GoalProgressEvent"
@@ -21510,6 +21531,127 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HandoffAnswer": {
+        "description": "The answer to \"Send this to ChatGPT?\".",
+        "properties": {
+          "agent_key_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^/]+$",
+            "title": "Agent Key Id",
+            "type": "string"
+          },
+          "message_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^/]+$",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "send": {
+            "title": "Send",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message_id",
+          "agent_key_id",
+          "send"
+        ],
+        "title": "HandoffAnswer",
+        "type": "object"
+      },
+      "HandoffAnswerResponse": {
+        "description": "``took_button``: the yes gave this agent the pendant button, which Omi had until now.",
+        "properties": {
+          "delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Error"
+          },
+          "delivery_status": {
+            "title": "Delivery Status",
+            "type": "string"
+          },
+          "routed_to_agent_key_id": {
+            "title": "Routed To Agent Key Id",
+            "type": "string"
+          },
+          "routed_to_agent_name": {
+            "title": "Routed To Agent Name",
+            "type": "string"
+          },
+          "took_button": {
+            "default": false,
+            "title": "Took Button",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "routed_to_agent_key_id",
+          "routed_to_agent_name",
+          "delivery_status"
+        ],
+        "title": "HandoffAnswerResponse",
+        "type": "object"
+      },
+      "HandoffRetry": {
+        "properties": {
+          "message_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^/]+$",
+            "title": "Message Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message_id"
+        ],
+        "title": "HandoffRetry",
+        "type": "object"
+      },
+      "HandoffRetryResponse": {
+        "description": "The same fields as on the chat message.",
+        "properties": {
+          "delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Error"
+          },
+          "delivery_status": {
+            "title": "Delivery Status",
+            "type": "string"
+          },
+          "routed_to_agent_key_id": {
+            "title": "Routed To Agent Key Id",
+            "type": "string"
+          },
+          "routed_to_agent_name": {
+            "title": "Routed To Agent Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "routed_to_agent_key_id",
+          "routed_to_agent_name",
+          "delivery_status"
+        ],
+        "title": "HandoffRetryResponse",
+        "type": "object"
+      },
       "HarnessEdit": {
         "additionalProperties": false,
         "properties": {
@@ -22311,6 +22453,11 @@
           "has_more": {
             "default": false,
             "title": "Has More",
+            "type": "boolean"
+          },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
             "type": "boolean"
           },
           "items": {
@@ -26132,6 +26279,17 @@
             ],
             "title": "Delivered At"
           },
+          "delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Error"
+          },
           "delivery_status": {
             "anyOf": [
               {
@@ -28497,6 +28655,11 @@
           "home_processing_today": {
             "default": false,
             "title": "Home Processing Today",
+            "type": "boolean"
+          },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
             "type": "boolean"
           },
           "items": {
@@ -32547,6 +32710,17 @@
             ],
             "title": "Delivered At"
           },
+          "delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Error"
+          },
           "delivery_status": {
             "anyOf": [
               {
@@ -33637,6 +33811,11 @@
       },
       "ReviewItemsResponse": {
         "properties": {
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ReviewItem"
@@ -33661,6 +33840,11 @@
       },
       "ReviewItemsResponseV2": {
         "properties": {
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ReviewItemV2"
@@ -40176,6 +40360,11 @@
       },
       "TaskConversationPageResponse": {
         "properties": {
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/Conversation"
@@ -44936,6 +45125,11 @@
             },
             "title": "Checkpoints",
             "type": "array"
+          },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
           },
           "recent_events": {
             "items": {
@@ -86601,6 +86795,190 @@
         ]
       }
     },
+    "/v1/users/lead-agent/answer": {
+      "post": {
+        "description": "Yes or no to \"Send this to ChatGPT?\". A yes sends the message and answers what became of it, a no answers null.",
+        "operationId": "answer_handoff_question_v1_users_lead_agent_answer_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoffAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HandoffAnswerResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Answer Handoff Question V1 Users Lead Agent Answer Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Answer Handoff Question",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/v1/users/lead-agent/retry": {
+      "post": {
+        "description": "Send a chat message again that ChatGPT or Claude did not take.",
+        "operationId": "retry_failed_handoff_v1_users_lead_agent_retry_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoffRetry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffRetryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Retry Failed Handoff",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/v1/users/lead-agent/test": {
       "post": {
         "description": "Send a synthetic prompt to the user's Lead Agent and report whether it can be received.",
@@ -97607,6 +97985,22 @@
             "schema": {
               "title": "X-App-Platform",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Omi-Agent-Question",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Omi-Agent-Question"
             }
           },
           {

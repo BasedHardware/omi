@@ -1524,6 +1524,7 @@ class TestVoiceMessageRuntimeErrorHandling:
     def isolated_imports(cls):
         fakes = {name: ModuleType(name) for name in _CHAT_STUB_MODULES}
         fakes['utils.chat'] = None
+        fakes['utils.agent_handoff'] = MagicMock()
         fakes['deepgram'].DeepgramClient = MagicMock()
         fakes['deepgram'].DeepgramClientOptions = MagicMock()
         fakes['utils.other.endpoints'].timeit = lambda f: f

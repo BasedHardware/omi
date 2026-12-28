@@ -1307,12 +1307,14 @@ class GeneratedGoalUpdate {
 class GeneratedGoalDetailProjection {
   final List<GeneratedWorkstream> activeThreads;
   final GeneratedGoalResponse goal;
+  final bool incomplete;
   final List<GeneratedGoalProgressEvent> progressEvents;
   final List<GeneratedActionItemResponse> tasks;
 
   const GeneratedGoalDetailProjection({
     required this.activeThreads,
     required this.goal,
+    this.incomplete = false,
     required this.progressEvents,
     required this.tasks,
   });
@@ -1321,6 +1323,7 @@ class GeneratedGoalDetailProjection {
     return GeneratedGoalDetailProjection(
       activeThreads: _required(_readFieldValue<List<GeneratedWorkstream>>(_readField(json, const ["active_threads"]), "active_threads", (value) => _readObjectList(value, GeneratedWorkstream.fromJson), requiredField: true, nullable: false), "active_threads"),
       goal: _required(_readFieldValue<GeneratedGoalResponse>(_readField(json, const ["goal"]), "goal", (value) => _readObject(value, GeneratedGoalResponse.fromJson), requiredField: true, nullable: false), "goal"),
+      incomplete: _required(_readFieldValue<bool>(_readField(json, const ["incomplete"]), "incomplete", _readBool, requiredField: false, nullable: false, defaultValue: false), "incomplete"),
       progressEvents: _required(_readFieldValue<List<GeneratedGoalProgressEvent>>(_readField(json, const ["progress_events"]), "progress_events", (value) => _readObjectList(value, GeneratedGoalProgressEvent.fromJson), requiredField: true, nullable: false), "progress_events"),
       tasks: _required(_readFieldValue<List<GeneratedActionItemResponse>>(_readField(json, const ["tasks"]), "tasks", (value) => _readObjectList(value, GeneratedActionItemResponse.fromJson), requiredField: true, nullable: false), "tasks"),
     );
@@ -1330,6 +1333,7 @@ class GeneratedGoalDetailProjection {
     return {
       'active_threads': activeThreads.map((value) => value.toJson()).toList(),
       'goal': goal.toJson(),
+      'incomplete': incomplete,
       'progress_events': progressEvents.map((value) => value.toJson()).toList(),
       'tasks': tasks.map((value) => value.toJson()).toList(),
     };
@@ -1553,6 +1557,7 @@ class GeneratedWorkstreamUpdate {
 class GeneratedWorkstreamDetailProjection {
   final List<GeneratedArtifactDescriptor> artifacts;
   final List<GeneratedContinuationCheckpoint> checkpoints;
+  final bool incomplete;
   final List<GeneratedWorkstreamEvent> recentEvents;
   final List<GeneratedActionItemResponse> tasks;
   final GeneratedWorkstream workstream;
@@ -1560,6 +1565,7 @@ class GeneratedWorkstreamDetailProjection {
   const GeneratedWorkstreamDetailProjection({
     required this.artifacts,
     required this.checkpoints,
+    this.incomplete = false,
     required this.recentEvents,
     required this.tasks,
     required this.workstream,
@@ -1569,6 +1575,7 @@ class GeneratedWorkstreamDetailProjection {
     return GeneratedWorkstreamDetailProjection(
       artifacts: _required(_readFieldValue<List<GeneratedArtifactDescriptor>>(_readField(json, const ["artifacts"]), "artifacts", (value) => _readObjectList(value, GeneratedArtifactDescriptor.fromJson), requiredField: true, nullable: false), "artifacts"),
       checkpoints: _required(_readFieldValue<List<GeneratedContinuationCheckpoint>>(_readField(json, const ["checkpoints"]), "checkpoints", (value) => _readObjectList(value, GeneratedContinuationCheckpoint.fromJson), requiredField: true, nullable: false), "checkpoints"),
+      incomplete: _required(_readFieldValue<bool>(_readField(json, const ["incomplete"]), "incomplete", _readBool, requiredField: false, nullable: false, defaultValue: false), "incomplete"),
       recentEvents: _required(_readFieldValue<List<GeneratedWorkstreamEvent>>(_readField(json, const ["recent_events"]), "recent_events", (value) => _readObjectList(value, GeneratedWorkstreamEvent.fromJson), requiredField: true, nullable: false), "recent_events"),
       tasks: _required(_readFieldValue<List<GeneratedActionItemResponse>>(_readField(json, const ["tasks"]), "tasks", (value) => _readObjectList(value, GeneratedActionItemResponse.fromJson), requiredField: true, nullable: false), "tasks"),
       workstream: _required(_readFieldValue<GeneratedWorkstream>(_readField(json, const ["workstream"]), "workstream", (value) => _readObject(value, GeneratedWorkstream.fromJson), requiredField: true, nullable: false), "workstream"),
@@ -1579,6 +1586,7 @@ class GeneratedWorkstreamDetailProjection {
     return {
       'artifacts': artifacts.map((value) => value.toJson()).toList(),
       'checkpoints': checkpoints.map((value) => value.toJson()).toList(),
+      'incomplete': incomplete,
       'recent_events': recentEvents.map((value) => value.toJson()).toList(),
       'tasks': tasks.map((value) => value.toJson()).toList(),
       'workstream': workstream.toJson(),
