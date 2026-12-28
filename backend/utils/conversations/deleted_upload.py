@@ -32,7 +32,12 @@ def remove_deleted_upload(uid: str, conversation_id: str) -> None:
         delete_voice_samples_taught_from(uid, [conversation_id], retain=held)
     if held:
         conversation_tombstones.accept_deletion(
-            uid, conversation_id, legal_hold_deferred=True, arm_erasure=False, voice_samples_too=voice_samples_too
+            uid,
+            conversation_id,
+            legal_hold_deferred=True,
+            arm_erasure=False,
+            voice_samples_too=voice_samples_too,
+            follows=markers,
         )
     else:
         conversations_db.delete_conversation(uid, conversation_id)

@@ -79,8 +79,9 @@ def _delete(route, path, cascade, status=None):  # noqa: F811
 KEEPS = {'action_items': ('conversation', 'with_memories'), 'memories': ('conversation',)}
 
 
-def _covers(plane, scope):  # noqa: F811
+def _covers(plane, scope, recorded='same'):  # noqa: F811
     """The conversation next to it stays whole, and no list shows a task that the sources left."""
+    recorded = scope if recorded == 'same' else recorded
     assert 'neighbour' in _left(plane, 'conversations')
     user = plane.client.collection('users').document(plane.uid)
     shown = visible_action_items(plane.uid, [row.to_dict() for row in user.collection('action_items').stream()])
@@ -88,6 +89,8 @@ def _covers(plane, scope):  # noqa: F811
     for kind, scopes in KEEPS.items():
         assert _left(plane, kind) == {'neighbour', *(SOURCES if scope in scopes else ())}
     assert not _left(plane, 'conversations') & {*SOURCES, 'merged'}
+    records = [user.collection('deleted_conversations').document(cid).get().to_dict() for cid in SOURCES]
+    assert [record.get('delete_scope') for record in records] == [recorded] * len(SOURCES)
 
 
 def _debts(plane):  # noqa: F811
@@ -249,17 +252,19 @@ def test_the_phone_does_not_remind_of_a_task_that_no_list_shows(merged, route, m
 
 
 def test_an_unknown_scope_leaves_the_tasks_and_memories(merged, route, monkeypatch, caplog):  # noqa: F811
-    """A debt that does not say it, of a delete that is settled."""
+    """Neither the debt nor the record says it, and the delete is settled."""
     caplog.set_level('INFO')
     other = _list_elsewhere(merged)
     _delete(route, DEVELOPER, True)
     other.delete()
     for row in _debts(merged):
         row.reference.update({'source_scope': jobs.firestore.DELETE_FIELD})
+    record = merged.client.document(f'users/{merged.uid}/deleted_conversations/merged')
+    record.update({'delete_scope': jobs.firestore.DELETE_FIELD})
     _run_owed_sources(merged, monkeypatch)
     lines = [record.getMessage() for record in caplog.records if 'source_delete_scope_unknown' in record.getMessage()]
     assert len(lines) == len(SOURCES) and not any(name in line for line in lines for name in (merged.uid, *SOURCES))
-    _covers(merged, 'conversation')
+    _covers(merged, 'conversation', recorded=None)
 
 
 def test_a_wider_repeat_widens_what_the_sources_wait_for(merged, route, monkeypatch):  # noqa: F811
