@@ -127,13 +127,6 @@ func integer(v any) int64 {
 	return n
 }
 
-func seconds(v any) float64 {
-	if f, ok := v.(float64); ok {
-		return f
-	}
-	return float64(integer(v))
-}
-
 func stamp(v any) time.Time {
 	if t, ok := v.(time.Time); ok {
 		return t
@@ -169,21 +162,17 @@ func conversation(tx *docstore.Tx, uid, id string) (docstore.Ref, row, error) {
 	if err != nil {
 		return ref, nil, err
 	}
-	_, marker, err := get(tx, uid, "deleted_conversations", id)
-	if err != nil {
-		return ref, nil, err
-	}
-	if len(m) == 0 || m["deleted"] == true || m["recording"] == true || len(marker) > 0 || playback.Quarantined(m) {
+	if len(m) == 0 || m["deleted"] == true || m["recording"] == true || playback.Quarantined(m) {
 		return ref, nil, api.ErrMissing
 	}
 	for _, key := range markerIDs(id, m) {
 		marker, err := docstore.Doc("users", uid, "deleted_conversations", key)
 		if err != nil {
-			return ref, nil, err
+			return ref, nil, errors.Join(docstore.ErrDeletionsUnread, err)
 		}
 		gone, err := tx.Get(marker, &struct{}{})
 		if err != nil {
-			return ref, nil, err
+			return ref, nil, errors.Join(docstore.ErrDeletionsUnread, err)
 		}
 		if gone {
 			return ref, nil, api.ErrMissing
@@ -197,6 +186,9 @@ func conversation(tx *docstore.Tx, uid, id string) (docstore.Ref, row, error) {
 }
 
 func fence(err error) error {
+	if errors.Is(err, docstore.ErrDeletionsUnread) {
+		return &apix.Error{Status: 503, Reason: "speaker_refused", Detail: "Transcript unavailable", Header: map[string]string{"Retry-After": "2"}}
+	}
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
 		return api.ErrBusy
 	}

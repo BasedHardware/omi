@@ -19,7 +19,7 @@ func TestOnlyAnOpenedEarlyRecordingIsShown(t *testing.T) {
 			"capture_time_trust": "untrusted", "started_at": early, "finished_at": early,
 			"early_recording_opened": tc.opened, "pre_pairing_quarantined": tc.marked,
 		}
-		if got, err := cards.pairingAllows(row); err != nil || got != tc.want {
+		if got, err := cards.PairingAllows(row); err != nil || got != tc.want {
 			t.Errorf("%+v: %v %v", tc, got, err)
 		}
 	}

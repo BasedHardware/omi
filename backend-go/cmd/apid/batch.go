@@ -72,6 +72,7 @@ type batch struct {
 	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
 	redis, voiceRedis *redisx.Client
 	mcpIndex          *httpx.Client
+	addMCPUnreadable  func(float64)
 	redisRequired     bool
 	metrics           *prometheus.Registry
 	sampleSkipped     prometheus.Counter

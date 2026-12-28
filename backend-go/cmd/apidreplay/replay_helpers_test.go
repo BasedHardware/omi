@@ -21,7 +21,7 @@ func replayOwner(t *testing.T, route, id string, raw []byte) (string, []byte, bo
 	// Chat IDs, signed continuations, sealed transcripts and the synthetic Firebase identity bind the recorded owner.
 	firebaseRead := strings.HasPrefix(route, "/v1/conversations/") && (strings.HasSuffix(route, "/analytics") || strings.HasSuffix(route, "/share-recipients"))
 	if strings.HasPrefix(id, "app-notification-") || strings.HasPrefix(id, "chat-data-") || firebaseRead || route == "/v2/chat/completions" || route == "/v2/realtime/usage" ||
-		strings.HasPrefix(route, "/v1/entities/") && strings.HasSuffix(route, "/page") || route == "/v2/sync-capture-manifest" || route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
+		strings.HasPrefix(route, "/v1/entities/") && strings.HasSuffix(route, "/page") || route == "/v2/sync-capture-manifest" || route == "/v1/conversations/c/shared" || route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
 		id == "owner-people-people-encrypted-assignment" || strings.HasPrefix(id, "speakers-settings-") ||
 		strings.HasPrefix(id, "speakers-matches-") || strings.HasPrefix(id, "speakers-picker-") || strings.Contains(id, "-job-sealed-") {
 		uid = caseUID
