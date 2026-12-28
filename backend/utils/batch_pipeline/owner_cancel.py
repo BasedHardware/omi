@@ -5,8 +5,9 @@
 1. **Fence**: one store transaction over the intake, the content ledger and every
    sibling unit. It records the owner's request on the intake, unless the whole upload is
    already processed or cannot be cancelled, and stops every unit that is detached from
-   compute (queued, retry, allowance/vendor held, quarantined or parked without a running
-   recovery, dead) or closed without text. Those units become the existing terminal
+   compute (queued, retry, waiting for a speech provider, text ready but not assigned,
+   allowance/vendor held, quarantined or parked without a running recovery, dead) or closed
+   without text. Those units become the existing terminal
    ``privacy_blocked`` state with ``merge_pending=False``, queued units are unlinked from the
    owner's FIFO and allowance-hold counts are released.
    When some unit is running or already in a conversation, the ledger keeps its status and
@@ -18,10 +19,19 @@
    may belong to a published unit stays, and the intake keeps its path. A failure leaves the
    fence, so nothing transcribes, and the owner's next call finishes the erasure.
 
+While no text of the upload is in a conversation, the recorded request already guarantees that
+none will be: the answer is ``cancelled``, with ``erasure`` pending until a running unit has
+finished and everything is erased.
+
 Text that is already in a conversation is never touched here. The answer is ``in_progress``
 until nothing runs and everything else is erased, then ``already_processed`` with the
 conversation ids; the owner deletes those conversations normally. A completed upload answers
 that at once and is not changed.
+
+Only the fence runs, and nothing is erased, in two cases. Under a legal hold (``erase=False``)
+the next request after the hold finishes the erasure. And when a unit has waited for the
+monthly allowance: the app cancels such uploads by itself once the phone has transcribed them,
+and its request looks the same as the owner's.
 """
 
 from collections import Counter
@@ -55,6 +65,12 @@ ALLOWANCE_OWNERS = 'allowance_holds'
 CANCELLABLE_STATES = frozenset(
     {'ready', 'retry', ALLOWANCE_HELD, 'vendor_held', 'quarantined', 'quarantine_parked', 'dead', FENCED_STATE}
 )
+# In the owner's order without a worker: the transcript is stored and unassigned, or a speech provider will be asked.
+_WAITING_IN_ORDER = frozenset({'result_ready', 'provider_pending'})
+# Rows that keep their last worker's token.
+_KEEPS_TOKEN = frozenset({'committed', 'result_ready'})
+# An operator stopped the unit for the same request and left the erasure to this module.
+OPERATOR_STOP_TOKEN = 'stopped-dec26'
 # A paid or operator recovery has been prepared or is running for the unit.
 _RUNNING_RECOVERY = frozenset({'prepared', 'running'})
 _RECOVERABLE = frozenset({'quarantined', 'quarantine_parked', 'committed'})
@@ -90,6 +106,7 @@ class _Fenced:
     published: tuple[str, ...] = ()
     running: bool = False
     kept_archives: tuple[str, ...] | None = ()  # None: unknown, so no original may be erased
+    maybe_app: bool = False  # the request may be the app's own, so nothing may be erased
 
     @property
     def shared(self) -> bool:
@@ -139,7 +156,7 @@ def _processed(ledger: dict) -> bool:
 
 def _idle(job: dict) -> bool:
     """No worker, recovery or operator action is running or prepared for the unit."""
-    if job.get('token') and job.get('state') != 'committed':  # a committed row keeps its last worker's token
+    if job.get('token') and job.get('state') not in _KEEPS_TOKEN and not _stopped_by_operator(job):
         return False
     if job.get('state') in _RECOVERABLE and job.get('recovery_state') in _RUNNING_RECOVERY:
         return False
@@ -147,6 +164,10 @@ def _idle(job: dict) -> bool:
         isinstance(job.get(key), dict) and job[key].get('state') not in {'completed', 'failed_held'}
         for key in _OPERATOR_INTENTS
     )
+
+
+def _stopped_by_operator(job: dict) -> bool:
+    return job.get('state') == FENCED_STATE and job.get('token') == OPERATOR_STOP_TOKEN
 
 
 def _detached(job: dict) -> bool:
@@ -174,6 +195,8 @@ def _erasable(tx, job: dict, entry: dict) -> bool:
         return _idle(job)
     if job.get('source_alias'):
         return False  # It waits for the result of an identical file, which is where its text would be.
+    if job.get('state') in _WAITING_IN_ORDER:
+        return job.get('merge_pending') is True and _idle(job) and not entry
     return _detached(job) and not _parked_protected(tx, job)
 
 
@@ -293,7 +316,7 @@ def _unlink(tx, job: dict, removed: dict[str, str | None]) -> None:
     tx.put('queues', queue_key, queue)
 
 
-def _fence(tx, uid: str, job_id: str, now: float) -> _Fenced:
+def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced:
     intake = tx.get('intakes', job_id)
     if not intake or intake.get('owner_id') != uid:
         return _Fenced(CancelResult(Outcome.NOT_FOUND))
@@ -319,10 +342,13 @@ def _fence(tx, uid: str, job_id: str, now: float) -> _Fenced:
     published: dict[str, tuple[dict, dict]] = {}
     running: list[dict] = []
     spans: dict[str, tuple[float, float]] = {}
+    textless: set[str] = set()
+    maybe_app = assigned = False
     for segment_id in segments:
         job, entry = tx.get('jobs', segment_id), tx.get('results', segment_id)
         if job and job.get('owner_id') != uid:
             return _Fenced(CancelResult(Outcome.NOT_CANCELLABLE))
+        maybe_app = maybe_app or job.get('allowance_held_at') is not None
         if span := _span(job):
             spans[segment_id] = span
         if entry.get('projection_state') == 'erased' or not (job or output_ids(entry)):
@@ -331,9 +357,18 @@ def _fence(tx, uid: str, job_id: str, now: float) -> _Fenced:
             published[segment_id] = (job, entry)
         elif _erasable(tx, job, entry):
             fence.append(job)
+            if job.get('state') == 'committed' and entry.get('projection_state') != 'quarantine_held':
+                textless.add(segment_id)
         else:
             running.append(job)
+            # Some of its text is there already, or where an identical file's text is, or nothing says where.
+            unknown = job.get('state') == 'committed' and not entry
+            assigned = assigned or unknown or bool(output_ids(entry) or job.get('source_alias'))
+    if not erase or maybe_app:
+        # A unit that was settled without text has none to stop; only an erasure would touch it.
+        fence = [job for job in fence if job['segment_id'] not in textless]
     shared = bool(running or published)
+    in_conversation = bool(published) or assigned
     removed: dict[str, str | None] = {}
     holds: dict[str, int] = {}
     for job in fence:
@@ -366,10 +401,10 @@ def _fence(tx, uid: str, job_id: str, now: float) -> _Fenced:
         intake.pop('expires_at', None)
         if paths:  # Erasure removes the rows that say where each unit was; a later call still needs it.
             intake['owner_cancel_spans'] = {segment_id: list(span) for segment_id, span in spans.items()}
-    if not requested or bool(intake.get('owner_cancel_shared')) is not shared:
+    if not requested or bool(intake.get('owner_cancel_shared')) is not in_conversation:
         intake['owner_cancelled_at'] = intake.get('owner_cancelled_at') or now
         intake['owner_cancel_shared'] = True
-        if not shared:
+        if not in_conversation:
             intake.pop('owner_cancel_shared')
         tx.put('intakes', job_id, intake)
     status = ledger.get('status') if shared else LEDGER_STATUS
@@ -378,11 +413,11 @@ def _fence(tx, uid: str, job_id: str, now: float) -> _Fenced:
         # conversation, and would hold a running unit at the head of the owner's order.
         ledger.pop('expires_at', None)
         updated = datetime.fromtimestamp(now, timezone.utc)
-        mark = {OWNER_CANCEL_REQUESTED_FIELD: ledger.get(OWNER_CANCEL_REQUESTED_FIELD) or now} if shared else {}
+        mark = {OWNER_CANCEL_REQUESTED_FIELD: intake['owner_cancelled_at']} if shared else {}
         tx.put('content', ledger_key, {**ledger, **mark, 'status': status, 'updated_at': updated})
     result = (
         CancelResult(Outcome.IN_PROGRESS, archive_paths=paths)
-        if shared
+        if in_conversation
         else CancelResult(Outcome.CANCELLED, erasure='pending', archive_paths=paths)
     )
     busy = {job['segment_id'] for job in running}
@@ -396,7 +431,30 @@ def _fence(tx, uid: str, job_id: str, now: float) -> _Fenced:
         published=tuple(published),
         running=bool(running),
         kept_archives=_archives_to_keep(paths, recorded, published),
+        maybe_app=maybe_app,
     )
+
+
+def _mark_hidden(tx, uid: str, job_id: str) -> CancelResult:
+    """The final answer for an upload with text in a conversation whose other units are stopped and kept."""
+    intake = tx.get('intakes', job_id)
+    if not intake or intake.get('owner_id') != uid or intake.get('owner_cancelled_at') is None:
+        raise RuntimeError('owner cancellation fence missing')
+    ids, reupload = _published_answer(tx, intake)
+    tx.put('intakes', job_id, {**intake, 'owner_cancel_shared': not reupload})
+    return CancelResult(Outcome.ALREADY_PROCESSED, _live_conversations(tx, uid, ids))
+
+
+def _published_answer(tx, intake: dict) -> tuple[tuple[str, ...], bool]:
+    """The conversations that hold text of the upload, and whether a sibling recording may be sent again."""
+    units = [
+        (tx.get('jobs', segment_id), entry)
+        for segment_id in intake.get('segment_ids') or ()
+        if output_ids(entry := tx.get('results', segment_id))
+    ]
+    ids = tuple(dict.fromkeys(cid for _, entry in units for cid in output_ids(entry)))
+    siblings = intake.get('total_files', 0) > 1
+    return ids, siblings and all(_reupload_is_recognised(*unit) for unit in units)
 
 
 def _mark_erased(tx, uid: str, job_id: str, now: float, kept: tuple[str, ...] | None = ()) -> CancelResult:
@@ -404,17 +462,10 @@ def _mark_erased(tx, uid: str, job_id: str, now: float, kept: tuple[str, ...] | 
     if not intake or intake.get('owner_id') != uid or intake.get('owner_cancelled_at') is None:
         raise RuntimeError('owner cancellation fence missing')
     intake.pop('owner_cancel_spans', None)
-    segments = intake.get('segment_ids') or ()
-    published = [
-        (tx.get('jobs', segment_id), entry)
-        for segment_id in segments
-        if output_ids(entry := tx.get('results', segment_id))
-    ]
+    ids, reupload = _published_answer(tx, intake)
     expires = datetime.fromtimestamp(now, timezone.utc) + timedelta(days=LEDGER_RETENTION_DAYS)
-    if intake.get('owner_cancel_shared') and published:
-        ids = tuple(dict.fromkeys(cid for _, entry in published for cid in output_ids(entry)))
+    if intake.get('owner_cancel_shared') and ids:
         siblings = intake.get('total_files', 0) > 1
-        reupload = siblings and all(_reupload_is_recognised(*unit) for unit in published)
         if kept is not None and 'raw_capture_paths' in intake:
             # The intake is what leads from an original to its conversation: it keeps the paths that stay.
             intake['raw_capture_paths'] = list(kept)
@@ -443,9 +494,11 @@ def _mark_erased(tx, uid: str, job_id: str, now: float, kept: tuple[str, ...] | 
 
 
 def cancel_owner_upload(
-    uid: str, job_id: str, *, store, eraser: Eraser, legacy=None, now: float | None = None
+    uid: str, job_id: str, *, store, eraser: Eraser, legacy=None, now: float | None = None, erase: bool = True
 ) -> CancelResult:
     """Fence then erase one owner upload. Idempotent; see the module docstring.
+
+    ``erase=False`` only records the request and stops the units.
 
     A legacy (non-``bp_``) handle goes to ``utils.sync.owner_cancel_legacy`` with the
     ``legacy`` store: its audio sits in cap holds, not batch units.
@@ -462,11 +515,18 @@ def cancel_owner_upload(
 
         if legacy is None or not owner_cancel_legacy.is_legacy_handle(job_id):
             return CancelResult(Outcome.NOT_FOUND)
-        return owner_cancel_legacy.cancel_legacy_upload(uid, job_id, store=legacy, eraser=eraser, now=now)
-    fenced = store.run(lambda tx: _fence(tx, uid, job_id, now))
+        return owner_cancel_legacy.cancel_legacy_upload(uid, job_id, store=legacy, eraser=eraser, now=now, erase=erase)
+    fenced = store.run(lambda tx: _fence(tx, uid, job_id, now, erase))
     result = fenced.result
     if not (result.outcome is Outcome.IN_PROGRESS or result.erasure == 'pending'):
         logger.info('event=sync_owner_cancel outcome=%s erasure=%s', result.outcome.value, result.erasure)
+        return result
+    if not erase or fenced.maybe_app:
+        if erase and fenced.published and not fenced.running:
+            result = store.run(lambda tx: _mark_hidden(tx, uid, job_id))
+        logger.info(
+            'event=sync_owner_cancel outcome=%s erasure=kept units=%d', result.outcome.value, len(fenced.stopped)
+        )
         return result
     try:
         for segment_id in fenced.segments:

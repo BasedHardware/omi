@@ -165,13 +165,14 @@ def _mark_erased(tx: Any, uid: str, job_id: str, content_id: str, now: float) ->
 
 
 def cancel_legacy_upload(
-    uid: str, job_id: str, *, store: LegacyStore, eraser: LegacyEraser, now: float
+    uid: str, job_id: str, *, store: LegacyStore, eraser: LegacyEraser, now: float, erase: bool = True
 ) -> CancelResult:
+    """``erase=False`` stops at the fence: nothing transcribes, and the owner's next call erases."""
     content_id = store.find_content(uid, job_id)
     if content_id is None:
         return CancelResult(Outcome.NOT_FOUND)
     result, hold_ids = store.run(lambda tx: _fence(tx, uid, job_id, content_id, now))
-    if result.outcome is not Outcome.CANCELLED or result.erasure == 'complete':
+    if result.outcome is not Outcome.CANCELLED or result.erasure == 'complete' or not erase:
         logger.info('event=sync_owner_cancel lane=legacy outcome=%s erasure=%s', result.outcome.value, result.erasure)
         return result
     try:

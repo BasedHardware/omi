@@ -91,6 +91,8 @@ def project_alias(store, item, binding, now, *, policy, empty_evidence: bool | N
             session.prepare(transaction)
         except ProjectionReplay:
             return True, False
+        if not expected and owner_cancel_requested(session.ledger):
+            return False, False  # Deleted: the ordinary path closes it without text.
         if not row or row.get('segment_id') == item.segment_id:
             return False, False
         if canonical is None:

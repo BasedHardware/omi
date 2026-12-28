@@ -22,6 +22,7 @@ from tests.unit.test_sync_owner_cancel import (
     OWNER,
     FakeEraser,
     _Blob,
+    accepted,
     admit,
     assert_request_recorded,
     cancel,
@@ -70,7 +71,14 @@ def waiting(store):
 
 
 def allowance_held(store):
-    store.rows['jobs', 'b'].update(state='allowance_held', merge_pending=False, token='', lease_until=0.0)
+    held = {
+        'state': 'allowance_held',
+        'merge_pending': False,
+        'token': '',
+        'lease_until': 0.0,
+        'allowance_held_at': 5.0,
+    }
+    store.rows['jobs', 'b'].update(held)
     queue_of(store).update(head='', tail='')
     key = owner_key(OWNER)
     store.rows['allowance_holds', key] = {'owner_key': key, 'owner_id': OWNER, 'held_count': 1, 'active': True}
@@ -82,7 +90,7 @@ def parked(store):
 
 
 @pytest.mark.parametrize('ledger', [None, PARTIAL], ids=['processing', 'partial'])
-@pytest.mark.parametrize('leave', [waiting, allowance_held, parked])
+@pytest.mark.parametrize('leave', [waiting, parked])
 def test_waiting_pieces_are_stopped_and_erased_before_already_processed(leave, ledger):
     store = partly_published(ledger=deepcopy(ledger))
     leave(store)
@@ -103,9 +111,89 @@ def test_waiting_pieces_are_stopped_and_erased_before_already_processed(leave, l
     assert store.rows['results', 'b']['projection_state'] == 'erased'
     assert chain(store) == []
     assert Scheduler(store).pull(201, 5) == []
-    if leave is allowance_held:
-        hold = store.rows['allowance_holds', owner_key(OWNER)]
-        assert (hold['held_count'], hold['active']) == (0, False)
+
+
+@pytest.mark.parametrize('published', [False, True])
+def test_a_request_the_app_may_have_sent_by_itself_stops_the_upload_and_erases_nothing(published):
+    """The app drops an upload that waits for the allowance once the phone has its text, and does not say so."""
+    store = MemoryStore()
+    admit(store, ['a', 'b'])
+    if published:
+        publish(store, 'a', 'conv-1')
+    allowance_held(store)
+    eraser = FakeEraser(store)
+    result = cancel(store, eraser)
+    if published:
+        assert (result.outcome, result.conversation_ids) == (Outcome.ALREADY_PROCESSED, ('conv-1',))
+    else:
+        assert accepted(result)
+    assert store.rows['jobs', 'b']['state'] == 'privacy_blocked'
+    assert store.rows['jobs', 'b']['audio_uri'] == 'gs://synthetic/b'
+    hold = store.rows['allowance_holds', owner_key(OWNER)]
+    assert (hold['held_count'], hold['active']) == (0, False)
+    before = deepcopy(store.rows)
+    assert cancel(store, eraser, now=500.0) == result and store.rows == before
+    assert (eraser.deleted_uris, eraser.archive_calls, eraser.settled) == ([], [], [])
+
+
+def test_a_request_the_app_may_have_sent_waits_for_a_running_piece():
+    store = partly_published(('a', 'b', 'c'))
+    allowance_held(store)
+    store.rows['jobs', 'c'].update(state='leased', token='worker', lease_until=220.0)
+    assert cancel(store).outcome is Outcome.IN_PROGRESS
+    publish(store, 'c', None, disposition='superseded')
+    assert cancel(store, now=200.0).outcome is Outcome.ALREADY_PROCESSED
+
+
+def test_a_released_allowance_hold_still_counts_as_perhaps_the_app():
+    store = MemoryStore()
+    admit(store, ['a'])
+    store.rows['jobs', 'a']['allowance_held_at'] = 5.0  # it waits in the queue again
+    assert accepted(cancel(store)) and store.rows['jobs', 'a']['state'] == 'privacy_blocked'
+
+
+def test_one_piece_that_waited_for_the_allowance_is_enough_to_erase_nothing():
+    store = MemoryStore()
+    admit(store, ['a', 'b'])
+    store.rows['jobs', 'a']['allowance_held_at'] = 5.0
+    eraser = FakeEraser(store)
+    assert accepted(cancel(store, eraser)) and eraser.deleted_uris == []
+
+
+@pytest.mark.parametrize('recognised', [True, False])
+def test_a_sibling_of_an_upload_the_app_may_have_dropped_goes_back_only_when_recognised(recognised):
+    store = partly_published()
+    allowance_held(store)
+    store.rows['jobs', 'a']['source_reuse_key'] = 'file-a' if recognised else None
+    store.rows['intakes', JOB]['total_files'] = 2
+    assert cancel(store).outcome is Outcome.ALREADY_PROCESSED
+    answer = ('failed', owner_cancel.REASON_CODE) if recognised else ('processing', 'batch_unit_held')
+    assert (poll(store)['status'], poll(store)['reason_code']) == answer
+
+
+def test_under_a_legal_hold_the_upload_is_stopped_and_erased_only_afterwards():
+    store = MemoryStore()
+    admit(store, ['a', 'b', 'c'])
+    for segment, state in (('b', 'completed'), ('c', 'quarantine_held')):
+        publish(store, segment, None, disposition='superseded', state=state)
+    settled, eraser = deepcopy(store.rows['jobs', 'b']), FakeEraser(store)
+    assert accepted(cancel(store, eraser, erase=False))
+    assert store.rows['jobs', 'a']['state'] == store.rows['jobs', 'c']['state'] == 'privacy_blocked'
+    assert store.rows['jobs', 'b'] == settled  # it ended without text, so there is nothing to stop
+    assert accepted(cancel(store, eraser, erase=False, now=150.0))
+    assert (eraser.deleted_uris, eraser.archive_calls, eraser.settled) == ([], [], [])
+
+    assert cancel(store, eraser, now=200.0).erasure == 'complete'
+    assert eraser.deleted_uris == ['gs://synthetic/a', 'gs://synthetic/b', 'gs://synthetic/c']
+
+
+def test_under_a_legal_hold_an_upload_with_text_in_a_conversation_keeps_the_phone_asking():
+    store = partly_published()
+    eraser = FakeEraser(store)
+    assert cancel(store, eraser, erase=False).outcome is Outcome.IN_PROGRESS
+    assert store.rows['jobs', 'b']['state'] == 'privacy_blocked' and eraser.deleted_uris == []
+    assert cancel(store, eraser, now=200.0).outcome is Outcome.ALREADY_PROCESSED
+    assert eraser.deleted_uris == ['gs://synthetic/b']
 
 
 def test_a_running_piece_records_the_request_and_never_answers_already_processed():
@@ -115,6 +203,7 @@ def test_a_running_piece_records_the_request_and_never_answers_already_processed
     assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
     assert_request_recorded(store)
     assert eraser.deleted_uris == ['gs://synthetic/b'] and eraser.archive_calls == []
+    assert eraser.settled == [(('b',), ())]  # the upload cannot close yet, so no published piece is asked to
     # Asked again while it still runs: the same answer, the first request time stays.
     assert cancel(store, eraser, now=150.0).outcome is Outcome.IN_PROGRESS
     assert_request_recorded(store)
@@ -130,15 +219,32 @@ def test_a_running_piece_records_the_request_and_never_answers_already_processed
 def test_a_running_piece_alone_ends_as_a_plain_cancellation():
     store = MemoryStore()
     admit(store, ['a'])
-    store.rows['jobs', 'a'].update(state='result_ready')
+    store.rows['jobs', 'a'].update(state='leased', token='worker', lease_until=220.0)
+    store.rows['intakes', JOB]['total_files'] = 2
     eraser = FakeEraser(store)
-    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    assert accepted(cancel(store, eraser))
+    # Another recording of the upload was not deleted: the phone gets it back at once and sends it again.
+    assert (poll(store)['status'], poll(store)['reason_code']) == ('failed', owner_cancel.REASON_CODE)
     publish(store, 'a', None, disposition='superseded')
     ledger_of(store)['status'] = 'completed'
     result = cancel(store, eraser, now=200.0)
     assert (result.outcome, result.erasure) == (Outcome.CANCELLED, 'complete')
     assert ledger_of(store)['status'] == owner_cancel.LEDGER_STATUS
+    assert ledger_of(store)['owner_cancel_requested_at'] == 100.0
     assert batch_intake.durable_status(store, OWNER, JOB)['status'] == 'failed'
+
+
+def test_the_answer_follows_what_a_waiting_copy_turned_out_to_be():
+    """An identical file may already have its text in a conversation. Here it had none."""
+    store = MemoryStore()
+    admit(store, ['a', 'b'])
+    store.rows['jobs', 'a'].update(state='result_ready', source_alias={'segment_id': 'other'})
+    store.rows['jobs', 'b'].update(state='leased', token='worker', lease_until=220.0)
+    assert cancel(store).outcome is Outcome.IN_PROGRESS and poll(store)['status'] == 'processing'
+    store.rows['jobs', 'a'].pop('source_alias')
+    publish(store, 'a', None, disposition='superseded')
+    assert accepted(cancel(store, now=150.0)) and poll(store)['status'] == 'failed'
+    assert_request_recorded(store)  # with the time of the first request
 
 
 def test_text_published_just_before_the_request_is_reported_not_erased():
@@ -174,6 +280,33 @@ def test_a_repeated_request_gives_the_same_answer_and_erases_nothing_more():
     assert uris == ['gs://synthetic/b']
     assert cancel(store, eraser, now=500.0) == first
     assert store.rows == rows and eraser.deleted_uris == uris
+
+
+def test_the_answer_offers_every_conversation_a_long_piece_was_split_into():
+    store = partly_published()
+    parts = [{'conversation_id': 'conv-1'}, {'conversation_id': 'conv-2'}]
+    store.rows['results', 'a']['projection']['size_rollover_outputs'] = parts
+    assert cancel(store).conversation_ids == ('conv-1', 'conv-2')
+
+
+def test_a_piece_whose_rows_are_half_gone_is_not_waited_for():
+    store = partly_published(('a', 'b', 'c'))
+    publish(store, 'c', None, state='erased')
+    assert cancel(store).outcome is Outcome.ALREADY_PROCESSED
+
+
+def test_nothing_is_erased_while_a_later_piece_of_a_native_recording_still_runs():
+    """It is committed only past an earlier piece whose row still says that it stopped."""
+    store = partly_published(('a', 'b', 'c'))
+    running = {'state': 'leased', 'token': 'worker', 'projection_binding': {'native_record': True}}
+    store.rows['jobs', 'c'].update(running, lease_until=220.0)
+    eraser = FakeEraser(store)
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    assert store.rows['jobs', 'b']['state'] == 'privacy_blocked'
+    assert (eraser.deleted_uris, eraser.settled) == ([], [((), ())])
+    publish(store, 'c', None, disposition='superseded')
+    assert cancel(store, eraser, now=200.0).outcome is Outcome.ALREADY_PROCESSED
+    assert eraser.deleted_uris == ['gs://synthetic/b', 'gs://synthetic/c']
 
 
 def test_the_answer_offers_the_conversation_the_text_was_merged_into():
@@ -332,6 +465,13 @@ def test_a_sibling_is_never_asked_to_send_text_the_server_would_add_twice(reuse_
     held = poll(store)
     assert (held['status'], held['reason_code']) == ('processing', 'batch_unit_held')
     assert 'expires_at' not in store.rows['intakes', JOB]  # the poll never turns into a 404
+
+
+def test_the_deleted_recording_itself_is_never_asked_for_again():
+    store = partly_published()
+    store.rows['jobs', 'a']['source_reuse_key'] = 'file-a'  # the upload had one file, and that one was deleted
+    assert cancel(store).outcome is Outcome.ALREADY_PROCESSED
+    assert (poll(store)['status'], poll(store)['reason_code']) == ('processing', 'batch_unit_held')
 
 
 @pytest.mark.parametrize('switch, keys', [('true', ('file-a', None)), ('false', ('file-a', 'file-b'))])

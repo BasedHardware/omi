@@ -634,6 +634,7 @@ def test_competing_sync_projections_claim_exactly_one_owner_in_either_order(firs
             binding=ProjectionBinding(UID, 'job', 'content', (sid,), privacy_generation=0),
             now=NOW,
             receipt=lambda: {},
+            ledger={},
             allow_source_alias=False,
         )
 
@@ -1024,6 +1025,16 @@ def test_lost_canonical_fallback_is_durable_idempotent_and_survives_off(defect, 
     with pytest.raises(reuse.SourceReuseUnavailable, match='processing pending'):
         project_alias(store, item, binding, NOW + 1, policy=ProjectionPolicy())
     assert store.client.rows == before and observed.count('fallback') == 1
+
+
+def test_a_deleted_copy_still_names_the_conversation_that_has_its_text():
+    store, original = setup_store()
+    item, binding = prepare_copy(store, original)
+    ledger = sync_content_ledger_ref(store.client, UID, binding.content_id)
+    patch_document(store, ledger, {'owner_cancel_requested_at': NOW})
+    assert project_alias(store, item, binding, NOW, policy=ProjectionPolicy())
+    receipt = store.ref('results', COPY).get().to_dict()['projection']
+    assert (receipt['disposition'], receipt['conversation_id']) == ('source_alias', 'visible')
 
 
 def test_a_deleted_recording_whose_canonical_is_lost_closes_without_text():

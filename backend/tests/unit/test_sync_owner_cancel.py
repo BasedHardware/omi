@@ -106,8 +106,14 @@ def chain(store, owner=OWNER):
     return order
 
 
-def cancel(store, eraser=None, *, uid=OWNER, job_id=JOB, now=100.0):
-    return owner_cancel.cancel_owner_upload(uid, job_id, store=store, eraser=eraser or FakeEraser(store), now=now)
+def cancel(store, eraser=None, *, uid=OWNER, job_id=JOB, now=100.0, **kwargs):
+    eraser = eraser or FakeEraser(store)
+    return owner_cancel.cancel_owner_upload(uid, job_id, store=store, eraser=eraser, now=now, **kwargs)
+
+
+def accepted(result):
+    """The phone is told that the recording is deleted; its server copy follows."""
+    return (result.outcome, result.erasure, result.conversation_ids) == (Outcome.CANCELLED, 'pending', ())
 
 
 def test_foreign_and_unknown_handles_get_the_same_answer_and_write_nothing():
@@ -193,7 +199,7 @@ def test_allowance_held_upload_releases_its_hold_count():
     # Park both units the way the allowance controller leaves them.
     for segment in ('a', 'b'):
         job = store.rows['jobs', segment]
-        job.update(state='allowance_held', merge_pending=False, token='', lease_until=0.0)
+        job.update(state='allowance_held', merge_pending=False, token='', lease_until=0.0, allowance_held_at=5.0)
     queue = queue_of(store)
     queue.update(head='', tail='')
     store.rows['allowance_holds', key] = {'owner_key': key, 'owner_id': OWNER, 'held_count': 3, 'active': True}
@@ -207,7 +213,7 @@ def test_last_allowance_hold_deactivates_the_owner_hold():
     store = MemoryStore()
     admit(store, ['a'])
     key = owner_key(OWNER)
-    store.rows['jobs', 'a'].update(state='allowance_held', merge_pending=False)
+    store.rows['jobs', 'a'].update(state='allowance_held', merge_pending=False, allowance_held_at=5.0)
     queue_of(store).update(head='', tail='')
     store.rows['allowance_holds', key] = {'owner_key': key, 'owner_id': OWNER, 'held_count': 1, 'active': True}
     assert cancel(store).outcome is Outcome.CANCELLED
@@ -237,9 +243,32 @@ def test_detached_held_states_are_cancellable(state, extra):
 @pytest.mark.parametrize(
     'state,extra',
     [
+        ('result_ready', {'token': 'last-worker', 'result': {'result_uri': 'gs://synthetic/r'}}),
+        ('provider_pending', {}),
+        # An operator stopped it for the same request before this route could.
+        ('privacy_blocked', {'merge_pending': False, 'token': 'stopped-dec26'}),
+    ],
+)
+def test_a_piece_that_waits_without_a_worker_is_stopped_at_once(state, extra):
+    """Its transcript is stored or not yet asked for: nobody is working on it, so nothing has to finish first."""
+    store = MemoryStore()
+    admit(store, ['a'])
+    store.rows['jobs', 'a'].update(state=state, **extra)
+    queue_of(store).update(head='', tail='')
+    assert accepted(cancel(store, FakeEraser(store, fail_units=1)))
+    row = store.rows['jobs', 'a']
+    assert (row['state'], row['merge_pending'], row['token']) == ('privacy_blocked', False, '')
+    assert row['owner_cancelled_from'] == state
+    assert cancel(store).erasure == 'complete' and ('jobs', 'a') not in store.rows
+
+
+@pytest.mark.parametrize(
+    'state,extra',
+    [
         ('leased', {'token': 'worker', 'lease_until': 220.0}),
-        ('result_ready', {}),
-        ('committed', {}),
+        ('result_ready', {'merge_pending': False}),
+        ('provider_pending', {'token': 'worker'}),
+        ('privacy_blocked', {'merge_pending': False, 'token': 'another-operator'}),
         ('provider_running', {}),
         ('record_pending', {}),
         ('quarantined', {'recovery_state': 'running'}),
@@ -262,11 +291,29 @@ def test_in_flight_work_is_left_alone_but_the_request_is_recorded(state, extra):
     store.rows['jobs', 'b'].update(state=state, **extra)
     running = deepcopy(store.rows['jobs', 'b'])
     eraser = FakeEraser(store)
-    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    assert accepted(cancel(store, eraser))
     assert_request_recorded(store)
     assert store.rows['jobs', 'b'] == running
     # The queued sibling is stopped and erased now; the shared originals wait for the running unit.
     assert eraser.deleted_uris == ['gs://synthetic/a'] and eraser.archive_calls == []
+
+
+def test_a_transcript_that_is_being_assigned_is_left_alone():
+    store = MemoryStore()
+    admit(store, ['a'])
+    store.rows['jobs', 'a'].update(state='result_ready')
+    store.rows['results', 'a'] = {'segment_id': 'a', 'projection_state': 'pending'}
+    before = deepcopy(store.rows['jobs', 'a'])
+    assert accepted(cancel(store)) and store.rows['jobs', 'a'] == before
+    assert_request_recorded(store)
+
+
+def test_a_settled_piece_without_a_receipt_may_have_its_text_in_a_conversation():
+    store = MemoryStore()
+    admit(store, ['a'])
+    store.rows['jobs', 'a'].update(state='committed', merge_pending=False)
+    assert cancel(store).outcome is Outcome.IN_PROGRESS
+    assert_request_recorded(store)
 
 
 def assert_request_recorded(store, *, at=100.0):
@@ -364,7 +411,7 @@ def test_parked_unit_is_erased_while_a_sibling_is_in_flight():
     store.rows['jobs', 'b'].update(state='leased', token='worker', lease_until=220.0)
     eraser = FakeEraser(store)
 
-    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    assert accepted(cancel(store, eraser))
 
     assert_request_recorded(store)
     assert eraser.deleted_uris == ['gs://synthetic/a'] and eraser.archive_calls == []
@@ -390,13 +437,14 @@ def test_a_fence_that_wins_the_race_leaves_a_parked_unit_nothing_to_requeue():
     assert Scheduler(store).pull(102.0, 5) == []
 
 
-def test_a_held_requeue_that_wins_the_race_is_reported_in_progress_once_leased():
+def test_a_held_requeue_that_wins_the_race_leaves_the_leased_unit_to_finish():
     store = MemoryStore()
     park_requeueable(store)
     assert store.run(lambda tx: Scheduler.requeue_quarantined_in_transaction(tx, tx.get('jobs', 'a'), 95.0))
     assert [lease.item.segment_id for lease in Scheduler(store).pull(96.0, 1)] == ['a']
 
-    assert cancel(store).outcome is Outcome.IN_PROGRESS
+    assert accepted(cancel(store))
+    assert store.rows['jobs', 'a']['state'] == 'leased'
 
 
 def test_parked_unit_with_a_results_row_is_never_erased():
@@ -409,7 +457,7 @@ def test_parked_unit_with_a_results_row_is_never_erased():
     before = deepcopy(store.rows['jobs', 'a'])
     eraser = FakeEraser(store)
 
-    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    assert accepted(cancel(store, eraser))
 
     assert_request_recorded(store)
     assert store.rows['jobs', 'a'] == before
@@ -424,7 +472,7 @@ def test_parked_unit_with_an_unsettled_recovery_intent_is_never_erased():
     before = deepcopy(store.rows['jobs', 'a'])
     eraser = FakeEraser(store)
 
-    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    assert accepted(cancel(store, eraser))
 
     assert_request_recorded(store)
     assert store.rows['jobs', 'a'] == before
@@ -444,8 +492,8 @@ def test_parked_unit_with_a_settled_recovery_is_still_cancellable():
 
 
 @pytest.mark.parametrize('recovery', ['pending', ['x'], 1, True])
-def test_parked_unit_with_a_non_dict_recovery_fails_closed_to_in_progress(recovery):
-    """A malformed truthy recovery counts as unsettled: a 409, never an exception (a 500)."""
+def test_parked_unit_with_a_non_dict_recovery_is_left_alone(recovery):
+    """A malformed truthy recovery counts as unsettled, never as an exception (a 500)."""
     store = MemoryStore()
     admit(store, ['a'])
     park(store, 'a', recovery=recovery)
@@ -453,7 +501,7 @@ def test_parked_unit_with_a_non_dict_recovery_fails_closed_to_in_progress(recove
     before = deepcopy(store.rows['jobs', 'a'])
     eraser = FakeEraser(store)
 
-    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    assert accepted(cancel(store, eraser))
 
     assert_request_recorded(store)
     assert store.rows['jobs', 'a'] == before

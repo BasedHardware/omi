@@ -678,14 +678,15 @@ class ProjectionSession:
         }
         from database.batch_pipeline_source_reuse import claim
 
-        claim(
-            self,
-            transaction,
-            {
-                **receipt,
-                'size_rollover_outputs': [{'conversation_id': row['id']} for row, _ in outputs if row.get('id')],
-            },
-        )
+        if not owner_cancel_requested(self.ledger):  # The same file sent again must not wait for a deleted recording.
+            claim(
+                self,
+                transaction,
+                {
+                    **receipt,
+                    'size_rollover_outputs': [{'conversation_id': row['id']} for row, _ in outputs if row.get('id')],
+                },
+            )
         if len(outputs) > 1:
             receipt['size_rollover_outputs'] = [
                 {'conversation_id': row['id'], 'created': row_created} for row, row_created in outputs

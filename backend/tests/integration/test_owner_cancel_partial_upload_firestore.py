@@ -1,12 +1,14 @@
 """The owner deletes a partly published upload: real store, projector and eraser on the loopback emulator."""
 
 from dataclasses import replace
+from time import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 from google.api_core.exceptions import ServiceUnavailable
+from google.cloud import firestore
 
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.sync_ledger import batch_ledger_owes_held_units, claim_sync_content
@@ -65,9 +67,9 @@ def upload(lane):
         )
         return batch
 
-    def cancel(batch):
+    def cancel(batch, **kwargs):
         return owner_cancel.cancel_owner_upload(
-            lane.uid, batch.binding.job_id, store=lane.store, eraser=eraser, now=lane.clock()
+            lane.uid, batch.binding.job_id, store=lane.store, eraser=eraser, now=lane.clock(), **kwargs
         )
 
     def row(table, sid):
@@ -115,6 +117,89 @@ def test_published_text_stays_waiting_audio_goes_and_the_upload_closes(lane, upl
     assert lane.queue.pull(20000, 5) == []
 
 
+def test_settling_a_stopped_piece_again_preserves_its_existing_marker(lane, upload):
+    batch = upload.seed(('said', 'waits'))
+    sid = batch.ids[1]
+    lane.finish(batch)
+    lane.projector.project(batch.ids[0])
+    upload.requeue(batch, 1)
+    assert upload.cancel(batch).outcome is Outcome.ALREADY_PROCESSED
+    marker = upload.projections.ref('results', sid)
+    before = marker.get()
+    assert before.to_dict()['projection_state'] == 'erased' and upload.row('jobs', sid) is None
+
+    upload.eraser.settle_siblings(lane.uid, (sid,), ())
+    assert marker.get().update_time == before.update_time
+
+
+def test_a_published_piece_is_asked_again_to_close_the_upload(lane, upload):
+    batch = upload.seed(('said', 'waits'))
+    sid = batch.ids[0]
+    lane.finish(batch)
+    lane.projector.project(sid)
+    upload.requeue(batch, 1)
+    # Its previous follow-up ended before the other piece was stopped.
+    upload.projections.ref('results', sid).update({'projection_followup_due_at': firestore.DELETE_FIELD})
+    assert lane.store.projection_page(followup_due_before=time())[0] == []
+    assert batch.ledger.get().to_dict()['status'] == 'processing'
+
+    result = upload.cancel(batch)
+    assert result.outcome is Outcome.ALREADY_PROCESSED
+    due, _ = lane.store.projection_page(followup_due_before=time())
+    assert due == [sid]
+    lane.projector.project(due[0])
+    ledger = batch.ledger.get().to_dict()
+    assert ledger['status'] == 'completed' and ledger['result']['new_memories'] == list(result.conversation_ids)
+
+
+def test_another_owner_cannot_reschedule_a_published_piece(lane, upload):
+    batch = upload.seed(('said', 'waits'))
+    sid = batch.ids[0]
+    lane.finish(batch)
+    lane.projector.project(sid)
+    before = upload.row('results', sid)
+    assert before['projection_state'] == 'ready' and before['projection']['conversation_id']
+
+    upload.eraser.settle_siblings('other', (), (sid,))
+    assert upload.row('results', sid) == before
+
+
+def test_quarantine_after_the_request_keeps_the_source_and_closes_without_text(lane, upload):
+    batch = upload.seed(('held',))
+    sid = batch.ids[0]
+    lane.finish(batch)
+    assert upload.cancel(batch, erase=False).outcome is Outcome.CANCELLED
+    assert batch.ledger.get().to_dict()['owner_cancel_requested_at'] == lane.clock()
+    session = upload.projections.session(sid, batch.binding, lane.clock())
+    before = upload.row('jobs', sid)
+
+    session.persist_empty(quarantined=True)
+    row = upload.row('results', sid)
+    assert row['projection_state'] == 'ready' and row['projection']['disposition'] == 'superseded'
+    assert upload.row('jobs', sid) == before and not upload.objects.deleted
+    assert active_rows(lane) == []
+
+
+def test_a_refused_silent_record_assignment_closes_without_replacing_live_text(lane, upload):
+    batch = upload.seed(('silent',))
+    sid, item = batch.ids[0], batch.items[0]
+    target = lane.user.collection('conversations').document(item.conversation_id)
+    live = projection.build_incoming(item, batch.binding, lane.payload)
+    live.update(id=target.id, record_lane_owner='batch_sync_v1', status='completed')
+    target.set(lane.conversations.encode_conversation_for_write(lane.uid, live, 'standard'))
+    upload.projections.ref('jobs', sid).update(
+        {'projection_binding.record_origin': True, 'projection_binding.target_conversation_id': target.id}
+    )
+    lane.finish(batch, outcome='silence')
+    before = text_of(lane)
+    assert before and upload.cancel(batch).outcome is Outcome.CANCELLED
+
+    lane.projector.project(sid)
+    receipt = upload.row('results', sid)['projection']
+    assert receipt['disposition'] == 'superseded' and not receipt['conversation_id']
+    assert text_of(lane) == before and batch.ledger.get().to_dict()['status'] == 'completed'
+
+
 def test_a_running_unit_that_finishes_after_the_request_adds_no_text(lane, upload):
     batch = upload.seed(('said', 'runs'))
     later = upload.seed(('later',), capture_at=9000)
@@ -124,7 +209,7 @@ def test_a_running_unit_that_finishes_after_the_request_adds_no_text(lane, uploa
 
     assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS
     lane.finish(batch, 1)
-    assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS  # its transcript is ready, not yet assigned
+    assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS  # its transcript is on its way to a conversation
     lane.finish(later)
     lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
 
@@ -150,12 +235,12 @@ def test_a_request_that_lands_during_assignment_wins_over_the_planned_text(lane,
     def request_first(*args, **kwargs):
         planned = original(*args, **kwargs)
         if not answers:
-            answers.append(upload.cancel(batch).outcome)
+            answers.append(upload.cancel(batch))
         return planned
 
     monkeypatch.setattr(projection, 'build_incoming', request_first)
     lane.projector.project(batch.ids[0])
-    assert answers == [Outcome.IN_PROGRESS]
+    assert [(answer.outcome, answer.erasure) for answer in answers] == [(Outcome.CANCELLED, 'pending')]
     assert active_rows(lane) == []
     assert upload.row('results', batch.ids[0])['projection']['disposition'] == 'superseded'
     result = upload.cancel(batch)
@@ -293,3 +378,51 @@ def test_a_unit_with_some_parts_in_conversations_reports_them_and_adds_no_more(l
     assert len(rows) == 1
     result = upload.cancel(batch)
     assert result.outcome is Outcome.ALREADY_PROCESSED and result.conversation_ids == (rows[0]['id'],)
+
+
+@pytest.mark.parametrize('hold', [False, True])
+def test_a_stored_transcript_that_waits_its_turn_is_never_published(lane, upload, hold):
+    """An earlier recording is still being transcribed, so this one has its text and no conversation yet."""
+    earlier = upload.seed(('earlier',))
+    batch, later = upload.seed(('deleted',), capture_at=2000.0), upload.seed(('later',), capture_at=9000.0)
+    lane.finish(batch)
+    lane.finish(later)
+    assert upload.row('jobs', batch.ids[0])['state'] == 'result_ready'
+    result = upload.cancel(batch, erase=not hold)
+    assert (result.outcome, result.erasure) == (Outcome.CANCELLED, 'pending' if hold else 'complete')
+    lane.finish(earlier)
+    lane.merge.commit_next(lane.uid, 3)
+    lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
+    assert len(text_of(lane)) == 2  # the recordings before and after it
+    row = upload.row('jobs', batch.ids[0])
+    assert row['state'] == 'privacy_blocked' and row['result'] if hold else row is None
+    assert (batch.items[0].audio_uri in upload.objects.deleted) is not hold
+    if hold:
+        assert upload.cancel(batch).erasure == 'complete' and upload.row('jobs', batch.ids[0]) is None
+
+
+@pytest.mark.parametrize('name', ['a-again', 'z-again'])
+def test_a_sibling_sent_again_is_published_once_while_its_old_piece_still_runs(lane, upload, name):
+    """One recording of the upload is deleted. The phone sends the other again before the server is done with it.
+
+    Both copies start at the same moment, so their ids decide which one the server takes first.
+    """
+    old = upload.seed(('sibling', 'deleted'), files=2, reuse_keys=True)
+    result = upload.cancel(old)
+    assert (result.outcome, result.erasure) == (Outcome.CANCELLED, 'pending')
+    assert upload.poll(old)['reason_code'] == 'owner_cancelled'
+    new = upload.seed((name,))
+    key = upload.row('jobs', old.ids[0])['source_reuse_key']
+    upload.projections.ref('jobs', new.ids[0]).update({'source_reuse_key': key})
+    lane.finish(old, 0)
+    lane.finish(old, 1)
+    lane.finish(new)
+    for _ in range(3):
+        lane.merge.commit_next(lane.uid, 3)
+    lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
+    assert len(text_of(lane)) == 1
+    assert upload.row('projections', f'source-{key}')['segment_id'] == new.ids[0]
+    assert new.ledger.get().to_dict()['status'] == 'completed'
+    assert upload.cancel(old).erasure == 'complete'
+    assert upload.row('projections', f'source-{key}')['segment_id'] == new.ids[0]
+    assert len(text_of(lane)) == 1

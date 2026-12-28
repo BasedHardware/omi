@@ -105,9 +105,9 @@ def held_upload(store, holds=None, **ledger):
     }
 
 
-def cancel(store, eraser=None, *, uid=OWNER, job_id=JOB, now=NOW):
+def cancel(store, eraser=None, *, uid=OWNER, job_id=JOB, now=NOW, **kwargs):
     eraser = eraser or FakeLegacyEraser(store)
-    return owner_cancel.cancel_owner_upload(uid, job_id, store=None, eraser=eraser, legacy=store, now=now)
+    return owner_cancel.cancel_owner_upload(uid, job_id, store=None, eraser=eraser, legacy=store, now=now, **kwargs)
 
 
 def recovery_claim(store, hold_id, now, lease=1800):
@@ -147,6 +147,17 @@ def test_held_legacy_upload_is_fenced_and_every_copy_erased():
     again = FakeLegacyEraser(store)
     assert cancel(store, again, now=NOW + 5) == result
     assert store.rows == before and again.erased == [] and again.archives == []
+
+
+def test_under_a_legal_hold_the_upload_is_stopped_and_erased_only_afterwards():
+    store = MemoryLegacyStore()
+    held_upload(store)
+    eraser = FakeLegacyEraser(store)
+    result = cancel(store, eraser, erase=False)
+    assert (result.outcome, result.erasure) == (Outcome.CANCELLED, 'pending')
+    assert not recovery_claim(store, 'h1', NOW + 10) and not recovery_claim(store, 'h2', NOW + 10)
+    assert eraser.erased == [] and eraser.archives == []
+    assert cancel(store, eraser, now=NOW + 60).erasure == 'complete' and len(eraser.erased) == 2
 
 
 @pytest.mark.parametrize(
