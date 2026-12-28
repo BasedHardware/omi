@@ -18,6 +18,7 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/device_dropoff_signals.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/secure_link_telemetry.dart';
+import 'package:omi/utils/device.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 /// Aggregates only. The local device id is used for deduplication and never emitted.
@@ -30,6 +31,63 @@ class DeviceHealthTelemetry {
   static Future<void> _storageWrite = Future.value();
   static final Map<String, List<_PendingOutageWrite>> _pendingWrites = {};
   static final Set<String> _retryWrites = {};
+
+  // Native battery history coalesces six-minute buckets and may lack a
+  // charging flag. Observe live callbacks before either signal is lost.
+  static final _cv1 = <String, _Cv1Health>{};
+
+  static bool _isCv1(BtDevice? device) {
+    if (device == null || device.type != DeviceType.omi || device.id.isEmpty) return false;
+    final name = device.name.trim();
+    return DeviceUtils.isOmiCv1(
+      modelNumber: device.modelNumber,
+      deviceName: name.toUpperCase() == 'UNKNOWN' ? null : name,
+    );
+  }
+
+  static _Cv1Health? _health(String id) {
+    if (!AnalyticsManager.deviceHealthRecordingEnabled || id.isEmpty) return null;
+    final key = outageKey(id);
+    final current = _cv1[key];
+    if (current != null && current.epoch == AnalyticsManager.identityEpoch) return current;
+    if (current == null && _cv1.length >= 8) _cv1.remove(_cv1.keys.first);
+    return _cv1[key] = _Cv1Health(AnalyticsManager.identityEpoch);
+  }
+
+  static void observeServices(String id, List<BleService> services, {DateTime? at}) {
+    resetBatterySession(id);
+    if (services
+        .any((s) => s.characteristicUuids.any((c) => c.toLowerCase() == '30295783-4301-eabd-2904-2849adfeae43'))) {
+      _health(id)?.day(at ?? DateTime.now()).legacyWifi = true;
+    }
+  }
+
+  static void observeCharging(BtDevice? device, bool charging, {required DateTime at}) {
+    if (_isCv1(device)) _health(device!.id)?.session.charging(charging, at);
+  }
+
+  static void observeBattery(BtDevice? device, int level, {required DateTime at}) {
+    if (_isCv1(device)) _health(device!.id)?.sample(level, at);
+  }
+
+  static void resetBatterySession(String? id) {
+    if (id != null) _cv1[outageKey(id)]?.session = _BatterySession();
+  }
+
+  static void observeDisconnect(String id, {DateTime? at}) {
+    final health = _cv1[outageKey(id)];
+    if (health == null) return;
+    final undocked = health.session.undocked;
+    resetBatterySession(id);
+    if (undocked == null ||
+        !AnalyticsManager.deviceHealthRecordingEnabled ||
+        health.epoch != AnalyticsManager.identityEpoch) {
+      return;
+    }
+    final now = at ?? DateTime.now();
+    final elapsed = now.difference(undocked);
+    if (!elapsed.isNegative && elapsed <= const Duration(seconds: 30)) health.day(now).disconnects++;
+  }
 
   // Check before entering SharedPreferences: its loader can complete an internal
   // future with a binding error before the caller can attach an error handler.
@@ -107,6 +165,7 @@ class DeviceHealthTelemetry {
   static ({Future<void> settled, Future<bool> delivered}) _sendPolicy({required bool enabled, required bool retire}) {
     _packetSeen.clear();
     if (retire) {
+      _cv1.clear();
       _pendingWrites.clear();
       _retryWrites.clear();
     }
@@ -280,8 +339,16 @@ class DeviceHealthTelemetry {
             }
             record['resolved_days'] = days;
           }
-          final encoded = jsonEncode(record);
+          var encoded = jsonEncode(record);
           if (encoded != before || _retryWrites.contains(pendingKey)) {
+            // Piggyback only on writes already due. setString updates the
+            // preferences cache synchronously, including on platform failure.
+            final health = _cv1[pendingKey];
+            if (health != null && health.epoch == epoch && health.days.isNotEmpty) {
+              record['cv1_days'] = health.mergedDays(record['cv1_days'], pending.last.at);
+              encoded = jsonEncode(record);
+              health.days.clear();
+            }
             // SharedPreferences updates its cache even if the platform write
             // fails. Force a retry rather than mistaking that cache for disk.
             _retryWrites.add(pendingKey);
@@ -794,6 +861,8 @@ class DeviceHealthTelemetry {
       await SecureLinkTelemetry.settled.catchError((Object _) {});
       final stored = jsonDecode(prefs.getString(outageKey(device.id)) ?? '{}') as Map;
       final outage = stored['identity_epoch'] == identityEpoch ? stored : {};
+      final cv1Days =
+          _isCv1(device) ? _health(device.id)?.mergedDays(outage['cv1_days'], now.millisecondsSinceEpoch) : null;
       diagnostics['outage_open_since'] = outage['open_since'];
       diagnostics['outage_resolved_days'] = outage['resolved_days'];
       // The mute spans the phone already keeps (one per mute, any path). Read
@@ -828,7 +897,8 @@ class DeviceHealthTelemetry {
           identityEpoch == AnalyticsManager.identityEpoch) {
         final secureLinkDay = SecureLinkTelemetry.readDay(prefs, device.id, day, identityEpoch);
         Map<String, dynamic>? daily;
-        if (hasObservation(diagnostics, day)) {
+        final cv1Day = cv1Days?[day.millisecondsSinceEpoch.toString()];
+        if (hasObservation(diagnostics, day) || cv1Day != null) {
           daily = rollup(diagnostics, day, dropoff: dropoff);
         } else if (recordingSince != null && day.millisecondsSinceEpoch >= recordingSince) {
           final candidate = rollup(diagnostics, day, dropoff: dropoff);
@@ -852,6 +922,7 @@ class DeviceHealthTelemetry {
         final dayBuild = daily['day_app_build'] as List?;
         final properties = {
           ...daily,
+          ...(cv1Day ?? _Cv1Day().properties()),
           'firmware': dayFirmware?.length == 1 ? dayFirmware!.single : null,
           'hardware_revision': device.hardwareRevision,
           'app_version': dayBuild?.length == 1 ? dayBuild!.single : null,
@@ -893,4 +964,155 @@ class _PendingOutageWrite {
   final void Function(Map<String, dynamic>, int) change;
 
   _PendingOutageWrite(this.epoch, this.at, this.change);
+}
+
+// At most eight local days, matching the existing outage bucket. Only scalar
+// aggregates enter that bucket. Session state never leaves memory.
+class _Cv1Health {
+  _Cv1Health(this.epoch);
+
+  final int epoch;
+  final days = <String, _Cv1Day>{};
+  var session = _BatterySession();
+
+  _Cv1Day day(DateTime at) {
+    final key = DateTime(at.year, at.month, at.day).millisecondsSinceEpoch.toString();
+    if (!days.containsKey(key) && days.length >= 8) days.remove(days.keys.first);
+    return days.putIfAbsent(key, _Cv1Day.new);
+  }
+
+  Map<String, Map<String, Object>> mergedDays(Object? stored, int now) {
+    final merged = <String, Map<String, Object>>{};
+    if (stored is Map) {
+      for (final entry in stored.entries) {
+        if (entry.key is String && entry.value is Map) merged[entry.key] = _Cv1Day().properties(entry.value);
+      }
+    }
+    for (final entry in days.entries) {
+      merged[entry.key] = entry.value.properties(merged[entry.key]);
+    }
+    final cutoff = now - 8 * Duration.millisecondsPerDay;
+    merged.removeWhere((key, _) => (int.tryParse(key) ?? 0) < cutoff);
+    final keys = merged.keys.toList()..sort();
+    for (final key in keys.reversed.skip(8)) {
+      merged.remove(key);
+    }
+    return merged;
+  }
+
+  void sample(int level, DateTime at) {
+    if (level < 0 || level > 100) return;
+    final previous = session.lastAt;
+    if (previous != null &&
+        (at.isBefore(previous) || at.difference(previous).inMilliseconds > DeviceDropoffSignals.lowSpanMaxMs)) {
+      session = _BatterySession();
+    }
+    session.sample(level, at, () => day(at));
+  }
+}
+
+class _Cv1Day {
+  int chargingDrops = 0;
+  int rapidDrops = 0;
+  int stuckLow = 0;
+  int disconnects = 0;
+  bool legacyWifi = false;
+
+  Map<String, Object> properties([Map? stored]) {
+    int count(String key, int delta) {
+      final n = stored?[key];
+      return ((n is int ? n : 0) + delta).clamp(0, 65535);
+    }
+
+    return {
+      'charging_soc_drop_count': count('charging_soc_drop_count', chargingDrops),
+      'rapid_soc_drop_count': count('rapid_soc_drop_count', rapidDrops),
+      'stuck_low_while_charging_count': count('stuck_low_while_charging_count', stuckLow),
+      'disconnect_soon_after_undock_count': count('disconnect_soon_after_undock_count', disconnects),
+      'legacy_wifi_char_present': legacyWifi || stored?['legacy_wifi_char_present'] == true,
+    };
+  }
+}
+
+class _BatterySession {
+  DateTime? lastAt;
+  DateTime? undocked;
+  DateTime? _lowSince;
+  bool? _charging;
+  int? _lastLevel;
+  int _declines = 0;
+  bool _chargingDropReported = false;
+  bool _rapidDropReported = false;
+  final _rapid = _DropWindow(const Duration(seconds: 60), 20);
+  final _onDock = _DropWindow(const Duration(seconds: 120), 15);
+
+  void charging(bool value, DateTime at) {
+    if (value == _charging) return;
+    undocked = _charging == true && !value ? at : null;
+    _charging = value;
+    _lowSince = null;
+    _declines = 0;
+    _chargingDropReported = false;
+    _onDock.clear();
+  }
+
+  void sample(int level, DateTime at, _Cv1Day Function() day) {
+    if (lastAt == at) return;
+    if (_lastLevel == null || level >= _lastLevel!) _rapidDropReported = false;
+    if (_rapid.dropped(level, at) && !_rapidDropReported) {
+      day().rapidDrops++;
+      _rapidDropReported = true;
+    }
+    if (_charging == true) {
+      if (_onDock.isEmpty || level >= _lastLevel!) {
+        _declines = 0;
+        _chargingDropReported = false;
+      } else {
+        _declines++;
+      }
+      // Count a run once, even if it meets both charging criteria.
+      final sharp = _onDock.dropped(level, at);
+      if (!_chargingDropReported && (sharp || _declines >= 2)) {
+        day().chargingDrops++;
+        _chargingDropReported = true;
+      }
+      if (level > 5) {
+        _lowSince = null;
+      } else {
+        _lowSince ??= at;
+        if (at.difference(_lowSince!) >= const Duration(minutes: 5)) {
+          day().stuckLow++;
+          _lowSince = at;
+        }
+      }
+    }
+    lastAt = at;
+    _lastLevel = level;
+  }
+}
+
+// Decreasing peaks keep the lookback bounded by 101 possible levels even
+// when battery notifications are frequent. Consume a collapse only once.
+class _DropWindow {
+  _DropWindow(this.window, this.threshold);
+
+  final Duration window;
+  final int threshold;
+  final _peaks = <({int level, DateTime at})>[];
+
+  bool get isEmpty => _peaks.isEmpty;
+  void clear() => _peaks.clear();
+
+  bool dropped(int level, DateTime at) {
+    while (_peaks.isNotEmpty && at.difference(_peaks.first.at) > window) {
+      _peaks.removeAt(0);
+    }
+    final drop = _peaks.isNotEmpty && _peaks.first.level - level >= threshold;
+    if (drop) clear();
+    while (_peaks.isNotEmpty && _peaks.last.level <= level) {
+      _peaks.removeLast();
+    }
+    _peaks.add((level: level, at: at));
+    return drop;
+  }
 }

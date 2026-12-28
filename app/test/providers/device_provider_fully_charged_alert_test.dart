@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -9,7 +10,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/gen/pigeon_communicator.g.dart' show BleService;
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/utils/analytics/device_health_telemetry.dart';
 import 'package:omi/services/devices/battery_display_policy.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/models.dart';
@@ -115,6 +119,40 @@ void main() {
     } catch (_) {
       // Ignore if another suite already initialized the singleton.
     }
+  });
+
+  test('CV1 daily health sees live charging and discovery without extra reads', () async {
+    final today = DateTime.now();
+    final day = DateTime(today.year, today.month, today.day, 12);
+    final transport = _ChargingTransport();
+    final provider = _provider(transport, [], now: () => day);
+    addTearDown(transport.notifications.close);
+    addTearDown(provider.dispose);
+    final device = _device('cv1-live');
+    BleBridge.instance.onDeviceReady(device.id, [
+      BleService(uuid: storageDataStreamServiceUuid, characteristicUuids: ['30295783-4301-EABD-2904-2849ADFEAE43']),
+    ]);
+    provider.connectedDevice = device;
+    provider.setIsConnected(true);
+    await provider.initiateChargingStatusListener();
+    provider.updateBatteryLevelForTesting(42, now: day);
+    provider.updateBatteryLevelForTesting(1, now: day.add(const Duration(seconds: 10)));
+    expect(transport.batteryReads, 0);
+    final rows = <Map<String, dynamic>>[];
+    await DeviceHealthTelemetry.maybeEmit(
+      device,
+      now: DateTime(day.year, day.month, day.day + 1),
+      emissionContext: {},
+      loadDiagnostics: (_) async => jsonEncode({
+        'battery_history_v2': [
+          {'ts': day.millisecondsSinceEpoch, 'level': 42}
+        ],
+      }),
+      emit: (_, row) => rows.add(row),
+    );
+    expect(rows.single['charging_soc_drop_count'], 1);
+    expect(rows.single['rapid_soc_drop_count'], 1);
+    expect(rows.single['legacy_wifi_char_present'], true);
   });
 
   group('battery display guard', _batteryDisplayGuardTests);
