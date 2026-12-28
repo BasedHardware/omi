@@ -42,12 +42,16 @@ Optional:
 
 from __future__ import annotations
 
+import ctypes
 import datetime as dt
 import json
 import os
 import pathlib
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 import uuid
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -56,6 +60,7 @@ sys.path.insert(0, str(HERE))
 import cloudrun  # noqa: E402
 import finops_config  # noqa: E402
 
+PRODUCER_TIMEOUT = 3600
 SETTLEMENT_LAG_DAYS = 2
 LOCK_TTL_HOURS = 6  # a crashed run's lease expires; content is just provenance metadata
 LOOKBACK_DAYS = 14
@@ -348,6 +353,48 @@ def run_one(date: str) -> int:
     return rc
 
 
+def _kill_and_reap(producer: subprocess.Popen) -> None:
+    # The leader may have exited while a loader is still writing.
+    try:
+        os.killpg(producer.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    producer.wait()
+    while True:
+        try:
+            os.waitpid(-producer.pid, 0)
+        except ChildProcessError:
+            # Outside Linux, init reaps orphans. Wait until the group is gone.
+            try:
+                os.killpg(producer.pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.01)
+
+
+def _run_producer(argv: list[str], env: dict[str, str]) -> subprocess.CompletedProcess:
+    # Cloud Run is Linux. Adopt orphaned loaders even when we are not container PID 1.
+    if sys.platform == "linux" and os.getpid() != 1:
+        pr_set_child_subreaper = 36
+        if ctypes.CDLL(None, use_errno=True).prctl(pr_set_child_subreaper, 1, 0, 0, 0) != 0:
+            err = ctypes.get_errno()
+            raise OSError(err, os.strerror(err))
+
+    # Inherited pipes would keep communicate() waiting after a failed leader exits.
+    with tempfile.TemporaryFile(mode="w+") as stdout, tempfile.TemporaryFile(mode="w+") as stderr:
+        with subprocess.Popen(argv, stdout=stdout, stderr=stderr, env=env, start_new_session=True) as producer:
+            try:
+                rc = producer.wait(timeout=PRODUCER_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                _kill_and_reap(producer)
+                raise
+            if rc != 0:
+                _kill_and_reap(producer)
+            stdout.seek(0)
+            stderr.seek(0)
+            return subprocess.CompletedProcess(argv, rc, stdout.read(), stderr.read())
+
+
 def subprocess_run(date: str, backfill_from: str = "", spend_only: bool = False, book_only: bool = False) -> int:
     entry = HERE / "run_unit_cost.py"
     env = dict(os.environ)
@@ -359,13 +406,7 @@ def subprocess_run(date: str, backfill_from: str = "", spend_only: bool = False,
         argv.append("--spend-only")
     if book_only:
         argv.append("--book-only")
-    p = subprocess.run(
-        argv,
-        capture_output=True,
-        text=True,
-        timeout=3600,
-        env=env,
-    )
+    p = _run_producer(argv, env=env)
     if p.returncode != 0:
         sys.stderr.write("FINOPS FAILED for %s (rc=%d)\n" % (date, p.returncode))
         tail = [line for line in (p.stderr or "").strip().splitlines() if line.strip()][-80:]

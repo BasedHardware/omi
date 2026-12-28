@@ -329,6 +329,40 @@ def test_child_timeout_releases_only_owned_generation(retry_entry):
     blob.delete.assert_called_once_with(if_generation_match=41)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Cloud Run uses POSIX process groups")
+@pytest.mark.parametrize("timeout", [True, False], ids=["timeout", "nonzero"])
+def test_failed_producer_reaps_loader_before_lease_release(monkeypatch, tmp_path, timeout):
+    entry = _load("finops_entry_group", _FINOPS / "cloudrun_entry.py")
+    monkeypatch.setattr(entry, "HERE", tmp_path)
+    monkeypatch.setattr(entry, "PRODUCER_TIMEOUT", 2)
+    monkeypatch.setattr(entry, "acquire_lease", lambda date: 41)
+    (tmp_path / "run_unit_cost.py").write_text(
+        """
+import os, pathlib, subprocess, sys, time
+loader = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(15)"])
+pathlib.Path(__file__).with_name("pids").write_text(f"{os.getpid()} {loader.pid}")
+"""
+        + ("time.sleep(15)" if timeout else "sys.exit(7)")
+    )
+    released = []
+
+    def release(date, generation):
+        leader, loader = map(int, (tmp_path / "pids").read_text().split())
+        with pytest.raises(ProcessLookupError):
+            os.killpg(leader, 0)
+        with pytest.raises(ProcessLookupError):
+            os.kill(loader, 0)
+        released.append((date, generation))
+
+    monkeypatch.setattr(entry, "release_lease", release)
+    if timeout:
+        with pytest.raises(subprocess.TimeoutExpired):
+            entry.run_one("2026-12-26")
+    else:
+        assert entry.run_one("2026-12-26") == 7
+    assert released == [("2026-12-26", 41)]
+
+
 def test_cloudrun_entry_exposes_identity_and_help_subcommands():
     p = subprocess.run(
         [sys.executable, str(_FINOPS / "cloudrun_entry.py"), "--help"],
