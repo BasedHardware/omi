@@ -787,6 +787,7 @@ def test_dev_delete_cascade_legal_hold_returns_409_without_tombstone_or_retracti
 
 
 def test_dev_delete_cascade_skips_retraction_when_scope_empty(monkeypatch):
+    monkeypatch.setattr(dev_routes, 'cancel_unsourced_reminders', lambda *_args: None)
     import database._client as db_client_module
 
     db = _FakeDb(
