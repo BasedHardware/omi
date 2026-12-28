@@ -8,8 +8,6 @@ the task that tried. Handlers never read the switch, so work in flight survives 
 
 import os
 
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
-
 os.environ.setdefault("ENCRYPTION_SECRET", "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv")
 os.environ.setdefault("OPENAI_API_KEY", "sk-test-not-real")
 
@@ -25,6 +23,7 @@ from unittest.mock import AsyncMock, MagicMock  # noqa: E402
 import httpx  # noqa: E402
 import openai  # noqa: E402
 import pytest  # noqa: E402
+import yaml  # noqa: E402
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from google.api_core.exceptions import NotFound, ServiceUnavailable  # noqa: E402
 from google.protobuf.timestamp_pb2 import Timestamp  # noqa: E402
@@ -47,6 +46,7 @@ from utils.conversations.v3 import (
     memory,
     pass_budget,
     policy,
+    recovery_sweep,
     service,
     summary_wake,
     triggers,
@@ -162,7 +162,7 @@ def inline(monkeypatch):
     async def run(_executor, fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
-    for module in (service, memory, handoff, created):
+    for module in (service, memory, handoff, created, recovery_sweep):
         monkeypatch.setattr(module, 'run_blocking', run)
 
 
@@ -649,12 +649,13 @@ async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(
     retirement_calls = []
     monkeypatch.setattr(service, 'enqueue', lambda uid, **_: woken.append(uid))
 
-    def retire(now):
+    def retire(now, *, firestore_client, raise_on_error):
+        assert firestore_client is None and not raise_on_error
         retirement_calls.append(now)
         if retirement_fails:
             raise ValueError('invalid retirement checkpoint')
 
-    monkeypatch.setattr(service.transcript_part_retirement, 'sweep_due_parts', retire)
+    monkeypatch.setattr(recovery_sweep.transcript_part_retirement, 'sweep_due_parts', retire)
     try:
         assert await service.sweep() == 2  # both owners had work started for them
     finally:
@@ -848,8 +849,8 @@ def test_the_stage_counters_survive_the_scrape_allow_lists(metric, profile):
                 yield from keep_rules(value)
 
     assert f"'{metric}'" in (BACKEND / 'utils/conversations/v3/metrics.py').read_text()
-    doc = load_cloud_run_gmp(BACKEND / 'deploy' / profile)
-    rules = [rule for rule in keep_rules(doc) if 'omi_' in rule]
+    documents = list(yaml.safe_load_all((BACKEND / 'deploy' / profile).read_text()))
+    rules = [rule for document in documents for rule in keep_rules(document) if 'omi_' in rule]
     assert any(re.fullmatch(rule, metric) for rule in rules)
 
 

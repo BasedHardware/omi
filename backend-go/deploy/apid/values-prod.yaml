@@ -71,6 +71,7 @@ canary:
     - {name: MEMORY_V3_CURSOR_SECRET, secret: prod-omi-backend-secrets, key: MEMORY_V3_CURSOR_SECRET}
     - {name: GO_BATCH_SESSION_UID_ALLOWLIST, secret: prod-omi-backend-secrets, key: GO_BATCH_SESSION_UID_ALLOWLIST}
   env:
+    - {name: DREAM_AGENT_ELIGIBILITY, value: "paid"}
     - {name: APID_MCP_FALLBACK_ORIGIN, value: "https://backend-integration-hhibjajaja-uc.a.run.app"}
     - {name: ADMIN_KEY_AUTH_ENABLED, value: "true"}
     - {name: MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD, value: "1683"}
@@ -79,7 +80,9 @@ canary:
     - {name: REVIEW_SURFACE_MODE, value: "on"}
     - {name: APID_DATABASE_URL, value: "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"}
     - {name: APID_DATABASE_IAM_AUTH, value: "true"}
-    - {name: FIRESTORE_READ_LEVERS, value: "{\"conversation_list_cursor\":100,\"conversation_list_bookmark\":100,\"deletion_marker_cache\":100}"}
+    - {name: SUBSCRIPTION_LAUNCH_DATE, value: "2025-08-21"}
+    - {name: FSR_USAGE_MONTH_TOTAL_EPOCH, value: "c2fs_20261026_r1"}
+    - {name: FIRESTORE_READ_LEVERS, value: "{\"conversation_list_cursor\":100,\"conversation_list_bookmark\":100,\"deletion_marker_cache\":100,\"usage_month_total\":100,\"usage_month_cache\":100}"}
     - {name: FSR_DELETION_NEGATIVE_TTL_SECONDS, value: "30"}
     - {name: HTTP_GET_TIMEOUT, value: "30"}
     - {name: HOME_SETTLED_EMPTY_WIRE_ENABLED, value: "true"}

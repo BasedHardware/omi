@@ -7,6 +7,8 @@ import (
 	"path"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowvisible"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -27,15 +29,15 @@ func (s *Store) InFolder(ctx context.Context, call apix.Call, folderID string, p
 	if !page.IncludeDiscarded {
 		scan.Filters = append(scan.Filters, docstore.Filter{Field: "discarded", Operator: "==", Value: false})
 	}
-	result, err := s.readPage(ctx, call, scan, pageOptions{folder: true, archive: page.IncludeDiscarded})
+	folder := &folderPage{id: folderID}
+	if s.list != nil {
+		folder.history = s.freeHistory(ctx, call, conversations.DetailRead{Platform: page.Platform, AppVersion: page.AppVersion})
+	}
+	_, err := s.readPage(ctx, call, scan, pageOptions{folder: folder, archive: page.IncludeDiscarded})
 	if err != nil {
 		return nil, err
 	}
-	views := make([]folders.View, 0, len(result.Rows))
-	for _, row := range result.Rows {
-		views = append(views, folders.View{Body: conversations.Render(row)})
-	}
-	return views, nil
+	return folder.views, nil
 }
 
 func conversationScan(limit, offset int) docstore.GroupScan {
@@ -50,7 +52,7 @@ func pageScan(scan docstore.GroupScan) docstore.GroupScan {
 	scan.Fields = []string{
 		"id", "created_at", "updated_at", "arrival_at", "recorded_start", "recorded_end", "clock",
 		"language", "apps_results", "has_photos", "record_lane_owner", "deferred", "started_at", "finished_at", "folder_id", "source", "status",
-		"sync_relevance_user_kept", "folder_user_set", "photos", "home_hidden", "home_hidden_reason", "pre_pairing_quarantined", "dream_duplicate_of", "v3_derived", "sync_merged_into", "deleted", "recording", "starred",
+		"sync_relevance_user_kept", "folder_user_set", "photos", "home_hidden", "home_hidden_reason", "pre_pairing_quarantined", "dream_duplicate_of", "v3_derived", "v3_recording_ids", "sync_merged_into", "deleted", "recording", "starred",
 		"visibility", "is_locked", "discarded", "data_protection_level", "structured",
 		"user_title", "transcript_segments", "transcript_segments_compressed",
 		"manual_speaker_assignments", "manual_speaker_assignments_compressed",
@@ -67,10 +69,11 @@ func pageScan(scan docstore.GroupScan) docstore.GroupScan {
 }
 
 type pageOptions struct {
-	budget                    *viewBudget
-	pending                   map[string]string
-	now                       time.Time
-	archive, hideHome, folder bool
+	budget            *viewBudget
+	pending           map[string]string
+	now               time.Time
+	archive, hideHome bool
+	folder            *folderPage
 }
 
 func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.GroupScan, opts pageOptions) (conversations.Page, error) {
@@ -78,11 +81,21 @@ func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.Grou
 	ctx, cancel, budget := s.viewContext(ctx)
 	defer cancel()
 	opts.budget = budget
+	if opts.folder != nil {
+		opts.now = budget.clk.Now()
+		scan.Fields = nil
+		scan.FullDocument = true
+	} else {
+		scan = pageScan(scan)
+	}
 	var result conversations.Page
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		result = conversations.Page{Rows: make([]Detail, 0, scan.Limit)}
 		opts.pending = make(map[string]string)
-		if err := s.fillPage(tx, owner, pageScan(scan), opts, &result); err != nil {
+		if opts.folder != nil {
+			opts.folder.reset(s, tx, owner, budget)
+		}
+		if err := s.fillPage(ctx, tx, owner, scan, opts, &result); err != nil {
 			return err
 		}
 		s.admissions(tx, result.Rows, opts.pending, opts.now)
@@ -97,17 +110,18 @@ func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.Grou
 	return result, nil
 }
 
-// Archive offsets count visible rows. Home advances over hidden storage rows,
-// while folders retain their fixed storage window. Resume tied timestamps by ID.
-func (s *Store) fillPage(tx docstore.TenantReadTx, owner string, scan docstore.GroupScan, opts pageOptions, page *conversations.Page) error {
+// Archive and folder offsets count visible rows. Home advances over hidden storage rows. Resume tied timestamps by ID.
+func (s *Store) fillPage(ctx context.Context, tx docstore.TenantReadTx, owner string, scan docstore.GroupScan, opts pageOptions, page *conversations.Page) error {
 	limit := scan.Limit
-	visibleOffset := opts.archive && !opts.folder
+	visibleOffset := opts.archive || opts.folder != nil
 	skip := 0
 	if visibleOffset || scan.Offset > 500 {
 		skip, scan.Offset = scan.Offset, 0
 	}
-	// Python's list query reads no tombstones: a deleted row carries `deleted`. Folder pages keep the check.
-	check := opts.folder
+	var markers pageMarkers
+	if opts.folder != nil {
+		markers = pageMarkers{}
+	}
 	refills := 0
 	scan.Limit = min(500, limit+min(skip, 500))
 	for {
@@ -115,18 +129,18 @@ func (s *Store) fillPage(tx docstore.TenantReadTx, owner string, scan docstore.G
 		if err != nil {
 			return err
 		}
-		if check && scan.AfterPath == "" {
-			check, err = pageNeedsTombstoneChecks(tx, len(rows), opts.budget)
-			if err != nil {
-				return err
-			}
-		}
-		done, err := s.consumeWindow(tx, owner, rows, opts, check, &skip, page, limit)
-		if err != nil || done {
+		candidates, err := opts.folder.expand(tx, rows, opts.budget)
+		if err != nil {
 			return err
 		}
-		if len(rows) < scan.Limit {
-			return nil
+		if markers != nil {
+			if checkErr := markers.check(candidates, opts.budget, tx.DeletedConversations); checkErr != nil {
+				return checkErr
+			}
+		}
+		done, err := s.consumeWindow(ctx, tx, owner, candidates, opts, markers, &skip, page, limit)
+		if err != nil || done || len(rows) < scan.Limit {
+			return err
 		}
 		scan, err = scan.AfterRow(rows[len(rows)-1])
 		if err != nil {
@@ -142,7 +156,7 @@ func (s *Store) fillPage(tx docstore.TenantReadTx, owner string, scan docstore.G
 func (opts pageOptions) refill(previous, limit, refills int, page *conversations.Page) int {
 	missing := limit - len(page.Rows)
 	next := max(2*previous, missing)
-	if !opts.folder {
+	if opts.folder == nil {
 		if refills == 1 {
 			next = missing
 		}
@@ -151,19 +165,21 @@ func (opts pageOptions) refill(previous, limit, refills int, page *conversations
 	return min(500, next)
 }
 
-func (s *Store) consumeWindow(tx docstore.TenantReadTx, owner string, rows []docstore.ScanRow, opts pageOptions, check bool, skip *int, page *conversations.Page, limit int) (bool, error) {
-	visibleOffset := opts.archive && !opts.folder
+func (s *Store) consumeWindow(ctx context.Context, tx docstore.TenantReadTx, owner string, rows []docstore.ScanRow, opts pageOptions, markers pageMarkers, skip *int, page *conversations.Page, limit int) (bool, error) {
+	visibleOffset := opts.archive || opts.folder != nil
 	for _, candidate := range rows {
 		if !visibleOffset && *skip > 0 {
 			*skip--
 			continue
 		}
-		err := visibleCandidate(tx, candidate, opts, check)
+		err := visibleCandidate(candidate, opts, markers)
 		if err == nil && *skip > 0 {
 			*skip--
 			continue
 		}
-		if err == nil {
+		if err == nil && opts.folder != nil {
+			err = s.projectFolder(ctx, tx, owner, candidate, opts)
+		} else if err == nil {
 			err = s.appendCandidate(tx, owner, candidate, opts, page)
 		}
 		if err != nil && !errors.Is(err, ErrMissing) {
@@ -179,25 +195,10 @@ func (s *Store) consumeWindow(tx docstore.TenantReadTx, owner string, rows []doc
 	return false, nil
 }
 
-// An empty tombstone collection in this snapshot rules out every marker on the page.
-// Limit the probe to one document so an owner with tombstones adds at most one read.
-func pageNeedsTombstoneChecks(tx docstore.TenantReadTx, scanned int, budget *viewBudget) (bool, error) {
-	if scanned < 2 {
-		return true, nil
-	}
-	if err := budget.charge(1); err != nil {
-		return false, err
-	}
-	rows, err := tx.ScanChildren(nil, docstore.GroupScan{
-		Collection: "deleted_conversations", Fields: []string{"__name__"}, Limit: 1,
-	})
-	return len(rows) != 0, err
-}
-
 const hiddenLimit = 512 // Python _HIDDEN_ROW_PAGE_SKIP_CAP
 
 func (opts pageOptions) done(page *conversations.Page, limit int) bool {
-	if opts.folder {
+	if opts.folder != nil {
 		return page.Scanned == limit
 	}
 	page.More = len(page.Rows) == limit || page.Scanned-len(page.Rows) >= hiddenLimit
@@ -221,26 +222,25 @@ func (opts pageOptions) hidden(fields map[string]any) bool {
 	return dreamDuplicate(fields) || row.pending(opts.now) || row.ruleDiscard()
 }
 
-func visibleCandidate(tx docstore.TenantReadTx, candidate docstore.ScanRow, opts pageOptions, check bool) error {
+func visibleCandidate(candidate docstore.ScanRow, opts pageOptions, markers pageMarkers) error {
 	fields := candidate.Fields
 	merged, ok := fields["sync_merged_into"].(string)
-	if playback.Quarantined(fields) || fields["deleted"] == true || ok && merged != "" {
+	if playback.Quarantined(fields) || fields["deleted"] == true || opts.folder == nil && ok && merged != "" {
 		return ErrMissing
 	}
-	if !opts.folder && opts.hidden(fields) {
-		return ErrMissing
-	}
-	if check {
-		if err := opts.budget.charge(1); err != nil {
-			return err
-		}
-		deleted, err := hasTombstone(tx, path.Base(candidate.Path))
+	if opts.folder != nil {
+		visible, err := rowvisible.Visible(fields, readmodel.Visibility{IncludeDiscarded: opts.archive, Presentation: true, Now: opts.now})
 		if err != nil {
 			return err
 		}
-		if deleted {
+		if !visible {
 			return ErrMissing
 		}
+	} else if opts.hidden(fields) {
+		return ErrMissing
+	}
+	if markers != nil && markers.visible(candidateIDs(candidate)) != nil {
+		return ErrMissing
 	}
 	return nil
 }
@@ -248,9 +248,6 @@ func visibleCandidate(tx docstore.TenantReadTx, candidate docstore.ScanRow, opts
 func (s *Store) appendCandidate(tx docstore.TenantReadTx, owner string, candidate docstore.ScanRow, opts pageOptions, page *conversations.Page) error {
 	detail, err := s.listCandidate(tx, owner, candidate, opts)
 	switch {
-	case opts.folder && (errors.Is(err, ErrUnsupported) || errors.Is(err, crypt.ErrUnreadable)):
-		// The folder route skips invalid rows within its original window.
-		return ErrMissing
 	case errors.Is(err, crypt.ErrUnreadable):
 		return ErrUnsupported
 	case err != nil:
@@ -263,10 +260,7 @@ func (s *Store) appendCandidate(tx docstore.TenantReadTx, owner string, candidat
 func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate docstore.ScanRow, opts pageOptions) (Detail, error) {
 	id := path.Base(candidate.Path)
 	fields := candidate.Fields
-	if !opts.folder {
-		// Python replaces the stored revision before validating the model.
-		fields["updated_at"] = candidate.UpdateTime
-	}
+	fields["updated_at"] = candidate.UpdateTime
 	row, err := storedProjection(fields)
 	if err != nil {
 		return Detail{}, err
@@ -275,9 +269,6 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 		return Detail{}, ErrMissing
 	}
 	row.ID = id
-	if opts.folder {
-		return s.decodeFolderRow(tx, owner, row, opts)
-	}
 	if candidate.UpdateTime.IsZero() {
 		return Detail{}, ErrUnsupported
 	}
@@ -351,31 +342,6 @@ func (s *Store) openEnhanced(owner string, row storedDetail) any {
 		decoded[i] = segment
 	}
 	return decoded
-}
-
-func (s *Store) decodeFolderRow(tx docstore.TenantReadTx, owner string, row storedDetail, opts pageOptions) (Detail, error) {
-	if err := applyVisibility(&row, opts.now, opts.archive); err != nil {
-		return Detail{}, err
-	}
-	if row.Protection == "enhanced" {
-		if err := s.hydrateDetailMultipart(tx, owner, row.ID, &row, opts.archive, opts.budget); err != nil {
-			return Detail{}, err
-		}
-	}
-	if _, opened := row.Transcript.(openedEnhancedParts); row.Compressed && !row.Locked && !opened {
-		return Detail{}, crypt.ErrUnreadable
-	}
-	userTitle, wait := row.UserTitle, row.wait
-	row.UserTitle, row.wait = "", captureWait{}
-	detail, err := s.decodeListRow(owner, row, row.UpdatedAt, opts.archive)
-	if err != nil {
-		return Detail{}, err
-	}
-	row.UserTitle, row.wait = userTitle, wait
-	row.ownerFields(&detail, wait)
-	applyHoldTitle(&detail, row)
-	detail.StoredTiming = &conversations.Timing{Arrival: row.Arrival, Start: row.RecordedStart, End: row.RecordedEnd, Clock: row.Clock}
-	return detail, nil
 }
 
 func storedProjection(fields map[string]any) (storedDetail, error) {

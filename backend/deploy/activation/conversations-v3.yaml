@@ -93,6 +93,7 @@ gateway_lanes:
   service: llm-gateway
   why: utils/conversations/v3/models.py calls these feature lanes only through the gateway
   lanes:
+    - omi:auto:conversation-v3-early-name
     - omi:auto:conversation-v3-live-title
     - omi:auto:conversation-v3-outline
     - omi:auto:conversation-v3-summary
@@ -103,7 +104,7 @@ env:
   - id: v3-task-binding
     why: >-
       utils/conversations/v3/triggers.py enqueue -> utils/cloud_tasks.enqueue_named_task; a missing key raises and the
-      owner waits for the 5-minute sweeper (pusher, 2026-11-17). Writer: deploy/runtime_env + charts.
+      owner waits for the 30-minute sweeper (pusher, 2026-11-17). Writer: deploy/runtime_env + charts.
     keys: [SYNC_TASKS_PROJECT, SYNC_TASKS_LOCATION, SYNC_TASKS_INVOKER_SA]
     runtimes: &v3_writers [backend, backend-sync, backend-sync-backfill, backend-integration, pusher, backend-listen]
     equal: true
@@ -183,7 +184,7 @@ scheduler_jobs:
   - name: conversations-v3-sweep
     location: us-central1
     state: ENABLED
-    why: '5-minute sweeper: the only recovery for a failed enqueue; deploy/scheduler/jobs.yaml; missing on 2026-11-17'
+    why: '30-minute sweeper: the only recovery for a failed enqueue; deploy/scheduler/jobs.yaml; missing on 2026-11-17'
   - name: conversations-v3-legacy-users
     location: us-central1
     state: ENABLED

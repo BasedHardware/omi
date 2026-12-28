@@ -8,7 +8,7 @@ import type { ActionItem } from '@/types/conversation';
 /**
  * The open action items the hub puts in front of you.
  *
- * Deliberately not `useActionItems`: that one pulls 500 items to drive the
+ * Deliberately not `useActionItems`: that one pages through tasks to drive the
  * Tasks page's grouping, calendar and stats, none of which the hub renders. The
  * hub shows a handful of rows, so it asks for a handful.
  */
@@ -16,6 +16,7 @@ const LIMIT = 20;
 
 export interface UseHomeTasksReturn {
   items: ActionItem[];
+  hasMore: boolean;
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
@@ -48,7 +49,7 @@ export function useHomeTasks(): UseHomeTasksReturn {
 
   // A failed tick puts the row back, so the hub has to say why. Otherwise the
   // task looks done and then quietly reappears. Kept apart from `error`, which
-  // means the list never loaded and is shown in place of it.
+  // means the list could not be fully read.
   const [completeError, setCompleteError] = useState<string | null>(null);
 
   const complete = useCallback(async (id: string) => {
@@ -63,5 +64,14 @@ export function useHomeTasks(): UseHomeTasksReturn {
     }
   }, []);
 
-  return { items, loading, error, refresh, completeError, complete };
+  return {
+    items,
+    loading,
+    refresh,
+    completeError,
+    complete,
+    // Open tasks come first. Further pages after a completed row are all done.
+    hasMore: data?.status === 'more' && !data.items.some((item) => item.completed),
+    error: error ?? (data?.status === 'unavailable' ? 'Failed to load tasks' : null),
+  };
 }

@@ -11,13 +11,13 @@ import 'dart:math';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:uuid/uuid.dart';
 import 'package:omi/utils/persistent_isolate.dart';
+import 'package:omi/utils/wal_index_row.dart';
 
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:omi/services/wals/wal.dart';
-import 'package:omi/utils/wal_index_row.dart';
 
 part 'held_replay_worker.dart';
 part 'wal_file_reservations.dart';
@@ -813,6 +813,25 @@ class WalSqliteStore {
       }
     }
     return candidates;
+  }
+
+  // Validate payloads too. A corrupt or unowned cold row cannot be skipped.
+  bool onlyRecordingOwner(String uid) {
+    var seen = false;
+    final statement = _db.prepare('SELECT owner_uid, payload_json FROM wals');
+    try {
+      final rows = statement.selectCursor();
+      while (rows.moveNext()) {
+        final row = rows.current;
+        if (row['owner_uid'] != uid || decodeWalIndexRow(jsonDecode(row['payload_json'] as String)).ownerUid != uid) {
+          return false;
+        }
+        seen = true;
+      }
+      return seen;
+    } finally {
+      statement.dispose();
+    }
   }
 
   /// Every row in insertion order, as the JSON index held them.

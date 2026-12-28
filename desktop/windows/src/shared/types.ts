@@ -1095,6 +1095,8 @@ export type OmiBridgeApi = {
   // --- What's new (Phase 8) ---
   /** Toast renderer subscribes to post-update what's-new payloads. */
   onWhatsNewToast: (cb: (p: WhatsNewPayload) => void) => () => void
+  /** Main window → main: show the pop-up if this version was just updated into. */
+  whatsNewShow: () => void
   /** Toast renderer → main: fetch the pending what's-new payload on mount. */
   whatsNewGetPending: () => Promise<WhatsNewPayload | null>
   /** Toast renderer → main: open the GitHub release notes in the browser. */

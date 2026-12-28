@@ -207,6 +207,8 @@ grep -qF 'assert_not_production' "$SCRIPT_DIR/build.sh" \
     || fail "build.sh production guard"
 grep -qF 'assert_not_production' "$SCRIPT_DIR/package-dmg.sh" \
     || fail "package-dmg.sh production guard"
+grep -qF 'RELEASE_ARGS=(--repo "$GITHUB_REPO" --verify-tag --latest=false' "$SCRIPT_DIR/release-micro-app.sh" \
+    || fail "versioned releases must preserve the repository latest release"
 # The metadata block existed only so the retired backend feed could parse a release body. Nothing
 # reads it now, and reintroducing it would recreate a publisher/parser contract with no parser.
 RELEASE_PATH_FILES=(

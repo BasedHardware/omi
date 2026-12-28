@@ -53,6 +53,10 @@ WalCleanupResult? runWalCleanup(
                 final fullPath = row[0] as String?;
                 if (WalFileReservations.reserved(blocked, fullPath ?? row[1])) continue;
                 final writeId = row[2] as String?;
+                // Retention rows carry the wall time of submission after the digest.
+                // A queued batch can outlive a clock correction on the phone.
+                final submitted = row.length > (reclaim ? 4 : 5) ? row.last as int : 0;
+                if (submitted > DateTime.now().microsecondsSinceEpoch) break;
                 if (reclaim) {
                   final stamp = _verifiedBytes(fullPath!, row.length > 3 ? row[3] : null);
                   if (stamp != null && reclaimConfirmedCopy(fullPath, writeId, stamp)) {
@@ -136,6 +140,11 @@ bool reclaimConfirmedCopy(String fullPath, String? writeId, FileStat stamp) {
     }
     // omi-perf-allow: sync-file-io -- Worker or rollback's original bounded export and playback fence.
     file.deleteSync();
+    if (name.startsWith('audio_omibatch') &&
+        FileSystemEntity.typeSync('$fullPath.owner.json', followLinks: false) == FileSystemEntityType.file) {
+      // omi-perf-allow: sync-file-io -- same bounded worker pass as the audio and location.
+      File('$fullPath.owner.json').deleteSync();
+    }
     return true;
   } on FileSystemException {
     return false;
@@ -169,6 +178,7 @@ List<String> walBatchJournals(String documents) => [
 // SQLite writer only, inside the generation fence. A replaced file is never a confirmed copy.
 FileStat? _verifiedBytes(String path, Object? expected) {
   if (expected is! String || expected.length != 64) return null;
+  final started = DateTime.now();
   try {
     final type = FileSystemEntity.typeSync(path, followLinks: false);
     // omi-perf-allow: sync-file-io -- SQLite writer only, snapshot before reading under the generation fence.
@@ -188,6 +198,7 @@ FileStat? _verifiedBytes(String path, Object? expected) {
       sink.close();
       // omi-perf-allow: sync-file-io -- SQLite writer only, detect file replacement while streaming the digest.
       final after = FileStat.statSync(path);
+      if (DateTime.now().isBefore(started)) return null;
       return actual?.toString() == expected && sameWalFile(before, after) ? after : null;
     } finally {
       reader.closeSync();

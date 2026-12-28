@@ -131,6 +131,18 @@ class OpenAIGatewayBoundaryTest(unittest.TestCase):
         self.assertFalse(bindings('llm_gateway: {env: {OPENAI_API_KEY: secret}}'))
         self.assertFalse(go_signals('// get("https://api.deepgram.com/")'))
 
+    def test_only_the_routine_trigger_of_a_persons_own_claude_is_accepted(self):
+        routine = 'https://api.anthropic.com/v1/claude_code/routines/'
+        self.assertFalse(python_signals(f'def url(id): return f"{routine}{{id}}/fire"'))
+        for other in (
+            'https://api.anthropic.com/v1/messages',
+            'https://api.anthropic.com/v1/claude_code/sessions',
+            f'{routine}x https://api.anthropic.com/v1/messages',
+        ):
+            with self.subTest(other=other):
+                self.assertTrue(python_signals(f'post("{other}")'))
+                self.assertTrue(python_signals(f'URL = "{other}"'))
+
     def test_paid_modulate_endpoint_is_grandfathered_only_in_its_original_scope(self):
         for path, old, extra in (
             (
@@ -195,7 +207,9 @@ class OpenAIGatewayBoundaryTest(unittest.TestCase):
         with patch.object(
             boundary,
             'changed',
-            return_value=[('backend/deploy/runtime_env/_base.yaml', base, 'job:\n  forbidden_env:\n    - SONIOX_API_KEY\n')],
+            return_value=[
+                ('backend/deploy/runtime_env/_base.yaml', base, 'job:\n  forbidden_env:\n    - SONIOX_API_KEY\n')
+            ],
         ):
             self.assertEqual(list(boundary.new_access('base')), [])
         with patch.object(

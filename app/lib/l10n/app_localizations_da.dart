@@ -9194,6 +9194,9 @@ class AppLocalizationsDa extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Anvend på nuværende abonnement';
 
   @override
+  String get monthlyProCodeOnly => 'Denne kode er til det månedlige Omi Pro-abonnement.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -15270,6 +15273,11 @@ class AppLocalizationsDa extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Din Omi-plan startede ikke. Opdater dit kort for at slå den til.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Opdater kortet for at beholde $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Opdater kortet for at få $plan tilbage';
   }
@@ -16133,6 +16141,21 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get activityOnThisPhone => 'På denne telefon';
+
+  @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Vi kunne ikke afgøre, hvilken konto der lavede $count optagelser på denne telefon. De bliver på telefonen.',
+      many:
+          'Vi kunne ikke afgøre, hvilken konto der lavede $count optagelser på denne telefon. De bliver på telefonen.',
+      few: 'Vi kunne ikke afgøre, hvilken konto der lavede $count optagelser på denne telefon. De bliver på telefonen.',
+      one: 'Vi kunne ikke afgøre, hvilken konto der lavede $count optagelse på denne telefon. Den bliver på telefonen.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String activityOnThisPhoneSummary(int count) {
@@ -18395,4 +18418,19 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Opdater betalingsmetode';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Lyd uden en bekræftet sikkerhedskopi ($duration) kan gå permanent tabt.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi kunne ikke medtage alle dine data. Ingen fil blev delt.';
+
+  @override
+  String get exportSaveFailed =>
+      'Kunne ikke gemme eksporten på denne enhed. Tjek den tilgængelige lagerplads, og prøv venligst igen.';
+
+  @override
+  String get syncInvalidFile => 'Omi kunne ikke uploade en fil i dette format. Kontakt supporten for at få hjælp.';
 }

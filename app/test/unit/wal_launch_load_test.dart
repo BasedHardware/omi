@@ -371,6 +371,31 @@ void main() {
       expect(file.readAsBytesSync(), [1, 2, 3]);
     });
 
+    test('a damaged shared file blocks cancellation of the entire selected upload job', () async {
+      const job = 'bp_shared';
+      final a = _row(1, status: WalStatus.uploaded)..jobId = job;
+      final b = _row(2)
+        ..ownerUid = 'owner-b'
+        ..filePath = a.filePath;
+      final other = _row(3, status: WalStatus.uploaded)..jobId = job;
+      await seed([a, b, other]);
+      final files = [
+        for (final wal in [a, other]) File('${dir.path}/${wal.filePath}')..writeAsBytesSync([1, 2, 3])
+      ];
+      final sync = LocalWalSyncImpl(_Listener(),
+          persistWals: (_) async {}, serverCancel: (_) async => fail('must not cancel the job'));
+      ledgers.add(sync);
+      sync.testWals = [a, other];
+      expect(await WalFileManager.reservedFiles(), isEmpty);
+      damage(2);
+      await sync.deleteUploadedJobWals([other, a], job);
+      expect(sync.testWals, [a, other]);
+      expect(await PreferencesWalServerCancelStore().load(), isEmpty);
+      for (final file in files) {
+        expect(file.readAsBytesSync(), [1, 2, 3]);
+      }
+    });
+
     test('cleanup, stale snapshots and JSON rollback cannot drop a shared claim', () async {
       final a = _row(1);
       final b = _row(2)

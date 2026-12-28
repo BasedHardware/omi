@@ -108,6 +108,7 @@ enum WalSqliteOp {
   coldPlayback,
   coldReferences,
   fileKnown,
+  singleOwner,
   reservedFiles,
   storageAudioFrom;
 
@@ -203,6 +204,8 @@ Object? walSqliteWorkerHandle(Object? message) {
           path,
           (store) => store.coldFileReferences(m[2] as int, _strings(m[3]).toSet(),
               exclude: _strings(m[4]), foldCase: m[5] as bool));
+    case WalSqliteOp.singleOwner:
+      return withWalSqliteStore(path, (store) => store.authoritative && store.onlyRecordingOwner(m[2] as String));
     case WalSqliteOp.fileKnown:
       return withWalSqliteStore(path, (store) => _strings(m[2]).any((name) => store.namesFile(name)));
     case WalSqliteOp.reservedFiles:

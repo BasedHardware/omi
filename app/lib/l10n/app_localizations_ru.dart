@@ -9238,6 +9238,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Применить к текущему плану';
 
   @override
+  String get monthlyProCodeOnly => 'Этот код подходит для ежемесячной подписки Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -15323,6 +15326,11 @@ class AppLocalizationsRu extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Ваш план Omi не начался. Обновите карту, чтобы включить его.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Обновите карту, чтобы сохранить $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Обновите карту, чтобы вернуть $plan';
   }
@@ -16193,6 +16201,23 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get activityOnThisPhone => 'На этом телефоне';
+
+  @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count записей на этом телефоне: не удалось понять, с какого аккаунта они сделаны. Они остаются на телефоне.',
+      many:
+          '$count записей на этом телефоне: не удалось понять, с какого аккаунта они сделаны. Они остаются на телефоне.',
+      few:
+          '$count записи на этом телефоне: не удалось понять, с какого аккаунта они сделаны. Они остаются на телефоне.',
+      one:
+          '$count запись на этом телефоне: не удалось понять, с какого аккаунта она сделана. Она остаётся на телефоне.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String activityOnThisPhoneSummary(int count) {
@@ -18457,4 +18482,20 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Обновить способ оплаты';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Аудио без подтверждённой резервной копии ($duration) может быть потеряно навсегда.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi не удалось включить все ваши данные. Ни один файл не был отправлен.';
+
+  @override
+  String get exportSaveFailed =>
+      'Не удалось сохранить экспорт на этом устройстве. Проверьте доступное хранилище и попробуйте снова.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi не удалось загрузить файл в этом формате. Обратитесь в службу поддержки за помощью.';
 }

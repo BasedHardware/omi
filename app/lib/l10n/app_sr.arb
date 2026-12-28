@@ -10282,6 +10282,7 @@
     "syncCardPausedOnPhone": "Ваш звук је сачуван на овом телефону.",
     "unableToDetermineFirmwareVersion": "Није могуће одредити тренутну верзију фирмвера",
     "applyCodeToCurrentPlan": "Примени на тренутни план",
+    "monthlyProCodeOnly": "Овај код је за месечну претплату на Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Код је примењен на ваш тренутни план.} refused{Овај код није могуће применити. Проверите код и потребан план.} conflict{Код је већ искоришћен или ваш план већ има попуст.} rateLimited{Превише покушаја. Сачекајте и покушајте касније.} other{Код није примењен. Покушајте поново.}}",
     "promoCode": "Промо код",
     "enterPromoCode": "Унесите промо код",
@@ -12092,6 +12093,7 @@
     "monthlyMoveTitle": "Сада сте на месечном плану",
     "monthlyMoveMessage": "{date} наплаћено је {price} и план се обнавља месечно. Откажите у {settings}. За повраћај новца пишите на {email}.",
     "trialChargeDeclinedMessage": "Ваш Omi план није почео. Ажурирајте картицу да бисте га укључили.",
+    "paymentDeclinedKeepPlanMessage": "Ажурирајте картицу да бисте задржали {plan}",
     "paymentDeclinedMessage": "Ажурирајте картицу да бисте вратили {plan}",
     "hasLinkedTasksLabel": "Има повезане задатке",
     "hasTasksFilter": "Са задацима",
@@ -12264,6 +12266,7 @@
     "homeTakingLonger": "Траје дуже него обично",
     "homeFinishingOpensWhenReady": "Отвориће се чим буде спреман",
     "activityOnThisPhone": "На овом телефону",
+    "activityUnlinkedRecordings": "{count, plural, one{Нисмо успели да утврдимо са ког налога је направљен {count} снимак на овом телефону. Остаје на телефону.} few{Нисмо успели да утврдимо са ког налога су направљена {count} снимка на овом телефону. Остају на телефону.} many{Нисмо успели да утврдимо са ког налога је направљено {count} снимака на овом телефону. Остају на телефону.} other{Нисмо успели да утврдимо са ког налога је направљено {count} снимака на овом телефону. Остају на телефону.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 снимак, сачуван само на овом телефону} other{{count} снимака, сачуваних само на овом телефону}}",
     "activityTranscribeAll": "Транскрибуј све",
     "homeRowCouldNotFinish": "Није било могуће завршити „{title}“",
@@ -12958,5 +12961,9 @@
     "pendantButtonTestStatus": "Webhook је вратио {code}",
     "pendantButtonTestRateLimited": "Превише тестова. Сачекајте минут и покушајте поново.",
     "pendantButtonTestFailed": "Није успело слање теста. Покушајте поново.",
-    "updatePaymentMethod": "Ажурирај начин плаћања"
+    "updatePaymentMethod": "Ажурирај начин плаћања",
+    "storageDeleteAllUnconfirmedNote": "Аудио без потврђене резервне копије ({duration}) може бити трајно изгубљен.",
+    "exportIncomplete": "Omi није успело да обухвати све ваше податке. Ниједна датотека није дељена.",
+    "exportSaveFailed": "Није било могуће сачувати извоз на овом уређају. Проверите расположиви простор за складиштење и покушајте поново.",
+    "syncInvalidFile": "Omi није успело да отпреми датотеку у овом формату. Контактирајте подршку за помоћ."
 }

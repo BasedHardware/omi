@@ -37,7 +37,7 @@ from threading import RLock
 from typing import Any
 
 from google.cloud.firestore_v1.base_query import FieldFilter, Or
-from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, Increment
+from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, ArrayUnion, Increment
 from google.cloud.firestore_v1.field_path import FieldPath
 
 from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, WITHHELD_FIELDS
@@ -206,6 +206,31 @@ class StrictFirestoreDocument:
             # semantics as the already supported projection below.
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
+                [
+                    'deleted',
+                    'is_deleted',
+                    'v3_owner_deleted',
+                    'discarded',
+                    'is_locked',
+                    'backfilled',
+                    'imported',
+                    'sync_merged_into',
+                    'home_hidden',
+                    'hidden',
+                    'home_content_invalidated',
+                    'v3_audio_erased',
+                    'v3_recording_text_erased',
+                    'v3_silent_recovery',
+                    'processing_tier',
+                    'pre_pairing_quarantined',
+                    'home_hidden_reason',
+                    'data_protection_level',
+                    'v3_manual_end',
+                    'v3_manual_end_requested',
+                    'v3_pending',
+                    'sync_content_revision',
+                    'v3_speech_landed_at',
+                ],
                 ['id'],
                 ['retained_without_transcription_at'],
                 ['stripe_checkout_state'],
@@ -329,10 +354,12 @@ class StrictFirestoreDocument:
                     'deleted',
                     'sync_merged_from',
                     'sync_merged_into',
+                    'unresolved_source_ids',
                     'transcript_corrections_moved_to',
                     'status',
                     'merge_target_job_id',
                     'sync_batch_session_id',
+                    'claims',
                     'finished_at',
                     'v3_derived',
                     'v3_recording_ids',
@@ -428,6 +455,18 @@ class StrictFirestoreDocument:
                     'is_locked',
                     'manual_speaker_assignments',
                     'manual_speaker_assignments_compressed',
+                ],
+                # session_audio_purge_jobs.split_sources: the same, and what earlier merges passed on.
+                ['deleted', 'sync_merged_into', 'unresolved_source_ids'],
+                # merged_sources.claim: where a listed merge source now belongs.
+                [
+                    'deleted',
+                    'sync_merged_into',
+                    'sync_merged_from',
+                    'created_at',
+                    'started_at',
+                    'external_data',
+                    'sync_batch_session_id',
                 ],
                 # conversation_idle_policy: the idle and operator title claims.
                 [
@@ -738,6 +777,16 @@ class StrictFirestoreTransaction:
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)
                 self._database.rows[ref.path] = prior
+            elif (
+                len(ref.path) == 4
+                and ref.path[0] == 'users'
+                and ref.path[2] == 'deleted_conversations'
+                and set(data) == {'unresolved_source_ids'}
+                and isinstance(data['unresolved_source_ids'], ArrayUnion)
+            ):
+                row = self._database.rows.setdefault(ref.path, {})
+                prior_ids = row.get('unresolved_source_ids', [])
+                row['unresolved_source_ids'] = list(dict.fromkeys([*prior_ids, *data['unresolved_source_ids'].values]))
             elif ref.path[0] == 'batch_pipeline_privacy' and len(ref.path) == 2 and data == {'go_batch_custody': True}:
                 # The Go enrollment marker merges one scalar into existing revocation state.
                 self._database.rows.setdefault(ref.path, {}).update(payload)

@@ -51,26 +51,7 @@ The public port 8080 `/metrics` route stays fail-closed with bearer authenticati
 
 The application therefore starts a second Prometheus HTTP listener bound specifically to `127.0.0.1:9090` when `PROMETHEUS_SIDECAR_PORT=9090`. Cloud Run containers in one instance share a network namespace, so the collector can reach it. Cloud Run ingress cannot. This avoids weakening the public route or trusting proxy-derived client IPs.
 
-`backend/deploy/cloud_run_gmp_sidecar.yaml` keeps `omi_.*` and selected other families, includes service and revision metadata, and sets scrape limits. The deploy helper pins the collector image by digest, uses the service allocation below, preserves existing containers and ingress settings, refuses a service whose traffic follows `latestRevision`, and creates the final sidecar revision at zero traffic. Candidate acceptance still happens before any traffic shift.
-
-## Adding a Cloud Run metric
-
-Run `python3 backend/scripts/check_prometheus_gmp_keep.py --check <sample_name>`
-from the repository root. Skip any sync profile that already keeps the sample.
-Create a new `backend/deploy/cloud_run_gmp_sync_family.d/<feature>.keep` for
-all three sync services, or use `cloud_run_gmp_<profile>.d/<feature>.keep`
-under the same deploy directory for a specific profile. Choose `backend_sync`,
-`backend_integration`, `sync` (backfill) or `sidecar` (backend, desktop and
-notifications). The sidecar already covers all `omi_` names.
-
-Choose a distinct lowercase feature name such as `archive-age.keep`. Use one
-full metric-name regex per line, including any `omi_` prefix. Leave
-`00-base.keep` and the YAML templates alone. Separate filenames let Git merge
-independent additions without editing a shared file. The renderer reads each
-`keepDirs` directory in filename order and sorts all branches into one regex.
-Empty directories, empty files and unexpected entries fail validation.
-Run `python3 backend/scripts/check_prometheus_gmp_keep.py` to catch duplicate
-or redundant branches across files, then run the metric's scrape test.
+`backend/deploy/cloud_run_gmp_sidecar.yaml` keeps only `omi_.*`, includes only the service metadata label (the per-instance label is mandatory), and sets scrape limits. The deploy helper pins the collector image by digest, uses the service allocation below, preserves existing containers and ingress settings, refuses a service whose traffic follows `latestRevision`, and creates the final sidecar revision at zero traffic. Candidate acceptance still happens before any traffic shift.
 
 ## Backend collector CPU
 
@@ -161,8 +142,9 @@ proposal.
 
 ## Sync fleet cost profile
 
-`backend-sync`, `backend-sync-backfill`, and `backend-integration` use their
-respective sync-family templates as revision-local, non-secret collector configuration. Their collectors use **0.08 vCPU / 128Mi**,
+Only `backend-sync`, `backend-sync-backfill`, and `backend-integration` use
+`backend/deploy/cloud_run_gmp_sync.yaml` as revision-local, non-secret collector
+configuration. Their collectors use **0.08 vCPU / 128Mi**,
 scrape every **60s**, and keep the existing sync exporter families plus direct
 sentinel consumers: `omi_batch_pipeline_*`, `omi_accept_to_summary_seconds*`,
 `omi_summary_terminal_total`, `omi_summary_debt_*`, and

@@ -10282,6 +10282,7 @@
     "syncCardPausedOnPhone": "तुमचा ऑडिओ या फोनवर सेव्ह आहे.",
     "unableToDetermineFirmwareVersion": "सद्य फर्मवेअर आवृत्ती निर्धारित करता आली नाही",
     "applyCodeToCurrentPlan": "सध्याच्या योजनेवर लागू करा",
+    "monthlyProCodeOnly": "हा कोड Omi Pro च्या मासिक प्लॅनसाठी आहे.",
     "subscriptionCodeResult": "{result, select, applied{कोड तुमच्या सध्याच्या योजनेवर लागू झाला.} refused{हा कोड लागू होऊ शकत नाही. कोड आणि आवश्यक योजना तपासा.} conflict{कोड आधीच वापरला आहे किंवा तुमच्या योजनेवर आधीच सवलत आहे.} rateLimited{खूप प्रयत्न झाले. थांबा आणि नंतर पुन्हा प्रयत्न करा.} other{कोड लागू झाला नाही. पुन्हा प्रयत्न करा.}}",
     "promoCode": "प्रोमो कोड",
     "enterPromoCode": "प्रोमो कोड प्रविष्ट करा",
@@ -12092,6 +12093,7 @@
     "monthlyMoveTitle": "तुम्ही आता मासिक प्लॅनवर आहात",
     "monthlyMoveMessage": "{date} रोजी {price} आकारले गेले आणि हे दरमहा नूतनीकरण होते. {settings} मध्ये रद्द करा. परताव्यासाठी {email} वर लिहा.",
     "trialChargeDeclinedMessage": "तुमचा Omi प्लॅन सुरू झाला नाही. तो सुरू करण्यासाठी तुमचे कार्ड अपडेट करा.",
+    "paymentDeclinedKeepPlanMessage": "{plan} सुरू ठेवण्यासाठी कार्ड अपडेट करा",
     "paymentDeclinedMessage": "{plan} परत मिळवण्यासाठी कार्ड अपडेट करा",
     "hasLinkedTasksLabel": "जोडलेली कार्ये आहेत",
     "hasTasksFilter": "कार्ये असलेले",
@@ -12264,6 +12266,7 @@
     "homeTakingLonger": "सामान्यपेक्षा जास्त वेळ लागत आहे",
     "homeFinishingOpensWhenReady": "तयार झाल्यावर लगेच उघडेल",
     "activityOnThisPhone": "या फोनवर",
+    "activityUnlinkedRecordings": "{count, plural, one{या फोनवरील {count} रेकॉर्डिंग कोणत्या खात्यातून केले ते समजले नाही. ते याच फोनवर राहील.} few{या फोनवरील {count} रेकॉर्डिंग कोणत्या खात्यातून केली ते समजले नाही. ती याच फोनवर राहतील.} many{या फोनवरील {count} रेकॉर्डिंग कोणत्या खात्यातून केली ते समजले नाही. ती याच फोनवर राहतील.} other{या फोनवरील {count} रेकॉर्डिंग कोणत्या खात्यातून केली ते समजले नाही. ती याच फोनवर राहतील.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 रेकॉर्डिंग, फक्त या फोनवर साठवले आहे} other{{count} रेकॉर्डिंग, फक्त या फोनवर साठवले आहेत}}",
     "activityTranscribeAll": "सर्व रेकॉर्डिंग ट्रान्सक्राइब करा",
     "homeRowCouldNotFinish": "“{title}” पूर्ण होऊ शकले नाही",
@@ -12958,5 +12961,9 @@
     "pendantButtonTestStatus": "Webhookने {code} परत केले",
     "pendantButtonTestRateLimited": "बरेच टेस्ट झाले. एक मिनिट थांबा आणि पुन्हा प्रयत्न करा.",
     "pendantButtonTestFailed": "टेस्ट पाठवता आला नाही. पुन्हा प्रयत्न करा.",
-    "updatePaymentMethod": "पेमेंट पद्धत अपडेट करा"
+    "updatePaymentMethod": "पेमेंट पद्धत अपडेट करा",
+    "storageDeleteAllUnconfirmedNote": "पुष्टीकृत बॅकअप नसलेला ऑडिओ ({duration}) कायमचा हरवू शकतो.",
+    "exportIncomplete": "Omi तुमचा सर्व डेटा समाविष्ट करू शकला नाही. कोणतीही फाइल शेयर केली गेली नाही.",
+    "exportSaveFailed": "या डिव्हाइसवर निर्यात सेव्ह करू शकली नाही. उपलब्ध स्टोरेज तपासा आणि पुन्हा प्रयत्न करा.",
+    "syncInvalidFile": "Omi या फॉरमॅटमधील फाइल अपलोड करू शकला नाही. मदतीसाठी सपोर्टशी संपर्क साधा."
 }

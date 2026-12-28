@@ -30,7 +30,10 @@ pytestmark = pytest.mark.integration
 def production_copy(monkeypatch):
     # This suite must never inherit the harness's optional remote/IAM route.
     assert not os.getenv('OMI_TEST_POSTGRES_IAM'), 'this proof requires local Postgres'
-    psycopg = pytest.importorskip('psycopg')
+    if 'postgres' in required_backends():
+        import psycopg
+    else:
+        psycopg = pytest.importorskip('psycopg')
     dsn = os.getenv('OMI_TEST_POSTGRES_DSN', '')
     if dsn:
         host = psycopg.conninfo.conninfo_to_dict(dsn).get('host', '')

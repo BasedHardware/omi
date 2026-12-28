@@ -20,7 +20,7 @@ class _FakeTransferSync extends ChangeNotifier implements SyncProvider {
   double get walsSyncedProgress => sharedProgress;
 
   @override
-  bool isWalPlaying(String id) => false;
+  bool isWalPlaying(Wal wal) => false;
 
   @override
   Wal? phoneReviewCandidate(String id) => null;

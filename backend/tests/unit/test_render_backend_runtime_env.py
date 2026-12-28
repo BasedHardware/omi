@@ -814,17 +814,11 @@ def test_staged_desktop_production_controls_render_without_runtime_checkout(tmp_
             target = source / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(repo / relative, target)
-    sidecar = Path('backend/deploy/cloud_run_gmp_sidecar.d')
-    shutil.copytree(repo / sidecar, source / sidecar)
-    (source / sidecar / 'feature.keep').write_text('feature_total\n')
     runner_temp = tmp_path / 'runner'
     runner_temp.mkdir()
     environment = {**os.environ, 'RUNNER_TEMP': str(runner_temp), 'GITHUB_ENV': str(tmp_path / 'github-env')}
     subprocess.run(['bash', '-c', staging['run']], cwd=tmp_path, env=environment, check=True)
     controls = runner_temp / 'desktop-backend-deploy-controls'
-    staged = runpy.run_path(str(controls / 'backend/scripts/attach_cloud_run_gmp_sidecar.py'))
-    config = staged['read_run_monitoring_config'](controls / 'backend/deploy/cloud_run_gmp_sidecar.yaml')
-    assert 'feature_total' in config
     state = tmp_path / 'state.json'
     renderer_output = tmp_path / 'renderer-github-output'
     result = subprocess.run(

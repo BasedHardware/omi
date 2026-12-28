@@ -30,8 +30,6 @@ from scripts.redis_pager_route import REDIS_PAGER_RECEIVER, REDIS_PAGER_TARGET, 
 from tests.unit.test_record_seal_cluster_repair_deploy import documents as repair_documents
 from utils.conversations.v3 import metrics as v3_metrics
 
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
-
 REPO = Path(__file__).resolve().parents[3]
 MONITORING = REPO / 'backend/charts/monitoring'
 INVENTORY_PATH = MONITORING / 'expected-targets.prod.yaml'
@@ -59,7 +57,7 @@ def test_app_review_sweep_counter_is_declared_with_its_outcome_label():
 
 
 def test_backend_sync_scrapes_v3_builder_metric_families():
-    sync = load_cloud_run_gmp(REPO / 'backend/deploy/cloud_run_gmp_sync.yaml')
+    sync = yaml.safe_load((REPO / 'backend/deploy/cloud_run_gmp_sync.yaml').read_text())
     (keep,) = [
         rule
         for rule in sync['spec']['endpoints'][0]['metricRelabeling']
@@ -109,9 +107,9 @@ def test_every_record_token_alert_metric_survives_its_producer_scrape_filters(en
                 return False
         return True
 
-    sync = load_cloud_run_gmp(REPO / 'backend/deploy/cloud_run_gmp_sync.yaml')
+    sync = yaml.safe_load((REPO / 'backend/deploy/cloud_run_gmp_sync.yaml').read_text())
     sync_relabels = sync['spec']['endpoints'][0]['metricRelabeling']
-    shared = load_cloud_run_gmp(REPO / 'backend/deploy/cloud_run_gmp_sidecar.yaml')
+    shared = yaml.safe_load((REPO / 'backend/deploy/cloud_run_gmp_sidecar.yaml').read_text())
     shared_relabels = shared['spec']['endpoints'][0]['metricRelabeling']
     # Keep the entire requested lease family, including histogram samples.
     for metric in (
@@ -948,7 +946,9 @@ def test_record_dead_letter_alert_metrics_survive_each_ingestion_allowlist(path,
     assert queried <= set(inventory['declared_metrics'])
     imported = set(yaml.safe_load(path.read_text())['stackdriver']['metrics']['prefixes'])
     assert {f'prometheus.googleapis.com/{name}/' for name in queried} <= imported
-    relabels = load_cloud_run_gmp(REPO / 'backend/deploy' / profile)['spec']['endpoints'][0]['metricRelabeling']
+    relabels = yaml.safe_load((REPO / 'backend/deploy' / profile).read_text())['spec']['endpoints'][0][
+        'metricRelabeling'
+    ]
     for name in queried:
         labels = {'__name__': name}
         for relabel in relabels:
@@ -978,7 +978,7 @@ def test_batch_privacy_dead_letter_stock_and_timestamp_share_gmp_scrape_paths():
     fast = yaml.safe_load(listen.read_text())['podMonitoring']['fastMetrics']
     assert all(re.fullmatch(fast, name) for name in gauges)
     for profile in ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'):
-        config = load_cloud_run_gmp(REPO / 'backend/deploy' / profile)
+        config = yaml.safe_load((REPO / 'backend/deploy' / profile).read_text())
         relabels = config['spec']['endpoints'][0]['metricRelabeling']
         keep = next(
             rule['regex'] for rule in relabels if rule['action'] == 'keep' and rule['sourceLabels'] == ['__name__']
@@ -1032,7 +1032,9 @@ def test_backlog_alert_metric_families_are_imported_by_the_cloud_run_exporters(e
     # Check the producer-side GMP filters too: importing a family downstream
     # cannot recover samples discarded by the source scrape allowlist.
     for profile in ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'):
-        relabels = load_cloud_run_gmp(REPO / 'backend/deploy' / profile)['spec']['endpoints'][0]['metricRelabeling']
+        relabels = yaml.safe_load((REPO / 'backend/deploy' / profile).read_text())['spec']['endpoints'][0][
+            'metricRelabeling'
+        ]
         for family in families:
             labels = {'__name__': family}
             for relabel in relabels:

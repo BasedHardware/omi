@@ -9235,6 +9235,9 @@ class AppLocalizationsHr extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Primijeni na trenutačni plan';
 
   @override
+  String get monthlyProCodeOnly => 'Ovaj je kod za mjesečni plan Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -15313,6 +15316,11 @@ class AppLocalizationsHr extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Vaš Omi plan nije započeo. Ažurirajte karticu da ga uključite.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Ažurirajte karticu kako biste zadržali $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Ažurirajte karticu kako biste vratili $plan';
   }
@@ -16180,6 +16188,19 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get activityOnThisPhone => 'Na ovom telefonu';
+
+  @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nismo uspjeli utvrditi kojim je računom napravljeno $count snimki na ovom telefonu. Ostaju na telefonu.',
+      many: 'Nismo uspjeli utvrditi kojim je računom napravljeno $count snimki na ovom telefonu. Ostaju na telefonu.',
+      few: 'Nismo uspjeli utvrditi kojim su računom napravljene $count snimke na ovom telefonu. Ostaju na telefonu.',
+      one: 'Nismo uspjeli utvrditi kojim je računom napravljena $count snimka na ovom telefonu. Ostaje na telefonu.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String activityOnThisPhoneSummary(int count) {
@@ -18452,4 +18473,19 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Ažuriraj način plaćanja';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Audio bez potvrđene sigurnosne kopije ($duration) može se trajno izgubiti.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi nije mogao uključiti sve podatke. Nijedna datoteka nije podijeljena.';
+
+  @override
+  String get exportSaveFailed =>
+      'Nije moguće spremiti izvoz na ovaj uređaj. Provjeri dostupan prostor za pohranu i pokušaj ponovno.';
+
+  @override
+  String get syncInvalidFile => 'Omi nije mogao učitati datoteku u ovom formatu. Za pomoć kontaktiraj podršku.';
 }

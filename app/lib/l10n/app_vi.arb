@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Âm thanh của bạn được lưu trên điện thoại này.",
     "unableToDetermineFirmwareVersion": "Không thể xác định phiên bản firmware hiện tại",
     "applyCodeToCurrentPlan": "Áp dụng cho gói hiện tại",
+    "monthlyProCodeOnly": "Mã này dành cho gói Omi Pro theo tháng.",
     "subscriptionCodeResult": "{result, select, applied{Đã áp dụng mã cho gói hiện tại của bạn.} refused{Không thể áp dụng mã này. Kiểm tra mã và gói được yêu cầu.} conflict{Mã đã được dùng hoặc gói của bạn đã có ưu đãi giảm giá.} rateLimited{Thử quá nhiều lần. Vui lòng chờ rồi thử lại sau.} other{Không thể áp dụng mã. Vui lòng thử lại.}}",
     "promoCode": "Mã khuyến mãi",
     "enterPromoCode": "Nhập mã khuyến mãi",
@@ -4618,6 +4619,7 @@
     "monthlyMoveTitle": "Bạn hiện đang dùng gói hằng tháng",
     "monthlyMoveMessage": "Vào ngày {date}, {price} đã được trừ và gói sẽ gia hạn hằng tháng. Hủy trong {settings}. Để được hoàn tiền, hãy viết thư tới {email}.",
     "trialChargeDeclinedMessage": "Gói Omi của bạn chưa bắt đầu. Hãy cập nhật thẻ để bật gói.",
+    "paymentDeclinedKeepPlanMessage": "Cập nhật thẻ để tiếp tục dùng {plan}",
     "paymentDeclinedMessage": "Cập nhật thẻ để dùng lại {plan}",
     "hasLinkedTasksLabel": "Có nhiệm vụ được liên kết",
     "hasTasksFilter": "Có nhiệm vụ",
@@ -4790,6 +4792,7 @@
     "homeTakingLonger": "Mất lâu hơn bình thường",
     "homeFinishingOpensWhenReady": "Sẽ mở ngay khi sẵn sàng",
     "activityOnThisPhone": "Trên điện thoại này",
+    "activityUnlinkedRecordings": "{count, plural, one{Không xác định được tài khoản đã tạo {count} bản ghi âm trên điện thoại này. Bản ghi âm vẫn còn trên điện thoại.} few{Không xác định được tài khoản đã tạo {count} bản ghi âm trên điện thoại này. Các bản ghi âm vẫn còn trên điện thoại.} many{Không xác định được tài khoản đã tạo {count} bản ghi âm trên điện thoại này. Các bản ghi âm vẫn còn trên điện thoại.} other{Không xác định được tài khoản đã tạo {count} bản ghi âm trên điện thoại này. Các bản ghi âm vẫn còn trên điện thoại.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 bản ghi âm, chỉ được lưu trên điện thoại này} other{{count} bản ghi âm, chỉ được lưu trên điện thoại này}}",
     "activityTranscribeAll": "Chép lời tất cả",
     "homeRowCouldNotFinish": "Không thể hoàn tất “{title}”",
@@ -5484,5 +5487,9 @@
     "pendantButtonTestStatus": "Webhook trả về {code}",
     "pendantButtonTestRateLimited": "Quá nhiều lần thử. Hãy đợi một phút rồi thử lại.",
     "pendantButtonTestFailed": "Không gửi được tin nhắn thử. Hãy thử lại.",
-    "updatePaymentMethod": "Cập nhật phương thức thanh toán"
+    "updatePaymentMethod": "Cập nhật phương thức thanh toán",
+    "storageDeleteAllUnconfirmedNote": "Bản ghi âm chưa có bản sao lưu đã xác nhận ({duration}) có thể bị mất vĩnh viễn.",
+    "exportIncomplete": "Omi không thể bao gồm tất cả dữ liệu của bạn. Không có tệp nào được chia sẻ.",
+    "exportSaveFailed": "Không thể lưu tệp đã xuất trên thiết bị này. Kiểm tra dung lượng khả dụng và thử lại.",
+    "syncInvalidFile": "Omi không thể tải lên tệp ở định dạng này. Hãy liên hệ bộ phận hỗ trợ để được trợ giúp."
 }

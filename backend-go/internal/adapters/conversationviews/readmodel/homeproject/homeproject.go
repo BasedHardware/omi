@@ -362,3 +362,13 @@ func (p *projector) olderThan(moment time.Time, seconds float64) bool {
 func (p *projector) secondsSince(moment time.Time) float64 {
 	return float64(microsOf(p.now)-microsOf(moment)) / 1e6
 }
+
+// FolderRow applies the list redaction to a prepared, history-filtered folder row.
+func FolderRow(row readmodel.Row, now time.Time) (readmodel.Served, error) {
+	p := newProjector(nil, now)
+	p.redactForList(row)
+	if p.err != nil {
+		return nil, p.err
+	}
+	return readmodel.Served(row), nil
+}

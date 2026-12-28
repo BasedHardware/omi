@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Ditt ljud är sparat på den här telefonen.",
     "unableToDetermineFirmwareVersion": "Det gick inte att fastställa aktuell firmwareversion",
     "applyCodeToCurrentPlan": "Tillämpa på nuvarande abonnemang",
+    "monthlyProCodeOnly": "Den här koden gäller månadsabonnemanget för Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Koden har tillämpats på ditt nuvarande abonnemang.} refused{Koden kan inte tillämpas. Kontrollera koden och det abonnemang som krävs.} conflict{Koden har redan använts, eller ditt abonnemang har redan rabatt.} rateLimited{För många försök. Vänta och försök igen senare.} other{Koden kunde inte tillämpas. Försök igen.}}",
     "promoCode": "Kampanjkod",
     "enterPromoCode": "Ange kampanjkod",
@@ -4618,6 +4619,7 @@
     "monthlyMoveTitle": "Du har nu månadsabonnemanget",
     "monthlyMoveMessage": "Den {date} drogs {price} och abonnemanget förnyas varje månad. Säg upp i {settings}. Skriv till {email} för återbetalning.",
     "trialChargeDeclinedMessage": "Din Omi-plan startade inte. Uppdatera ditt kort för att slå på den.",
+    "paymentDeclinedKeepPlanMessage": "Uppdatera kortet för att behålla {plan}",
     "paymentDeclinedMessage": "Uppdatera kortet för att få tillbaka {plan}",
     "hasLinkedTasksLabel": "Har länkade uppgifter",
     "hasTasksFilter": "Med uppgifter",
@@ -4790,6 +4792,7 @@
     "homeTakingLonger": "Tar längre tid än vanligt",
     "homeFinishingOpensWhenReady": "Öppnas så snart den är klar",
     "activityOnThisPhone": "På den här telefonen",
+    "activityUnlinkedRecordings": "{count, plural, one{Vi kunde inte avgöra vilket konto som gjorde {count} inspelning på den här telefonen. Den finns kvar på telefonen.} few{Vi kunde inte avgöra vilket konto som gjorde {count} inspelningar på den här telefonen. De finns kvar på telefonen.} many{Vi kunde inte avgöra vilket konto som gjorde {count} inspelningar på den här telefonen. De finns kvar på telefonen.} other{Vi kunde inte avgöra vilket konto som gjorde {count} inspelningar på den här telefonen. De finns kvar på telefonen.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 inspelning, sparas bara på den här telefonen} other{{count} inspelningar, sparas bara på den här telefonen}}",
     "activityTranscribeAll": "Transkribera alla",
     "homeRowCouldNotFinish": "Kunde inte slutföra ”{title}”",
@@ -5484,5 +5487,9 @@
     "pendantButtonTestStatus": "Webhook returnerade {code}",
     "pendantButtonTestRateLimited": "För många tester. Vänta en minut och försök igen.",
     "pendantButtonTestFailed": "Det gick inte att skicka testet. Försök igen.",
-    "updatePaymentMethod": "Uppdatera betalningsmetod"
+    "updatePaymentMethod": "Uppdatera betalningsmetod",
+    "storageDeleteAllUnconfirmedNote": "Ljud utan en bekräftad säkerhetskopia ({duration}) kan gå förlorat för alltid.",
+    "exportIncomplete": "Omi kunde inte inkludera alla dina data. Ingen fil delades.",
+    "exportSaveFailed": "Det gick inte att spara exporten på den här enheten. Kontrollera tillgängligt lagringsutrymme och försök igen.",
+    "syncInvalidFile": "Omi kunde inte ladda upp en fil i det här formatet. Kontakta supporten för hjälp."
 }

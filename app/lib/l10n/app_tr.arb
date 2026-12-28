@@ -2989,6 +2989,7 @@
     "syncCardPausedOnPhone": "Sesiniz bu telefonda kayıtlı.",
     "unableToDetermineFirmwareVersion": "Mevcut donanım yazılımı sürümü belirlenemiyor",
     "applyCodeToCurrentPlan": "Mevcut Plana Uygula",
+    "monthlyProCodeOnly": "Bu kod aylık Omi Pro planı içindir.",
     "subscriptionCodeResult": "{result, select, applied{Kod mevcut planınıza uygulandı.} refused{Bu kod uygulanamıyor. Kodu ve gerekli planı kontrol edin.} conflict{Kod zaten kullanılmış veya planınızda zaten indirim var.} rateLimited{Çok fazla deneme. Lütfen bekleyip daha sonra tekrar deneyin.} other{Kod uygulanamadı. Lütfen tekrar deneyin.}}",
     "promoCode": "Promosyon kodu",
     "enterPromoCode": "Promosyon kodunu girin",
@@ -4653,6 +4654,7 @@
     "monthlyMoveTitle": "Artık aylık plandasınız",
     "monthlyMoveMessage": "{date} tarihinde {price} tahsil edildi ve plan her ay yenilenir. {settings} bölümünden iptal edin. İade için {email} adresine yazın.",
     "trialChargeDeclinedMessage": "Omi planınız başlamadı. Açmak için kartınızı güncelleyin.",
+    "paymentDeclinedKeepPlanMessage": "{plan} planınızı korumak için kartınızı güncelleyin",
     "paymentDeclinedMessage": "{plan} planınızı geri almak için kartınızı güncelleyin",
     "hasLinkedTasksLabel": "Bağlı görevleri var",
     "hasTasksFilter": "Görev içerenler",
@@ -4825,6 +4827,7 @@
     "homeTakingLonger": "Normalden daha uzun sürüyor",
     "homeFinishingOpensWhenReady": "Hazır olur olmaz açılır",
     "activityOnThisPhone": "Bu telefonda",
+    "activityUnlinkedRecordings": "{count, plural, one{Bu telefondaki {count} kaydın hangi hesapla yapıldığını belirleyemedik. Kayıt bu telefonda kalır.} few{Bu telefondaki {count} kaydın hangi hesapla yapıldığını belirleyemedik. Kayıtlar bu telefonda kalır.} many{Bu telefondaki {count} kaydın hangi hesapla yapıldığını belirleyemedik. Kayıtlar bu telefonda kalır.} other{Bu telefondaki {count} kaydın hangi hesapla yapıldığını belirleyemedik. Kayıtlar bu telefonda kalır.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 kayıt, yalnızca bu telefonda saklanıyor} other{{count} kayıt, yalnızca bu telefonda saklanıyor}}",
     "activityTranscribeAll": "Tümünü yazıya dök",
     "homeRowCouldNotFinish": "“{title}” tamamlanamadı",
@@ -5519,5 +5522,9 @@
     "pendantButtonTestStatus": "Webhook {code} döndürdü",
     "pendantButtonTestRateLimited": "Çok fazla test yapıldı. Bir dakika bekleyip tekrar deneyin.",
     "pendantButtonTestFailed": "Test gönderilemedi. Tekrar deneyin.",
-    "updatePaymentMethod": "Ödeme yöntemini güncelle"
+    "updatePaymentMethod": "Ödeme yöntemini güncelle",
+    "storageDeleteAllUnconfirmedNote": "Onaylanmış yedeği olmayan ses kaydı ({duration}) kalıcı olarak kaybolabilir.",
+    "exportIncomplete": "Omi, verilerinizin tamamını dahil edemedi. Hiçbir dosya paylaşılmadı.",
+    "exportSaveFailed": "Dışa aktarılan dosya bu cihaza kaydedilemedi. Kullanılabilir depolama alanını kontrol edin ve tekrar deneyin.",
+    "syncInvalidFile": "Omi bu biçimdeki bir dosyayı yükleyemedi. Yardım için destek ekibiyle iletişime geçin."
 }

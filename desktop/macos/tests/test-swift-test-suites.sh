@@ -443,11 +443,19 @@ fi
 # A discovery set made entirely of serial suites still executes with one
 # effective worker and must not report the misleading zero-worker summary.
 export OMI_SWIFT_TEST_SERIAL_SUITES="ActionItemsFTSRepairTests AlphaTests APIClientRoutingTests AuthRefreshResilienceTests AuthTokenStorageTests BetaTests ChatDiscoverabilityTests PiMonoWiringTests"
+: >"$FAKE_XCRUN_SCRATCH_LOG"
 if "$RUNNER" >"$TMPDIR/all-serial-runner.out" 2>"$TMPDIR/all-serial-runner.err"; then
   fail "all-serial runner unexpectedly succeeded despite AlphaTests failure"
 fi
 if ! grep -q "Ran 9 Swift suites in isolation with 1 worker(s)," "$TMPDIR/all-serial-runner.out"; then
   fail "all-serial runner did not report one effective worker"
+fi
+if ! awk -F '\t' '
+  NR == 1 { scratch = $2 }
+  $2 != scratch || homes[$4]++ || temps[$5]++ { bad = 1 }
+  END { exit (bad || NR != 9) }
+' "$FAKE_XCRUN_SCRATCH_LOG"; then
+  fail "serial suites must reuse one SwiftPM scratch with separate runtime homes and temporary directories"
 fi
 export OMI_SWIFT_TEST_SERIAL_SUITES="AuthRefreshResilienceTests AuthTokenStorageTests"
 

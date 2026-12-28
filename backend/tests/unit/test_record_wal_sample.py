@@ -14,6 +14,7 @@ from google.api_core.exceptions import AlreadyExists
 import prometheus_client
 from prometheus_client.parser import text_string_to_metric_families
 import pytest
+import yaml
 
 from config import record_wal_sample as config
 from database import record_wal_sample as state
@@ -22,8 +23,6 @@ from utils.batch_pipeline import record_wal_sample as sampler
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE, Packet
 from utils.other.raw_audio import WAL_FORMAT
-
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 ATTEMPT_COUNTER = 'omi_record_wal_handoff_sample_attempts_total'
 IO_COUNTER = 'omi_record_wal_handoff_sample_io_total'
@@ -47,7 +46,7 @@ def test_dark_startup_exports_exact_revision_cap_zeros(monkeypatch, service, rev
     runpy.run_path(sampler.__file__)
 
     profile = Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml'
-    rules = load_cloud_run_gmp(profile)['spec']['endpoints'][0]['metricRelabeling']
+    rules = yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling']
     exported = prometheus_client.generate_latest(registry).decode()
     samples = {}
     for family in text_string_to_metric_families(exported):

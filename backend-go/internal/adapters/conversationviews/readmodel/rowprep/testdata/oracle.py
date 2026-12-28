@@ -778,6 +778,21 @@ def sha(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+# project_home tests the decoded speech before applying any transcript correction.
+END_RECORD = dict(v3_end_record=True, summary_output_present=True, summary_covers_through=3, v3_notes_written=True)
+case('rowprep-end-empty', base_row(**END_RECORD, transcript_segments=[]))
+case(
+    'rowprep-end-blank-corrected',
+    base_row(**END_RECORD, transcript_segments=[segment(0, '  ')], user_title='Mine', has_transcript_corrections=True),
+    overlay=[fix(0, '  ', 'Edited text', kind='transcript')],
+)
+case(
+    'rowprep-end-speech-corrected',
+    base_row(**END_RECORD, transcript_segments=[segment(0, 'Speech')], has_transcript_corrections=True),
+    overlay=[fix(0, 'Speech', '', kind='transcript')],
+)
+
+
 SPOKEN = [
     segment(0, 'Omis Omi_ Omi. éOmi Omi'),
     segment(1, 'Talk to omi later.'),

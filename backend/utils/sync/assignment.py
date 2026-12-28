@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from utils.sync import processing_hold, bridge_pending
 from config import batch_pipeline_ambient as ambient
+from config.batch_pipeline import made_from_uploaded_words
 from config.record_wal_duplicate import has_device_original, has_retained_custody
 from config.recorded_time import late_audio_intake_enabled
 from config.conversations_v3 import SPEECH_LANDED_FIELD
@@ -67,8 +68,7 @@ from utils.sync.assignment_policy import (
     placed_donors,
     undone_anchor,
 )
-from utils.batch_pipeline.empty_transcription import FIELD as EMPTY_RECEIPT_FIELD
-from utils.batch_pipeline.live_projection import replace_record
+from utils.batch_pipeline.live_projection import LANDING_RECEIPT, replace_record
 from utils.sync.capture_repeat_evidence import capture_covered_indices
 from utils.sync.clock_run import SYNC_CLOCK_RUN_FIELD
 from utils.sync.live_speech_dedupe import (
@@ -425,6 +425,9 @@ def assign_in_transaction(
         if not target or not target_id:
             raise SyncAssignmentConflict('record target missing', subtype=Reason.RECORD_TARGET_MISSING)
         current = decode(target)
+        if made_from_uploaded_words(current) and not incoming['transcript_segments']:
+            # The person's client sent these words. A silent recording that arrives later does not remove them.
+            record_span = {**record_span, 'preserve_existing': True}
         obligations = record_obligations() if current.get('discarded') and record_obligations is not None else ()
         result, survivors = replace_record(current, incoming, record_span, obligations=obligations)
         apply_idle_contribution(result, incoming, [current], survivors)
@@ -446,9 +449,7 @@ def assign_in_transaction(
             # written. A full one needs no second one beside it. Readers wait for the first
             # projection receipt: write only that, unless a commit was already refused.
             if target_id not in full_ids and not current.get('record_projection_revision'):
-                receipt = {
-                    key: result[key] for key in ('record_projection_revision', EMPTY_RECEIPT_FIELD) if key in result
-                }
+                receipt = {key: result[key] for key in LANDING_RECEIPT if key in result}
                 transaction.update(collection.document(target_id), receipt)
                 current.update(receipt)
             current['id'] = target_id

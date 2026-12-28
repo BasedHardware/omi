@@ -1,5 +1,7 @@
 package developer
 
+import "github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+
 type projection func(Document) Document
 
 func fields(row Document, keys ...string) Document {
@@ -155,9 +157,20 @@ func goal(row Document) Document {
 		"source", "metric", "goal_type", "target_value", "current_value", "min_value", "max_value", "unit", "is_active", "created_at",
 		"updated_at", "horizon_at")
 	if metric, ok := row["metric"].(map[string]any); ok {
-		out["metric"] = fields(metric, "type", "target", "current", "min", "max", "unit")
+		out["metric"] = goalNumbers(fields(metric, "type", "target", "current", "min", "max", "unit"), "target", "current", "min", "max")
 	}
-	return out
+	return goalNumbers(out, "target_value", "current_value", "min_value", "max_value")
 }
 
-func history(row Document) Document { return fields(row, "date", "recorded_at", "value") }
+func goalNumbers(row Document, names ...string) Document {
+	for _, k := range names {
+		if v, ok := row[k].(float64); ok {
+			row[k] = apix.Float(v)
+		}
+	}
+	return row
+}
+
+func history(row Document) Document {
+	return goalNumbers(fields(row, "date", "recorded_at", "value"), "value")
+}
