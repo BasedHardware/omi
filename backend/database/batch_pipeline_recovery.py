@@ -4,7 +4,7 @@ from typing import Any, Iterable
 from utils.observability.queue_flow_transaction import track_queue_transaction
 from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
-from database.batch_account_authority_schema import account_recording_policy_denies
+from database.batch_account_authority_schema import account_recording_policy_denies, recording_policy_denies
 from database.batch_pipeline_policy import unit_privacy_ids
 from database.batch_pipeline_privacy import (
     STRUCTURAL_REASONS,
@@ -188,16 +188,27 @@ def stage_held_release(
     conversation_id: str,
     segment_ids: Iterable[str],
     update: dict,
+    recording: dict,
 ) -> list[tuple[str, str]]:
     """Close the held units whose text this transaction stores in a conversation of its own; return their rows.
 
     All or none: if one of them is no longer held, nothing is staged and the caller refuses the whole write. ``update``
-    is what the store writes for a joined recording. It refuses any write for one that is erased, so this runs beside it.
+    is what the store writes for a joined recording. It refuses any write for one that is erased, so this runs beside it
+    and asks what the store would: raises ``BatchPrivacyBlocked`` when the account or the ``recording`` allows no text.
     Nothing may be read after this in the transaction.
     """
     keys = set(segment_ids)
     held, hold = _read_held_units(transaction, client, namespace, uid, keys, {conversation_id, None})
-    return _stage_closed(transaction, held, hold, update) if len(held) == len(keys) else []
+    if len(held) != len(keys):
+        return []
+    owner: list[Any] = []
+    for generation in {job.get('privacy_generation') for _, job in held}:
+        assert_batch_write_allowed(
+            client, transaction, uid, expected_generation=generation, live_user_out=owner, live=True
+        )
+    if recording_policy_denies(recording, not account_recording_policy_denies(owner[0].to_dict() or {})):
+        raise BatchPrivacyBlocked(BatchPrivacyReason.RECORDING_PRIVACY_CHANGED.value)
+    return _stage_closed(transaction, held, hold, update)
 
 
 def _close_held_units(

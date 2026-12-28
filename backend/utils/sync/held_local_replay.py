@@ -31,6 +31,7 @@ import time
 from typing import Any, Callable, Iterable, Literal
 import uuid
 
+from config.batch_idle_backlog import trustworthy_capture
 from config.capture_retention import RETAINED_AT
 from database import conversation_tombstones, home_visibility_index, recurring_voice_privacy
 from database.conversation_effect_fence import (
@@ -44,7 +45,7 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyRea
 from database.batch_pipeline_recovery import retire_deleted_held_units, stage_held_release
 from database.batch_pipeline_shadow_hook import mirror_refresh
 from database.batch_pipeline_store import FirestoreTransaction, defer_held_rejoin, held_replay_snapshot
-from database.conversation_disclosure import project_intervals
+from database.conversation_disclosure import instant, project_intervals
 from database.recording_cuts import owner_deletions, written_by_merge
 from models.conversation import Conversation
 from models.conversation_enums import ConversationSource
@@ -346,7 +347,13 @@ def _is_purged(row: dict[str, Any]) -> bool:
 def _in_doubt(lines: list[Any], spans: list[Any], origin: datetime, early: float) -> bool:
     """Whether one of ``lines``, spoken up to ``early`` seconds before it says, may lie outside every deleted interval.
     It does not if one interval touches it at the first and at the last of these moments, and so at all between."""
-    for span in spans:
+    joined: list[dict[str, datetime]] = []  # Two that meet leave no room between them.
+    for start, end in sorted((instant(span['start']), instant(span['end'])) for span in spans):
+        if joined and start <= joined[-1]['end']:
+            joined[-1]['end'] = max(joined[-1]['end'], end)
+        else:
+            joined.append({'start': start, 'end': end})
+    for span in joined:
         outside = {
             id(line) for at in (origin, origin - timedelta(seconds=early)) for line in _outside(lines, [span], at)
         }
@@ -450,7 +457,7 @@ def _save_apart(
     started_at: datetime,
     early: float | None,
     locked: bool,
-    release: Callable[[Any, str], None],
+    release: Callable[[Any, str, dict[str, Any]], None],
     firestore_client: Any,
 ) -> _ReplayWrite:
     """Store ``kept`` as a conversation of its own and ``release`` the units with it, if the owner deleted nothing more
@@ -467,7 +474,7 @@ def _save_apart(
             or bool(recording.get('is_locked')) != locked
         ):
             raise HeldUnitConflict('replay_not_persisted')
-        release(transaction, cid)
+        release(transaction, cid, recording)
 
     # The conversation is as long as its own lines. It does not span what was deleted.
     first, last = min(s['start'] for s in kept), max(s['end'] for s in kept)
@@ -499,7 +506,7 @@ def _prepare_rejoin(
     started_at: datetime | None,
     finished_at: datetime | None,
     firestore_client: Any,
-    release: Callable[[Any, str], None] | None = None,
+    release: Callable[[Any, str, dict[str, Any]], None] | None = None,
     group_start: datetime | None = None,
     early: float | None = 0.0,
 ) -> _ReplayWrite:
@@ -844,15 +851,18 @@ def commit_held_local_transcript(
     capture_ends = [
         float(job['capture_at']) + float(job.get('duration_seconds') or 0.0) for _, job in jobs if job.get('capture_at')
     ]
-    effective_start = started_at or (
+    commit_now = time.time() if now is None else now
+    effective_start = utc(started_at) or (
         datetime.fromtimestamp(min(capture_starts), timezone.utc) if capture_starts else None
     )
-    effective_end = finished_at or (datetime.fromtimestamp(max(capture_ends), timezone.utc) if capture_ends else None)
+    effective_end = utc(finished_at) or (
+        datetime.fromtimestamp(max(capture_ends), timezone.utc) if capture_ends else None
+    )
     # Older phones count a line's offset from the first unit of the group, but send the start of a later one. So a
     # line can be earlier than the request says, but not earlier than the units it came from. A release can also have
     # replaced a time that was not valid with its own, and the phone took it from the list.
     legacy_clock = client_session_id.startswith('held-live-')
-    timed = all(job.get('capture_at') and 'invalid_capture_at' not in job for _, job in jobs)
+    timed = all(trustworthy_capture(job, commit_now) is not None for _, job in jobs)
     early: float | None = 0.0 if timed else None
     if timed and legacy_clock and effective_start:
         first_line = effective_start.timestamp() + min(line['start'] for line in normalized_segments)
@@ -871,12 +881,9 @@ def commit_held_local_transcript(
             store.client, uid, inferred_target, normalized_segments, effective_start if timed else None
         ):
             raise HeldUnitConflict('replay_not_persisted') from error
-        at = time.time() if now is None else now
-        if retire_deleted_held_units(store.client, store.namespace, uid, inferred_target, unique_ids, at):
+        if retire_deleted_held_units(store.client, store.namespace, uid, inferred_target, unique_ids, commit_now):
             HELD_REPLAY_DELETED_TEXT.labels(outcome='refused').inc()
             invalidate_fn(uid)
-
-    commit_now = time.time() if now is None else now
 
     def receipt(cid: str) -> dict[str, Any]:
         return {
@@ -896,10 +903,20 @@ def commit_held_local_transcript(
 
     released_rows: list[tuple[str, str]] = []
 
-    def release(transaction: Any, cid: str) -> None:
-        released_rows[:] = stage_held_release(
-            transaction, store.client, store.namespace, uid, str(effective_target), unique_ids, receipt(cid)
-        )
+    def release(transaction: Any, cid: str, recording: dict[str, Any]) -> None:
+        try:
+            released_rows[:] = stage_held_release(
+                transaction,
+                store.client,
+                store.namespace,
+                uid,
+                str(effective_target),
+                unique_ids,
+                receipt(cid),
+                recording,
+            )
+        except BatchPrivacyBlocked as error:
+            raise HeldUnitConflict('replay_not_persisted') from error
         if not released_rows:
             raise HeldUnitConflict('unit_not_held')
 
@@ -922,6 +939,9 @@ def commit_held_local_transcript(
         except HeldUnitNotFound as error:
             _refuse_deleted(error)
             raise
+        finally:
+            if released_rows:  # Also when the answer to the commit was lost. This copies the rows as they are now.
+                mirror_refresh(store.namespace, released_rows)  # A2 shadow: no-op unless shadow mode
         rejoined_existing = write.conversation_id == effective_target
     else:
         write = create_fn(
@@ -969,9 +989,7 @@ def commit_held_local_transcript(
             tx.put(ALLOWANCE_OWNERS, key, hold)
         return released
 
-    if write.released:
-        mirror_refresh(store.namespace, released_rows)  # A2 shadow: no-op unless shadow mode
-    else:
+    if not write.released:
         try:
             store.run(_supersede)
         except HeldUnitNotFound as error:

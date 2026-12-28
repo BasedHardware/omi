@@ -1202,7 +1202,8 @@ def test_units_are_released_all_together_or_not_at_all(recording):
     update = {'state': 'privacy_blocked', 'local_replay_conversation_id': 'new'}
 
     def release(names):
-        return firestore.transactional(lambda tx: stage_held_release(tx, *args, names, update))(client.transaction())
+        staged = lambda tx: stage_held_release(tx, *args, names, update, target.get().to_dict())
+        return firestore.transactional(staged)(client.transaction())
 
     def states():
         return {name: job.parent.document(name).get().get('state') for name in ('one', 'none', 'other')}
@@ -1223,6 +1224,159 @@ def test_the_released_units_reach_the_mirror(recording, monkeypatch):
     monkeypatch.setattr(replay, 'mirror_refresh', lambda namespace, rows: seen.append((namespace, list(rows))))
     send((0, 1))
     assert seen == [('batch_pipeline_test_' + target.parent.parent.id, [('jobs', 'one')])]
+
+
+def test_the_mirror_is_told_when_the_answer_to_the_commit_was_lost(recording, monkeypatch):
+    send, target, job, _ = recording
+    _delete(target, 'card', at=-10)
+    target.update({'deleted_spans': [_span(-100, -95)]})
+    api, seen = get_firestore_client()._firestore_api, []
+    commit = api.commit
+
+    def lost(request, **options):
+        answer = commit(request=request, **options)
+        if any(write.update.name.endswith(job.path) for write in request['writes']):
+            raise ConnectionError('answer lost')
+        return answer
+
+    monkeypatch.setattr(replay, 'mirror_refresh', lambda namespace, rows: seen.append(list(rows)))
+    with monkeypatch.context() as once:
+        once.setattr(api, 'commit', lost)
+        with pytest.raises(ConnectionError):
+            send((0, 1))
+    assert job.get().get('state') == 'privacy_blocked' and seen == [[('jobs', 'one')]]
+    assert send((0, 1)).outcome == 'already_committed' and len(_apart(target)) == 1
+
+
+def _privacy(target, **fields):
+    uid = target.parent.parent.id
+    state = {'generation': 1, 'blocked': False, 'purging': False, **fields}
+    get_firestore_client().collection('batch_pipeline_privacy').document(replay.owner_key_for(uid)).set(state)
+
+
+@pytest.mark.parametrize('erased', [False, True])
+@pytest.mark.parametrize(
+    'close, reopen',
+    [
+        (
+            lambda t, j: _owner(t, data_protection_level='e2ee'),
+            lambda t, j: _owner(t, data_protection_level='standard'),
+        ),
+        (lambda t, j: _owner(t, migration_status='migrating'), lambda t, j: _owner(t, migration_status=None)),
+        (lambda t, j: _privacy(t, blocked=True), lambda t, j: _privacy(t)),
+        (lambda t, j: _privacy(t, purging=True), lambda t, j: _privacy(t)),
+        (lambda t, j: _privacy(t, generation=2), lambda t, j: _privacy(t)),
+        (
+            lambda t, j: _owner(t, private_cloud_sync_enabled=False),
+            lambda t, j: _owner(t, private_cloud_sync_enabled=True),
+        ),
+        (
+            lambda t, j: t.update({'private_cloud_sync_enabled': False}),
+            lambda t, j: t.update({'private_cloud_sync_enabled': True}),
+        ),
+        (lambda t, j: t.update({'uses_custom_stt': True}), lambda t, j: t.update({'uses_custom_stt': False})),
+    ],
+    ids=['protection', 'migration', 'blocked', 'purge', 'generation', 'sync off', 'sync off here', 'own provider'],
+)
+def test_an_account_that_allows_no_text_gets_none_stored_apart(request, recording, close, reopen, erased):
+    send, target, job, hold = recording
+    job.update({'privacy_generation': 1})
+    _privacy(target)
+    target.update({'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': True})
+    if erased:
+        request.getfixturevalue('deleted_whole')
+        _purge(target)
+    else:
+        _delete(target, 'card', at=-10)
+        target.update({'deleted_spans': [_span(-100, -95)]})
+    close(target, job)
+    with pytest.raises(replay.HeldUnitConflict, match='replay_not_persisted'):
+        send((0, 1))
+    assert not _apart(target) and job.get().get('state') == 'allowance_held' and hold.get().get('held_count') == 1
+    reopen(target, job)
+    assert send((0, 1)).outcome == 'committed'
+    assert [_lines(new) for new in _apart(target)] == [['0 to 1']] and hold.get().get('held_count') == 0
+
+
+def _owner(target, **fields):
+    target.parent.parent.update(
+        {name: firestore.DELETE_FIELD if value is None else value for name, value in fields.items()}
+    )
+
+
+def test_text_the_phone_made_itself_has_no_units_to_release_and_waits(recording):
+    _, target, job, _ = recording
+    _delete(target, 'card', at=-10)
+    target.update({'deleted_spans': [_span(-100, -95)]})
+    uid = target.parent.parent.id
+    line = {
+        'id': 'x',
+        'text': 'x',
+        'start': 0.0,
+        'end': 1.0,
+        'speaker': 'SPEAKER_00',
+        'speaker_id': 0,
+        'is_user': False,
+    }
+    with pytest.raises(replay.HeldUnitConflict, match='replay_not_persisted'):
+        replay.default_persist_create(
+            uid,
+            'session',
+            [line],
+            ('one',),
+            language='en',
+            started_at=PIECE,
+            finished_at=None,
+            firestore_client=get_firestore_client(),
+        )
+    assert not _apart(target) and job.get().get('state') == 'allowance_held'
+
+
+def test_closed_units_leave_the_queue_counters(recording, monkeypatch):
+    from database import batch_pipeline_recovery
+
+    send, target, *_ = recording
+    _delete(target, 'card', at=-10)
+    target.update({'deleted_spans': [_span(-100, -95)]})
+    seen = []
+    stage = batch_pipeline_recovery.flow.stage_job
+
+    def noted(transaction, before, after):
+        seen.append((before['state'], after['state']))
+        return stage(transaction, before, after)
+
+    monkeypatch.setattr(batch_pipeline_recovery.flow, 'stage_job', noted)
+    send((0, 1))
+    assert seen == [('allowance_held', 'privacy_blocked')]
+
+
+@pytest.mark.parametrize('gap, stored', [(0, False), (30, True)])
+def test_an_older_phone_is_answered_when_two_deleted_parts_meet(recording, gap, stored):
+    send, target, job, _ = recording
+    _delete(target, 'card', 'other', at=-45)
+    target.update({'deleted_spans': [_span(-100, 5), {**_span(5 + gap, 90), 'conversation_id': 'other'}]})
+    job.update({'capture_at': PIECE.timestamp() - 40, 'duration_seconds': 100.0})
+    with pytest.raises(replay.HeldUnitConflict if stored else replay.HeldUnitNotFound):
+        send((10, 11), session='held-live-old', at=PIECE)
+    assert job.get().get('state') == ('allowance_held' if stored else 'privacy_blocked') and not _apart(target)
+
+
+def test_a_unit_from_the_future_waits_when_something_was_deleted(recording):
+    send, target, job, _ = recording
+    _delete(target, 'card', at=-10)
+    target.update({'deleted_spans': [_span(-100, -95)]})
+    job.update({'capture_at': datetime.now(timezone.utc).timestamp() + 86400})
+    with pytest.raises(replay.HeldUnitConflict, match='replay_not_persisted'):
+        send((0, 1))
+    assert job.get().get('state') == 'allowance_held' and not _apart(target)
+
+
+def test_a_start_without_a_zone_is_utc(recording):
+    send, target, *_ = recording
+    _delete(target, 'card', at=-10)
+    target.update({'deleted_spans': [_span(-100, -95)]})
+    assert send((0, 1), at=PIECE.replace(tzinfo=None)).outcome == 'committed'
+    assert [new.get().get('started_at') for new in _apart(target)] == [PIECE]
 
 
 def test_a_unit_of_an_erased_recording_that_was_taken_meanwhile_is_a_conflict(deleted_whole, monkeypatch):

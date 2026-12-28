@@ -417,6 +417,9 @@ def held_replay_snapshot(tx: FirestoreTransaction, uid: str, conversation_id: st
             'structured.overview',
             'data_protection_level',
             'local_replay_unit_ids',
+            'record_lane_owner',
+            'private_cloud_sync_enabled',
+            'uses_custom_stt',
             *CUT_FIELDS,
         ],
     )

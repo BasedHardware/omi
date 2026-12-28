@@ -17,7 +17,9 @@ conversation of their own.
 - **Older phones** (`client_session_id` begins with `held-live-`) count offsets from the first unit of their group and may
   send the start of a later one. A line can be earlier than the request says, but not earlier than its units. It is
   kept only if it touches nothing deleted at either time, and left out only if one deleted interval touches it at both.
-  If any line is in doubt, or a unit has no capture time, the answer is 409 and all units of the request stay held.
+  Deleted intervals that meet count as one. If any line is in doubt, the answer is 409 and all units stay held.
+- **A unit has no capture time, or one that cannot be right.** Nothing says when its lines were spoken, so the answer is
+  409 and all units of the request stay held.
 - **The sound was erased since.** The purge keeps the recording's deleted intervals and writes a mark of its own,
   `by_audio_purge`, also on the recordings whose sound it erased with this one. The time of that mark is not the time of a
   delete, so the rules above still decide.
@@ -36,9 +38,12 @@ conversation of their own.
 The new conversation begins with its first line and ends with its last. Its title and overview quote only its own lines.
 It is locked when the recording is locked. Its id comes from the owner, the recording and the units, so a repeat finds
 it, also from another phone or after a reinstall. The transaction that creates it also releases the units
-(`batch_pipeline_recovery.stage_held_release`), all or none: a failure leaves the units held and no conversation, and
-words are never stored while their units can still be sent again. It reads the marks again: a delete that lands
-meanwhile gives 409, and so does one that lands during a join. A unit that is no longer held gives 409 `unit_not_held`.
+(`batch_pipeline_recovery.stage_held_release`), all or none: a failure leaves the units held and no conversation, so
+these words are never stored while their units can still be sent again. A join still writes the lines first and
+releases the units after that, as before. The transaction reads the marks again: a delete that lands meanwhile gives
+409, or 404 as above if it covers every line. One that lands during a join gives 409. A unit that is no longer held
+gives 409 `unit_not_held`. It also asks what the projection asks before it writes text: if the account or the recording
+allows none (deleted, migrating, storage or recording policy), the answer is 409 and nothing is stored.
 
 The answer names the recording the phone asked for, not the new conversation, because released phones accept nothing
 else. The new conversation reaches them with the next list.
