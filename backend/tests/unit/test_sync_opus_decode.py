@@ -686,9 +686,13 @@ class TestRetrieveFilePaths:
         else:
             directory.mkdir(parents=True)
             (directory / name).symlink_to(other / name)
-        with pytest.raises(HTTPException) as error:
-            retrieve_file_paths(cast(list, [self._Upload(name)]), "u1")
-        assert error.value.status_code == 400
+        if link_directory:
+            with pytest.raises(HTTPException) as error:
+                retrieve_file_paths(cast(list, [self._Upload(name)]), "u1")
+            assert error.value.status_code == 400
+        else:
+            [path] = retrieve_file_paths(cast(list, [self._Upload(name)]), "u1")
+            assert not os.path.islink(path)  # Its own name, so the link is never opened.
         assert (other / name).read_bytes() == b"preserve"
 
     def test_valid_filename_stays_under_uid_directory(self, tmp_path, monkeypatch):
@@ -696,8 +700,10 @@ class TestRetrieveFilePaths:
 
         paths = retrieve_file_paths(cast(list, [self._Upload("audio_omi_opus_16000_1_fs160_1710000000.bin")]), "u1")
 
-        assert paths == [os.path.join("syncing/u1", "audio_omi_opus_16000_1_fs160_1710000000.bin")]
-        assert (tmp_path / paths[0]).read_bytes() == b'payload'
+        [path] = paths
+        assert os.path.dirname(path) == "syncing/u1"
+        assert path.endswith("_audio_omi_opus_16000_1_fs160_1710000000.bin")
+        assert (tmp_path / path).read_bytes() == b'payload'
 
 
 # ---------------------------------------------------------------------------
