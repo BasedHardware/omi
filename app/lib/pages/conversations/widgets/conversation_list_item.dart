@@ -50,8 +50,7 @@ import 'package:omi/widgets/capture_sources.dart';
 import 'package:omi/widgets/extensions/string.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
 
-/// The row title for a conversation (hub audit #21): its title, else its transcript text (legacy
-/// rows the server left untitled), a recording date/time when neither exists, start and length
+/// The row title for a conversation (hub audit #21): its title or recording date, start and length
 /// ("6:02 AM · 14m") for an unfinished one, and "Discarded · 12s" for a discarded one (its words go
 /// in [conversationSnippet]).
 String conversationRowTitle(BuildContext context, ServerConversation conversation, {bool paused = false}) {

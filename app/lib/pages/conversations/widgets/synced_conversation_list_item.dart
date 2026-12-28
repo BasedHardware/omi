@@ -13,7 +13,6 @@ import 'package:omi/providers/transcription_pending_conversations.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/widgets/extensions/string.dart';
 
 class SyncedConversationListItem extends StatefulWidget {
   final DateTime date;
@@ -53,8 +52,9 @@ class _SyncedConversationListItemState extends State<SyncedConversationListItem>
   }
 
   @override
-  void dispose() {
-    super.dispose();
+  void didUpdateWidget(covariant SyncedConversationListItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.conversation, oldWidget.conversation)) conversation = widget.conversation;
   }
 
   @override
@@ -90,18 +90,12 @@ class _SyncedConversationListItemState extends State<SyncedConversationListItem>
                     children: [
                       _getConversationHeader(),
                       const SizedBox(height: 16),
-                      conversation.discarded
-                          ? Text(
-                              conversation.transcriptSegments.first.text.decodeString,
-                              style: Theme.of(context).textTheme.titleLarge,
-                              maxLines: 1,
-                            )
-                          : Text(
-                              presentableConversationTitleOrFallback(conversation, context.l10n,
-                                  dates: OmiDateFormat.of(context)),
-                              style: Theme.of(context).textTheme.titleLarge,
-                              maxLines: 1,
-                            ),
+                      Text(
+                        presentableConversationTitleOrFallback(conversation, context.l10n,
+                            dates: OmiDateFormat.of(context)),
+                        style: Theme.of(context).textTheme.titleLarge,
+                        maxLines: 1,
+                      ),
                       conversation.discarded ? const SizedBox.shrink() : const SizedBox(height: 8),
                     ],
                   ),

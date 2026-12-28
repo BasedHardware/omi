@@ -53,7 +53,7 @@ final class ConversationReconciliationPolicyTests: XCTestCase {
 
     XCTAssertEqual(result.conversations[0].transcriptSegments.map(\.id), ["s1"])
     XCTAssertTrue(result.conversations[0].transcriptSegmentsIncluded)
-    XCTAssertEqual(result.conversations[0].displayTitle, "The first line of the meeting transcript")
+    XCTAssertEqual(result.conversations[0].displayTitle, OmiDateFormat.range(server.startedAt ?? server.createdAt, nil))
   }
 
   func testServerListWithTranscriptWinsOverLocal() {

@@ -2,7 +2,7 @@ import XCTest
 
 @testable import Omi_Computer
 
-/// Clock rules and provisional-title derivation for a processing row.
+/// Clock rules for a processing row.
 final class ConversationProcessingProgressTests: XCTestCase {
   private let base = Date(timeIntervalSince1970: 1_700_000_000)
 
@@ -124,38 +124,11 @@ final class ConversationProcessingProgressTests: XCTestCase {
     XCTAssertEqual(ConversationProcessingProgress.elapsed(for: conv, now: base), 0)
   }
 
-  // MARK: - Provisional title
-
-  func test_provisionalTitle_skipsShortSegments_capitalises() {
-    let title = ConversationProcessingProgress.provisionalTitle(from: [
-      segment("um"),
-      segment("ok yeah"),
-      segment("so the plan for the launch is to ship on friday"),
-    ])
-    XCTAssertEqual(title, "So the plan for the launch is to ship on friday")
-  }
-
-  func test_provisionalTitle_truncatesAtWordBoundary_withEllipsis() {
-    let long = "we should talk about the quarterly numbers before the board meeting on thursday afternoon"
-    guard let title = ConversationProcessingProgress.provisionalTitle(from: [segment(long)]) else {
-      return XCTFail("Expected a provisional title")
+  func testUnfinishedRecordingWithoutAStartDateUsesCreationDate() {
+    for text in ["hi", "one two three four five", String(repeating: "long sentence ", count: 20)] {
+      let row = conversation(createdAt: base, finishedAt: nil, segments: [segment(text)])
+      XCTAssertEqual(row.displayTitle, OmiDateFormat.range(base, nil))
     }
-    XCTAssertTrue(title.hasSuffix("…"))
-    XCTAssertLessThanOrEqual(title.count, ConversationProcessingProgress.provisionalTitleMaxLength + 1)
-    XCTAssertFalse(title.dropLast().hasSuffix(" "), "Truncation must end on a whole word")
-    XCTAssertTrue(long.hasPrefix(String(title.dropLast()).lowercased()))
-  }
-
-  func test_provisionalTitle_stripsTrailingPunctuationBeforeEllipsis() {
-    let text = "alright, let us start with the first item on the agenda, which is hiring, and then budget"
-    let title = ConversationProcessingProgress.provisionalTitle(from: [segment(text)]) ?? ""
-    XCTAssertFalse(title.isEmpty)
-    XCTAssertFalse(title.contains(",…"))
-  }
-
-  func test_provisionalTitle_nilWhenNothingSubstantive() {
-    XCTAssertNil(ConversationProcessingProgress.provisionalTitle(from: []))
-    XCTAssertNil(ConversationProcessingProgress.provisionalTitle(from: [segment("hi there"), segment("yes")]))
   }
 
   // MARK: - Settling derived line

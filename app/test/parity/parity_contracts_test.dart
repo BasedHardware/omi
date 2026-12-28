@@ -102,7 +102,7 @@ void main() {
               ),
           ],
         );
-        expect(transcriptFallbackTitle(conversation), c['expected_title']);
+        expect(deterministicTranscriptTitle(conversation), c['expected_title']);
       });
     }
   });

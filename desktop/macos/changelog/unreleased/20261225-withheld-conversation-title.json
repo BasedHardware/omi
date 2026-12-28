@@ -1,3 +1,3 @@
 {
-  "change": "Fixed a failed-title notice on conversations where you deleted part of the recording"
+  "change": "Conversations without a name now show the recording date"
 }

@@ -69,12 +69,30 @@ final class ServerConversationDecodingTests: XCTestCase {
   }
 
   /// Part of the recording was deleted: the server sends the words that remain, without the old name.
+  func testNamelessListAndOfflineRowShowTheDateWithPreviouslyLoadedSegments() throws {
+    let loaded = try decodeConversation(
+      #", "transcript_segments": [{"id":"s","text":"The first sentence is about the garden","start":0,"end":2,"is_user":false}]"#
+    )
+    let list = try decodeConversation(#", "v3_derived": true"#, title: "")
+    let row = ConversationReconciliationPolicy.retainingLoadedTranscript(server: list, current: loaded)
+    let date = OmiDateFormat.range(list.createdAt, nil)
+    XCTAssertEqual(row.displayTitle, date)
+    let saved = TranscriptionSessionRecord.from(row)
+    let restored = try JSONDecoder().decode(TranscriptionSessionRecord.self, from: JSONEncoder().encode(saved))
+    let previous = try XCTUnwrap(loaded.transcriptSegments.first)
+    let offline = try XCTUnwrap(
+      restored.toServerConversation(segments: [.from(previous, sessionId: 1, segmentOrder: 0)]))
+    XCTAssertEqual(offline.title, date)
+    XCTAssertEqual(offline.displayTitle, date)
+    XCTAssertFalse(offline.canReprocess)
+  }
+
   func testWithheldNameIsNotAFailedTitle() throws {
     let words =
       ",\n\"transcript_segments\": [{\"id\": \"s\", \"text\": \"We ship the beta on Friday\", \"start\": 0, \"end\": 2, \"is_user\": false}]"
     let reduced = try decodeConversation(words + ",\n\"v3_derived\": true", title: "")
     XCTAssertEqual(reduced.displayState, .nameWithheld)
-    XCTAssertEqual(reduced.displayTitle, "We ship the beta on Friday")
+    XCTAssertEqual(reduced.displayTitle, OmiDateFormat.range(reduced.createdAt, nil))
     XCTAssertFalse(reduced.canReprocess)
     var starred = ConversationPendingMutation()
     starred.setStarred(true)

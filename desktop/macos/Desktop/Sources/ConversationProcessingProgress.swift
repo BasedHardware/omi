@@ -65,36 +65,4 @@ enum ConversationProcessingProgress {
     guard !conversation.isFromCache else { return .summarizing }
     return phase(elapsed: elapsed(for: conversation, restartedAt: restartedAt, now: now))
   }
-
-  /// Minimum words for a segment to be worth quoting as an identity.
-  static let provisionalTitleMinimumWords = 5
-  /// Character budget for a provisional title so it fits a single row line.
-  static let provisionalTitleMaxLength = 64
-
-  /// A row identity derived from the captured transcript so a processing
-  /// conversation is never introduced to the user as "Processing…". Takes the
-  /// first substantive segment, trims it to one line at a word boundary, and
-  /// capitalises the first letter. Returns nil when no segment is substantive.
-  static func provisionalTitle(from segments: [TranscriptSegment]) -> String? {
-    for segment in segments {
-      let words = segment.text.split(whereSeparator: { $0.isWhitespace })
-      guard words.count >= provisionalTitleMinimumWords else { continue }
-      var kept: [Substring] = []
-      var length = 0
-      for word in words {
-        let next = length + word.count + (kept.isEmpty ? 0 : 1)
-        if next > provisionalTitleMaxLength { break }
-        kept.append(word)
-        length = next
-      }
-      // A title budget that cannot fit the minimum words is not a title.
-      guard kept.count >= provisionalTitleMinimumWords else { continue }
-      var text = kept.joined(separator: " ")
-      if kept.count < words.count {
-        text = text.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?-–—")) + "…"
-      }
-      return text.prefix(1).uppercased() + text.dropFirst()
-    }
-    return nil
-  }
 }

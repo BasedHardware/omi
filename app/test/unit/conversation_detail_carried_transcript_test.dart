@@ -120,10 +120,15 @@ void main() {
     final carried = listRow.keepingTranscriptOf(_row(lines: [_line('old')]));
     expect(carried.transcriptCarried, isTrue);
 
-    await open(tester, carried);
+    final detail = await open(tester, carried);
 
     expect(reads, 1);
+    expect(detail.conversation.transcriptSegments.single.text, 'fresh');
+    await tester.tap(find.byKey(const Key('conversation_tab_transcript')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.textContaining('fresh', findRichText: true), findsWidgets);
+    expect(find.textContaining('old', findRichText: true), findsNothing);
   });
 
   testWidgets('opening a cached server transcript refreshes detail intent once', (tester) async {
