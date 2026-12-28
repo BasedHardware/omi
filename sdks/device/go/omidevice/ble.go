@@ -3,7 +3,6 @@ package omidevice
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 )
 
@@ -18,8 +17,9 @@ import (
 // darwin/arm64 desktop without extra CGO toolchains.
 var ErrBLEDisabled = errors.New("omidevice: BLE disabled; rebuild with -tags ble")
 
-// ErrDisconnected is returned (possibly wrapped) by Listen/ListenPayload when
-// the device drops the connection, so callers can reconnect.
+// ErrDisconnected is returned by Listen/ListenPayload when the device drops the
+// connection, so callers can reconnect. A failed connection check is not a
+// disconnect: it is retried until ctx is done.
 var ErrDisconnected = errors.New("omidevice: device disconnected")
 
 // Device is a discovered BLE peripheral (Python print_devices surface).
@@ -64,12 +64,7 @@ func waitDisconnect(ctx context.Context, interval time.Duration, connected func(
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			up, err := connected()
-			if err != nil {
-				// BlueZ removes the device object some time after a disconnect.
-				return fmt.Errorf("%w: %w", ErrDisconnected, err)
-			}
-			if !up {
+			if up, err := connected(); err == nil && !up {
 				return ErrDisconnected
 			}
 		}

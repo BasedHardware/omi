@@ -24,14 +24,23 @@ func TestWaitDisconnectReportsLostLink(t *testing.T) {
 	}
 }
 
-func TestWaitDisconnectTreatsRemovedDeviceAsLost(t *testing.T) {
+func TestWaitDisconnectKeepsPollingAfterCheckError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	gone := errors.New("UnknownObject")
-	err := waitDisconnect(ctx, time.Millisecond, func() (bool, error) { return false, gone })
-	if !errors.Is(err, ErrDisconnected) || !errors.Is(err, gone) {
-		t.Fatalf("want ErrDisconnected wrapping the cause, got %v", err)
+	polls := 0
+	err := waitDisconnect(ctx, time.Millisecond, func() (bool, error) {
+		polls++
+		if polls == 3 {
+			cancel()
+		}
+		return false, errors.New("no reply")
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("want context.Canceled, got %v", err)
+	}
+	if polls < 3 {
+		t.Fatalf("want polling to go on after an error, got %d polls", polls)
 	}
 }
 
