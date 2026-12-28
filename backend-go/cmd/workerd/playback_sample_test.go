@@ -24,6 +24,11 @@ func TestPlaybackSample(t *testing.T) {
 	f.exec("UPDATE session_chunks SET staging_purge_at=$1 WHERE session_id='erased'", f.now)
 	f.exec("UPDATE session_chunks SET object_generation=$1 WHERE session_id='expired'", f.now.AddDate(0, 0, -14).UnixMicro())
 	f.exec("UPDATE session_chunks SET result_revision=4 WHERE session_id='unpublished'")
+	// While storage is off nothing can be saved, so neither gauge may alert on it.
+	f.seed("private-off", "off", "off", 2)
+	f.exec("UPDATE sessions SET last_result_at=$1 WHERE uid='private-off'", f.now)
+	f.exec("UPDATE session_chunks SET settled_at='2026-12-23 04:29:00Z',object_generation=$1 WHERE uid='private-off'", f.now.AddDate(0, 0, -12).UnixMicro())
+	f.exec("INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting,purge_staging) VALUES ('private-off',$1,0,'',false,false,true)", f.now)
 	dsn := f.pool.Config().ConnString()
 	lead, other := newAgeCollector(f.s, &leader{dsn: dsn}, 3), newAgeCollector(f.s, &leader{dsn: dsn}, 3)
 	defer lead.leader.Close(t.Context())

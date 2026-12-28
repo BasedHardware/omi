@@ -9,7 +9,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Earlier settlements deleted the staged copy but kept its object URI.
+// Earlier settlements deleted the staged copy but kept its object URI. While storage is off nothing is
+// saved, so those copies are counted apart: a run after the owner turns it on again can mark them.
 const audioEligibility = `CASE
  WHEN c.settled_at<'2026-12-23 04:29:00+00'::timestamptz THEN 'copy_not_kept'
  WHEN s.deleted_at IS NOT NULL OR s.empty_at IS NOT NULL THEN 'deleted'
@@ -29,6 +30,7 @@ const audioEligibility = `CASE
    OR (SELECT p.deleting FROM session_owner_privacy p WHERE p.uid=s.uid) THEN 'erasing'
  WHEN (SELECT p.refused FROM session_owner_privacy p WHERE p.uid=s.uid)
    OR (SELECT p.generation<>COALESCE((c.metadata->>'privacy_generation')::bigint,0) FROM session_owner_privacy p WHERE p.uid=c.uid) THEN 'refused'
+ WHEN NOT ` + storesAudio + ` THEN 'storage_off'
 `
 
 // Keep the range and predicate identical to migration 026. LIMIT includes
