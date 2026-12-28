@@ -1178,7 +1178,12 @@ class WorkflowContractTests(unittest.TestCase):
         text = (ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text()
         job = yaml.safe_load(text)["jobs"]["workerd-helm"]
         steps = {step["name"]: step for step in job["steps"]}
-        ways = [steps[name]["run"] for name in ("Restore prior revision after a failed install", "Roll back to requested revision")]
+        floor = steps["Verify workerd install floor"]
+        restore = steps["Restore prior revision after a failed install"]
+        self.assertEqual(floor["env"]["REVISION"], "${{ steps.before.outputs.revision }}")
+        for field in ("restore_image", "restore_sha"):
+            self.assertEqual(restore["env"][field.upper()], "${{ steps." + floor["id"] + ".outputs." + field + " }}")
+        ways = [restore["run"], steps["Roll back to requested revision"]["run"]]
         chart, release, namespace = ROOT / "backend-go/deploy/workerd", "prod-omi-workerd", "prod-omi-backend"
         listener = {"enabled": True, "loadBalancerIP": "172.16.160.90", "tlsSecret": "tls", "edgeSecret": "edge",
                     "bucket": "based-hardware-batch-pipeline-staging", "namespace": "batch_pipeline_prod",
@@ -1228,6 +1233,7 @@ class WorkflowContractTests(unittest.TestCase):
                 case "$*" in
                   *"get secret/sh.helm.release.v1.prod-omi-workerd.v53 "*) cat "$RUNNER_TEMP/secret" ;;
                   *"get deployment/prod-omi-workerd "*" --show-managed-fields") cat "$RUNNER_TEMP/live" ;;
+                  *"get deployment/$RELEASE -o jsonpath="*) echo "$RESTORE_IMAGE" ;;
                   *"apply --server-side --dry-run=server --field-manager=helm -f -") cat >/dev/null; exit "$CONFLICT" ;;
                   *"rollout status "*) ;;
                   *) exit 1 ;;
@@ -1283,6 +1289,7 @@ class WorkflowContractTests(unittest.TestCase):
                 (root / "values").write_text(json.dumps({"intake": listener}))
                 result = subprocess.run(["bash", "-c", way], cwd=root, capture_output=True, text=True, env={
                     **os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "REAL_HELM": shutil.which("helm"), "RUNNER_TEMP": tmp,
+                    "RESTORE_IMAGE": "gcr.io/based-hardware/workerd@" + config["image"]["digest"], "RESTORE_SHA": SHA,
                     "LABEL": SHA, "POLICY": json.dumps({"workerd": {"floor": SHA, "reason": "test", "since": "2026-12-27"}}),
                     "NAMESPACE": namespace, "RELEASE": release, "REVISION": "53", "RELEASE_VALUES": str(root / "values"),
                     "GITHUB_STEP_SUMMARY": str(root / "summary"), "CONFLICT": "0",
