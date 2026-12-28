@@ -52,7 +52,10 @@ a percentage rollout can refuse. It counts uploads, not accounts, and retries co
   Without either proof, keep the monthly answer. The gate never queries history
   or writes a user document.
 
-  Release runs `scripts.admin.backfill_pendant_use` for Basic and legacy Free
+  Release runs `scripts.admin.backfill_pendant_use` across user documents.
+  It resolves the subscription without provisioning, so missing subscriptions
+  and expired paid plans qualify when the upload gate treats them as Basic.
+  The sweep queries history only for effective Free
   accounts. It stores one Firestore timestamp, `users/{uid}.pendant_use_by_v1`,
   proving use on or before that time. The same bounded history probes below
   prefer expired evidence. A recent witness can establish expiry seven days

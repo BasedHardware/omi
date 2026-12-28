@@ -10,10 +10,10 @@ from pathlib import Path
 import time
 
 from google.cloud.firestore_v1 import DELETE_FIELD
-from google.cloud.firestore_v1.base_query import FieldFilter
 
-from database import _client
+from database import _client, users as users_db
 from database.cloud_admission_grace import PENDANT_USE_BY, pendant_use_by
+from models.users import PlanType
 from utils.subscription import FIRST_PAIRING_WINDOW_SECONDS
 
 
@@ -26,7 +26,8 @@ def process(client, user, now, *, apply, undo):
     else:
         if PENDANT_USE_BY in data:
             return 'already_set'
-        if data.get('subscription', {}).get('plan') not in ('basic', 'free'):
+        subscription = users_db.get_user_valid_subscription(user.id, firestore_client=client, provision=False)
+        if subscription is None or subscription.plan != PlanType.basic:
             return 'skipped'
         # Prefer evidence that already proves expiry. A recent witness becomes
         # sufficient on its own seven days later, even without another sweep.
@@ -43,9 +44,8 @@ def process(client, user, now, *, apply, undo):
 
 def sweep(client, checkpoint, limit, *, apply=False, undo=False):
     users = client.collection('users')
-    # Undo includes accounts that upgraded after the fill.
-    query = users if undo else users.where(filter=FieldFilter('subscription.plan', 'in', ['basic', 'free']))
-    query = query.order_by('__name__').select([PENDANT_USE_BY] if undo else [PENDANT_USE_BY, 'subscription.plan'])
+    # Missing subscriptions and expired paid plans can both resolve to Basic.
+    query = users.order_by('__name__').select([PENDANT_USE_BY])
     state = dict(apply=apply, undo=undo, project=client.project)
     cursor = None
     if checkpoint.exists():

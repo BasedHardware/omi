@@ -79,7 +79,7 @@ def _situate(
     monkeypatch.setattr(
         sub.users_db,
         'get_user_valid_subscription',
-        lambda uid: None if plan is None else SimpleNamespace(plan=plan),
+        lambda uid, *, firestore_client=None, provision=True: None if plan is None else SimpleNamespace(plan=plan),
         raising=False,
     )
     monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None, None))
