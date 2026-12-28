@@ -354,7 +354,8 @@ def test_a_tap_takes_the_voice_samples_of_a_conversation_that_an_app_had_removed
     _delete_from(cascade, 'windows', query)
     assert _conversation_path('c1') not in plane.docs
     first, erased = dict(_tombstone(plane, 'c1')), list(cascade.erased)
-    for platform, asked in (('windows', '?cascade=true'), (None, '?cascade=true'), ('ios', '')):
+    # A repeat with more than the first delete covered is in test_wider_delete_firestore.py.
+    for platform, asked in (('windows', query), (None, query), ('ios', '')):
         _delete_from(cascade, platform, asked)
     assert cascade.erased == erased and _tombstone(plane, 'c1') == first
     _delete_from(cascade, 'ios')
