@@ -68,6 +68,7 @@ func (s *Store) WithMedia(shares ShareIndex, recordings RecordingObjects) *Store
 }
 
 type storedDetail struct {
+	namesDeleted      bool // playback.NamesDeletedLines
 	mcpRevision       string
 	mcpCorrection     string
 	Language          *string                   `firestore:"language"`
@@ -303,6 +304,7 @@ func readOwnerRow(tx docstore.TenantReadTx, owner, id string, fields ...string) 
 	if version.IsZero() || row.ID != id || row.MergedInto != "" || row.Deleted {
 		return storedDetail{}, time.Time{}, ErrMissing
 	}
+	row.namesDeleted = playback.NamesDeletedLines(rows[0].Fields)
 	return row, version, nil
 }
 

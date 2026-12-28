@@ -18,6 +18,13 @@ from utils.summary_quality import content_units
 ROTATION_PAUSE_SECONDS = 1.5
 LIVE_SUMMARY_FIELD = 'v3_live_summary'
 LIVE_TITLE_STATE = 'v3_live_title_state'
+# The deletions whose erasure the notes of the conversation beside them wait for (conversations_v3_beside_deletion).
+NOTES_AFTER_ERASURE = 'v3_notes_after_erasure'
+# These notes replace earlier ones after such a deletion: a ``v3_quiet_repair`` that ends with the settle. Holds the
+# value ``v3_quiet_repair`` had before.
+REWRITE_WAS_QUIET = 'v3_rewrite_was_quiet'
+# The revision at which such a deletion took the notes away. A pass that read an older one can neither settle nor fail.
+NOTES_VOID_BEFORE = 'v3_notes_void_before'
 EARLY_NAME = 'v3_early_name'
 QUIET_SECONDS = 60
 NAME_EXCLUSIONS = (
@@ -157,6 +164,12 @@ def live_title_candidate(row):
             or not str((row.get('structured') or {}).get('title') or '').strip()
         )
     )
+
+
+def covered(row):
+    """The stored summary was made from the whole conversation, or from all but its last minutes."""
+    covers, end = row.get('summary_covers_through'), row.get('finished_at')
+    return bool(covers and end and end - covers < timedelta(minutes=5))
 
 
 def name_input(segments):
@@ -535,5 +548,7 @@ def awaiting_end_transcript(row):
 
 
 def processing_due(row, now):
+    if row.get(NOTES_AFTER_ERASURE):
+        return False
     retry_at = row.get('v3_process_retry_after')
     return not isinstance(retry_at, datetime) or retry_at <= now

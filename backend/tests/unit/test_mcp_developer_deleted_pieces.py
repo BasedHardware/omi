@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 
 from database import mcp_read_queries
+from database.conversation_disclosure import CLEAN_OF, UNMARKED
 from dependencies import ApiKeyAuth
 from routers import developer, mcp as rest, mcp_sse
 from tests.unit.test_integration_deleted_pieces import SHAPES, SPEECH, _add, _at, _claim, _install, _source
@@ -274,6 +275,30 @@ def test_deleted_piece_leaves_an_untitled_card_with_the_other_words(store, read,
         assert 'retained' in result.text
     if name in CARDS and not name.startswith('dev'):
         assert result.cards['card'].get('created_at', AT) and not result.cards['card'].get('participants')
+
+
+@every
+def test_title_written_again_without_the_deleted_words_is_shown(store, read, name):
+    """The deletion of the card beside it is dealt with, and no stored line reaches into the deleted second."""
+    mark = {CLEAN_OF: ['past']}
+    speech = [dict(line, start=line['start'] + 1, end=line['end'] + 1) for line in SPEECH[2:]]
+    row = _cut(store, speech=speech, starred=True, arrival_at=AT, **mark)
+    row['structured'] = {**row['structured'], 'title': 'written again', 'overview': 'written again'}
+    _newer(store)
+    assert 'written again' in read(name).text
+    row.pop(CLEAN_OF)
+    assert 'written again' not in read(name).text
+
+
+@every
+def test_line_without_a_mark_that_came_back_is_not_shown(store, read, name):
+    """A full recording has no room to name a deleted line, so the card names its time."""
+    speech = [dict(SPEECH[2], id='back', text='came back', start=3, end=4), SPEECH[2]]
+    row = _add(store, 'card', speech=speech, sources=['card-source'], starred=True, arrival_at=AT)
+    _source(store, 'card-source', [_claim('card', 0)])
+    assert name not in WITH_LINES or 'came back' in read(name).text
+    row[UNMARKED] = [dict(conversation_id='past', start=_at(3), end=_at(4))]
+    assert 'came back' not in read(name).text
 
 
 def test_cut_changes_the_revision_and_list_and_detail_agree_on_it(store, read):

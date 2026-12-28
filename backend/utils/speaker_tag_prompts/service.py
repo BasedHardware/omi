@@ -65,6 +65,7 @@ from utils.executors import (
     sync_executor,
 )
 from utils.conversations.audio_placement import CAPTURE_RETRY_MIN_SHIFT_SECONDS, capture_shift
+from utils.conversations.media_disclosure import without_named_lines
 from utils.conversations.teaching_placement import (
     OMI_SPEAKER_CAPTURE_RETRY_TOTAL,
     recover_teaching_clip,
@@ -432,6 +433,7 @@ def get_prompts(uid: str, now: Optional[datetime] = None, *, owner_excerpt: bool
         start_date=now - PROMPT_WINDOW,
         end_date=now,
     )
+    conversations = [without_named_lines(conversation) for conversation in conversations]
     stored_people = [person for person in users_db.get_people(uid) if person.get('id')] if named_allowed else []
     people = {person['id']: person.get('name') or '' for person in stored_people}
     pinned = {person['id'] for person in stored_people if person.get('pinned') is True}

@@ -299,6 +299,7 @@ def enrich_conversation(
                 first_party_only=first_week_forced,
                 user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
                 persistence_observer=_require_current_conversation_persistence,
+                stored_row=conversation_data,
                 # Deserialize drops relevance_decision. The raw row still has it:
                 # sync_update means a previous enrichment, sync_intake or absence does not.
                 prior_relevance_decision=prior_decision if isinstance(prior_decision, dict) else None,

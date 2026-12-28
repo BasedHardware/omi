@@ -19,6 +19,7 @@ import pytest  # noqa: E402
 import google.auth.credentials  # noqa: F401,E402
 
 from testing.import_isolation import stub_modules  # noqa: E402
+from models.action_item import TASK_SOURCE_FIELDS  # noqa: E402
 from models.calendar_context import CalendarMeetingContext, MeetingParticipant  # noqa: E402
 from models.conversation_enums import ConversationSource  # noqa: E402
 from models.transcript_segment import TranscriptSegment  # noqa: E402
@@ -759,9 +760,11 @@ class TestMeetingContextPack:
 
         def fake_action_items(uid, **kwargs):
             action_calls.append(kwargs)
-            return [{'description': f'item {i}'} for i in range(5)]
+            deleted = {'description': 'item of a deleted one', 'provenance': [{'kind': 'conversation', 'id': 'gone'}]}
+            return [deleted, *({'description': f'item {i}'} for i in range(5))]
 
-        monkeypatch.setattr(pack_module.action_items_db, 'get_action_items', fake_action_items)
+        monkeypatch.setattr('database.action_items.get_action_items', fake_action_items)
+        monkeypatch.setattr('utils.conversations.notes_task_context.deleted_ids', lambda uid, ids: {'gone'} & set(ids))
         roster = _roster(
             [
                 _entry('David', 'david@acme.com', kind='owner', person_id='p-owner'),
@@ -781,8 +784,10 @@ class TestMeetingContextPack:
             'end_date': START,
         }
         assert [note.title for note in notes] == ['Earlier sync']
-        assert action_calls == [{'conversation_id': 'old-1', 'completed': False, 'limit': 3}]
-        assert len(notes[0].open_items) == 3
+        assert action_calls == [
+            {'conversation_id': 'old-1', 'completed': False, 'limit': 3, 'extra_fields': TASK_SOURCE_FIELDS}
+        ]
+        assert notes[0].open_items == ('item 0', 'item 1', 'item 2')
 
     @staticmethod
     def _prior_notes(monkeypatch, *, conversations, meetings):
@@ -795,7 +800,7 @@ class TestMeetingContextPack:
 
         monkeypatch.setattr(pack_module.calendar_db, 'list_meetings', lambda uid, **kwargs: meetings)
         monkeypatch.setattr(pack_module.conversations_db, 'get_conversations_without_photos', read)
-        monkeypatch.setattr(pack_module.action_items_db, 'get_action_items', lambda uid, **kwargs: [])
+        monkeypatch.setattr('database.action_items.get_action_items', lambda uid, **kwargs: [])
         roster = _roster([_entry('Ash Lee', 'ash@acme.com', person_id='p-ash')])
         conversation = SimpleNamespace(started_at=START, id='conv-x')
         return pack_module._gather_prior_meetings('uid', conversation, roster, START, 'UTC')

@@ -182,7 +182,7 @@ def toolbox(monkeypatch):
     )
     monkeypatch.setattr(tools.calendar_db, 'get_meetings_in_time_range', recorder('calendar', []))
     monkeypatch.setattr(tools, 'load_people_documents', recorder('people', [{'id': 'p1', 'name': 'Maya Okafor'}]))
-    monkeypatch.setattr(tools.action_items_db, 'get_action_items', recorder('tasks', []))
+    monkeypatch.setattr('database.action_items.get_action_items', recorder('tasks', []))
     frame = NotesFrameImage(frame_id='frame-1', offset_label='00:02', data_url='data:image/jpeg;base64,AAAA')
     box = tools.NotesToolbox(
         uid=OWNER,

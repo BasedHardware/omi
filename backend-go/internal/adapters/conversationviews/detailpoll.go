@@ -225,6 +225,11 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 		return nil, conversations.ErrMissing
 	}
 	card, reduced, err := shownCard(cards, row, q, now)
+	if err == nil && t.Outcome == "empty" && disclosure.NamesLines(row) {
+		// Python could not decode the lines either. They can still hold a named one, and the notes can retell it. A reduced
+		// card keeps its notes when no line of it was seen to go, so it is asked first.
+		return nil, conversations.ErrMissing
+	}
 	if err != nil || reduced {
 		return card, err
 	}

@@ -194,10 +194,14 @@ spec:
     matchLabels: {{ toYaml $labels | nindent 6 }}
   template:
     metadata:
-      {{- with $.Values.chartSourceCommit }}
       annotations:
+        # The routes whose reader leaves out the lines that a deletion marked on the conversation beside it
+        # (v3_beside_unmarked). Chart and image come from one tree (gcp_backend.yml apid-install), so this says what the
+        # image does. wave_plan.py sends no other route with a conversation's words to apid. Add a route with its reader.
+        omi.ai/deletion-marks: GET /v1/conversations/{conversation_id}, GET /v1/conversations/{conversation_id}/transcripts, GET /v1/review/changes, GET /v1/attention-items, GET /v1/conversations?statuses=in_progress
+        {{- with $.Values.chartSourceCommit }}
         omi.ai/chart-source-commit: {{ . | quote }}
-      {{- end }}
+        {{- end }}
       labels: {{ toYaml $labels | nindent 8 }}
         service_name: apid
         omi_image_revision: {{ .Values.image.digest | trimPrefix "sha256:" | trunc 40 | quote }}

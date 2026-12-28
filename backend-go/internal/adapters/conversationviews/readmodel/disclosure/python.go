@@ -4,6 +4,8 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // instant is pre_pairing_quarantine.utc_datetime: a stored time, an ISO 8601 string or positive
@@ -24,21 +26,10 @@ func instant(v any) (time.Time, bool) {
 	return time.Unix(int64(whole), int64(math.RoundToEven(fraction*1e6))*1000).UTC(), true
 }
 
-// isoFormat is datetime.fromisoformat over the forms a stored time takes; naive reads as UTC.
+// isoFormat is datetime.fromisoformat; naive reads as UTC.
 func isoFormat(s string) (time.Time, bool) {
-	s = strings.Replace(s, "Z", "+00:00", 1)
-	if len(s) > 10 && s[10] == ' ' {
-		s = s[:10] + "T" + s[11:]
-	}
-	for _, layout := range []string{
-		"2006-01-02T15:04:05.999999999-07:00", "2006-01-02T15:04:05.999999999", "2006-01-02T15:04-07:00",
-		"2006-01-02T15:04", "2006-01-02",
-	} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t.UTC().Truncate(time.Microsecond), true
-		}
-	}
-	return time.Time{}, false
+	local, offset, _, ok := pyvalue.ISOFields(s)
+	return local.Add(-offset).Truncate(time.Microsecond), ok
 }
 
 // number is a Python int or float; a bool is neither here.

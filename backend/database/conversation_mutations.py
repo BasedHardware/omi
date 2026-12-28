@@ -10,9 +10,11 @@ from typing import Any, Dict, Optional
 from google.cloud import firestore
 
 from ._client import get_firestore_client, run_transactional
+from .conversation_disclosure import CLEANED_AT, CLEAN_OF
 from .conversation_revisions import ensure_timezone_aware, firestore_revision_datetime
 from .conversations import conversations_collection
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.conversations.media_disclosure import without_named_lines
 
 _RECEIPTS_COLLECTION = 'mutation_receipts'
 
@@ -55,6 +57,14 @@ def _sync_state(data: Dict[str, Any], revision: Any) -> Dict[str, Any]:
         'folder_id': data.get('folder_id'),
         'visibility': data.get('visibility') or 'private',
     }
+
+
+def _precedes_cleaning(receipt: Any, current: Dict[str, Any]) -> bool:
+    """Whether the title of the receipt may retell a line that was since taken out of the conversation."""
+    if not current.get(CLEAN_OF) and not current.get(CLEANED_AT):
+        return False
+    cleaned, answered = current.get(CLEANED_AT), _normalized_revision(getattr(receipt, 'update_time', None))
+    return not isinstance(cleaned, datetime) or answered is None or answered <= cleaned
 
 
 def _fingerprint(base_revision: datetime, operation: Dict[str, Any]) -> str:
@@ -132,17 +142,20 @@ def apply_conversation_sync_mutation(
     receipt_ref = conversation_ref.collection(_RECEIPTS_COLLECTION).document(_receipt_id(client_mutation_id))
     fingerprint = _fingerprint(base_revision, operation)
     replayed = False
+    retitled: Optional[Dict[str, Any]] = None
 
     @firestore.transactional
     def _apply(transaction) -> None:
-        nonlocal replayed
+        nonlocal replayed, retitled
         # Firestore requires every read to finish before the first write.
         receipt_snapshot = receipt_ref.get(transaction=transaction)
         conversation_snapshot = conversation_ref.get(transaction=transaction)
         current = (conversation_snapshot.to_dict() or {}) if getattr(conversation_snapshot, 'exists', False) else {}
         # Before the receipt: an earlier answer holds the title too.
-        if current.get('deleted') or is_pre_pairing_quarantined(current):
+        if not current or current.get('deleted') or is_pre_pairing_quarantined(current):
             raise ConversationMutationNotFoundError(conversation_id)
+        shown = without_named_lines(current)
+        retitled = _sync_state(shown, None) if shown is not current else None
 
         if getattr(receipt_snapshot, 'exists', False):
             receipt = receipt_snapshot.to_dict() or {}
@@ -157,10 +170,9 @@ def apply_conversation_sync_mutation(
                     }
                 )
             replayed = True
+            if retitled is None and _precedes_cleaning(receipt_snapshot, current):
+                retitled = _sync_state(current, None)
             return
-
-        if not getattr(conversation_snapshot, 'exists', False):
-            raise ConversationMutationNotFoundError(conversation_id)
 
         if current.get('is_locked', False):
             raise ConversationMutationLockedError(conversation_id)
@@ -251,6 +263,9 @@ def apply_conversation_sync_mutation(
     response = receipt.get('response')
     if not isinstance(response, dict):
         raise ConversationMutationReceiptUnavailableError('conversation mutation receipt has no response')
+    if retitled is not None and isinstance(response.get('conversation'), dict):
+        # As in the lists, and also in an answer from before the deletion.
+        response = {**response, 'conversation': {**response['conversation'], 'title': retitled['title']}}
     if response.get('status') == 'conflict':
         raise ConversationMutationConflictError(response)
     result = copy.deepcopy(response)

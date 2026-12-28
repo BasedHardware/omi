@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, cast
 
 import database.conversations as conversations_db
+from utils.conversations.media_disclosure import without_named_lines
 from utils.executors import db_executor, run_blocking
 from utils.llm.clients import get_llm
 from utils.llm.model_config import get_model, get_provider
@@ -166,7 +167,7 @@ def _prepare_conversation_summaries(uid: str) -> List[Dict[str, Any]]:
     )
 
     summaries: List[Dict[str, Any]] = []
-    for conv in conversations:
+    for conv in map(without_named_lines, conversations):
         structured = cast(Dict[str, Any], conv.get('structured') or {})
         started = conv.get('started_at')
         ended = conv.get('finished_at') or conv.get('ended_at')

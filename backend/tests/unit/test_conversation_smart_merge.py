@@ -18,6 +18,7 @@ from google.cloud import firestore
 from database import conversation_finalization_jobs as jobs_db
 from database import capture_groups as capture_groups_db
 from database import conversation_tombstones
+from database.conversation_disclosure import UNMARKED
 from database import conversations as conversations_db
 from database import smart_merge as smart_merge_db
 from database import sync_bridges, action_item_refresh as refresh_db
@@ -179,7 +180,7 @@ class World:
             return None
         return SimpleNamespace(noul=lambda name: answer)
 
-    def process(self, uid, language, conversation, *, trigger, persistence_observer, smart_merge_refresh):
+    def process(self, uid, language, conversation, *, trigger, persistence_observer, smart_merge_refresh, stored_row):
         if self.process_error:
             raise self.process_error
         if not self.process_persisted:
@@ -364,6 +365,19 @@ def test_any_decision_error_fails_open_without_a_record(world, monkeypatch):
     monkeypatch.setattr(smart_merge, 'ask_jev', broken)
     assert world.finish('n') is False
     assert 'smart_merge_decision' not in world.raw('n') and not world.raw('n').get('deleted')
+
+
+@pytest.mark.parametrize('named', ['p', 'n'])
+def test_text_that_holds_a_deleted_line_is_never_given_to_jev(world, named):
+    """Neither side is read, and an answer given before does not join them."""
+    world.add('p', 0, 10)
+    world.add('n', 15, 10)
+    world.jev_answers = [0.9]
+    world.raw(named)[UNMARKED] = [{'conversation_id': 'gone', 'ids': [f'{named}-s0']}]
+    assert world.finish('n') is False
+    assert world.jev_calls == [] and not world.raw('n').get('deleted')
+    world.raw(named).pop(UNMARKED)
+    assert world.finish('n') is True and len(world.jev_calls) == 1
 
 
 def test_gap_outside_window_never_calls_jev(world):

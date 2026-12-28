@@ -425,6 +425,7 @@ def entries():
         DriverEntry(
             'database.conversations_v3.overlapping',
             base={'uid': SHAPE_UID, 'left': FROZEN_NOW, 'right': FROZEN_LATER},
+            neutrals={'limit': (32, 'read bound only')},
         ),
         DriverEntry('database.conversations_v3.has_stored_end', base={'uid': SHAPE_UID, 'at': FROZEN_NOW}),
         # The End request that ended a conversation (every account, measurement only): one single-field

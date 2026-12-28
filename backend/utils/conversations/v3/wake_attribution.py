@@ -49,6 +49,7 @@ WAKE_SOURCES = frozenset(
         'manual_end',  # a user's End: live cut, manual cut, Finish acknowledgement, consumed record
         'manual_end_retry',  # manual_cuts.wake retry ladder (experiment)
         'playback_rebuild',  # record projection / sync playback rebuild re-arm
+        'beside_deletion',  # database/conversations_v3_beside_deletion.py: a neighbour's notes are owed again
         'finalize',  # service.recording_short_path: a recording conversation completed through finalization
         'summary_open',  # unopened.promote: an explicit GUI open releases a deferred first summary
         'outline_open',  # routers/conversations.py hands off recovery when an explicit detail open finds a busy builder

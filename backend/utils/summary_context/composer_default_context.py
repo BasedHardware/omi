@@ -18,10 +18,12 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Sequence
 
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.summary_context.composer_context import withheld_ids
 from utils.summary_context.composer_context_budget import bounded_gather
 
 logger = logging.getLogger(__name__)
-MAX_READS = 48
+# 48 for the sections, 12 and 24 to check their conversations for a deletion marker.
+MAX_READS = 84
 MAX_BYTES = 4800
 MAX_PEOPLE = 6
 SECTION_SECONDS = 1.25
@@ -191,7 +193,13 @@ def collect(
             lambda: sources.calendar(uid, members, budget),
             lambda: sources.prior(uid, members, ids, budget),
             lambda: sources.actions(
-                uid, ids, people, prior, budget, member_ids=[row['id'] for row in members if safe_id(row.get('id'))]
+                uid,
+                ids,
+                people,
+                prior,
+                budget,
+                member_ids=[row['id'] for row in members if safe_id(row.get('id'))],
+                withheld=withheld_ids(members),
             ),
         ),
     ):

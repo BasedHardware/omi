@@ -64,6 +64,7 @@ func TestJournalHidesMemoryCleanupsFromDeletedConversations(t *testing.T) {
 	b := openJournal(t)
 	b.seed(t, "users/"+journalOwner+"/deleted_conversations/gone", map[string]any{"deleted_at": b.now})
 	b.seed(t, "users/"+journalOwner+"/deleted_conversations/gone-too", map[string]any{"deleted_at": b.now})
+	b.seed(t, "users/"+journalOwner+"/conversations/live", map[string]any{"title": "Still there"})
 	at := b.now.Format(time.RFC3339)
 	// Every cleanup targets the memory "one"; stored holds the other memories it kept.
 	cleanup := func(id, kind, other string, one, stored map[string]any) {
@@ -109,8 +110,9 @@ func TestJournalHidesMemoryCleanupsFromDeletedConversations(t *testing.T) {
 		"two": closedMemory("two", "Plain twin", "live"), "mem_new": nil,
 	})
 
-	// Ten rows, the account marker, three deletion markers, the mark of the one that is left and the memories.
-	body, changes := b.wire(t, 10+1+3+1+1)
+	// Ten rows, the account marker, three deletion markers, the mark of the one that is left, the open comparisons and the
+	// memories.
+	body, changes := b.wire(t, 10+1+3+1+1+1)
 	if strings.Contains(body, "Secret") {
 		t.Errorf("a deleted conversation came back: %s", body)
 	}
@@ -235,6 +237,7 @@ func TestJournalLeavesOutUnnamedSpeechAfterADeletion(t *testing.T) {
 
 	unnamed := []string{"task", "person", "person-name", "memory", "invalid"}
 	b.seed(t, "users/"+journalOwner+"/action_items/t1", map[string]any{"conversation_id": "live"})
+	b.seed(t, "users/"+journalOwner+"/conversations/live", map[string]any{"title": "Demo"})
 	marker := "users/" + journalOwner + "/deleted_conversations/other"
 	b.seed(t, "users/uid-test-foreign/deleted_conversations/theirs", map[string]any{"deleted_at": b.now})
 	for _, tc := range []struct {
@@ -253,8 +256,9 @@ func TestJournalLeavesOutUnnamedSpeechAfterADeletion(t *testing.T) {
 		if tc.deleted != nil {
 			b.seed(t, marker, map[string]any{"deleted_at": tc.deleted})
 		}
-		// Seven rows, the account marker, one task, one deletion marker, that conversation's mark, the memory and the newest deletion. wire also asserts zero writes.
-		_, changes := b.wire(t, 7+1+1+1+1+1+1)
+		// Seven rows, the account marker, one task, one deletion marker, that conversation's mark, the open comparisons, the
+		// memory and the newest deletion. wire also asserts zero writes.
+		_, changes := b.wire(t, 7+1+1+1+1+1+1+1)
 		sameJSON(t, changes["named"], named)
 		if slices.Contains(tc.cut, "task") {
 			sameJSON(t, changes["task"], cut)

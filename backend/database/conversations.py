@@ -40,6 +40,7 @@ from datetime import datetime, timedelta, timezone
 from time import perf_counter_ns, time
 from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
 from database import chat_edits
+from database.conversation_disclosure import MARKS_BESIDE, UNMARKED, UndecodedLines
 from database import folders as folders_db
 from database import users as users_db
 from database.dream_dirty import after_write
@@ -210,7 +211,7 @@ def _decrypt_conversation_data(
         except TranscriptSegmentsDecodeError:
             if current_portability_read() is not None:
                 raise
-            data['transcript_segments'] = []
+            data['transcript_segments'] = UndecodedLines()
     _reveal_match_scores_for_read(data, uid)
 
     if 'transcript_segments' not in data:
@@ -242,7 +243,7 @@ def _decrypt_conversation_data(
                 data['transcript_segments'] = json.loads(decrypted_payload)
         except (json.JSONDecodeError, TypeError, zlib.error, ValueError) as e:
             logger.error(f"{e} {uid}")
-            data['transcript_segments'] = []
+            data['transcript_segments'] = UndecodedLines()
     # backward compatibility, will be removed soon
     elif isinstance(data['transcript_segments'], bytes):
         try:
@@ -252,7 +253,7 @@ def _decrypt_conversation_data(
                 data['transcript_segments'] = json.loads(decompressed_json)
         except (json.JSONDecodeError, TypeError, zlib.error, ValueError) as e:
             logger.error(f"{e} {uid}")
-            data['transcript_segments'] = []
+            data['transcript_segments'] = UndecodedLines()
 
     if isinstance(segments := data.get('transcript_segments'), list):
         from utils.conversations.speaker_grouping_storage import reveal_segments
@@ -889,7 +890,7 @@ def prepare_conversation_for_read(
         except TranscriptSegmentsDecodeError:
             if current_portability_read() is not None:
                 raise
-            data['transcript_segments'] = []
+            data['transcript_segments'] = UndecodedLines()
     data.pop('action_item_refresh', None)  # Internal task identities and deletion fingerprints.
     data.pop('live_transcript_replay_receipt', None)
     _reveal_user_corrections_for_read(data, uid)
@@ -1079,6 +1080,12 @@ def _delete_conversation_search_index(uid: str, conversation_id: str) -> None:
 # *****************************
 # ********** CRUD *************
 # *****************************
+
+
+def keep_task_lists(structured: dict[str, Any], existing: dict[str, Any]) -> None:
+    """Notes written again beside a deletion: the owner's tasks and events stay as they are stored."""
+    stored = existing.get('structured') or {}
+    structured.update({key: stored.get(key) or [] for key in ('action_items', 'events')})
 
 
 def _reapply_current_manual_assignments(uid: str, write_data: dict, existing: dict) -> None:
@@ -2491,6 +2498,12 @@ def persist_processing_result_with_lifecycle(
         if late.get('keep_tasks') and isinstance(write_data.get('structured'), dict):
             # The notes list the same tasks as before, because the rebuild makes no rows for new ones.
             write_data['structured']['action_items'] = (existing.get('structured') or {}).get('action_items') or []
+        if (
+            existing.get(v3_policy.REWRITE_WAS_QUIET) is not None
+            and write_data.get('v3_quiet_repair') is not False
+            and isinstance(write_data.get('structured'), dict)
+        ):
+            keep_task_lists(write_data['structured'], existing)
         if late.get('quiet'):
             write_data['go_late_quiet'] = True  # Read by the summary-ready push.
 
@@ -2978,6 +2991,7 @@ def get_public_shared_conversation_bounded(
                 'is_locked',
                 *PAIRING_FIELDS,
                 'v3_recording_ids',
+                *MARKS_BESIDE,
                 'transcript_segments_compressed',
                 'transcript_segments',
                 'has_transcript_corrections',
@@ -3310,6 +3324,7 @@ def get_conversations_without_photos(
                 home_visibility_index.FIELD,
                 'notes_written_at',
                 'v3_notes_written',
+                UNMARKED,
                 *SETTLING_FIELDS,
                 *SUMMARY_DEBT_FIELDS,
                 *transcribing_hold.READ_FIELDS,
@@ -4590,6 +4605,7 @@ def get_conversations_by_id_without_photos(
     read_site: FirestoreReadSite = FirestoreReadSite.UNATTRIBUTED,
     include_recordings: bool = False,
     read_budget: Optional[ListReadBudget] = None,
+    markers_asked_later: bool = False,
 ):
     return _get_conversations_by_id(
         uid,
@@ -4598,6 +4614,7 @@ def get_conversations_by_id_without_photos(
         include_recordings=include_recordings,
         read_site=read_site,
         read_budget=read_budget,
+        markers_asked_later=markers_asked_later,
     )
 
 
@@ -4609,7 +4626,9 @@ def _get_conversations_by_id(
     read_site: FirestoreReadSite = FirestoreReadSite.UNATTRIBUTED,
     include_recordings: bool = False,
     read_budget: Optional[ListReadBudget] = None,
+    markers_asked_later: bool = False,
 ):
+    """``markers_asked_later``: the caller drops deleted conversations itself, so their markers are not read twice."""
     user_ref = db.collection('users').document(uid)
     conversations_ref = user_ref.collection(conversations_collection)
 
@@ -4637,7 +4656,8 @@ def _get_conversations_by_id(
     if misses:
         record_document_read(read_site, FirestoreReadOutcome.MISS, count=misses)
 
-    removed = conversation_markers.deleted_ids(uid, list(conversations_by_id), client=db, budget=read_budget)
+    asked = [] if markers_asked_later else list(conversations_by_id)
+    removed = conversation_markers.deleted_ids(uid, asked, client=db, budget=read_budget)
     return [
         conversations_by_id[str(conversation_id)]
         for conversation_id in conversation_ids

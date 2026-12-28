@@ -42,3 +42,35 @@ func TestAttentionLeavesOutAnEarlyRecording(t *testing.T) {
 		}
 	}
 }
+
+func TestAttentionTitleOfAConversationThatNamesDeletedLines(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	now := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	store := New(bench.Store, clock.Fixed{T: now}, nil)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	marks := map[string]any{
+		"plain": nil, "empty": []any{map[string]any{"ids": []any{}}},
+		"lines": []any{map[string]any{"ids": []any{"line"}}},
+		"time":  []any{map[string]any{"conversation_id": "gone", "start": now, "end": now.Add(time.Minute)}},
+	}
+	for id, mark := range marks {
+		for path, fields := range map[string]map[string]any{
+			"conversations/" + id:              {"v3_beside_unmarked": mark, "structured": map[string]any{"title": "title of " + id}},
+			"processing_attention_items/" + id: {"id": id, "conversation_id": id, "generation": "g", "active": true, "created_at": now, "retryable": true},
+		} {
+			if _, err := bench.Raw.Doc("users/owner/"+path).Set(t.Context(), fields); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	items, err := store.ListAttention(t.Context(), call, false, 0)
+	if err != nil || len(items) != len(marks) {
+		t.Fatalf("attention items: %+v, %v", items, err)
+	}
+	for _, item := range items {
+		if hidden := item.ConversationID == "lines" || item.ConversationID == "time"; hidden != (item.Title == nil) {
+			t.Errorf("%s: title %v", item.ConversationID, item.Title)
+		}
+	}
+}

@@ -70,6 +70,14 @@ def no_regional_merge_routes(monkeypatch):
     monkeypatch.setattr(raw_live_routes, 'committed_and_pending_routes', lambda uid, cid, *, limit, timeout: [])
 
 
+@pytest.fixture
+def nothing_deleted_meanwhile(monkeypatch):
+    """Scenarios that delete nothing while a model reads. Keep the last look at the stored deletion marks offline."""
+    from utils.conversations import media_disclosure
+
+    monkeypatch.setattr(media_disclosure, '_marked_now', lambda uid, cid, row: row)
+
+
 @pytest.fixture(scope='session', autouse=True)
 def legacy_offline_spend_policy():
     # Component fixtures have fake storage/providers but no funded subscription.

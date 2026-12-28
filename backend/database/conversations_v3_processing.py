@@ -37,6 +37,8 @@ from utils.conversations.home_step import PROCESS_STARTED_FIELD
 from utils.conversations import quality_levers, summary_delivery, terminal_settled
 from utils.conversations.summary_delivery import present
 from utils.conversations.fragment_visibility import is_relevance_discarded
+from database.conversation_disclosure import CLEANED_AT, MARKS_BESIDE
+from utils.conversations.media_disclosure import without_named_lines
 from utils.encryption import encrypt, decrypt
 from utils.sync.custody_keep_metrics import record_custody_cohort_signal
 
@@ -108,7 +110,7 @@ def _live_summary_fingerprint(row):
 
 def read_live_summary(uid, row, *, exact=False):
     cached = row.get(policy.LIVE_SUMMARY_FIELD)
-    if not isinstance(cached, dict) or not policy.live_summary_target(row):
+    if not isinstance(cached, dict) or not policy.live_summary_target(row) or without_named_lines(row) is not row:
         return None
     count, coverage, ciphertext = cached.get('segments'), cached.get('coverage'), cached.get('ciphertext')
     if (
@@ -151,6 +153,8 @@ def read_live_summary(uid, row, *, exact=False):
 
 def _strict_live_append(frozen, current):
     if not current or not policy.live_summary_target(current) or current['finished_at'] <= frozen['finished_at']:
+        return False
+    if _notes_void(current, frozen.get('sync_content_revision')):  # it read a conversation deleted since
         return False
     frozen_scope, current_scope = _live_scope(frozen), _live_scope(current)
     old_ids, new_ids = frozen_scope.get('v3_recording_ids'), current_scope.get('v3_recording_ids')
@@ -263,7 +267,11 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
         if live_input is not None:
             if not policy.live_summary_target(current) or (
                 snapshot.update_time != revision
-                and not _strict_live_append(live_input, store.decode_row(uid, snapshot))
+                and not (
+                    (latest := store.decode_row(uid, snapshot)) is not None
+                    and _strict_live_append(live_input, latest)
+                    and without_named_lines(latest) is latest
+                )
             ):
                 raise Conflict('summary_source_changed')
             tx.update(ref, {policy.LIVE_SUMMARY_FIELD: live_cache})
@@ -278,6 +286,8 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
         if current.get('user_overview'):
             # The user's own summary stands alone: shared pages show sections first.
             patch['structured'].update(overview=current['user_overview'], sections=[])
+        if current.get(policy.REWRITE_WAS_QUIET) is not None:
+            conversations.keep_task_lists(patch['structured'], current)
         if current.get('title_locked'):
             # A stale or compound locked title may take the first settling notes title (retitle.polishes).
             patch['structured']['title'] = quality_levers.synthesized_title(
@@ -368,6 +378,11 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
 PROCESS_DECLINE_BACKOFF = timedelta(minutes=15)
 
 
+def _notes_void(row, revision) -> bool:
+    """A deletion took the notes of this pass away. The transcript alone does not show that: it can be the same."""
+    return int(row.get(policy.NOTES_VOID_BEFORE) or 0) > int(revision or 0)
+
+
 def settle_processing(
     uid,
     cid,
@@ -450,6 +465,8 @@ def settle_processing(
         if not skipped and not row.get('deleted') and not permits_native_source(tx, client, uid, row, repairs=repairs):
             return _STALE_NATIVE_SOURCE
         absorbed_landing = False
+        if (not skipped or content_hash) and not row.get('deleted') and _notes_void(row, revision):
+            raise Conflict('processing_source_changed')
         if (not skipped or content_hash) and not row.get('deleted') and row.get('sync_content_revision') != revision:
             decoded = store.decode_row(uid, snapshot)
             if not content_hash or processing_hash(decoded) != content_hash:
@@ -457,6 +474,7 @@ def settle_processing(
                     raise Conflict('processing_source_changed')
                 absorbed_landing = True
         written = bool(notes and not skipped and not row.get('deleted'))
+        rewrite = row.get(policy.REWRITE_WAS_QUIET) is not None
         armed = written and policy.created_eligible(
             {**row, 'v3_notes_written': True, 'v3_process_failed': False, 'v3_process_pending': False}
         )
@@ -521,7 +539,13 @@ def settle_processing(
                     else {}
                 ),
                 # A quiet repair writes only notes. Its memories come from their own stage, which sends nothing.
-                **(memory_patch(content_hash) if written and row.get('v3_quiet_repair') else {}),
+                **(memory_patch(content_hash) if written and row.get('v3_quiet_repair') and not rewrite else {}),
+                # Notes written again beside a deletion leave memories as they are, and end the quiet with themselves.
+                **(
+                    {'v3_quiet_repair': row[policy.REWRITE_WAS_QUIET], policy.REWRITE_WAS_QUIET: firestore.DELETE_FIELD}
+                    if rewrite and not skipped and not row.get('deleted')
+                    else {}
+                ),
                 **({'v3_notes_written': True} if written else {}),
                 **({'v3_created_pending': True} if armed else {}),
                 **(memory_patch(memory_hash) if memory_hash and not skipped and not row.get('deleted') else {}),
@@ -710,6 +734,8 @@ def claim_created(uid, cid, *, firestore_client=None):
         row = snapshot.to_dict() or {}
         if not snapshot.exists or not python_owns_finalization(row) or not row.get('v3_created_pending'):
             return None
+        if row.get(policy.REWRITE_WAS_QUIET) is not None:
+            return None  # Still owed once the notes beside a deletion are written again.
         now = datetime.now(timezone.utc)
         if not policy.created_eligible(row):
             tx.update(ref, {'v3_created_pending': False, 'v3_created_claim_until': None})
@@ -1172,6 +1198,16 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             return False
         if conversations.end_record_repair(uid, current) is None:
             return False
+        named = {**row, **{key: current.get(key) for key in MARKS_BESIDE}}
+        cleaned = current.get(CLEANED_AT) != row.get(CLEANED_AT)
+        if (
+            without_named_lines(named) is not named
+            or cleaned
+            and current.get('sync_content_revision') != row.get('sync_content_revision')
+        ):
+            # The worker's text holds lines the owner deleted beside it, or did until the writer of that deletion took
+            # them out of the stored row. That gives the row a new revision. A row made from the model has no CLEANED_AT.
+            return False
         attempts = (
             current.get('v3_process_attempts', 0)
             if not force and current.get('v3_process_fingerprint') == fingerprint
@@ -1259,6 +1295,8 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
             return False
         if not permits_native_source(tx, client, uid, row, repairs=repairs):
             return _STALE_NATIVE_SOURCE
+        if _notes_void(row, revision):
+            raise Conflict('processing_source_changed')
         if row.get('sync_content_revision') != revision:
             if not content_hash or processing_hash(store.decode_row(uid, snapshot)) != content_hash:
                 raise Conflict('processing_source_changed')

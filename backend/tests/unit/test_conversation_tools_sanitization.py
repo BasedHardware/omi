@@ -128,6 +128,8 @@ _history_gate_mod.HistoryGate = lambda _uid: MagicMock(
     cutoff=lambda: None, floor=lambda start: start, floor_timestamp=lambda start: start, rows=list
 )
 
+_mod("utils.conversations.chat_cards").page_rows = lambda _uid, _stored, kept: kept
+
 _conv_search_mod = _mod("utils.conversations.search")
 _conv_search_mod.conversation_matches_date_range = MagicMock(return_value=True)
 _conv_search_mod.keyword_search_conversation_ids = MagicMock(return_value=[])

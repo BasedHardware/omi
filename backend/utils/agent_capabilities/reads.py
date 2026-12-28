@@ -1,6 +1,8 @@
 """Owner-scoped decrypted reads; no writes or fixed planner retrieval."""
 
 from utils.conversations.layer import read_product as read_product_conversation
+from database.conversation_disclosure import UNMARKED
+from utils.conversations.media_disclosure import without_named_lines
 from datetime import datetime, timezone
 import copy
 import zlib
@@ -50,6 +52,7 @@ _CONVERSATION_PREVIEW_FIELDS = (
     'home_hidden',
     'home_hidden_reason',
     'pre_pairing_quarantined',
+    UNMARKED,
 )
 
 
@@ -136,7 +139,7 @@ def read_record(uid, ref, *, control_cache=None, diagnostics=None, require_avail
                 counts['transcript_decode_failed'] = counts.get('transcript_decode_failed', 0) + 1
             raise AgentTranscriptReadError('Dream transcript unavailable') from exc
         row.setdefault('id', key)
-        return row
+        return without_named_lines(row)
     if collection in {'memories', 'memory_items'}:
         return _read_memory_record(uid, key, require_available=require_available, **budget_kwargs)
     if collection in {'action_items', 'candidates'}:
@@ -238,7 +241,8 @@ def preview_record(uid, ref, *, need_speakers=False, _checked=()):
         title = structured.get('title') or ''
         overview = structured.get('overview') or ''
         user_title = raw.get('user_title') or ''
-        if title or overview or user_title:
+        # A row that names deleted lines is read whole: only its lines tell whether the title can retell one.
+        if (title or overview or user_title) and not raw.get(UNMARKED):
             return {
                 'id': key,
                 'created_at': raw.get('created_at'),

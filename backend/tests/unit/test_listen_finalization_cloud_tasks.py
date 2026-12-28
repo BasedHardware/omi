@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from database import conversation_finalization_jobs as jobs_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.conversation_disclosure import UNMARKED
 from database.conversation_effect_fence import ConversationEffectSourceChanged, UndeletedConversation
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from database import action_item_versions, finalization_tasks
@@ -1975,7 +1976,7 @@ def _stub_real_finalizer_over_failing_webhook(monkeypatch, status_code):
     )
     completed = MagicMock(return_value=True)
     monkeypatch.setattr(persisted_finalizer.lifecycle_service, 'complete_finalization_fanout', completed)
-    monkeypatch.setattr(app_integrations, 'deleted_ids', lambda uid, ids: set())
+    monkeypatch.setattr(app_integrations, 'as_sent', lambda uid, conversation, **_: conversation)
     monkeypatch.setattr(app_integrations, 'get_available_apps', lambda uid, **kwargs: [app])
     monkeypatch.setattr(app_integrations, 'is_app_webhook_disabled', lambda app_id: False)
     monkeypatch.setattr(app_integrations, 'conversation_to_dict', lambda value: {})
@@ -2491,6 +2492,7 @@ async def _deliver_capture(epoch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures('nothing_deleted_meanwhile')
 class TestFinalizationTaskCapture:
     """Drive the real deferred runner and replay from a fresh copy of the persisted notes."""
 
@@ -2549,6 +2551,19 @@ class TestFinalizationTaskCapture:
         assert (await _deliver_capture(3)).value == 'completed'
         enqueue.assert_not_called()
         assert not any(path[:3] == _TASK_ROWS for path in capture.rows)
+
+    @pytest.mark.parametrize('named', [True, False])
+    async def test_a_line_deleted_before_the_retry_makes_no_memory_and_no_task(self, capture, named):
+        """The summary written without the line owes both again."""
+        persisted_finalizer.lifecycle_service.claim_finalization_fanout.side_effect = [RuntimeError('stop'), DEFAULT]
+        with pytest.raises(persisted_finalizer.ConversationFinalizationError):
+            await _deliver_capture(1)
+        row = capture.rows[_CAPTURE_ROW]
+        ids = [line['id'] for line in row['transcript_segments']]
+        row[UNMARKED] = [{'conversation_id': 'gone', 'ids': ids}] if named else None
+        assert (await _deliver_capture(2)).value == 'completed'
+        assert persisted_finalizer.extract_memories.called is not named
+        assert any(path[:3] == _TASK_ROWS for path in capture.rows) is not named
 
     async def test_reprocess_consumes_pending_capture_before_retry(self, capture):
         persisted_finalizer.lifecycle_service.claim_finalization_fanout.side_effect = [
@@ -2996,7 +3011,7 @@ async def test_finalizer_completes_when_an_app_permanently_rejects_the_delivery(
         )
     )
     monkeypatch.setattr(app_integrations, 'run_blocking', inline_run_blocking)
-    monkeypatch.setattr(app_integrations, 'deleted_ids', lambda uid, ids: set())
+    monkeypatch.setattr(app_integrations, 'as_sent', lambda uid, conversation, **_: conversation)
     monkeypatch.setattr(app_integrations, 'get_available_apps', lambda uid, **kwargs: [app])
     monkeypatch.setattr(app_integrations, 'conversation_to_dict', lambda conv: {'id': conv.id})
     monkeypatch.setattr(app_integrations, 'get_webhook_client', lambda: webhook_client)

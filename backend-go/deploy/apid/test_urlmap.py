@@ -89,6 +89,8 @@ def contract_waves_read_a_matching_backend(monkeypatch):
             apid_manifest = installed_manifest(w["env"])
         return real_install(w, apid_manifest)
     monkeypatch.setattr(wave_plan, "apid_install_drift", install)
+    # Walks plan routes whose readers are still to come; the check has its own test below.
+    monkeypatch.setattr(wave_plan, "check_deletion_marks", lambda *_: None)
 
 
 @pytest.fixture(autouse=True)
@@ -444,6 +446,77 @@ def test_guard_reads_route_rules():
     api(snap)["routeRules"].append({"priority": 7, "matchRules": [{"fullPathMatch": "/v1/rogue"}], "service": canary.TARGET})
     with pytest.raises(ValueError, match="outside every reviewed stage"):
         wave_plan.guard(snap, wave_plan.wave("2C")["allowlist"])
+
+
+CHECK_MARKS = wave_plan.check_deletion_marks
+MARKED = [n for n in NAMES if {wave_plan.words_key(r) for r in wave_plan.wave(n)["routes"]} - wave_plan.WITHOUT_WORDS]
+
+
+def apid_that_marks(*routes):
+    """A release whose pod names these routes."""
+    release = subprocess.check_output(["helm", "template", "dark", HERE, "-f", HERE / "values-prod.yaml",
+                                       "--set-string", "image.digest=sha256:" + "a" * 64], text=True)
+    release, count = re.subn(r"(omi\.ai/deletion-marks: ).*", lambda m: m[1] + json.dumps(", ".join(routes)), release)
+    assert count == 1
+    return release
+
+
+@pytest.mark.parametrize("name", MARKED)
+def test_no_conversation_is_routed_to_an_apid_that_would_show_deleted_lines(monkeypatch, cards_budget_accepted, name):
+    w = wave_plan.wave(name)
+    routes = {wave_plan.words_key(r) for r in w["routes"]} - wave_plan.WITHOUT_WORDS
+    ready = apid_that_marks(*routes)
+    refused = [apid_that_marks(), ready.replace("omi.ai/deletion-marks", "omi.ai/other"),
+               *(apid_that_marks(*(routes - {one}), "GET /other") for one in routes)]
+    monkeypatch.setattr(wave_plan, "check_upload_install", lambda *_, **__: None)
+    monkeypatch.setattr(wave_plan, "apid_install_drift", lambda *_: [])
+    start = served = converted(live(canary.rule(100)))
+    stages = wave_plan.stages(w)
+    for before, after in zip(stages, stages[1:]):
+        served = apply(served, wave_plan.plan(served, name, before, after, apid_timeout_seconds=130))
+    monkeypatch.setattr(wave_plan, "check_deletion_marks", CHECK_MARKS)
+
+    def plan(manifest):
+        return wave_plan.plan(start, name, *stages[:2], apid_manifest=manifest, apid_timeout_seconds=130)
+    assert plan(ready) and wave_plan.guard(served, w["allowlist"], ready)
+    # The map of before a conversion can send conversations to apid as well.
+    back = lambda manifest: wave_plan.restore(served, start, manifest)
+    assert api(back(ready)) == api(served)
+    with pytest.raises(ValueError, match="pass --apid-manifest"):
+        plan(None)
+    for manifest in refused:
+        with pytest.raises(ValueError, match="does not leave deleted lines out of"):
+            plan(manifest)
+        # Nor does an install or a rollback put one behind a live route, unless apid is all that route has.
+        if routes <= set(REAL_GRADUATED(w)):
+            assert wave_plan.guard(served, w["allowlist"], manifest) and back(manifest)
+        else:
+            for other in (back, lambda manifest: wave_plan.guard(served, w["allowlist"], manifest)):
+                with pytest.raises(ValueError, match="does not leave deleted lines out of"):
+                    other(manifest)
+    assert wave_plan.plan(served, name, stages[-1], 0)  # The way back needs no reader.
+
+
+def test_a_rule_that_dropped_the_query_of_its_wave_is_no_stage_of_it():
+    """P1 moves the polls for recordings in progress. The same rule without its query would move the whole list."""
+    start = converted(live(canary.rule(100)))
+    served = apply(start, wave_plan.plan(start, "P1", 0, wave_plan.stages(wave_plan.wave("P1"))[1]))
+    allowlist = wave_plan.wave("P1")["allowlist"]
+    assert wave_plan.guard(served, allowlist) and wave_plan.restore(served, start)
+    wide = deepcopy(served)
+    mine, = [r for r in api(wide)["routeRules"] if r.get("description") == wave_plan.description("P1")]
+    mine["matchRules"] = [{"fullPathMatch": "/v1/conversations"}]
+    for refused in (lambda: wave_plan.guard(wide, allowlist), lambda: wave_plan.restore(wide, start), lambda: wave_plan.current_weight(wide, "P1")):
+        with pytest.raises(ValueError, match="differs from every reviewed form"):
+            refused()
+
+
+def test_restore_refuses_a_rule_to_apid_that_no_wave_owns():
+    start = converted(live(canary.rule(100)))
+    saved = deepcopy(start)
+    api(saved)["routeRules"].append({"priority": 7, "matchRules": [{"fullPathMatch": "/v1/folders/abc/conversations"}], "service": canary.TARGET})
+    with pytest.raises(ValueError, match="outside every reviewed stage"):
+        wave_plan.restore(saved, start)
 
 
 def test_restore_puts_back_only_the_api_matcher_and_keeps_later_changes_elsewhere():

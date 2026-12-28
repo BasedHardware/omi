@@ -18,6 +18,7 @@ from openai import APITimeoutError
 
 import database.conversations as conversations_db
 import utils.open_loops.daily as daily
+from database.conversation_disclosure import UNMARKED
 from database.open_loops import get_cards, get_cards_doc, get_loops
 from tests.support.open_loops_store_fake import FakeFirestore
 from utils.llm.usage_tracker import Features, LLMUsageCallback
@@ -169,6 +170,16 @@ def test_no_extractions_and_no_open_loops_skips_the_model_call(pass_env):
     assert (
         get_cards_doc(UID, DATE_STR, firestore_client=pass_env.fake) is None
     )  # nothing written, a later tick may retry
+
+
+def test_promises_taken_from_a_deleted_line_do_not_reach_the_model(pass_env):
+    """They were found in the whole conversation, and nobody can tell which of them that line said."""
+    line = dict(id='a', text='Maya will send it', start=0, end=1, is_user=True)
+    row = pass_env.rows[0]
+    row.update({'transcript_segments': [line, dict(line, id='b')], UNMARKED: [dict(conversation_id='gone', ids=['a'])]})
+    assert not [key for key in daily.without_named_lines(row) if key.startswith(OPEN_LOOP_EXTRACTIONS_FIELD)]
+    llm = FakeLLM()
+    assert _run(pass_env, llm) == daily.SKIPPED_NO_SIGNAL and llm.messages is None
 
 
 def test_stale_loops_without_conversations_skip_the_model_call(pass_env):

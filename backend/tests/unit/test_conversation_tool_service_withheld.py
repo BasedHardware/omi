@@ -37,6 +37,23 @@ def test_get_reports_locked_conversations_without_rendering_content(monkeypatch)
     assert 'private locked' not in result
 
 
+def test_only_the_open_conversations_are_asked_for_their_pages(monkeypatch):
+    """A locked one counts as locked whatever its page would show, and costs no read."""
+    monkeypatch.setattr(notifications_db, 'get_user_time_zone', lambda _uid: 'Asia/Ho_Chi_Minh')
+    rows = [{'id': cid, 'is_locked': cid != 'open', 'v3_recording_ids': ['r']} for cid in ('locked', 'open', 'too')]
+    monkeypatch.setattr(conversations_service.conversations_db, 'get_conversations', lambda *_a, **_k: rows)
+    asked = []
+    monkeypatch.setattr(conversations_service, 'readable_list_transcript', lambda *_a: True)
+    monkeypatch.setattr(
+        conversations_service, 'page_rows', lambda _uid, stored, kept: asked.append((stored, [r['id'] for r in kept]))
+    )
+
+    result = conversations_service.get_conversations_text(uid='test-uid')
+
+    assert asked == [(rows, ['open'])]
+    assert '2 conversations exist here but were not read: locked on the current plan' in result
+
+
 def test_search_reports_discarded_hits_without_rendering_content(monkeypatch):
     monkeypatch.setattr(notifications_db, 'get_user_time_zone', lambda _uid: 'Asia/Ho_Chi_Minh')
     monkeypatch.setattr(conversations_service, 'keyword_search_conversation_ids', lambda **_kwargs: ['discarded-1'])

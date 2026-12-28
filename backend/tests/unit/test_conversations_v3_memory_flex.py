@@ -11,6 +11,7 @@ from types import SimpleNamespace  # noqa: E402
 
 import pytest  # noqa: E402
 
+from utils.conversations import media_disclosure  # noqa: E402
 from utils.conversations.v3 import memory, pass_budget  # noqa: E402
 from utils.llm import background_flex  # noqa: E402
 
@@ -205,3 +206,23 @@ def test_external_text_extraction_waits_out_the_flex_budget_only_inside_a_scope(
     with memory.flex_scope(datetime.now(timezone.utc)):
         assert memories_llm._flex_deadline() == 60.0
     assert memories_llm._flex_deadline() is None
+
+
+def test_a_line_the_owner_deleted_beside_it_keeps_the_memories_owed(budgets):
+    """Nothing is made while the line is stored, and the stage is not over: it runs once the line is gone."""
+    row = {**_row(datetime.now(timezone.utc)), 'transcript_segments': [{'id': 'said', 'start': 0, 'end': 1}]}
+    row['v3_beside_unmarked'] = [{'conversation_id': 'gone', 'ids': ['said']}]
+    with pytest.raises(media_disclosure.CardUnreadable):
+        memory._extract('u', 'c', row)
+    assert budgets == []
+    memory._extract('u', 'c', {**row, 'transcript_segments': [{'id': 'other', 'start': 0, 'end': 1}]})
+    assert len(budgets) == 1
+
+
+def test_memories_wait_while_nobody_can_tell_what_stays(budgets, monkeypatch):
+    """A line that stays can seem deleted for a moment. The attempt fails, so the stage runs again."""
+    unsure = SimpleNamespace(holds_deleted=True, releasing=True)
+    monkeypatch.setattr(media_disclosure, 'read_card', lambda *_a, **_k: unsure)
+    with pytest.raises(media_disclosure.CardUnreadable):
+        memory._extract('u', 'c', _row(datetime.now(timezone.utc)))
+    assert budgets == []

@@ -4,6 +4,7 @@ Handles AI-powered goal suggestions, advice generation, and progress extraction.
 """
 
 from utils.generated_compute import generated_compute_allowed
+from utils.conversations.media_disclosure import without_named_lines
 
 import json
 import math
@@ -45,7 +46,7 @@ def _get_goal_context(uid: str, goal_title: str) -> Dict[str, str]:
         relevant_ids = vector_search(query=goal_title, uid=uid, k=10)
         if relevant_ids:
             relevant_convs = conversations_db.get_conversations_by_id(uid, relevant_ids)
-            for conv in [c for c in relevant_convs if not c.get('is_locked')][:5]:
+            for conv in [without_named_lines(c) for c in relevant_convs if not c.get('is_locked')][:5]:
                 conv_id = conv.get('id')
                 if conv_id and conv_id not in seen_ids:
                     seen_ids.add(conv_id)
@@ -61,7 +62,7 @@ def _get_goal_context(uid: str, goal_title: str) -> Dict[str, str]:
         recent_convs = conversations_db.get_conversations(
             uid=uid, limit=20, statuses=['completed'], include_discarded=False
         )
-        for conv in [c for c in recent_convs if not c.get('is_locked')]:
+        for conv in [without_named_lines(c) for c in recent_convs if not c.get('is_locked')]:
             conv_id = conv.get('id')
             created = conv.get('created_at')
             if conv_id and conv_id not in seen_ids:

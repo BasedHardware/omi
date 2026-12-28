@@ -41,7 +41,7 @@ import database.users as users_db
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index, speaker_assignment_access
 from database.conversation_markers import ConversationMarkersUnavailable
-from database.conversation_disclosure import disclose
+from database.conversation_disclosure import disclose, unmarked_lines
 from database.conversation_merge_policy import source_has_merge_receipt
 from database.conversation_markers import deleted_ids
 from database.conversations_v3_fence import ProcessingPersistenceFenced
@@ -128,6 +128,7 @@ from utils.conversations.mcp_transcript_search import (
 )
 from models.conversation_enums import ConversationStatus, ConversationVisibility
 from utils.conversations import media_disclosure
+from utils.conversations.outgoing import ask_again_if_unread
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.conversation_photo import ConversationPhoto
@@ -305,6 +306,7 @@ def _live_response(uid):
     row, complete = conversations_v3_live.live_window_lookup(
         uid, now=now, max_idle=v3_live.MAX_IDLE, pick=v3_live.active
     )
+    row = row and media_disclosure.without_named_lines(row)
     if row is None and v3_intake_held_out(uid):
         # Holdout (SCA-2918): an existing active window is still served; only a complete lookup proves
         # there is none, and then the owner's new captures are legacy. A capped one keeps v3.
@@ -362,6 +364,34 @@ def _heal_locked_conversations_if_eligible(uid: str, conversations: List[Dict[st
         paid_lock_recovery.heal_conversations(uid, conversations)
     except paid_lock_recovery.RecoveryUnavailable as error:
         raise _PaidLockRecoveryUnavailable() from error
+
+
+def _as_listed(row: dict[str, Any]) -> dict[str, Any]:
+    """A stored row as a list or the answer to an edit shows it."""
+    served = v3_sync_repeats.as_served(row)
+    # A line that is hidden as a repeat can be one that the row names. The title can still say it.
+    one_hidden = served is not row and media_disclosure.without_named_lines(row) is not row
+    return media_disclosure.without_named_lines(served, one_hidden=one_hidden)
+
+
+def _finish_answer(row: dict[str, Any], conversation: Conversation | None = None) -> CreateConversationResponse:
+    """What a finish request answers when it processed nothing: ``row``, or what the request made of it, unless the row
+    names a deleted line. Then it is the row without that line."""
+    shown = media_disclosure.without_named_lines(row)
+    if conversation is None or shown is not row:
+        status = conversation.status if conversation is not None else None
+        conversation = deserialize_conversation(shown)
+        conversation.status = status or conversation.status
+    return CreateConversationResponse(conversation=conversation, messages=[])
+
+
+def _finish_held_back(uid: str, row: dict[str, Any]) -> CreateConversationResponse | None:
+    """The answer while the stored lines can hold a deleted one: the row with what its page shows. Nothing may be made
+    of them. The stale recording sweep takes the recording once it is written without them. None: they hold none."""
+    card = read_card(uid, row['id'], row)
+    if not card.holds_deleted:
+        return None
+    return _finish_answer(card.view or media_disclosure.without_words(row))
 
 
 def _get_valid_conversation_by_id(
@@ -546,6 +576,7 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
                     conv_obj,
                     app_usage_attribution=AppUsageAttribution.NON_USER_REPROCESS,
                     trigger=ProcessingTrigger.FIRST_OPEN,
+                    stored_row=conversation,
                     **(
                         {'idle_first_open_at': admitted_at, 'persistence_observer': persisted.append}
                         if idle_first
@@ -972,6 +1003,9 @@ def process_in_progress_conversation(
         )
         return v3_end_title.answer(uid, cut_id, answered, live_tail, v3_manual_cuts.parse_ended_at(ended_at))
 
+    if held_back := _finish_held_back(uid, conversation):
+        return held_back
+    before_persist = media_disclosure.refuse_deleted_text(uid, conversation['id'], conversation)
     conversation = deserialize_conversation(conversation)
 
     client_projection = _accepted_client_projection(
@@ -1016,7 +1050,7 @@ def process_in_progress_conversation(
             latest_conversation,
             request.client_processing if request is not None else None,
         )
-        return CreateConversationResponse(conversation=latest_conversation, messages=[])
+        return _finish_held_back(uid, latest) or _finish_answer(latest, latest_conversation)
 
     # The admission CAS reports whether the submitted projection bound.
     # A follow-up read would race a later request's write and could strand
@@ -1042,48 +1076,58 @@ def process_in_progress_conversation(
     conversation_id = conversation.id
     geolocation = conversation.geolocation
 
-    def read_claimed_source() -> tuple[Conversation, bool]:
+    def read_claimed_source() -> tuple[dict[str, Any], Conversation, bool]:
+        nonlocal before_persist
         latest = _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
         row = deserialize_conversation(latest)
         owned = (
             row.status == ConversationStatus.processing and not row.discarded and not latest.get('finalization_job_id')
         )
-        return row, owned
+        if owned and read_card(uid, conversation_id, latest).holds_deleted:
+            raise ProcessingPersistenceFenced(media_disclosure.PIECE_DELETED)
+        before_persist = media_disclosure.refuse_deleted_text(uid, conversation_id, latest)
+        return latest, row, owned
 
     # An inline request (including BYOK) has no durable job. Keep any re-read
     # inside the rollback guard so a failure leaves Finish retryable.
-    with lifecycle_service.processing_admission_guard(uid, conversation_id), speaker_budget.path('end'):
-        if bind_report.get('source_changed'):
-            conversation, owned = read_claimed_source()
-            if not owned:
-                return CreateConversationResponse(conversation=conversation, messages=[])
-            client_projection = None  # The current row already carries any still-bound projection.
-        for attempt in range(2):
-            conversation.geolocation = geolocation
-            if request and request.calendar_meeting_context:
-                conversation.external_data = {
-                    **(conversation.external_data or {}),
-                    'calendar_meeting_context': request.calendar_meeting_context.model_dump(),
-                }
-            revision = conversation.sync_content_revision or 0
-            derived_effects_disposition = DerivedEffectsDisposition.RUN
-            conversation = process_conversation(
-                uid,
-                conversation.language,
-                conversation,
-                persistence_observer=record_persistence,
-                derived_effects_disposition_observer=record_derived_effects_disposition,
-                client_projection=client_projection,
-                trigger=ProcessingTrigger.CLIENT_FINALIZE,
-            )
-            if persisted:
-                break
-            conversation, owned = read_claimed_source()
-            if not owned or (conversation.sync_content_revision or 0) <= revision:
-                return CreateConversationResponse(conversation=conversation, messages=[])
-            if attempt:
-                raise HTTPException(status_code=503, detail='Transcript is still arriving. Please retry Finish.')
-            client_projection = None
+    try:
+        with lifecycle_service.processing_admission_guard(uid, conversation_id), speaker_budget.path('end'):
+            if bind_report.get('source_changed'):
+                latest, conversation, owned = read_claimed_source()
+                if not owned:
+                    return _finish_held_back(uid, latest) or _finish_answer(latest, conversation)
+                client_projection = None  # The current row already carries any still-bound projection.
+            for attempt in range(2):
+                conversation.geolocation = geolocation
+                if request and request.calendar_meeting_context:
+                    conversation.external_data = {
+                        **(conversation.external_data or {}),
+                        'calendar_meeting_context': request.calendar_meeting_context.model_dump(),
+                    }
+                revision = conversation.sync_content_revision or 0
+                derived_effects_disposition = DerivedEffectsDisposition.RUN
+                conversation = process_conversation(
+                    uid,
+                    conversation.language,
+                    conversation,
+                    persistence_observer=record_persistence,
+                    derived_effects_disposition_observer=record_derived_effects_disposition,
+                    before_persist=before_persist,
+                    client_projection=client_projection,
+                    trigger=ProcessingTrigger.CLIENT_FINALIZE,
+                )
+                if persisted:
+                    break
+                latest, conversation, owned = read_claimed_source()
+                if not owned or (conversation.sync_content_revision or 0) <= revision:
+                    return _finish_held_back(uid, latest) or _finish_answer(latest, conversation)
+                if attempt:
+                    raise HTTPException(status_code=503, detail='Transcript is still arriving. Please retry Finish.')
+                client_projection = None
+    except ProcessingPersistenceFenced:
+        # A piece was deleted while the model read it. The recording is in progress again.
+        latest = _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
+        return _finish_held_back(uid, latest) or _finish_answer(latest)
     # A terminal free-tier minimum persists successfully but must not fan out
     # apps/webhooks — the same decision the durable finalizer already honours
     # via derived_effects_disposition_observer (section 1.7). The conversation
@@ -1113,8 +1157,8 @@ def finalize_conversation(
     if http_request is not None:
         # A client's own finalize request (the End route's inner call passes no request and noted already).
         v3_end_requests.note(uid)
-    conversation = _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
-    conversation = deserialize_conversation(conversation)
+    row = _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
+    conversation = deserialize_conversation(row)
 
     if conversation.status != ConversationStatus.in_progress:
         # Section 1.7 (c): a later projection overwrites projection fields only.
@@ -1127,7 +1171,7 @@ def finalize_conversation(
             conversation,
             request.client_processing if request is not None else None,
         )
-        return CreateConversationResponse(conversation=conversation, messages=[])
+        return _finish_answer(row, conversation)
 
     extra_updates = {}
     if request and request.calendar_meeting_context:
@@ -1182,8 +1226,7 @@ def finalize_conversation(
         raise HTTPException(status_code=503, detail='Conversation finalization is temporarily unavailable') from error
 
     if finalization['route'] == 'noop':
-        latest = _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
-        return CreateConversationResponse(conversation=deserialize_conversation(latest), messages=[])
+        return _finish_answer(_get_valid_conversation_by_id(uid, conversation_id, allow_recording=True))
 
     # Requiring Cloud Tasks keeps REST finalization off the pusher-only route.
     # The only accepted outcomes are an enqueued task or an outbox row retained
@@ -1209,7 +1252,7 @@ def finalize_conversation(
     # The Cloud Tasks worker owns expensive processing, memory extraction, and
     # integration fanout under the persisted job lease. Returning this snapshot
     # is intentionally prompt; clients may poll the status projection below.
-    return CreateConversationResponse(conversation=conversation, messages=[])
+    return _finish_answer(row, conversation)
 
 
 @router.get(
@@ -1447,7 +1490,7 @@ def _prepare_reprocess(
                     'message': 'Audio is awaiting transcription; summary retry cannot transcribe it',
                 },
             )
-        return pending
+        return media_disclosure.without_named_lines(pending)
     try:
         cut = cut_view(uid, conversation_id, conversation)
     except HTTPException:
@@ -2047,7 +2090,10 @@ def get_conversations(
             projected = history.row(
                 historical_projection.project(
                     transcribing_hold.project(
-                        home_step.project(v3_sync_repeats.as_served(row), show_held=show_held),
+                        home_step.project(
+                            _as_listed(row),
+                            show_held=show_held,
+                        ),
                         home_list=True,
                         admission=admissions.get(row.get('id')),
                     )
@@ -2422,7 +2468,7 @@ def patch_conversation_title(conversation_id: str, title: str, uid: str = Depend
     conversations_db.update_conversation_title(uid, conversation_id, title)
     return {
         'status': 'Ok',
-        'conversation': v3_sync_repeats.as_served(_get_valid_conversation_by_id(uid, conversation_id)),
+        'conversation': _as_listed(_get_valid_conversation_by_id(uid, conversation_id)),
     }
 
 
@@ -2662,8 +2708,12 @@ def get_conversation_photos(
     tags=['conversations'],
 )
 def get_conversation_transcripts_by_models(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    _get_valid_conversation_by_id(uid, conversation_id)
-    return conversations_db.get_conversation_transcripts_by_model(uid, conversation_id)
+    conversation = _get_valid_conversation_by_id(uid, conversation_id)
+    results = conversations_db.get_conversation_transcripts_by_model(uid, conversation_id)
+    if unmarked_lines(conversation):
+        # These lines have other ids than the ones that were deleted, so nothing tells which of them to leave out.
+        return {provider: [] for provider in results}
+    return results
 
 
 _DELETE_REVISION = re.compile(
@@ -3599,7 +3649,8 @@ def _assign_manual_speaker(
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.') from error
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
-    conversation = deserialize_conversation(speaker_assignment_access.response_row(raw))
+    shown = media_disclosure.without_named_lines(speaker_assignment_access.response_row(raw))
+    conversation = deserialize_conversation(shown)
     resolved_conversation_id = raw.get('id') or conversation_id
     if excluded:
         # Live-sheet exclusions write the same ignored-voice marker the reject
@@ -3770,6 +3821,21 @@ def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
             raise HTTPException(status_code=404, detail='Conversation not found')
 
 
+def _is_shared(conversation: dict) -> bool:
+    return conversation.get('visibility') in (ConversationVisibility.shared, ConversationVisibility.public)
+
+
+def _get_conversation_to_email(uid: str, conversation_id: str) -> dict:
+    """The conversation as its shared page shows it. 404 when that leaves nothing for the mail to say."""
+    with retry_if_unreadable('conversation'), ask_again_if_unread():
+        stored = _get_conversation_to_share(uid, conversation_id)
+        _require_shareable_conversation(uid, conversation_id)
+        shown = read_card(uid, conversation_id, stored, owner=False).view
+    if not shown or shown is not stored and not share_email.has_summary(shown):
+        raise HTTPException(status_code=404, detail='Conversation not found')
+    return shown
+
+
 @router.get(
     '/v1/conversations/{conversation_id}/share-recipients',
     tags=['conversations'],
@@ -3803,8 +3869,7 @@ def send_conversation_share_email(
     makes the conversation link-visible first (same contract as copying the
     share link) so the emailed link resolves.
     """
-    conversation = _get_conversation_to_share(uid, conversation_id)
-    _require_shareable_conversation(uid, conversation_id)
+    conversation = _get_conversation_to_email(uid, conversation_id)
     requested = share_email.normalized_recipient_emails(request.recipient_emails)
     if not requested:
         raise HTTPException(status_code=400, detail='A valid recipient email is required')
@@ -3834,12 +3899,7 @@ def send_conversation_share_email(
     # conversation), and roll the publish back if the send fails so a failed
     # send cannot leave a never-shared conversation link-visible. A
     # previously-shared conversation stays shared either way.
-    was_shared = conversation.get('visibility') in (
-        ConversationVisibility.shared,
-        ConversationVisibility.public,
-        'shared',
-        'public',
-    )
+    was_shared = _is_shared(conversation)
 
     publish_token: Dict[str, Any] = {}
 
@@ -3877,8 +3937,10 @@ def send_conversation_share_email(
         # repeat a no-op. Recording it is the last step, so no failure after a
         # successful dispatch can trigger the visibility rollback (a delivered
         # email keeps a live link).
-        _require_shareable_conversation(uid, conversation_id)
-        share_email.send_summary_email(uid=uid, conversation=conversation, recipient_emails=to_dispatch)
+        shown = _get_conversation_to_email(uid, conversation_id)
+        if not _is_shared(shown):
+            raise HTTPException(status_code=409, detail='This conversation is no longer shared')
+        share_email.send_summary_email(uid=uid, conversation=shown, recipient_emails=to_dispatch)
         # Viral-loop telemetry: summary shares feed the admin K-factor. Emitted
         # only after the provider accepted, so the count is delivered shares.
         emit_posthog_event(
@@ -3949,9 +4011,7 @@ def set_conversation_starred(conversation_id: str, starred: bool, uid: str = Dep
     conversations_db.set_conversation_starred(uid, conversation_id, starred)
     return {
         "status": "Ok",
-        "conversation": transcribing_hold.project(
-            v3_sync_repeats.as_served(_get_valid_conversation_by_id(uid, conversation_id))
-        ),
+        "conversation": transcribing_hold.project(_as_listed(_get_valid_conversation_by_id(uid, conversation_id))),
     }
 
 
@@ -4092,7 +4152,7 @@ async def _search_exact_conversation_reference(
     if exact_page != 1:
         conversations = []
     if not candidates_only:
-        conversations = [transcribing_hold.project(v3_sync_repeats.as_served(row)) for row in conversations]
+        conversations = [transcribing_hold.project(_as_listed(row)) for row in conversations]
         redact_conversations_for_list(conversations)
     return {
         'items': conversations[:exact_per_page],
@@ -4174,7 +4234,9 @@ async def _browse_speaker_conversations(
             browse_results['total_pages'] = browse_page
     except paid_lock_recovery.RecoveryUnavailable as error:
         raise tag_raise_site(_PaidLockRecoveryUnavailable(), 'conversation_search_recovery_unavailable') from error
-    browse_results['items'] = [transcribing_hold.project(row) for row in browse_results['items']]
+    browse_results['items'] = [
+        transcribing_hold.project(media_disclosure.without_named_lines(row)) for row in browse_results['items']
+    ]
     redact_conversations_for_list(browse_results['items'])
     return browse_results
 
@@ -4479,8 +4541,9 @@ async def _search_conversation_page(
         and conversation_matches_date_range(conversation, start_timestamp, end_timestamp)
     ]
     conversations = [c for i, c in enumerate(conversations) if i < effective_per_page or c.get('id') in typesense_ids]
-    if not candidates_only:  # task candidates still go to the lock repair, a write
-        conversations = [v3_sync_repeats.as_served(row) for row in conversations]
+    # Task candidates still go to the lock repair, a write.
+    shown = media_disclosure.without_named_lines if candidates_only else _as_listed
+    conversations = [shown(row) for row in conversations]
     # Attach grep-style transcript snippets (start/end for seek-to-moment) before list redaction
     # clears segments on locked rows.
     if (search_request.query or '').strip():
@@ -4569,7 +4632,7 @@ def get_conversation_analytics(conversation_id: str, uid: str = Depends(auth.get
     (resolved to their name), and any remaining diarization speakers.
     """
     conversation_data = _get_valid_conversation_by_id(uid, conversation_id)
-    conversation = deserialize_conversation(conversation_data)
+    conversation = deserialize_conversation(media_disclosure.without_named_lines(conversation_data))
     person_ids = conversation.get_person_ids()
     people = users_db.get_people_by_ids(uid, person_ids) if person_ids else []
     names = {p['id']: p.get('name', '') for p in people}

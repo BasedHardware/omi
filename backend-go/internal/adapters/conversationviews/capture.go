@@ -374,7 +374,7 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 		if err != nil && !errors.Is(err, readmodel.ErrBudgetExhausted) && !errors.Is(err, readmodel.ErrUnprovable) {
 			err = raise(reasonRowprepRaises)
 		}
-		return row, ok, err
+		return disclosure.Listed(row, t.Outcome == "empty"), ok, err
 	}
 	mint := func(p readmodel.Position, branch string) string {
 		// cursor_enabled = indexed_home or strict_cursor or the lever (conversations.py:1575).

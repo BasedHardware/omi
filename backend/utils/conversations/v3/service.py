@@ -80,7 +80,7 @@ from utils.other import storage
 from models.conversation import Conversation
 from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
-from utils.conversations.v3 import adoption, silent_finish
+from utils.conversations.v3 import adoption, beside, silent_finish
 from utils.sync.custody_keep_metrics import record_custody_cohort_signal
 from utils.conversations.v3 import (
     park_observation,
@@ -2177,7 +2177,7 @@ async def reconcile(
         if on_open and existing.get(conversation_id, {}).get(policy.NATIVE_MANUAL_SETTLED):
             return 'stored'
         now = datetime.now(timezone.utc)
-        eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
+        eligible = [r for r in beside.name(recordings, existing) if policy.builder_eligible(r)]
         if not derive and not on_open:
             # Trial telemetry (SCA-6161): age of the pending rows this live pass already loaded, from
             # v3_pending_since. Same rows, no extra read. Backfill/derive and single-conversation
@@ -2665,6 +2665,7 @@ def _commit(
 
     from utils.conversations import lifecycle
 
+    beside.carry(rows, existing, retire)
     try:
         return lifecycle.commit_v3_projection(
             uid,
@@ -3068,7 +3069,9 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         **memory_args,
         **end_request,
     )
-    if notes and row.get('v3_quiet_repair'):  # The settle above armed its memories. A lost wake is redriven.
+    if (
+        notes and row.get('v3_quiet_repair') and row.get(policy.REWRITE_WAS_QUIET) is None
+    ):  # The settle above armed its memories. A lost wake is redriven.
         try:
             enqueue_memory(uid)
         except Exception as error:

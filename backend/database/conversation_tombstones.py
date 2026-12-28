@@ -1,5 +1,6 @@
 """Content-free user deletion intent, independent of hard-delete/processing rollback."""
 
+import logging
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -30,6 +31,7 @@ from database import privacy_check_metrics as metrics
 from database import live_privacy_lease
 from database import recording_cuts
 from database.privacy_negative_cache import decide
+from utils.observability.fallback import record_fallback
 
 COLLECTION = 'deleted_conversations'
 # True only if a person started the delete. Without it the voice samples taught from the conversation stay. False says
@@ -882,6 +884,18 @@ def _commit_bounded(client: Any, body: Any, *, path: str) -> None:
         metrics.DELETE_CONFLICTS.labels(path).inc(max(runs - 1, 0))
 
 
+@contextmanager
+def _neighbour_step() -> Iterator[None]:
+    """Optional work must never abort the cut or interrupt erasure after commit."""
+    try:
+        yield
+    except Exception as error:
+        logging.getLogger(__name__).warning(
+            'event=v3_beside_deletion outcome=deferred exception_type=%s', type(error).__name__
+        )
+        record_fallback(component='other', from_mode='rewrite', to_mode='hidden', reason='other', outcome='degraded')
+
+
 @cache_writer('tombstone_negative_cache')
 def record_deletion(
     uid: str,
@@ -934,10 +948,11 @@ def record_deletion(
         if owes is not None:
             owed_ref = erasure_job_ref(db, uid, conversation_id, collection=owes.collection)
 
+    beside = None
     erased_sources = frozenset({conversation_id})
 
     def body(transaction, write_recordings, *, drop_content=False):
-        nonlocal erased_sources
+        nonlocal erased_sources, beside
         row_snapshot = conversation_ref.get(transaction=transaction)
         row = row_snapshot.to_dict() or {}
         if condition is None and expected_exists and (not row_snapshot.exists or row.get('sync_merged_into')):
@@ -970,6 +985,18 @@ def record_deletion(
         recordings = (
             _plan_recordings(db, uid, conversation_id, row, cut=not held, sources=seen) if write_recordings else []
         )
+        earlier, beside, unchecked = beside, None, {}
+        if write_recordings and _is_card(row) and not held and not kept_by_merge:
+            with _neighbour_step():
+                from database.conversations_v3_beside_deletion import read_deleted, unchecked_neighbours
+
+                # Leave the obligation in the commit even if reading or marking the words fails.
+                unchecked = unchecked_neighbours(row)
+                if unchecked:
+                    gone = read_deleted(db, uid, row_snapshot, earlier)
+                    recordings = gone.marked(conversation_id, recordings, tombstone.to_dict() or {})
+                    unchecked = unchecked_neighbours(row, gone)
+                    beside = gone
         voices_too = None if source_has_merge_receipt(row) else voice_samples_too
         if not tombstone.exists:
             payload = _tombstone_payload(
@@ -981,10 +1008,11 @@ def record_deletion(
                 payload['voice_scope'] = (owes or DeleteScope.CONVERSATION).value
             if condition is not None:
                 payload['owner_delete'] = condition.receipt()
-            transaction.create(tombstone_ref, payload)
-        elif voices_too or unused:
-            added = {ERASES_VOICE_SAMPLES: voices_too, UNUSED_RECORDING: unused}
-            transaction.update(tombstone_ref, {field: True for field, value in added.items() if value})
+            transaction.create(tombstone_ref, {**payload, **unchecked})
+        else:
+            flags = {ERASES_VOICE_SAMPLES: voices_too, UNUSED_RECORDING: unused}
+            if added := {**unchecked, **{field: True for field, value in flags.items() if value}}:
+                transaction.update(tombstone_ref, added)
         if row_snapshot.exists:
             # The erasure that follows reads them there, with the sources that the row lists.
             new = set(unresolved) - set(row.get(UNRESOLVED_SOURCES) or [])
@@ -1012,6 +1040,11 @@ def record_deletion(
                 raise
             # A row at Firestore's size ceiling has no room for the flag. Its content is erased next anyway.
             uncut = _commit_delete(db, partial(body, drop_content=True), path='delete')
+    if beside is not None:
+        with _neighbour_step():
+            from database.conversations_v3_beside_deletion import clean_neighbours
+
+            clean_neighbours(db, uid, conversation_id, beside)
     if deferred is not None and conversation_id not in deferred[1]:
         deferred[1].append(conversation_id)
     # Staged chunks are siblings, including when no conversation was ever created.

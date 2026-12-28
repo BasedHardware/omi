@@ -1,6 +1,7 @@
 """Unified Review orchestration; source lifecycles retain their existing owners."""
 
 from utils.conversations.layer import read_product as read_product_conversation
+from utils.conversations.media_disclosure import without_named_lines
 from datetime import datetime, timedelta, timezone
 from typing import Sequence
 
@@ -66,6 +67,7 @@ def _speaker_item(uid: str, prompt: SpeakerTagPrompt) -> ReviewItem | None:
     conversation = read_product_conversation(conversations.get_conversation, uid, prompt.conversation_id)
     if not conversation or not conversations.is_visible_conversation(conversation):
         return None
+    conversation = without_named_lines(conversation)
     segments = conversation.get('transcript_segments') or []
     target = set(prompt.segment_ids)
     target_index = next((i for i, s in enumerate(segments) if s.get('id') in target), 0)
@@ -116,6 +118,7 @@ def _task_item(uid: str, candidate) -> ReviewItem:
         conversation = read_product_conversation(conversations.get_conversation, uid, ref.id)
         if not conversation or not conversations.is_visible_conversation(conversation):
             continue
+        conversation = without_named_lines(conversation)
         segments = conversation.get('transcript_segments') or []
         segment = next((s for s in segments if s.get('id') in (ref.transcript_segment_ids or [])), None)
         quote = one_line(segment.get('text')) if segment else None

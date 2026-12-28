@@ -70,6 +70,30 @@ def _assert_storable(value: Any, *, in_array: bool = False) -> None:
             _assert_storable(item)
 
 
+# conversations_v3_beside_deletion: the notes of the conversations beside a deleted one, without their transcript.
+_NEIGHBOUR_FIELDS = [
+    'status',
+    'started_at',
+    'finished_at',
+    'deleted',
+    'v3_process_pending',
+    'v3_recording_ids',
+    'summary_covers_through',
+    'structured',
+    'user_title',
+    'user_overview',
+    'v3_clean_of_deletions',
+    'v3_beside_unmarked',
+    'v3_claims_transferred_to',
+    'apps_results',
+    'plugins_results',
+    'live_summary',
+    'v3_live_summary',
+    'open_loop_extractions',
+    'open_loop_extractions_compressed',
+]
+# The same module: where a merge moved a conversation.
+_MOVED_FIELDS = ['deleted', 'v3_claims_transferred_to', 'sync_merged_into']
 _STT_DISPATCH_FIELDS = [
     'wipe_status',
     'deleted',
@@ -111,6 +135,33 @@ _CUT_FIELDS = [
     'v3_audio_erased',
 ]
 
+# A card is shown only after its recordings and their deletion markers were read (media_disclosure._load).
+_SOURCE_FIELDS = [
+    'id',
+    'recording',
+    'owner_uid',
+    'deleted',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+    'v3_claims_transferred_to',
+    'sync_merged_into',
+    'sync_merged_from',
+    'is_locked',
+    'claims',
+    'deleted_spans',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
+    'capture_time_trust',
+    'v3_derived',
+    'manual_end',
+    'client_device_id',
+    'device_key',
+    'capture_device_key',
+    'started_at',
+    'finished_at',
+    'early_recording_opened',
+]
+
 # An undo reads the marks of what its change names (review_change_sources.without_marked);
 # test_early_recording_undo_emulator.py proves these reads.
 _EARLY_RECORDING_FIELDS = (
@@ -118,6 +169,9 @@ _EARLY_RECORDING_FIELDS = (
     [*PAIRING_READ_FIELDS, 'conversation_id'],
     [*WITHHELD_FIELDS],
 )
+
+# What a save reads of its conversation again: which deletions beside it the row is clean of.
+_BESIDE_DELETION_FIELDS = ('v3_clean_of_deletions', 'v3_cleaned_at', 'v3_beside_unmarked')
 
 _SUPPORTED_OPERATIONS = (
     'document get/create, transaction-bound document get, transaction create/set/update/delete, bounded equality id queries, '
@@ -257,6 +311,7 @@ class StrictFirestoreDocument:
                 ['cloud_admission_grace', 'first_device_paired_at'],
                 ['deleted'],
                 ['deleted', 'discarded', 'sync_merged_into'],
+                ['deleted', 'v3_claims_transferred_to', 'sync_merged_into'],
                 ['action_item_refresh', 'structured.action_items', 'deleted', 'discarded', 'sync_relevance_user_kept'],
                 ['sync_merged_into'],
                 [
@@ -275,6 +330,10 @@ class StrictFirestoreDocument:
                 ['stripe_customer_id', 'subscription', 'stripe_renewal_state', 'subscription_promo'],
                 ['v3_recording_ids'],
                 ['claims', 'deleted_spans', 'deleted', 'is_locked'],
+                ['claims', 'deleted_spans', 'deleted', 'is_locked', 'v3_deleted_lines'],
+                ['claims', 'v3_beside_deleted_spans'],
+                ['v3_notes_beside'],
+                ['v3_beside_unchecked'],
                 ['v3_manual_end', 'deleted', 'v3_finish_requested', 'v3_finalization_finish_observed_at'],
                 [
                     'v3_process_pending',
@@ -367,6 +426,7 @@ class StrictFirestoreDocument:
                     'v3_claims_transferred_to',
                 ],
                 _CUT_FIELDS[1:],  # 'recording' is filtered out above
+                [*_BESIDE_DELETION_FIELDS],
                 ['sync_batch_session_id'],
                 [
                     'discarded',
@@ -429,6 +489,9 @@ class StrictFirestoreDocument:
                     'structured',
                 ],
                 ['started_at', 'finished_at', 'discarded', 'deleted', 'sync_merged_into'],
+                _NEIGHBOUR_FIELDS,
+                _MOVED_FIELDS,
+                [field for field in _SOURCE_FIELDS if field != 'recording'],
                 [
                     'started_at',
                     'finished_at',
@@ -496,6 +559,13 @@ class StrictFirestoreDocument:
         if self.path in self._database.rows:
             raise RuntimeError('document already exists')
         self._database.rows[self.path] = deepcopy(data)
+
+    def update(self, patch: dict[str, Any]) -> None:
+        """Whole top-level fields of an existing document."""
+        _assert_storable(patch)
+        if self.path not in self._database.rows:
+            raise RuntimeError('missing row')
+        self._database.rows[self.path].update(deepcopy(patch))
 
     def delete(self, *args: Any, **kwargs: Any) -> None:
         raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
@@ -933,8 +1003,12 @@ class StrictFirestore:
             ['folder_id'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],
+            _NEIGHBOUR_FIELDS,
+            _MOVED_FIELDS,
             ['id'],
             _CUT_FIELDS,
+            _SOURCE_FIELDS,
+            _BESIDE_DELETION_FIELDS,
             *_EARLY_RECORDING_FIELDS,
         ):
             raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')

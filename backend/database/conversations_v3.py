@@ -141,6 +141,7 @@ from database.conversations_v3_source_fence import (
 from config.firestore_read_levers import lever_enabled
 from utils.conversations import terminal_settled
 from utils.conversations.home_step import PROCESS_STARTED_FIELD
+from utils.conversations.media_disclosure import without_named_lines
 from utils.conversations.v3.budget_group import extend_budget_group, stable_budget_member
 from utils.conversations.v3 import (
     Conflict,
@@ -425,11 +426,11 @@ OVERLAP_FIELDS = ('started_at', 'finished_at', 'status', 'v3_unlocked', 'deleted
 OVERLAP_LIMIT = 32
 
 
-def overlapping(uid, left, right, *, firestore_client=None) -> list[dict] | None:
+def overlapping(uid, left, right, *, limit=OVERLAP_LIMIT, firestore_client=None) -> list[dict] | None:
     """The stored conversations whose time meets ``[left, right]``, as ``OVERLAP_FIELDS`` plus ``id``.
 
     One query of the shape ``load`` asks for a recording's neighbours, with no transcript read. None when
-    more than ``OVERLAP_LIMIT`` rows meet the range: the answer is then not known to be complete. For
+    more than ``limit`` rows meet the range: the answer is then not known to be complete. For
     utils/conversations/v3/end_record.py, which must judge an End against the store and not only against
     the rows its pass happened to load.
     """
@@ -440,10 +441,10 @@ def overlapping(uid, left, right, *, firestore_client=None) -> list[dict] | None
         .where(filter=FieldFilter('finished_at', '>=', left))
         .where(filter=FieldFilter('started_at', '<=', right))
         .select(OVERLAP_FIELDS)
-        .limit(OVERLAP_LIMIT + 1)
+        .limit(limit + 1)
         .stream()
     )
-    if len(snapshots) > OVERLAP_LIMIT:
+    if len(snapshots) > limit:
         return None
     return [{**(doc.to_dict() or {}), 'id': doc.id} for doc in snapshots]
 
@@ -4108,6 +4109,9 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
     Sync can move a card's speech to another recording after the caller read the card, so the
     recordings of the stored row count too. The merged card then lists them, for its own delete.
     """
+    from database.conversation_disclosure import MARKS_BESIDE
+    from database.conversations_v3_beside_deletion import merged_marks  # it imports this module
+
     client = firestore_client or get_firestore_client()
     coll = user_conversations(client, uid)
     listed = {rid for row in sources for rid in row.get('v3_recording_ids') or []}
@@ -4134,6 +4138,16 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
             row = snapshot.to_dict() or {}
             if row.get('deleted'):
                 raise Conflict('merge_recording_unavailable')
+        stored_rows = {cid: snap.to_dict() or {} for cid, snap in source_rows}
+        # A resumed merge took some over before. They can lack what the target was cleaned of since.
+        parts = [
+            {**row, **{key: stored_rows[row['id']].get(key) for key in MARKS_BESIDE}}
+            for row in sources
+            if stored_rows[row['id']].get('v3_claims_transferred_to') != target['id']
+        ]
+        markers = client.collection('users').document(uid).collection('deleted_conversations')
+        merged = {**target_row, 'id': target['id']}
+        marks = merged_marks(tx, uid, markers, merged, parts, {rid: snap.to_dict() or {} for rid, snap in records})
         held = set()
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}
@@ -4149,13 +4163,19 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
             unblocked = recording_cuts.lift_blocks(row, source_ids)
             tx.update(coll.document(rid), {'claims': unique_claims(claims), **unblocked})
         named = target_row.get('v3_recording_ids') or []
-        if unlisted := held - set(named):
-            tx.update(target_ref, {'v3_recording_ids': [*named, *sorted(unlisted)]})
+        unlisted = held - set(named)
+        listing: dict[str, Any] = {'v3_recording_ids': [*named, *sorted(unlisted)]} if unlisted else {}
+        for field in MARKS_BESIDE:
+            if field in marks:
+                listing[field] = marks[field]
+        if listing:
+            tx.update(target_ref, listing)
         for cid, snapshot in source_rows:
             if snapshot.exists:
                 tx.update(coll.document(cid), {'v3_claims_transferred_to': target['id']})
 
-    transfer(client.transaction())
+    # A source is taken as it is stored when the merge is resumed: its transcript can lie outside the row.
+    transcript_pointer.run_preloaded_transactional(client, transfer)
 
 
 def outline_attempt(uid, token, fingerprint, source_ids=(), *, key='builder', preemptible=False, firestore_client=None):
@@ -4258,8 +4278,13 @@ def update_early_name(uid, cid, wake, *, attempt=None, result=None, refund=False
                 return {}
 
         if attempt is None:
-            decoded = decode_row(uid, snapshot)
-            transcript, words = policy.name_input((decoded or {}).get('transcript_segments') or [])
+            decoded = decode_row(uid, snapshot) or {}
+            if without_named_lines(decoded) is not decoded:
+                # It can still hold a deleted line. The pass that takes the line out plans the next wake.
+                state['after'] = state.pop('wake')[1]
+                tx.update(ref, {policy.EARLY_NAME: state})
+                return {}
+            transcript, words = policy.name_input(decoded.get('transcript_segments') or [])
             if words < policy.MIN_TASK_WORDS:
                 return {}
             state.pop('wake')

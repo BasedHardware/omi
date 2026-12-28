@@ -20,6 +20,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 var (
@@ -36,6 +37,12 @@ const (
 	conversations = "conversations"
 	markers       = "deleted_conversations"
 	maxMergeHops  = 16
+
+	// Marks a deletion leaves on the card beside it (database/conversation_disclosure.py CLEAN_OF and UNMARKED):
+	// the deletions whose words are in none of its text, and when repeated deleted lines were said that a later
+	// pass can bring back.
+	cleanOf  = "v3_clean_of_deletions"
+	unmarked = playback.Unmarked
 )
 
 // sourceFields is media_disclosure._SOURCE_FIELDS: a recording's transcript is never read here.
@@ -94,7 +101,7 @@ func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, er
 	raw := row["v3_recording_ids"]
 	list, isList := raw.([]any)
 	if raw == nil || isList && len(list) == 0 {
-		return row, false, nil
+		return unrecorded(row)
 	}
 	cid, _ := validID(row["id"])
 	ids := make([]string, 0, len(list))
@@ -110,7 +117,7 @@ func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, er
 	if len(ids) == 0 {
 		return nil, false, ErrHidden // not a list
 	}
-	claims, err := c.gather(cid, ids)
+	claims, err := c.gather(cid, ids, row)
 	if err != nil {
 		return nil, false, err
 	}
@@ -121,13 +128,40 @@ func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, er
 	return claims.project(row)
 }
 
+// unrecorded is project_card over a card without recordings. It is its own authority: only the lines it names itself are
+// taken from it. An id needs no clock for that.
+func unrecorded(row readmodel.Row) (readmodel.Row, bool, error) {
+	var own claims
+	own.leaveOut(row[unmarked])
+	rest, named := own.without(row)
+	switch {
+	case len(own.removed) == 0 && !named:
+		return row, false, nil
+	case len(own.removed) == 0:
+		card, err := shorter(row, as[[]any](rest["transcript_segments"]))
+		if at, dated := instant(row["updated_at"]); err == nil && dated {
+			card["updated_at"] = at
+		}
+		return card, true, err
+	}
+	card, err := interval(row["started_at"], row["finished_at"])
+	if err != nil {
+		return nil, false, err
+	}
+	if !named && !slices.ContainsFunc(own.removed, func(w window) bool { return reaches(row, card, w, true) }) {
+		return row, false, nil
+	}
+	own.allowed = []window{card}
+	return own.project(row)
+}
+
 // gather reads the card's recordings, then the deletion marker of every other card that claims
 // part of one.
-func (c *Cards) gather(cid string, ids []string) (*claims, error) {
+func (c *Cards) gather(cid string, ids []string, row readmodel.Row) (*claims, error) {
 	if err := c.load(ids); err != nil {
 		return nil, err
 	}
-	out := &claims{others: map[string][]map[string]any{}}
+	out := &claims{others: map[string][]map[string]any{}, cleanOf: as[[]any](row[cleanOf])}
 	for _, id := range ids {
 		src, blocked, err := c.resolve(id)
 		if err != nil {
@@ -137,6 +171,7 @@ func (c *Cards) gather(cid string, ids []string) (*claims, error) {
 			return nil, err
 		}
 	}
+	out.leaveOut(row[unmarked])
 	if len(out.others) == 0 {
 		return out, nil
 	}

@@ -78,6 +78,7 @@ type attentionConversation struct {
 		Title    *string `firestore:"title"`
 		Overview string  `firestore:"overview"`
 	} `firestore:"structured"`
+	Unmarked any `firestore:"v3_beside_unmarked"`
 }
 
 // ListAttention rechecks the conversation and Python retry claim before reconciling each row.
@@ -194,6 +195,10 @@ func (s *Store) projectAttention(tx *docstore.Tx, owner string, fields map[strin
 	row.Title = conversation.UserTitle
 	if row.Title == nil || *row.Title == "" {
 		row.Title = conversation.Structured.Title
+	}
+	// Written while the conversation still held lines that were deleted since, a title can quote one.
+	if playback.NamesDeletedLines(playback.Doc{playback.Unmarked: conversation.Unmarked}) {
+		row.Title = nil
 	}
 	item, changes := s.applyAttentionState(row, claim, now, hideAged)
 	return item, changes, nil

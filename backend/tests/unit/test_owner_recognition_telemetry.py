@@ -652,7 +652,7 @@ def _stub_sync_enrichment(monkeypatch, store):
     monkeypatch.setattr(module.users_db, 'get_user_speaker_embedding', lambda _uid: [0.2, 0.3])
 
 
-def test_sync_intake_then_first_enrichment_counts_once(monkeypatch):
+def test_sync_intake_then_first_enrichment_counts_once(monkeypatch, nothing_deleted_meanwhile):
     store = StrictFirestore()
     lifecycle, pipeline = _wire_sync_store(monkeypatch, store)
     _stub_sync_enrichment(monkeypatch, store)
@@ -679,7 +679,7 @@ def test_sync_intake_then_first_enrichment_counts_once(monkeypatch):
     assert _conversation_total() == pytest.approx(before + 1)
 
 
-def test_promoted_sync_fragment_counts_once(monkeypatch):
+def test_promoted_sync_fragment_counts_once(monkeypatch, nothing_deleted_meanwhile):
     # The promotion metric covers the legacy fragment-discard rollback.
     monkeypatch.setenv('CONVERSATION_OCCASION_RELEVANCE_ENABLED', 'false')
     store = StrictFirestore()

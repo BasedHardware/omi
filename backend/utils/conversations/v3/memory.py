@@ -38,6 +38,7 @@ from models.conversation import Conversation
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import funded_processing
+from utils.conversations.media_disclosure import CardUnreadable, text_is_whole
 from utils.conversations.process_conversation import extract_memories
 from utils.conversations.v3 import handoff, metrics, pass_budget, triggers
 from utils.executors import db_executor, postprocess_executor, run_blocking
@@ -70,6 +71,9 @@ def _extract(uid, cid, row):
     if is_pre_pairing_quarantined(row) or historical_tier.is_historical(row):
         return
     writers.require_memory_source_active(uid, cid)
+    if not text_is_whole(uid, cid, row):
+        # Still owed: a later attempt finds the lines without the deleted ones and makes the memories.
+        raise CardUnreadable
     conversation = Conversation(**row)
     effect_source = ConversationEffectSource(
         cid, conversation.sync_content_revision, conversation.finalization_owner_epoch

@@ -1,5 +1,6 @@
 """Canonical action-item contracts and legacy compatibility projections."""
 
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Optional
@@ -44,6 +45,21 @@ class EvidenceKind(str, Enum):
     chat_message = "chat_message"
     local_screen = "local_screen"
     external = "external"
+
+
+# What ``source_conversations`` reads beyond ``conversation_id``. The lean task lists leave both out.
+TASK_SOURCE_FIELDS = ('provenance', 'source_conversation_ids')
+
+
+def source_conversations(task: Mapping[str, Any]) -> set[str]:
+    """Every conversation a stored task came from. A task accepted from a suggestion names it only in ``provenance``."""
+    evidence = [ref for ref in task.get('provenance') or [] if isinstance(ref, Mapping)]
+    named = [
+        task.get('conversation_id'),
+        *(task.get('source_conversation_ids') or []),
+        *(ref.get('id') for ref in evidence if ref.get('kind') == EvidenceKind.conversation),
+    ]
+    return {cid for cid in named if isinstance(cid, str) and cid}
 
 
 class EvidenceScope(str, Enum):

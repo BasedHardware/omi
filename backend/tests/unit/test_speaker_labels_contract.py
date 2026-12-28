@@ -239,6 +239,17 @@ def test_reject_route_records_and_retires_markers_through_the_shared_helpers(cli
     assert retired == [(UID, 'c1', 3)]
 
 
+def test_reject_route_leaves_a_deleted_line_out_of_its_answer(client):
+    store = conversations_db.get_firestore_client()
+    path = _seed_conversation(store)
+    row = store.rows[path]
+    row['transcript_segments'].append({**row['transcript_segments'][0], 'id': 's2', 'text': 'Radio'})
+    row.update(structured={'title': 'TV', 'overview': 'TV'}, v3_beside_unmarked=[{'ids': ['s1']}])
+    response = client.post('/v1/conversations/c1/speakers/3/reject', json={'kind': 'not_me'})
+    assert response.status_code == 200
+    assert 'Radio' in response.text and 'TV' not in response.text
+
+
 def test_reject_route_marker_persistence_failure_fails_open(client, monkeypatch):
     """A post-commit marker failure must not surface a committed rejection as failed."""
     from utils import ignored_voice_markers as markers_module

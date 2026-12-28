@@ -18,6 +18,7 @@ from config.llm_spend import pinecone_enabled
 from database.auth import get_user_name
 from models.other import Person
 from utils.conversations import history_gate
+from utils.conversations.chat_cards import page_rows
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.mcp_transcript_search import (
     ChatTranscriptSearch,
@@ -118,7 +119,8 @@ def _scoped_conversation_fetch(
                 f"Scoped conversation {conversation_id} is outside the active chat timeframe. "
                 "Ask the user to clear or widen the timeframe, or pick that conversation alone."
             )
-    return [conv], None
+    shown = page_rows(uid, convs, [conv])
+    return shown, None if shown else none_found('conversations', f"for scoped conversation {conversation_id}")
 
 
 # A wide date range ("analyze my last 30 days") can match hundreds of conversations. Feeding all of
@@ -431,17 +433,19 @@ def get_conversations_tool(
             )
 
         # Count withholding metadata, then discard rows before deserialization or rendering.
+        stored = conversations_data or []
         if conversations_data:
             conversations_data = history_gate.apply(uid, conversations_data)
             locked_count = sum(1 for conversation in conversations_data if conversation.get('is_locked', False))
             conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
+
+        # Bound how many conversations are formatted for the chat model so a wide date range cannot
+        # flood its context and freeze it (#4927). Newest-first, so this keeps the most recent.
+        conversations_data, total_found, results_truncated = _cap_conversations_for_llm(conversations_data or [])
+        conversations_data = page_rows(uid, stored, conversations_data)
     except Exception as e:
         logger.error("❌ Unexpected error retrieving conversations: %s", type(e).__name__, exc_info=True)
         return "An unexpected error occurred while fetching conversations. Please try again later."
-
-    # Bound how many conversations are formatted for the chat model so a wide date range cannot
-    # flood its context and freeze it (#4927). Newest-first, so this keeps the most recent.
-    conversations_data, total_found, results_truncated = _cap_conversations_for_llm(conversations_data or [])
 
     logger.info(
         f"📊 get_conversations_tool - found {total_found} conversations"
@@ -763,8 +767,8 @@ def search_conversations_tool(
             conversation_ids = [str(scoped_id)]
         elif exact_conversation_id:
             conversation_ids = [exact_conversation_id]
-            conversations_data = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
-            conversations_data = history.rows(conversations_data)
+            stored = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
+            conversations_data = history.rows(stored)
             conversations_data = [
                 c for c in conversations_data if conversation_matches_date_range(c, starts_at, ends_at)
             ]
@@ -775,6 +779,7 @@ def search_conversations_tool(
             conversations_data = [
                 c for c in conversations_data if not c.get('is_locked', False) and not c.get('discarded', False)
             ]
+            conversations_data = page_rows(uid, stored, conversations_data)
             if not conversations_data:
                 record_path('firestore', 0)
                 message = none_found(
@@ -867,6 +872,7 @@ def search_conversations_tool(
         if not scoped_id and not exact_conversation_id:
             active_path = 'firestore'
             conversations_data = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
+            stored = conversations_data
             record_path('firestore', len(conversations_data))
             if not conversations_data:
                 date_scope = f" in {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
@@ -886,6 +892,7 @@ def search_conversations_tool(
             conversations_data = [
                 c for c in conversations_data if not c.get('is_locked', False) and not c.get('discarded', False)
             ]
+            conversations_data = page_rows(uid, stored, conversations_data)
             if not conversations_data:
                 date_scope = f" in {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
                 msg = none_found('conversations', f"matching query {query!r}{date_scope}")

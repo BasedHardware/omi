@@ -180,6 +180,7 @@ func TestJournalChangesEmptyAndDeletionFence(t *testing.T) {
 
 func TestJournalChangesDecodesEnvelopeAndRefusesCorruptLookahead(t *testing.T) {
 	b := openJournal(t)
+	b.seed(t, "users/"+journalOwner+"/conversations/synthetic", map[string]any{"title": "Demo"})
 	const id = "opaque-🎷"
 	codec := crypt.New(journalTestSecret())
 	sealed, err := codec.Seal(journalOwner, []byte(`{
@@ -191,7 +192,7 @@ func TestJournalChangesDecodesEnvelopeAndRefusesCorruptLookahead(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.row(t, journalOwner, id, b.now, map[string]any{"change": map[string]any{"review_encrypted_v1": sealed}})
-	page, err := b.page(t, "", 4)
+	page, err := b.page(t, "", 5)
 	assertJournalPage(t, page, err, []string{id}, "")
 	got := page.Changes[0]
 	if got.CreatedAt != "2026-12-11T07:00:00.000123Z" || got.Diff == nil ||
@@ -242,6 +243,7 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 	b.seed(t, "users/"+journalOwner+"/deleted_conversations/merged", map[string]any{"sync_merged_into": "live"})
 	b.seed(t, "users/"+journalOwner+"/deleted_conversations/only-memory", map[string]any{"deleted_at": b.now})
 	b.seed(t, "users/uid-test-foreign/deleted_conversations/live", map[string]any{"deleted_at": b.now})
+	b.seed(t, "users/"+journalOwner+"/conversations/live", map[string]any{"title": "Demo"})
 	refs := func(kind string, ids ...string) map[string]any {
 		var out []any
 		for _, id := range ids {
@@ -312,8 +314,9 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 		b.row(t, journalOwner, row.id, b.now.Add(-time.Duration(i)*time.Minute), row.fields)
 	}
 	b.seed(t, "users/"+journalOwner+"/action_items/deleted", map[string]any{"conversation_id": "live"})
-	// The journal rows, the account marker, one task, one marker per distinct conversation, and the marks of those left.
-	page, err := b.page(t, "", int64(len(rows)+1+1+4+1))
+	// The journal rows, the account marker, one task, one marker per distinct conversation, the marks of those left and the open
+	// comparisons.
+	page, err := b.page(t, "", int64(len(rows)+1+1+4+1+1))
 	assertJournalPage(t, page, err, []string{
 		"ref-live", "ref-task", "edit-live", "edit-task", "transcript-live", "cleanup-live",
 		"rewrite-mixed", "rewrite-source-live", "rewrite-other-source", "rewrite-no-source", "merge-mixed", "no-source",

@@ -8,8 +8,10 @@ from typing import Any, Dict, List
 import database.action_items as action_items_db
 from config.llm_spend import pinecone_enabled
 from database.action_item_dedup import probe_recent_dedup_ids, read_dedup_probe_items
+from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 from database.pinecone_provider_errors import ActionItemQueryThrottled
 from database.vector_db import find_similar_action_items
+from models.action_item import TASK_SOURCE_FIELDS, source_conversations
 from utils.observability.fallback import record_fallback
 from utils.retrieval.token_overlap import rank_by_overlap
 
@@ -43,6 +45,39 @@ def _eligible(item: dict[str, Any], excluded: set[str], cutoff: datetime) -> boo
     )
 
 
+def _of_living(uid: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``items`` without the tasks of a deleted conversation: such a task can stay, but no new notes are written from it.
+
+    Without a readable deletion marker none is used.
+    """
+    sources = [source_conversations(item) for item in items]
+    try:
+        gone = deleted_ids(uid, {cid for named in sources for cid in named})
+    except ConversationMarkersUnavailable:
+        record_fallback(
+            component='conversation_notes',
+            from_mode='deletion_markers',
+            to_mode='none',
+            reason='unavailable',
+            outcome='degraded',
+        )
+        return []
+    return [item for item, named in zip(items, sources) if named.isdisjoint(gone)]
+
+
+def living_tasks(uid: str, ids: list[str]) -> set[str]:
+    """Those of ``ids`` that a notes pass may read."""
+    return {item['id'] for item in _of_living(uid, action_items_db.get_action_items_by_ids(uid, ids))} if ids else set()
+
+
+def open_tasks_of(uid: str, conversation_id: str, limit: int) -> list[dict[str, Any]]:
+    """Open tasks of a past conversation that a notes pass may read. A deleted one may have reworded any of them."""
+    items = action_items_db.get_action_items(
+        uid, conversation_id=conversation_id, completed=False, limit=limit, extra_fields=TASK_SOURCE_FIELDS
+    )
+    return _of_living(uid, items or [])
+
+
 def _mentioned_tasks(uid: str, ids: list[str], query: str, excluded: set[str]) -> list[dict[str, Any]]:
     # Only pass a complete phrase actually present in the transcript. Arbitrary
     # recent tasks could suppress a new task during deterministic notes repair.
@@ -60,8 +95,8 @@ def _mentioned_tasks(uid: str, ids: list[str], query: str, excluded: set[str]) -
             continue
         words = re.findall(r'\w+', description.casefold())
         if len(words) >= 2 and ' ' + ' '.join(words) + ' ' in transcript:
-            matches.append({'description': description})
-    return matches
+            matches.append(item)
+    return [{'description': item['description']} for item in _of_living(uid, matches)]
 
 
 def _lexically_related_tasks(uid: str, query: str, excluded: set[str]) -> list[dict[str, Any]]:
@@ -70,7 +105,11 @@ def _lexically_related_tasks(uid: str, query: str, excluded: set[str]) -> list[d
     # created_at >= cutoff gives the indexed newest-first order; legacy rows without
     # `completed` are harvested and completed rows are dropped by _eligible.
     items = action_items_db.get_action_items(
-        uid, start_date=cutoff, limit=_LEXICAL_DEDUP_SCAN, probe_filtered_legacy=True
+        uid,
+        start_date=cutoff,
+        limit=_LEXICAL_DEDUP_SCAN,
+        probe_filtered_legacy=True,
+        extra_fields=TASK_SOURCE_FIELDS,
     )
     eligible = [
         item
@@ -89,7 +128,7 @@ def _lexically_related_tasks(uid: str, query: str, excluded: set[str]) -> list[d
         min_shared=2,
         coverage='row',
     )
-    return [item for item, _score in ranked]
+    return _of_living(uid, [item for item, _score in ranked])
 
 
 def fetch_dedup_candidates_for_query(uid: str, query: str, conversation: Any = None) -> List[Dict[str, Any]]:
@@ -139,7 +178,7 @@ def fetch_dedup_candidates_for_query(uid: str, query: str, conversation: Any = N
         items = action_items_db.get_action_items_by_ids(uid, [s['action_item_id'] for s in similar])
         cutoff = datetime.now(timezone.utc) - timedelta(days=7)
 
-        eligible = [item for item in items if _eligible(item, excluded_conversation_ids, cutoff)]
+        eligible = _of_living(uid, [item for item in items if _eligible(item, excluded_conversation_ids, cutoff)])
 
         logger.info(
             f'dedup_candidates uid={uid} similar={len(similar)} '

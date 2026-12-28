@@ -49,6 +49,7 @@ from utils.memory.retraction_scope import (
 )
 from utils.stt.speaker_identity import ConversationSpeakerIdAllocator, OMI_SPEAKER_ID_SENTINEL
 from utils.conversations.datetime_utils import coerce_utc_datetime
+from utils.conversations.media_disclosure import refuse_deleted_row, without_named_lines
 from utils.conversations.merge_skipped_audio import (
     SkippedAudioNotCovered,
     require_skipped_audio_covered,
@@ -149,6 +150,11 @@ def _normalize_conversation_timestamps(conversations: List[Dict]) -> List[Dict]:
     return normalized
 
 
+def _holds_named_lines(conversations: List[Dict]) -> bool:
+    """A source whose lines a deletion beside it names. The merged row would hold them without that note."""
+    return any(without_named_lines(conv) is not conv for conv in conversations)
+
+
 def validate_merge_compatibility(
     conversations: List[Dict],
 ) -> Tuple[bool, Optional[str], Optional[str]]:
@@ -193,6 +199,9 @@ def validate_merge_compatibility(
 
     if any(source_has_merge_receipt(conv) for conv in conversations):
         return False, "A conversation is already incorporated into a merged result.", None
+
+    if _holds_named_lines(conversations):
+        return False, "A conversation is still being updated. Try again in a few minutes.", None
 
     # Check none are locked
     for conv in conversations:
@@ -314,10 +323,25 @@ def perform_merge_async(
             checkpoint() if merge_job_id else _handle_merge_failure(uid, conversation_ids)
             return
 
+        if _holds_named_lines(conversations):
+            logger.error("Merge aborted: a source holds lines its owner deleted")
+            checkpoint() if merge_job_id else _handle_merge_failure(uid, conversation_ids)
+            return
+
         if any(source_has_merge_receipt(conv) for conv in conversations):
             logger.error(f"Merge aborted: a source was already incorporated into another target uid={uid}")
             checkpoint() if merge_job_id else _handle_merge_failure(uid, conversation_ids)
             return
+
+        as_read = list(conversations)
+
+        def sources_still_whole(_merged: Any = None) -> None:
+            """Raises when something was deleted from a source since it was read. Its words must not outlive it here."""
+            for conv in as_read:
+                now = read_product_conversation(conversations_db.get_conversation, uid, conv["id"])
+                if not now or now.get("deleted"):
+                    raise RuntimeError('a source was deleted while it was merged')
+                refuse_deleted_row(uid, conv["id"], conv, now)
 
         # Normalise timestamp fields once so the sort key, max() reducer,
         # .isoformat() metadata, and _merge_transcript_segments arithmetic
@@ -507,6 +531,7 @@ def perform_merge_async(
         if reprocess or new_conversation.manual_end:
             # A failure here raises: the rollback removes this record and gives the sources back.
             making_summary = True
+            sources_still_whole()
             with lifecycle_service.processing_admission_guard(uid, new_conversation_id, rollback_on_failure=False):
                 processed_conversation = process_conversation(
                     uid,
@@ -514,6 +539,7 @@ def perform_merge_async(
                     new_conversation,
                     trigger=ProcessingTrigger.MERGE,
                     when_permanent=held_effects.append,
+                    before_persist=sources_still_whole,
                 )
             making_summary = False
         else:
@@ -527,6 +553,7 @@ def perform_merge_async(
             for cid, paths in packs_before_copy.items()
         ):
             raise RuntimeError('source audio arrived after the merge copied it')
+        sources_still_whole()
         checkpoint('source_retraction')
         if transfer(
             uid,

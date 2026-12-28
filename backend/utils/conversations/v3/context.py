@@ -19,11 +19,16 @@ from utils.observability.fallback import record_fallback
 logger = logging.getLogger(__name__)
 SUMMARY_TOKENS = 2000
 OUTLINE_TOKENS = 320
+# The profile, 20 people, 32 titles, and for those titles one probe and 32 checks for a deletion marker.
+MAX_DOCUMENTS = 86
 CONTEXT_VERSION = 'v3-personal-context-1'
 
 
 def summary(uid, conversation, language, tz):
     member = conversation.model_dump(mode='python')
+    if getattr(conversation, 'v3_quiet_repair', False) is True:
+        # Written again: what was once taken from this conversation may come from lines it has lost since.
+        member[composer_context.OWN_BACKGROUND_WITHHELD] = True
     profile, memories = composer_context.gather(uid, [member], owner='', language=language, timezone=tz)
     # gather may prefix deterministic background sections. Keep the ranked
     # memory list first so that those optional sections cannot consume its cap.
@@ -42,7 +47,7 @@ def summary(uid, conversation, language, tz):
 
 
 def outline_sources(uid, groups):
-    """One second and at most 53 documents per reconcile, no queued work.
+    """One second and at most 86 documents per reconcile, no queued work.
 
     Reads run in order profile, people, titles. When the budget runs out part way, the sources already read
     are kept (SCA-8153): the outline loses only what did not arrive, not the whole background."""
@@ -57,7 +62,7 @@ def outline_sources(uid, groups):
     def load():
         stage = 'profile'
         try:
-            budget = ListReadBudget(deadline_monotonic=deadline, max_documents=53, strict_documents=True)
+            budget = ListReadBudget(deadline_monotonic=deadline, max_documents=MAX_DOCUMENTS, strict_documents=True)
             profile = sources.profile(uid, budget)
             loaded['profile'] = profile
             stage = 'people'

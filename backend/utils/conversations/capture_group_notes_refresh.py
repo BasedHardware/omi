@@ -225,6 +225,7 @@ def refresh_primary_notes(uid: str, conversation_id: str) -> bool:
             persistence_observer=lambda owned: persisted.__setitem__('owned', owned),
             defer_derived_effects=True,
             capture_group_refresh_fence=(group_id, revision, reservation['id']),
+            stored_row=full_row,
         )
         if persisted['owned']:
             attention_db.finish(uid, operation, 'succeeded')

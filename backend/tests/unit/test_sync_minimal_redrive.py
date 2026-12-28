@@ -9,12 +9,16 @@ import pytest
 from google.cloud import firestore
 
 from database import conversations as conversations_db
+from database.conversation_disclosure import UNMARKED
+from database.conversations_v3_fence import ProcessingPersistenceFenced
 from utils import byok
+from utils.conversations import media_disclosure
 from utils.llm import clients as llm_clients
 from utils.stt.outcomes import TranscriptionFailure, sync_failure_from_exception
 from utils.sync import minimal_redrive, legacy_segment_core as pipeline
 
 PARAKEET = ('parakeet', 'multi', 'parakeet')
+NAMED = [{'conversation_id': 'gone', 'ids': ['s']}]
 BASE = datetime(2026, 10, 16, 12, 0, tzinfo=timezone.utc)
 
 
@@ -159,6 +163,9 @@ def _finalize_fixture(monkeypatch, rows, reply='{"title": "Lunch plans", "overvi
     llm.invoke = Mock(side_effect=reply) if isinstance(reply, Exception) else Mock(return_value=Mock(content=reply))
     get_llm = Mock(return_value=llm)
     monkeypatch.setattr(llm_clients, 'get_llm', get_llm)
+    # The marks beside the stored row, read again before the save.
+    now = lambda refs, **_: [Mock(exists=True, to_dict=lambda: rows.get('marks_now', {}))]
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: MagicMock(get_all=now))
     return persist, llm, get_llm
 
 
@@ -197,6 +204,16 @@ def test_new_row_gets_exactly_one_cheap_llm_call_and_lifecycle_persist(monkeypat
     assert '_merged' not in response
 
 
+def test_a_title_made_from_a_line_deleted_meanwhile_is_not_saved(monkeypatch):
+    lines = [{'id': 's', 'text': 'x'}]
+    rows = {'new': _stored('new', transcript_segments=lines), 'marks_now': {UNMARKED: NAMED}}
+    persist, llm, _ = _finalize_fixture(monkeypatch, rows)
+    with pytest.raises(ProcessingPersistenceFenced):
+        minimal_redrive.finalize('uid-1', {'new_memories': {'new'}, 'updated_memories': set()})
+    llm.invoke.assert_called_once()
+    persist.assert_not_called()
+
+
 def test_updated_rows_get_zero_llm_calls_and_no_writes(monkeypatch):
     persist, llm, _ = _finalize_fixture(monkeypatch, {'old': _stored('old')})
     minimal_redrive.finalize('uid-1', {'new_memories': set(), 'updated_memories': {'old'}, '_merged': {'old': 'en'}})
@@ -210,6 +227,8 @@ def test_updated_rows_get_zero_llm_calls_and_no_writes(monkeypatch):
         _stored('new', structured={'title': 'Done', 'overview': 'Already titled.'}),
         _stored('new', deleted=True),
         _stored('new', discarded=True, sync_relevance='review'),
+        # The title would be made from a line that was deleted beside it.
+        _stored('new', transcript_segments=[{'id': 's', 'text': 'x'}], **{UNMARKED: NAMED}),
         None,
     ],
 )

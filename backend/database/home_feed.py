@@ -24,6 +24,7 @@ from database.account_deletion_policy import account_deletion_marker_blocks_acce
 from utils.conversations import transcribing_hold
 from utils.conversations.fragment_visibility import SETTLING_FIELDS, is_relevance_discarded
 from utils.conversations.home_titles import SUMMARY_DEBT_FIELDS, display_title
+from database.conversation_disclosure import UNMARKED, unmarked_lines
 from database.home_feed_writer import CONTROL, SCHEMA
 from database.home_feed_queries import CONVERSATIONS
 from utils.encryption import ENCRYPTION_SECRET
@@ -56,6 +57,7 @@ FEED_FIELDS = [
     'home_finished_at',
     'home_started_at',
     'created_at',
+    UNMARKED,
 ]
 CONVERSATION_FIELDS = [
     'v3_derived',
@@ -426,6 +428,8 @@ def feed(
         if display is None or row.get('home_projection_schema') != SCHEMA:
             raise PreparationRequired('home_feed_preparation_required')
         locked = bool(row.get('home_is_locked'))
+        # The card may hold lines that its owner deleted, and only its page can tell which.
+        withheld = locked or bool(unmarked_lines(row))
         # Compact reads never fetch transcripts. The first stored landing or
         # a verified notes write clears END_RECORD and replaces the old card.
         status = row.get('home_status') or 'completed'
@@ -458,9 +462,9 @@ def feed(
             'created_at': row.get('created_at'),
             'started_at': row.get('home_started_at'),
             'finished_at': row.get('home_finished_at'),
-            'title': '' if locked else title,
-            'emoji': '' if locked else display.get('emoji', ''),
-            'preview': '' if locked else display.get('preview', ''),
+            'title': '' if withheld else title,
+            'emoji': '' if withheld else display.get('emoji', ''),
+            'preview': '' if withheld else display.get('preview', ''),
             'status': status,
             'home_step': step,
             'starred': bool(row.get('home_starred')),
@@ -468,7 +472,7 @@ def feed(
             'has_tasks': not waiting and bool(row.get('home_has_tasks')),
             'member_count': row.get('home_member_count', 1),
             'sources': row.get('home_sources') or [],
-            'summary_available': bool(display.get('summary_available')) and not locked,
+            'summary_available': bool(display.get('summary_available')) and not withheld,
             'revision': row['home_display_version'],
         }
 

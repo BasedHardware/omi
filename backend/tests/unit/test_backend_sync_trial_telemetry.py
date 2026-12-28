@@ -192,7 +192,7 @@ def test_live_pending_age_has_no_identity_labels():
 
 def test_reconcile_observes_pending_age_after_the_live_load_only():
     source = inspect.getsource(inspect.unwrap(v3_service.reconcile))
-    load = source.index('eligible = [r for r in recordings.values() if policy.builder_eligible(r)]')
+    load = source.index('eligible = [r for r in beside.name(recordings, existing) if policy.builder_eligible(r)]')
     observe = source.index('observe_live_pending_age(eligible, now)')
     assert observe > load
     assert 'if not derive and not on_open:' in source[load:observe]

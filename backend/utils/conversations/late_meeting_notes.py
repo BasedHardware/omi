@@ -10,6 +10,7 @@ from database._client import get_firestore_client
 from database.notes_identity import claim_late_evidence
 from utils.conversations import lifecycle
 from utils.conversations.factory import deserialize_conversation
+from utils.conversations.media_disclosure import refuse_deleted_text, text_is_whole
 from utils.conversations.process_conversation import get_structured
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.screen_content_window import selection_fingerprint, trusted_content_window
@@ -45,6 +46,8 @@ async def refresh_notes_after_evidence(uid: str, conversation_id: str) -> None:
         )
         if marker_at is None or fingerprint != selection_fingerprint(*window):
             return
+        if not await run_blocking(db_executor, text_is_whole, uid, conversation_id, raw):
+            return
         if not await run_blocking(db_executor, _claim, uid, conversation_id, marker_at, fingerprint):
             return
         conversation = deserialize_conversation(raw)
@@ -63,6 +66,7 @@ async def refresh_notes_after_evidence(uid: str, conversation_id: str) -> None:
             '_notes_identity': context,
             '_notes_evidence_reprocess': True,
         }
+        await run_blocking(db_executor, refuse_deleted_text(uid, conversation_id, raw), payload)
         await run_blocking(db_executor, lifecycle.persist_processed_conversation, uid, payload)
     except Exception as error:  # optional evidence must not fail screenshot egress
         logger.warning('late notes evidence refresh failed uid=%s error_type=%s', uid, type(error).__name__)

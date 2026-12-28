@@ -34,6 +34,7 @@ from google.cloud.firestore_v1 import DELETE_FIELD
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from testing.import_isolation import stub_modules, AutoMockModule
 from utils.client_device import delete_was_tapped
+from utils.conversations import deletion_batch_purge
 from utils.log_sanitizer import sanitize
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -859,9 +860,7 @@ def test_the_record_transaction_reads_before_it_writes_what_it_owes(monkeypatch)
     database = StrictFirestore({('users', 'u', 'conversations', 'c'): {'sync_merged_from': ['donor']}})
     monkeypatch.setattr(tombstones, 'db', database)
     monkeypatch.setattr('database.from_segments_chunks.purge_chunks', lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        'utils.conversations.deletion_batch_purge.is_conversation_batch_purge_dispatch_configured', lambda: True
-    )
+    monkeypatch.setattr(deletion_batch_purge, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
     scope = tombstones.DeleteScope.WITH_MEMORIES
     with tombstones.defer_batch_purges('u'):
         tombstones.record_deletion('u', 'c', expected_exists=True, owes=scope)

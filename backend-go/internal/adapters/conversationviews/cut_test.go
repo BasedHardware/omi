@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -58,6 +59,156 @@ func TestDetailCutsTheDeletedPart(t *testing.T) {
 		for _, gone := range []string{"deleted middle", "Synthetic title", "Synthetic overview"} {
 			if strings.Contains(body, gone) {
 				t.Errorf("%q serves %q: %s", query, gone, body)
+			}
+		}
+	}
+}
+
+// Once the deletion has gone through the card beside it, the title and the overview come from the lines that are left.
+// A repeated deleted line that a later pass can bring back withholds them again.
+func TestDetailServesNotesWrittenWithoutTheDeletedPart(t *testing.T) {
+	t.Parallel()
+	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	f.cutCard()
+	at := listNow.Add(-time.Hour)
+	set := func(id string, patch map[string]any) {
+		t.Helper()
+		ref := f.bench.Raw.Doc("users/" + ownerID + "/conversations/" + id)
+		snap, err := ref.Get(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := snap.Data()
+		maps.Copy(row, patch)
+		if _, err := ref.Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	span := func(start, end time.Duration) map[string]any {
+		return map[string]any{"conversation_id": "gone", "start": at.Add(start), "end": at.Add(end)}
+	}
+	set("rec", map[string]any{"deleted_spans": []any{span(2*time.Second, 5*time.Second)}})
+	line := func(id, text string, start, end float64) map[string]any {
+		return map[string]any{"id": id, "text": text, "speaker": "SPEAKER_00", "is_user": true, "start": start, "end": end}
+	}
+	set("card", map[string]any{
+		"transcript_segments": []any{line("a", "kept first", 0, 2), line("c", "kept last", 5, 7)}, "finished_at": at.Add(7 * time.Second),
+	})
+	for _, tc := range []struct {
+		name  string
+		marks map[string]any
+		shown bool
+	}{
+		{"not looked at", nil, false},
+		{"written again", map[string]any{"v3_clean_of_deletions": []any{"gone"}}, true},
+		{"named and not stored", map[string]any{"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{"b"}}}}, true},
+		{"never read", map[string]any{"v3_beside_unmarked": []any{span(5*time.Second, 7*time.Second)}}, false},
+	} {
+		set("card", tc.marks) // On top of the marks before it.
+		for _, query := range []string{poll, ""} {
+			res := f.detail("card", query)
+			body := res.Body.String()
+			if res.Code != http.StatusOK || !strings.Contains(body, "kept first") || strings.Contains(body, "deleted middle") {
+				t.Errorf("%s %q: %d %s", tc.name, query, res.Code, body)
+			}
+			for _, note := range []string{"Synthetic title", "Synthetic overview"} {
+				if strings.Contains(body, note) != tc.shown {
+					t.Errorf("%s %q: %q shown = %v: %s", tc.name, query, note, !tc.shown, body)
+				}
+			}
+		}
+	}
+	set("card", map[string]any{"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{"c"}}}})
+	for _, query := range []string{poll, ""} { // It is stored, so the title can hold its words.
+		body := f.detail("card", query).Body.String()
+		if !strings.Contains(body, "kept first") || strings.Contains(body, "kept last") || strings.Contains(body, "Synthetic") {
+			t.Errorf("named line %q: %s", query, body)
+		}
+	}
+	set("card", map[string]any{"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "start": at}}})
+	for _, query := range []string{poll, ""} { // Nobody can tell which line this means. The living words stay.
+		if body := f.detail("card", query).Body.String(); !strings.Contains(body, "kept first") || !strings.Contains(body, "kept last") {
+			t.Errorf("unreadable mark %q: %s", query, body)
+		}
+	}
+	nameless := span(2*time.Second, 5*time.Second)
+	nameless["conversation_id"] = nil
+	set("rec", map[string]any{"deleted_spans": []any{nameless}})
+	set("card", map[string]any{"v3_beside_unmarked": nil, "v3_clean_of_deletions": []any{nil}})
+	for _, query := range []string{poll, ""} { // No card is clean of a deletion that has no id.
+		if body := f.detail("card", query).Body.String(); !strings.Contains(body, "kept first") || strings.Contains(body, "Synthetic") {
+			t.Errorf("deletion without an id %q: %s", query, body)
+		}
+	}
+}
+
+// The capture poll answers from the stored row, as Python's list does: without the lines the row names, and without the
+// notes that can retell them. One that is a conversation already is not in this list.
+func TestCapturePollLeavesOutTheLinesARowNames(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		ids         any
+		more        map[string]any
+		shown, gone []string
+	}{
+		"a derived row":      {"b", map[string]any{"v3_derived": true}, nil, []string{`"card"`, "Kept words", "Named words", "Its title"}},
+		"its own line":       {"b", nil, []string{`"card"`, "Kept words"}, []string{"Named words", "Its title"}},
+		"a line it has not":  {"elsewhere", nil, []string{`"card"`, "Kept words", "Named words", "Its title"}, nil},
+		"lines nobody reads": {"b", map[string]any{"transcript_segments": []byte("not zlib"), "transcript_segments_compressed": true}, []string{`"card"`}, []string{"Its title"}},
+		"nor opens":          {"b", map[string]any{"transcript_segments": "not sealed", "data_protection_level": "enhanced"}, []string{`"card"`}, []string{"Its title"}},
+	} {
+		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+		row := map[string]any{
+			"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{c.ids}}},
+			"structured":         map[string]any{"title": "Its title", "overview": ""},
+			"transcript_segments": []any{
+				map[string]any{"id": "a", "text": "Kept words", "is_user": true, "start": 0., "end": 2.},
+				map[string]any{"id": "b", "text": "Named words", "is_user": true, "start": 2., "end": 5.},
+			},
+		}
+		maps.Copy(row, c.more)
+		f.capture("card", listNow.Add(-30*time.Minute), row)
+		res := f.poll("")
+		body := res.Body.String()
+		for _, word := range c.shown {
+			if res.Code != http.StatusOK || !strings.Contains(body, word) {
+				t.Errorf("%s: no %s: %d %s", name, word, res.Code, body)
+			}
+		}
+		for _, word := range c.gone {
+			if strings.Contains(body, word) {
+				t.Errorf("%s: serves %q: %s", name, word, body)
+			}
+		}
+	}
+}
+
+// Nobody knows which lines a row holds when they cannot be decoded, so one that names a deleted line shows nothing.
+func TestDetailOfUndecodableLinesThatCanHoldANamedOne(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		ids, level string
+		lines      any
+		code       int
+	}{
+		{"", "standard", []byte("not zlib"), http.StatusOK},
+		{"b", "standard", []byte("not zlib"), http.StatusNotFound},
+		{"", "enhanced", []byte("not zlib"), http.StatusOK},
+		{"b", "enhanced", []byte("not zlib"), http.StatusNotFound},
+		{"b", "standard", []any{}, http.StatusOK}, // It can be read, and holds none.
+	} {
+		// With a recording that is stored no longer, the owner is shown the text without what was said about the recording.
+		for _, recordings := range []any{nil, []any{"lost"}} {
+			f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+			f.capture("card", listNow.Add(-time.Hour), map[string]any{
+				"status": "completed", "source": "omi", "has_photos": false, "structured": map[string]any{"title": "Synthetic title"},
+				"transcript_segments": c.lines, "transcript_segments_compressed": true, "data_protection_level": c.level,
+				"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{c.ids}}}, "v3_recording_ids": recordings,
+			})
+			for _, query := range []string{poll, ""} {
+				if res := f.detail("card", query); res.Code != c.code || strings.Contains(res.Body.String(), "Synthetic title") != (c.code == http.StatusOK) {
+					t.Errorf("names %q, %s %v, recordings %v, %q: %d %s", c.ids, c.level, c.lines, recordings, query, res.Code, res.Body.String())
+				}
 			}
 		}
 	}

@@ -44,6 +44,8 @@ def store(monkeypatch):
     monkeypatch.setattr(StrictFirestoreDocument, 'get', count)
     monkeypatch.setattr(deletes, 'db', db)
     monkeypatch.setattr(legal_holds, 'assert_account_deletion_permitted', lambda *a, **kw: None)
+    # The step about neighbouring conversations has its own reads and its own tests.
+    monkeypatch.setattr('database.conversations_v3_beside_deletion.unchecked_neighbours', lambda row: {})
     monkeypatch.setattr('database.from_segments_chunks.purge_chunks', lambda *a, **kw: None)
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda *a, **kw: None)
     return db

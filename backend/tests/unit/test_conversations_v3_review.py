@@ -17,7 +17,7 @@ from routers import conversations as conversation_routes
 from routers import conversations_v3_tasks as task_routes
 from utils.conversations.v3 import service, triggers
 from utils.conversations import process_conversation as process_pipeline
-from utils.conversations import media_disclosure
+from utils.conversations import lifecycle, media_disclosure
 from utils.conversations import merge_conversations as merger
 from utils import entity_pages
 from database import conversations as conversations_db, mcp_conversation_pages
@@ -61,7 +61,7 @@ def builder(monkeypatch):
     monkeypatch.setattr(store, 'merge_donors_have_tasks', lambda *a, **kw: False)
     monkeypatch.setattr(store, 'backoff_state', lambda *a: (None, None))
     monkeypatch.setattr(store, 'clear_terminal_pending', lambda *a: None)
-    monkeypatch.setattr(service, '_commit', lambda *a, **kw: committed.append(a))
+    monkeypatch.setattr(lifecycle, 'commit_v3_projection', lambda *a, **kw: committed.append(a))
     monkeypatch.setattr(service, 'has_pending', lambda *a: False)
     monkeypatch.setattr(service, 'enqueue', lambda *a, **kw: None)
     monkeypatch.setattr(service, 'drain_processing', AsyncMock())

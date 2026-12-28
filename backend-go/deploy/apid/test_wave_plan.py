@@ -421,6 +421,8 @@ def contract_waves_read_a_matching_backend(monkeypatch):
             apid_manifest = installed_manifest(w["env"])
         return real_install(w, apid_manifest)
     monkeypatch.setattr(wave_plan, "apid_install_drift", install)
+    # Its own tests below read the installed release; the others plan routes whose readers are still to come.
+    monkeypatch.setattr(wave_plan, "check_deletion_marks", lambda *_: None)
 
 
 def snapshot(*rules, default=canary.INCUMBENT):
@@ -1473,3 +1475,49 @@ def test_a_wave_without_graduated_routes_keeps_its_inverse():
     assert not wave_plan.graduated(w)
     live = snapshot(wave_plan.rule(w, 100))
     assert wave_plan.current_weight(apply(live, wave_plan.plan(live, "2D", 100, 0)), "2D") == 0
+
+
+CHECK_MARKS = wave_plan.check_deletion_marks  # The fixture above switches it off for the other tests.
+
+
+def test_what_the_pod_says_about_deleted_lines_is_what_the_readers_do():
+    manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
+    def check(manifest, *keys, **more):
+        CHECK_MARKS(manifest, [{**dict(zip(("method", "pattern"), key.split())), **more} for key in keys])
+    check(manifest, "GET /v1/conversations/{conversation_id}", "GET /v1/review/changes", "GET /v1/goals",
+          "GET /v1/conversations/{conversation_id}/transcripts", "GET /v1/attention-items")
+    for unread in ("POST /v1/mcp", "POST /v1/mcp/sse", "GET /v1/dev/user/conversations", "GET /v1/conversations"):
+        with pytest.raises(ValueError, match="port the reader"):
+            check(manifest, unread)
+    check(None, "GET /v1/goals")
+    # The list is only ported for a route that itself asks for recordings in progress.
+    captures = {"name": "statuses", "exactMatch": "in_progress"}
+    polls = [captures, {"name": "limit", "exactMatch": "1"}]
+    check(manifest, "GET /v1/conversations", queryParameterMatches=polls)
+    for older in (None, manifest.replace(", GET /v1/conversations?statuses=in_progress", "")):
+        with pytest.raises(ValueError, match="pass --apid-manifest|port the reader"):
+            check(older, "GET /v1/conversations", queryParameterMatches=polls)
+    for other in ([], [{"name": "limit", "exactMatch": "1"}], [{**captures, "exactMatch": "completed"}],
+                  [{"name": "statuses", "presentMatch": True}]):
+        with pytest.raises(ValueError, match="port the reader"):
+            check(manifest, "GET /v1/conversations", queryParameterMatches=other)
+    with pytest.raises(ValueError, match="does not leave deleted lines out of"):
+        CHECK_MARKS(manifest + "\n---\n" + manifest, [{"method": "GET", "pattern": "/v1/review/changes"}])
+    go, python = HERE.parents[1] / "internal/adapters", HERE.parents[2] / "backend/database/conversation_disclosure.py"
+    assert 'Unmarked = "v3_beside_unmarked"' in (go.parent / "playback/snapshot.go").read_text()
+    for reader, call in {
+            "conversationviews/readmodel/disclosure/disclosure.go": "playback.Unmarked", "reviewstore/beside_deletion.go": "playback.Unmarked",
+            "conversationviews/detail.go": "playback.NamesDeletedLines(", "workstreamstore/attention.go": "playback.NamesDeletedLines("}.items():
+        assert call in (go / reader).read_text()
+    assert "UNMARKED = 'v3_beside_unmarked'" in python.read_text()
+
+
+def test_every_route_of_a_wave_is_named_without_words_or_has_to_be_ported():
+    """A new route counts as one that answers with a conversation until somebody names it as one that does not."""
+    found = {wave_plan.words_key(r) for n in NAMES for r in wave_plan.wave(n)["routes"]}
+    assert wave_plan.WITHOUT_WORDS < found
+    assert found - wave_plan.WITHOUT_WORDS == {
+        "GET /v1/conversations?statuses=in_progress", "GET /v1/conversations/{conversation_id}",
+        "GET /v1/dev/user/conversations", "GET /v1/review/changes", "POST /v1/mcp", "POST /v1/mcp/sse"}
+    with pytest.raises(ValueError, match="pass --apid-manifest"):
+        CHECK_MARKS(None, [{"method": "GET", "pattern": "/v1/speaker-tag-prompts/ignored-voices"}])

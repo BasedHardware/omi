@@ -22,6 +22,7 @@ from utils.conversations import (
     historical_summary,
     home_step,
     lazy_enrichment,
+    media_disclosure,
     process_conversation,
 )
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -88,6 +89,9 @@ async def test_reconcile_historical_recording_owes_only_owner_open(passes, monke
     extract.assert_not_called()
     assert historical_projection.summary_on_open(row)
     gates = Gates(monkeypatch, row)
+    # Nothing was deleted from its recording (test_historical_summary_open.py has the other cases).
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', Mock())
+    monkeypatch.setattr(media_disclosure, '_load', lambda *_: {'r': ({**recording, 'updated_at': None}, False)})
     assert historical_summary.open_summary('u1', row['id'])[1] == 'generated'
     assert gates.process.call_args.kwargs['trigger'] == ProcessingTrigger.HISTORICAL_OPEN
     assert ('global', historical_summary.GLOBAL_POLICY) in gates.reserved

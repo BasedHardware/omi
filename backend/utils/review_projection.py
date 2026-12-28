@@ -32,6 +32,7 @@ def sync_conversations(uid, edits, *, firestore_client):
 def sync_transcript_chunks(uid, conversation_id, *, firestore_client, repair=False):
     """Rebuild only this conversation's transcript vectors from its projection."""
     from database import vector_db, conversations
+    from utils.conversations.media_disclosure import read_card
     from utils.conversations.transcript_chunks import build_transcript_chunks
 
     if vector_db.index is None or not pinecone_enabled():
@@ -64,6 +65,8 @@ def sync_transcript_chunks(uid, conversation_id, *, firestore_client, repair=Fal
     )
     if current is None:
         return
+    # A search finds no words that the page of the conversation leaves out.
+    current = read_card(uid, conversation_id, current, firestore_client=firestore_client, owner=True).view or {}
     chunks = build_transcript_chunks(
         current.get('transcript_segments') or [], current.get('started_at') or current.get('created_at')
     )

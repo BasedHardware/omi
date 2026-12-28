@@ -491,7 +491,9 @@ def test_smart_merge_survivor_refresh_does_not_resend_exported_tasks(world, monk
     merged.language = 'en'
     triggers = []
 
-    def process_like_production(uid, language, conversation, *, trigger, persistence_observer, smart_merge_refresh):
+    def process_like_production(
+        uid, language, conversation, *, trigger, persistence_observer, smart_merge_refresh, stored_row
+    ):
         # process_conversation runs _save_action_items synchronously for every reprocess trigger.
         assert PROCESSING_MODES[trigger].reprocess
         triggers.append(trigger)
