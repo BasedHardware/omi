@@ -752,7 +752,8 @@ def record_deletion(
         if owed is not None and owes is not None:
             _owe_rest(transaction, owed_ref, owed, uid, conversation_id, donors + unresolved, owes)
         if owes_audio:
-            schedule(transaction, db, uid, sources, conversation_id, covered)
+            cut_from = [] if kept_by_merge else recording_cuts.recording_ids(row)
+            schedule(transaction, db, uid, sources, conversation_id, covered, recordings=cut_from)
         if unresolved:
             # A repeat adds to the list and never clears it.
             kept = {UNRESOLVED_SOURCES: firestore.ArrayUnion(unresolved)}

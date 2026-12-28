@@ -489,11 +489,12 @@ async def run_conversation_batch_purge(
             collection=conversation_batch_purge_jobs.PARTIAL_ERASURE_COLLECTION,
         )
     elif kind == 'session_audio':
-        from utils.batch_pipeline.go_session_audio import erase_saved_audio, erase_unrecorded
+        from utils.batch_pipeline.go_session_audio import erase_saved_audio, erase_unrecorded, owe_saves
 
         run = functools.partial(
             session_audio_purge_jobs.run,
             erase=erase_saved_audio,
+            owe_saves=owe_saves,
             erase_unrecorded=erase_unrecorded,
             sweep_originals=sweep_originals,
         )

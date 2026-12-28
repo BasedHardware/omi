@@ -62,6 +62,15 @@ save (`audio_retry_at`) together with the states, so a save that dies between th
 that, a save can also ask for the saved pieces (`saved`). `RecordedPieces` names the recorded ones of a session whatever
 happened to it since, so that only audio nobody recorded is erased.
 
+A card deleted after the last save of its recording makes the session owe one more
+([change note](../../../../backend/docs/listen_pusher_pipeline/changes/2026-12-28-deleted-card-owes-save.md)). The owner's
+delete keeps the recording on its own later erasures in Python, whose first pass names it to workerd (`OweCutAudio`). Only a session that can have
+stored audio is marked, so nothing is saved for the first time because of a deletion; the mark is due at once and never
+moves an earlier one. A save that ends keeps a mark that came during it. Whoever claims owed sessions picks it up; with
+the general save switched off it waits (`TestADeletedPartMakesItsSavedSessionOweASave`,
+`TestADeletedPartNeverPostponesASave`, `TestASaveDoesNotSettleADeletionThatCameDuringIt`,
+`TestADeletedPartIsSavedOnlyByTheGeneralSave` in workerd).
+
 `waitingAudio` keeps the place of the first waiting session in process memory (`audioPlace`), so that a claim does not
 walk past every older settled piece again. It never decides who may be claimed: `expiringAudio` checks each session.
 

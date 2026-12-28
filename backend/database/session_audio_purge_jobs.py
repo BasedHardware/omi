@@ -10,6 +10,9 @@ A Go playable-audio save owes the same for its target before its first upload, a
 is still live after its last one. That covers an account wipe, where the target goes without a delete of its own,
 and a save that broke off before its uploads were recorded, when nobody saves that session again.
 
+A deleted card's row also names the recordings it was cut from. Their stored audio can still hold its sound, so the
+first pass that may erase makes their Go sessions owe a save, which leaves the deleted time out.
+
 Only explicit originals rows revisit archive links. A chunk pass leaves memories and tasks alone.
 These rows are separate from ``conversation_erasure_jobs``, whose
 older runners would ignore the flag and cascade. Outcomes per target and mixed-version behaviour:
@@ -50,6 +53,8 @@ PASSES = (timedelta(hours=1), timedelta(hours=24))
 OVERDUE_AFTER = timedelta(hours=1)
 # How long a run waits for a save that records what an unfinished one wrote. No staged copy lives longer.
 UNRECORDED_FOR = timedelta(days=30)
+# The recordings of a deleted card whose sessions do not owe a save for it yet.
+CUT_RECORDINGS = 'cut_recordings'
 # Deleted cards whose rows one recording's row replaces. Each costs its delete a read. The rest keep their own.
 MAX_CARDS = 20
 
@@ -75,10 +80,13 @@ def _delete_ref(client: Any, uid: str, conversation_id: str) -> Any:
     return _ref(client, hashlib.sha256(f'delete\x00{uid}\x00{conversation_id}'.encode()).hexdigest()[:40])
 
 
+def _owed_by_delete(transaction: Any, client: Any, uid: str, conversation_id: str) -> dict[str, Any]:
+    return _delete_ref(client, uid, conversation_id).get(transaction=transaction).to_dict() or {}
+
+
 def covered_by_delete(transaction: Any, client: Any, uid: str, conversation_id: str) -> list[str]:
     """The ids the row of this conversation's delete still covers."""
-    row = _delete_ref(client, uid, conversation_id).get(transaction=transaction).to_dict() or {}
-    return row.get('conversation_ids') or []
+    return _owed_by_delete(transaction, client, uid, conversation_id).get('conversation_ids') or []
 
 
 def split_sources(
@@ -127,10 +135,15 @@ def replaceable_cards(transaction: Any, client: Any, uid: str, cards: Iterable[A
     """The deleted cards of a recording that its own new row can cover in place of theirs. Reads only.
 
     That is a card whose row covers nothing else. A card with merged sources keeps its row, because the proof for a
-    source names the conversation it merged into.
+    source names the conversation it merged into. So does one cut from another recording too, which still owes a save.
     """
+
+    def replaceable(card: str) -> bool:
+        row = _owed_by_delete(transaction, client, uid, card)
+        return row.get('conversation_ids') == [card] and set(row.get(CUT_RECORDINGS) or []) <= {recording_id}
+
     ids = [card for card in dict.fromkeys(cards) if isinstance(card, str) and card and card != recording_id]
-    return [card for card in ids[-MAX_CARDS:] if covered_by_delete(transaction, client, uid, card) == [card]]
+    return [card for card in ids[-MAX_CARDS:] if replaceable(card)]
 
 
 def schedule(
@@ -141,22 +154,25 @@ def schedule(
     conversation_id: str,
     covered: list[str],
     cards: Iterable[str] = (),
+    recordings: Iterable[str] = (),
 ) -> None:
     """Owe the later erasures of a deleted conversation and its merged sources, in the delete's own commit.
 
     The conversation comes last, because merges copy from the sources into it. ``covered`` is what
     ``covered_by_delete`` read in this same transaction. A repeated delete can find the conversation gone, and its
     sources with it, so a row that is already owed only gains ids and keeps its clocks. ``cards`` are the
-    ``replaceable_cards`` of a recording without such a row: the new row covers them, so theirs go.
+    ``replaceable_cards`` of a recording without such a row: the new row covers them, so theirs go. ``recordings`` are
+    what a deleted card was cut from. A merge removes a source without them: nothing was deleted from its sound.
     """
-    cards = list(cards)
+    cards, recordings = list(cards), list(recordings)
     named = [cid for cid in [*sources, *cards] if isinstance(cid, str) and cid and '/' not in cid]
     ids = [*(cid for cid in dict.fromkeys([*covered, *named]) if cid != conversation_id), conversation_id]
     ref = _delete_ref(client, uid, conversation_id)
     if not covered:
-        writer.set(ref, _row(uid, ids, PASSES[0]))
-    elif ids != covered:
-        writer.update(ref, {'conversation_ids': ids})
+        writer.set(ref, {**_row(uid, ids, PASSES[0]), **({CUT_RECORDINGS: recordings} if recordings else {})})
+    elif ids != covered or recordings:
+        cut = {CUT_RECORDINGS: firestore.ArrayUnion(recordings)} if recordings else {}
+        writer.update(ref, {'conversation_ids': ids, **cut})
     for card in cards:
         writer.delete(_delete_ref(client, uid, card))
 
@@ -279,6 +295,13 @@ def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> b
     return not listed_by_a_living(client, uid, conversation_id, str(decided.get(ERASED_WITH)))
 
 
+def _recorded_under(client: Any, uid: str, recordings: list[str]) -> list[str]:
+    """These recordings and every one merged into them: a Go session keeps the conversation it recorded into."""
+    rows = client.collection('users').document(uid).collection('conversations')
+    merged = [rows.document(rid).get(field_paths=['sync_merged_from']).to_dict() or {} for rid in recordings]
+    return list(dict.fromkeys([*recordings, *(cid for row in merged for cid in row.get('sync_merged_from') or [])]))
+
+
 def _original_schedule(at):
     return {'original_due': at, 'original_overdue_at': at + OVERDUE_AFTER}
 
@@ -360,6 +383,7 @@ def run(
     generation: int,
     *,
     erase: Callable[[str, list[str]], None],
+    owe_saves: Callable[[str, list[str]], None],
     erase_unrecorded: Callable[[str, str, str, dict[str, Any]], bool | None] | None = None,
     firestore_client: Any = None,
     sweep_originals: Any = None,
@@ -370,6 +394,8 @@ def run(
     so a duplicate run is harmless and needs no lease. It cannot use up a later pass either: the age of the
     row, and not the number of runs, decides what is still owed. ``erase_unrecorded`` gets the uploads of an unfinished
     save whose conversation is still there, and answers whether that is settled, or None while nobody can tell.
+    ``owe_saves`` gets the conversations whose Go sessions recorded what a deleted card was cut from. Until it returns,
+    the row keeps them.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = _ref(client, job)
@@ -382,14 +408,16 @@ def run(
     if row.get('originals') is True:
         return _run_originals(client, snapshot, row, sweep_originals)
     uid, conversation_ids, armed_at = str(row['uid']), list(row['conversation_ids']), row['armed_at']
+    cut = row.get(CUT_RECORDINGS)
     started = _now()
 
     def finish(outcome: str, fields: dict[str, Any] | None = None) -> str:
         @firestore.transactional
         def commit(transaction):
             current = ref.get(transaction=transaction).to_dict() or {}
-            # A repeated delete added ids that this pass did not erase. The redrive of its dispatch does.
-            if int(current.get('generation') or 0) != generation or current.get('conversation_ids') != conversation_ids:
+            # A repeated delete added ids or recordings that this pass did not see. The redrive of its dispatch does.
+            seen = {'conversation_ids': conversation_ids, CUT_RECORDINGS: cut}
+            if int(current.get('generation') or 0) != generation or any(current.get(k) != v for k, v in seen.items()):
                 return 'superseded'
             if fields is None:
                 transaction.delete(ref)
@@ -425,5 +453,9 @@ def run(
     if settled is None or not settled and started < armed_at + UNRECORDED_FOR:
         # Soon when nobody could tell: an erasure that broke off holds the session's saves back until a run has ended it.
         return finish('unrecorded', _due(_now() + PASSES[0 if settled is None else 1]))
+    told: dict[str, Any] = {}
+    if cut:
+        owe_saves(uid, _recorded_under(client, uid, cut))
+        told = {CUT_RECORDINGS: firestore.DELETE_FIELD}
     later = [armed_at + after for after in PASSES if armed_at + after > started]
-    return finish('erased' if erasable else 'kept', _due(later[0]) if later else None)
+    return finish('erased' if erasable else 'kept', {**_due(later[0]), **told} if later else None)

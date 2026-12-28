@@ -242,7 +242,7 @@ def later_pass(db, age):
 
     for path in [path for path in db.rows if path[0] == later_erasures.SESSION_AUDIO_COLLECTION]:
         db.rows[path]['armed_at'] = later_erasures._now() - age
-        later_erasures.run(path[1], 0, erase=erase, firestore_client=db)
+        later_erasures.run(path[1], 0, erase=erase, owe_saves=lambda *_: None, firestore_client=db)
 
 
 def later_list(db, cid='s'):

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 )
 
 // owned asks whether the pieces may turn the conversation's cloud sync on.
@@ -43,7 +44,7 @@ func TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain(t *testing.T) {
 	saved := f.unsaved()[0]
 	f.settle("saved", false, saved)
 	due := f.unsaved()
-	f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id='bss_a'", f.now) // It already owed a save.
+	f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id='bss_a'", f.now.Add(sessionstore.AudioRetry)) // A save is out.
 	privacy := sessionprivacy.New(f.pool)
 	for i, off := range []bool{true, false} {
 		if err := privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Generation: int64(i + 1),

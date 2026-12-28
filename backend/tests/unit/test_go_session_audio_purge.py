@@ -63,7 +63,8 @@ def _owed(world, collection=conversation_batch_purge_jobs.SESSION_AUDIO_COLLECTI
 
 
 def _run(world, job, erase=go_session_audio.erase_saved_audio):
-    return jobs.run(job, int(_owed(world)[job].get('generation') or 0), erase=erase)
+    generation = int(_owed(world)[job].get('generation') or 0)
+    return jobs.run(job, generation, erase=erase, owe_saves=go_session_audio.owe_saves)
 
 
 def _run_all(world):
@@ -591,14 +592,14 @@ def test_an_old_or_finished_task_does_nothing(world, bucket):
     _remove(world, CID)
     job = _seed(world, generation=2)
     erase = Mock()
-    assert jobs.run(job, 1, erase=erase) == 'superseded'
-    assert jobs.run('unknown', 1, erase=erase) == 'missing'
+    assert jobs.run(job, 1, erase=erase, owe_saves=erase) == 'superseded'
+    assert jobs.run('unknown', 1, erase=erase, owe_saves=erase) == 'missing'
     erase.assert_not_called()
 
     def retired_meanwhile(*_args):
         jobs.retire(job)
 
-    assert jobs.run(job, 2, erase=retired_meanwhile) == 'superseded'
+    assert jobs.run(job, 2, erase=retired_meanwhile, owe_saves=erase) == 'superseded'
 
 
 @pytest.fixture
