@@ -840,3 +840,13 @@ def test_invalid_explicit_target_never_falls_through_to_create(monkeypatch, targ
     assert client.post('/v2/sync-local-files/held-audio/commit', json=payload).status_code == 400
     assert store.tables['jobs']['one']['state'] == 'allowance_held'
     assert not store.conversations.upsert_calls
+
+
+@pytest.mark.parametrize('gap, in_doubt', [(0, False), (1, True)])
+def test_deleted_parts_that_meet_count_as_one_in_any_order_and_zone(gap, in_doubt):
+    at = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+    east = timezone(timedelta(hours=3))
+    later = {'start': (at + timedelta(seconds=5 + gap)).astimezone(east).isoformat(), 'end': at + timedelta(seconds=90)}
+    sooner = {'start': at - timedelta(seconds=100), 'end': (at + timedelta(seconds=5)).isoformat()}
+    for spans in ([sooner, later], [later, sooner]):
+        assert replay._in_doubt([{'start': 10.0, 'end': 11.0}], spans, at, 40.0) is in_doubt

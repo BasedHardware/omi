@@ -1248,6 +1248,32 @@ def test_the_mirror_is_told_when_the_answer_to_the_commit_was_lost(recording, mo
     assert send((0, 1)).outcome == 'already_committed' and len(_apart(target)) == 1
 
 
+def test_units_released_with_the_new_conversation_are_not_released_a_second_time(recording, monkeypatch):
+    """Something else may take the rows right after that commit. The phone still has its answer."""
+    send, target, job, _ = recording
+    _delete(target, 'card', at=-10)
+    target.update({'deleted_spans': [_span(-100, -95)]})
+    monkeypatch.setattr(replay, 'mirror_refresh', lambda *_: job.delete())
+    assert send((0, 1)).outcome == 'committed' and len(_apart(target)) == 1
+
+
+def test_a_remembered_privacy_answer_does_not_decide_what_is_stored_apart(recording, monkeypatch):
+    """A memo may answer without reading the account, and whether the account records is read from it here."""
+    from database import batch_pipeline_recovery
+
+    send, target, *_ = recording
+    _delete(target, 'card', at=-10)
+    target.update({'deleted_spans': [_span(-100, -95)]})
+    asked, allowed = [], batch_pipeline_recovery.assert_batch_write_allowed
+
+    def noted(*args, **options):
+        asked.append(options.get('live'))
+        return allowed(*args, **options)
+
+    monkeypatch.setattr(batch_pipeline_recovery, 'assert_batch_write_allowed', noted)
+    assert send((0, 1)).outcome == 'committed' and asked == [True]
+
+
 def _privacy(target, **fields):
     uid = target.parent.parent.id
     state = {'generation': 1, 'blocked': False, 'purging': False, **fields}

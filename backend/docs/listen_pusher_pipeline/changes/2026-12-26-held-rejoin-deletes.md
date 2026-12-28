@@ -42,8 +42,9 @@ it, also from another phone or after a reinstall. The transaction that creates i
 these words are never stored while their units can still be sent again. A join still writes the lines first and
 releases the units after that, as before. The transaction reads the marks again: a delete that lands meanwhile gives
 409, or 404 as above if it covers every line. One that lands during a join gives 409. A unit that is no longer held
-gives 409 `unit_not_held`. It also asks what the projection asks before it writes text: if the account or the recording
-allows none (deleted, migrating, storage or recording policy), the answer is 409 and nothing is stored.
+gives 409 `unit_not_held`. It also asks whether the account and the recording allow text: if one of them does not
+(deletion pending, migrating, storage or recording policy), the answer is 409 and nothing is stored. An account that is
+being wiped gets 403, as on every other write.
 
 The answer names the recording the phone asked for, not the new conversation, because released phones accept nothing
 else. The new conversation reaches them with the next list.
