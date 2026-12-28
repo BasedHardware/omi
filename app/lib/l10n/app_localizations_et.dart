@@ -13675,13 +13675,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get connectChatGptTitle => 'Ühenda ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Avame Omi ChatGPT-s';
-
-  @override
   String get connectChatGptStepApprove => 'Puuduta „Ühenda“ ja logi seejärel Omisse sisse';
 
   @override
-  String get connectChatGptStepReturn => 'Tule tagasi Omisse';
+  String get connectChatGptStepSend => 'Saada sõnum, mille me sinu eest kirjutasime';
 
   @override
   String get openChatGpt => 'Ava ChatGPT';
@@ -13730,11 +13727,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get copyPrompt => 'Kopeeri viip';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name on ühendatud';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Kas tühistada $name võti?';
   }
@@ -13749,11 +13741,6 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Vajab rohkem juurdepääsu. Paranda uuesti ühendamisega.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name pole veel ühendatud';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Veel kokku võtmata';
@@ -16274,9 +16261,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Kasutate muud seadet? Vaadake kõiki toetatud seadmeid';
 
   @override
-  String get connectAgentChatApps => 'Vestlusrakendused';
-
-  @override
   String get connectClaudeTitle => 'Ühenda Claude';
 
   @override
@@ -16287,6 +16271,30 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Puuduta „Lisa“, seejärel „Ühenda“ ja logi Omi sisse';
+
+  @override
+  String get connectClaudeStepRoutine => 'Pane nimeks Omi ja kleebi see, mille me kopeerisime';
+
+  @override
+  String get connectClaudeStepApi => 'Puuduta „API“, seejärel „Loo“';
+
+  @override
+  String get connectClaudeStepToken => 'Kopeeri token, tule tagasi ja kleebi see';
+
+  @override
+  String get connectClaudePasteEmpty => 'Pole midagi kleepida. Kopeeri see esmalt Claude\'is.';
+
+  @override
+  String get connectClaudeTokenMissing => 'See pole token. Kopeeri see Claude\'is ja kleebi siia.';
+
+  @override
+  String get connectClaudeRejected => 'Claude ei võtnud seda tokenit vastu. Loo Claude\'is uus ja kleebi see.';
+
+  @override
+  String get connectClaudeStepLink => 'Puuduta „Valmis“, kopeeri API link, tule tagasi ja kleebi see';
+
+  @override
+  String get connectClaudeLinkMissing => 'See pole API link. Kopeeri see Claude\'is ja kleebi siia.';
 
   @override
   String get connectClaudeOpen => 'Kopeeri link ja ava Claude';
@@ -16761,9 +16769,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get connectAgentKeyWhat => 'Võti';
 
   @override
-  String get connectAgentYourAgents => 'Muud agendid';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Kas ühendada $name lahti?';
   }
@@ -16791,6 +16796,12 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Muu';
+
+  @override
+  String get moreAgents => 'Veel agente';
+
+  @override
+  String get moreApps => 'Veel rakendusi';
 
   @override
   String get connectAgentAgents => 'Agentid';
@@ -17963,18 +17974,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Kopeeri häälseadistuse käsk';
 
   @override
-  String get leadAgentStatusListening => 'Peamine · Kuulab';
-
-  @override
-  String get leadAgentStatusWebhook => 'Peamine · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Peamine · Järjekorras võrguühenduseta';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Hääl valmis';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Saadetud: $name';
   }
@@ -18354,32 +18353,56 @@ class AppLocalizationsEt extends AppLocalizations {
   String get waitingForSound => 'Heli ootel';
 
   @override
-  String get pendantButtonTitle => 'Ripatsi nupp';
+  String get agentHandoffNotDelivered => 'Pole kohale toimetatud';
 
   @override
-  String get pendantButtonOmi => 'Omi (vaikimisi)';
+  String get agentHandoffUnconfirmedTitle => 'Kinnitamata';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name võib selle juba saanud olla. Enne uuesti küsimist vaata agenti $name.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name on jõudnud limiidini';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name pole ühendatud';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Ei saadetud. Omi ei saa seda ise teha.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Kaasa lähevad ka hiljutised vestluse sõnumid.';
+
+  @override
+  String get agentHandoffIncluded => 'Lisatud hilisemasse päringusse.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Järgmisel korral saadab Omi kohe, vajadusel koos hiljutiste sõnumitega.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name vastab Omi asemel ka teie ripatsi nupule. Seda saab muuta jaotises Integratsioonid.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Ripatsi nupp';
 
   @override
   String get pendantButtonOmiDetail => 'Vastab teie ripatsi nupule';
 
   @override
-  String get pendantButtonLiveWebhook => 'Otse · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Otse · Kuulab';
-
-  @override
-  String get pendantButtonQueuing => 'Valmis · Järjekorras võrguühenduseta';
+  String pendantButtonPressOnce(String name) {
+    return 'Vajuta üks kord, et rääkida agendiga $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Vajab häälseadistust';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Seadista agent hääle jaoks…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Puudutage selles loendis agenti, et see ühendada või kopeerida selle häälseadistuse käsk.';
 
   @override
   String get pendantButtonSendTest => 'Saada test';

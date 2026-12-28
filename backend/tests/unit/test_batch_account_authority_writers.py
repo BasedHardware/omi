@@ -67,6 +67,11 @@ KNOWN_RAW = {
         'Shopify prepaid grant claim (SCA-9589): writes only subscription_promo, in the transaction that reads '
         'the grant and the owner subscription first and refuses a live paid plan or unexpired promo.',
     ),
+    ('database/live_account_writes.py', 'change_user_row.write', 'users', 'set'): (
+        1,
+        'Merges what the caller makes of the stored row. The same transaction reads the deletion marker first and '
+        'refuses an account in deletion.',
+    ),
     ('database/shopify_prepaid_grants.py', 'claim_grant._claim', 'users', 'set'): (
         1,
         'Shopify prepaid grant claim for a signed-in user with no profile yet: merge-set of subscription_promo '

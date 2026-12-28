@@ -13730,13 +13730,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPT csatlakoztatása';
 
   @override
-  String get connectChatGptStepOpen => 'Megnyitjuk az Omit a ChatGPT-ben';
-
-  @override
   String get connectChatGptStepApprove => 'Koppints a „Csatlakozás” gombra, majd jelentkezz be az Omiba';
 
   @override
-  String get connectChatGptStepReturn => 'Térj vissza az Omiba';
+  String get connectChatGptStepSend => 'Küldd el az üzenetet, amit megírtunk neked';
 
   @override
   String get openChatGpt => 'ChatGPT megnyitása';
@@ -13787,11 +13784,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get copyPrompt => 'Prompt másolása';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name csatlakoztatva';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Visszavonod a(z) $name kulcsát?';
   }
@@ -13806,11 +13798,6 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Több hozzáférésre van szükség. Csatlakoztasd újra a javításhoz.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name még nincs csatlakoztatva';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Még nincs összefoglalva';
@@ -16341,9 +16328,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Másik eszközt használsz? Nézd meg az összes támogatott eszközt';
 
   @override
-  String get connectAgentChatApps => 'Chatalkalmazások';
-
-  @override
   String get connectClaudeTitle => 'Claude csatlakoztatása';
 
   @override
@@ -16354,6 +16338,31 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Koppints a Hozzáadás, majd a Csatlakozás gombra, és jelentkezz be az Omiba';
+
+  @override
+  String get connectClaudeStepRoutine => 'Add meg az Omi nevet, és illeszd be, amit kimásoltunk';
+
+  @override
+  String get connectClaudeStepApi => 'Koppints az API, majd a Létrehozás gombra';
+
+  @override
+  String get connectClaudeStepToken => 'Másold ki a tokent, gyere vissza, és illeszd be';
+
+  @override
+  String get connectClaudePasteEmpty => 'Nincs mit beilleszteni. Előbb másold ki a Claude-ban.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Ez nem a token. Másold ki a Claude-ban, és illeszd be ide.';
+
+  @override
+  String get connectClaudeRejected =>
+      'A Claude nem fogadta el ezt a tokent. Hozz létre újat a Claude-ban, és illeszd be.';
+
+  @override
+  String get connectClaudeStepLink => 'Koppints a Kész gombra, másold ki az API-linket, gyere vissza, és illeszd be';
+
+  @override
+  String get connectClaudeLinkMissing => 'Ez nem az API-link. Másold ki a Claude-ban, és illeszd be ide.';
 
   @override
   String get connectClaudeOpen => 'Hivatkozás másolása és Claude megnyitása';
@@ -16832,9 +16841,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get connectAgentKeyWhat => 'Kulcs';
 
   @override
-  String get connectAgentYourAgents => 'Egyéb ügynökök';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Kapcsolatbontás: $name?';
   }
@@ -16862,6 +16868,12 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Egyéb';
+
+  @override
+  String get moreAgents => 'További ügynökök';
+
+  @override
+  String get moreApps => 'További alkalmazások';
 
   @override
   String get connectAgentAgents => 'Ügynökök';
@@ -18036,18 +18048,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Hangbeállítási prompt másolása';
 
   @override
-  String get leadAgentStatusListening => 'Elsődleges · Figyel';
-
-  @override
-  String get leadAgentStatusWebhook => 'Elsődleges · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Elsődleges · Offline sorban áll';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'A hang kész';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Elküldve: $name';
   }
@@ -18431,32 +18431,56 @@ class AppLocalizationsHu extends AppLocalizations {
   String get waitingForSound => 'Várakozás a hangra';
 
   @override
-  String get pendantButtonTitle => 'Medálgomb';
+  String get agentHandoffNotDelivered => 'Nincs kézbesítve';
 
   @override
-  String get pendantButtonOmi => 'Omi (alapértelmezett)';
+  String get agentHandoffUnconfirmedTitle => 'Nincs megerősítve';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Lehet, hogy már megkapta: $name. Mielőtt újra kérnéd, nézd meg itt: $name.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name elérte a korlátját';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nincs csatlakoztatva';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Nincs elküldve. Az Omi ezt nem tudja maga megtenni.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'A legutóbbi csevegésüzenetek is elküldésre kerülnek.';
+
+  @override
+  String get agentHandoffIncluded => 'Egy későbbi kérésbe került.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Legközelebb az Omi azonnal elküldi, szükség esetén a legutóbbi üzenetekkel.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'Az Omi helyett $name válaszol a medálgombra is. Ezt az Integrációk alatt módosíthatod.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Medálgomb';
 
   @override
   String get pendantButtonOmiDetail => 'Válaszol a medálgombra';
 
   @override
-  String get pendantButtonLiveWebhook => 'Élő · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Élő · Hallgat';
-
-  @override
-  String get pendantButtonQueuing => 'Kész · Offline sorban áll';
+  String pendantButtonPressOnce(String name) {
+    return 'Nyomd meg egyszer, hogy beszélj vele: $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Hangbeállítás szükséges';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Ügynök beállítása hanghoz…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Koppints a listában egy ügynökre, hogy csatlakoztasd, vagy másold le a hangbeállítási promptját.';
 
   @override
   String get pendantButtonSendTest => 'Teszt küldése';

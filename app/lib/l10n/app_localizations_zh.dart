@@ -13461,13 +13461,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectChatGptTitle => '连接 ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => '我们会在 ChatGPT 中打开 Omi';
-
-  @override
   String get connectChatGptStepApprove => '点按“连接”，然后登录 Omi';
 
   @override
-  String get connectChatGptStepReturn => '返回 Omi';
+  String get connectChatGptStepSend => '发送我们已为你写好的消息';
 
   @override
   String get openChatGpt => '打开 ChatGPT';
@@ -13516,11 +13513,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get copyPrompt => '复制提示词';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name 已连接';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return '要撤销 $name 的密钥吗？';
   }
@@ -13535,11 +13527,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => '需要更多权限。重新连接以修复。';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name 尚未连接';
-  }
 
   @override
   String get summaryNotSummarizedYet => '尚未生成摘要';
@@ -16003,9 +15990,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingHelpOtherDevices => '正在使用其他设备？查看所有支持的设备';
 
   @override
-  String get connectAgentChatApps => '聊天应用';
-
-  @override
   String get connectClaudeTitle => '连接 Claude';
 
   @override
@@ -16016,6 +16000,30 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => '点击 Add，再点击 Connect，然后登录 Omi';
+
+  @override
+  String get connectClaudeStepRoutine => '将名称设为 Omi，并粘贴我们已复制的内容';
+
+  @override
+  String get connectClaudeStepApi => '点击 API，再点击 Create';
+
+  @override
+  String get connectClaudeStepToken => '复制令牌，返回这里并粘贴';
+
+  @override
+  String get connectClaudePasteEmpty => '没有可粘贴的内容。请先在 Claude 中复制。';
+
+  @override
+  String get connectClaudeTokenMissing => '这不是令牌。请在 Claude 中复制令牌，然后粘贴到这里。';
+
+  @override
+  String get connectClaudeRejected => 'Claude 没有接受这个令牌。请在 Claude 中新建一个并粘贴。';
+
+  @override
+  String get connectClaudeStepLink => '点击 Done，复制 API 链接，返回这里并粘贴';
+
+  @override
+  String get connectClaudeLinkMissing => '这不是 API 链接。请在 Claude 中复制链接，然后粘贴到这里。';
 
   @override
   String get connectClaudeOpen => '复制链接并打开 Claude';
@@ -16480,9 +16488,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectAgentKeyWhat => '密钥';
 
   @override
-  String get connectAgentYourAgents => '其他智能体';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return '断开 $name 的连接？';
   }
@@ -16510,6 +16515,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => '其他';
+
+  @override
+  String get moreAgents => '更多智能体';
+
+  @override
+  String get moreApps => '更多应用';
 
   @override
   String get connectAgentAgents => '智能体';
@@ -17646,18 +17657,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get leadAgentCopySetupPrompt => '复制语音设置提示词';
 
   @override
-  String get leadAgentStatusListening => '主导 · 正在聆听';
-
-  @override
-  String get leadAgentStatusWebhook => '主导 · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => '主导 · 离线排队中';
-
-  @override
-  String get leadAgentStatusVoiceReady => '语音已就绪';
-
-  @override
   String leadAgentSentTo(String name) {
     return '已发送给 $name';
   }
@@ -18031,31 +18030,56 @@ class AppLocalizationsZh extends AppLocalizations {
   String get waitingForSound => '正在等待声音';
 
   @override
-  String get pendantButtonTitle => '挂坠按钮';
+  String get agentHandoffNotDelivered => '未送达';
 
   @override
-  String get pendantButtonOmi => 'Omi（默认）';
+  String get agentHandoffUnconfirmedTitle => '未确认';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name 可能已经收到。再次请求前请先查看 $name。';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name 已达到上限';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name 未连接';
+  }
+
+  @override
+  String get agentHandoffDeclined => '未发送。Omi 无法自行完成此操作。';
+
+  @override
+  String get agentHandoffEarlierMessages => '最近的聊天消息会一并发送。';
+
+  @override
+  String get agentHandoffIncluded => '已包含在之后的请求中。';
+
+  @override
+  String get agentHandoffAsksOnce => '下次 Omi 会直接发送，必要时附上最近的消息。';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name 还会代替 Omi 响应你的挂坠按钮。你可以在“集成”中更改。';
+  }
+
+  @override
+  String get pendantButtonTitle => '挂坠按钮';
 
   @override
   String get pendantButtonOmiDetail => '响应你的挂坠按钮';
 
   @override
-  String get pendantButtonLiveWebhook => '在线 · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => '在线 · 监听中';
-
-  @override
-  String get pendantButtonQueuing => '就绪 · 离线排队中';
+  String pendantButtonPressOnce(String name) {
+    return '按一下即可与 $name 对话';
+  }
 
   @override
   String get pendantButtonNeedsSetup => '需要设置语音';
-
-  @override
-  String get pendantButtonSetUpAgent => '为语音设置智能体…';
-
-  @override
-  String get pendantButtonSetUpHint => '点按此列表中的智能体以连接它，或复制其语音设置提示词。';
 
   @override
   String get pendantButtonSendTest => '发送测试';

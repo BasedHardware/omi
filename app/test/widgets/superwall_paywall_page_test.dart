@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -35,9 +36,10 @@ const _offer = PaywallOffer(
   yearly: PaywallPrice(priceId: 'price_year', interval: 'year', amountMinor: 26991, currency: 'usd'),
 );
 
-UserSubscriptionResponse _response({bool trialEligible = true}) => UserSubscriptionResponse(
+UserSubscriptionResponse _response({bool trialEligible = true, PlanType plan = PlanType.basic}) =>
+    UserSubscriptionResponse(
       trialEligible: trialEligible,
-      subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
+      subscription: Subscription(plan: plan, status: SubscriptionStatus.active),
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
@@ -66,13 +68,29 @@ const _catalog = {
 /// A reader the server lets redeem a code, or not.
 class _Codes extends UsageProvider {
   _Codes(this.offered);
-  final bool offered;
+  bool offered;
+
+  int fetches = 0;
+
+  /// The next read of the plan says Pro.
+  bool pro = false;
+
+  /// Setting it signs another account in, on the same plan.
+  int get session => accountSessionGeneration;
+  set session(int _) {
+    final plan = subscription;
+    clearUserData();
+    if (plan != null) debugSetSubscription(plan);
+  }
 
   @override
   bool get canRedeemPrepaidCode => offered;
 
   @override
-  Future<void> fetchSubscription({bool fresh = false}) async {}
+  Future<void> fetchSubscription({bool fresh = false}) async {
+    fetches++;
+    if (pro) debugSetSubscription(_response(plan: PlanType.unlimited));
+  }
 }
 
 /// A provider whose catalog read never answers with plans.
@@ -92,6 +110,11 @@ class _Harness {
   bool declineBuys = false;
   RestoreOutcome restoreOutcome = RestoreOutcome.free;
   int restores = 0;
+  final paid = <bool>[];
+  VoidCallback? onPaid;
+
+  /// Holds the status write back.
+  Completer<void>? paidWrite;
 }
 
 Future<_Harness> _pump(
@@ -101,6 +124,7 @@ Future<_Harness> _pump(
   Duration loadTimeout = const Duration(seconds: 8),
   bool present = true,
   bool ready = true,
+  String source = 'onboarding',
   String? placement,
   UsageProvider? usage,
   bool injectOffer = true,
@@ -122,7 +146,7 @@ Future<_Harness> _pump(
             onPressed: () async {
               harness.popped = await Navigator.of(context).push<Object?>(MaterialPageRoute(
                 builder: (_) => SuperwallPaywallPage(
-                  source: 'onboarding',
+                  source: source,
                   placement: placement,
                   offer: injectOffer ? _offer : null,
                   hold: hold,
@@ -141,6 +165,11 @@ Future<_Harness> _pump(
                   decline: (context, source) async {
                     harness.declineAsked++;
                     return decline == null ? harness.declineBuys : await decline(context, source);
+                  },
+                  markPaid: (paid) async {
+                    harness.paid.add(paid);
+                    harness.onPaid?.call();
+                    await harness.paidWrite?.future;
                   },
                   paywall: (callbacks) {
                     harness.callbacks = callbacks;
@@ -605,6 +634,7 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
         await tester.pump(const Duration(seconds: 5));
         expect(harness.popped, isTrue);
+        expect(harness.paid, [true]);
         expect(checkout.calls, isEmpty, reason: 'no checkout and no card');
       });
     }
@@ -625,9 +655,536 @@ void main() {
     });
 
     testWidgets('does nothing for a reader with nothing to redeem', (tester) async {
-      await _pump(tester, _Checkout(), usage: _Codes(false));
+      final harness = await _pump(tester, _Checkout(), usage: _Codes(false));
+      expect(harness.callbacks.params.containsKey(SuperwallPaywallPage.codeEntryParam), isFalse);
       await tapCode(tester);
       expect(field, findsNothing);
+    });
+
+    testWidgets('does nothing once the reader has nothing left to redeem', (tester) async {
+      final usage = _Codes(true);
+      await _pump(tester, _Checkout(), usage: usage);
+      usage.offered = false;
+      await tapCode(tester);
+      expect(field, findsNothing);
+    });
+
+    testWidgets('setup registers its paywall with the entry', (tester) async {
+      final harness = await _pump(tester, _Checkout(), usage: _Codes(true));
+      expect(harness.callbacks.params[SuperwallPaywallPage.codeEntryParam], isTrue);
+    });
+
+    for (final (source, placement) in [
+      ('settings', null),
+      ('home_next_launch', null),
+      ('chat', SuperwallService.proMomentPlacement),
+      ('onboarding', SuperwallService.checkoutAbandonedPlacement),
+    ]) {
+      testWidgets('is absent and inert outside setup ($source, ${placement ?? 'its own placement'})', (tester) async {
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        final harness = await _pump(tester, _Checkout(), source: source, placement: placement, usage: _Codes(true));
+        expect(harness.callbacks.params['source'], source);
+        expect(harness.callbacks.params.containsKey(SuperwallPaywallPage.codeEntryParam), isFalse);
+        await tapCode(tester);
+        expect(field, findsNothing);
+      });
+    }
+
+    testWidgets('a double tap opens one sheet', (tester) async {
+      await _pump(tester, _Checkout(), usage: _Codes(true));
+      SuperwallPaywallActions.dispatch(SuperwallPaywallActions.redeemCode);
+      await tapCode(tester);
+      expect(field, findsOneWidget);
+    });
+
+    /// Sends a code whose answer the test holds back, and swipes the sheet away.
+    Future<Completer<ApiResult<PrepaidCodeRedemption>>> sendAndLeave(WidgetTester tester) async {
+      final answer = Completer<ApiResult<PrepaidCodeRedemption>>();
+      final shipped = prepaidCodeRedeemer;
+      addTearDown(() => prepaidCodeRedeemer = shipped);
+      prepaidCodeRedeemer = (_) => answer.future;
+      await tapCode(tester);
+      await tester.enterText(field, 'OMI-TEST-CODE');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tapAt(const Offset(400, 10));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(field, findsNothing);
+      return answer;
+    }
+
+    void buyYearly() => SuperwallPaywallActions.dispatch(SuperwallPaywallActions.buyYearly, platformUsesActions: true);
+
+    final check = find.byKey(const ValueKey('code_check'));
+
+    /// "Checking…" closes, then the paywall under it.
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+    }
+
+    final success = ApiSuccess(PrepaidCodeRedemption(plan: 'Omi Pro', endsAt: DateTime(2027, 12, 27), months: 12));
+
+    testWidgets('a code accepted after its sheet was swiped away still closes a held paywall as Pro', (tester) async {
+      final checkout = _Checkout();
+      final harness = await _pump(tester, checkout, usage: _Codes(true), hold: ValueNotifier(true));
+      final answer = await sendAndLeave(tester);
+      expect(harness.popped, 'not popped');
+      SuperwallPaywallActions.dispatch(SuperwallPaywallActions.buyYearly, platformUsesActions: true);
+      await tester.pump();
+      expect(checkout.calls, isEmpty, reason: 'nothing is sold while the code is being answered');
+      answer.complete(success);
+      await settle(tester);
+      expect(harness.popped, isTrue);
+    });
+
+    testWidgets('a code refused after its sheet was swiped away leaves the paywall usable', (tester) async {
+      final checkout = _Checkout();
+      final harness = await _pump(tester, checkout, usage: _Codes(true));
+      final answer = await sendAndLeave(tester);
+      answer.complete(const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 400, detail: 'invalid_code')));
+      await tester.pump(const Duration(seconds: 1));
+      expect(harness.popped, 'not popped');
+      SuperwallPaywallActions.dispatch(SuperwallPaywallActions.buyYearly, platformUsesActions: true);
+      await tester.pumpAndSettle();
+      expect(checkout.calls, ['unlimited_v2:price_year:year']);
+    });
+
+    for (final held in [false, true]) {
+      testWidgets(
+          'a swiped-away code with no answer is checked in place of the ${held ? 'held ' : ''}offer, and leaving the '
+          'check leaves the offer', (tester) async {
+        final checkout = _Checkout();
+        final usage = _Codes(true);
+        final harness = await _pump(tester, checkout, usage: usage, hold: ValueNotifier(held));
+        await sendAndLeave(tester);
+        await tester.pump(const Duration(seconds: 1));
+        expect(check, findsOneWidget);
+        buyYearly();
+        await tapCode(tester);
+        expect(checkout.calls, isEmpty);
+        expect(field, findsNothing);
+        await tester.tap(find.byKey(const ValueKey('code_check_leave')));
+        await settle(tester);
+        expect(check, findsNothing);
+        expect(harness.popped, isFalse);
+        expect(harness.paid, isEmpty);
+        expect(usage.codePending, isTrue);
+        await tester.pump(const Duration(seconds: 30));
+      });
+    }
+
+    testWidgets('on iOS the check keeps the Superwall page on stage, so the SDK counts no second presentation',
+        (tester) async {
+      await _pump(tester, _Checkout(), usage: _Codes(true));
+      await sendAndLeave(tester);
+      await tester.pump(const Duration(seconds: 1));
+      expect(check, findsOneWidget);
+      expect(find.text('superwall paywall'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('code_check_leave')));
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 30));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('an offer that comes up while an earlier code has no answer is covered by the check', (tester) async {
+      final usage = _Codes(true)..addPendingCode('OMI-EARLIER');
+      final shipped = prepaidCodeRedeemer;
+      addTearDown(() => prepaidCodeRedeemer = shipped);
+      prepaidCodeRedeemer = (_) async => success;
+      final harness = await _pump(tester, _Checkout(), usage: usage);
+      await settle(tester);
+      expect(harness.paid, [true]);
+      expect(harness.popped, isTrue);
+    });
+
+    testWidgets('a code accepted after 30 seconds still closes a held paywall as Pro', (tester) async {
+      final checkout = _Checkout();
+      final harness = await _pump(tester, checkout, usage: _Codes(true), hold: ValueNotifier(true));
+      final answer = await sendAndLeave(tester);
+      await tester.pump(const Duration(minutes: 2));
+      harness.paidWrite = Completer();
+      answer.complete(success);
+      await tester.pump();
+      buyYearly();
+      await tester.pump(const Duration(seconds: 1));
+      expect(checkout.calls, isEmpty, reason: 'nothing is sold to a reader who is Pro');
+      harness.paidWrite!.complete();
+      await settle(tester);
+      expect(harness.popped, isTrue);
+      expect(harness.paid, [true]);
+    });
+
+    testWidgets('a hold lifted after a late success cannot turn it into a dismissal', (tester) async {
+      final hold = ValueNotifier(true);
+      final harness = await _pump(tester, _Checkout(), usage: _Codes(true), hold: hold);
+      final answer = await sendAndLeave(tester);
+      await tester.pump(const Duration(seconds: 31));
+      harness.paidWrite = Completer();
+      answer.complete(success);
+      await tester.pump();
+      hold.value = false;
+      await tester.pump();
+      expect(find.byKey(const Key('superwall_paywall_released_close')), findsNothing);
+      harness.callbacks.onFinished(SuperwallPaywallFinish.declined);
+      harness.paidWrite!.complete();
+      await settle(tester);
+      expect(harness.popped, isTrue);
+    });
+
+    testWidgets('a lost answer is settled by the plan when the app comes back', (tester) async {
+      final usage = _Codes(true);
+      final harness = await _pump(tester, _Checkout(), usage: usage, hold: ValueNotifier(true));
+      final answer = await sendAndLeave(tester);
+      answer.complete(const ApiFailure(ApiProblem(ApiProblemKind.transport)));
+      await tester.pump(const Duration(seconds: 1));
+      expect(harness.popped, 'not popped');
+      usage.pro = true;
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      expect(harness.popped, isTrue);
+    });
+
+    testWidgets('a lost answer to a code that did not work leaves the paywall usable once the server says so',
+        (tester) async {
+      final checkout = _Checkout();
+      final harness = await _pump(tester, checkout, usage: _Codes(true));
+      final answer = await sendAndLeave(tester);
+      answer.complete(const ApiFailure(ApiProblem(ApiProblemKind.transport)));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      prepaidCodeRedeemer =
+          (_) async => const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 400, detail: 'invalid_code'));
+      await tester.tap(find.byKey(const ValueKey('code_check_retry')));
+      await settle(tester);
+      expect(check, findsNothing);
+      expect(harness.popped, 'not popped');
+      buyYearly();
+      await tester.pumpAndSettle();
+      expect(checkout.calls, ['unlimited_v2:price_year:year']);
+    });
+
+    testWidgets('an answer after the reader left refreshes the plan and brings no paywall back', (tester) async {
+      final usage = _Codes(true);
+      final harness = await _pump(tester, _Checkout(), usage: usage);
+      final answer = await sendAndLeave(tester);
+      await tester.pump(const Duration(seconds: 31));
+      await tester.tap(find.byKey(const ValueKey('code_check_leave')));
+      await tester.pumpAndSettle();
+      expect(harness.popped, isFalse);
+      final before = usage.fetches;
+      answer.complete(success);
+      await tester.pump();
+      expect(usage.fetches, before + 1, reason: 'Pro shows with this refresh');
+      await tester.pump(const Duration(seconds: 5));
+      expect(usage.fetches, before + 2, reason: 'the webhook can finish later');
+      expect(harness.paid, isEmpty);
+      expect(harness.popped, isFalse);
+      expect(find.text('superwall paywall'), findsNothing);
+      expect(find.text('open'), findsOneWidget);
+    });
+
+    testWidgets('a code sent before the app went to the background still closes the paywall', (tester) async {
+      final harness = await _pump(tester, _Checkout(), usage: _Codes(true), hold: ValueNotifier(true));
+      final answer = await sendAndLeave(tester);
+      for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      answer.complete(success);
+      await tester.pump(const Duration(seconds: 1));
+      for (final state in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pump(const Duration(seconds: 5));
+      expect(harness.popped, isTrue);
+    });
+
+    /// Another page opens over the paywall.
+    NavigatorState call(WidgetTester tester) {
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
+      unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const Text('incoming call'))));
+      return navigator;
+    }
+
+    testWidgets('a late success waits under a page that opened over the paywall', (tester) async {
+      final harness = await _pump(tester, _Checkout(), usage: _Codes(true));
+      final answer = await sendAndLeave(tester);
+      final navigator = call(tester);
+      await tester.pump(const Duration(seconds: 1));
+      answer.complete(success);
+      await tester.pump(const Duration(seconds: 40));
+      expect(find.text('incoming call'), findsOneWidget);
+      expect(harness.paid, isEmpty); // Superwall is told once the reader is back
+      expect(harness.popped, 'not popped');
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(harness.popped, isTrue);
+      expect(find.text('open'), findsOneWidget);
+    });
+
+    testWidgets('while the status is written nothing is sold, Back does nothing and a call stays', (tester) async {
+      final checkout = _Checkout();
+      final harness = await _pump(tester, checkout, usage: _Codes(true));
+      harness.paidWrite = Completer();
+      await tapCode(tester);
+      await submit(tester, success);
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_done')));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(harness.paid, [true]);
+      buyYearly();
+      expect(await _sdk(tester, SuperwallPurchases.restore), isA<sw.RestorationResultFailed>());
+      expect(harness.restores, 0);
+      await tapCode(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pump(const Duration(seconds: 1));
+      expect(checkout.calls, isEmpty);
+      expect(field, findsNothing);
+      expect(harness.popped, 'not popped');
+      final navigator = call(tester);
+      await tester.pump(const Duration(seconds: 1));
+      harness.paidWrite!.complete();
+      harness.callbacks.onFinished(SuperwallPaywallFinish.purchased);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('incoming call'), findsOneWidget);
+      expect(harness.popped, 'not popped');
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(harness.popped, isTrue);
+      expect(harness.paid, [true]);
+      expect(find.text('open'), findsOneWidget);
+    });
+
+    testWidgets('a paywall that left during the status write takes no other page with it', (tester) async {
+      final harness = await _pump(tester, _Checkout(), usage: _Codes(true));
+      harness.paidWrite = Completer();
+      await tapCode(tester);
+      await submit(tester, success);
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_done')));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      tester.state<NavigatorState>(find.byType(Navigator).first).pop('left');
+      await tester.pump(const Duration(milliseconds: 50)); // its exit animation is running
+      harness.paidWrite!.complete();
+      await tester.pumpAndSettle();
+      expect(harness.popped, 'left');
+      expect(find.text('open'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5)); // the delayed second refresh
+    });
+
+    testWidgets('a status write that never returns does not hold the reader', (tester) async {
+      final harness = await _pump(tester, _Checkout(), usage: _Codes(true), hold: ValueNotifier(true));
+      harness.paidWrite = Completer();
+      final answer = await sendAndLeave(tester);
+      answer.complete(success);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 9));
+      expect(harness.popped, 'not popped');
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 1));
+      expect(harness.popped, isTrue);
+    });
+
+    testWidgets('one account\'s success does not count for the next one', (tester) async {
+      final usage = _Codes(true);
+      final harness = await _pump(tester, _Checkout(), usage: usage);
+      harness.onPaid = () => usage.session++;
+      (await sendAndLeave(tester)).complete(success);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      expect(harness.popped, 'not popped');
+      (await sendAndLeave(tester)).complete(const ApiFailure(ApiProblem(ApiProblemKind.transport)));
+      await tester.pump(const Duration(seconds: 5));
+      expect(harness.popped, 'not popped');
+      expect(harness.paid, [true]);
+      await tester.tap(find.byKey(const ValueKey('code_check_leave')));
+      await settle(tester);
+      expect(harness.popped, isFalse);
+      expect(harness.paid, [true]);
+    });
+
+    testWidgets('a success for an account that has signed out changes nothing', (tester) async {
+      final usage = _Codes(true);
+      final harness = await _pump(tester, _Checkout(), usage: usage);
+      final answer = await sendAndLeave(tester);
+      await tester.pump();
+      final before = usage.fetches;
+      usage.session++;
+      answer.complete(success);
+      await settle(tester);
+      expect(usage.fetches, before);
+      expect(check, findsNothing);
+      expect(harness.paid, isEmpty);
+      expect(harness.popped, 'not popped');
+    });
+
+    testWidgets('a session that changed before Done is not treated as paid', (tester) async {
+      final usage = _Codes(true);
+      final harness = await _pump(tester, _Checkout(), usage: usage);
+      await tapCode(tester);
+      await submit(tester, success);
+      usage.session++;
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_done')));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 5));
+      expect(harness.paid, isEmpty);
+      expect(harness.popped, 'not popped');
+    });
+
+    testWidgets('an account that changed in the frame that closes the paywall is not marked Pro', (tester) async {
+      final usage = _Codes(true);
+      final harness = await _pump(tester, _Checkout(), usage: usage);
+      final answer = await sendAndLeave(tester);
+      answer.complete(success);
+      await tester.idle();
+      // Runs after the page has seen the success and before it acts on it.
+      tester.binding.addPostFrameCallback((_) => usage.session++);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      expect(usage.session, 1);
+      expect(harness.paid, isEmpty);
+      expect(harness.popped, 'not popped');
+    });
+
+    testWidgets('the next account\'s own code is written even after the first one\'s', (tester) async {
+      final usage = _Codes(true);
+      final harness = await _pump(tester, _Checkout(), usage: usage);
+      harness.onPaid = () => usage.session++; // Signed out while Superwall was told of the first plan.
+      (await sendAndLeave(tester)).complete(success);
+      await tester.pump(const Duration(seconds: 5));
+      expect(harness.paid, [true]);
+      expect(harness.popped, 'not popped');
+      harness.onPaid = null;
+      final lost = await sendAndLeave(tester);
+      usage.pro = true;
+      lost.complete(const ApiFailure(ApiProblem(ApiProblemKind.transport)));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.byKey(const ValueKey('code_check_retry')));
+      await settle(tester);
+      expect(harness.paid, [true, true]);
+      expect(harness.popped, isTrue);
+    });
+
+    testWidgets('the next account\'s code accepted in the open sheet is written too', (tester) async {
+      final usage = _Codes(true);
+      final harness = await _pump(tester, _Checkout(), usage: usage);
+      harness.onPaid = () => usage.session++; // Signed out while Superwall was told of the first plan.
+      (await sendAndLeave(tester)).complete(success);
+      await tester.pump(const Duration(seconds: 5));
+      expect(harness.paid, [true]);
+      harness.onPaid = null;
+      await tapCode(tester);
+      await submit(tester, success);
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_done')));
+      await settle(tester);
+      expect(harness.paid, [true, true]);
+      expect(harness.popped, isTrue);
+    });
+
+    testWidgets('the next account\'s code that the check finds accepted is written too', (tester) async {
+      final usage = _Codes(true);
+      final harness = await _pump(tester, _Checkout(), usage: usage);
+      harness.onPaid = () => usage.session++; // Signed out while Superwall was told of the first plan.
+      (await sendAndLeave(tester)).complete(success);
+      await tester.pump(const Duration(seconds: 5));
+      expect(harness.paid, [true]);
+      harness.onPaid = null;
+      prepaidCodeRedeemer = (_) async => success;
+      usage.addPendingCode('OMI-NEXT-CODE');
+      await settle(tester);
+      expect(harness.paid, [true, true]);
+      expect(harness.popped, isTrue);
+    });
+
+    for (final timedOut in [false, true]) {
+      testWidgets(
+          'an earlier account\'s status write that ${timedOut ? 'ran out of time' : 'finished'} does not close the paywall of the next one',
+          (tester) async {
+        final usage = _Codes(true);
+        final harness = await _pump(tester, _Checkout(), usage: usage);
+        final first = harness.paidWrite = Completer();
+        (await sendAndLeave(tester)).complete(success);
+        await tester.pump(const Duration(seconds: 1));
+        expect(harness.paid, [true]);
+        usage.session++;
+        usage.debugSetSubscription(_response()); // The next account's plan: free.
+        await tester.pump(const Duration(seconds: 5));
+
+        final second = harness.paidWrite = Completer();
+        (await sendAndLeave(tester)).complete(success);
+        await tester.pump(const Duration(seconds: 1));
+        expect(harness.paid, [true, true]);
+        if (!timedOut) first.complete();
+        await tester.pump(const Duration(seconds: 4)); // Past the first write's ten seconds, not the second's.
+        expect(harness.popped, 'not popped');
+        second.complete();
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 1));
+        expect(harness.popped, isTrue);
+        await tester.pump(const Duration(seconds: 5));
+      });
+    }
+
+    testWidgets('a lost answer is looked up at once, under the open sheet, which stays until it is closed',
+        (tester) async {
+      final usage = _Codes(true);
+      final harness = await _pump(tester, _Checkout(), usage: usage);
+      await tapCode(tester);
+      await submit(tester, const ApiFailure(ApiProblem(ApiProblemKind.server, statusCode: 503)));
+      expect(usage.fetches, 1);
+      usage.pro = true;
+      for (final state in [AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pump(const Duration(seconds: 5));
+      expect(usage.fetches, 2);
+      expect(field, findsOneWidget);
+      expect(harness.paid, isEmpty);
+      expect(harness.popped, 'not popped');
+      await tester.tapAt(const Offset(400, 10));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(harness.paid, [true]);
+      expect(harness.popped, isTrue);
+    });
+
+    testWidgets('a clear refusal looks nothing up', (tester) async {
+      final usage = _Codes(true);
+      await _pump(tester, _Checkout(), usage: usage);
+      await tapCode(tester);
+      await submit(tester, const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 409, detail: 'code_used')));
+      await tester.pump(const Duration(seconds: 5));
+      expect(usage.fetches, 0);
+    });
+
+    testWidgets('a session that changed while Superwall was told of the plan does not close the paywall',
+        (tester) async {
+      final usage = _Codes(true);
+      final harness = await _pump(tester, _Checkout(), usage: usage);
+      await tapCode(tester);
+      await submit(tester, success);
+      harness.onPaid = () => usage.session++;
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_done')));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 5));
+      expect(harness.paid, [true]);
+      expect(harness.popped, 'not popped');
     });
   });
 
@@ -709,6 +1266,43 @@ void main() {
       expect(checkout.calls, isEmpty);
       expect(harness.popped, 'not popped');
     });
+  });
+
+  testWidgets('a status write that fails after the account changed leaves the next account\'s status known',
+      (tester) async {
+    const channel = 'dev.flutter.pigeon.superwallkit_flutter.PSuperwallHostApi.setSubscriptionStatus';
+    final replies = <Completer<ByteData?>>[];
+    tester.binding.defaultBinaryMessenger.setMockMessageHandler(channel, (_) {
+      replies.add(Completer());
+      return replies.last.future;
+    });
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMessageHandler(channel, null);
+      SuperwallService.debugIdentify(null);
+    });
+    SuperwallService.debugIdentify('first');
+    final first = SuperwallService.setPaid(true);
+    SuperwallService.debugIdentify('second');
+    final second = SuperwallService.setPaid(false);
+    await tester.pump();
+    expect(replies, hasLength(2));
+    replies[1].complete(const StandardMessageCodec().encodeMessage(<Object?>[null]));
+    await second;
+    replies[0].complete(null); // The channel answers nothing: the write failed.
+    await first;
+    unawaited(SuperwallService.setPaid(false));
+    await tester.pump();
+    expect(replies, hasLength(2), reason: 'the second account is already written as free');
+
+    unawaited(SuperwallService.setPaid(true));
+    await tester.pump();
+    replies[2].complete(null);
+    await tester.pump();
+    unawaited(SuperwallService.setPaid(true));
+    await tester.pump();
+    expect(replies, hasLength(4), reason: 'an account\'s own failed write is tried again');
+    replies[3].complete(const StandardMessageCodec().encodeMessage(<Object?>[null]));
+    await tester.pump();
   });
 
   test('with no paywall page open a purchase or restore is refused', () async {

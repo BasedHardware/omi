@@ -1,5 +1,8 @@
 """Measure server-observed upload admission without reading bodies or changing sync."""
 
+import asyncio
+import traceback
+
 from prometheus_client import Counter, Histogram
 from starlette.datastructures import Headers
 
@@ -106,3 +109,22 @@ class SyncUploadMetricsMiddleware:
             await self.app(scope, receive, measured_send)
         finally:
             record_upload(outcome, platform, channel)
+
+
+def log_ingest_failure(logger, error: Exception, intake_started: float) -> None:
+    """Identify the deepest backend call site without rendering arguments, source or exception text."""
+    operation = 'sync_local_files_v2'
+    started = intake_started
+    for frame, line in traceback.walk_tb(error.__traceback__):
+        module = frame.f_globals.get('__name__', '')
+        if module == 'utils.executors' and frame.f_code.co_name == 'run_blocking':
+            # Includes executor queue time. Outside an offload, report elapsed intake time.
+            started = frame.f_locals.get('blocking_started', started)
+        elif module.startswith(('database.', 'utils.', 'routers.')):
+            operation = f'{module}.{frame.f_code.co_name}:{line}'
+    logger.error(
+        'event=sync_ingest outcome=failed exception_type=%s operation=%s elapsed_ms=%d',
+        type(error).__name__,
+        operation,
+        int((asyncio.get_running_loop().time() - started) * 1000),
+    )

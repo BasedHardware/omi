@@ -717,14 +717,16 @@ def finish_run(
                     transaction.update(ref, {**release, **_schedule(row, due), 'last_outcome': 'rearmed'})
                     return False
                 if (
-                    collection == ERASURE_COLLECTION
-                    and erased_audio_source_ids is not None
+                    erased_audio_source_ids is not None
                     and state.get('legal_hold_deferred') is True
                     and state.get('erasure_armed') is True
                 ):
                     legal_holds.assert_legal_hold_inactive_transaction(transaction, client, uid=row['uid'])
                     conversation = user.collection('conversations').document(row['conversation_id'])
-                    if not conversation.get(transaction=transaction, field_paths=['deleted']).exists:
+                    wider = collection == PARTIAL_ERASURE_COLLECTION and (
+                        client.collection(ERASURE_COLLECTION).document(job).get(transaction=transaction).exists
+                    )
+                    if not wider and not conversation.get(transaction=transaction, field_paths=['deleted']).exists:
                         transaction.update(marker, {'legal_hold_deferred': False})
             if not row.get('post_window'):
                 stage_queue_rows(

@@ -536,6 +536,7 @@ class TestDelete:
         monkeypatch.setattr(routes, "_legal_hold_defers_delete", lambda uid: False)
         monkeypatch.setattr(routes, "destructive_operation_gate", lambda *a, **k: nullcontext())
         monkeypatch.setattr(routes, "deferred_batch_purges", lambda uid: nullcontext())
+        monkeypatch.setattr(routes.action_items_db, "get_action_items", lambda *a, **k: [])
         for name in (
             "delete_owner_prompt_embedding_cache",
             "delete_privacy_conversation_audio",

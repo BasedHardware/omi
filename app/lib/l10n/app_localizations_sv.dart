@@ -13688,13 +13688,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get connectChatGptTitle => 'Anslut ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Vi öppnar Omi i ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Tryck på ”Anslut” och logga sedan in på Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Gå tillbaka till Omi';
+  String get connectChatGptStepSend => 'Skicka meddelandet vi har skrivit åt dig';
 
   @override
   String get openChatGpt => 'Öppna ChatGPT';
@@ -13744,11 +13741,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get copyPrompt => 'Kopiera prompt';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name är ansluten';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Återkalla nyckeln för $name?';
   }
@@ -13763,11 +13755,6 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Behöver mer åtkomst. Anslut igen för att åtgärda.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name är inte ansluten än';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Inte sammanfattad än';
@@ -16293,9 +16280,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Använder du en annan enhet? Se alla enheter som stöds';
 
   @override
-  String get connectAgentChatApps => 'Chattappar';
-
-  @override
   String get connectClaudeTitle => 'Anslut Claude';
 
   @override
@@ -16306,6 +16290,30 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Tryck på Lägg till, sedan Anslut och logga in på Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Döp den till Omi och klistra in det vi kopierade';
+
+  @override
+  String get connectClaudeStepApi => 'Tryck på API och sedan Skapa';
+
+  @override
+  String get connectClaudeStepToken => 'Kopiera token, kom tillbaka och klistra in den';
+
+  @override
+  String get connectClaudePasteEmpty => 'Det finns inget att klistra in. Kopiera det i Claude först.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Det är inte rätt token. Kopiera den i Claude och klistra in den här.';
+
+  @override
+  String get connectClaudeRejected => 'Claude godkände inte denna token. Skapa en ny i Claude och klistra in den.';
+
+  @override
+  String get connectClaudeStepLink => 'Tryck på Klar, kopiera API-länken, kom tillbaka och klistra in den';
+
+  @override
+  String get connectClaudeLinkMissing => 'Det är inte API-länken. Kopiera den i Claude och klistra in den här.';
 
   @override
   String get connectClaudeOpen => 'Kopiera länk och öppna Claude';
@@ -16781,9 +16789,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get connectAgentKeyWhat => 'Nyckel';
 
   @override
-  String get connectAgentYourAgents => 'Andra agenter';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Koppla bort $name?';
   }
@@ -16811,6 +16816,12 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Annat';
+
+  @override
+  String get moreAgents => 'Fler agenter';
+
+  @override
+  String get moreApps => 'Fler appar';
 
   @override
   String get connectAgentAgents => 'Agenter';
@@ -17986,18 +17997,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Kopiera prompt för röstkonfiguration';
 
   @override
-  String get leadAgentStatusListening => 'Huvudagent · Lyssnar';
-
-  @override
-  String get leadAgentStatusWebhook => 'Huvudagent · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Huvudagent · Köar offline';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Redo att ta emot röst';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Skickat till $name';
   }
@@ -18380,32 +18379,56 @@ class AppLocalizationsSv extends AppLocalizations {
   String get waitingForSound => 'Väntar på ljud';
 
   @override
-  String get pendantButtonTitle => 'Pendant-knappen';
+  String get agentHandoffNotDelivered => 'Inte levererat';
 
   @override
-  String get pendantButtonOmi => 'Omi (standard)';
+  String get agentHandoffUnconfirmedTitle => 'Inte bekräftat';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name kan redan ha fått detta. Kolla $name innan du ber igen.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name har nått sin gräns';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name är inte ansluten';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Inte skickat. Omi kan inte göra det själv.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Senaste chattmeddelandena skickas med.';
+
+  @override
+  String get agentHandoffIncluded => 'Ingår i en senare begäran.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Nästa gång skickar Omi direkt, vid behov med de senaste meddelandena.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name svarar också på Pendant-knappen i stället för Omi. Du kan ändra det under Integrationer.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Pendant-knappen';
 
   @override
   String get pendantButtonOmiDetail => 'Svarar på Pendant-knappen';
 
   @override
-  String get pendantButtonLiveWebhook => 'Live · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Live · Lyssnar';
-
-  @override
-  String get pendantButtonQueuing => 'Klar · Köar offline';
+  String pendantButtonPressOnce(String name) {
+    return 'Tryck en gång för att prata med $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Kräver röstkonfiguration';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Konfigurera en agent för röst…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Tryck på en agent i den här listan för att ansluta den eller kopiera dess prompt för röstkonfiguration.';
 
   @override
   String get pendantButtonSendTest => 'Skicka test';

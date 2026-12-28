@@ -499,7 +499,7 @@ def test_v2_messages_keeps_typed_answer_when_persistence_fails(chat_environment)
 
         sys.modules['utils.chat_turn'].execute_chat_stream = timeout_stream
 
-        def add_message(uid, message_data):
+        def add_message(uid, message_data, **_):
             if message_data.get('sender') == 'ai':
                 raise RuntimeError('firestore down')
             return message_data
@@ -689,7 +689,7 @@ def test_v2_messages_persists_ai_message_before_linking_it_to_the_session(chat_e
     client, _, _, chat_db, _ = chat_environment
     order = []
     _existing_session(chat_db, monkeypatch, order)
-    chat_db.add_message.side_effect = lambda uid, data: order.append(('persist', data['id'])) or data
+    chat_db.add_message.side_effect = lambda uid, data, **_: order.append(('persist', data['id'])) or data
     monkeypatch.setattr(sys.modules['utils.chat_turn'], 'execute_chat_stream', _answer_stream('Linked reply'))
 
     response = client.post(
@@ -705,7 +705,7 @@ def test_v2_messages_failed_ai_persist_leaves_no_dangling_session_id(chat_enviro
     order = []
     _existing_session(chat_db, monkeypatch, order)
 
-    def add_message(uid, data):
+    def add_message(uid, data, **_):
         if data.get('sender') == 'ai':
             raise RuntimeError('firestore down')
         order.append(('persist', data['id']))

@@ -13682,13 +13682,10 @@ class AppLocalizationsFi extends AppLocalizations {
   String get connectChatGptTitle => 'Yhdistä ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Avaamme Omin ChatGPT:ssä';
-
-  @override
   String get connectChatGptStepApprove => 'Napauta ”Yhdistä” ja kirjaudu sitten Omiin';
 
   @override
-  String get connectChatGptStepReturn => 'Palaa Omiin';
+  String get connectChatGptStepSend => 'Lähetä viesti, jonka kirjoitimme puolestasi';
 
   @override
   String get openChatGpt => 'Avaa ChatGPT';
@@ -13737,11 +13734,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get copyPrompt => 'Kopioi kehote';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name on yhdistetty';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Peruutetaanko kohteen $name avain?';
   }
@@ -13756,11 +13748,6 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Tarvitsee lisäoikeuksia. Korjaa yhdistämällä uudelleen.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name ei ole vielä yhdistetty';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Ei vielä tiivistetty';
@@ -16284,9 +16271,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Käytätkö toista laitetta? Katso kaikki tuetut laitteet';
 
   @override
-  String get connectAgentChatApps => 'Chat-sovellukset';
-
-  @override
   String get connectClaudeTitle => 'Yhdistä Claude';
 
   @override
@@ -16297,6 +16281,30 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Napauta Lisää ja sitten Yhdistä ja kirjaudu Omiin';
+
+  @override
+  String get connectClaudeStepRoutine => 'Anna nimeksi Omi ja liitä kopioimamme teksti';
+
+  @override
+  String get connectClaudeStepApi => 'Napauta API ja sitten Luo';
+
+  @override
+  String get connectClaudeStepToken => 'Kopioi token, palaa takaisin ja liitä se';
+
+  @override
+  String get connectClaudePasteEmpty => 'Ei mitään liitettävää. Kopioi se ensin Claudessa.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Tämä ei ole token. Kopioi se Claudessa ja liitä se tähän.';
+
+  @override
+  String get connectClaudeRejected => 'Claude ei hyväksynyt tätä tokenia. Luo Claudessa uusi ja liitä se.';
+
+  @override
+  String get connectClaudeStepLink => 'Napauta Valmis, kopioi API-linkki, palaa takaisin ja liitä se';
+
+  @override
+  String get connectClaudeLinkMissing => 'Tämä ei ole API-linkki. Kopioi se Claudessa ja liitä se tähän.';
 
   @override
   String get connectClaudeOpen => 'Kopioi linkki ja avaa Claude';
@@ -16770,9 +16778,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get connectAgentKeyWhat => 'Avain';
 
   @override
-  String get connectAgentYourAgents => 'Muut agentit';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Katkaistaanko yhteys: $name?';
   }
@@ -16800,6 +16805,12 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Muu';
+
+  @override
+  String get moreAgents => 'Lisää agentteja';
+
+  @override
+  String get moreApps => 'Lisää sovelluksia';
 
   @override
   String get connectAgentAgents => 'Agentit';
@@ -17980,18 +17991,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Kopioi äänen käyttöönoton kehote';
 
   @override
-  String get leadAgentStatusListening => 'Pääagentti · Kuuntelee';
-
-  @override
-  String get leadAgentStatusWebhook => 'Pääagentti · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Pääagentti · Jonossa yhteydettömänä';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Ääni valmis';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Lähetetty: $name';
   }
@@ -18372,32 +18371,56 @@ class AppLocalizationsFi extends AppLocalizations {
   String get waitingForSound => 'Odotetaan ääntä';
 
   @override
-  String get pendantButtonTitle => 'Riipuksen painike';
+  String get agentHandoffNotDelivered => 'Ei toimitettu';
 
   @override
-  String get pendantButtonOmi => 'Omi (oletus)';
+  String get agentHandoffUnconfirmedTitle => 'Ei vahvistettu';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name on ehkä jo saanut tämän. Tarkista $name ennen kuin pyydät uudelleen.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name on saavuttanut rajansa';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name ei ole yhdistetty';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Ei lähetetty. Omi ei voi tehdä tätä itse.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Myös viimeisimmät keskusteluviestit lähetetään.';
+
+  @override
+  String get agentHandoffIncluded => 'Sisällytetty myöhempään pyyntöön.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Ensi kerralla Omi lähettää heti, tarvittaessa viimeisimpien viestien kanssa.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name vastaa myös riipuksen painallukseen Omin sijaan. Voit muuttaa tämän kohdassa Integraatiot.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Riipuksen painike';
 
   @override
   String get pendantButtonOmiDetail => 'Vastaa riipuksen painallukseen';
 
   @override
-  String get pendantButtonLiveWebhook => 'Live · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Live · Kuuntelee';
-
-  @override
-  String get pendantButtonQueuing => 'Valmis · Jonossa ilman yhteyttä';
+  String pendantButtonPressOnce(String name) {
+    return 'Paina kerran puhuaksesi agentille $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Ääniasetus puuttuu';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Määritä agentti ääntä varten…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Napauta agenttia tässä luettelossa yhdistääksesi sen tai kopioidaksesi sen ääniasetuksen kehotteen.';
 
   @override
   String get pendantButtonSendTest => 'Lähetä testi';
