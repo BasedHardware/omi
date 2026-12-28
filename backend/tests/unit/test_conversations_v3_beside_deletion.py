@@ -605,7 +605,7 @@ async def test_words_of_the_deleted_conversation_inside_the_time_the_neighbour_o
 @pytest.fixture
 def stored_notes(world, monkeypatch):
     """The real ``service._process``, with its real begin, store and settle steps; only the model is played."""
-    results, meanwhile = [], []
+    results, meanwhile, woken = [], [], []
 
     def model(uid, language, conversation, *, persistence_observer, before_persist, **_kwargs):
         while meanwhile:
@@ -628,9 +628,13 @@ def stored_notes(world, monkeypatch):
         return SimpleNamespace(status='completed' if stored else 'failed', structured=structured)
 
     monkeypatch.setattr(process_conversation, 'process_conversation', model)
-    monkeypatch.setattr(conversations_db, 'invalidate_people_stats_cache', lambda *_: None)
-    monkeypatch.setattr(conversations_db, '_sync_conversation_search_index', lambda *_: None)
-    monkeypatch.setattr(service.summary_wake, 'publish', lambda *_: None)
+    for module, name in (
+        (conversations_db, 'invalidate_people_stats_cache'),
+        (conversations_db, '_sync_conversation_search_index'),
+        (service.summary_wake, 'publish'),
+    ):
+        monkeypatch.setattr(module, name, lambda *_: None)
+    monkeypatch.setattr(service, 'enqueue_memory', woken.append)
 
     def run(client, row, *, during=()):
         meanwhile.extend(during)
@@ -642,6 +646,7 @@ def stored_notes(world, monkeypatch):
         service._process('u', row, 'token')
         return results[-1]
 
+    run.woken = woken  # the owners whose memories were asked for
     return run
 
 
@@ -1420,13 +1425,11 @@ async def test_notes_written_again_repeat_no_side_effect(world, stored_notes):
     row = deepcopy(world.cards['kept'])
     assert row['v3_quiet_repair'] is True and row[policy.REWRITE_WAS_QUIET] is False
     assert row['structured']['action_items'] == TASKS
-    woken = []
-    world.monkeypatch.setattr(service, 'enqueue_memory', woken.append)
     assert stored_notes(client, row)
     apply_field_deletes(client)
     stored = client.rows[path('conversations', 'kept')]
     assert stored['structured']['action_items'] == TASKS and stored['structured']['title'].startswith('Notes')
-    assert not stored.get('v3_memory_pending') and not stored.get('v3_created_pending') and not woken
+    assert not stored.get('v3_memory_pending') and not stored.get('v3_created_pending') and not stored_notes.woken
     assert stored['v3_quiet_repair'] is False and policy.REWRITE_WAS_QUIET not in stored
 
 
@@ -1455,14 +1458,13 @@ async def test_store_summary_keeps_the_owners_task_lists_on_rewrite(world):
 async def test_a_neighbour_that_was_quiet_before_stays_quiet(world, stored_notes, owed):
     """A repair that was owed still makes its memories."""
     beside_each_other(world, 'before', shared=True, v3_quiet_repair=True, v3_process_pending=owed)
-    client, woken = world.firestore(), []
-    world.monkeypatch.setattr(service, 'enqueue_memory', woken.append)
+    client = world.firestore()
     world.delete('gone', client=client)
     assert stored_notes(client, deepcopy(world.cards['kept']))
     apply_field_deletes(client)
     stored = client.rows[path('conversations', 'kept')]
     assert stored['v3_quiet_repair'] is True and policy.REWRITE_WAS_QUIET not in stored
-    assert bool(stored.get('v3_memory_pending')) is bool(woken) is owed
+    assert bool(stored.get('v3_memory_pending')) is bool(stored_notes.woken) is owed
 
 
 @pytest.mark.parametrize('asked', [False, True], ids=['still owed', 'the owner asked for notes meanwhile'])
