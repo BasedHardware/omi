@@ -234,7 +234,12 @@ async def _frames(
     if await cohort_revoked():
         yield _LIVE_UNAVAILABLE
         return
-    shown = await run_blocking(db_executor, lambda: as_shown(uid, row, live=live))
+    try:
+        shown = await run_blocking(db_executor, lambda: as_shown(uid, row, live=live))
+    except BaseException:
+        if token:
+            await run_blocking(db_executor, leases.release, uid, 'summary-' + row['id'], token)
+        raise
     if shown is None:
         if token:
             await run_blocking(db_executor, leases.release, uid, 'summary-' + row['id'], token)
@@ -358,6 +363,10 @@ async def _frames(
             yield done(shown)
             return
         await run_blocking(db_executor, deleted_text, None)
+        if shown is not decoded:
+            # The page hides its notes, and would hide a new summary too. Reprocess makes none here either.
+            yield done(shown)
+            return
         if row.get(policy.NATIVE_MANUAL_BINDING) is not None and not await run_blocking(
             db_executor, writers.admit_native_summary, uid, cid, token, snapshot.update_time
         ):

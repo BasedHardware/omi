@@ -4,10 +4,12 @@ Such a line can stay stored in the conversation next to it: in text kept in part
 leaves it out. These two streams read the stored text themselves, so they have to leave it out too.
 """
 
+import asyncio
 import base64
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 import zlib
 
 import pytest
@@ -19,7 +21,7 @@ from database.conversation_disclosure import UNMARKED
 from routers import conversations as routes
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
 from utils.conversations import media_disclosure
-from utils.conversations.v3 import policy, summary
+from utils.conversations.v3 import policy, recap_telemetry, summary
 
 pytestmark = pytest.mark.asyncio
 
@@ -61,6 +63,16 @@ FORMS = {
         transcript_segments_compressed=True,
     ),
     'kept elsewhere': lambda row: row.update(transcript_segments={'object': 'reference'}),
+}
+# The first reaches the conversation and no line of it. With the others its page shows nothing.
+AROUND = {
+    'a time between the lines': lambda rows: rows[LIVE].update(
+        deleted_spans=[{'conversation_id': 'gone', 'start': at(41), 'end': at(44)}]
+    ),
+    'the whole time': lambda rows: rows[LIVE].update(
+        deleted_spans=[{'conversation_id': 'gone', 'start': at(0), 'end': at(60)}]
+    ),
+    'a recording that cannot be one': lambda rows: rows[KEPT].update(v3_recording_ids=['kept']),
 }
 state = pytest.mark.parametrize('state', STATES)
 live = pytest.mark.parametrize('live', [False, True], ids=['on open', 'live catch-up'])
@@ -202,6 +214,42 @@ async def test_finished_notes_are_withheld_like_on_the_page(page, state):
     page.rows[KEPT]['summary_covers_through'] = at(60)
     done = told(await page.open(False))
     assert not page.read and SECRET not in json.dumps(done) and done['summary_covers_through'] == str(at(60))
+
+
+@live
+@pytest.mark.parametrize('covers', [None, at(60)], ids=['no summary yet', 'finished notes'])
+@pytest.mark.parametrize('where', AROUND)
+async def test_no_summary_is_made_or_shown_where_the_page_hides_it(page, live, covers, where, caplog):
+    """The page hides every title of such a conversation, also one that its owner or an unlocked plan keeps."""
+    caplog.set_level(logging.INFO, logger=recap_telemetry.logger.name)
+    AROUND[where](page.rows)
+    page.rows[KEPT].update(
+        summary_covers_through=covers, title_locked=True, status='in_progress' if live else 'completed'
+    )
+    before = deepcopy(page.rows)
+    frames = await page.open(live)
+    assert not page.read and page.rows[KEPT] == before[KEPT] and page.free()
+    if live or (covers is None and where != 'a time between the lines'):  # Its lines can hold a deleted one.
+        assert frames[-1].startswith('error: ') and 'done: ' not in ''.join(frames)
+    else:
+        done = told(frames)
+        assert not any(done['structured'].values()) and done['summary_covers_through'] == (covers and str(covers))
+    outcomes = [json.loads(line.partition(' ')[2])['outcome'] for line in caplog.messages if 'live_recap_beta' in line]
+    assert outcomes == (['request_received', 'admission_refused'] if live else [])
+
+
+@pytest.mark.parametrize('end', [asyncio.CancelledError, RuntimeError])
+async def test_another_reader_can_start_when_the_first_look_was_stopped(page, monkeypatch, end):
+    def stopped(*_args, **_kwargs):
+        raise end
+
+    row = page.stored('u', 'kept')
+    token = await summary.prepare('u', row)
+    assert not page.free()
+    monkeypatch.setattr(summary, 'as_shown', stopped)
+    with pytest.raises(end):
+        [frame async for frame in summary._frames('u', row, token=token)]
+    assert page.free()
 
 
 @pytest.mark.parametrize('why', ['only what is stored', 'no notes are paid for', 'finished meanwhile'])
