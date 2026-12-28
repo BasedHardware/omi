@@ -743,7 +743,9 @@ def test_account_purge_requires_matching_pending_journal_entry(harness):
     scoped, _, key, db = harness
     ticket = state.begin_mutation(key, affected_ids=['owner-a-record'], operation_kind='delete', firestore_client=db)
     scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
-    operation = db.collection(state.COLLECTION).document(key.document_id).collection('operations').document(ticket.token)
+    operation = (
+        db.collection(state.COLLECTION).document(key.document_id).collection('operations').document(ticket.token)
+    )
     db.rows[operation.path]['revision'] += 1
     with pytest.raises(state.PartitionBusy, match='outstanding vector work'):
         scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
