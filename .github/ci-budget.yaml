@@ -7430,7 +7430,8 @@
                 "full",
                 "census",
                 "device-signals",
-                "conversations-v3"
+                "conversations-v3",
+                "staging-erase"
               ],
               "required": "true",
               "type": "choice"
