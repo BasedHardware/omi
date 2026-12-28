@@ -116,3 +116,22 @@ def test_an_intermediate_merge_without_its_own_upload(merged, case):
         }
     delete(merged, target)
     assert blob.exists() == (case != 'retry')
+
+
+def test_custody_write_failure_is_counted(merged, monkeypatch):
+    def unavailable(*args):
+        raise RuntimeError('unavailable')
+
+    failed = kept_originals.KEPT.labels('failed')._value
+    before = failed.get()
+    blob = put(merged, 'a')
+    monkeypatch.setattr(kept_originals, '_record_source', unavailable)
+    merged.merge('a', 'b')
+    assert blob.exists() and failed.get() == before + 1
+
+
+def test_count_distinct_ancestors_beyond_the_limit(merged):
+    dropped = kept_originals.KEPT.labels('uncounted')._value
+    before = dropped.get()
+    kept_originals.forward(merged.uid, 's', 'm', lambda: [str(i) for i in range(66)] + ['65'])
+    assert dropped.get() == before + 2
