@@ -16,6 +16,8 @@ BATCH_READ_SECONDS = 2.0
 class ConversationMarkersUnavailable(RuntimeError):
     """The requested set of conversations could not be checked completely."""
 
+    operation = 'visibility'
+
     @property
     def budget_or_timeout(self) -> bool:
         return isinstance(self.__cause__, (ListReadBudgetExhausted, DeadlineExceeded, TimeoutError))
@@ -40,6 +42,11 @@ class InvalidConversationReference(ConversationMarkersUnavailable):
 
 class MarkerReadUnavailable(ConversationMarkersUnavailable):
     """A deletion-marker lookup failed, as distinct from an unreadable source."""
+
+    operation = 'unknown'
+    attempt: int | None = None
+    first_timeout_operation: str | None = None
+    in_disclosure = False
 
 
 class PartialMarkerCheck(MarkerReadUnavailable):
@@ -144,7 +151,10 @@ def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.
             raise MarkerReadUnavailable()
         return bool(list(markers.select([]).limit(1).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout)))
     except Exception as exc:
-        raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
+        failure = MarkerReadUnavailable('Conversation visibility unavailable')
+        failure.operation = 'probe'
+        failure.attempt = 1
+        raise failure from exc
 
 
 def deleted_ids(
@@ -203,6 +213,7 @@ def deleted_ids(
     deleted: set[str] = set()
     start = 0
     while start < len(keys):
+        first_timeout_operation = None
         for attempt in range(1 if reserve else 2):
             # An expired transcript parent cannot authorize even a retry.
             limit = min(timeout_limit, read_deadline.remaining()) if read_deadline is not None else timeout_limit
@@ -262,16 +273,28 @@ def deleted_ids(
             except Exception as exc:
                 if read_deadline is not None:
                     read_deadline.remaining()
+                operation = 'probe' if probe else 'query' if grouped else 'batch_get'
                 if reserve or attempt or isinstance(exc, ListReadBudgetExhausted):
+                    failure: MarkerReadUnavailable
                     if start and (budget is not None or compact):
-                        raise PartialMarkerCheck(set(keys[:start]), deleted) from exc
-                    if isinstance(exc, ConversationMarkersUnavailable):
-                        # Preserve the probe's timeout cause for verified-prefix recovery.
+                        failure = PartialMarkerCheck(set(keys[:start]), deleted)
+                    elif isinstance(exc, MarkerReadUnavailable):
+                        failure = exc
+                    elif isinstance(exc, ConversationMarkersUnavailable):
                         raise
-                    raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
+                    else:
+                        failure = MarkerReadUnavailable('Conversation visibility unavailable')
+                    failure.operation = operation
+                    failure.attempt = attempt + 1
+                    failure.first_timeout_operation = first_timeout_operation
+                    if failure is exc:
+                        raise  # Preserve the probe's timeout cause for verified-prefix recovery.
+                    raise failure from exc
                 timed_out = isinstance(exc, (DeadlineExceeded, TimeoutError)) or (
                     isinstance(exc, ConversationMarkersUnavailable) and exc.budget_or_timeout
                 )
+                if timed_out:
+                    first_timeout_operation = operation
                 if large_page_budget is not None and grouped and timed_out:
                     # Spend the existing retry on an independent BatchGet.
                     # A timeout never proves that any of these keys is absent.
