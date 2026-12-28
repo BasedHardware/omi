@@ -18442,6 +18442,11 @@ class AppLocalizationsMk extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Следниот пат Omi испраќа веднаш, по потреба со неодамнешните пораки.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name ќе одговара и на копчето од вашиот приврзок наместо Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Копче на приврзокот';
 
   @override

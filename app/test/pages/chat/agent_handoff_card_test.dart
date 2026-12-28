@@ -75,7 +75,7 @@ ServerMessage _connect(String forId) => ServerMessage.fromJson({
       ],
     });
 
-ServerMessage _question(String forId, String task, {bool followUp = false, bool asksOnce = true}) =>
+ServerMessage _question(String forId, String task, {bool followUp = false, bool takesButton = false}) =>
     ServerMessage.fromJson({
       'id': 'line-$forId',
       'created_at': '2026-12-27T12:00:02Z',
@@ -91,12 +91,13 @@ ServerMessage _question(String forId, String task, {bool followUp = false, bool 
           'agentName': 'ChatGPT',
           'task': task,
           'earlierMessages': followUp,
-          'asksOnce': asksOnce,
+          'takesButton': takesButton,
         },
       ],
     });
 
 const _recentToo = 'Recent chat messages are sent too.';
+const _button = 'ChatGPT will also answer your pendant button instead of Omi.';
 const _nextTime = 'Next time Omi sends right away, with recent messages if needed.';
 
 AgentDelivery _delivery(AgentDeliveryState state, {String name = 'ChatGPT'}) =>
@@ -256,11 +257,16 @@ void main() {
     });
   }
 
-  testWidgets('a yes that counts for one request only says nothing about the next ones', (tester) async {
-    await pump(
-        tester, [_asked('m1', 'Book a table'), _question('m1', 'Book a table', followUp: true, asksOnce: false)]);
-    expect(find.text(_recentToo), findsOneWidget);
-    expect(find.text(_nextTime), findsNothing);
+  testWidgets('the card says when a yes gives the agent the button that Omi has', (tester) async {
+    await pump(tester, [
+      _asked('m1', 'Book a table'),
+      _question('m1', 'Book a table'),
+      _asked('m2', 'And tell Bob too'),
+      _question('m2', 'And tell Bob too', followUp: true, takesButton: true),
+    ]);
+    expect(find.text(_nextTime), findsNWidgets(2));
+    expect(find.text(_button), findsOneWidget);
+    await captureRenderFrame(tester, 'question-takes-button');
     await close(tester);
   });
 

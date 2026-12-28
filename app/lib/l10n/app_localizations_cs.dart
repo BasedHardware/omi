@@ -18353,6 +18353,11 @@ class AppLocalizationsCs extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Příště Omi odešle rovnou, v případě potřeby i s nedávnými zprávami.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name bude místo Omi odpovídat i na tlačítko vašeho přívěsku.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Tlačítko přívěsku';
 
   @override

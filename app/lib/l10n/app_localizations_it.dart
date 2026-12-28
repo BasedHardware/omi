@@ -18459,6 +18459,11 @@ class AppLocalizationsIt extends AppLocalizations {
   String get agentHandoffAsksOnce => 'La prossima volta Omi invierà subito, con i messaggi recenti se necessario.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name risponderà anche al pulsante del tuo pendente al posto di Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Pulsante del pendente';
 
   @override

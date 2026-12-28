@@ -5472,6 +5472,7 @@
     "agentHandoffDeclined": "Niet verzonden. Omi kan dit niet zelf doen.",
     "agentHandoffEarlierMessages": "Recente chatberichten gaan mee.",
     "agentHandoffAsksOnce": "Volgende keer verstuurt Omi direct, zo nodig met recente berichten.",
+    "agentHandoffTakesButton": "{name} antwoordt dan ook op je hangerknop in plaats van Omi.",
     "pendantButtonTitle": "Hangerknop",
     "pendantButtonOmiDetail": "Antwoordt op je hangerknop",
     "pendantButtonPressOnce": "Druk één keer om met {name} te praten",

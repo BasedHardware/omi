@@ -18507,6 +18507,11 @@ class AppLocalizationsEl extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Την επόμενη φορά το Omi στέλνει αμέσως, με πρόσφατα μηνύματα αν χρειάζεται.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return 'Το $name θα απαντά και στο κουμπί του μενταγιόν σας αντί για το Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Κουμπί μενταγιόν';
 
   @override

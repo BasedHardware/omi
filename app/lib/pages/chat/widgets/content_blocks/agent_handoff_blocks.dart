@@ -206,7 +206,8 @@ class _AskAgentBlockState extends State<AskAgentBlock> {
     final notes = [
       if (declined) l10n.agentHandoffDeclined,
       if (!declined && block.earlierMessages) l10n.agentHandoffEarlierMessages,
-      if (!declined && block.asksOnce) l10n.agentHandoffAsksOnce,
+      if (!declined) l10n.agentHandoffAsksOnce,
+      if (!declined && block.takesButton) l10n.agentHandoffTakesButton(block.agentName),
     ];
     return ChatBlockCard(
       key: Key('chat-block-askAgent-${block.id}'),

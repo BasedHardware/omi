@@ -18386,6 +18386,11 @@ class AppLocalizationsSl extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Naslednjič Omi pošlje takoj, po potrebi z nedavnimi sporočili.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name bo namesto Omi odgovarjal tudi na gumb na pendantu.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Gumb na pendantu';
 
   @override

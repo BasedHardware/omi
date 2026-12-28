@@ -5472,6 +5472,7 @@
     "agentHandoffDeclined": "Ikke sendt. Omi kan ikke gjøre dette selv.",
     "agentHandoffEarlierMessages": "Nylige chatmeldinger sendes med.",
     "agentHandoffAsksOnce": "Neste gang sender Omi med en gang, om nødvendig med nylige meldinger.",
+    "agentHandoffTakesButton": "{name} svarer også på Pendant-knappen i stedet for Omi.",
     "pendantButtonTitle": "Pendant-knappen",
     "pendantButtonOmiDetail": "Svarer når du trykker på Pendant-knappen",
     "pendantButtonPressOnce": "Trykk én gang for å snakke med {name}",

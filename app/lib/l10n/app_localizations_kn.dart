@@ -18419,6 +18419,11 @@ class AppLocalizationsKn extends AppLocalizations {
   String get agentHandoffAsksOnce => 'ಮುಂದಿನ ಬಾರಿ Omi ನೇರವಾಗಿ ಕಳುಹಿಸುತ್ತದೆ, ಅಗತ್ಯವಿದ್ದರೆ ಇತ್ತೀಚಿನ ಸಂದೇಶಗಳೊಂದಿಗೆ.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return 'Omi ಬದಲಿಗೆ $name ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಬಟನ್‌ಗೂ ಪ್ರತಿಕ್ರಿಯಿಸುತ್ತದೆ.';
+  }
+
+  @override
   String get pendantButtonTitle => 'ಪೆಂಡೆಂಟ್ ಬಟನ್';
 
   @override

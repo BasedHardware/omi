@@ -18359,6 +18359,11 @@ class AppLocalizationsEt extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Järgmisel korral saadab Omi kohe, vajadusel koos hiljutiste sõnumitega.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name vastab Omi asemel ka teie ripatsi nupule.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Ripatsi nupp';
 
   @override

@@ -18352,6 +18352,11 @@ class AppLocalizationsFa extends AppLocalizations {
   String get agentHandoffAsksOnce => 'دفعهٔ بعد Omi مستقیم ارسال می‌کند، در صورت نیاز همراه با پیام‌های اخیر.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name به‌جای Omi به دکمه آویز شما هم پاسخ می‌دهد.';
+  }
+
+  @override
   String get pendantButtonTitle => 'دکمه آویز';
 
   @override

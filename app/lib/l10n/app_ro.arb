@@ -5472,6 +5472,7 @@
     "agentHandoffDeclined": "Netrimis. Omi nu poate face asta singur.",
     "agentHandoffEarlierMessages": "Se trimit și mesajele recente din chat.",
     "agentHandoffAsksOnce": "Data viitoare Omi trimite direct, cu mesajele recente dacă este nevoie.",
+    "agentHandoffTakesButton": "{name} va răspunde și la butonul pendantului tău în locul Omi.",
     "pendantButtonTitle": "Butonul pendantului",
     "pendantButtonOmiDetail": "Răspunde la butonul pendantului tău",
     "pendantButtonPressOnce": "Apasă o dată pentru a vorbi cu {name}",

@@ -18396,6 +18396,11 @@ class AppLocalizationsBe extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Наступны раз Omi адправіць адразу, пры патрэбе з нядаўнімі паведамленнямі.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name таксама будзе адказваць на кнопку вашага медальёна замест Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Кнопка медальёна';
 
   @override

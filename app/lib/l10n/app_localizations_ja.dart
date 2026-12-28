@@ -18067,6 +18067,11 @@ class AppLocalizationsJa extends AppLocalizations {
   String get agentHandoffAsksOnce => '次回からOmiは確認せずに送信し、必要に応じて最近のメッセージも含めます。';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return 'ペンダントボタンにも、Omiの代わりに$nameが応答します。';
+  }
+
+  @override
   String get pendantButtonTitle => 'ペンダントボタン';
 
   @override

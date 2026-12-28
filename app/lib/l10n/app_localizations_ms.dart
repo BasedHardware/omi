@@ -18407,6 +18407,11 @@ class AppLocalizationsMs extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Lain kali Omi terus menghantar, dengan mesej terkini jika perlu.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name juga akan menjawab butang pendant anda menggantikan Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Butang Pendant';
 
   @override

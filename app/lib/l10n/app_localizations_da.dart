@@ -18355,6 +18355,11 @@ class AppLocalizationsDa extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Næste gang sender Omi med det samme, om nødvendigt med seneste beskeder.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name svarer også på vedhængsknappen i stedet for Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Vedhængsknap';
 
   @override

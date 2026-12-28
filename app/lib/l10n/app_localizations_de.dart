@@ -18517,6 +18517,11 @@ class AppLocalizationsDe extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Nächstes Mal sendet Omi sofort, bei Bedarf mit letzten Nachrichten.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name antwortet dann auch auf deine Anhänger-Taste statt Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Anhänger-Taste';
 
   @override

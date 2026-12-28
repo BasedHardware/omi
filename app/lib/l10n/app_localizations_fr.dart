@@ -18534,6 +18534,11 @@ class AppLocalizationsFr extends AppLocalizations {
       'La prochaine fois, Omi enverra directement, avec les messages récents si nécessaire.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name répondra aussi au bouton de votre pendentif à la place d\'Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Bouton du pendentif';
 
   @override

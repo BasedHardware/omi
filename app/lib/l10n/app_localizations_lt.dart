@@ -18392,6 +18392,11 @@ class AppLocalizationsLt extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Kitą kartą Omi išsiųs iškart, prireikus su naujausiomis žinutėmis.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name vietoj Omi atsakys ir į jūsų pakabuko mygtuką.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Pakabuko mygtukas';
 
   @override

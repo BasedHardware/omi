@@ -18432,6 +18432,11 @@ class AppLocalizationsTe extends AppLocalizations {
   String get agentHandoffAsksOnce => 'తదుపరిసారి Omi నేరుగా పంపుతుంది, అవసరమైతే ఇటీవలి సందేశాలతో.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return 'Omi బదులుగా $name మీ పెండెంట్ బటన్‌కు కూడా స్పందిస్తుంది.';
+  }
+
+  @override
   String get pendantButtonTitle => 'పెండెంట్ బటన్';
 
   @override

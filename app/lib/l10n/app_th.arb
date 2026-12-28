@@ -5472,6 +5472,7 @@
     "agentHandoffDeclined": "ไม่ได้ส่ง Omi ทำสิ่งนี้เองไม่ได้",
     "agentHandoffEarlierMessages": "ข้อความแชทล่าสุดจะถูกส่งไปด้วย",
     "agentHandoffAsksOnce": "ครั้งต่อไป Omi จะส่งทันที พร้อมข้อความล่าสุดหากจำเป็น",
+    "agentHandoffTakesButton": "{name} จะตอบเมื่อคุณกดปุ่มบนเพนดันต์แทน Omi ด้วย",
     "pendantButtonTitle": "ปุ่มเพนดันต์",
     "pendantButtonOmiDetail": "ตอบเมื่อคุณกดปุ่มบนเพนดันต์",
     "pendantButtonPressOnce": "กดหนึ่งครั้งเพื่อคุยกับ {name}",

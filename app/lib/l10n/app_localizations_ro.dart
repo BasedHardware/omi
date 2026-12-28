@@ -18441,6 +18441,11 @@ class AppLocalizationsRo extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Data viitoare Omi trimite direct, cu mesajele recente dacă este nevoie.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name va răspunde și la butonul pendantului tău în locul Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Butonul pendantului';
 
   @override

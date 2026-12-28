@@ -18427,6 +18427,11 @@ class AppLocalizationsEs extends AppLocalizations {
       'La próxima vez Omi lo enviará directamente, con mensajes recientes si hace falta.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name también responderá al botón de tu colgante en lugar de Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Botón del colgante';
 
   @override

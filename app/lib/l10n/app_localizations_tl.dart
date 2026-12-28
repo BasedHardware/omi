@@ -18518,6 +18518,11 @@ class AppLocalizationsTl extends AppLocalizations {
       'Sa susunod, ipapadala agad ito ni Omi, kasama ang mga kamakailang mensahe kung kailangan.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return 'Si $name na rin ang sasagot sa button ng iyong pendant sa halip na si Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Button ng Pendant';
 
   @override

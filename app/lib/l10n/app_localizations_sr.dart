@@ -18370,6 +18370,11 @@ class AppLocalizationsSr extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Следећи пут Omi шаље одмах, по потреби са недавним порукама.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name ће одговарати и на дугме на пенданту уместо Omi-ја.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Дугме на пенданту';
 
   @override

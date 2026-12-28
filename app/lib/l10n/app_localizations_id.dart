@@ -18386,6 +18386,11 @@ class AppLocalizationsId extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Lain kali Omi langsung mengirim, dengan pesan terbaru jika perlu.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name juga akan menjawab tombol liontin Anda, menggantikan Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Tombol Liontin';
 
   @override

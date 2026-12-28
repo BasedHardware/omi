@@ -5472,6 +5472,7 @@
     "agentHandoffDeclined": "Δεν στάλθηκε. Το Omi δεν μπορεί να το κάνει μόνο του.",
     "agentHandoffEarlierMessages": "Στέλνονται και τα πρόσφατα μηνύματα της συνομιλίας.",
     "agentHandoffAsksOnce": "Την επόμενη φορά το Omi στέλνει αμέσως, με πρόσφατα μηνύματα αν χρειάζεται.",
+    "agentHandoffTakesButton": "Το {name} θα απαντά και στο κουμπί του μενταγιόν σας αντί για το Omi.",
     "pendantButtonTitle": "Κουμπί μενταγιόν",
     "pendantButtonOmiDetail": "Απαντά στο κουμπί του μενταγιόν σας",
     "pendantButtonPressOnce": "Πατήστε μία φορά για να μιλήσετε στο {name}",

@@ -32025,6 +32025,12 @@ abstract class AppLocalizations {
   /// **'Next time Omi sends right away, with recent messages if needed.'**
   String get agentHandoffAsksOnce;
 
+  /// On the same chat card, above the buttons, for a person who chose Omi to answer the button on their Omi pendant. After a tap on Send, {name} (an AI agent such as ChatGPT) answers that button from then on, not Omi.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} will also answer your pendant button instead of Omi.'**
+  String agentHandoffTakesButton(String name);
+
   /// Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case.
   ///
   /// In en, this message translates to:

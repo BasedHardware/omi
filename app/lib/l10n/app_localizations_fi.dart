@@ -18377,6 +18377,11 @@ class AppLocalizationsFi extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Ensi kerralla Omi lähettää heti, tarvittaessa viimeisimpien viestien kanssa.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name vastaa myös riipuksen painallukseen Omin sijaan.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Riipuksen painike';
 
   @override

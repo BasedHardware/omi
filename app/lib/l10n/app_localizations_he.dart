@@ -18215,6 +18215,11 @@ class AppLocalizationsHe extends AppLocalizations {
   String get agentHandoffAsksOnce => 'בפעם הבאה Omi ישלח מיד, עם הודעות אחרונות אם צריך.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name יענה גם לכפתור בתליון שלך במקום Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'כפתור התליון';
 
   @override

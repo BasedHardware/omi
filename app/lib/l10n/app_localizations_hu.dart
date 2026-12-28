@@ -18433,6 +18433,11 @@ class AppLocalizationsHu extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Legközelebb az Omi azonnal elküldi, szükség esetén a legutóbbi üzenetekkel.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return 'Az Omi helyett $name válaszol a medálgombra is.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Medálgomb';
 
   @override

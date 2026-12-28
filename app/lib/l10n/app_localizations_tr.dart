@@ -18377,6 +18377,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Bir dahaki sefere Omi doğrudan gönderir, gerekirse son mesajlarla birlikte.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name, Omi yerine kolye düğmenizi de yanıtlar.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Kolye Düğmesi';
 
   @override

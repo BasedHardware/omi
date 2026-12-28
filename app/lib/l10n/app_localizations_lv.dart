@@ -18399,6 +18399,11 @@ class AppLocalizationsLv extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Nākamreiz Omi nosūtīs uzreiz, vajadzības gadījumā ar nesenajām ziņām.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name Omi vietā atbildēs arī uz jūsu piekariņa pogu.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Piekariņa poga';
 
   @override

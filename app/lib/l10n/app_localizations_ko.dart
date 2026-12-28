@@ -18086,6 +18086,11 @@ class AppLocalizationsKo extends AppLocalizations {
   String get agentHandoffAsksOnce => '다음부터 Omi가 바로 전송하며, 필요하면 최근 메시지도 포함합니다.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '펜던트 버튼에도 Omi 대신 $name이(가) 응답합니다.';
+  }
+
+  @override
   String get pendantButtonTitle => '펜던트 버튼';
 
   @override

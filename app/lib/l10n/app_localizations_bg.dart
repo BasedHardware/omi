@@ -18425,6 +18425,11 @@ class AppLocalizationsBg extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Следващия път Omi изпраща веднага, при нужда с последните съобщения.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name ще отговаря и на бутона на медальона вместо Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Бутон на медальона';
 
   @override

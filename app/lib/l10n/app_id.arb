@@ -5507,6 +5507,7 @@
     "agentHandoffDeclined": "Tidak dikirim. Omi tidak bisa melakukannya sendiri.",
     "agentHandoffEarlierMessages": "Pesan obrolan terbaru ikut dikirim.",
     "agentHandoffAsksOnce": "Lain kali Omi langsung mengirim, dengan pesan terbaru jika perlu.",
+    "agentHandoffTakesButton": "{name} juga akan menjawab tombol liontin Anda, menggantikan Omi.",
     "pendantButtonTitle": "Tombol Liontin",
     "pendantButtonOmiDetail": "Menjawab tombol liontin Anda",
     "pendantButtonPressOnce": "Tekan sekali untuk berbicara dengan {name}",

@@ -5472,6 +5472,7 @@
     "agentHandoffDeclined": "नहीं भेजा गया। Omi यह खुद नहीं कर सकता।",
     "agentHandoffEarlierMessages": "हाल के चैट संदेश भी साथ जाएंगे।",
     "agentHandoffAsksOnce": "अगली बार Omi सीधे भेज देगा, ज़रूरत होने पर हाल के संदेशों के साथ।",
+    "agentHandoffTakesButton": "Omi की जगह {name} आपके पेंडेंट बटन का भी जवाब देगा।",
     "pendantButtonTitle": "पेंडेंट बटन",
     "pendantButtonOmiDetail": "आपके पेंडेंट बटन का जवाब देता है",
     "pendantButtonPressOnce": "{name} से बात करने के लिए एक बार दबाएँ",

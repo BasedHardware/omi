@@ -5472,6 +5472,7 @@
     "agentHandoffDeclined": "Neodoslané. Omi to sám urobiť nemôže.",
     "agentHandoffEarlierMessages": "Odošlú sa aj nedávne správy z chatu.",
     "agentHandoffAsksOnce": "Nabudúce Omi odošle rovno, v prípade potreby aj s nedávnymi správami.",
+    "agentHandoffTakesButton": "{name} bude namiesto Omi odpovedať aj na tlačidlo pendantu.",
     "pendantButtonTitle": "Tlačidlo pendantu",
     "pendantButtonOmiDetail": "Odpovedá na tlačidlo pendantu",
     "pendantButtonPressOnce": "Stlačte raz a hovorte s {name}",

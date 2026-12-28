@@ -18272,6 +18272,11 @@ class AppLocalizationsTh extends AppLocalizations {
   String get agentHandoffAsksOnce => 'ครั้งต่อไป Omi จะส่งทันที พร้อมข้อความล่าสุดหากจำเป็น';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name จะตอบเมื่อคุณกดปุ่มบนเพนดันต์แทน Omi ด้วย';
+  }
+
+  @override
   String get pendantButtonTitle => 'ปุ่มเพนดันต์';
 
   @override

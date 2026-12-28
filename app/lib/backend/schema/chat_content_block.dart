@@ -180,7 +180,7 @@ sealed class ChatContentBlock {
           agentName: agentName,
           task: _string(raw, 'task') ?? '',
           earlierMessages: (raw['earlierMessages'] ?? raw['earlier_messages']) == true,
-          asksOnce: (raw['asksOnce'] ?? raw['asks_once']) == true,
+          takesButton: (raw['takesButton'] ?? raw['takes_button']) == true,
         );
       case 'connectAgent':
       case 'connect_agent':
@@ -534,7 +534,7 @@ class AskAgentContentBlock extends ChatContentBlock {
     required this.agentName,
     required this.task,
     this.earlierMessages = false,
-    this.asksOnce = false,
+    this.takesButton = false,
   });
 
   /// The person's message with the request.
@@ -546,8 +546,8 @@ class AskAgentContentBlock extends ChatContentBlock {
   /// Recent chat messages go to the agent too.
   final bool earlierMessages;
 
-  /// A yes also counts for later requests.
-  final bool asksOnce;
+  /// The person chose Omi for the pendant button, and a yes gives the button to this agent.
+  final bool takesButton;
 
   @override
   String get type => 'askAgent';

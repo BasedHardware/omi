@@ -12946,6 +12946,7 @@
     "agentHandoffDeclined": "పంపలేదు. Omi దీన్ని స్వయంగా చేయలేదు.",
     "agentHandoffEarlierMessages": "ఇటీవలి చాట్ సందేశాలు కూడా వెళ్తాయి.",
     "agentHandoffAsksOnce": "తదుపరిసారి Omi నేరుగా పంపుతుంది, అవసరమైతే ఇటీవలి సందేశాలతో.",
+    "agentHandoffTakesButton": "Omi బదులుగా {name} మీ పెండెంట్ బటన్‌కు కూడా స్పందిస్తుంది.",
     "pendantButtonTitle": "పెండెంట్ బటన్",
     "pendantButtonOmiDetail": "మీ పెండెంట్ బటన్‌కు స్పందిస్తుంది",
     "pendantButtonPressOnce": "{name}తో మాట్లాడటానికి ఒకసారి నొక్కండి",

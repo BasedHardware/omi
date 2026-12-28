@@ -18402,6 +18402,11 @@ class AppLocalizationsUk extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Наступного разу Omi надішле одразу, за потреби з нещодавніми повідомленнями.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name також відповідатиме на кнопку вашого кулона замість Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Кнопка на кулоні';
 
   @override

@@ -18344,6 +18344,11 @@ class AppLocalizationsHi extends AppLocalizations {
   String get agentHandoffAsksOnce => 'अगली बार Omi सीधे भेज देगा, ज़रूरत होने पर हाल के संदेशों के साथ।';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return 'Omi की जगह $name आपके पेंडेंट बटन का भी जवाब देगा।';
+  }
+
+  @override
   String get pendantButtonTitle => 'पेंडेंट बटन';
 
   @override

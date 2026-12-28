@@ -18412,6 +18412,11 @@ class AppLocalizationsHr extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Sljedeći put Omi šalje odmah, po potrebi s nedavnim porukama.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name će odgovarati i na gumb tvog privjeska umjesto Omija.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Gumb privjeska';
 
   @override

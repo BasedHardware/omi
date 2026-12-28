@@ -22897,6 +22897,15 @@
     "@agentHandoffAsksOnce": {
         "description": "On the same chat card, above the buttons. After a tap on Send, Omi passes later requests on to this agent without asking again, together with recent chat messages when the request refers to them."
     },
+    "agentHandoffTakesButton": "{name} will also answer your pendant button instead of Omi.",
+    "@agentHandoffTakesButton": {
+        "description": "On the same chat card, above the buttons, for a person who chose Omi to answer the button on their Omi pendant. After a tap on Send, {name} (an AI agent such as ChatGPT) answers that button from then on, not Omi.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
     "pendantButtonTitle": "Pendant Button",
     "@pendantButtonTitle": {
         "description": "Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case."

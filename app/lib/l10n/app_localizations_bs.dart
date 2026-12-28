@@ -18392,6 +18392,11 @@ class AppLocalizationsBs extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Sljedeći put Omi šalje odmah, po potrebi s nedavnim porukama.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name će odgovarati i na dugme vašeg medaljona umjesto Omi-ja.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Dugme na medaljonu';
 
   @override

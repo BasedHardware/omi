@@ -18362,6 +18362,11 @@ class AppLocalizationsVi extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Lần sau Omi sẽ gửi ngay, kèm tin nhắn gần đây nếu cần.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name cũng sẽ trả lời thay Omi khi bạn nhấn nút trên mặt dây.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Nút trên mặt dây';
 
   @override

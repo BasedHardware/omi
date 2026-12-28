@@ -18036,6 +18036,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get agentHandoffAsksOnce => '下次 Omi 会直接发送，必要时附上最近的消息。';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name 还会代替 Omi 响应你的挂坠按钮。';
+  }
+
+  @override
   String get pendantButtonTitle => '挂坠按钮';
 
   @override

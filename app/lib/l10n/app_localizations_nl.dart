@@ -18420,6 +18420,11 @@ class AppLocalizationsNl extends AppLocalizations {
   String get agentHandoffAsksOnce => 'Volgende keer verstuurt Omi direct, zo nodig met recente berichten.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name antwoordt dan ook op je hangerknop in plaats van Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Hangerknop';
 
   @override

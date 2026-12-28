@@ -18516,6 +18516,11 @@ class AppLocalizationsTa extends AppLocalizations {
   String get agentHandoffAsksOnce => 'அடுத்த முறை Omi உடனே அனுப்பும், தேவைப்பட்டால் சமீபத்திய செய்திகளுடன்.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return 'Omi-க்குப் பதிலாக $name உங்கள் பெண்டண்ட் பொத்தானுக்கும் பதிலளிக்கும்.';
+  }
+
+  @override
   String get pendantButtonTitle => 'பெண்டண்ட் பொத்தான்';
 
   @override

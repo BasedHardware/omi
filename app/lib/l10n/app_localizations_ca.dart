@@ -18464,6 +18464,11 @@ class AppLocalizationsCa extends AppLocalizations {
   String get agentHandoffAsksOnce => 'La propera vegada Omi ho enviarà directament, amb missatges recents si cal.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return '$name també respondrà al botó del penjoll en lloc d\'Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Botó del penjoll';
 
   @override

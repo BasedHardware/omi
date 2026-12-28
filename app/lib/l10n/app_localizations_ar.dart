@@ -18246,6 +18246,11 @@ class AppLocalizationsAr extends AppLocalizations {
   String get agentHandoffAsksOnce => 'في المرة القادمة يرسل Omi مباشرةً، مع الرسائل الأخيرة عند الحاجة.';
 
   @override
+  String agentHandoffTakesButton(String name) {
+    return 'سيجيب $name أيضًا عند الضغط على زر قلادتك بدلًا من Omi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'زر القلادة';
 
   @override
