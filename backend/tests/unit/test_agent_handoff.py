@@ -47,10 +47,12 @@ def db(monkeypatch, direct_account_writes):  # noqa: F811
 @pytest.fixture
 def agents(monkeypatch):
     """What the agents got, and how they answer (200 unless told otherwise)."""
-    outside = SimpleNamespace(got=[], answers=[], pushes=AsyncMock(), wakes=AsyncMock())
+    outside = SimpleNamespace(got=[], answers=[], answers_after=None, pushes=AsyncMock(), wakes=AsyncMock())
 
     async def respond(request):
         outside.got.append(json.loads(request.content))
+        if outside.answers_after:
+            await outside.answers_after.wait()
         return httpx.Response(outside.answers.pop(0) if outside.answers else 200)
 
     monkeypatch.setattr(
@@ -333,18 +335,12 @@ async def test_a_press_ends_with_a_true_line_in_the_chat(db, agents, answers, li
 @pytest.mark.asyncio
 async def test_a_slow_delivery_still_gets_its_line(db, agents, monkeypatch):
     _connect_claude()
-    answered = asyncio.Event()
-
-    async def slow(*_args):
-        await answered.wait()
-        return 200
-
-    monkeypatch.setattr(voice_inbox, 'post_webhook', slow)
+    agents.answers_after = asyncio.Event()
     monkeypatch.setattr(agent_handoff, 'WAIT_SECONDS', 0.01)
     message = _say(db, 'm1', 'Text Anna', routed_to_agent_key_id=CLAUDE, delivery_status='pending')
     press = await agent_handoff.hand_off_press(UID, agent_handoff.resolve_task_agent(UID).agent, message)
     assert await agent_handoff.finished_press(press) is None
-    answered.set()
+    agents.answers_after.set()
     assert _row(db, (await press).line.id)['text'] == 'Sent to Claude'
 
 
