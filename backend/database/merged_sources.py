@@ -153,15 +153,17 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
 def recheck(debt: Any) -> str:
     """Retry the original decision only while this dispatch still owns its obligation."""
     row = debt.to_dict()
-    client = _client.get_firestore_client()
-    uid, parent = row['source_owner'], row['source_parent']
-    scope = tombstones.recorded_scope(client, uid, parent)
-    outcome, reason = _claim_one(client, uid, parent, row['owed_source'], scope, debt=debt)
+    outcome, reason = _claim_one(
+        _client.get_firestore_client(), row['source_owner'], row['source_parent'], row['owed_source'], debt=debt
+    )
     return reason if outcome == 'kept' else outcome
 
 
-def _claim_one(client, uid, conversation_id, source, scope, *, merging=None, debt=None):
-    """``scope``: what the conversation's deletion record covers. The record of a claimed source says the same."""
+def _claim_one(client, uid, conversation_id, source, scope=None, *, merging=None, debt=None):
+    """``scope``: what the conversation's deletion record covers. The record of a claimed source says the same.
+
+    For a ``debt`` it is read once the source goes: most checks only find that it still has to wait.
+    """
     user = client.collection('users').document(uid)
     check_reason: Optional[str] = None
 
@@ -203,7 +205,6 @@ def _claim_one(client, uid, conversation_id, source, scope, *, merging=None, deb
         row, own = read(source), ref.get(transaction=tx)
         mark = own.to_dict() or {}
         with_this = mark.get(ERASED_WITH) == conversation_id
-        wider = {} if merging else tombstones.scope_fields(scope, mark)
         row = row or moved_by_its_mark(own)
         try:
             end, reason = follow_merge(source, row, read, stop=None if debt is not None else conversation_id)
@@ -244,6 +245,8 @@ def _claim_one(client, uid, conversation_id, source, scope, *, merging=None, deb
             return 'waiting', 'held_merge' if isinstance(error, tombstones.HeldMerge) else check_reason
         if listed:
             return retain(tx, check_reason)
+        covers = scope if debt is None else tombstones.recorded_scope(client, uid, conversation_id)
+        wider = {} if merging else tombstones.scope_fields(covers, mark)
         if (with_this and debt is None) or (merging and row.get(GO_SESSION_BINDING)):
             if wider:
                 tx.update(ref, wider)
@@ -259,7 +262,7 @@ def _claim_one(client, uid, conversation_id, source, scope, *, merging=None, deb
             tx.update(ref, {**fields, **wider})
         else:
             payload = tombstones._tombstone_payload(  # pyright: ignore[reportPrivateUsage]  # the delete's own mark
-                source, row, voice_samples_too=None, kept_by_merge=bool(merging), scope=scope
+                source, row, voice_samples_too=None, kept_by_merge=bool(merging), scope=covers
             )
             payload.pop('open_at_delete', None)  # The recordings are not read here, so nothing is said about them.
             tx.create(ref, {**payload, **fields})
