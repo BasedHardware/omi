@@ -5558,6 +5558,15 @@ def _seed_canonical_status_pairs(client, combo, trial):
 
 _add(
     DriverEntry(
+        'utils.memory.compatibility_reads.developer_status_snapshots',
+        base={'uid': UID, 'memory_ids': _WQ7_IDS},
+        neutrals={'budget': _BUDGET},
+    )
+)
+
+
+_add(
+    DriverEntry(
         'utils.memory.memory_service.MemoryService._canonical_statuses_by_query',
         base={'self': _WQ7MemoryService(), 'uid': UID},
         domains={'memory_ids': [['mem-1'], _WQ7_IDS], 'search_receipts': [False, True]},
