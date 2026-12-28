@@ -10,6 +10,8 @@ Replay preserves production admission and serving settings.
 
 ## Batch final pass binding
 
+[Pending input](changes/2026-12-27-pending-input-purge.md) follows its original conversation during cleanup.
+
 `BATCH_FINAL_PASS_ENABLED` defaults on; production binds it explicitly on Cloud
 Run backend/sync/sync-backfill/integration and via the shared ConfigMap on GKE
 backend-listen/Pusher and installed sync workers. Direct and queued final passes

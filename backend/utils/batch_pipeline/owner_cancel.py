@@ -46,7 +46,17 @@ ALLOWANCE_OWNERS = 'allowance_holds'
 
 # Detached from compute: no lease, no merge or projection in flight.
 CANCELLABLE_STATES = frozenset(
-    {'ready', 'retry', ALLOWANCE_HELD, 'vendor_held', 'quarantined', 'quarantine_parked', 'dead', FENCED_STATE}
+    {
+        'ready',
+        'retry',
+        ALLOWANCE_HELD,
+        'target_held',
+        'vendor_held',
+        'quarantined',
+        'quarantine_parked',
+        'dead',
+        FENCED_STATE,
+    }
 )
 # A paid or operator recovery has been prepared or is running for the unit.
 _RUNNING_RECOVERY = frozenset({'prepared', 'running'})
@@ -113,9 +123,12 @@ def _processed(ledger: dict) -> bool:
 def _detached(job: dict) -> bool:
     if job.get('state') not in CANCELLABLE_STATES or job.get('token'):
         return False
-    if job.get('state') in {'quarantined', 'quarantine_parked'} and job.get('recovery_state') in _RUNNING_RECOVERY:
+    if (
+        job.get('state') in {'quarantined', 'quarantine_parked', 'target_held'}
+        and job.get('recovery_state') in _RUNNING_RECOVERY
+    ):
         return False
-    if job.get('state') == 'quarantine_parked' and job.get('result'):
+    if job.get('state') in ('quarantine_parked', 'target_held') and job.get('result'):
         return False  # a committed transcript is never erased
     return not any(
         isinstance(job.get(key), dict) and job[key].get('state') not in {'completed', 'failed_held'}
@@ -125,7 +138,7 @@ def _detached(job: dict) -> bool:
 
 def _parked_protected(tx, job: dict) -> bool:
     """A stored transcript row or an unsettled recovery intent protects a parked unit (as in held_requeue_eligible)."""
-    if job.get('state') != 'quarantine_parked':
+    if job.get('state') not in ('quarantine_parked', 'target_held'):
         return False
     recovery = job.get('recovery')
     # Any truthy recovery without a settled_at counts as unsettled, a malformed non-dict one included.
