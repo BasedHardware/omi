@@ -40,12 +40,13 @@ Future<ChatBlockLookup> openChatBlockConversation(
         lookup = ChatBlockLookup.locked;
       case ConversationOpenOlderThanPlan():
         lookup = ChatBlockLookup.olderThanPlan;
-      case ConversationOpenTranscriptUnavailable():
+      case ConversationOpenTranscriptUnavailable(:final preview):
         if (context.mounted && owner == SharedPreferencesUtil().uid) {
           lookup = ChatBlockLookup.found;
           await routeToPage(
               context,
               TranscriptUnavailablePage(
+                preview: preview,
                 id: id,
                 read: openConversation,
                 canOpen: () => owner == SharedPreferencesUtil().uid,

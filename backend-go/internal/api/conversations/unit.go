@@ -21,8 +21,6 @@ var (
 	ErrHistory = errors.New("conversation outside the free history")
 	// ErrUnsupported reports a projection unavailable in the draft.
 	ErrUnsupported = errors.New("conversation projection unavailable")
-	// ErrTranscriptUnavailable means the visible conversation failed multipart verification.
-	ErrTranscriptUnavailable = errors.New("transcript unavailable")
 	// ErrPendingAudio marks a failed lookup of the synthetic processing row.
 	ErrPendingAudio = errors.New("pending audio temporarily unavailable")
 	// ErrSource reports an unsupported provenance constraint.
@@ -35,6 +33,13 @@ var (
 	// ErrScanBudget is Python's own 503 for a filtered count past 10,000 hidden-layer rows.
 	ErrScanBudget = errors.New("filtered conversation count exceeds scan budget")
 )
+
+// TranscriptUnavailable carries only the permitted projection of a visible conversation.
+type TranscriptUnavailable struct {
+	Preview json.RawMessage
+}
+
+func (TranscriptUnavailable) Error() string { return "transcript unavailable" }
 
 // DetailQuery is a request for one owner conversation.
 type DetailQuery struct {
@@ -126,13 +131,14 @@ type Reader interface {
 
 // DetailRead is a detail request on a shape the unit serves (see decodeDetail).
 type DetailRead struct {
-	CanForwardDetail bool
-	ID               string
-	Source           *string
-	IncludeDiscarded *bool // nil = omitted
-	StatusPoll       bool
-	Platform         string
-	AppVersion       string
+	CanForwardDetail  bool
+	TranscriptPreview bool
+	ID                string
+	Source            *string
+	IncludeDiscarded  *bool // nil = omitted
+	StatusPoll        bool
+	Platform          string
+	AppVersion        string
 }
 
 const (
@@ -159,7 +165,7 @@ func Unit(reader Reader, clk clock.Clock) apix.Unit {
 	// (ErrUnsupported), so the route is a pure read.
 	detail := policy
 	detail.Effect = apix.EffectPureRead
-	detail.Headers = []string{explicitOpenHeader, platformHeader, versionHeader, DetailFallbackHeader}
+	detail.Headers = []string{explicitOpenHeader, previewHeader, platformHeader, versionHeader, DetailFallbackHeader}
 	routes := append(collectionRoutes(reader, policy, clk), apix.Route{
 		Method: "GET", Pattern: "/v1/conversations/{conversation_id}", Policy: detail,
 		Handle: apix.Typed(decodeDetail, func(ctx context.Context, call apix.Call, query DetailRead) (json.RawMessage, error) {
@@ -178,6 +184,7 @@ const DetailFallbackHeader = "X-Omi-Apid-Fallback"
 
 // explicitOpenHeader is the phone app's explicit open of a conversation (X-Omi-Recording-Detail: 1).
 const explicitOpenHeader = "X-Omi-Recording-Detail"
+const previewHeader = "X-Omi-Transcript-Preview"
 
 func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
 	query := DetailRead{ID: in.Path("conversation_id"), Platform: in.Header(platformHeader), AppVersion: in.Header(versionHeader)}
@@ -196,6 +203,7 @@ func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
 	if (translate != nil && *translate) || (!query.StatusPoll && in.Header(explicitOpenHeader) == "1") || in.Header(DetailFallbackHeader) != "" {
 		return DetailRead{}, &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation projection unavailable"}
 	}
+	query.TranscriptPreview = in.Header(previewHeader) == "1"
 	query.CanForwardDetail = in.CanForwardDetail
 	return query, nil
 }
@@ -206,6 +214,7 @@ func Reasons() []apix.Reason {
 }
 
 func responseError(err error) error {
+	var unavailableTranscript TranscriptUnavailable
 	switch {
 	case errors.Is(err, ErrPrivate):
 		return &apix.Error{Status: 404, Reason: private, Detail: "Conversation is private"}
@@ -222,8 +231,16 @@ func responseError(err error) error {
 		}
 	case errors.Is(err, ErrScanBudget):
 		return &apix.Error{Status: 503, Reason: scanBudget, Detail: "Filtered conversation count exceeds scan budget"}
-	case errors.Is(err, ErrTranscriptUnavailable):
-		return &apix.Error{Status: 503, Reason: refused, Detail: "transcript_unavailable"}
+	case errors.As(err, &unavailableTranscript):
+		answer := &apix.Error{Status: 503, Reason: refused, Detail: "transcript_unavailable"}
+		if unavailableTranscript.Preview != nil {
+			body, encodeErr := json.Marshal(map[string]any{"detail": answer.Detail, "conversation": unavailableTranscript.Preview})
+			if encodeErr == nil {
+				answer.Raw = body
+				answer.Header = map[string]string{"Content-Type": "application/json", "Cache-Control": "no-store"}
+			}
+		}
+		return answer
 	case errors.Is(err, ErrPendingAudio):
 		return &apix.Error{Status: 503, Reason: refused, Detail: "Pending audio temporarily unavailable", Header: map[string]string{"Retry-After": "2"}}
 	case errors.Is(err, ErrUnsupported):

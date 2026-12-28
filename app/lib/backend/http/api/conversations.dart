@@ -991,13 +991,17 @@ class ConversationApi {
         debugName: 'conversation_parse',
       );
 
-  Future<ApiResult<ServerConversation>> byId(String id, {bool userInitiated = false}) async {
+  Future<ApiResult<ServerConversation>> byId(String id,
+      {bool userInitiated = false, void Function(String)? onTranscriptPreview}) async {
     final sent = await executeApi<String>(
-      request: ApiRequest(
-          url: '${_baseUrl}v1/conversations/$id',
-          method: 'GET',
-          headers: conversationDetailHeaders(userOpen: userInitiated)),
+      request: ApiRequest(url: '${_baseUrl}v1/conversations/$id', method: 'GET', headers: {
+        ...conversationDetailHeaders(userOpen: userInitiated),
+        if (onTranscriptPreview != null) 'X-Omi-Transcript-Preview': '1',
+      }),
       send: _send,
+      onErrorResponse: (response) {
+        if (response.statusCode == 503) onTranscriptPreview?.call(response.body);
+      },
       decode: (body) => body,
     );
     switch (sent) {

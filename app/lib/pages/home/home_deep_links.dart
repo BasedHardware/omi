@@ -323,7 +323,7 @@ Future<bool> openHomeDeepLink(
         case ConversationOpenLocked():
           OmiMissingTarget.conversationLocked.show(context);
           return false;
-        case ConversationOpenTranscriptUnavailable():
+        case ConversationOpenTranscriptUnavailable(:final preview):
           final cached = context.read<ConversationProvider?>()?.conversations.where((row) => row.id == id).firstOrNull;
           if (cached != null && !cached.isLocked) {
             unawaited(routeToPage(context, ConversationDetailPage(conversation: cached)));
@@ -332,6 +332,7 @@ Future<bool> openHomeDeepLink(
           unawaited(routeToPage(
               context,
               TranscriptUnavailablePage(
+                preview: preview,
                 id: id,
                 read: conversationById ?? openConversationById,
                 canOpen: () => readUid() == uid && (canOpen?.call() ?? true),

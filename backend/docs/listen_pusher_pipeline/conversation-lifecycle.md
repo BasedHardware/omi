@@ -1186,12 +1186,15 @@ Live flushes on a v3 recording row skip the search-index sync: [change note](cha
 
 ## Oversized conversations
 
-When the owner route `GET /v1/conversations/{conversation_id}` cannot verify a multipart
-transcript, it rechecks access and returns HTTP 503 with `{"detail":"transcript_unavailable"}`
-for a visible conversation. This [retryable failure](changes/2026-12-28-transcript-unavailable.md)
-contains no conversation or segments. Clients can keep an existing local copy and retry the same
-read. Timeouts and other service failures do not establish this condition. Missing, deleted and
-inaccessible conversations retain their existing responses.
+When `GET /v1/conversations/{conversation_id}` cannot verify a multipart transcript, the owner
+read checks access and visibility before returning HTTP 503 with `{"detail":"transcript_unavailable"}`.
+A client that sends `X-Omi-Transcript-Preview: 1` can also receive a `conversation` object on that
+[retryable failure](changes/2026-12-28-transcript-unavailable.md). It contains
+`transcript_unavailable: true` and only the normal detail projection's `id`, `created_at`, `started_at`,
+`finished_at`, `source`, `status`, `discarded`, `structured` and `apps_results`. Both `transcript_segments`
+and `transcript_segments_compressed` are absent. Display this preview read-only, never cache it or
+replace a full copy, and retry the same read for the transcript. Without a preview, keep the retry
+available. Timeouts, deleted rows and access refusals retain their existing responses.
 
 When Firestore rejects the speaker-retraction source update of a delete for document size, retraction retries in a fresh transaction that requires the existing deletion tombstone and leaves the source for the hard-delete cascade. The tombstone already fences speaker publication.
 

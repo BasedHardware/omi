@@ -481,22 +481,76 @@ func TestQuarantineReads(t *testing.T) {
 func TestDetailUnreadableMultipart(t *testing.T) {
 	t.Parallel()
 	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
-	for _, id := range []string{"visible", "deleted"} {
-		f.capture(id, listNow.Add(-time.Hour), map[string]any{
-			"deleted": id == "deleted", "data_protection_level": "standard",
+	for _, id := range []string{"visible", "no-summary", "deleted", "locked", "quarantined", "discarded", "hidden"} {
+		fields := map[string]any{
+			"status": "completed", "deleted": id == "deleted", "data_protection_level": "standard",
+			"is_locked": id == "locked", "pre_pairing_quarantined": id == "quarantined", "discarded": id == "discarded",
+			"structured": map[string]any{"title": "Original", "overview": "Window garden",
+				"action_items": []any{map[string]any{"description": "Buy basil"}}},
 			"transcript_segments": map[string]any{
 				"format": multipartFormat, "conversation_id": id,
 				"parts": []any{strings.Repeat("0", 64)}, "tail": multipartBlob(t, "must not be returned"),
 			},
-		})
-	}
-	for _, id := range []string{"deleted", "other"} {
-		if res := f.detail(id, ""); res.Code != http.StatusNotFound {
-			t.Errorf("%s: %d %s", id, res.Code, res.Body)
+		}
+		if id == "hidden" {
+			fields["sync_bridge_pending"] = map[string]any{"expires_at": listNow.Add(time.Hour).Unix()}
+		}
+		if id == "no-summary" {
+			fields["structured"] = map[string]any{"title": "", "overview": ""}
+		}
+		if id == "visible" || id == "no-summary" {
+			fields["user_title"] = "Herb beds"
+		}
+		f.capture(id, listNow.Add(-time.Hour), fields)
+		res := f.detail(id, "include_discarded=false", http.Header{"X-Omi-Transcript-Preview": {"1"}})
+		if id == "locked" {
+			if res.Code != http.StatusPaymentRequired || strings.Contains(res.Body.String(), "Original") || strings.Contains(res.Body.String(), "Window garden") {
+				t.Errorf("locked: %d %s", res.Code, res.Body)
+			}
+			continue
+		}
+		if id != "visible" && id != "no-summary" {
+			if res.Code != http.StatusNotFound || strings.Contains(res.Body.String(), "Window garden") {
+				t.Errorf("%s: %d %s", id, res.Code, res.Body)
+			}
+			continue
+		}
+		var failure struct {
+			Detail       string
+			Conversation map[string]json.RawMessage
+		}
+		if res.Code != http.StatusServiceUnavailable || json.Unmarshal(res.Body.Bytes(), &failure) != nil || failure.Detail != "transcript_unavailable" {
+			t.Errorf("missing part: %d %s", res.Code, res.Body)
+			continue
+		}
+		if old := f.detail(id, ""); old.Code != http.StatusServiceUnavailable || old.Body.String() != `{"detail":"transcript_unavailable"}` {
+			t.Errorf("without opt-in: %d %s", old.Code, old.Body)
+		}
+		if res.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("preview can be cached")
+		}
+		fields["transcript_segments"] = []any{}
+		f.capture(id, listNow.Add(-time.Hour), fields)
+		normal := f.detail(id, "include_discarded=false")
+		var full map[string]json.RawMessage
+		if normal.Code != http.StatusOK || json.Unmarshal(normal.Body.Bytes(), &full) != nil {
+			t.Fatalf("normal detail: %d %s", normal.Code, normal.Body)
+		}
+		want := map[string]json.RawMessage{"transcript_unavailable": json.RawMessage("true")}
+		for _, key := range []string{"id", "created_at", "started_at", "finished_at", "source", "status", "discarded", "structured", "apps_results"} {
+			want[key] = full[key]
+		}
+		if !maps.EqualFunc(failure.Conversation, want, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) ||
+			!bytes.Contains(full["structured"], []byte("Herb beds")) {
+			t.Errorf("%s: wrong detail projection: %s", id, res.Body)
 		}
 	}
-	res := f.detail("visible", "")
-	if res.Code != http.StatusServiceUnavailable || res.Body.String() != `{"detail":"transcript_unavailable"}` {
-		t.Errorf("missing part: %d %s", res.Code, res.Body)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations/locked", nil)
+	req.Header.Set("Authorization", apitest.Bearer("uid-test-other"))
+	req.Header.Set("X-Omi-Transcript-Preview", "1")
+	res := httptest.NewRecorder()
+	f.kit.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusNotFound || strings.Contains(res.Body.String(), "Window garden") {
+		t.Errorf("other owner: %d %s", res.Code, res.Body)
 	}
 }

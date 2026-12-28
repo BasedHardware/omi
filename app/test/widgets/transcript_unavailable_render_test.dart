@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -27,7 +29,7 @@ import '../helpers/render_shells.dart';
 const _message = "We can't load this transcript right now.";
 final _unreadable = http.Response('{"detail":"transcript_unavailable"}', 503);
 
-ServerConversation _row({bool cached = false}) => ServerConversation.fromJson({
+Map<String, dynamic> _json({bool cached = false}) => {
       'id': 'planning',
       'created_at': '2026-12-10T14:00:00Z',
       'started_at': '2026-12-10T14:00:00Z',
@@ -52,15 +54,35 @@ ServerConversation _row({bool cached = false}) => ServerConversation.fromJson({
             'is_user': true
           },
       ],
-    });
+    };
 
-Future<ConversationOpen> _open(http.Response response) async => conversationOpenFrom(
-    await ConversationApi(baseUrl: 'https://api.test/', send: (_) async => response).byId('planning'));
+ServerConversation _row({bool cached = false}) => ServerConversation.fromJson(_json(cached: cached));
+
+http.Response _partial({bool summary = true, Map<String, dynamic> override = const {}}) {
+  final fields = _json()..remove('transcript_segments');
+  if (!summary) fields['structured'] = {'title': 'Herb beds', 'overview': ''};
+  return http.Response(
+      jsonEncode({
+        'detail': 'transcript_unavailable',
+        'conversation': {...fields, 'transcript_unavailable': true, ...override},
+      }),
+      503);
+}
+
+Future<ConversationOpen> _open(http.Response response) => openConversationById('planning',
+    api: ConversationApi(
+        baseUrl: 'https://api.test/',
+        send: (request) async {
+          expect(request.headers['X-Omi-Transcript-Preview'], '1');
+          return response;
+        }));
 
 Future<ConversationDetailProvider> _pump(WidgetTester tester,
     {Brightness brightness = Brightness.dark,
     bool small = false,
     bool link = false,
+    http.Response? linkResponse,
+    http.Response? retryResponse,
     bool cached = false,
     ConversationTab tab = ConversationTab.transcript}) async {
   final initial = _row(cached: cached);
@@ -109,9 +131,10 @@ Future<ConversationDetailProvider> _pump(WidgetTester tester,
         currentUid: () => 'owner',
         openSettings: () async {},
         conversationById: (_) async {
+          if (!first && retryResponse != null) return _open(retryResponse);
           if (!first) return ConversationOpenFound(_row(cached: true));
           first = false;
-          return _open(_unreadable);
+          return _open(linkResponse ?? _unreadable);
         });
     await settleRenderFrames(tester, frames: 10);
   }
@@ -146,6 +169,23 @@ void main() {
     expect(conversationDetailResult(_unreadable).item, isNull);
   });
 
+  test('only a marked preview for this conversation can be shown', () async {
+    for (final invalid in [
+      {'id': 'other'},
+      {'transcript_unavailable': false},
+      {'is_locked': true},
+      {'deleted': true},
+      {'transcript_segments': []},
+      {'transcript_segments_compressed': true},
+      {'created_at': 'invalid'},
+    ]) {
+      final opened = await _open(_partial(override: invalid)) as ConversationOpenTranscriptUnavailable;
+      expect(opened.preview, isNull);
+    }
+    final opened = await _open(_partial()) as ConversationOpenTranscriptUnavailable;
+    expect(opened.preview!.transcriptSegmentsLoaded, isFalse);
+  });
+
   for (final brightness in [Brightness.light, Brightness.dark]) {
     for (final scene in ['held', 'link', 'large']) {
       final link = scene == 'link';
@@ -168,6 +208,82 @@ void main() {
       });
     }
   }
+
+  for (final brightness in [Brightness.light, Brightness.dark]) {
+    testWidgets('uncached link shows read-only summary and transcript retry in ${brightness.name}', (tester) async {
+      final detail = await _pump(tester, brightness: brightness, link: true, linkResponse: _partial());
+      expect(find.text('Herb beds'), findsOneWidget);
+      expect(find.byKey(const Key('conversation_when')), findsOneWidget);
+      expect(find.textContaining('The herbs will go by the window.', findRichText: true), findsOneWidget);
+      expect(find.textContaining('Pick up basil seeds', findRichText: true), findsOneWidget);
+      expect(find.byType(EditableText), findsNothing);
+      final task = find.byKey(Key('conversation-action-item-toggle-${'Pick up basil seeds'.hashCode}'));
+      expect(tester.widget<IconButton>(task).onPressed, isNull);
+      await tester.longPress(find.textContaining('Pick up basil seeds', findRichText: true));
+      await settleRenderFrames(tester);
+      expect(find.text('Show in Transcript'), findsNothing);
+      expect(find.byKey(const Key('conversation_share')), findsNothing);
+      expect(find.byKey(const Key('conversation_more')), findsNothing);
+      expect(find.byType(ConversationBottomBar), findsNothing);
+      expect(find.byType(TranscriptWidget), findsNothing);
+      expect(find.text(_message), findsNothing);
+      final list = tester.element(find.text('Herb beds')).read<ConversationProvider>();
+      expect(list.conversations, isEmpty);
+      expect(detail.conversationOrNull, isNull);
+      await captureRenderFrame(tester, 'detail-link2-summary-${brightness.name}', precache: false);
+      await tester.tap(find.byKey(const Key('conversation_tab_transcript')));
+      await settleRenderFrames(tester, frames: 10);
+      expect(find.text(_message), findsOneWidget);
+      expect(find.byType(OmiBackButton), findsOneWidget);
+      await captureRenderFrame(tester, 'detail-link2-transcript-${brightness.name}', precache: false);
+      await tester.tap(find.text('Try Again'));
+      await settleRenderFrames(tester, frames: 10);
+      expect(find.text(_message), findsNothing);
+      expect(find.byType(TranscriptWidget), findsOneWidget);
+      expect(detail.conversation.transcriptSegments.single.text, 'Basil needs sunlight.');
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('no summary yet keeps the title and both tabs', (tester) async {
+    await _pump(tester, link: true, linkResponse: _partial(summary: false));
+    expect(find.text('Herb beds'), findsOneWidget);
+    expect(find.text('No summary yet'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('conversation_tab_transcript')));
+    await settleRenderFrames(tester, frames: 10);
+    expect(find.text(_message), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('retry can recover only the summary without writing it to Home', (tester) async {
+    final detail = await _pump(tester, link: true, retryResponse: _partial());
+    await tester.tap(find.text('Try Again'));
+    await settleRenderFrames(tester, frames: 10);
+    expect(find.text('Herb beds'), findsOneWidget);
+    expect(detail.conversationOrNull, isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final status in [402, 404]) {
+    testWidgets('a $status on retry retires the preview', (tester) async {
+      await _pump(tester, link: true, linkResponse: _partial(), retryResponse: http.Response('{}', status));
+      expect(find.text('Herb beds'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('conversation_tab_transcript')));
+      await settleRenderFrames(tester, frames: 10);
+      await tester.tap(find.text('Try Again'));
+      await settleRenderFrames(tester, frames: 10);
+      expect(find.text('Herb beds'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('a partial result cannot displace cached words or enter refresh results', (tester) async {
+    expect(conversationDetailResult(_partial()).item, isNull);
+    final detail = await _pump(tester, link: true, cached: true, linkResponse: _partial());
+    expect(detail.conversation.transcriptSegments.single.text, 'Basil needs sunlight.');
+    expect(find.text(_message), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('summary and tasks remain readable', (tester) async {
     await _pump(tester, tab: ConversationTab.summary);

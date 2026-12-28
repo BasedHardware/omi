@@ -644,10 +644,47 @@ def test_detail_readers_require_visible_source_before_enrichment(store, monkeypa
 
 @pytest.mark.parametrize(
     'case, status',
-    [('unreadable', 503), ('temporary', 500), ('deleted', 404), ('marked', 404), ('not-owned', 404), ('locked', 402)],
+    [
+        ('unreadable', 503),
+        ('no-summary', 503),
+        ('temporary', 500),
+        ('deleted', 404),
+        ('marked', 404),
+        ('not-owned', 404),
+        ('locked', 402),
+        ('quarantined', 404),
+        ('discarded', 404),
+        ('hidden', 404),
+        ('source', 404),
+    ],
 )
 def test_detail_transcript_read_failure(store, monkeypatch, case, status):
     row = store._rows['visible']
+    row['structured'] = {
+        'title': 'Original',
+        'overview': 'Window garden',
+        'action_items': [{'description': 'Buy basil'}],
+    }
+    query = ''
+    reader = UID
+    if case in ('unreadable', 'no-summary'):
+        row['user_title'] = 'Herb beds'
+        if case == 'no-summary':
+            row['structured'] = {'title': '', 'overview': ''}
+    elif case == 'not-owned':
+        reader = 'other-owner'
+        other = _ReaderStore([])
+        monkeypatch.setattr(store, 'document', lambda uid: other if uid == reader else store)
+    elif case == 'quarantined':
+        row['pre_pairing_quarantined'] = True
+    elif case == 'discarded':
+        row['discarded'] = True
+        query = '?include_discarded=false'
+    elif case == 'hidden':
+        row['sync_bridge_pending'] = {'expires_at': 4102444800}
+    elif case == 'source':
+        row['source'] = 'phone'
+        query = '?source=omi'
     row['transcript_segments'] = {'format': transcript_multipart.FORMAT, 'parts': []}
     if case == 'temporary':
         monkeypatch.setattr(
@@ -663,12 +700,41 @@ def test_detail_transcript_read_failure(store, monkeypatch, case, status):
 
     app = FastAPI()
     app.include_router(routes.router)
-    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: UID
+    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: reader
     with TestClient(app, raise_server_exceptions=False) as http:
-        answer = http.get('/v1/conversations/other' if case == 'not-owned' else '/v1/conversations/visible')
+        url = '/v1/conversations/visible' + query
+        answer = http.get(url, headers={'X-Omi-Transcript-Preview': '1'})
+        if status == 503:
+            legacy = http.get(url)
+            assert legacy.status_code == 503
+            assert legacy.json() == {'detail': 'transcript_unavailable'}
+            row['transcript_segments'] = _row('visible')['transcript_segments']
+            normal = http.get(url)
     assert answer.status_code == status
-    if case == 'unreadable':
-        assert answer.json() == {'detail': 'transcript_unavailable'}
+    if status == 503:
+        assert normal.status_code == 200
+        assert answer.headers.get('cache-control') == 'no-store'
+        fields = (
+            'id',
+            'created_at',
+            'started_at',
+            'finished_at',
+            'source',
+            'status',
+            'discarded',
+            'structured',
+            'apps_results',
+        )
+        expected = {key: normal.json()[key] for key in fields}
+        assert answer.json() == {
+            'detail': 'transcript_unavailable',
+            'conversation': {**expected, 'transcript_unavailable': True},
+        }
+        assert expected['structured']['title'] == 'Herb beds'
+        if case == 'unreadable':
+            assert expected['structured']['action_items'][0]['description'] == 'Buy basil'
+        else:
+            assert not expected['structured']['overview']
     elif status == 404:
         assert answer.json() == {'detail': 'Conversation not found'}
     elif status == 402:

@@ -168,14 +168,20 @@ Future<ApiResult<T>> executeApi<T>({
   DateTime Function()? now,
   bool Function()? canSend,
   void Function(Map<String, String>)? onResponseHeaders,
+  void Function(http.Response)? onErrorResponse,
 }) async {
   final clock = now ?? DateTime.now;
+  ApiResult<T> classify(http.Response response) {
+    if (response.statusCode >= 400) onErrorResponse?.call(response);
+    return _classifyResponse(response, decode, clock);
+  }
+
   try {
     if (canSend != null && !canSend()) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     if (send != null) {
       final response = await send(request);
       onResponseHeaders?.call(response.headers);
-      return _classifyResponse(response, decode, clock);
+      return classify(response);
     }
     AuthTokenResult? observedRefresh;
     final response = await sendUncaughtApiCall(
@@ -191,7 +197,7 @@ Future<ApiResult<T>> executeApi<T>({
     if (response.statusCode == 401 && observedRefresh is AuthTokenTransientFailure) {
       return const ApiFailure(ApiProblem(ApiProblemKind.authTransient, statusCode: 401));
     }
-    return _classifyResponse(response, decode, clock);
+    return classify(response);
   } on AuthTokenUnavailableException catch (e) {
     return _authFailure(e.result);
   } on SocketException {
