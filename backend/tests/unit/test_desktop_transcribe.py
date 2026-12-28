@@ -2060,7 +2060,9 @@ class TestWsBudgetAndSessionCap:
                 mock_dg_socket.finish = MagicMock()
                 return mock_dg_socket
 
-            with patch.object(module, 'try_reserve_session_budget', return_value=(True, 120000, 120000, 7080000)):
+            with patch.object(
+                module, 'try_reserve_session_budget', return_value=(True, 120000, 120000, 7080000)
+            ) as hold:
                 with patch.object(
                     module, 'get_stt_service_for_language', return_value=(module.STTService.parakeet, 'en', 'parakeet')
                 ):
@@ -2073,7 +2075,7 @@ class TestWsBudgetAndSessionCap:
                                 while not mock_dg_socket.send.called and time.time() < deadline:
                                     time.sleep(0.01)
                             # After WS close, finally block should have settled the reservation
-                            mock_record.assert_called_once_with('test-uid', ANY, 1000)
+                            mock_record.assert_called_once_with('test-uid', hold.call_args.args[2], 1000)
         finally:
             _cleanup_chat_client(saved)
 
