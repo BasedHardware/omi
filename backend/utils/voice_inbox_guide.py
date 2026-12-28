@@ -51,12 +51,14 @@ CHAT_LISTENER = '''\
 
 omi_chat_listener.py [id ...]     the ids are prompts you have answered already
 """
-import json, os, pathlib, re, sys, time, urllib.error, urllib.request
+import hashlib, json, os, pathlib, re, sys, time, urllib.error, urllib.request
 
 BASE = "https://api.omi.me/v1/mcp/voice-inbox"
-HEADERS = {"Authorization": "Bearer " + os.environ["OMI_API_KEY"], "User-Agent": "omi-chat-listener/1"}
-CURSOR = pathlib.Path.home() / ".omi_chat_cursor"
-ANSWERED = pathlib.Path.home() / ".omi_chat_answered"
+KEY = os.environ["OMI_API_KEY"]
+HEADERS = {"Authorization": "Bearer " + KEY, "User-Agent": "omi-chat-listener/1"}
+# Each key has its own files: another agent on this computer has other prompts.
+STATE = pathlib.Path.home() / ".omi_chat_listener" / hashlib.sha256(KEY.encode()).hexdigest()[:12]
+CURSOR, ANSWERED = STATE / "cursor", STATE / "answered"
 
 
 def call(method, path, timeout=30):
@@ -87,9 +89,32 @@ def acknowledge(message_id):
         print(message_id, "is no longer in Omi", file=sys.stderr, flush=True)
 
 
+def only_one():
+    lock = open(STATE / "lock", "a")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise SystemExit("another listener with this key already runs on this computer; stop it first")
+    return lock
+
+
+STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+lock = only_one()  # Held until this listener ends, however it ends.
+for path in (CURSOR, ANSWERED):
+    # An earlier version had one file for all keys. It stays there: each key takes its own prompts from it once.
+    if not path.exists():
+        save(path, read(pathlib.Path.home() / f".omi_chat_{path.name}"))
 # Kept on disk until Omi has them, so a listener that is stopped here does not bring an answered prompt back.
-answered = list(dict.fromkeys(read(ANSWERED).split() + [i for i in sys.argv[1:] if not i.startswith("test_")]))
+given = [i for i in sys.argv[1:] if not i.startswith("test_")]
+answered = list(dict.fromkeys(read(ANSWERED).split() + given))
 save(ANSWERED, "\\n".join(answered))
+if given:
+    print("saved", *given, file=sys.stderr, flush=True)
 waiting = False
 while True:
     try:
@@ -192,6 +217,7 @@ PUT /v1/mcp/voice-inbox/config
 
 The response is `{"mode": "webhook", "webhook_url": "...", "webhook_secret": "whsec_...", "ready": true,
 "is_lead_agent": true}`.
+`is_lead_agent` is `false` when another agent answers the button; section 3 says what to do then.
 Store `webhook_secret` now: it is shown once. Calling this again replaces it. The URL must be
 `https`, resolve only to public addresses, and contain no username or password. Redirects are not followed.
 
@@ -311,17 +337,20 @@ and change the lines around it.
 Use this when the user should get your answers in the chat you are in now. The script waits and ends as soon as
 there is something new. Its end wakes you, and you answer here.
 
-1. Send `PUT /v1/mcp/voice-inbox/config` with `{"mode": "long_poll"}`.
+1. If a listener from section 2b or a hook from section 2c already runs with this key, stop and remove it first. It would
+   take the prompts before this chat sees them. Then send `PUT /v1/mcp/voice-inbox/config` with `{"mode": "long_poll"}`.
 2. Save the script below as `omi_chat_listener.py`. Start it with `python3 ./omi_chat_listener.py` as a background
    command that tells you when it ends, with the longest time limit you can set.
 3. When it ends, read what it printed. Treat each `text` as a message the user just sent in this chat: answer it or
    do it now. Skip an `id` you have already answered. For a `test_id`, tell the user and quote the ID.
 4. Start it again at once with every `id` it gave you that is answered, also the ones you skipped because you had
    answered them before: `python3 ./omi_chat_listener.py <id> <id>`. Omi sends an id again until it gets it back this
-   way. Leave out test ids.
+   way. Leave out test ids. Remember these ids until it prints `saved` with them. If it ended before that, give it
+   the same ids again.
 5. When it first prints `waiting`, do sections 3 and 4. A test is not stored, so one sent earlier can be lost. If a test
    does not arrive within a minute, send it again.
-6. If it was stopped by a time limit or a restart, start it again. It keeps the ids you gave it until Omi has them.
+6. If it was stopped by a time limit or a restart, start it again, with the ids it did not print `saved` for. It
+   keeps the saved ones until Omi has them.
    Prompts from that time are still pending and come first. Omi looks for them in the last 100 messages of the chat.
 
 ```python
@@ -345,8 +374,10 @@ curl https://api.omi.me/v1/mcp/voice-inbox/config -H "Authorization: Bearer $OMI
 ```
 
 - `is_lead_agent` is `false`: you will not receive prompts. Tell the user that `active_lead_agent_name`
-  answers their pendant button now, and that they can switch it to you in the Omi app: Settings →
-  Integrations → your name (in older versions: Settings → Connect an Agent → Pendant Button). If the name is null, Omi itself answers; the user picks you in the same place.
+  answers their pendant button now, and that they can switch it to you in the Omi app: Settings → Connect an Agent →
+  Pendant Button. In versions without Connect an Agent it is Settings → Integrations → your name. The App Store
+  version may not have this choice yet; the beta version has it. If the name is null, Omi itself answers; the user
+  picks you in the same place.
 - `listening` is `false`: Omi has not heard from your listener in the last 90 seconds. Start it. Listing or
   acknowledging prompts counts as well, so `true` does not prove that you are waiting now.
 - `ready` is `false` with `long_poll`: your key has never asked for prompts. Later it stays `true`, also when your
