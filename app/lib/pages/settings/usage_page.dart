@@ -537,7 +537,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
       decoration: BoxDecoration(
         color: OmiColors.surface1,
         borderRadius: OmiRadius.lgAll,
-        border: Border.all(color: OmiColors.border),
+        border: OmiColors.cardOutline,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -908,7 +908,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
       decoration: BoxDecoration(
         color: OmiColors.surface1,
         borderRadius: OmiRadius.lgAll,
-        border: Border.all(color: OmiColors.border),
+        border: OmiColors.cardOutline,
       ),
       child: content,
     );
@@ -959,7 +959,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
         decoration: BoxDecoration(
           color: OmiColors.surface1,
           borderRadius: OmiRadius.lgAll,
-          border: Border.all(color: OmiColors.border),
+          border: OmiColors.cardOutline,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

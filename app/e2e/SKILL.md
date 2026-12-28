@@ -503,6 +503,8 @@ PNGs named `<id>.png` or `<id>-<step>.png`, per-side `capture.log`, `INDEX.md` w
 capture times, and a static `gallery.html`. A scenario that throws on one side is reported as failed
 there and the rest still capture. **Never commit screenshots.**
 
+`OMI_AUDIT_BRIGHTNESS=light` draws the light pages, `fresh` the light pages in the omi.me look (`fresh_look`).
+
 **Add a scenario** in `app/integration_test/visual_audit/scenarios/<area>.dart` (new areas are
 spread into `registry.dart`). Put `id` first; it is lowercase-hyphenated, starts with the area, and
 names the PNGs:
