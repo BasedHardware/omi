@@ -1,8 +1,9 @@
 """Restrictive lease revocation for privacy-fenced work, without resurrection."""
 
+from datetime import datetime, timezone
 from typing import Any, Iterable
 from utils.observability.queue_flow_transaction import track_queue_transaction
-from database import batch_pipeline_queue_flow as flow
+from database import batch_pipeline_privacy_queries as queries, batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 from database.batch_account_authority_schema import account_recording_policy_denies, recording_policy_denies
 from database.batch_pipeline_policy import unit_privacy_ids
@@ -176,6 +177,10 @@ def retire_deleted_held_units(
     ``conversation_deleted`` dead heads, never owner-cancelled and never linked to a replay conversation. Once the
     recording itself is deleted, ``Store.run`` refuses any write for it, so like the retirement above this one only
     makes rows terminal and runs beside the store. The account's own erasure owns the units of a deleted account.
+
+    Their staged sound is asked to go in the same transaction: a purge of the conversation finds the units by their
+    recording, and that may live on or may have been purged before. The artifact cleanup erases it with its next pass,
+    or once a legal hold ends.
     """
     return _close_held_units(client, namespace, uid, segment_ids, deleted_head_update(now), {conversation_id})
 
@@ -214,7 +219,8 @@ def stage_held_release(
 def _close_held_units(
     client: Any, namespace: str, uid: str, segment_ids: Iterable[str], update: dict, recordings: set[str | None]
 ) -> int:
-    """Make held units terminal and lower their owner's count. ``recordings``: whose units, None for those of none."""
+    """Make held units terminal, lower their owner's count and have their sound erased. ``recordings``: whose units,
+    None for those of none."""
 
     @track_queue_transaction(firestore.transactional)
     def retire(transaction):
@@ -223,12 +229,31 @@ def _close_held_units(
         except BatchPrivacyBlocked:
             return []
         held, hold = _read_held_units(transaction, client, namespace, uid, segment_ids, recordings)
-        return _stage_closed(transaction, held, hold, update)
+        sound = [
+            row for reference, job in held for row in _own_sound(transaction, client, namespace, reference.id, job)
+        ]
+        closed = _stage_closed(transaction, held, hold, update)
+        due = datetime.fromtimestamp(update['privacy_blocked_at'], timezone.utc)
+        request = {'erasure_requested': True, 'cleanup_after': due, 'expires_at': firestore.DELETE_FIELD}
+        for artifact in sound:
+            transaction.update(artifact.reference, request)
+        return [*closed, *(('artifacts', artifact.id) for artifact in sound)]
 
     touched = retire(client.transaction())
     if touched:
         mirror_refresh(namespace, touched)  # A2 shadow: no-op unless shadow mode
-    return len(touched)
+    return sum(table == 'jobs' for table, _ in touched)
+
+
+def _own_sound(transaction: Any, client: Any, namespace: str, segment_id: str, job: dict) -> list[Any]:
+    """The unit's stored objects. A native record's audio row only lists parts of the recording's own sound."""
+    native = (job.get('projection_binding') or {}).get('native_record')
+    rows = [(row, row.to_dict() or {}) for row in queries.segment_artifacts(client, namespace, segment_id, transaction)]
+    return [
+        row
+        for row, data in rows
+        if data.get('owner_id') == job['owner_id'] and data.get('uri') and not (native and data.get('kind') == 'audio')
+    ]
 
 
 def _read_held_units(

@@ -710,6 +710,68 @@ def test_only_the_deleted_part_is_left_out_unless_the_owner_deleted_everything(r
     assert 'server' not in str(new.get().get('structured'))
 
 
+def _sound(target, segment_id, kind='audio', **row):
+    """The receipt of one staged object, as the intake leaves it. Returns its document and its address."""
+    uid = target.parent.parent.id
+    reference = get_firestore_client().collection(f'batch_pipeline_test_{uid}_artifacts').document(uuid4().hex)
+    uri = f'gs://based-hardware-batch-pipeline-staging/owners/synthetic/{segment_id}/{kind}#1'
+    timing = {'capture_at': PIECE.timestamp(), 'duration_seconds': 10.0}
+    owner = {'owner_id': uid, 'owner_key': replay.owner_key_for(uid), 'privacy_generation': 0}
+    reference.set({'segment_id': segment_id, 'kind': kind, 'uri': uri, **owner, **timing, **row})
+    return reference, uri
+
+
+def _clean(target, *, days=0, held=()):
+    """One pass of the real cleanup, over a bucket that only notes what it is asked to erase."""
+    from utils.batch_pipeline import retention
+
+    store = FirestoreStore('batch_pipeline_test_' + target.parent.parent.id, firestore_client=get_firestore_client())
+    erased = []
+    retention.CLEANUP.new_term(None)
+    retention.cleanup_completed_artifacts(
+        store,
+        datetime.now(timezone.utc) + timedelta(days=days),
+        delete_uri=lambda _, uri: erased.append(uri) or True,
+        pace=1000,
+        read_legal_holds=lambda _: [{'uid': uid, 'active': True} for uid in held],
+    )
+    return erased
+
+
+@pytest.mark.parametrize('legal_hold', [False, True])
+def test_the_sound_of_a_closed_piece_goes_with_the_next_cleanup(recording, legal_hold):
+    send, target, job, hold = recording
+    job.parent.document('two').set({**job.get().to_dict(), 'segment_id': 'two'})
+    hold.update({'held_count': 2})
+    receipt, sound = _sound(target, 'one', expires_at=PIECE + timedelta(days=400))
+    other, _ = _sound(target, 'two')
+    _delete(target, 'card')
+    target.update({'deleted_spans': [_span(-1, 11)], 'claims': [OTHER]})
+    assert _clean(target, days=60) == []
+    with pytest.raises(replay.HeldUnitNotFound, match='target_conversation_not_found'):
+        send((0, 1))
+    assert job.get().get('privacy_blocked_reason') == 'conversation_deleted' and hold.get().get('held_count') == 1
+    if legal_hold:
+        assert _clean(target, held=[target.parent.parent.id]) == [] and receipt.get().exists
+    assert _clean(target, days=2 if legal_hold else 0) == [sound] and not receipt.get().exists
+    assert _clean(target, days=60) == [] and other.get().exists  # the other piece still waits
+
+
+@pytest.mark.parametrize('native', [True, False])
+def test_the_list_of_a_native_record_is_no_sound_of_the_piece(recording, native):
+    """A native record's audio row lists parts of the recording's own sound, which the recording keeps."""
+    send, target, job, _ = recording
+    job.update({'projection_binding.native_record': native})
+    listed, audio = _sound(target, 'one')
+    _, result = _sound(target, 'one', kind='gpu_result')
+    _delete(target, 'card')
+    target.update({'deleted_spans': [_span(-1, 11)], 'claims': [OTHER]})
+    with pytest.raises(replay.HeldUnitNotFound, match='target_conversation_not_found'):
+        send((0, 1))
+    assert sorted(_clean(target)) == ([result] if native else sorted([audio, result]))
+    assert listed.get().exists is native
+
+
 def _merge_away(target, card):
     """The mark the server itself leaves for a card that a merge removed."""
     from database import conversation_tombstones
