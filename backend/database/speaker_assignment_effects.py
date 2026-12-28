@@ -92,8 +92,8 @@ def persist_assignment_effects(
 ) -> tuple[list[str], list[Mapping[str, Any]]]:
     """Return the removed sample paths and the relabeled previous segments."""
     # Read before writes; fence profiles and evidence atomically with the label.
-    selected_indices = [
-        i
+    relabeled = [
+        s
         for i, s in enumerate(before)
         if segments[i]['id'] in resolved
         and not (
@@ -103,7 +103,6 @@ def persist_assignment_effects(
             and s.get('is_user') == segments[i].get('is_user')
         )
     ]
-    relabeled = [before[i] for i in selected_indices]
     rejected_person_id = (rejection or {}).get('person_id')
     source = user_ref.collection('conversations').document(conversation_id).get(transaction=transaction).to_dict() or {}
     user_doc = user_ref.get(transaction=transaction).to_dict() or {}
@@ -223,11 +222,7 @@ def persist_assignment_effects(
     for pid, update in updates.items():
         transaction.update(people[pid][0], update)
         bump_people_generation(transaction, people[pid][0])
-    # Legacy ids are assigned on the full transcript, before filtering. Pair the
-    # observation with the committed id without changing evidence or stored input.
-    return removed, [
-        before[i] if before[i].get('id') else {**before[i], 'id': segments[i]['id']} for i in selected_indices
-    ]
+    return removed, relabeled
 
 
 def owner_confirmation_updates(
@@ -254,6 +249,18 @@ def owner_confirmation_updates(
             raise StaleOwnerConfirmation('Owner excerpt cannot authorize whole-voice assignment or learning')
         owner_updates[OWNER_CONFIRMATION_FIELD] = dict(binding, answered='yes' if is_user else 'no')
     return owner_updates
+
+
+def observed_previous_segments(before, segments, relabeled):
+    """Attach generated ids to selected legacy rows only in the returned observation.
+
+    persist_assignment_effects selects the original dicts by reference. Use their
+    positions in the full transcript, never the index in the filtered selection.
+    """
+    if all(row.get('id') for row in relabeled):
+        return relabeled
+    generated = {id(old): new['id'] for old, new in zip(before, segments) if not old.get('id') and new.get('id')}
+    return [{**row, 'id': generated[id(row)]} if id(row) in generated else row for row in relabeled]
 
 
 def record_assignment_commit(uid, result, logger):
