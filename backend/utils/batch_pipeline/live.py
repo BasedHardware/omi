@@ -1310,6 +1310,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
         partial_count += bool(pending.get('partial_coordinator'))
         failed = barrier_open = not_ready = inventory_limit = receipt_expired = False
         barrier_error = None
+        result = None
         lookup = pending.get(go_native_record.MARKER) == {'lookup': True}
         if lookup:
             # Only the new lease has a bare hint. Prior hints have already been
@@ -1374,11 +1375,11 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
             if latest.get('state') != 'record_pending':
                 # The row left record_pending: it was admitted (by us or a peer). A
                 # peer's dead-letter is not an admission, so it is not progress.
-                return latest.get('state') != 'dead', False
+                return latest.get('state') != 'dead', False, False
             # A successor may already have deferred its own claim. Its retry
             # clock and refusal evidence belong to that attempt.
             if latest.get('record_intake_claimed_at') != pending['record_intake_claimed_at']:
-                return False, False
+                return False, False, False
             now = time.time()
             expired = False
             enqueued = latest.get('enqueued_at')
@@ -1406,7 +1407,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                     record_dead_letter_at=now,
                 )
                 tx.put('jobs', segment, latest)
-                return False, True
+                return False, True, False
             if barrier_open and latest.get('available_at') == lease and batch_held_dead_letter_enabled():
                 deadline = latest.get('record_dead_letter_deadline_at')
                 if deadline is None:
@@ -1463,11 +1464,11 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
             if record_seal_wake_preserved_enabled() and current != lease and current <= now:
                 # A seal committed a due-now wake after our barrier read.
                 # Its wake wins over this stale attempt's 60/900/3600s defer.
-                return False, expired
+                return False, expired, False
             # The Go claim already scheduled its poll. Preserve that write, including
             # a peer's newer lease, instead of rewriting the identical job.
             if not failed and latest.get(go_native_record.MARKER) and current != lease and current >= now + delay:
-                return False, False
+                return False, False, False
             latest['available_at'] = max(0 if current == lease else current, now + delay)
             if current == lease and fresh_seal_repair_enabled() and batch_held_dead_letter_enabled():
                 # Certify this exact value as a retry, not an active claim.
@@ -1475,14 +1476,21 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                 # does not know this marker invalidates it automatically.
                 latest['record_intake_retry_at'] = latest['available_at']
             tx.put('jobs', segment, latest)
-            return False, expired
+            return False, expired, not expired
 
         # Progress means the row actually left record_pending; a normal return can be a
         # no-op (an unchanged partial inventory poll), which must not count. The
         # dead-letter verdict rides the same transaction but is not progress.
         stage = _admission_stage.set('defer')
-        progressed, expired = await run_blocking(db_executor, store.run, defer)
+        progressed, expired, retried = await run_blocking(db_executor, store.run, defer)
         _admission_stage.reset(stage)
+        if retried:
+            try:
+                from utils.batch_pipeline.record_wait_checks import CHECKS, reason
+
+                CHECKS.labels(reason(barrier_error, barrier_open, None if failed else result)).inc()
+            except Exception:
+                pass  # Even registration and classification are outside the commit.
         if progressed:
             admitted += 1
         if expired and metrics is not None:
