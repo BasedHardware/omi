@@ -20,5 +20,11 @@
     "dashboard_files": [],
     "alert_sources": ["alerts/device-signals-prometheus.json"],
     "alert_uids": []
+  },
+  "staging-erase": {
+    "description": "Only the two tickets on staged Go Batch copies that wait to be erased. No dashboards and no other Go Batch rule.",
+    "dashboard_files": [],
+    "alert_sources": [],
+    "alert_uids": ["omi-go-session-staging-erase-overdue", "omi-go-session-staging-erase-unmeasured"]
   }
 }

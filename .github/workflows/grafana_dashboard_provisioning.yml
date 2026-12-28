@@ -16,6 +16,7 @@ name: Provision Grafana dashboards
 # the `validate` job.
 # scope=conversations-v3 selects only the two muted builder alerts.
 # scope=device-signals selects only the two existing Prometheus shadow routes.
+# scope=staging-erase selects only the two tickets on staged Go Batch copies.
 
 on:
   push:
@@ -53,7 +54,7 @@ on:
       scope:
         description: 'Reviewed monitoring scope; full applies the whole dashboard allowlist and alert export'
         type: choice
-        options: [full, census, device-signals, conversations-v3]
+        options: [full, census, device-signals, conversations-v3, staging-erase]
         default: full
         required: true
       source_run_id:
@@ -119,13 +120,14 @@ jobs:
             python3 backend/scripts/provision_monitoring_alerts.py --lint
             exit 0
           fi
-          if [[ "$MONITORING_SCOPE" == device-signals || "$MONITORING_SCOPE" == conversations-v3 ]]; then
+          if [[ "$MONITORING_SCOPE" == device-signals || "$MONITORING_SCOPE" == conversations-v3 || "$MONITORING_SCOPE" == staging-erase ]]; then
             [[ "$ALERT_SCOPE" == all && "$ENVIRONMENT" == prod && "$GITHUB_REF" == refs/heads/main ]] || exit 1
           fi
           case "$ALERT_SCOPE" in
             all)
               [[ "$ALERT_OPERATION" == apply ]] || { echo 'restore requires an alert-only scope' >&2; exit 1; }
-              python3 backend/scripts/provision_monitoring_alerts.py --lint
+              # Names the rules of the scope before the prod approval is asked for.
+              python3 backend/scripts/provision_monitoring_alerts.py --lint --scope "$MONITORING_SCOPE"
               ;;
             soniox-alert)
               [[ "$GITHUB_REF" == refs/heads/main ]] || { echo 'Soniox alert writes require main' >&2; exit 1; }

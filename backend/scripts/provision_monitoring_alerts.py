@@ -908,7 +908,9 @@ def main() -> int:
             # against the whole export rather than that dispatch's subset.
             scopes = monitoring_scope.load()
             for scope in scopes.values():
-                scoped_rules(all_rules, scope)
+                chosen = scoped_rules(all_rules, scope)
+                if scope.name == args.scope:
+                    print(f'SCOPE {scope.name}: {len(chosen)} rule(s): {",".join(chosen)}')
             print(
                 f'Validated {len(rules)} combined/split production alert definitions '
                 f'and {len(scopes)} monitoring scope(s)'
