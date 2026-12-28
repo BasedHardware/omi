@@ -9,13 +9,22 @@ bool isFramedWalSyncFileName(String fileName) {
   return base.startsWith('audio_') && base.endsWith('.bin');
 }
 
+/// Safe across the batch response's string-only error boundary. Never include
+/// local paths in this error or infer a codec from a failed name check.
+class InvalidWalContainer extends ArgumentError {
+  static const code = 'sync_invalid_file';
+
+  InvalidWalContainer() : super(code);
+
+  @override
+  String toString() => code;
+}
+
 /// Rejects decoded WAV (and any other non-WAL name) before `custody upload`.
 void assertWalSyncFilesAreFramedBins(Iterable<String> fileNames) {
   for (final name in fileNames) {
     if (!isFramedWalSyncFileName(name)) {
-      throw ArgumentError(
-        'WAL sync must upload framed .bin audio (opus/PCM), not decoded WAV: $name',
-      );
+      throw InvalidWalContainer();
     }
   }
 }

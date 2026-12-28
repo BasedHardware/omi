@@ -18564,4 +18564,20 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'I-update ang payment method';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Ang audio na walang nakumpirmang backup ($duration) ay maaaring tuluyang mawala.';
+  }
+
+  @override
+  String get exportIncomplete => 'Hindi nailakip ng Omi ang lahat ng iyong data. Walang na-share na file.';
+
+  @override
+  String get exportSaveFailed =>
+      'Hindi ma-save ang export sa device na ito. Tingnan ang available na storage at subukan ulit.';
+
+  @override
+  String get syncInvalidFile =>
+      'Hindi ma-upload ng Omi ang file sa ganitong format. Makipag-ugnayan sa support para sa tulong.';
 }

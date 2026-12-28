@@ -12960,5 +12960,9 @@
     "pendantButtonTestStatus": "Nagbalik ang Webhook ng {code}",
     "pendantButtonTestRateLimited": "Masyadong maraming test. Maghintay ng isang minuto at subukan ulit.",
     "pendantButtonTestFailed": "Hindi naipadala ang test. Subukan ulit.",
-    "updatePaymentMethod": "I-update ang payment method"
+    "updatePaymentMethod": "I-update ang payment method",
+    "storageDeleteAllUnconfirmedNote": "Ang audio na walang nakumpirmang backup ({duration}) ay maaaring tuluyang mawala.",
+    "exportIncomplete": "Hindi nailakip ng Omi ang lahat ng iyong data. Walang na-share na file.",
+    "exportSaveFailed": "Hindi ma-save ang export sa device na ito. Tingnan ang available na storage at subukan ulit.",
+    "syncInvalidFile": "Hindi ma-upload ng Omi ang file sa ganitong format. Makipag-ugnayan sa support para sa tulong."
 }

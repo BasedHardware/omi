@@ -12960,5 +12960,9 @@
     "pendantButtonTestStatus": "Webhook نے {code} واپس کیا",
     "pendantButtonTestRateLimited": "بہت زیادہ ٹیسٹ۔ ایک منٹ انتظار کریں اور دوبارہ کوشش کریں۔",
     "pendantButtonTestFailed": "ٹیسٹ بھیجا نہیں جا سکا۔ دوبارہ کوشش کریں۔",
-    "updatePaymentMethod": "ادائیگی کا طریقہ اپڈیٹ کریں"
+    "updatePaymentMethod": "ادائیگی کا طریقہ اپڈیٹ کریں",
+    "storageDeleteAllUnconfirmedNote": "تصدیق شدہ بیک اپ کے بغیر آڈیو ({duration}) مستقل طور پر کھو سکتی ہے۔",
+    "exportIncomplete": "Omi آپ کا تمام ڈیٹا شامل نہیں کر سکا۔ کوئی فائل شیئر نہیں کی گئی۔",
+    "exportSaveFailed": "ایکسپورٹ اس ڈیوائس پر محفوظ نہیں ہو سکا۔ دستیاب اسٹوریج چیک کریں اور براہ کرم دوبارہ کوشش کریں۔",
+    "syncInvalidFile": "Omi اس فارمیٹ کی فائل اپ لوڈ نہیں کر سکا۔ مدد کے لیے سپورٹ سے رابطہ کریں۔"
 }
