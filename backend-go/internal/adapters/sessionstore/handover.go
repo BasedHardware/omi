@@ -16,17 +16,23 @@ import (
 // gets at most one Modulate and one Soniox send.
 const handedOver = "COALESCE(c.metadata ? 'gpu_handover',false)"
 
+// GPUFailure carries the evidence for a single GPU handover.
+type GPUFailure struct {
+	Terminal, WordsSeen bool
+	Spans               []session.SpeechSpan
+}
+
 // HandoverGPU acts on a terminal GPU failure under its live reservation: a
 // reported terminal failure, or one that used the last attempt. spans is the
 // speech to transcribe; nil settles the chunk as complete with no words. False
 // means nothing changed and the caller keeps its ordinary failure path.
-func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, maxAttempts int, terminal bool, spans []session.SpeechSpan) (bool, error) {
+func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, maxAttempts int, failure GPUFailure) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
 	}
 	var moved *string
-	if spans != nil {
-		raw, err := json.Marshal(spans)
+	if failure.Spans != nil {
+		raw, err := json.Marshal(failure.Spans)
 		if err != nil {
 			return false, err
 		}
@@ -46,11 +52,12 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		lease_until=NULL,ready_at=statement_timestamp(),
 		staging_purge_at=CASE WHEN $6::jsonb IS NULL AND `+erasesAudio+` THEN statement_timestamp() ELSE c.staging_purge_at END,
 		metadata=CASE WHEN $6::jsonb IS NULL THEN c.metadata
-			ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',$6::jsonb) END
+			ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',$6::jsonb)
+                || CASE WHEN $7 THEN '{"gpu_words_seen":true}'::jsonb ELSE '{}'::jsonb END END
 		FROM sessions s
 		WHERE c.route='gpu' AND ($5 OR c.attempts >= $4) AND `+liveComputeReservation+` AND `+visibleSession+`
 		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END,c.capture_end_s-c.capture_start_s,COALESCE(c.metadata->>'free_period','')`,
-		a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds, &charged)
+		a.Tenant(), key, token, maxAttempts, failure.Terminal, moved, failure.WordsSeen).Scan(&handles, &seconds, &charged)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

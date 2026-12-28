@@ -309,7 +309,7 @@ func TestAFileWaitsThroughAHandoverAndASavedReply(t *testing.T) {
 		waitingFor(t, s, "o", whole)
 	}
 	run(session.GPU, func(a queue.Admitting, l Lease) error {
-		handed, err := s.HandoverGPU(t.Context(), a, l.Chunk.Key, l.Reservation(), 1, true, []session.SpeechSpan{{Start: 0, End: 100}})
+		handed, err := s.HandoverGPU(t.Context(), a, l.Chunk.Key, l.Reservation(), 1, GPUFailure{Terminal: true, Spans: []session.SpeechSpan{{Start: 0, End: 100}}})
 		if !handed {
 			t.Fatal("the file was not handed over")
 		}

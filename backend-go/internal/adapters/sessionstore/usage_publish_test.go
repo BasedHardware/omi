@@ -354,7 +354,7 @@ func TestSilentGPUHandoverReleasesHeldAudio(t *testing.T) {
 		if ok, err := s.Authorize(ctx, a, key, token); err != nil || !ok {
 			t.Fatalf("authorize = %t, %v", ok, err)
 		}
-		if ok, err := s.HandoverGPU(ctx, a, key, token, DefaultMaxAttempts, true, nil); err != nil || !ok {
+		if ok, err := s.HandoverGPU(ctx, a, key, token, DefaultMaxAttempts, GPUFailure{Terminal: true}); err != nil || !ok {
 			t.Fatalf("handover = %t, %v", ok, err)
 		}
 		return nil

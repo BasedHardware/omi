@@ -566,6 +566,27 @@ compute reports. Expiry and privacy fences can also reduce depth.
 `omi_go_batch_interrupted_chunks_total{route,cause,outcome}` counts vendor sends
 without a transcript and grants whose worker was lost. `outcome="failed"` is a
 chunk with no attempt or resend left; its row keeps the cause as `failure_reason`.
+
+With route metrics and the receipt Redis connection, the leader samples
+`omi_go_batch_no_words_{both,single,unknown,gpu_words}_{pieces,source_seconds,recordings}_last_hour`
+once a minute. Both workers record only committed terminal vendor outcomes,
+including an empty GPU fallback settled as complete. Two unusable replies count
+under `both`. A refused first send followed by one unusable reply counts under
+`single`. Unresolved sends and overwritten history count under `unknown`.
+`gpu_words` overlaps these groups. It means ASR found word candidates before
+ownership filtering (`no_owned_words`), which may include context outside the
+piece. Speech duration alone cannot set it.
+
+`omi_go_batch_no_words_urgent_last_hour` is a numeric signal. It rises for nine
+or more double failures across at least two owner-scoped sessions, any single
+failure or any GPU word evidence in this window. It changes no routing or alerts.
+The shared set uses keyed tags for the claimed session and piece and expires
+after an idle hour. Every insert prunes observations aged an hour or more.
+The read returns only counts and milliseconds. Each replica reports
+`omi_go_batch_no_words_unconfirmed_total` on write errors or saturation (4096
+members). Treat such windows and windows spanning a restart of Redis, a key
+rotation or a partial rollout as incomplete. A failed sample withdraws gauges.
+
 `omi_session_vendor_deletion_checks_total{stage,outcome}` counts the deletion checks
 around each vendor send. `send_blocked` is speech of a deleted card that is not cut from
 its recording yet, `span_overlap` a chunk that a cut covers in part, `span_unknown` a cut

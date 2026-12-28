@@ -43,7 +43,7 @@ func (r *receiptConfig) read(lookup lookupEnv) error {
 	return nil
 }
 
-func openReceiptWakes(ctx context.Context, cfg config, store *sessionstore.Store, registry *prometheus.Registry, logger *slog.Logger) (func(), error) {
+func openReceiptWakes(ctx context.Context, cfg config, gpu *sessionGPU, registry *prometheus.Registry, logger *slog.Logger) (func(), error) {
 	r := cfg.session.receipts
 	if r.host == "" {
 		return func() {}, nil
@@ -66,6 +66,11 @@ func openReceiptWakes(ctx context.Context, cfg config, store *sessionstore.Store
 	outcomes := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_receipt_wakes_total",
 		Help: "Best-effort Go Batch receipt wake outcomes after commit."}, []string{"outcome"})
 	registry.MustRegister(outcomes)
+	store := gpu.store
+	if gpu.routes != nil && cfg.session.edgeKey != "" {
+		gpu.routes.losses = newWordLossWindow(redis, cfg.identityStage, []byte(cfg.session.edgeKey), registry, gpu.routes.leader)
+		store.ObserveWordLoss = gpu.routes.losses.record
+	}
 	store.ReceiptCandidates = func(ctx context.Context, owner string, ids []string) {
 		// No retries or detached work under the tenant lock. A lost hint costs
 		// at most another tick of the apid session poller.

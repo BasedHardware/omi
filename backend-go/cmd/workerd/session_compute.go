@@ -176,15 +176,16 @@ func (s sessionGPU) Settle(ctx context.Context, report batch.Settlement) (batch.
 			return s.complete(ctx, a, key, token, report, &receipt)
 		}
 		if report.Action == rules.ComputeFail {
-			return s.fail(ctx, a, key, token, report.Evidence.Quarantine || len(report.Evidence.WorkerFailure) > 0, measuredSpeech(report.Evidence), &receipt)
+			return s.fail(ctx, a, key, token, report.Evidence, &receipt)
 		}
 		return s.release(ctx, a, key, token, report, &receipt)
 	})
 	return receipt, err
 }
 
-func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, quarantine bool, speech *float64, receipt *batch.SettlementReceipt) error {
-	if done, err := s.handover(ctx, a, key, token, quarantine, speech, receipt); done || err != nil {
+func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, ev rules.ComputeEvidence, receipt *batch.SettlementReceipt) error {
+	quarantine := ev.Quarantine || len(ev.WorkerFailure) > 0
+	if done, err := s.handover(ctx, a, key, token, quarantine, ev, receipt); done || err != nil {
 		return err
 	}
 	state, err := s.store.FailGPU(ctx, a, key, token, s.attemptCap(), quarantine)
@@ -217,7 +218,7 @@ func (s sessionGPU) release(ctx context.Context, a queue.Admitting, key session.
 	if report.Action == rules.ComputeDefer {
 		return session.ErrLease
 	}
-	if done, handErr := s.handover(ctx, a, key, token, true, nil, receipt); done || handErr != nil {
+	if done, handErr := s.handover(ctx, a, key, token, true, rules.ComputeEvidence{}, receipt); done || handErr != nil {
 		return handErr
 	}
 	changed, err = s.store.Settle(ctx, a, key, token, session.Result{Paid: true, Failed: true, FailureReason: "released"})
@@ -252,7 +253,7 @@ func measuredSpeech(ev rules.ComputeEvidence) *float64 {
 // handover keeps a terminal GPU failure from losing speech. False leaves the
 // ordinary failure path: the switch is off, the attempt may still retry, or the
 // reservation or its conversation is gone.
-func (s sessionGPU) handover(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, terminal bool, speech *float64, receipt *batch.SettlementReceipt) (bool, error) {
+func (s sessionGPU) handover(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, terminal bool, ev rules.ComputeEvidence, receipt *batch.SettlementReceipt) (bool, error) {
 	if !s.store.SecondTranscriber {
 		return false, nil
 	}
@@ -271,6 +272,7 @@ func (s sessionGPU) handover(ctx context.Context, a queue.Admitting, key session
 		return false, session.ErrInvalid
 	}
 	duration := chunk.CaptureEnd - chunk.CaptureStart
+	speech := measuredSpeech(ev)
 	if speech != nil && !(*speech >= 0 && *speech <= duration+0.1) {
 		speech = nil
 	}
@@ -285,7 +287,9 @@ func (s sessionGPU) handover(ctx context.Context, a queue.Admitting, key session
 		}
 		spans = []session.SpeechSpan{{End: seconds}}
 	}
-	changed, err := s.store.HandoverGPU(ctx, a, key, token, s.attemptCap(), terminal, spans)
+	changed, err := s.store.HandoverGPU(ctx, a, key, token, s.attemptCap(), sessionstore.GPUFailure{
+		Terminal: terminal, Spans: spans, WordsSeen: gpuSawWords(ev),
+	})
 	if !changed || err != nil {
 		return false, err
 	}
