@@ -24300,6 +24300,20 @@
         "title": "McpCreateActionItem",
         "type": "object"
       },
+      "McpMemoryEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "McpMemoryEdit",
+        "type": "object"
+      },
       "McpOauthGrantsResponse": {
         "properties": {
           "connector_access": {
@@ -73217,15 +73231,41 @@
             }
           },
           {
+            "deprecated": true,
             "in": "query",
             "name": "value",
-            "required": true,
+            "required": false,
             "schema": {
-              "title": "Value",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "deprecated": true,
+              "title": "Value"
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/McpMemoryEdit"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

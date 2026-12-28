@@ -2,7 +2,7 @@ import asyncio
 import contextvars
 from utils.mcp_dates import local_date_window, rest_datetime_window, localize_timestamps
 from datetime import datetime
-from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, Union
+from typing import Annotated, Any, Dict, List, Literal, Optional, Sequence, Tuple, Union
 
 from utils.external_list_reads import ExternalListCacheRoute, cached_external_list, lever_enabled
 from utils.other.list_budget import (
@@ -333,12 +333,24 @@ def delete_memory(
     return {"status": "ok"}
 
 
+class McpMemoryEdit(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    value: str
+
+
 @router.patch("/v1/mcp/memories/{memory_id}", tags=["mcp"], response_model=McpStatusResponse)
 def edit_memory(
     memory_id: str,
-    value: str,
+    value: Annotated[Optional[str], Query(deprecated=True)] = None,
     auth_context: ProductAuthorizationContext = Depends(get_mcp_memory_default_memory_write_context),
+    body: Optional[McpMemoryEdit] = None,
 ):
+    if body is not None:
+        value = body.value
+    if value is None:
+        raise HTTPException(status_code=422, detail="Missing memory value")
+
     # Fail closed: a legacy/read-only MCP key (no persisted memories.write grant)
     # must not mutate canonical memories.
     write_grant = authorize_memory_external_default_memory_write(auth_context, db_client=db)
