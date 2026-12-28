@@ -125,7 +125,8 @@ def test_invalid_selection_is_atomic(world, selector, error):
 def test_legacy_completed_index_and_missing_person(world):
     world[0].rows[world[1]]['status'] = 'completed'
     world[0].rows[world[1]]['transcript_segments'][0].pop('id')
-    raw, ids, *_ = db.assign_conversation_speaker('u', 'c', person_id='new', segment_ids=['#index:0'])
+    raw, ids, _, before = db.assign_conversation_speaker('u', 'c', person_id='new', segment_ids=['#index:0'])
+    assert before[0]['is_user'] and before[0]['id'] == ids[0]
     assert ids[0] and raw['transcript_segments'][0]['person_id'] == 'new'
     with pytest.raises(LookupError):
         db.assign_conversation_speaker('u', 'c', person_id='foreign', segment_index=0)

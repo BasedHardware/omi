@@ -298,6 +298,10 @@ func (b *batch) openQueue(startup context.Context, audio bool) error {
 		return errors.New("APID_DATABASE_URL does not parse")
 	}
 	pool.BeforeConnect = login
+	// Finished runs under the poller's lifetime context. Match the queue's
+	// limit so a stuck read releases its snapshot before the next retry.
+	// The upload privacy pool copies this per-statement limit too.
+	pool.ConnConfig.RuntimeParams["statement_timeout"] = "15000"
 	b.audioPool, err = pgxpool.NewWithConfig(startup, pool)
 	if err != nil {
 		return err

@@ -142,10 +142,6 @@ func audioHorizon(now time.Time) time.Time {
 	return horizon.Add(-age)
 }
 
-// Leave the retry mark alone while the owner has storage off.
-const ownerKeepsAudio = `NOT EXISTS (SELECT FROM session_owner_privacy o
-	WHERE o.uid=s.uid AND (o.refused OR o.deleting OR o.purge_staging))`
-
 // The age index includes deleted names, purged and blocked pieces. Apply those filters
 // *after* LIMIT so even a page made entirely of them advances. The index has
 // no tiebreaker, so finish a timestamp before moving past it.
@@ -166,7 +162,7 @@ const audioPageSQL = `WITH pieces AS MATERIALIZED (
 			(SELECT min(age) FROM unnest(r.ages,r.revisions) p(age,rev) WHERE rev<=s.flushed) END AS written
 	FROM recordings r CROSS JOIN LATERAL (
 		SELECT flushed,audio_retry_at FROM sessions s
-		WHERE uid=r.uid AND session_id=r.session_id AND deleted_at IS NULL AND ` + ownerKeepsAudio + `
+		WHERE uid=r.uid AND session_id=r.session_id AND deleted_at IS NULL AND ` + storesAudio + `
 		LIMIT 1
 	) s WHERE s.audio_retry_at<$4
 )
@@ -278,7 +274,7 @@ const claimAudioSQL = `WITH due AS (
 	CROSS JOIN LATERAL (
 		SELECT uid,session_id FROM sessions s
 		WHERE uid=p.uid AND session_id=p.session_id AND audio_retry_at<=$1 AND deleted_at IS NULL
-			AND ` + ownerKeepsAudio + `
+			AND ` + storesAudio + `
 		LIMIT 1 FOR NO KEY UPDATE SKIP LOCKED
 	) s
 	ORDER BY p.ord LIMIT $2
@@ -301,7 +297,7 @@ const recentAudioSQL = `WITH newest AS MATERIALIZED (
 ), due AS (
 	SELECT s.uid,s.session_id,candidates.ord AS priority FROM candidates JOIN sessions s USING(uid,session_id)
 	WHERE s.audio_retry_at<=$1 AND s.deleted_at IS NULL AND COALESCE(s.last_result_at,s.last_chunk_at)>=$6
-		AND ` + ownerKeepsAudio + `
+		AND ` + storesAudio + `
 		AND EXISTS (SELECT FROM session_chunks c WHERE ` + retainedAudio + ` OFFSET 0)
 	ORDER BY priority LIMIT $2 FOR NO KEY UPDATE OF s SKIP LOCKED
 )` + leaseAudioSQL
@@ -311,7 +307,7 @@ const recentAudioSQL = `WITH newest AS MATERIALIZED (
 // Bound the sibling checks too: old copies could have been marked behind us.
 const listingAudioSQL = `WITH marked AS MATERIALIZED (
 	SELECT uid,session_id,audio_retry_at,flushed FROM sessions s
-	WHERE audio_retry_at<=$1 AND deleted_at IS NULL AND ` + ownerKeepsAudio + `
+	WHERE audio_retry_at<=$1 AND deleted_at IS NULL AND ` + storesAudio + `
 	ORDER BY audio_retry_at LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED
 ), due AS (
 	SELECT s.uid,s.session_id,s.audio_retry_at AS priority
