@@ -5,6 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from redis.exceptions import TimeoutError as RedisTimeoutError
+
+from database.transcript_pointer import MultipartPointerReadExpired
 
 from utils.mcp_server import search_timing, tool_metrics
 from utils.mcp_server.errors import ToolExecutionError
@@ -243,6 +246,21 @@ def test_parent_timeout_counts_only_snapshots_already_read(search):
         search.run()
     assert observations(search.steps) == {('parent_batch_get', 'timeout'): 0.0}
     search.calls.labels.assert_called_once_with('6_10', '0', 'timeout')
+
+
+@pytest.mark.parametrize('error', [MultipartPointerReadExpired(), RedisTimeoutError()])
+def test_dependency_timeout_without_wrapped_cause(search, error):
+    with tool_metrics.search_execution('search_conversations', 0):
+
+        @search_timing.timed_hydration
+        def hydrate(ids):
+            with search_timing.step('multipart_fetch'):
+                raise error
+
+        with pytest.raises(type(error)):
+            hydrate(['first'])
+    assert observations(search.steps) == {('multipart_fetch', 'timeout'): 0.0}
+    search.calls.labels.assert_called_once_with('0', '0', 'timeout')
 
 
 def test_metric_failure_cannot_change_results(search):
