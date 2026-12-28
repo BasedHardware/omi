@@ -167,6 +167,19 @@ sealed class ChatContentBlock {
           task: _string(raw, 'task') ?? '',
           delivery: delivery,
         );
+      case 'askAgent':
+      case 'ask_agent':
+        final messageId = _string(raw, 'messageId', 'message_id');
+        final agentId = _string(raw, 'agentId', 'agent_id');
+        final agentName = _string(raw, 'agentName', 'agent_name');
+        if (messageId == null || agentId == null || agentName == null) return null;
+        return AskAgentContentBlock(
+          id: id,
+          messageId: messageId,
+          agentId: agentId,
+          agentName: agentName,
+          task: _string(raw, 'task') ?? '',
+        );
       case 'connectAgent':
       case 'connect_agent':
         final messageId = _string(raw, 'messageId', 'message_id');
@@ -508,6 +521,26 @@ class AgentHandoffContentBlock extends ChatContentBlock {
 
   @override
   String get type => 'agentHandoff';
+}
+
+/// "Send this to ChatGPT?": a request that goes out only when the person says so.
+class AskAgentContentBlock extends ChatContentBlock {
+  const AskAgentContentBlock({
+    required super.id,
+    required this.messageId,
+    required this.agentId,
+    required this.agentName,
+    required this.task,
+  });
+
+  /// The person's message with the request.
+  final String messageId;
+  final String agentId;
+  final String agentName;
+  final String task;
+
+  @override
+  String get type => 'askAgent';
 }
 
 /// A request no agent could take, because none is connected. The first one connected soon after gets it.

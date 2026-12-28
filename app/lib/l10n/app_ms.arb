@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "Tidak dihantar",
     "agentHandoffAtLimit": "{name} telah mencapai had",
     "agentHandoffNotConnected": "{name} tidak disambungkan",
+    "agentHandoffDeclined": "Tidak dihantar. Omi tidak boleh melakukannya sendiri.",
     "pendantButtonTitle": "Butang Pendant",
     "pendantButtonOmiDetail": "Menjawab butang pendant anda",
     "pendantButtonPressOnce": "Tekan sekali untuk bercakap dengan {name}",

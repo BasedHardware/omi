@@ -18320,6 +18320,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Not sent. Omi can\'t do this itself.';
+
+  @override
   String get pendantButtonTitle => 'Pendant Button';
 
   @override

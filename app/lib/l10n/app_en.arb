@@ -22885,6 +22885,10 @@
             }
         }
     },
+    "agentHandoffDeclined": "Not sent. Omi can't do this itself.",
+    "@agentHandoffDeclined": {
+        "description": "On a chat card, after the person said no to passing the request on to an AI agent. Omi is the app; it has no way to do this request itself."
+    },
     "pendantButtonTitle": "Pendant Button",
     "@pendantButtonTitle": {
         "description": "Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case."

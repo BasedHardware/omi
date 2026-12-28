@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "No entregado",
     "agentHandoffAtLimit": "{name} alcanzó su límite",
     "agentHandoffNotConnected": "{name} no está conectado",
+    "agentHandoffDeclined": "No enviado. Omi no puede hacerlo por sí mismo.",
     "pendantButtonTitle": "Botón del colgante",
     "pendantButtonOmiDetail": "Responde al botón de tu colgante",
     "pendantButtonPressOnce": "Pulsa una vez para hablar con {name}",

@@ -18410,6 +18410,9 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'ಕಳುಹಿಸಲಾಗಿಲ್ಲ. Omi ಇದನ್ನು ತಾನೇ ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ.';
+
+  @override
   String get pendantButtonTitle => 'ಪೆಂಡೆಂಟ್ ಬಟನ್';
 
   @override

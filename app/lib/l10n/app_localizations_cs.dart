@@ -18344,6 +18344,9 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Neodesláno. Omi to sám udělat nemůže.';
+
+  @override
   String get pendantButtonTitle => 'Tlačítko přívěsku';
 
   @override

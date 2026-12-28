@@ -5562,6 +5562,7 @@
     "agentHandoffNotDelivered": "Nincs kézbesítve",
     "agentHandoffAtLimit": "{name} elérte a korlátját",
     "agentHandoffNotConnected": "{name} nincs csatlakoztatva",
+    "agentHandoffDeclined": "Nincs elküldve. Az Omi ezt nem tudja maga megtenni.",
     "pendantButtonTitle": "Medálgomb",
     "pendantButtonOmiDetail": "Válaszol a medálgombra",
     "pendantButtonPressOnce": "Nyomd meg egyszer, hogy beszélj vele: {name}",

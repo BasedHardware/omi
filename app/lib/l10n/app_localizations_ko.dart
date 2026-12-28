@@ -18077,6 +18077,9 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => '보내지 않았습니다. Omi가 직접 할 수 없는 일입니다.';
+
+  @override
   String get pendantButtonTitle => '펜던트 버튼';
 
   @override

@@ -12943,6 +12943,7 @@
     "agentHandoffNotDelivered": "Не е испорачано",
     "agentHandoffAtLimit": "{name} го достигна лимитот",
     "agentHandoffNotConnected": "{name} не е поврзан",
+    "agentHandoffDeclined": "Не е испратено. Omi не може сам да го направи тоа.",
     "pendantButtonTitle": "Копче на приврзокот",
     "pendantButtonOmiDetail": "Одговара на копчето од вашиот приврзок",
     "pendantButtonPressOnce": "Притиснете еднаш за да зборувате со {name}",

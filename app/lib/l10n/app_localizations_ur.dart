@@ -18365,6 +18365,9 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'نہیں بھیجا گیا۔ Omi یہ خود نہیں کر سکتا۔';
+
+  @override
   String get pendantButtonTitle => 'پینڈنٹ کا بٹن';
 
   @override

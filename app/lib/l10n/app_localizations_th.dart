@@ -18263,6 +18263,9 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'ไม่ได้ส่ง Omi ทำสิ่งนี้เองไม่ได้';
+
+  @override
   String get pendantButtonTitle => 'ปุ่มเพนดันต์';
 
   @override

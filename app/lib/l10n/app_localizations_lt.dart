@@ -18383,6 +18383,9 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Neišsiųsta. Omi pats to padaryti negali.';
+
+  @override
   String get pendantButtonTitle => 'Pakabuko mygtukas';
 
   @override

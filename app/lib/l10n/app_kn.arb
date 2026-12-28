@@ -12943,6 +12943,7 @@
     "agentHandoffNotDelivered": "ತಲುಪಿಲ್ಲ",
     "agentHandoffAtLimit": "{name} ತನ್ನ ಮಿತಿಯನ್ನು ತಲುಪಿದೆ",
     "agentHandoffNotConnected": "{name} ಸಂಪರ್ಕಗೊಂಡಿಲ್ಲ",
+    "agentHandoffDeclined": "ಕಳುಹಿಸಲಾಗಿಲ್ಲ. Omi ಇದನ್ನು ತಾನೇ ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ.",
     "pendantButtonTitle": "ಪೆಂಡೆಂಟ್ ಬಟನ್",
     "pendantButtonOmiDetail": "ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಬಟನ್‌ಗೆ ಪ್ರತಿಕ್ರಿಯಿಸುತ್ತದೆ",
     "pendantButtonPressOnce": "{name} ಜೊತೆ ಮಾತನಾಡಲು ಒಮ್ಮೆ ಒತ್ತಿ",

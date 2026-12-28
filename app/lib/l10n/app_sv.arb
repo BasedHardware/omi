@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "Inte levererat",
     "agentHandoffAtLimit": "{name} har nått sin gräns",
     "agentHandoffNotConnected": "{name} är inte ansluten",
+    "agentHandoffDeclined": "Inte skickat. Omi kan inte göra det själv.",
     "pendantButtonTitle": "Pendant-knappen",
     "pendantButtonOmiDetail": "Svarar på Pendant-knappen",
     "pendantButtonPressOnce": "Tryck en gång för att prata med {name}",

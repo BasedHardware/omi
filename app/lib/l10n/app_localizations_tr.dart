@@ -18368,6 +18368,9 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Gönderilmedi. Omi bunu kendisi yapamaz.';
+
+  @override
   String get pendantButtonTitle => 'Kolye Düğmesi';
 
   @override

@@ -5511,6 +5511,7 @@
     "agentHandoffNotDelivered": "Ikke leveret",
     "agentHandoffAtLimit": "{name} har nået sin grænse",
     "agentHandoffNotConnected": "{name} er ikke tilsluttet",
+    "agentHandoffDeclined": "Ikke sendt. Omi kan ikke gøre det selv.",
     "pendantButtonTitle": "Vedhængsknap",
     "pendantButtonOmiDetail": "Svarer, når du trykker på vedhængsknappen",
     "pendantButtonPressOnce": "Tryk én gang for at tale med {name}",

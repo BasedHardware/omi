@@ -18372,6 +18372,9 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Inte skickat. Omi kan inte göra det själv.';
+
+  @override
   String get pendantButtonTitle => 'Pendant-knappen';
 
   @override

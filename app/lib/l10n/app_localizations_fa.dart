@@ -18343,6 +18343,9 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'ارسال نشد. Omi خودش نمی‌تواند این کار را انجام دهد.';
+
+  @override
   String get pendantButtonTitle => 'دکمه آویز';
 
   @override

@@ -5504,6 +5504,7 @@
     "agentHandoffNotDelivered": "Teslim edilmedi",
     "agentHandoffAtLimit": "{name} sınırına ulaştı",
     "agentHandoffNotConnected": "{name} bağlı değil",
+    "agentHandoffDeclined": "Gönderilmedi. Omi bunu kendisi yapamaz.",
     "pendantButtonTitle": "Kolye Düğmesi",
     "pendantButtonOmiDetail": "Kolye düğmenizi yanıtlar",
     "pendantButtonPressOnce": "{name} ile konuşmak için bir kez basın",

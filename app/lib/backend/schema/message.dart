@@ -277,6 +277,9 @@ class ServerMessage {
   /// Why a `pending` question stays undelivered; see [delivery].
   String? deliveryError;
 
+  /// The person said no to "Send this to ChatGPT?".
+  bool get declinedHandoff => deliveryError == 'declined';
+
   /// Null for a message that went to no agent.
   AgentDelivery? get delivery => AgentDelivery.from(
         agentId: routedToAgentKeyId,
@@ -662,6 +665,8 @@ class ServerMessage {
       case 'agent_handoff':
         // The whole text of a line the server wrote about a request, so the card replaces that line.
         return value('summary');
+      case 'askAgent':
+      case 'ask_agent':
       case 'connectAgent':
       case 'connect_agent':
         return '';

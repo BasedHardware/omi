@@ -334,7 +334,7 @@ Stream<ServerMessageChunk> sendMessageStreamServer(
 
   await for (var line in makeStreamingApiCall(
     url: url,
-    headers: const {'X-Omi-Chat-Failure-Protocol': '1'},
+    headers: const {'X-Omi-Chat-Failure-Protocol': '1', ..._agentQuestionHeader},
     body: jsonEncode(body),
     seams: seams,
     cancelSignal: cancelSignal,
@@ -378,6 +378,9 @@ Future<ServerMessage> getInitialAppMessage(String? appId) {
   });
 }
 
+/// This app shows "Send this to ChatGPT?" with its two buttons, so Omi may ask it.
+const _agentQuestionHeader = {'X-Omi-Agent-Question': '1'};
+
 Stream<ServerMessageChunk> sendVoiceMessageStreamServer(List<File> files,
     {String? language, String? source, ApiStreamingSeams? seams, Future<void>? abort}) async* {
   var messageId = "1000"; // Default new message
@@ -385,6 +388,7 @@ Stream<ServerMessageChunk> sendVoiceMessageStreamServer(List<File> files,
   await for (var line in makeMultipartStreamingApiCall(
     url: '${Env.apiBaseUrl}v2/voice-messages',
     files: files,
+    headers: _agentQuestionHeader,
     fields: {
       if (language != null) 'language': language,
       if (source != null) 'source': source,

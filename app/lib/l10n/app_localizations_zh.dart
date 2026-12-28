@@ -18027,6 +18027,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => '未发送。Omi 无法自行完成此操作。';
+
+  @override
   String get pendantButtonTitle => '挂坠按钮';
 
   @override

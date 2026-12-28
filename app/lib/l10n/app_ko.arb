@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "전달되지 않음",
     "agentHandoffAtLimit": "{name}의 한도에 도달했습니다",
     "agentHandoffNotConnected": "{name}이(가) 연결되어 있지 않습니다",
+    "agentHandoffDeclined": "보내지 않았습니다. Omi가 직접 할 수 없는 일입니다.",
     "pendantButtonTitle": "펜던트 버튼",
     "pendantButtonOmiDetail": "펜던트 버튼에 응답합니다",
     "pendantButtonPressOnce": "한 번 눌러 {name}에게 말하기",

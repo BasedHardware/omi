@@ -12943,6 +12943,7 @@
     "agentHandoffNotDelivered": "Није испоручено",
     "agentHandoffAtLimit": "{name} је достигао ограничење",
     "agentHandoffNotConnected": "{name} није повезан",
+    "agentHandoffDeclined": "Није послато. Omi то не може сам да уради.",
     "pendantButtonTitle": "Дугме на пенданту",
     "pendantButtonOmiDetail": "Одговара на дугме на пенданту",
     "pendantButtonPressOnce": "Притисни једном за разговор са {name}",

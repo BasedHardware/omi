@@ -28,10 +28,14 @@ mixin AgentHandoffState on ChatHistoryState {
   /// Newer than what the loaded messages say.
   final Map<String, AgentDelivery> _deliveries = {};
   final Map<String, Timer> _checks = {};
+  final Set<String> _declined = {};
   bool _handoffsDisposed = false;
 
   @visibleForTesting
   Future<AgentDelivery?> Function(String messageId)? handoffRetrier;
+
+  @visibleForTesting
+  Future<AgentDelivery?> Function(String messageId, {required String agentId, required bool send})? handoffAnswerer;
 
   /// Where the person's message [messageId] stands with its agent. Null when it is not known here: a typed message
   /// has the server's id only once the chat was loaded again.
@@ -41,11 +45,17 @@ mixin AgentHandoffState on ChatHistoryState {
     return _deliveries[messageId] ?? loaded;
   }
 
+  /// Whether the person said no to passing the request in [messageId] on.
+  bool declinedHandoff(String messageId) =>
+      _declined.contains(messageId) || messages.any((message) => message.id == messageId && message.declinedHandoff);
+
   /// Whether a card in this chat already says where the request in [messageId] went.
   bool hasHandoffCard(String messageId) => messages.any((message) => _isCardFor(message, messageId));
 
-  static bool _isCardFor(ServerMessage message, String messageId) =>
-      message.typedContentBlocks.any((block) => block is AgentHandoffContentBlock && block.messageId == messageId);
+  /// The question "Send this to ChatGPT?" turns into that card.
+  static bool _isCardFor(ServerMessage message, String messageId) => message.typedContentBlocks.any((block) =>
+      (block is AgentHandoffContentBlock && block.messageId == messageId) ||
+      (block is AskAgentContentBlock && block.messageId == messageId));
 
   void recordDelivery(String messageId, AgentDelivery? delivery) {
     if (delivery == null || _handoffsDisposed) return;
@@ -65,6 +75,20 @@ mixin AgentHandoffState on ChatHistoryState {
     recordDelivery(messageId, delivery);
     if (delivery.state == AgentDeliveryState.queued) followHandoff(messageId);
     return true;
+  }
+
+  /// The person's answer to [question]. Throws when it did not reach Omi, or when there is nothing to send any more.
+  Future<void> answerHandoff(AskAgentContentBlock question, {required bool send}) async {
+    final messageId = question.messageId;
+    final delivery = await (handoffAnswerer ?? McpApi.answerHandoff)(messageId, agentId: question.agentId, send: send);
+    if (_handoffsDisposed) return;
+    if (!send) {
+      _declined.add(messageId);
+      notifyListeners();
+      return;
+    }
+    recordDelivery(messageId, delivery);
+    if (delivery?.state == AgentDeliveryState.queued) followHandoff(messageId);
   }
 
   /// Looks again until the request in [messageId] arrived or failed and the chat says so, for about two minutes.

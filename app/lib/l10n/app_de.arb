@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "Nicht zugestellt",
     "agentHandoffAtLimit": "{name} hat das Limit erreicht",
     "agentHandoffNotConnected": "{name} ist nicht verbunden",
+    "agentHandoffDeclined": "Nicht gesendet. Omi kann das nicht selbst tun.",
     "pendantButtonTitle": "Anhänger-Taste",
     "pendantButtonOmiDetail": "Antwortet auf deine Anhänger-Taste",
     "pendantButtonPressOnce": "Einmal drücken, um mit {name} zu sprechen",

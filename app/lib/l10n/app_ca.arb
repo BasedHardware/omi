@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "No s'ha lliurat",
     "agentHandoffAtLimit": "{name} ha arribat al límit",
     "agentHandoffNotConnected": "{name} no està connectat",
+    "agentHandoffDeclined": "No s'ha enviat. Omi no ho pot fer tot sol.",
     "pendantButtonTitle": "Botó del penjoll",
     "pendantButtonOmiDetail": "Respon quan premeu el botó del penjoll",
     "pendantButtonPressOnce": "Prem un cop per parlar amb {name}",

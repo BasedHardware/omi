@@ -18423,6 +18423,9 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'పంపలేదు. Omi దీన్ని స్వయంగా చేయలేదు.';
+
+  @override
   String get pendantButtonTitle => 'పెండెంట్ బటన్';
 
   @override

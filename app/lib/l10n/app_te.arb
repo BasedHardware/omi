@@ -12943,6 +12943,7 @@
     "agentHandoffNotDelivered": "డెలివరీ కాలేదు",
     "agentHandoffAtLimit": "{name} దాని పరిమితికి చేరుకుంది",
     "agentHandoffNotConnected": "{name} కనెక్ట్ కాలేదు",
+    "agentHandoffDeclined": "పంపలేదు. Omi దీన్ని స్వయంగా చేయలేదు.",
     "pendantButtonTitle": "పెండెంట్ బటన్",
     "pendantButtonOmiDetail": "మీ పెండెంట్ బటన్‌కు స్పందిస్తుంది",
     "pendantButtonPressOnce": "{name}తో మాట్లాడటానికి ఒకసారి నొక్కండి",

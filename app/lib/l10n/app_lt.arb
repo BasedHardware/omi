@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "Nepristatyta",
     "agentHandoffAtLimit": "{name} pasiekė limitą",
     "agentHandoffNotConnected": "{name} neprijungtas",
+    "agentHandoffDeclined": "Neišsiųsta. Omi pats to padaryti negali.",
     "pendantButtonTitle": "Pakabuko mygtukas",
     "pendantButtonOmiDetail": "Atsako į jūsų pakabuko mygtuką",
     "pendantButtonPressOnce": "Paspauskite vieną kartą, kad kalbėtumėte su {name}",

@@ -12943,6 +12943,7 @@
     "agentHandoffNotDelivered": "تحویل داده نشد",
     "agentHandoffAtLimit": "{name} به سقف مجاز خود رسیده است",
     "agentHandoffNotConnected": "{name} متصل نیست",
+    "agentHandoffDeclined": "ارسال نشد. Omi خودش نمی‌تواند این کار را انجام دهد.",
     "pendantButtonTitle": "دکمه آویز",
     "pendantButtonOmiDetail": "به دکمه آویز شما پاسخ می‌دهد",
     "pendantButtonPressOnce": "برای صحبت با {name} یک بار فشار دهید",

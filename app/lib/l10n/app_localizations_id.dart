@@ -18377,6 +18377,9 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Tidak dikirim. Omi tidak bisa melakukannya sendiri.';
+
+  @override
   String get pendantButtonTitle => 'Tombol Liontin';
 
   @override

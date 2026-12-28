@@ -18353,6 +18353,9 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Chưa gửi. Omi không thể tự làm việc này.';
+
+  @override
   String get pendantButtonTitle => 'Nút trên mặt dây';
 
   @override

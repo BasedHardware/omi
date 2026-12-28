@@ -18390,6 +18390,9 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Nav nosūtīts. Omi pats to nevar izdarīt.';
+
+  @override
   String get pendantButtonTitle => 'Piekariņa poga';
 
   @override

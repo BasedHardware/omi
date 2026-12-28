@@ -18450,6 +18450,9 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Non inviato. Omi non può farlo da solo.';
+
+  @override
   String get pendantButtonTitle => 'Pulsante del pendente';
 
   @override

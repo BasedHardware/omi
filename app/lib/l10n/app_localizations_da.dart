@@ -18346,6 +18346,9 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Ikke sendt. Omi kan ikke gøre det selv.';
+
+  @override
   String get pendantButtonTitle => 'Vedhængsknap';
 
   @override

@@ -334,8 +334,8 @@ Widget buildMessageWidget(
       : null;
 
   // "Connect an agent and I'll pass this on" is about the card right under it.
-  final blocksBelongToText =
-      message.typedContentBlocks.any((block) => block is AgentHandoffContentBlock || block is ConnectAgentContentBlock);
+  final blocksBelongToText = message.typedContentBlocks.any((block) =>
+      block is AgentHandoffContentBlock || block is AskAgentContentBlock || block is ConnectAgentContentBlock);
   var blocksShown = blocksReplaceBody;
 
   final Widget messageWidget;

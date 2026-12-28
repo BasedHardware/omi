@@ -18349,6 +18349,9 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Ikke sendt. Omi kan ikke gjøre dette selv.';
+
+  @override
   String get pendantButtonTitle => 'Pendant-knappen';
 
   @override

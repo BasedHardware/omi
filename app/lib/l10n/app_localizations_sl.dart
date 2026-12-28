@@ -18377,6 +18377,9 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Ni poslano. Omi tega ne more narediti sam.';
+
+  @override
   String get pendantButtonTitle => 'Gumb na pendantu';
 
   @override

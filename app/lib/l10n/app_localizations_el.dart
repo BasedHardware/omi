@@ -18498,6 +18498,9 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Δεν στάλθηκε. Το Omi δεν μπορεί να το κάνει μόνο του.';
+
+  @override
   String get pendantButtonTitle => 'Κουμπί μενταγιόν';
 
   @override

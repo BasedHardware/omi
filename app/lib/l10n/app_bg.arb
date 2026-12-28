@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "Не е доставено",
     "agentHandoffAtLimit": "{name} достигна лимита си",
     "agentHandoffNotConnected": "{name} не е свързан",
+    "agentHandoffDeclined": "Не е изпратено. Omi не може да направи това сам.",
     "pendantButtonTitle": "Бутон на медальона",
     "pendantButtonOmiDetail": "Отговаря при натискане на бутона на медальона",
     "pendantButtonPressOnce": "Натиснете веднъж, за да говорите с {name}",

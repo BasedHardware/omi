@@ -18336,6 +18336,9 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'পাঠানো হয়নি। Omi নিজে এটি করতে পারে না।';
+
+  @override
   String get pendantButtonTitle => 'পেন্ড্যান্ট বোতাম';
 
   @override

@@ -75,6 +75,25 @@ ServerMessage _connect(String forId) => ServerMessage.fromJson({
       ],
     });
 
+ServerMessage _question(String forId, String task, {String agentId = _chatGpt, String agent = 'ChatGPT'}) =>
+    ServerMessage.fromJson({
+      'id': 'line-$forId',
+      'created_at': '2026-12-27T12:00:02Z',
+      'text': 'Send this to $agent?',
+      'sender': 'ai',
+      'type': 'text',
+      'content_blocks': [
+        {
+          'type': 'askAgent',
+          'id': 'ask_$forId',
+          'messageId': forId,
+          'agentId': agentId,
+          'agentName': agent,
+          'task': task,
+        },
+      ],
+    });
+
 AgentDelivery _delivery(AgentDeliveryState state, {String name = 'ChatGPT'}) =>
     AgentDelivery(agentId: _chatGpt, agentName: name, state: state);
 
@@ -187,12 +206,85 @@ void main() {
     });
   }
 
+  for (final brightness in Brightness.values) {
+    testWidgets('the question, and what a yes and a no turn it into, ${brightness.name}', (tester) async {
+      final answers = <(String, String, bool)>[];
+      final provider = MessageProvider()
+        ..handoffAnswerer = (id, {required agentId, required send}) async {
+          answers.add((id, agentId, send));
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          return send ? _delivery(AgentDeliveryState.delivered) : null;
+        };
+      await pump(
+        tester,
+        [
+          _asked('m1', 'Text Anna that I’m running 10 minutes late'),
+          _question('m1', 'Text Anna that I’m running 10 minutes late'),
+          _asked('m2', 'Order more coffee filters'),
+          _question('m2', 'Order more coffee filters'),
+        ],
+        brightness: brightness,
+        provider: provider,
+      );
+      expect(find.textContaining('Send this to ChatGPT?'), findsNWidgets(2));
+      expect(find.text('Sent to ChatGPT'), findsNothing);
+      await captureRenderFrame(tester, 'question-${brightness.name}');
+
+      await tester.tap(find.text('Send').first);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.text('Not Now').first, warnIfMissed: false);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Sent to ChatGPT'), findsOneWidget);
+      expect(find.text('Delivered'), findsOneWidget);
+
+      await tester.tap(find.text('Not Now'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(answers, [('m1', _chatGpt, true), ('m2', _chatGpt, false)]);
+      expect(find.text("Not sent. Omi can't do this itself."), findsOneWidget);
+      expect(find.text('Send'), findsNothing);
+      await captureRenderFrame(tester, 'answered-${brightness.name}');
+      await close(tester);
+    });
+  }
+
+  testWidgets('answers from before stay after the chat was loaded again', (tester) async {
+    await pump(tester, [
+      _asked('m1', 'Text Anna', agentId: _chatGpt, agent: 'ChatGPT', status: 'delivered'),
+      _question('m1', 'Text Anna'),
+      _asked('m2', 'Order coffee')..deliveryError = 'declined',
+      _question('m2', 'Order coffee'),
+    ]);
+    expect(find.text('Sent to ChatGPT'), findsOneWidget);
+    expect(find.byKey(const ValueKey('sent_to_agent')), findsNothing);
+    expect(find.text("Not sent. Omi can't do this itself."), findsOneWidget);
+    expect(find.text('Send'), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('an answer that does not get through can be given again', (tester) async {
+    final failures = <Exception>[const HandoffNotSentException(), Exception('offline')];
+    final provider = MessageProvider()
+      ..handoffAnswerer = (_, {required agentId, required send}) async => throw failures.removeAt(0);
+    await pump(tester, [_question('m1', 'Text Anna')], provider: provider);
+    await tester.tap(find.text('Send'));
+    await settleRenderFrames(tester);
+    expect(find.text('ChatGPT is not connected'), findsOneWidget);
+    await tester.tap(find.text('Send'));
+    await settleRenderFrames(tester);
+    expect(failures, isEmpty);
+    expect(find.text('Send'), findsOneWidget);
+    expect(find.text('Sent to ChatGPT'), findsNothing);
+    await close(tester);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
   testWidgets('large text and a long request fit', (tester) async {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await pump(tester, [
       _line('m1', 'Text Anna that I’m late ' * 10, status: 'pending', error: 'failed'),
       _connect('m2'),
+      _question('m3', 'Text Anna that I’m late ' * 10),
     ]);
     await captureRenderFrame(tester, 'large-text');
     await close(tester);

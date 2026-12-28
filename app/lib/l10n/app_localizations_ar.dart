@@ -18237,6 +18237,9 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'لم يُرسل. لا يستطيع Omi القيام بذلك بنفسه.';
+
+  @override
   String get pendantButtonTitle => 'زر القلادة';
 
   @override

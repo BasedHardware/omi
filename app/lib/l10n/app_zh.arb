@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "未送达",
     "agentHandoffAtLimit": "{name} 已达到上限",
     "agentHandoffNotConnected": "{name} 未连接",
+    "agentHandoffDeclined": "未发送。Omi 无法自行完成此操作。",
     "pendantButtonTitle": "挂坠按钮",
     "pendantButtonOmiDetail": "响应你的挂坠按钮",
     "pendantButtonPressOnce": "按一下即可与 {name} 对话",

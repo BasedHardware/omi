@@ -99,7 +99,7 @@ class _AgentHandoffBlockState extends State<AgentHandoffBlock> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _logo(delivery),
+          _agentLogo(delivery.agentId, delivery.agentName),
           const SizedBox(width: OmiSpacing.sm),
           Expanded(
             child: Column(
@@ -126,11 +126,6 @@ class _AgentHandoffBlockState extends State<AgentHandoffBlock> {
     );
   }
 
-  Widget _logo(AgentDelivery delivery) {
-    final agent = HostedAgent.byId(delivery.agentId) ?? KeyAgent.named(delivery.agentName);
-    return AgentLogo(AgentLogos.forAgent(agent), icon: Icons.smart_toy_outlined);
-  }
-
   Widget _status(AppLocalizations l10n, AgentDelivery delivery) {
     final (icon, color, label) = switch (delivery.state) {
       AgentDeliveryState.delivered => (Icons.check_circle, OmiColors.success, l10n.pendantButtonTestDelivered),
@@ -153,6 +148,120 @@ class _AgentHandoffBlockState extends State<AgentHandoffBlock> {
         const SizedBox(width: OmiSpacing.xxs),
         Flexible(child: Text(label, style: OmiType.caption.copyWith(color: OmiColors.textSecondary))),
       ],
+    );
+  }
+}
+
+Widget _agentLogo(String agentId, String agentName) => AgentLogo(
+      AgentLogos.forAgent(HostedAgent.byId(agentId) ?? KeyAgent.named(agentName)),
+      icon: Icons.smart_toy_outlined,
+    );
+
+/// Under "Send this to ChatGPT?": the request and the two answers. A yes turns it into the card of a sent request.
+class AskAgentBlock extends StatefulWidget {
+  const AskAgentBlock({super.key, required this.block, required this.writtenAt});
+
+  final AskAgentContentBlock block;
+  final DateTime writtenAt;
+
+  @override
+  State<AskAgentBlock> createState() => _AskAgentBlockState();
+}
+
+class _AskAgentBlockState extends State<AskAgentBlock> {
+  bool _busy = false;
+
+  Future<void> _answer({required bool send}) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await context.read<MessageProvider>().answerHandoff(widget.block, send: send);
+    } on HandoffNotSentException {
+      if (mounted) OmiFeedback.error(context, context.l10n.agentHandoffNotConnected(widget.block.agentName));
+    } catch (error) {
+      Logger.debug('Answering the agent question failed: ${error.runtimeType}');
+      if (mounted) OmiFeedback.error(context, context.l10n.cantConnectRightNow, icon: Icons.cloud_off_rounded);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final block = widget.block;
+    final delivery = context.select<MessageProvider, AgentDelivery?>((chat) => chat.deliveryOf(block.messageId));
+    if (delivery != null) {
+      return AgentHandoffBlock(
+        block: AgentHandoffContentBlock(
+          id: block.id,
+          messageId: block.messageId,
+          task: block.task,
+          delivery: delivery,
+        ),
+        writtenAt: widget.writtenAt,
+      );
+    }
+    final declined = context.select<MessageProvider, bool>((chat) => chat.declinedHandoff(block.messageId));
+    return ChatBlockCard(
+      key: Key('chat-block-askAgent-${block.id}'),
+      explicitChildNodes: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _agentLogo(block.agentId, block.agentName),
+              const SizedBox(width: OmiSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(block.agentName, style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600)),
+                    if (block.task.isNotEmpty)
+                      Text(
+                        block.task,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+                      ),
+                    if (declined) ...[
+                      const SizedBox(height: OmiSpacing.xs),
+                      Text(
+                        l10n.agentHandoffDeclined,
+                        style: OmiType.caption.copyWith(color: OmiColors.textSecondary),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (!declined) ...[
+            const SizedBox(height: OmiSpacing.sm),
+            Row(
+              children: [
+                Expanded(
+                  child: OmiButton.secondary(
+                    label: l10n.notNow,
+                    size: OmiButtonSize.compact,
+                    onPressed: _busy ? null : () => _answer(send: false),
+                  ),
+                ),
+                const SizedBox(width: OmiSpacing.xs),
+                Expanded(
+                  child: OmiButton(
+                    label: l10n.send,
+                    size: OmiButtonSize.compact,
+                    onPressed: _busy ? null : () => _answer(send: true),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

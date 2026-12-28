@@ -32007,6 +32007,12 @@ abstract class AppLocalizations {
   /// **'{name} is not connected'**
   String agentHandoffNotConnected(String name);
 
+  /// On a chat card, after the person said no to passing the request on to an AI agent. Omi is the app; it has no way to do this request itself.
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent. Omi can\'t do this itself.'**
+  String get agentHandoffDeclined;
+
   /// Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case.
   ///
   /// In en, this message translates to:

@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "Δεν παραδόθηκε",
     "agentHandoffAtLimit": "Το {name} έφτασε στο όριό του",
     "agentHandoffNotConnected": "Το {name} δεν είναι συνδεδεμένο",
+    "agentHandoffDeclined": "Δεν στάλθηκε. Το Omi δεν μπορεί να το κάνει μόνο του.",
     "pendantButtonTitle": "Κουμπί μενταγιόν",
     "pendantButtonOmiDetail": "Απαντά στο κουμπί του μενταγιόν σας",
     "pendantButtonPressOnce": "Πατήστε μία φορά για να μιλήσετε στο {name}",

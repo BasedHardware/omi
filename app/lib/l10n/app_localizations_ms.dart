@@ -18398,6 +18398,9 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Tidak dihantar. Omi tidak boleh melakukannya sendiri.';
+
+  @override
   String get pendantButtonTitle => 'Butang Pendant';
 
   @override

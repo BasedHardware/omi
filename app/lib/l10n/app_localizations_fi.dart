@@ -18368,6 +18368,9 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Ei lähetetty. Omi ei voi tehdä tätä itse.';
+
+  @override
   String get pendantButtonTitle => 'Riipuksen painike';
 
   @override

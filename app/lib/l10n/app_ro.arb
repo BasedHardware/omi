@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "Nelivrat",
     "agentHandoffAtLimit": "{name} și-a atins limita",
     "agentHandoffNotConnected": "{name} nu este conectat",
+    "agentHandoffDeclined": "Netrimis. Omi nu poate face asta singur.",
     "pendantButtonTitle": "Butonul pendantului",
     "pendantButtonOmiDetail": "Răspunde la butonul pendantului tău",
     "pendantButtonPressOnce": "Apasă o dată pentru a vorbi cu {name}",

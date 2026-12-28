@@ -18058,6 +18058,9 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => '送信していません。Omi自身ではこれを実行できません。';
+
+  @override
   String get pendantButtonTitle => 'ペンダントボタン';
 
   @override

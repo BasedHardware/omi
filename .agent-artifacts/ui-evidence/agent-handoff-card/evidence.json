@@ -28,6 +28,20 @@
       "description": "The cards with 200% text.",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-question.png",
+      "platform": "mobile-ios",
+      "description": "Omi asks before a request goes to an agent the person did not choose, light and dark.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-question-answered.png",
+      "platform": "mobile-ios",
+      "description": "The same questions after a yes and after a no, light and dark.",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }

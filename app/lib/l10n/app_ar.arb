@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "لم يتم التسليم",
     "agentHandoffAtLimit": "بلغ {name} حدّه",
     "agentHandoffNotConnected": "{name} غير متصل",
+    "agentHandoffDeclined": "لم يُرسل. لا يستطيع Omi القيام بذلك بنفسه.",
     "pendantButtonTitle": "زر القلادة",
     "pendantButtonOmiDetail": "يجيب عند الضغط على زر قلادتك",
     "pendantButtonPressOnce": "اضغط مرة واحدة للتحدث إلى {name}",

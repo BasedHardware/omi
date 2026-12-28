@@ -12943,6 +12943,7 @@
     "agentHandoffNotDelivered": "Nije isporučeno",
     "agentHandoffAtLimit": "{name} je dosegnuo ograničenje",
     "agentHandoffNotConnected": "{name} nije povezan",
+    "agentHandoffDeclined": "Nije poslano. Omi to ne može učiniti sam.",
     "pendantButtonTitle": "Gumb privjeska",
     "pendantButtonOmiDetail": "Odgovara na gumb tvog privjeska",
     "pendantButtonPressOnce": "Pritisni jednom za razgovor s {name}",

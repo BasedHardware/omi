@@ -18206,6 +18206,9 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'לא נשלח. Omi לא יכול לעשות את זה בעצמו.';
+
+  @override
   String get pendantButtonTitle => 'כפתור התליון';
 
   @override

@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "Nedoručené",
     "agentHandoffAtLimit": "{name} dosiahol limit",
     "agentHandoffNotConnected": "{name} nie je pripojený",
+    "agentHandoffDeclined": "Neodoslané. Omi to sám urobiť nemôže.",
     "pendantButtonTitle": "Tlačidlo pendantu",
     "pendantButtonOmiDetail": "Odpovedá na tlačidlo pendantu",
     "pendantButtonPressOnce": "Stlačte raz a hovorte s {name}",

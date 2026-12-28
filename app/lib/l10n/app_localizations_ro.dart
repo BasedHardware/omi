@@ -18432,6 +18432,9 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Netrimis. Omi nu poate face asta singur.';
+
+  @override
   String get pendantButtonTitle => 'Butonul pendantului';
 
   @override

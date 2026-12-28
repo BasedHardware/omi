@@ -18335,6 +18335,9 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'नहीं भेजा गया। Omi यह खुद नहीं कर सकता।';
+
+  @override
   String get pendantButtonTitle => 'पेंडेंट बटन';
 
   @override

@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "Ei toimitettu",
     "agentHandoffAtLimit": "{name} on saavuttanut rajansa",
     "agentHandoffNotConnected": "{name} ei ole yhdistetty",
+    "agentHandoffDeclined": "Ei lähetetty. Omi ei voi tehdä tätä itse.",
     "pendantButtonTitle": "Riipuksen painike",
     "pendantButtonOmiDetail": "Vastaa riipuksen painallukseen",
     "pendantButtonPressOnce": "Paina kerran puhuaksesi agentille {name}",

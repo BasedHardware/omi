@@ -18507,6 +18507,9 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'அனுப்பப்படவில்லை. Omi இதைத் தானாகச் செய்ய முடியாது.';
+
+  @override
   String get pendantButtonTitle => 'பெண்டண்ட் பொத்தான்';
 
   @override

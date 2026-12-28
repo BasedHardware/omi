@@ -18508,6 +18508,9 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Hindi ipinadala. Hindi ito kayang gawin ni Omi nang mag-isa.';
+
+  @override
   String get pendantButtonTitle => 'Button ng Pendant';
 
   @override

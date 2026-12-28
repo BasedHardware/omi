@@ -12943,6 +12943,7 @@
     "agentHandoffNotDelivered": "Nije isporučeno",
     "agentHandoffAtLimit": "{name} je dostigao ograničenje",
     "agentHandoffNotConnected": "{name} nije povezan",
+    "agentHandoffDeclined": "Nije poslano. Omi to ne može sam uraditi.",
     "pendantButtonTitle": "Dugme na medaljonu",
     "pendantButtonOmiDetail": "Odgovara na dugme vašeg medaljona",
     "pendantButtonPressOnce": "Pritisni jednom za razgovor s {name}",

@@ -12943,6 +12943,7 @@
     "agentHandoffNotDelivered": "לא נמסר",
     "agentHandoffAtLimit": "{name} הגיע למגבלה",
     "agentHandoffNotConnected": "{name} לא מחובר",
+    "agentHandoffDeclined": "לא נשלח. Omi לא יכול לעשות את זה בעצמו.",
     "pendantButtonTitle": "כפתור התליון",
     "pendantButtonOmiDetail": "עונה לכפתור בתליון שלך",
     "pendantButtonPressOnce": "לחיצה אחת כדי לדבר עם {name}",

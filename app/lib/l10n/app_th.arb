@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "ส่งไม่ถึง",
     "agentHandoffAtLimit": "{name} ถึงขีดจำกัดแล้ว",
     "agentHandoffNotConnected": "{name} ไม่ได้เชื่อมต่อ",
+    "agentHandoffDeclined": "ไม่ได้ส่ง Omi ทำสิ่งนี้เองไม่ได้",
     "pendantButtonTitle": "ปุ่มเพนดันต์",
     "pendantButtonOmiDetail": "ตอบเมื่อคุณกดปุ่มบนเพนดันต์",
     "pendantButtonPressOnce": "กดหนึ่งครั้งเพื่อคุยกับ {name}",

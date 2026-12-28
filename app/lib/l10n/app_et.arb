@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "Pole kohale toimetatud",
     "agentHandoffAtLimit": "{name} on jõudnud limiidini",
     "agentHandoffNotConnected": "{name} pole ühendatud",
+    "agentHandoffDeclined": "Ei saadetud. Omi ei saa seda ise teha.",
     "pendantButtonTitle": "Ripatsi nupp",
     "pendantButtonOmiDetail": "Vastab teie ripatsi nupule",
     "pendantButtonPressOnce": "Vajuta üks kord, et rääkida agendiga {name}",

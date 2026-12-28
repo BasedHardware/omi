@@ -18416,6 +18416,9 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Не е изпратено. Omi не може да направи това сам.';
+
+  @override
   String get pendantButtonTitle => 'Бутон на медальона';
 
   @override

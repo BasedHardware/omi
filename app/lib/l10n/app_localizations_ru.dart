@@ -18408,6 +18408,9 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Не отправлено. Сам Omi этого сделать не может.';
+
+  @override
   String get pendantButtonTitle => 'Кнопка Pendant';
 
   @override

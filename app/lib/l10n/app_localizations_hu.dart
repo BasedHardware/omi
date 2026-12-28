@@ -18424,6 +18424,9 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Nincs elküldve. Az Omi ezt nem tudja maga megtenni.';
+
+  @override
   String get pendantButtonTitle => 'Medálgomb';
 
   @override

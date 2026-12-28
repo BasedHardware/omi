@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "Niet bezorgd",
     "agentHandoffAtLimit": "{name} heeft de limiet bereikt",
     "agentHandoffNotConnected": "{name} is niet gekoppeld",
+    "agentHandoffDeclined": "Niet verzonden. Omi kan dit niet zelf doen.",
     "pendantButtonTitle": "Hangerknop",
     "pendantButtonOmiDetail": "Antwoordt op je hangerknop",
     "pendantButtonPressOnce": "Druk één keer om met {name} te praten",

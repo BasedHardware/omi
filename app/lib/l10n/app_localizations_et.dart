@@ -18350,6 +18350,9 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Ei saadetud. Omi ei saa seda ise teha.';
+
+  @override
   String get pendantButtonTitle => 'Ripatsi nupp';
 
   @override

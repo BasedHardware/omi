@@ -18433,6 +18433,9 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Не е испратено. Omi не може сам да го направи тоа.';
+
+  @override
   String get pendantButtonTitle => 'Копче на приврзокот';
 
   @override

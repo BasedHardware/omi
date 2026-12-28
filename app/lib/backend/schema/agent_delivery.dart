@@ -18,6 +18,11 @@ enum AgentDeliveryState {
   bool get isUndelivered => this == notConnected || this == atLimit || this == failed;
 }
 
+/// The agent is not connected any more, or the request was answered on another device.
+class HandoffNotSentException implements Exception {
+  const HandoffNotSentException();
+}
+
 /// Which agent has a chat request, and whether it arrived.
 class AgentDelivery {
   const AgentDelivery({required this.agentId, required this.agentName, required this.state});

@@ -5504,6 +5504,7 @@
     "agentHandoffNotDelivered": "Non remis",
     "agentHandoffAtLimit": "{name} a atteint sa limite",
     "agentHandoffNotConnected": "{name} n'est pas connecté",
+    "agentHandoffDeclined": "Non envoyé. Omi ne peut pas le faire lui-même.",
     "pendantButtonTitle": "Bouton du pendentif",
     "pendantButtonOmiDetail": "Répond au bouton de votre pendentif",
     "pendantButtonPressOnce": "Appuyez une fois pour parler à {name}",

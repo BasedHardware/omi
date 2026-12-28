@@ -12943,6 +12943,7 @@
     "agentHandoffNotDelivered": "வழங்கப்படவில்லை",
     "agentHandoffAtLimit": "{name} அதன் வரம்பை எட்டியது",
     "agentHandoffNotConnected": "{name} இணைக்கப்படவில்லை",
+    "agentHandoffDeclined": "அனுப்பப்படவில்லை. Omi இதைத் தானாகச் செய்ய முடியாது.",
     "pendantButtonTitle": "பெண்டண்ட் பொத்தான்",
     "pendantButtonOmiDetail": "உங்கள் பெண்டண்ட் பொத்தானுக்குப் பதிலளிக்கிறது",
     "pendantButtonPressOnce": "{name} உடன் பேச ஒருமுறை அழுத்தவும்",

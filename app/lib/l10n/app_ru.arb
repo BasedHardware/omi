@@ -5504,6 +5504,7 @@
     "agentHandoffNotDelivered": "Не доставлено",
     "agentHandoffAtLimit": "{name}: достигнут лимит",
     "agentHandoffNotConnected": "{name}: нет подключения",
+    "agentHandoffDeclined": "Не отправлено. Сам Omi этого сделать не может.",
     "pendantButtonTitle": "Кнопка Pendant",
     "pendantButtonOmiDetail": "Отвечает на кнопку Pendant",
     "pendantButtonPressOnce": "Нажмите один раз, чтобы поговорить с {name}",

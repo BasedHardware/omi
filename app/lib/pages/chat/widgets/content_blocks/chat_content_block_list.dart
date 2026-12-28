@@ -59,6 +59,7 @@ class ChatContentBlockList extends StatelessWidget {
         block is AgentSpawnContentBlock ||
         block is AgentCompletionContentBlock ||
         block is AgentHandoffContentBlock ||
+        block is AskAgentContentBlock ||
         block is ConnectAgentContentBlock;
   }
 
@@ -90,6 +91,8 @@ class ChatContentBlockList extends StatelessWidget {
         return AgentCompletionBlock(block: block);
       case AgentHandoffContentBlock():
         return AgentHandoffBlock(block: block, writtenAt: message.createdAt);
+      case AskAgentContentBlock():
+        return AskAgentBlock(block: block, writtenAt: message.createdAt);
       case ConnectAgentContentBlock():
         return ConnectAgentBlock(block: block);
       case TextContentBlock():

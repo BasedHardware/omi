@@ -12943,6 +12943,7 @@
     "agentHandoffNotDelivered": "পৌঁছায়নি",
     "agentHandoffAtLimit": "{name} তার সীমায় পৌঁছেছে",
     "agentHandoffNotConnected": "{name} সংযুক্ত নেই",
+    "agentHandoffDeclined": "পাঠানো হয়নি। Omi নিজে এটি করতে পারে না।",
     "pendantButtonTitle": "পেন্ড্যান্ট বোতাম",
     "pendantButtonOmiDetail": "আপনার পেন্ড্যান্ট বোতামের উত্তর দেয়",
     "pendantButtonPressOnce": "{name}-এর সঙ্গে কথা বলতে একবার চাপুন",

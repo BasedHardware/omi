@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "Chưa gửi được",
     "agentHandoffAtLimit": "{name} đã đạt giới hạn",
     "agentHandoffNotConnected": "{name} chưa được kết nối",
+    "agentHandoffDeclined": "Chưa gửi. Omi không thể tự làm việc này.",
     "pendantButtonTitle": "Nút trên mặt dây",
     "pendantButtonOmiDetail": "Trả lời khi bạn nhấn nút trên mặt dây",
     "pendantButtonPressOnce": "Nhấn một lần để nói chuyện với {name}",

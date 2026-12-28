@@ -12943,6 +12943,7 @@
     "agentHandoffNotDelivered": "Не дастаўлена",
     "agentHandoffAtLimit": "Агент {name} дасягнуў ліміту",
     "agentHandoffNotConnected": "Агент {name} не падключаны",
+    "agentHandoffDeclined": "Не адпраўлена. Omi не можа зрабіць гэта сам.",
     "pendantButtonTitle": "Кнопка медальёна",
     "pendantButtonOmiDetail": "Адказвае на кнопку вашага медальёна",
     "pendantButtonPressOnce": "Націсніце адзін раз, каб пагаварыць з {name}",

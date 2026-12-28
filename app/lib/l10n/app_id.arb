@@ -5504,6 +5504,7 @@
     "agentHandoffNotDelivered": "Tidak terkirim",
     "agentHandoffAtLimit": "{name} sudah mencapai batas",
     "agentHandoffNotConnected": "{name} tidak terhubung",
+    "agentHandoffDeclined": "Tidak dikirim. Omi tidak bisa melakukannya sendiri.",
     "pendantButtonTitle": "Tombol Liontin",
     "pendantButtonOmiDetail": "Menjawab tombol liontin Anda",
     "pendantButtonPressOnce": "Tekan sekali untuk berbicara dengan {name}",

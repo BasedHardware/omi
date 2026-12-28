@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "Nav piegādāts",
     "agentHandoffAtLimit": "{name} ir sasniedzis limitu",
     "agentHandoffNotConnected": "{name} nav pievienots",
+    "agentHandoffDeclined": "Nav nosūtīts. Omi pats to nevar izdarīt.",
     "pendantButtonTitle": "Piekariņa poga",
     "pendantButtonOmiDetail": "Atbild uz jūsu piekariņa pogu",
     "pendantButtonPressOnce": "Nospiediet vienreiz, lai runātu ar {name}",

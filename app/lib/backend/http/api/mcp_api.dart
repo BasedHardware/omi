@@ -239,6 +239,24 @@ class McpApi {
     return AgentDelivery.fromMessageJson(jsonDecode(response.body) as Map<String, dynamic>);
   }
 
+  /// The person's answer to "Send this to ChatGPT?" about the chat message [messageId]. A yes sends it and returns
+  /// what became of it. Throws [HandoffNotSentException] when the server had nothing to send.
+  static Future<AgentDelivery?> answerHandoff(String messageId, {required String agentId, required bool send}) async {
+    final response = await _call(
+      url: '$_leadAgentUrl/answer',
+      body: jsonEncode({'message_id': messageId, 'agent_key_id': agentId, 'send': send}),
+      method: 'POST',
+      timeout: const Duration(seconds: 20),
+      retries: 0,
+    );
+    if (response?.statusCode == 409) throw const HandoffNotSentException();
+    if (response == null || response.statusCode != 200) {
+      throw Exception('Answering the agent question failed: ${response?.statusCode}');
+    }
+    final body = jsonDecode(response.body);
+    return body is Map<String, dynamic> ? AgentDelivery.fromMessageJson(body) : null;
+  }
+
   static Future<void> deleteMcpApiKey(String keyId) async {
     final response = await _call(url: '$_baseUrl/keys/$keyId', method: 'DELETE');
 

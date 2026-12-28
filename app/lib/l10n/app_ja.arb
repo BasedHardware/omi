@@ -5469,6 +5469,7 @@
     "agentHandoffNotDelivered": "未配信",
     "agentHandoffAtLimit": "{name}が上限に達しました",
     "agentHandoffNotConnected": "{name}が接続されていません",
+    "agentHandoffDeclined": "送信していません。Omi自身ではこれを実行できません。",
     "pendantButtonTitle": "ペンダントボタン",
     "pendantButtonOmiDetail": "ペンダントボタンに応答します",
     "pendantButtonPressOnce": "1回押して{name}に話しかける",

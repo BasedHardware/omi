@@ -18455,6 +18455,9 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'No s\'ha enviat. Omi no ho pot fer tot sol.';
+
+  @override
   String get pendantButtonTitle => 'Botó del penjoll';
 
   @override

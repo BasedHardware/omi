@@ -12943,6 +12943,7 @@
     "agentHandoffNotDelivered": "نہیں پہنچا",
     "agentHandoffAtLimit": "{name} اپنی حد تک پہنچ گیا ہے",
     "agentHandoffNotConnected": "{name} منسلک نہیں ہے",
+    "agentHandoffDeclined": "نہیں بھیجا گیا۔ Omi یہ خود نہیں کر سکتا۔",
     "pendantButtonTitle": "پینڈنٹ کا بٹن",
     "pendantButtonOmiDetail": "آپ کے پینڈنٹ کے بٹن کا جواب دیتا ہے",
     "pendantButtonPressOnce": "{name} سے بات کرنے کے لیے ایک بار دبائیں",

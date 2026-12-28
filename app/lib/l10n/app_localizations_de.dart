@@ -18508,6 +18508,9 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'Nicht gesendet. Omi kann das nicht selbst tun.';
+
+  @override
   String get pendantButtonTitle => 'Anhänger-Taste';
 
   @override

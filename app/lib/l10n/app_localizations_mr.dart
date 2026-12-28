@@ -18353,6 +18353,9 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String get agentHandoffDeclined => 'पाठवले नाही. Omi हे स्वतः करू शकत नाही.';
+
+  @override
   String get pendantButtonTitle => 'पेंडंट बटण';
 
   @override
