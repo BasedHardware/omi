@@ -67,6 +67,7 @@ vi.mock('@/hooks/useConversations', () => ({
       updateConversation: vi.fn(),
       removeConversations: vi.fn(),
       refresh: vi.fn(),
+      refreshNewest: vi.fn(),
     };
   },
 }));
