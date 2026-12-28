@@ -1642,6 +1642,7 @@
         "google.cloud.firestore_v1.DocumentSnapshot",
         "google.cloud.firestore_v1.FieldFilter",
         "google.cloud.firestore_v1.LastUpdateOption",
+        "google.cloud.firestore_v1.Or",
         "google.cloud.firestore_v1.Query",
         "google.cloud.firestore_v1._helpers",
         "google.cloud.firestore_v1._helpers.encode_dict",
