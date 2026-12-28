@@ -324,15 +324,17 @@ def _require_target(uid: str, cid: str, row: dict[str, Any]) -> None:
         raise HeldUnitConflict('replay_not_persisted')
 
 
-def _outside(segments: list[Any], spans: list[Any], origin: datetime | None) -> list[Any]:
-    """The lines that touch none of ``spans``, by the rule transcripts are shown with. Offsets count from ``origin``."""
+def _outside(segments: list[Any], spans: list[Any], origin: datetime | None, early: float = 0.0) -> list[Any]:
+    """The lines that touch none of ``spans``, by the rule transcripts are shown with. Offsets count from ``origin``,
+    or from up to ``early`` seconds before it: then a line stays only if it touches nothing in either case."""
     if not spans or not segments:
         return segments
     # A line can be a single instant. It still lies inside or outside.
     numbered = [
-        {'id': n, 'start': s['start'], 'end': max(s['end'], s['start'] + 0.001)} for n, s in enumerate(segments)
+        {'id': n, 'start': s['start'], 'end': max(s['end'], s['start'] + 0.001) + early} for n, s in enumerate(segments)
     ]
-    shown = project_intervals({'started_at': origin, 'transcript_segments': numbered}, spans)
+    first = origin - timedelta(seconds=early) if origin else None
+    shown = project_intervals({'started_at': first, 'transcript_segments': numbered}, spans)
     if shown.incomplete:  # Times that cannot be compared: neither published nor taken for deleted.
         raise HeldUnitConflict('replay_not_persisted')
     return [segments[line['id']] for line in shown.row['transcript_segments']] if shown.row else []
@@ -370,17 +372,23 @@ def _without_deleted(
     deletions: tuple[list[Any], Any, Any],
     incoming: list[dict[str, Any]],
     origin: datetime | None,
+    early: float | None = 0.0,
 ) -> list[dict[str, Any]]:
-    """The incoming lines the owner did not delete."""
+    """The incoming lines the owner did not delete. ``early``: see ``_outside``; None if nothing limits it."""
     spans, until, unsure = deletions
+    if early is None:
+        raise HeldUnitConflict('replay_not_persisted')
     if until and recording.get('v3_pending'):  # The builder may still make another conversation of it.
         raise HeldUnitConflict('replay_not_persisted')
-    if until and origin and origin < until:
-        spans = [*spans, {'start': origin, 'end': until}]
-    kept = _outside(incoming, spans, origin)
+    first = origin - timedelta(seconds=early) if origin else None
+    if until and first and first < until:
+        spans = [*spans, {'start': first, 'end': until}]
+    kept = _outside(incoming, spans, origin, early)
     if not kept:
+        if early and _outside(incoming, spans, origin):  # Only perhaps deleted. The units stay.
+            raise HeldUnitConflict('replay_not_persisted')
         raise _OwnerDeletedText('target_conversation_not_found')
-    if unsure and origin and any(origin + timedelta(seconds=line['start']) < unsure for line in kept):
+    if unsure and first and any(first + timedelta(seconds=line['start']) < unsure for line in kept):
         raise HeldUnitConflict('replay_not_persisted')
     return kept
 
@@ -425,6 +433,7 @@ def _save_apart(
     *,
     language: str,
     started_at: datetime,
+    early: float | None,
     locked: bool,
     firestore_client: Any,
 ) -> _ReplayWrite:
@@ -442,7 +451,7 @@ def _save_apart(
         recording, _ = _current_target(tx, uid, recording_id, purged=True)
         deletions = _deletions(firestore_client, uid, recording_id, recording, transaction)
         if (
-            _without_deleted(recording, deletions, incoming, started_at) != kept
+            _without_deleted(recording, deletions, incoming, started_at, early) != kept
             or bool(recording.get('is_locked')) != locked
         ):
             raise HeldUnitConflict('replay_not_persisted')
@@ -479,6 +488,7 @@ def _prepare_rejoin(
     finished_at: datetime | None,
     firestore_client: Any,
     group_start: datetime | None = None,
+    early: float | None = 0.0,
 ) -> _ReplayWrite:
     """Prepare a patch from one snapshot. No writes or lifecycle effects before settlement.
 
@@ -500,10 +510,11 @@ def _prepare_rejoin(
             target_conversation_id,
             client_session_id,
             incoming_segments,
-            _without_deleted(conv, deletions, incoming_segments, started_at),
+            _without_deleted(conv, deletions, incoming_segments, started_at, early),
             segment_ids,
             language=language,
             started_at=started_at,
+            early=early,
             locked=bool(conv.get('is_locked')),
             firestore_client=firestore_client,
         )
@@ -521,9 +532,11 @@ def _prepare_rejoin(
     group_start = utc(group_start)
     if group_start is not None and live_start is not None:
         offset = (group_start - live_start).total_seconds()
+        # Copies: the caller still compares its own lines with the owner's deletes.
+        incoming_segments = [
+            {**line, 'start': line['start'] + offset, 'end': line['end'] + offset} for line in incoming_segments
+        ]
         for line in incoming_segments:
-            line['start'] += offset
-            line['end'] += offset
             if line['start'] < 0:
                 line['audio_alignment'] = 'unplaced'
                 line['audio_capture_run'] = None
@@ -819,6 +832,13 @@ def commit_held_local_transcript(
         datetime.fromtimestamp(min(capture_starts), timezone.utc) if capture_starts else None
     )
     effective_end = finished_at or (datetime.fromtimestamp(max(capture_ends), timezone.utc) if capture_ends else None)
+    # Older phones count a line's offset from the first unit of the group, but send the start of a later one. So a
+    # line can be earlier than the request says, but not earlier than the units it came from.
+    legacy_clock = client_session_id.startswith('held-live-')
+    early: float | None = 0.0
+    if legacy_clock and effective_start and normalized_segments:
+        first_line = effective_start.timestamp() + min(line['start'] for line in normalized_segments)
+        early = max(0.0, first_line - min(capture_starts)) if capture_starts else None
 
     # Step 2: Create a standalone conversation or prepare an update to an existing one.
     create_fn = persist_create or default_persist_create
@@ -848,8 +868,8 @@ def commit_held_local_transcript(
                 normalized_segments,
                 unique_ids,
                 language=language,
-                # Older phones dated the group at first speech, but counted offsets from the first unit.
-                group_start=None if client_session_id.startswith('held-live-') else started_at,
+                group_start=None if legacy_clock else started_at,
+                early=early,
                 started_at=effective_start,
                 finished_at=effective_end,
                 firestore_client=store.client,

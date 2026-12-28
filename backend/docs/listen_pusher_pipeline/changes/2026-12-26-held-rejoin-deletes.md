@@ -14,6 +14,10 @@ conversation of their own.
 - **No conversation from before the last delete is left on it.** The recording counts as deleted up to that moment, like
   its audio. A line that touches the time before it is left out. A line that begins at that moment or later is kept. A
   conversation that began later does not change this.
+- **Older phones** (`client_session_id` begins with `held-live-`) count offsets from the first unit of their group and may
+  send the start of a later one. A line can be earlier than the request says, but not earlier than its units. It is
+  kept only if it touches nothing deleted at either time. If all lines are in doubt, or the units have no capture time,
+  the answer is 409 and the units stay held.
 - **The sound was erased since.** The purge keeps the recording's deleted intervals and writes a mark of its own,
   `by_audio_purge`. The time of that mark is not the time of a delete, so the rules above still decide. The store refuses
   every write for such a recording, so `batch_pipeline_recovery.release_held_units_of_erased_recording` releases the units

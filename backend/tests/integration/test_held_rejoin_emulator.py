@@ -408,6 +408,39 @@ def test_a_deleted_part_does_not_return_and_the_rest_is_not_lost(recording, expl
     assert _counted('part_left_out') == counted + 1
 
 
+def test_an_older_phone_does_not_return_a_deleted_part_by_its_other_clock(recording):
+    """It counts from the first unit of the group, here 20 seconds before the unit it sends as the start."""
+    send, target, job, _ = recording
+    _delete(target, 'card')
+    target.update({'deleted_spans': [_span(3, 5)], 'claims': [OTHER]})
+    lines = [(20, 21), (22, 26), (24, 24.5), (26, 28)]  # Really 0-1, 2-6, 4-4.5 and 6-8 seconds into the unit.
+    answer = send(*lines, session='held-live-old')
+    # The first line goes too: nothing says how much earlier than the request says it really was.
+    assert answer.outcome == 'committed' and answer.segment_count == 1 and _lines(*_apart(target)) == ['26 to 28']
+    assert job.get().get('local_replay_conversation_id') == _apart(target)[0].id
+
+
+def test_an_older_phone_without_a_time_for_its_units_keeps_them(recording):
+    send, target, job, _ = recording
+    _delete(target, 'card')
+    target.update({'deleted_spans': [_span(3, 5)], 'claims': [OTHER]})
+    job.update({'capture_at': 0})
+    with pytest.raises(replay.HeldUnitConflict, match='replay_not_persisted'):
+        send((20, 21), session='held-live-old')
+    assert job.get().get('state') == 'allowance_held' and not _apart(target)
+    assert send((20, 21)).outcome == 'committed'  # The same request on the clock it states.
+
+
+@pytest.mark.parametrize('session', ['session', 'held-live-old'])
+def test_the_time_of_a_delete_is_compared_before_lines_move_to_the_clock_of_the_recording(recording, session):
+    """The recording began 100 seconds before the unit. The owner deleted it after these lines."""
+    send, target, job, hold = recording
+    _delete(target, target.id, at=5)
+    with pytest.raises(replay.HeldUnitNotFound):
+        send((0, 1), session=session)
+    assert job.get().get('state') == 'privacy_blocked' and hold.get().get('held_count') == 0
+
+
 @pytest.mark.parametrize(
     'gone',
     [
@@ -834,6 +867,24 @@ def test_a_line_across_the_delete_is_left_out_after_the_erasure_too(deleted_whol
     _purge(target)
     send((0, 2), (9.9, 10.1), (10, 11), at=PIECE - timedelta(seconds=20))
     assert [_lines(new) for new in _apart(target)] == [['10 to 11']]
+
+
+def test_an_older_phone_after_the_delete_of_the_whole_recording(deleted_whole):
+    """Its unit began 10 seconds before the delete. The request says 20 seconds later."""
+    send, target, job, _ = deleted_whole
+    _purge(target)
+    job.update({'capture_at': PIECE.timestamp() - 20})
+    with pytest.raises(replay.HeldUnitConflict, match='replay_not_persisted'):
+        send((5, 6), session='held-live-old')  # From before the delete or not: nobody knows, so nothing is closed.
+    assert job.get().get('state') == 'allowance_held' and not _apart(target)
+    mark = _mark_of(target)
+    marks = target.parent.parent.collection('deleted_conversations')
+    marks.document(target.id).set({'conversation_id': target.id, 'deleted_at': PIECE + timedelta(seconds=30)})
+    with pytest.raises(replay.HeldUnitConflict, match='replay_not_persisted'):
+        send((5, 6), (40, 41), session='held-live-old')  # The second line can be from before that mark as well.
+    marks.document(target.id).set(mark)
+    assert send((5, 6), (30, 31), session='held-live-old').outcome == 'committed'
+    assert [_lines(new) for new in _apart(target)] == [['30 to 31']]
 
 
 @pytest.mark.parametrize('step', ['while it is stored', 'while the units are released'])
