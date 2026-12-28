@@ -257,6 +257,14 @@ def increases(old, new, today):
             yield f'{".".join(filter(None, key))} removed retention bound'
 
 
+def annotated_costs(old, new):
+    """Costs from annotations that are new or changed, or that cover a raise in this diff."""
+    for key, (value, annotation) in new.items():
+        before, previous = old.get(key, (0, False))
+        if annotation and (value > before or annotation != previous):
+            yield str(annotation[0])
+
+
 def render(chart):
     """Render chart defaults plus production overlays with inert build identifiers."""
     name = chart.name
@@ -344,7 +352,14 @@ def rendered(ref, chart):
         return snapshot(Path(temp) / chart)
 
 
-def check(base, head, today):
+def check(base, head, today, costs=None):
+    """Yield undeclared raises. Append annotated costs to the optional costs list."""
+
+    def compare(old, new):
+        if costs is not None:
+            costs.extend(annotated_costs(old, new))
+        return increases(old, new, today)
+
     charts = set()
     for path, before, after in changed(
         base, head, 'backend/deploy', 'backend/charts', 'backend-go/deploy', ACTION, *WORKFLOWS
@@ -360,7 +375,7 @@ def check(base, head, today):
             if '/templates/' not in path and 'values' in filename and re.search(r'(^|[-_])prod[-_.]', filename):
                 old = resources(before, overlay=True)
                 new = resources(after, overlay=True)
-                for issue in increases(old, new, today):
+                for issue in compare(old, new):
                     yield f'{path}: {issue}'
             continue
         if NONPROD.search(path) or not path.endswith(('.yaml', '.yml', '.json')):
@@ -368,14 +383,14 @@ def check(base, head, today):
         retention = 'retention' in path or 'lifecycle' in path or 'bucket' in path
         old = resources(before, retention=retention)
         new = resources(after, retention=retention)
-        for issue in increases(old, new, today):
+        for issue in compare(old, new):
             yield f'{path}: {issue}'
     for chart in sorted(charts):
         new = rendered(head, chart)
         if not new:
             continue
         old = rendered(base, chart)
-        for issue in increases(old, new, today):
+        for issue in compare(old, new):
             yield f'{chart}: {issue}'
 
 
@@ -396,13 +411,10 @@ def pr_labels():
     return {label['name'] for label in json.loads(result.stdout)['labels']}
 
 
-def approval_ok(body):
+def approval_ok(costs):
     if os.environ.get('GITHUB_EVENT_NAME') not in (None, 'pull_request'):
         return True
-    if not any(
-        key == 'cost-delta-usd-day' and COST.fullmatch(value) and Decimal(value) > 20
-        for key, value in declaration_fields(body)
-    ):
+    if not any(COST.fullmatch(cost) and Decimal(cost) > 20 for cost in costs):
         return True
     message = "Above $20/day, David's approval is required. Re-run this job after the deploy-approved label is added."
     try:
@@ -426,13 +438,14 @@ def main():
     parser.add_argument('--pr-body-file', type=Path)
     args = parser.parse_args()
     today = datetime.now(timezone.utc).date()
-    if args.pr_body_file:
-        body = args.pr_body_file.read_text()
-        if not approval_ok(body):
-            return 1
-        if declared(body, today):
-            return 0
-    errors = list(check(args.base, None if args.head == 'HEAD' else args.head, today))
+    body = args.pr_body_file.read_text() if args.pr_body_file else ''
+    costs = [value for key, value in declaration_fields(body) if key == 'cost-delta-usd-day']
+    # A small body declaration must not hide a larger manifest annotation.
+    errors = list(check(args.base, None if args.head == 'HEAD' else args.head, today, costs))
+    if not approval_ok(costs):
+        return 1
+    if declared(body, today):
+        return 0
     if errors:
         print(*errors, sep='\n')
         print(__doc__)
