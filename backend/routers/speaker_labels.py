@@ -11,6 +11,7 @@ from models.speaker_labels import RejectSpeakerRequest, VoiceMatchesResponse
 from utils.conversations.factory import deserialize_conversation
 from utils.log_sanitizer import hash_log_identifier
 from utils.ignored_voice_markers import record_exclusion_markers, retire_exclusion_markers
+from utils.observability.speaker_edits import observe_edit
 from utils.other import endpoints as auth
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.other.storage import delete_speech_profile_blob
@@ -46,6 +47,7 @@ def _valid_document_id(value: str) -> bool:
     '/v1/conversations/{conversation_id}/speakers/{speaker_id}/reject',
     response_model=Conversation,
     tags=['conversations'],
+    dependencies=[Depends(observe_edit)],
 )
 def reject_speaker_label(
     conversation_id: str,

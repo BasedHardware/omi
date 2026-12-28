@@ -5647,12 +5647,7 @@ def assign_conversation_speaker(
     """
     from database import recording_speakers as recording_decisions
     from database import speaker_assignment_access as access
-    from database.speaker_assignment_effects import (
-        persist_assignment_effects,
-        run_assignment_transaction,
-        owner_confirmation_updates,
-        record_assignment_commit,
-    )
+    from database import speaker_assignment_effects as effects
     from database.speaker_learning_jobs import extract_learning_receipt_markers
 
     validate_assignment_range(time_range)
@@ -5709,7 +5704,7 @@ def assign_conversation_speaker(
         readable = access.readable_line_ids(uid, current)
         # The teaching job reads the recording again and joins its lines, so a deleted part would teach too.
         train = use_for_speech_training and readable is None
-        owner_updates = owner_confirmation_updates(
+        owner_updates = effects.owner_confirmation_updates(
             current,
             owner_confirmation,
             segment_only,
@@ -5770,7 +5765,7 @@ def assign_conversation_speaker(
         replacement = transcript_part_retirement.plan_replacement(
             transaction, ref, uid, raw, segments, payload, firestore_client=client
         )
-        removed, relabeled = persist_assignment_effects(
+        removed, relabeled = effects.persist_assignment_effects(
             transaction,
             user_ref,
             uid,
@@ -5806,13 +5801,14 @@ def assign_conversation_speaker(
             current.pop(match_scores.FIELD, None)
         for field in PROJECTION_FAMILY_FIELDS:
             current.pop(field, None)
-        return access.drop_unreadable(readable, current), resolved, removed, relabeled
+        observed = effects.observed_previous_segments(before, segments, relabeled)
+        return access.drop_unreadable(readable, current), resolved, removed, observed
 
     try:
-        result = run_assignment_transaction(client, assign, uid=uid)
+        result = effects.run_assignment_transaction(client, assign, uid=uid)
     except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
         raise LookupError('Conversation not found') from None
-    record_assignment_commit(uid, result, logger)
+    effects.record_assignment_commit(uid, result, logger)
     current = result[0]
     try:
         _reveal_match_scores_for_read(current, uid)

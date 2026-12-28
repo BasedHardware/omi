@@ -3,6 +3,9 @@
 
 #include <stdint.h>
 
+/* On success writes tenths of a degree Celsius. On error writes INT16_MIN and returns negative errno. */
+int lsm6dsl_read_temperature(int16_t *temp);
+
 /**
  * @brief Prepare IMU timestamping so time can be estimated across system_off.
  *

@@ -94,7 +94,7 @@ land after the wipe. The retention registry and the Go deletion inventory (`reta
 **Accepted risk.** A write that lands after the 24-hour run stays until the account is deleted. How often a
 write takes that long has not been measured.
 
-**Metrics.** `omi_go_session_audio_purge_passes_total{result=clear|overdue|error}` counts dispatcher
-passes; `overdue` means a row got no answer within an hour of its due time.
+**Metrics.** `omi_go_session_audio_purge_passes_total{result=clear|incomplete|overdue|error}` counts dispatcher
+passes. `incomplete` tracks shared review progress outside the alert. `overdue` means a row got no answer within an hour of its due time.
 `omi_go_batch_session_audio_tasks_total{outcome="overdue"}` covers sessions left without saved audio
 for a day for any owed reason. Both have an alert in `go-batch.json`.

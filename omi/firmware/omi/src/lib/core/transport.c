@@ -9,6 +9,7 @@
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/hci.h>
+#include <zephyr/bluetooth/hci_vs.h>
 #include <zephyr/bluetooth/l2cap.h>
 #include <zephyr/bluetooth/services/bas.h>
 #include <zephyr/bluetooth/uuid.h>
@@ -32,6 +33,7 @@
 #include "diagnostics.h"
 #include "features.h"
 #include "haptic.h"
+#include "imu.h"
 #include "mic.h"
 #include "recovery_diagnostics.h"
 #ifdef CONFIG_OMI_ENABLE_MONITOR
@@ -2232,6 +2234,49 @@ void pusher(void)
 #endif
 }
 
+static int8_t read_soc_temperature(void)
+{
+    struct net_buf *rsp = NULL;
+    /* NCS 2.9 SDC Zephyr Read Chip Temperature (0xfc0b). On command
+     * failure the host disposes of the response, including unknown opcode. */
+    if (!bt_is_ready() || bt_hci_cmd_send_sync(BT_HCI_OP_VS_READ_CHIP_TEMP, NULL, &rsp) || !rsp) {
+        return INT8_MIN;
+    }
+    int8_t value = INT8_MIN;
+    if (rsp->len == sizeof(struct bt_hci_rp_vs_read_chip_temp)) {
+        const struct bt_hci_rp_vs_read_chip_temp *rp = (const void *) rsp->data;
+        if (!rp->status && rp->temps >= -40 && rp->temps <= 125) {
+            value = rp->temps;
+        }
+    }
+    net_buf_unref(rsp);
+    return value;
+}
+
+static K_SEM_DEFINE(temperature_stop, 0, 1);
+
+/* Never wait for an I2C conversion or synchronous HCI command in an ATT
+ * callback, the system work queue, the audio path or the watchdog loop. */
+static void temperature_worker(void *a, void *b, void *c)
+{
+    ARG_UNUSED(a);
+    ARG_UNUSED(b);
+    ARG_UNUSED(c);
+    while (!k_sem_count_get(&temperature_stop)) {
+        int16_t imu;
+        (void) lsm6dsl_read_temperature(&imu);
+        if (k_sem_count_get(&temperature_stop)) {
+            return;
+        }
+        omi_diagnostics_set_temperatures(imu, read_soc_temperature());
+        if (k_sem_take(&temperature_stop, K_SECONDS(10)) == 0) {
+            return;
+        }
+    }
+}
+
+K_THREAD_DEFINE(temperature_thread, 2048, temperature_worker, NULL, NULL, NULL, 10, 0, SYS_FOREVER_MS);
+
 int transport_off()
 {
     /* Close the bulk TX gate first so pusher wakes from any pending TX wait
@@ -2242,6 +2287,11 @@ int transport_off()
         k_spin_unlock(&link_tx_lock, key);
     }
     link_tx_wake_all();
+
+    /* Wake the sampler and allow an in-flight conversion to finish before
+     * bt_disable or IMU timestamp preparation. Never hold up shutdown indefinitely. */
+    k_sem_give(&temperature_stop);
+    (void) k_thread_join(temperature_thread, K_MSEC(200));
 
     /* Cancel periodic / retry work items before tearing down BLE. */
 #ifdef CONFIG_OMI_ENABLE_BATTERY
@@ -2510,6 +2560,7 @@ int transport_start()
     }
 
     LOG_INF("Pusher successfully started");
+    k_thread_start(temperature_thread);
 
     return 0;
 }

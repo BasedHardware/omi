@@ -10,7 +10,6 @@ from utils.generated_compute import require_generated_compute, generated_compute
 import asyncio
 import base64
 import contextvars
-import hashlib
 import json
 import os
 import re
@@ -199,6 +198,8 @@ from utils.speaker_assignment_teaching import commit_manual_assignment
 from utils.ignored_voice_markers import record_exclusion_markers, retire_exclusion_markers
 from utils.speaker_learning_jobs import schedule_reprocessed_learning
 from utils.speech_profile_deletion import has_voice_samples_taught_from
+from utils.observability.speaker_edits import observe_edit
+from utils.observability.speaker_identification import speaker_assignment as _speaker_assignment
 from utils.other import endpoints as auth
 from utils.other.request_deadline import (
     REPROCESS_REQUEST_BUDGET_SECONDS,
@@ -456,14 +457,6 @@ def cut_view(uid: str, conversation_id: str, conversation: dict) -> dict | None:
     if card.view is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return card.view if card.cut else None
-
-
-def _speaker_assignment(segment: TranscriptSegment) -> str:
-    if segment.is_user:
-        return 'self'
-    if segment.person_id:
-        return f"person:{hashlib.sha256(str(segment.person_id).encode('utf-8')).hexdigest()[:16]}"
-    return 'unassigned'
 
 
 def _speaker_assignment_kind(assignment: str) -> str:
@@ -3744,6 +3737,7 @@ def _assign_manual_speaker(
     '/v1/conversations/{conversation_id}/segments/{segment_idx}/assign',
     response_model=Conversation,
     tags=['conversations'],
+    dependencies=[Depends(observe_edit)],
 )
 def set_assignee_conversation_segment(
     conversation_id: str,
@@ -3770,6 +3764,7 @@ def set_assignee_conversation_segment(
     operation_id='set_assignee_conversation_segment_v1_conversations__conversation_id__assign_speaker__speaker_id__patch',
     response_model=Conversation,
     tags=['conversations'],
+    dependencies=[Depends(observe_edit)],
 )
 def set_assignee_conversation_speaker(
     conversation_id: str,
@@ -3802,7 +3797,10 @@ def set_assignee_conversation_speaker(
 
 
 @router.patch(
-    '/v1/conversations/{conversation_id}/segments/assign-bulk', response_model=Conversation, tags=['conversations']
+    '/v1/conversations/{conversation_id}/segments/assign-bulk',
+    response_model=Conversation,
+    tags=['conversations'],
+    dependencies=[Depends(observe_edit)],
 )
 def assign_segments_bulk(
     conversation_id: str,

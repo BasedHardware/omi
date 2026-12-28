@@ -1,4 +1,8 @@
+import io
 import json
+import os
+import subprocess
+from contextlib import redirect_stdout
 from datetime import date
 from pathlib import Path
 from shutil import copytree
@@ -12,6 +16,98 @@ import check_prod_resource_raises as guard
 from check_prod_resource_raises import declared, increases, render, resources
 
 TODAY = date(2026, 12, 22)
+
+
+class ApprovalTest(unittest.TestCase):
+    def run_guard(self, cost, labels=(), event='pull_request', error='', expiry=True, manifests=()):
+        with tempfile.TemporaryDirectory() as directory:
+            body = Path(directory) / 'body'
+            declaration = f'cost-delta-usd-day: {cost}\n' + (f'expires: {TODAY}' if expiry else '')
+            body.write_text(declaration if cost else '')
+            payload = Path(directory) / 'event'
+            payload.write_text(json.dumps({'pull_request': {'number': 42, 'labels': []}}))
+            env = {'GITHUB_EVENT_NAME': event, 'GITHUB_EVENT_PATH': str(payload), 'GITHUB_REPOSITORY': 'org/repo'}
+            response = json.dumps({'labels': [{'name': label} for label in labels]})
+            result = subprocess.CompletedProcess(['gh'], int(bool(error)), response, error)
+            output = io.StringIO()
+            with (
+                patch.dict(os.environ, env if event else {}, clear=True),
+                patch('sys.argv', ['guard', '--pr-body-file', str(body)]),
+                patch.object(guard, 'datetime') as clock,
+                patch.object(guard, 'changed', return_value=manifests),
+                patch.object(guard.subprocess, 'run', return_value=result) as self.run_gh,
+                redirect_stdout(output),
+            ):
+                clock.now.return_value.date.return_value = TODAY
+                status = guard.main()
+            self.output = output.getvalue()
+            return status
+
+    def test_threshold_needs_no_lookup(self):
+        for cost in ('0', '20'):
+            self.assertEqual(self.run_guard(cost), 0)
+            self.run_gh.assert_not_called()
+
+    def test_above_threshold_requires_approval(self):
+        self.assertEqual(self.run_guard('20.01'), 1)
+        self.assertIn("David's approval", self.output)
+        self.assertIn('Re-run', self.output)
+        self.assertIn('deploy-approved', self.output)
+
+    def test_rerun_reads_live_labels(self):
+        self.assertEqual(self.run_guard('123', ['deploy-approved']), 0)
+        self.assertEqual(self.run_gh.call_args.args[0], ['gh', 'api', 'repos/org/repo/pulls/42'])
+
+    def test_unreadable_labels_fail(self):
+        for event in ('pull_request', None):
+            self.assertEqual(self.run_guard('123', error='read failed', event=event), 1)
+            self.assertIn('Cannot read live PR labels', self.output)
+
+    def test_local_before_pr_warns(self):
+        self.assertEqual(self.run_guard('123', event=None, error='no pull requests found for branch "test"'), 0)
+        self.assertIn('Warning', self.output)
+
+    def test_after_merge_skips_lookup(self):
+        for event in ('push', 'merge_group'):
+            self.assertEqual(self.run_guard('123', event=event), 0)
+            self.run_gh.assert_not_called()
+
+    def test_missing_expiry_does_not_bypass_approval(self):
+        self.assertEqual(self.run_guard('123', expiry=False), 1)
+        self.assertIn('deploy-approved', self.output)
+
+    def annotated(self, cost, maximum=4):
+        return (
+            f'metadata:\n  annotations: {{cost-delta-usd-day: "{cost}", expires: "{TODAY}"}}\n'
+            f'spec: {{maxReplicas: {maximum}}}'
+        )
+
+    def test_manifest_annotation_requires_approval(self):
+        path = 'backend/deploy/ops/prod.yaml'
+        plain = 'spec: {maxReplicas: 2}'
+        cases = (
+            (plain, self.annotated('20'), 0),
+            (plain, self.annotated('20.01'), 1),
+            (plain, self.annotated('123'), 1),
+            (self.annotated('5'), self.annotated('123'), 1),
+            (self.annotated('123', 2), self.annotated('123'), 1),
+            (self.annotated('123'), self.annotated('123') + '\n# comment', 0),
+        )
+        # The body may omit the cost or understate it.
+        for cost in ('', '5'):
+            for before, after, status in cases:
+                with self.subTest(cost=cost, before=before, after=after):
+                    self.assertEqual(self.run_guard(cost, manifests=[(path, before, after)]), status)
+                    self.assertEqual('deploy-approved' in self.output, bool(status))
+        manifests = [(path, plain, self.annotated('123'))]
+        self.assertEqual(self.run_guard('', ['deploy-approved'], manifests=manifests), 0)
+
+    def test_rendered_annotation_requires_approval(self):
+        path = 'backend/charts/worker/templates/hpa.yaml'
+        snapshots = [resources(self.annotated('123')), resources('spec: {maxReplicas: 2}')]
+        with patch.object(guard, 'rendered', side_effect=snapshots):
+            self.assertEqual(self.run_guard('', manifests=[(path, '', '')]), 1)
+        self.assertIn('deploy-approved', self.output)
 
 
 class ResourceRaisesTest(unittest.TestCase):
