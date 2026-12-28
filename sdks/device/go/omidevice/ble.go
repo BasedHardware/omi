@@ -17,9 +17,12 @@ import (
 // darwin/arm64 desktop without extra CGO toolchains.
 var ErrBLEDisabled = errors.New("omidevice: BLE disabled; rebuild with -tags ble")
 
-// ErrDisconnected is returned by Listen/ListenPayload when the device drops the
-// connection, so callers can reconnect. A failed connection check is not a
-// disconnect: it is retried until ctx is done.
+// ErrDisconnected is returned by Listen/ListenPayload on Linux when BlueZ reports
+// the device as not connected or has removed it, so callers can reconnect. A failed
+// connection check is not a disconnect: it is retried until ctx is done.
+//
+// It is never returned on macOS or Windows, where a lost connection is not detected
+// and Listen blocks until ctx is done.
 var ErrDisconnected = errors.New("omidevice: device disconnected")
 
 // Device is a discovered BLE peripheral (Python print_devices surface).
@@ -36,8 +39,8 @@ func Scan(ctx context.Context, timeout time.Duration) ([]Device, error) {
 }
 
 // Listen connects to deviceID and invokes onPacket for each raw audio notify
-// (Python listen_to_omi). Blocks until ctx is done or the device disconnects,
-// which returns ErrDisconnected. Requires -tags ble.
+// (Python listen_to_omi). Blocks until ctx is done or, on Linux only, the device
+// disconnects, which returns ErrDisconnected. Requires -tags ble.
 func Listen(ctx context.Context, deviceID string, onPacket func([]byte)) error {
 	return listen(ctx, deviceID, onPacket, false)
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -130,7 +131,13 @@ func listen(ctx context.Context, deviceID string, onData func([]byte), strip boo
 		return fmt.Errorf("omidevice: enable notifications: %w", err)
 	}
 
-	err = waitDisconnect(ctx, time.Second, goneIsDisconnected(dev.Connected))
+	if runtime.GOOS == "linux" {
+		err = waitDisconnect(ctx, time.Second, goneIsDisconnected(dev.Connected))
+	} else {
+		// Connected is untested on other systems, so a live link must not depend on it.
+		<-ctx.Done()
+		err = ctx.Err()
+	}
 	_ = chars[0].EnableNotifications(nil)
 	return err
 }
