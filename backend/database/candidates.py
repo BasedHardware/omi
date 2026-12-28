@@ -608,15 +608,15 @@ def create_candidate(
                 if claim.get('account_generation') == account_generation and isinstance(claimed_candidate_id, str):
                     claimed_ref = _candidate_ref(uid, claimed_candidate_id)
                     claimed_snapshot = claimed_ref.get(transaction=write_transaction)
-                    if claimed_snapshot.exists:
-                        candidate = parse_snapshot_strict(CandidateRecord, claimed_snapshot)
-                        if candidate.account_generation == account_generation:
-                            claimed_candidate = candidate
-                            if candidate.status == CandidateStatus.accepted and candidate.result_task_id:
-                                claimed_task_ref = _task_ref(uid, candidate.result_task_id)
-                                claimed_task_snapshot = claimed_task_ref.get(transaction=write_transaction)
-                                if claimed_task_snapshot.exists:
-                                    claimed_task = _snapshot_dict(claimed_task_snapshot)
+                    # An unreadable row counts as missing, so the same words get a new Candidate.
+                    candidate = parse_snapshot_or_none(CandidateRecord, claimed_snapshot)
+                    if candidate is not None and candidate.account_generation == account_generation:
+                        claimed_candidate = candidate
+                        if candidate.status == CandidateStatus.accepted and candidate.result_task_id:
+                            claimed_task_ref = _task_ref(uid, candidate.result_task_id)
+                            claimed_task_snapshot = claimed_task_ref.get(transaction=write_transaction)
+                            if claimed_task_snapshot.exists:
+                                claimed_task = _snapshot_dict(claimed_task_snapshot)
 
         alias_payload = {
             'candidate_id': candidate_id,
