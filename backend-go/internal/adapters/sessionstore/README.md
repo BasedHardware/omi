@@ -49,16 +49,24 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
-In pull mode, `ClaimAudio` walks `session_audio_age` from the oldest staged copy the bucket can still hold
-(`audioFloor`). Sessions with older copies only come last. A page groups a recording’s
-pieces before looking up the session by primary key. The first page takes 256 pieces. After an empty page the
-next takes 8,192. Equal write times stay together. The lock step stops at the requested number of leases.
-A listing without any eligible copy comes last. See the [claim order](../../../../backend/docs/listen_pusher_pipeline/audio-custody-and-playback.md#playback-saver-claims).
+In pull mode, `ClaimAudio` walks `session_audio_age` from the oldest write the bucket can still hold.
+Settlement stopped deleting staged copies on December 23, 2026 at 04:29 UTC. A copy written earlier
+and settled at or after that time keeps its place in write order. A session with only deleted names
+waits until the listing pass. The saver can then settle missing copies.
 
-Each store remembers times only. It starts again at the first waiting copy, including a locked one, and
-rewinds for a retry as soon as it is due. A refresh starts after nine minutes. Concurrent claims can use
-the prior position until ten minutes. A cold walk that runs out of its 5 s budget between pages saves
-its progress and returns what it leased, possibly nothing. The next call continues the walk.
+The first page takes 256 pieces. After a page without waiting copies the next takes 8,192. Equal write
+times stay together. The walk filters deleted names after the page limit, groups pieces by recording
+and looks up each session by primary key. Owners with storage off, deletion in progress or a pending
+staging purge are skipped without changing their retry marks. See the [claim order](../../../../backend/docs/listen_pusher_pipeline/audio-custody-and-playback.md#playback-saver-claims).
+
+Each store remembers times only. It resumes at the first waiting copy, including a locked one, and
+rewinds for a retry as soon as it is due. A refresh starts after 59 minutes so a mark added to an old
+recording is seen within an hour. Concurrent claims can use the prior position until then.
+
+The walk checks its five-second budget between pages. If it stops after advancing or taking leases,
+workerd returns those leases and `"more": true`. A caller waiting on another cold walk can also get
+that hint. The saver waits one second before checking its budget and asking again. A locked row alone
+cannot trigger repeated short waits.
 
 `TestAudioClaimPlan` covers a 4,000-piece recording behind 40,000 settled or deleted sessions.
 `TestAudioClaimResumesAtPageBoundary` and `TestAudioClaimRefreshDoesNotBlockOrLoseItsPlace` check the

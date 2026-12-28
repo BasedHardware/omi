@@ -32,7 +32,7 @@ def test_claim_signature_and_edge_precedence(monkeypatch):
         )
 
     monkeypatch.setattr(api.httpx, 'stream', stream)
-    assert api.claim_audio() == [('a', 'b')]
+    assert api.claim_audio() == ([('a', 'b')], False)
     assert calls[0][1] == b'{"limit":64}'
     api.unsaved_audio('a', 'b')
     api.settle_audio('a', 'b', {}, finished=True)
@@ -62,7 +62,7 @@ def test_retry_idle_and_shutdown(monkeypatch, capsys):
             raise ValueError('private')
         if step == 'stop':
             stop.set()
-        return [] if step == 'empty' else [('private', step)]
+        return ([] if step == 'empty' else [('private', step)]), False
 
     calls = []
 
@@ -92,8 +92,8 @@ def test_full_batch_then_expired_claim(monkeypatch):
     def claim(limit):
         events.append('claim')
         if events.count('claim') == 1:
-            return [('u', str(i)) for i in range(8)]
-        return [('u', 'slow'), ('u', 'expired')]
+            return [('u', str(i)) for i in range(8)], False
+        return [('u', 'slow'), ('u', 'expired')], False
 
     def save(uid, session, **kwargs):
         events.append(session)
@@ -116,7 +116,7 @@ def test_full_batch_that_only_raises_waits(monkeypatch):
     def claim(limit):
         claims.append(1)
         assert len(claims) < 3, 'claimed again without waiting'
-        return [('u', str(i)) for i in range(8)]
+        return [('u', str(i)) for i in range(8)], False
 
     def save(uid, session, **kwargs):
         raise ConnectionError
@@ -147,7 +147,7 @@ def test_parallel_owner_exclusion_failure_and_drain(monkeypatch):
             stop.set()
         return {'saved': 1}
 
-    monkeypatch.setattr(api, 'claim_audio', lambda limit: [('x', 'a'), ('x', 'c'), ('y', 'b'), ('x', 'd')])
+    monkeypatch.setattr(api, 'claim_audio', lambda limit: ([('x', 'a'), ('x', 'c'), ('y', 'b'), ('x', 'd')], False))
     monkeypatch.setattr(worker.go_session_audio, 'save', save)
     worker.run(stop, PAID, 2)
     assert sorted(seen) == ['a', 'b', 'c'] and not active
@@ -157,7 +157,7 @@ def test_sibling_request_does_not_hide_unmetered_save(monkeypatch):
     budget = worker.Budget(1)
     together = Barrier(2, timeout=5)
     monkeypatch.setattr(budget, 'wait_seconds', lambda: 0)
-    monkeypatch.setattr(api, 'claim_audio', lambda limit: [('x', 'a'), ('y', 'b')])
+    monkeypatch.setattr(api, 'claim_audio', lambda limit: ([('x', 'a'), ('y', 'b')], False))
 
     def save(uid, session, **kwargs):
         together.wait()
@@ -178,3 +178,23 @@ def test_credit_refuses_old_or_invalid_response(monkeypatch):
         monkeypatch.setattr(api, '_session_call', lambda *_: reply)
         with pytest.raises(api.GoAdmissionUnavailable):
             api.reserve_audio()
+
+
+@pytest.mark.parametrize('sessions', [[], [{'uid': 'a', 'session': 'b'}]])
+def test_saver_resumes_a_partial_walk_after_one_second(monkeypatch, sessions):
+    stop = Event()
+    events = []
+    replies = iter([{'sessions': sessions, 'more': True}, {'sessions': []}])
+
+    def wait(delay):
+        events.append(delay)
+        if len(events) >= 4:
+            stop.set()
+
+    monkeypatch.setattr(api, '_session_call', lambda *_: next(replies))
+    monkeypatch.setattr(worker.go_session_audio, 'save', lambda *args, **kwargs: {'saved': 1})
+    monkeypatch.setattr(PAID, 'ensure_credit', lambda: events.append('credit'))
+    monkeypatch.setattr(stop, 'wait', wait)
+    worker.run(stop, PAID)
+    assert events[:3] == ['credit', 1, 'credit']
+    assert 60 <= events[3] <= 70

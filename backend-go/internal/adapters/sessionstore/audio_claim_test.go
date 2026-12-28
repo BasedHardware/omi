@@ -47,7 +47,7 @@ func TestAudioClaimPlan(t *testing.T) {
 	} {
 		claimCtx, cancel := context.WithTimeout(ctx, time.Second)
 		start := time.Now()
-		claims, err := s.ClaimAudio(claimCtx, tc.at, 8)
+		claims, _, err := s.ClaimAudio(claimCtx, tc.at, 8)
 		cancel()
 		elapsed := time.Since(start)
 		t.Logf("claim took %v", elapsed)
@@ -82,7 +82,7 @@ func checkAudioPlan(t *testing.T, s *Store, mode string) {
 	if _, err = tx.Exec(ctx, "SET LOCAL plan_cache_mode="+mode+"; PREPARE claim AS "+audioPageSQL); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := tx.Query(ctx, `EXPLAIN (ANALYZE, BUFFERS) EXECUTE claim('2026-12-15 00:02Z',256,'2026-12-28 00:00Z','2026-12-28 00:10Z')`)
+	rows, err := tx.Query(ctx, `EXPLAIN (ANALYZE, BUFFERS) EXECUTE claim('2026-12-15 00:02Z',256,'2026-12-28 00:00Z','2026-12-28 01:00Z','2026-12-01 00:00Z')`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,28 +120,47 @@ func TestAudioClaimResumesAtPageBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stop := make(chan struct{})
-	close(stop)
+	budget, cancel := context.WithCancel(ctx)
+	cancel()
 	for i, want := range []string{"", "257", "", "513"} {
-		p, leader, startErr := s.audioWalk.start(ctx, now, s.audioFloor(now))
-		if startErr != nil {
-			t.Fatal(startErr)
-		}
-		var batch []AudioTarget
-		var complete bool
-		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-			var claimErr error
-			batch, complete, claimErr = p.claim(ctx, tx, now, s.audioFloor(now), 8, stop)
-			return claimErr
-		})
-		s.audioWalk.finish(p, leader, complete, err)
+		batch, more, claimErr := s.claimAudio(ctx, budget, now, 8)
 		var ids []string
 		for _, target := range batch {
 			ids = append(ids, target.ID)
 		}
-		if err != nil || complete != (want != "") || strings.Join(ids, " ") != want {
-			t.Fatalf("page %d got %+v complete=%t, want %q: %v", i, batch, complete, want, err)
+		if claimErr != nil || !more || strings.Join(ids, " ") != want {
+			t.Fatalf("page %d got %+v more=%t, want %q: %v", i, batch, more, want, claimErr)
 		}
+	}
+	// A lock at the checkpoint leaves neither a lease nor a later starting point.
+	if _, err = s.pool.Exec(ctx, "UPDATE sessions SET audio_retry_at=$1 WHERE session_id='513'", now); err != nil {
+		t.Fatal(err)
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, lockErr := tx.Exec(ctx, "SELECT FROM sessions WHERE session_id='513' FOR UPDATE"); lockErr != nil {
+			return lockErr
+		}
+		if batch, more, claimErr := s.claimAudio(ctx, budget, now, 8); claimErr != nil || more || len(batch) != 0 {
+			t.Errorf("locked page got %+v more=%t: %v", batch, more, claimErr)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batch, more, err := s.ClaimAudio(ctx, now, 8); err != nil || more || len(batch) != 1 || batch[0].ID != "513" {
+		t.Fatal(batch, more, err)
+	}
+}
+
+func TestAudioClaimRetriesWhileAnotherWalkOwnsThePrefix(t *testing.T) {
+	s, _ := testStore(t)
+	s.audioWalk.refreshing = make(chan struct{})
+	budget, cancel := context.WithCancel(t.Context())
+	cancel()
+	batch, more, err := s.claimAudio(t.Context(), budget, time.Now(), 8)
+	if err != nil || !more || len(batch) != 0 {
+		t.Fatal(batch, more, err)
 	}
 }
 

@@ -121,7 +121,7 @@ def run(stop: Event, budget: Budget, parallel: int = 1):
                     return
                 CLAIMS.inc()
                 started = monotonic()
-                claims = go_session.claim_audio(limit)
+                claims, more = go_session.claim_audio(limit)
             except Exception as error:
                 ERRORS.labels(type(error).__name__).inc()
                 stop.wait(60 + uniform(0, 10))
@@ -134,7 +134,9 @@ def run(stop: Event, budget: Budget, parallel: int = 1):
                 continue
             if stop.is_set():
                 return
-            if len(claims) < limit or raised == len(claims):
+            if more:
+                stop.wait(1)
+            elif len(claims) < limit or raised == len(claims):
                 stop.wait(60 + uniform(0, 10))
 
 
