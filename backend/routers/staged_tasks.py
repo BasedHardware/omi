@@ -7,7 +7,7 @@ historical row materializes only that row and retires it after the canonical
 decision succeeds.
 """
 
-from utils.action_item_visibility import visible_projection
+from utils.action_item_visibility import visible_action_items, visible_projection
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -259,7 +259,7 @@ def _accept_candidate(uid: str, candidate: CandidateRecord, *, account_generatio
     if not task_id:
         raise HTTPException(status_code=409, detail='Accepted staged Candidate has no task')
     task = action_items_db.get_action_item(uid, task_id)
-    if task and task.get('deleted', False):
+    if task and (task.get('deleted', False) or not visible_action_items(uid, [task], include_evidence=True)):
         raise HTTPException(status_code=404, detail='Action item not found')
     if task and task.get('is_locked', False):
         raise HTTPException(status_code=402, detail='A paid plan is required to access this action item.')
