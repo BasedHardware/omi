@@ -53,6 +53,10 @@ _FLEX_PASS_SECONDS = 42
 _PASS_RESERVE_SECONDS = 3
 
 
+class DeletedLineStored(CardUnreadable):
+    """The row still holds a line the owner deleted. The memories are made once it is written without that line."""
+
+
 def flex_scope(closed_at):
     """Memory extraction may try Flex first only while the pass can still wait out the Flex budget plus the
     Standard reserve: the budget is capped at what is left of the pass, so it never outlives the pass.
@@ -72,8 +76,7 @@ def _extract(uid, cid, row):
         return
     writers.require_memory_source_active(uid, cid)
     if not text_is_whole(uid, cid, row):
-        # Still owed: a later attempt finds the lines without the deleted ones and makes the memories.
-        raise CardUnreadable
+        raise DeletedLineStored
     conversation = Conversation(**row)
     effect_source = ConversationEffectSource(
         cid, conversation.sync_content_revision, conversation.finalization_owner_epoch
@@ -87,8 +90,8 @@ def _extract(uid, cid, row):
 async def extract(uid, cid):
     """The memory stage: extract one conversation's memories if it owes them.
 
-    Returns ``lock`` or ``claim`` when busy, or ``done`` when handled. A failed extraction releases
-    its claim and raises.
+    Returns ``lock`` or ``claim`` when busy, ``waiting`` while the row stores a line the owner deleted, or
+    ``done`` when handled. A failed extraction releases its claim and raises.
     """
     pass_budget.admit_expensive_work(30)
     lock = uuid4().hex
@@ -117,6 +120,12 @@ async def extract(uid, cid):
             if fenced:
                 metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('fenced').inc())
             return 'done'
+        except DeletedLineStored:
+            # The redrive sweep brings it back after the wait. Other conversations of this owner go on.
+            finish = partial(writers.finish_memory, uid, cid, attempt, content_hash, extracted=False, waiting=True)
+            await run_blocking(db_executor, finish)
+            metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('waiting').inc())
+            return 'waiting'
         except Exception as error:
             # A cancelled task leaves its claim to expire (writers.MEMORY_CLAIM) instead of writing here.
             metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('retry').inc())
@@ -151,7 +160,7 @@ async def _deliver_inline(uid, owed):
                 retry_at = datetime.now(timezone.utc) + RETRY
                 await run_blocking(db_executor, partial(triggers.enqueue_memory, uid, retry_at=retry_at))
                 retry_scheduled = True
-        else:
+        elif outcome == 'done':
             started += 1
     return started
 

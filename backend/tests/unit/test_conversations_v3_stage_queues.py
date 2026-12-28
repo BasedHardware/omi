@@ -16,6 +16,7 @@ import json  # noqa: E402
 import re  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
+from functools import partial  # noqa: E402
 from pathlib import Path  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 from unittest.mock import AsyncMock, MagicMock  # noqa: E402
@@ -37,7 +38,7 @@ from database.conversation_tombstones import COLLECTION as TOMBSTONES  # noqa: E
 from models.memory_contracts import MemoryExtractionError  # noqa: E402
 from utils.conversations import processing_retry  # noqa: E402
 from routers import conversations_v3_tasks as route  # noqa: E402
-from utils.conversations import finalizer, lifecycle, process_conversation as processor  # noqa: E402
+from utils.conversations import finalizer, lifecycle, media_disclosure, process_conversation as processor  # noqa: E402
 from utils.conversations.processing_metrics import RETRYABLE_PROCESSING_RESPONSES_TOTAL  # noqa: E402
 from utils.conversations.v3 import (
     created,
@@ -66,6 +67,7 @@ from tests.unit.test_duplicate_capture_policy import (
 AT = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
 BACKEND = Path(__file__).resolve().parents[2]
 UID = 'synthetic'
+REAL_PENDING_MEMORY = writers.pending_memory
 C = ('users', UID, 'conversations', 'c')
 DELETION_MARKERS = [
     ((ACCOUNT_DELETION_COLLECTION, UID), {'wipe_status': 'pending_deletion'}),
@@ -1352,6 +1354,90 @@ async def test_a_failed_extraction_releases_its_claim_and_raises_for_the_queue_t
     assert (row['v3_memory_pending'], row['v3_memory_attempts'], row['v3_memory_claim_until']) == (True, 1, None)
     assert await memory.run_task(UID, 'c') == 'done'
     assert stage.extracted == [('c', 1)]
+
+
+class PendingRows:
+    """The owner's rows for the query of ``pending_memory``; a document comes from the strict store."""
+
+    def __init__(self, conversations, rows):
+        self.document, self.rows = conversations.document, rows
+
+    def where(self, **_):
+        return self
+
+    select = limit = start_after = lambda self, *_: self
+
+    def stream(self):
+        owed = [(key[-1], dict(row)) for key, row in self.rows.items() if row.get('v3_memory_pending')]
+        return [SimpleNamespace(id=cid, to_dict=lambda row=row: row) for cid, row in owed]
+
+
+@pytest.fixture
+def beside_a_deletion(monkeypatch, stage, strict):
+    """An owner with two owed conversations. The first one still stores a line the owner deleted."""
+    pending, conversations = REAL_PENDING_MEMORY, store.user_conversations
+    monkeypatch.setattr(store, 'user_conversations', lambda *args: PendingRows(conversations(*args), stage.rows))
+    monkeypatch.setattr(writers, 'pending_memory', partial(pending, firestore_client=strict))
+    monkeypatch.setattr(memory, '_extract', stage.real_extract)
+    monkeypatch.setattr(memory.historical_tier, 'is_historical', lambda _row: False)
+    monkeypatch.setattr(memory, 'text_is_whole', lambda uid, cid, row: not row.get('holds_deleted'))
+    monkeypatch.setattr(memory, 'extract_memories', lambda uid, made, **_: stage.extracted.append(made.id))
+    text = {'created_at': AT, 'started_at': AT, 'transcript_segments': []}
+    stage.rows[C] = derived(**writers.memory_patch('h1'), **text, holds_deleted=True)
+    stage.rows[(*C[:-1], 'second')] = derived(**writers.memory_patch('h2'), **text, id='second')
+    return stage
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_line_that_is_still_stored_costs_no_attempt(beside_a_deletion, strict):
+    """It waits longer than the attempts would last, and its memories are made once the line is gone."""
+    row, waited = beside_a_deletion.rows[C], redrives('waiting')
+    for _ in range(writers.MEMORY_MAX_ATTEMPTS + 2):
+        before = datetime.now(timezone.utc)
+        assert await memory.run_task(UID, 'c') == 'waiting'
+        assert (row['v3_memory_pending'], row['v3_memory_attempts']) == (True, 0)
+        assert before + timedelta(hours=1) <= row['v3_memory_claim_until'] <= before + timedelta(hours=1, minutes=1)
+        assert claim(strict) is None  # not before the hour is over, and nothing is dropped
+        assert row['v3_memory_pending'] is True
+        row['v3_memory_claim_until'] = datetime.now(timezone.utc)
+    assert redrives('waiting') == waited + writers.MEMORY_MAX_ATTEMPTS + 2
+    row['holds_deleted'] = False
+    assert await memory.run_task(UID, 'c') == 'done'
+    assert beside_a_deletion.extracted == ['c'] and row['v3_memory_pending'] is False
+
+
+@pytest.mark.asyncio
+async def test_a_waiting_conversation_does_not_hold_up_the_others_of_its_owner(beside_a_deletion, request_):
+    body = route.MemoryRequest(uid=UID)
+    assert await route.extract_memory(body, request_, _retry=0) == {'outcome': 'done'}
+    assert beside_a_deletion.extracted == ['second']
+    assert beside_a_deletion.rows[C]['v3_memory_pending'] is True
+    assert await memory.deliver(UID) == 0  # nothing to start until the hour is over
+
+
+@pytest.mark.asyncio
+async def test_a_wait_in_the_task_itself_is_not_counted_as_started_and_asks_for_no_retry(
+    monkeypatch, beside_a_deletion
+):
+    off(monkeypatch)
+    assert await memory.deliver(UID) == 1
+    assert beside_a_deletion.extracted == ['second'] and beside_a_deletion.tasks.seen == []
+
+
+def test_a_live_claim_is_no_wait(beside_a_deletion, strict):
+    assert claim(strict) == (1, 'h1')
+    owed = [cid for cid, _, _ in writers.pending_memory(UID, include_claimed=True)]
+    assert owed == ['c', 'second'] and claim(strict) is writers.CLAIMED
+    assert [cid for cid, _, _ in writers.pending_memory(UID)] == ['second']
+
+
+@pytest.mark.asyncio
+async def test_a_state_that_cannot_be_read_yet_counts_as_before(monkeypatch, beside_a_deletion):
+    monkeypatch.setattr(memory, 'text_is_whole', MagicMock(side_effect=media_disclosure.CardUnreadable))
+    with pytest.raises(media_disclosure.CardUnreadable):
+        await memory.run_task(UID, 'c')
+    row = beside_a_deletion.rows[C]
+    assert (row['v3_memory_pending'], row['v3_memory_attempts'], row['v3_memory_claim_until']) == (True, 1, None)
 
 
 @pytest.mark.asyncio

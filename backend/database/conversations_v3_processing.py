@@ -772,6 +772,8 @@ def finish_created(uid, cid, attempt, *, delivered, dropped=False, firestore_cli
 
 MEMORY_CLAIM = timedelta(minutes=5)
 MEMORY_MAX_ATTEMPTS = 5
+# How long an extraction waits for the row to be written without a line the owner deleted.
+MEMORY_WAIT = timedelta(hours=1)
 MEMORY_PAGE = 64
 MEMORY_PENDING_FIELD = 'v3_memory_pending'
 
@@ -787,6 +789,12 @@ def memory_patch(content_hash):
 
 
 _MEMORY_CLEARED = {MEMORY_PENDING_FIELD: False, 'v3_memory_claim_until': None}
+
+
+def _memory_waits(row, now):
+    """Whether the extraction waits for a deleted line to go. A live claim has counted its attempt, a wait has none."""
+    until = row.get('v3_memory_claim_until')
+    return isinstance(until, datetime) and until > now and not row.get('v3_memory_attempts')
 
 
 MEMORY_LOCK_SECONDS = 300
@@ -829,8 +837,8 @@ def pending_memory(uid, *, firestore_client=None, include_claimed=False):
     """Owed memory extractions for one owner: ``(conversation id, content hash, attempts)``, bounded.
 
     Collection-scoped like ``pending_created``. Left out: a row whose summary is owed again (that
-    summary's settle arms the extraction for the final text). A queue drain includes live claims so
-    their retryable outcome goes back to Cloud Tasks.
+    summary's settle arms the extraction for the final text), and one that waits for a deleted line to
+    go. A queue drain includes live claims so their retryable outcome goes back to Cloud Tasks.
     """
     client = firestore_client or store.get_firestore_client()
     query = (
@@ -859,6 +867,7 @@ def pending_memory(uid, *, firestore_client=None, include_claimed=False):
             if (
                 python_owns_finalization(row)
                 and not row.get('v3_process_pending')
+                and not _memory_waits(row, now)
                 and (include_claimed or not (isinstance(claimed, datetime) and claimed > now))
             ):
                 owed.append((snapshot.id, row.get('v3_memory_hash'), int(row.get('v3_memory_attempts') or 0)))
@@ -918,9 +927,10 @@ def claim_memory(uid, cid, *, firestore_client=None):
     The claim is the extraction's only lock on the conversation, so the summary of the same
     conversation never waits for it. ``row`` is the decoded conversation the claim read: what the
     extraction reads. ``CLAIMED``: another worker holds a live claim. None: nothing to do now, because
-    nothing is owed, or a summary rewrite is owed (the marker stays for that rewrite's settle), or the
-    row stopped qualifying or ran out of attempts, which drops the obligation. A deletion fence clears
-    the marker transactionally so the redrive sweep does not scan it forever.
+    nothing is owed, or a summary rewrite is owed (the marker stays for that rewrite's settle), or it
+    waits for a deleted line to go, or the row stopped qualifying or ran out of attempts, which drops
+    the obligation. A deletion fence clears the marker transactionally so the redrive sweep does not
+    scan it forever.
     """
     client = firestore_client or store.get_firestore_client()
     ref = store.user_conversations(client, uid).document(cid)
@@ -957,6 +967,8 @@ def claim_memory(uid, cid, *, firestore_client=None):
             tx.update(ref, _MEMORY_CLEARED)
             dropped.append('dropped_ineligible')
             return None
+        if _memory_waits(row, now):
+            return None
         if row.get('v3_memory_claim_until') and row['v3_memory_claim_until'] > now:
             return CLAIMED
         attempt = int(row.get('v3_memory_attempts') or 0) + 1
@@ -977,12 +989,14 @@ def claim_memory(uid, cid, *, firestore_client=None):
     return attempt, content_hash, store.decode_row(uid, snapshot)
 
 
-def finish_memory(uid, cid, attempt, content_hash, *, extracted, fenced=False, firestore_client=None):
+def finish_memory(uid, cid, attempt, content_hash, *, extracted, fenced=False, waiting=False, firestore_client=None):
     """Clear the obligation after an extraction, or release the claim after a failure.
 
     Fenced by the attempt number and the content hash: a summary that settled while the extraction ran
     armed the marker again (attempts back to zero, a new hash), and that newer obligation is left owed,
     so the memories always end up extracted from the text of the last settled summary.
+    ``waiting``: the row still stores a line the owner deleted. That is no failure of the extraction, so no
+    attempt counts, and the next one comes after ``MEMORY_WAIT``.
     Returns True when this call cleared the marker.
     """
     client = firestore_client or store.get_firestore_client()
@@ -1028,6 +1042,10 @@ def finish_memory(uid, cid, attempt, content_hash, *, extracted, fenced=False, f
         if extracted:
             tx.update(ref, _MEMORY_CLEARED)
             return True
+        if waiting:
+            until = datetime.now(timezone.utc) + MEMORY_WAIT
+            tx.update(ref, {'v3_memory_attempts': 0, 'v3_memory_claim_until': until})
+            return False
         tx.update(ref, {'v3_memory_claim_until': None})
         return False
 
