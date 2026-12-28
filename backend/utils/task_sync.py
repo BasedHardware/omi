@@ -1,5 +1,5 @@
 from datetime import date, datetime, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import httpx
 
@@ -33,7 +33,7 @@ _PROVIDER_NOT_SENT = frozenset(
 )
 
 
-def _still_sourced(uid: str, tasks: List[Optional[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+def _still_sourced(uid: str, tasks: Sequence[Optional[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     """The tasks that may still be sent. A failed check raises, so the export is tried again."""
     return visible_action_items(uid, [task for task in tasks if task is not None], include_evidence=True)
 
