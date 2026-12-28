@@ -157,6 +157,13 @@ class Account:
     def walked(self, walks):
         self.marker.update({f'{restarts.FIELD}.dev.walks': walks})
 
+    def hold(self):
+        legal_holds.place_legal_hold(self.uid, issuer='admin', firestore_client=self.client)
+
+    def engine(self, name, epoch=3):
+        owner = self.client.document(f'{NAMESPACE}_owners/{owner_key(self.uid)}')
+        owner.update({'batch_engine': name, 'batch_engine_epoch': epoch})
+
     def later(self, seconds=3600):
         """The reconciler's step, that long after the restore: every time on the marker moves back instead."""
         marker, past = self.marker.get().to_dict(), timedelta(seconds=seconds)
@@ -213,6 +220,17 @@ def account(request, monkeypatch):
     harness.close()
 
 
+def before_the_write(monkeypatch, change):
+    """``change`` comes between the last read about a unit and the unit's own transaction."""
+    read = backlog_release_checks.LiveFacts.input_refusal
+
+    def changed(facts, uri):
+        change()
+        return read(facts, uri)
+
+    monkeypatch.setattr(backlog_release_checks.LiveFacts, 'input_refusal', changed)
+
+
 def test_a_stopped_unit_goes_on_at_its_place_and_gets_one_text(account):
     unit = account.admit(14 * 86400.0)
     before = account.job(unit)
@@ -249,7 +267,8 @@ def test_request_and_restore_leave_the_privacy_generation_alone(account):
     assert row['generation'] == 0 and not row.get('blocked') and not row.get('purging')
 
 
-def test_the_reconciler_finishes_a_restart_that_never_started(account):
+def test_the_reconciler_finishes_a_restart_that_never_started(account, caplog):
+    caplog.set_level('INFO')
     unit = account.admit(3600.0)
     account.stop(unit)
     account.take_back()  # And the process is gone.
@@ -259,8 +278,10 @@ def test_the_reconciler_finishes_a_restart_that_never_started(account):
     deletion_restart.restart_due()
     assert account.job(unit)['state'] == 'retry'
     assert 'dev' in account.mark(), 'a vendor row may still be closed by a check that began before the restore'
+    assert caplog.text.count('outcome=pass restarted=1') == 1
     account.later()
     assert set(account.mark()) == {'prod'}, "the other stage's restart is not this one's to end"
+    assert caplog.text.count('event=deletion_restart') == 1, 'nothing to do is not worth a line'
 
 
 def test_a_pass_that_runs_out_of_time_goes_on_where_it_stopped(account):
@@ -276,6 +297,16 @@ def test_a_pass_that_runs_out_of_time_goes_on_where_it_stopped(account):
     assert [account.job(unit)['state'] for unit in units] == ['retry'] * 3
     account.later()
     assert 'dev' not in account.mark()
+
+
+def test_a_pass_goes_on_between_two_units_of_one_moment(account):
+    units = sorted([account.admit(3600.0), account.admit(3600.0, device='phone')])
+    account.stop(*units)
+    account.take_back()
+    account.run(clock=iter([time.time() + at for at in (0, 0, 0, 100, 100, 100)]).__next__, seconds=50)
+    assert [account.job(unit)['state'] for unit in units] == ['retry', 'privacy_blocked']
+    deletion_restart.restart_due()
+    assert [account.job(unit)['state'] for unit in units] == ['retry'] * 2
 
 
 @pytest.mark.parametrize('when', ['before the request', 'after the restore'])
@@ -341,14 +372,17 @@ def test_a_row_from_before_the_clock_field_proves_its_time_by_its_anchor(account
 def test_what_the_owner_ended_by_hand_or_another_rule_ended_is_not_touched(account):
     names = ('owner_cancelled', 'conversation_deleted', 'recording_privacy_changed', 'unknown')
     units = {name: account.admit(3600.0 + 600 * index) for index, name in enumerate(names)}
-    erased, cancelled = account.admit(7200.0), account.admit(7800.0)
+    erased, cancelled, silent = (account.admit(at) for at in (7200.0, 7800.0, 8400.0))
     account.stop(erased, cancelled)
     for name, unit in units.items():
-        account.change(unit, state='privacy_blocked', merge_pending=False, privacy_blocked_reason=name)
+        ended = {'state': 'privacy_blocked', 'merge_pending': False, 'privacy_blocked_reason': name}
+        account.change(unit, **ended, privacy_blocked_at=time.time())
+    account.change(silent, state='privacy_blocked', merge_pending=False)
     account.change(erased, audio_erased_at=time.time())
     account.change(cancelled, owner_cancelled_at=time.time())
-    before = {unit: account.job(unit) for unit in (*units.values(), erased, cancelled)}
-    account.restored()
+    before = {unit: account.job(unit) for unit in (*units.values(), silent, erased, cancelled)}
+    account.take_back()
+    assert account.run() == {}
     assert {unit: account.job(unit) for unit in before} == before
 
 
@@ -405,12 +439,12 @@ def test_nothing_under_a_legal_hold_is_touched_until_it_is_lifted(account):
     unit, vendor = account.admit(3600.0), account.admit(7200.0, vendor=True)
     account.stop(unit)
     account.outbox.sweep(now=time.time())
-    legal_holds.place_legal_hold(account.uid, issuer='admin', firestore_client=account.client)
+    account.hold()
     before = [account.job(unit), account.job(vendor), account.row(vendor)]
     account.restored()
     account.later()
     assert [account.job(unit), account.job(vendor), account.row(vendor)] == before
-    assert account.due() > deletion_restart.HOLD_SECONDS - 60
+    assert account.due() == pytest.approx(3600, abs=60)
     account.client.document(f'legal_holds/{account.uid}').update({'active': False})
     account.later(9000)
     assert account.job(unit)['state'] == 'retry' and account.row(vendor)['state'] == 'open'
@@ -421,17 +455,23 @@ def test_a_new_deletion_wins_over_the_restart(account, monkeypatch):
     account.stop(unit)
     account.take_back()
     before, mark = account.job(unit), account.mark()
-    read = backlog_release_checks.LiveFacts.input_refusal
-
-    def deleted_meanwhile(facts, uri):
-        account.request()  # Between the last read and the unit's own transaction.
-        return read(facts, uri)
-
-    monkeypatch.setattr(backlog_release_checks.LiveFacts, 'input_refusal', deleted_meanwhile)
+    before_the_write(monkeypatch, account.request)
     assert account.run() == {'deleted_again': 1}
     assert (account.job(unit), account.mark()) == (before, mark)
     assert account.run() == {}
     assert account.job(unit) == before and 'dev' not in account.mark()
+
+
+@pytest.mark.parametrize('change, outcome', [('hold', 'legal_hold'), ('engine', 'other_engine')])
+def test_a_hold_or_another_engine_after_the_last_read_is_seen_by_the_write(account, monkeypatch, change, outcome):
+    unit = account.admit(3600.0)
+    account.stop(unit)
+    account.take_back()
+    before = account.job(unit)
+    changes = {'hold': account.hold, 'engine': lambda: account.engine('go')}
+    before_the_write(monkeypatch, changes[change])
+    assert account.run() == {outcome: 1}
+    assert account.job(unit) == before
 
 
 def test_a_running_wipe_is_not_touched(account):
@@ -508,6 +548,29 @@ def test_a_call_under_way_during_a_short_deletion_still_brings_its_words(account
     assert vendor.settle(unit, 'call', time.time(), 'gs://synthetic/result', audio_seconds=30.0) == 'settled'
 
 
+def test_a_call_under_way_does_not_bring_back_what_may_not_go_on(account):
+    deleted, ended = account.admit(3600.0, vendor=True), account.admit(9000.0, vendor=True, trust='untrusted')
+    for unit in (deleted, ended):
+        assert ProviderSttStore(account.store).start(unit, 'call', time.time(), 'modulate')
+    account.request()
+    account.outbox.sweep(now=time.time())
+    assert account.store.quarantine_fenced(ended, time.time())
+    account.delete_by_hand('neighbour', started=account.now - 3605)
+    account.take_back()
+    assert account.run() == {'deletion': 1, 'undated': 1}
+    assert [account.job(unit)['state'] for unit in (deleted, ended)] == ['privacy_blocked'] * 2
+
+
+def test_a_vendor_unit_that_is_not_waiting_keeps_its_state(account):
+    unit = account.admit(3600.0, vendor=True)
+    account.change(unit, state='vendor_held')
+    before = account.job(unit)
+    account.request()
+    account.outbox.sweep(now=time.time())
+    account.restored()
+    assert account.row(unit)['state'] == 'open' and account.job(unit) == before
+
+
 def test_a_refused_vendor_unit_leaves_the_owners_merge(account):
     unit, free = account.admit(3600.0, vendor=True), account.admit(9000.0, vendor=True)
     account.request()
@@ -536,6 +599,14 @@ def test_a_unit_that_waited_for_allowance_is_judged_again(account):
     lease = next(lease for lease in queue.pull(time.time() + 2, limit=8) if lease.item.segment_id == unit)
     assert queue.defer(unit, lease.token, time.time() + 3, held_reason='allowance_exhausted', admission_refused=True)
     assert account.job(unit)['state'] == 'allowance_held'
+
+
+def test_an_allowance_that_was_given_is_not_asked_again(account):
+    unit, given = account.admit(3600.0), {'reason': 'unlimited', 'outcome': 'allowed', 'at': 1.0}
+    account.stop(unit)
+    account.change(unit, compute_decision=given)
+    account.restored()
+    assert account.job(unit)['state'] == 'retry' and account.job(unit)['compute_decision'] == given
 
 
 def test_an_old_unit_joins_the_class_of_its_age_and_a_fresh_one_keeps_its_own(account):
@@ -600,7 +671,7 @@ def test_units_that_cannot_be_judged_are_given_up_after_a_day_of_walks(account, 
     assert account.mark()['dev']['walks'] == 2, 'days in which nobody looked are not counted'
     account.walked(deletion_restart.WALKS - 2)
     account.later()
-    assert account.due() == pytest.approx(deletion_restart.RETRY_SECONDS, abs=60) and 'gave_up' not in caplog.text
+    assert account.due() == pytest.approx(900, abs=60) and 'gave_up' not in caplog.text
     account.later()
     assert 'dev' not in account.mark() and account.job(unit)['state'] == 'privacy_blocked'
     assert 'gave_up' in caplog.text
@@ -627,7 +698,7 @@ def test_only_a_whole_walk_counts(account):
     account.run(clock=iter([time.time() + at for at in (0, 0, 100, 100)]).__next__, seconds=50)
     mark = account.mark()['dev']
     assert mark['after']['segment_id'] == units[0] and mark['walks'] == 2
-    legal_holds.place_legal_hold(account.uid, issuer='admin', firestore_client=account.client)
+    account.hold()
     account.later()
     account.later()
     assert account.mark()['dev']['walks'] == 2 and account.due() > deletion_restart.HOLD_SECONDS - 60
@@ -671,8 +742,7 @@ def test_a_unit_only_python_merges_waits_while_its_account_is_with_the_other_eng
     account.change(native, record_lane_owner='batch_live_v1', **{'projection_binding.record_origin': True})
     account.stop(unit, native, account.admit(12000.0, trust='untrusted'))
     account.outbox.sweep(now=time.time())
-    owner = account.client.document(f'{NAMESPACE}_owners/{owner_key(account.uid)}')
-    owner.update({'batch_engine': engine, 'batch_engine_epoch': 3})
+    account.engine(engine)
     before = account.job(unit)
     account.take_back()
     account.storage.asked.clear()
@@ -684,7 +754,8 @@ def test_a_unit_only_python_merges_waits_while_its_account_is_with_the_other_eng
     account.later(3 * 86400)
     account.later(3 * 86400)
     assert account.job(unit) == before and account.due() > deletion_restart.HOLD_SECONDS - 60
-    owner.update({'batch_engine': 'python', 'batch_engine_epoch': 4})
+    assert account.mark()['dev']['walks'] == deletion_restart.WALKS, 'waiting uses up no walk'
+    account.engine('python', 4)
     account.later()
     assert account.job(unit)['state'] == 'retry'
 
@@ -692,8 +763,7 @@ def test_a_unit_only_python_merges_waits_while_its_account_is_with_the_other_eng
 def test_a_long_list_that_waits_for_the_other_engine_is_walked_once_an_hour(account):
     waiting, last = account.admit(7200.0), account.admit(3600.0, trust='untrusted')
     account.stop(waiting, last)
-    owner = account.client.document(f'{NAMESPACE}_owners/{owner_key(account.uid)}')
-    owner.update({'batch_engine': 'go', 'batch_engine_epoch': 3})
+    account.engine('go')
     account.take_back()
     assert account.run(clock=iter([time.time() + at for at in (0, 0, 100, 100)]).__next__, seconds=50) == {
         'other_engine': 1
@@ -720,7 +790,22 @@ def test_an_account_whose_pass_fails_is_put_off_and_keeps_its_place(account):
     assert account.job(unit)['state'] == 'retry'
 
 
-def test_one_failed_read_stops_neither_the_other_units_nor_the_other_accounts(account, monkeypatch):
+def test_each_account_is_judged_by_its_own_engine(account):
+    other = Account(account.client, account.storage, account.wakes)
+    try:
+        moved, stays = account.admit(3600.0), other.admit(3600.0)
+        account.stop(moved)
+        other.stop(stays)
+        account.engine('go')
+        account.take_back()
+        other.take_back()
+        deletion_restart._restart([account.uid, other.uid], account.client, 'dev')
+        assert (account.job(moved)['state'], other.job(stays)['state']) == ('privacy_blocked', 'retry')
+    finally:
+        other.close()
+
+
+def test_one_failed_read_stops_neither_the_other_units_nor_the_other_accounts(account, monkeypatch, caplog):
     broken, fine = account.admit(7200.0), account.admit(3600.0)
     account.stop(broken, fine)
     read = backlog_release_checks.LiveFacts.deletions
@@ -734,6 +819,7 @@ def test_one_failed_read_stops_neither_the_other_units_nor_the_other_accounts(ac
     account.take_back()
     assert account.run() == {'later': 1, 'restarted': 1}
     assert (account.job(broken)['state'], account.job(fine)['state']) == ('privacy_blocked', 'retry')
+    assert 'outcome=unit_error exception_type=TimeoutError' in caplog.text
 
     unreadable = account.client.document(f'account_deletions/{account.uid}-other')
     unreadable.set({'wipe_status': 'cancelled', restarts.FIELD: {'dev': {'due_at': datetime.now(timezone.utc)}}})
@@ -864,13 +950,7 @@ def test_a_unit_that_changed_after_it_was_read_is_left_to_that_change(account, m
     unit = account.admit(3600.0)
     account.stop(unit)
     account.take_back()
-    read = backlog_release_checks.LiveFacts.input_refusal
-
-    def cancelled_meanwhile(facts, uri):
-        account.change(unit, owner_cancelled_at=1.0)
-        return read(facts, uri)
-
-    monkeypatch.setattr(backlog_release_checks.LiveFacts, 'input_refusal', cancelled_meanwhile)
+    before_the_write(monkeypatch, lambda: account.change(unit, owner_cancelled_at=1.0))
     before = account.job(unit)
     assert account.run() == {}
     assert account.job(unit) == {**before, 'owner_cancelled_at': 1.0}

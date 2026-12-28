@@ -31,8 +31,9 @@ from typing import Any
 from config.record_drain import capture_age_priority
 from database import batch_pipeline_deletion_restart as restarts
 from database._client import get_data_plane_firestore_client
-from database.batch_engine_pin import is_reserved_recording, read_pin
+from database.batch_engine_pin import read_pin
 from database.batch_pipeline_allowance_hold import restore_retry
+from database.batch_pipeline_policy import is_reserved_recording
 from database.batch_pipeline_privacy import STRUCTURAL_REASONS, BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_recovery import PROVIDER_STATES

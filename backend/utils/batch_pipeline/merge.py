@@ -25,7 +25,8 @@ from config.policy.kill_switches import kill_switch
 from config.record_drain import capture_age_priority
 from config.record_latency import record_fresh_merge_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
-from database.batch_engine_pin import is_reserved_recording, read_pin
+from database.batch_engine_pin import read_pin
+from database.batch_pipeline_policy import is_reserved_recording
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_outbox import arm as arm_projection
 from database.batch_pipeline_store import Store

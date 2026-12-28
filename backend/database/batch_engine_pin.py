@@ -81,17 +81,6 @@ def read_pin(owner: Mapping) -> EnginePin:
     return EnginePin(engine, epoch)
 
 
-def is_reserved_recording(job: Mapping) -> bool:
-    """All that an account moved to the Go engine still commits in Python."""
-    binding = job.get('projection_binding') or {}
-    return (
-        binding.get('native_record') is True
-        and binding.get('record_origin') is True
-        and job.get('record_lane_owner') in ('batch_live_v1', 'batch_sync_v1')
-        and binding.get('target_conversation_id') == job.get('conversation_id')
-    )
-
-
 def require_python_admission(
     owner: Mapping, *, reserved_recording: bool = False, handles_external_handback: bool = False
 ) -> None:

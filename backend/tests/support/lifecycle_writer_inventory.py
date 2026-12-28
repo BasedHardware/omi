@@ -1161,13 +1161,13 @@ FIELD_SITES = {
     ],
     # Where a pass over an account's stopped units ran out of time, and the restart of one unit.
     'database/batch_pipeline_deletion_restart.py': [
-        ('move', 'state', 'after[0]', ('capture_at', 'segment_id', 'state')),
+        ('move', 'state', 'state', ('capture_at', 'segment_id', 'state')),
     ],
     'utils/batch_pipeline/deletion_restart.py': [
         (
             'OwnerRestart._to_vendor',
             'state',
-            "'provider_running' if under_way else PENDING",
+            "'provider_running' if _call_under_way(job) else PENDING",
             ('merge_pending', 'state'),
         ),
         (

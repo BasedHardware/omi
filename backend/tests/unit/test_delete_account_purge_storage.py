@@ -59,6 +59,8 @@ def users_service():
         "services.users.account_deletion_recheck": AutoMockModule("services.users.account_deletion_recheck"),
         "services.users.agent_vm_account_cleanup": AutoMockModule("services.users.agent_vm_account_cleanup"),
         "utils": _pkg("utils"),
+        "utils.batch_pipeline": _pkg("utils.batch_pipeline"),
+        "utils.batch_pipeline.deletion_restart": AutoMockModule("utils.batch_pipeline.deletion_restart"),
         "utils.sync": _pkg("utils.sync"),
         "utils.sync.cap_hold": AutoMockModule("utils.sync.cap_hold"),
         "utils.cloud_tasks": AutoMockModule("utils.cloud_tasks"),
