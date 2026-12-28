@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import fakeredis
 import pytest
-from google.cloud.firestore import DELETE_FIELD
+from google.cloud.firestore import DELETE_FIELD, DocumentReference
 
 from config.policy import BatchUnitPolicy
 from database import _client, account_deletion_grace, fsr_read_cache, legal_holds
@@ -355,7 +355,7 @@ def test_a_unit_that_does_not_say_when_it_was_recorded_stays_closed(account):
 
 
 def test_a_row_from_before_the_clock_field_proves_its_time_by_its_anchor(account):
-    recorded, reset, named, guessed = units = [account.admit(600.0 * index) for index in range(1, 5)]
+    recorded, reset, named, guessed, silent = units = [account.admit(600.0 * index) for index in range(1, 6)]
     account.stop(*units)
     anchor = lambda at: chunk_identity(account.uid, 'omi', 'pendant', False, at)
     old = {'capture_clock_reset': DELETE_FIELD}
@@ -363,11 +363,11 @@ def test_a_row_from_before_the_clock_field_proves_its_time_by_its_anchor(account
     account.change(reset, conversation_id=anchor(788918400.0), **old)
     account.change(named, conversation_id='talk', **old)
     # The phone's own guess of the time stood in the file name, and intake did not say so yet.
-    before = deletion_restart.GUESSES_MARKED_SINCE - 1
-    account.change(guessed, conversation_id=anchor(account.job(guessed)['capture_at']), enqueued_at=before, **old)
+    for unit, queued in ((guessed, 1796083199.0), (silent, None)):  # The last second of November 2026, or not known.
+        account.change(unit, conversation_id=anchor(account.job(unit)['capture_at']), enqueued_at=queued, **old)
     account.take_back()
-    assert account.run() == {'restarted': 1, 'undated': 3}
-    assert [account.job(unit)['state'] for unit in units] == ['retry', *['privacy_blocked'] * 3]
+    assert account.run() == {'restarted': 1, 'undated': 4}
+    assert [account.job(unit)['state'] for unit in units] == ['retry', *['privacy_blocked'] * 4]
     # A recording's own pieces never got their time from the server.
     assert not deletion_restart._undated({'projection_binding': {'native_record': True}})
 
@@ -475,6 +475,36 @@ def test_a_hold_or_another_engine_after_the_last_read_is_seen_by_the_write(accou
     before_the_write(monkeypatch, changes[change])
     assert account.run() == {outcome: 1}
     assert account.job(unit) == before
+
+
+def test_a_unit_that_another_pass_gave_to_a_worker_stays_with_it(account, monkeypatch):
+    unit = account.admit(3600.0)
+    account.stop(unit)
+    account.take_back()
+    taken = {'state': 'leased', 'merge_pending': True, 'token': 'worker', 'lease_until': account.now + 900.0}
+    gone = {'privacy_blocked_at': DELETE_FIELD, 'privacy_blocked_reason': DELETE_FIELD}
+    before_the_write(monkeypatch, lambda: account.change(unit, **taken, **gone))
+    assert account.run() == {}
+    job = account.job(unit)
+    assert {name: job[name] for name in taken} == taken
+
+
+def test_the_hold_and_the_vendor_row_are_read_in_the_transaction_that_writes(account, monkeypatch):
+    unit = account.admit(3600.0, vendor=True)
+    account.request()
+    account.outbox.sweep(now=time.time())
+    account.delete_by_hand('talk', started=account.now - 3600.0)
+    account.take_back()
+    read, last = DocumentReference.get, {}
+
+    def spied(reference, *args, transaction=None, **kwargs):
+        last[reference.parent.id] = transaction is not None
+        return read(reference, *args, transaction=transaction, **kwargs)
+
+    monkeypatch.setattr(DocumentReference, 'get', spied)
+    assert account.run() == {'deletion': 1}
+    assert last['legal_holds'] and last[f'{NAMESPACE}_provider_stt_outbox']
+    assert account.job(unit)['state'] == 'privacy_blocked'
 
 
 def test_a_running_wipe_is_not_touched(account):
