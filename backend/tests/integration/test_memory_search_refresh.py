@@ -581,7 +581,7 @@ def test_recovery_before_ordinary_limit(db):
     db.document(f"{job.NOTES}/gone").set(dict(attempt="first", sent=PAST))
     index.entries["gone"] = {"late": {}}
     result = job.Run(db, index).run(True)
-    assert result["budget"] == 1 and result["success"] == 1
+    assert result["budget"] == result["success"] == 1 and result["notes"] == 0
     assert not index.entries["gone"] and UID not in index.entries
 
 
@@ -933,8 +933,10 @@ def test_measured_totals(db):
     assert result["success"] == result["index_equal"] == result["accounts"] == 1
     assert result["scanned"] == 2 and result["sent"] == result["removed"] == 1
     assert result["retired_upsert"] == result["retired_delete"] == result["retired_barrier"] == 1
-    assert result["reads"] == 20 and result["writes"] == 6 and result["deletes"] == 3 and result["requests"] == 4
-    assert result["used_usd"] == (20 * 3 + 6 * 9 + 3 + 40) / job.DOLLAR
+    # The capped count fits the admission reservation. Count admission, release, two marks and one delivered row.
+    assert result["control_writes"] == 1
+    assert result["reads"] == 20 and result["writes"] == 5 and result["deletes"] == 3 and result["requests"] == 4
+    assert result["used_usd"] == (20 * 3 + 5 * 9 + 3 + 40) / job.DOLLAR
     assert result["reserved_usd"] == db.document(job.CONTROL).get().get("backlog.total") / job.DOLLAR
     assert result["used_usd_per_memory"] == result["used_usd"]
     assert result["reserved_usd"] > result["used_usd"] and result["skipped"] == result["provider_errors"] == 0
@@ -1000,7 +1002,7 @@ def test_sample_confirmation(db):
     assert result["success"] == 1 and result["index_equal"] == 0
 
 
-def test_sample_skips(db):
+def test_sample_skips(db, fast_clock):
     seed(db, "a").collection("memory_outbox").document("evt-1").update({"status": "processing"})
     seed(db, "b")
     seed(db, "c")
@@ -1012,7 +1014,8 @@ def test_sample_skips(db):
     result = job.Run(db, broken).run(True, sample=3)
     assert result["accounts"] == result["skipped"] == 3
     assert result["pending_recovery"] == result["no_eligible_rows"] == result["provider_errors"] == 1
-    assert result["ConnectionError"] == 1 and not result.get("success")
+    assert result["ConnectionError"] == result["partial"] == 1 and not result.get("success")
+    assert fast_clock.sleeps == [0.25]
 
 
 def invoke_cli(monkeypatch, *flags):
@@ -1134,6 +1137,54 @@ def test_note_expiry_and_counts(db):
     db.document(f"{job.NOTES}/young").update(dict(sent=PAST))
     result = job.Run(db, index).run()
     assert result["notes"] == result["ready"] == result["too_young"] == 0
+
+
+def test_final_inventory_after_work_deadline(db, fast_clock):
+    seed(db)
+    fast_clock.now = time.monotonic()
+    index = Index(db)
+    run = job.Run(db, index)
+    deadline = run.deadline
+    fast_clock.sleep = lambda delay: setattr(fast_clock, "now", deadline)
+    result = run.run(True)
+    assert result["time"] == result["notes"] == result["too_young"] == 1
+    assert index.calls == ["send"] and run.deadline == deadline
+
+
+def test_late_provider_cannot_start_inventory(db, fast_clock):
+    seed(db)
+    fast_clock.now = time.monotonic()
+    index = Index(db)
+    index.hook = lambda action: setattr(fast_clock, "now", fast_clock.now + 1320)
+    result = job.Run(db, index).run(True)
+    assert result["slow_provider"] == result["notes_unknown"] == result["release_failed"] == 1
+    assert index.calls == ["send"] and "notes" not in result
+
+
+def test_inventory_respects_midnight(db, fast_clock, monkeypatch):
+    seed(db)
+    fast_clock.now = time.monotonic()
+    index = Index(db)
+    run = job.Run(db, index)
+    stamp = datetime(2026, 1, 1, 23, 59, tzinfo=timezone.utc)
+    snapshot = SimpleNamespace(read_time=stamp, update_time=None, to_dict=dict)
+    monkeypatch.setattr(run.control, "get", lambda **kw: snapshot)
+    fast_clock.sleep = lambda delay: setattr(fast_clock, "now", fast_clock.now + 45)
+    result = run.run(True)
+    assert result["time"] == result["notes_unknown"] == 1
+    assert index.calls == ["send"] and "notes" not in result
+
+
+def test_failed_count_reservation(db):
+    run = job.Run(db, preview=True)
+    run.discovering = True
+
+    def lost_reply(limit):
+        raise ConnectionError
+
+    with pytest.raises(ConnectionError):
+        run.count(SimpleNamespace(limit=lost_reply))
+    assert 0 < run.stats["reads"] <= 1000
 
 
 def test_discovery_deadline(db, fast_clock):

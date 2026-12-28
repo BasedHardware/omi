@@ -154,7 +154,7 @@ class Run:
     def count(self, query, model=False):
         reserve = self.limit - self.stats["reads"] if self.limit else MAX_ITEMS // 1000 + 1
         if self.discovering and reserve > 1:
-            reserve //= 2  # Leave room for a lost reply.
+            reserve = min(1000, reserve // 2)  # Lose at most 1% of discovery reads on a failed count.
         if model and not reserve:
             self.stats["assumed_rows"] += 1
             return 1
@@ -421,13 +421,16 @@ class Run:
             if self.preview:
                 self.work(False, sample)
             else:
+                before_read = time.monotonic()
                 snap = self.control.get(**RPC)
                 data = snap.to_dict() or {}
                 if data.get("until", snap.read_time) > snap.read_time:
                     raise Stop("busy")
                 today = snap.read_time.date().isoformat()
                 midnight = snap.read_time.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
-                self.deadline = min(self.deadline, time.monotonic() + (midnight - snap.read_time).total_seconds() - 15)
+                # Leave room for a reservation, page and lease release (five seconds each).
+                lease_end = before_read + min(22 * 60, (midnight - snap.read_time).total_seconds())
+                self.deadline = min(self.deadline, lease_end - 15)
                 self.state = data.get(self.mode, dict(total=0))
                 if self.state.get("day") != today:
                     self.state.update(day=today, daily=0, reads=0)
@@ -440,6 +443,8 @@ class Run:
                 try:
                     self.work(enabled, sample)
                 finally:
+                    work_end = self.deadline
+                    self.deadline = min(lease_end - 15, time.monotonic() + 30)
                     try:
                         notes = [self.ready(n) for n in self.scan(self.notes)]
                         self.stats.update(notes=len(notes), ready=sum(notes), too_young=notes.count(False))
@@ -447,7 +452,11 @@ class Run:
                         self.stats["notes_unknown"] = 1
                         if isinstance(exc, Exception):
                             self.stats[type(exc).__name__] += 1
+                    finally:
+                        self.deadline = work_end
                     try:
+                        if time.monotonic() >= lease_end - 5:
+                            raise TimeoutError
                         self.control.update(dict(until=SERVER_TIMESTAMP), LastUpdateOption(self.version), **RPC)
                     except Exception:
                         self.stats["release_failed"] += 1
