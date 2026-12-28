@@ -132,7 +132,8 @@ type Notice struct {
 	// With Refused (E2EE), outstanding work ends and its audio goes. A deletion grace
 	// period also refuses work, but can restore the outstanding chunks. Without Refused
 	// (cloud sync off), new uploads are refused, accepted ones are still transcribed and
-	// published, and each recording's audio goes once it is transcribed.
+	// published, and their audio waits in staging until its normal expiry. Only audio that
+	// arrived after the switch goes once it is transcribed.
 	PurgeStaging bool
 }
 
@@ -194,10 +195,10 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 	})
 }
 
-// purgeTranscribedSQL schedules the audio that an owner with cloud sync off no longer needs. The
-// settlement of a later chunk schedules its own.
+// purgeTranscribedSQL schedules the transcribed audio that arrived after its owner turned cloud sync
+// off. The settlement of a later chunk schedules its own.
 const purgeTranscribedSQL = `UPDATE session_chunks c SET staging_purge_at=statement_timestamp()
-	FROM session_owner_privacy o WHERE o.uid=$1 AND o.purge_staging AND NOT o.refused AND c.uid=o.uid
+	FROM session_owner_privacy o WHERE o.uid=$1 AND NOT o.refused AND ` + pg.SessionAudioErased + ` AND c.uid=o.uid
 	  AND c.state='complete' AND c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL`
 
 // liftDuties drops the cleanup that only a refusal or a deletion owed.

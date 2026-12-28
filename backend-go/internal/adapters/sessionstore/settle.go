@@ -125,7 +125,10 @@ const matchingSettlement = `state=$4 AND
     (CASE WHEN $5 THEN result IS NOT NULL AND result_revision >= 1
           ELSE result IS NULL AND (result_revision IS NULL OR kind='native_record') AND speech_seconds=0 END)`
 
-// keepNoAudio is true for a chunk whose audio must go once it is transcribed: its owner has cloud sync off.
+// erasesAudio is true for a chunk whose audio must go once it is transcribed.
+const erasesAudio = `(c.object_uri IS NOT NULL AND EXISTS (SELECT FROM session_owner_privacy o WHERE o.uid=c.uid AND ` + pg.SessionAudioErased + `))`
+
+// keepNoAudio is true while the owner's settings add no audio. Such a chunk gets no extra vendor try.
 const keepNoAudio = `(c.object_uri IS NOT NULL AND EXISTS (SELECT FROM session_owner_privacy o WHERE o.uid=c.uid AND o.purge_staging))`
 
 const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
@@ -134,7 +137,7 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 			WHEN $9<>'' THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('failure_reason',$9::text)
 			|| CASE WHEN $10 AND ` + secondError + ` THEN '{"second_error_due":true}'::jsonb ELSE '{}'::jsonb END ELSE metadata END,
         lease_until=NULL,settled_at=clock_timestamp(),
-		staging_purge_at=CASE WHEN $4='complete' AND ` + keepNoAudio + ` THEN statement_timestamp() ELSE c.staging_purge_at END
+		staging_purge_at=CASE WHEN $4='complete' AND ` + erasesAudio + ` THEN statement_timestamp() ELSE c.staging_purge_at END
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
 		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk + `,
