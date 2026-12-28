@@ -243,7 +243,7 @@ func recordSpeech(ctx context.Context, tx pgx.Tx, uid, period string, seconds fl
 // settled for the owner, in all, in the fresh lane and under the monthly claim.
 // Erasing the owner removes it, so it can fall.
 func (s *Store) OwnerSpeech(ctx context.Context, uid string) (all, fresh, metered map[string]float64, err error) {
-	if resolveErr := s.resolveSpeech(ctx, uid); resolveErr != nil {
+	if resolveErr := s.resolveSpeech(ctx, uid, heldReleaseTime, &recordingLook{limit: recordedReads}); resolveErr != nil {
 		// A later publish retries. Always return the committed receipts.
 		if s.observeReleaseFailed != nil {
 			s.observeReleaseFailed()

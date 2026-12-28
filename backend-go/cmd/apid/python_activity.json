@@ -38,6 +38,7 @@
 {"method": "POST", "path": "/v1/auth/callback/apple", "python": "served", "records": null}
 {"method": "POST", "path": "/v1/auth/local-dev/custom-token", "python": "served", "records": null}
 {"method": "POST", "path": "/v1/auth/token", "python": "served", "records": null}
+{"method": "POST", "path": "/v1/candidates/{candidate_id}/accept", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/candidates", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/candidates/from-conversation", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v2/messages", "python": "served", "records": "get_current_user_uid"}
@@ -237,6 +238,7 @@
 {"method": "GET", "path": "/v1/users/people/{person_id}/voice-matches", "python": "served", "records": "get_current_user_uid"}
 {"method": "PATCH", "path": "/v1/users/voice-profile-settings", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v3/speech-profile/stt-availability", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/staged-tasks/promote", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/candidates", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/candidates/control", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/candidates/{candidate_id}", "python": "served", "records": "get_current_user_uid"}

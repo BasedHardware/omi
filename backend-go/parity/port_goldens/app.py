@@ -416,6 +416,19 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
             omi_flags.snapshot = lambda: omi_flags.Snapshot(1, {key: rule})
             omi_flags.snapshot_age_seconds = lambda: 0.0
 
+        if edit := (given.get('env') or {}).get('PARITY_TASK_EDIT'):
+            from .task_edits import install
+
+            install(edit)
+
+        if any(row['lane'] == 'reminder.fcm' for row in stub.rows):
+            from firebase_admin import _http_client, messaging
+            from google.auth.credentials import AnonymousCredentials
+
+            service = messaging._get_messaging_service(None)
+            service._fcm_url = stub.url + '/v1/projects/demo-tasks/messages:send'
+            service._client = _http_client.JsonHttpClient(credential=AnonymousCredentials())
+
         if (
             unit in ('memory-list', 'convwrite') and ['Authorization', 'Bearer synthetic-owner'] in when['headers']
         ) or (
@@ -514,6 +527,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
             emitted = {field: finish() for field, finish in finishers.items()}
         finished = time.time()
         after = emulator.dump()
+        if stub.calls and all(call['lane'] == 'reminder.fcm' for call in stub.calls):
+            stub.calls.sort(key=lambda call: call['body_sha256'])
     finally:
         stub.close()
 

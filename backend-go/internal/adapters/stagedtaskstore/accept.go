@@ -11,14 +11,16 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/stagedtasks"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 type promotionWrite struct {
-	tx  *docstore.Tx
-	uid string
-	gen int64
-	now time.Time
+	reminder bool
+	tx       *docstore.Tx
+	uid      string
+	gen      int64
+	now      time.Time
 }
 
 func (w *promotionWrite) id(prefix, key string) string {
@@ -69,32 +71,50 @@ func (p Promoter) writeCurrent(ctx context.Context, c apix.Call, fn func(*promot
 
 const outbox = "candidate_integration_outbox"
 
-func (p Promoter) accept(ctx context.Context, c apix.Call, gen int64, candidate document) (document, error) {
+func (p Promoter) accept(ctx context.Context, c apix.Call, gen int64, candidate document) (string, error) {
 	id := stringField(candidate, "candidate_id")
 	taskID := stringField(candidate, "result_task_id")
 	if candidate["status"] == "pending" {
 		if err := p.checkLinks(ctx, c, candidate); err != nil {
-			return nil, err
+			return "", err
 		}
-		finish := p.beginCandidateWrite(ctx, c.Tenant())
-		release := p.Items.Begin(ctx, c.Tenant())
-		err := p.write(ctx, c, gen, func(w *promotionWrite) error {
+		if err := c.Err(); err != nil {
+			return "", err
+		}
+		commit, cancel := pg.Cleanup(ctx, 10*time.Second)
+		defer cancel()
+		finish := p.beginCandidateWrite(commit, c.Tenant())
+		release := p.Items.Begin(commit, c.Tenant())
+		attempt := versionToken()
+		var staged string
+		err := p.write(commit, apix.AccountingCall(commit, c), gen, func(w *promotionWrite) error {
 			var e error
 			taskID, e = w.resolve(id)
-			return e
+			if e != nil || !w.reminder || p.Sender == nil {
+				return e
+			}
+			staged = taskID
+			return w.markReminder(id, taskID, attempt)
 		})
-		release(ctx, err == nil)
+		if err != nil && staged != "" && p.committedReminder(ctx, c, gen, id, attempt) {
+			taskID, err = staged, nil
+		}
+		release(commit, err == nil)
 		finish()
 		if err != nil {
-			return nil, err
+			return "", err
 		}
-		if err = p.finishLocal(ctx, c, gen, id); err != nil {
-			return nil, err
+		if err = p.afterDecision(ctx, c, gen, id, taskID, true); err != nil {
+			return "", err
 		}
 	}
 	if taskID == "" {
-		return nil, failure(409, "Accepted staged Candidate has no task")
+		return "", failure(409, "Accepted staged Candidate has no task")
 	}
+	return taskID, nil
+}
+
+func (p Promoter) readPromoted(ctx context.Context, c apix.Call, taskID, id string) (document, error) {
 	var task document
 	err := p.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
 		found, e := tx.Get([]string{"action_items", taskID}, &task)
@@ -182,6 +202,7 @@ func (w *promotionWrite) createAcceptedTask(raw, d document, summary *summaryLin
 	if err = w.set("candidates", id, raw); err != nil {
 		return "", err
 	}
+	w.reminder = true
 	return taskID, w.set(outbox, id, queue)
 }
 
@@ -229,7 +250,11 @@ func (p Promoter) checkLinks(ctx context.Context, c apix.Call, d document) error
 		return nil
 	}
 	return p.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
-		err := links(d).check(tx)
+		err := links(d).check(func(parts ...string) (document, error) {
+			var row document
+			_, e := tx.Get(parts, &row)
+			return row, e
+		})
 		if _, ok := errors.AsType[stagedtasks.ResolutionConflictError](err); ok {
 			return &apix.Error{Status: 500, Reason: "promotion_failed", Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
 		}
@@ -287,10 +312,7 @@ func (w *promotionWrite) checkLink(l taskLinks, key string, linked document, end
 
 // Leave configured providers to the existing integration sweeper.
 func (p Promoter) finishLocal(ctx context.Context, c apix.Call, gen int64, id string) error {
-	token := versionToken()
-	claimed := false
-	err := p.write(ctx, c, gen, func(w *promotionWrite) error {
-		claimed = false
+	return p.write(ctx, c, gen, func(w *promotionWrite) error {
 		row, e := w.get(outbox, id)
 		if e != nil || row["status"] != "pending" || row["account_generation"] != gen {
 			return e
@@ -303,18 +325,9 @@ func (p Promoter) finishLocal(ctx context.Context, c apix.Call, gen int64, id st
 		if e != nil || configured {
 			return e
 		}
-		maps.Copy(row, document{"status": "processing", "attempt_count": 1, "lease_token": token, "claimed_at": w.now, "updated_at": w.now, "provider_attempt_outcome": "not_sent", "external_task_id": nil})
-		claimed = true
-		return w.set(outbox, id, row)
-	})
-	if err != nil || !claimed {
-		return err
-	}
-	return p.write(ctx, c, gen, func(w *promotionWrite) error {
-		row, e := w.get(outbox, id)
-		if e != nil || row["lease_token"] != token || row["status"] != "processing" {
-			return e
-		}
+		// Local dispatch has no provider IO. Settle the pending row in the
+		// same transaction as its claim and task visibility check.
+		maps.Copy(row, document{"attempt_count": 1, "claimed_at": w.now, "updated_at": w.now, "provider_attempt_outcome": "not_sent", "external_task_id": nil})
 		task, e := w.get("action_items", stringField(row, "task_id"))
 		if e != nil {
 			return e

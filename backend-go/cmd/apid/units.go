@@ -324,6 +324,9 @@ func (b *batch) frames() (apix.Unit, error) {
 }
 
 func (b *batch) workIntents() (apix.Unit, error) {
+	if err := b.requireTaskIndexOff(); err != nil {
+		return apix.Unit{}, err
+	}
 	return workstreams.IntentUnit(workstreamstore.Intents{Store: workstreamstore.New(b.docs, clock.System{}, nil), Items: b.itemStore().Invalidator()}), nil
 }
 
