@@ -4183,8 +4183,6 @@ async def _browse_speaker_conversations(
         )
         if not browse_results['items'] and scan_error is not None:
             raise scan_error
-        if not browse_results['items'] and budget.exhaustion_reason == 'deadline':
-            raise ListReadBudgetExhausted('deadline')
         browse_results['items'] = await _recover_search_hits(browse_results['items'], budget, read, recovery.heal)
         if budget.truncated and not browse_results['items']:
             browse_results['total_pages'] = browse_page
@@ -4229,7 +4227,9 @@ async def search_conversations_endpoint(
         marker_error = isinstance(exc, ConversationMarkersUnavailable)
         if marker_error:
             read.stage = 'marker_verification'
-        if read.has_candidates and (not marker_error or exc.budget_or_timeout):
+        # A speaker scan can spend its whole budget before the first match.
+        # Its verified prefix is then empty, just like a cleanly truncated scan.
+        if read.stage == 'speaker_browse' or (read.has_candidates and (not marker_error or exc.budget_or_timeout)):
             # The worker may still be verifying markers. Neither index hits nor
             # raw snapshots from an interrupted batch are safe to return.
             current, per_page = clamp_conversation_search_pagination(search_request.page, search_request.per_page)
