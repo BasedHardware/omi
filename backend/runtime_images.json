@@ -1696,6 +1696,7 @@
         "google.rpc.status_pb2",
         "google_crc32c",
         "grpc",
+        "grpc._channel",
         "httpx",
         "jsonschema",
         "jsonschema.ValidationError",
