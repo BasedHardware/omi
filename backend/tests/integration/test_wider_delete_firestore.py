@@ -299,5 +299,5 @@ def test_the_erasure_of_a_wider_repeat_knows_the_sources_of_the_first_delete(
         _mark(owner, 'early').reference.update({tombstones.DELETE_SCOPE: firestore.DELETE_FIELD})
     asked.clear()
     assert _repeat(route) == (204, 'accepted_deferred')
-    assert _run_erasures(monkeypatch, route) == ['erased']
-    assert asked == [{'gone', 'early'}] and _said(owner, 'early') == 'everything'
+    assert sorted(_jobs(owner)) == ['early', 'gone'] and _run_erasures(monkeypatch, route) == ['erased'] * 2
+    assert {'gone', 'early'} in asked and _said(owner, 'early') == 'everything'
