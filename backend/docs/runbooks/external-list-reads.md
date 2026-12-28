@@ -178,6 +178,23 @@ Physical-read parity and savings fixtures: `tests/unit/test_dev_memory_read_wind
 They cover mixed canonical/legacy rows, missing timestamps, tied timestamps, suppression,
 sparse categories, deep offsets, request isolation, and budget exhaustion.
 
+## Deep Developer memory offsets
+
+`OMI_DEV_MEMORY_DEEP_PAGING_ENABLED` defaults on. Set it to `false` to restore the previous
+status queries and retryable response when source verification runs out of budget before
+the first result. This switch affects only Developer memory lists.
+
+With `canonical_statuses_dedupe` on, a lookup of at least 1,000 historical IDs reads
+only `status` and `suppression` from each owner collection. Each probe stops one row
+past the number of 30-ID queries it replaces. A full probe cannot establish absence,
+so the reader checks the requested keys in batches of 500. A dense collection can
+bill more missing-document reads. Item status still wins over historical overrides.
+
+For windows reaching 1,000 rows, list budget exhaustion during source verification
+returns only verified rows with `X-Omi-List-Truncated: true` and `X-Omi-Has-More: true`.
+An empty truncated page has no next offset. Independent marker failures before the
+first result still return a retryable 503.
+
 ## One injectable API document-limit resolver
 
 `utils.other.list_budget.resolve_list_read_max_documents(owner_uid=..., context=...)` is the single
