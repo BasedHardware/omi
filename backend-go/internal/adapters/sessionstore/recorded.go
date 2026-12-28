@@ -173,7 +173,7 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 					"sync_merged_from", "smart_merge", "external_data.merge_metadata", "audio_files", "record_audio_closed",
 					"record_upload_sessions", "record_upload_failed", "record_audio_partial", "record_transcription_empty",
 					"retained_without_transcription_at", "status", "deleted", "discarded", "record_lane_owner", "finished_at",
-					"server_batch_audio_received", "server_batch_audio_end"},
+					"server_batch_audio_received", "server_batch_audio_closed", "server_batch_audio_end"},
 				Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
 				Orders:  []docstore.ScanOrder{{Field: "started_at"}},
 			}, func(row docstore.ScanRow) (bool, error) {
@@ -236,11 +236,12 @@ func waitingAudio(row docstore.ScanRow) (span, bool) {
 	return at, true
 }
 
-// hasSound reports any sign of stored sound. A recording made from uploads has no live flag, and a
-// seal counts whatever the flag says.
+// hasSound reports any sign of stored sound. A recording made from uploads has no live flag, so a
+// seal counts too, unless the live archive closed without receiving any.
 func hasSound(f map[string]any) bool {
 	sealed, _ := epoch(f["record_sealed_at"])
-	return f["server_batch_audio_received"] == true || sealed > 0 || len(as[[]any](f["audio_files"])) > 0 || len(as[map[string]any](f["record_upload_sessions"])) > 0
+	empty := f["server_batch_audio_closed"] == true && f["server_batch_audio_received"] == false
+	return f["server_batch_audio_received"] == true || (sealed > 0 && !empty) || len(as[[]any](f["audio_files"])) > 0 || len(as[map[string]any](f["record_upload_sessions"])) > 0
 }
 
 func overlaps(at span, spans []span) bool {
