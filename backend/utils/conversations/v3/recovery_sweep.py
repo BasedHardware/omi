@@ -161,3 +161,38 @@ def held_recordings(uid):
             log=logger,
         )
         return frozenset()
+
+
+AUDIO_READS = 3000
+AUDIO_PAGE = 64
+AUDIO_PAGES = 16
+
+
+class AudioPosition:
+    """A short-lived hint. Pending rows are authoritative even if the hint expires."""
+
+    def __init__(self):
+        self.refused = 0
+        self.undecided = 0
+        self.key = None
+        self.after = None
+        try:
+            self.key = redis_key('conversations_v3:recording_audio:after')
+            raw = _sweep_redis().get(self.key)
+            self.after = raw.decode() if isinstance(raw, bytes) else raw
+        except Exception:
+            metrics.AUDIO_PURGES.labels('cursor_read').inc()
+
+    def advance(self, path):
+        if path == self.after:
+            return
+        self.after = path
+        if self.key is None:
+            return
+        try:
+            if path:
+                _sweep_redis().set(self.key, path, ex=86400)
+            else:
+                _sweep_redis().delete(self.key)
+        except Exception:
+            metrics.AUDIO_PURGES.labels('cursor_write').inc()

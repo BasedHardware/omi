@@ -55,7 +55,7 @@ def deletes_are_waiting(first_pass: list[Any], erasures: list[Any], *, page: int
     """Whether the deletes people asked for are behind, from the rows this pass has already read."""
     # Source checks have a separate allowance and do not fill the foreground page.
     first = (snapshot.to_dict() or {} for snapshot in first_pass)
-    rows = [row for row in first if 'source_due' not in row]
+    rows = [row for row in first if 'source_due' not in row and 'release_due' not in row]
     if len(rows) >= page and any(row.get('last_outcome') != 'held' for row in rows):
         return True  # More of them than one pass sends. A page of people under a hold is no queue.
     for row in [*rows, *(snapshot.to_dict() or {} for snapshot in erasures)]:

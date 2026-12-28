@@ -80,7 +80,9 @@ from utils.encryption import encrypt, decrypt
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
 from utils.home_feed.projection import stamp as stamp_home_display
 from database import go_conversation_purge, recording_cuts, session_audio_purge_jobs
-from database.conversation_batch_purge_jobs import arm_fields, job_ref
+from database.conversation_batch_purge_jobs import arm_fields, job_ref, owe_source
+from database import conversation_tombstones, legal_holds, merged_sources
+from config.conversations_v3 import recording_release_from
 from database.record_wal_merge import adds_original_claim, original_claims_changed, projection_blocked
 from config.record_wal_duplicate import (
     MERGE_PLAN_FIELD,
@@ -3174,7 +3176,9 @@ def commit_projection(
                     or existing_pending_at
                     or (datetime.now(timezone.utc) if recording.get('_v3_derive') and not final else None)
                 ),
-                'v3_audio_purge_pending': bool(recording.get('deleted_spans'))
+                'v3_audio_purge_pending': bool(
+                    recording.get('deleted_spans') or recording_release_from() and recording.get('recording_cut_ids')
+                )
                 and final
                 and clear_pending
                 and not claims
@@ -4097,6 +4101,296 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
         purge, more = claim(client.transaction())
     # The first commit clears the custody, so a later one no longer sees it.
     return replace(purge, custody_invalidated=custody_invalidated) if purge else False
+
+
+@dataclass(frozen=True)
+class ReleaseClaim:
+    custody_invalidated: bool
+    intakes: str
+    sources: tuple[str, ...]
+
+
+def _release_sources(row, rid):
+    names = []
+    for field in (
+        'sync_merged_from',
+        'unresolved_source_ids',
+        RETAINED_DONORS_FIELD,
+        AUDIO_PURGE_DONORS_FIELD,
+        AUDIO_PURGE_GO_SOURCES_FIELD,
+    ):
+        names.extend(conversation_tombstones.source_list(row.get(field)))
+    return tuple(cid for cid in dict.fromkeys(names) if cid != rid)
+
+
+RELEASE_REFUSALS = ('older_recording', 'older_source', 'missing_source')
+
+
+def _release_refusal(snapshot, tx, sources=()):
+    """Use Firestore document lifetimes. Sync can rewrite created_at, and earlier cuts can disappear."""
+    start = recording_release_from()
+    if start is None or not snapshot.create_time or snapshot.create_time < start:
+        return 'older_recording'
+    for cid in sources:
+        source = snapshot.reference.parent.document(cid).get(field_paths=[], transaction=tx)
+        if not source.exists or not source.create_time:
+            return 'missing_source'
+        if source.create_time < start:
+            return 'older_source'
+    return None
+
+
+def _released_cards(row):
+    cards = {span['conversation_id'] for span in row.get('deleted_spans') or []}
+    cards.update(conversation_tombstones.source_list(row.get('v3_backfill_deleted_copies')))
+    cards.update(conversation_tombstones.source_list(row.get('recording_cut_ids')))
+    return conversation_tombstones.source_list(list(cards))
+
+
+def release_date(user, tx, row):
+    """Only original card marks can authorize a release. Rebuilding a list cannot date a cut."""
+    start = recording_release_from()
+    dates = []
+    for cid in _released_cards(row):
+        mark = user.collection('deleted_conversations').document(cid).get(transaction=tx).to_dict() or {}
+        at = mark.get('recording_release_at')
+        if start is None or not isinstance(at, datetime) or not at.tzinfo or at < start:
+            return None
+        dates.append(at)
+    return min(dates, default=None)
+
+
+def check_recording_ownership(client, tx, uid, rid, source):
+    """Check both redirect paths, including the mark of a removed row, in this transaction."""
+    user = client.collection('users').document(uid)
+    conversation_headroom.check_owner(tx, client, uid)
+    legal_holds.assert_legal_hold_inactive_transaction(tx, client, uid=uid)
+    seen = set()
+    current = {}
+    pending = [source]
+    while pending:
+        cid = pending.pop()
+        if cid in seen:
+            continue
+        if len(seen) > go_conversation_purge.MAX_MERGE_HOPS:
+            raise conversation_tombstones.MergeDepthExceeded('recording lineage')
+        seen.add(cid)
+        ref = user.collection('conversations').document(cid)
+        snapshot = ref.get(transaction=tx)
+        row = snapshot.to_dict() or {}
+        if cid == source:
+            if _release_refusal(snapshot, tx):
+                raise conversation_tombstones.SourcesUndecided('recording outside release window')
+            current = row
+        if (
+            row.get('claims')
+            or row.get('v3_pending')
+            or row.get('v3_backfill_run')
+            or row.get(MERGE_TARGET_FIELD) not in (None, rid)
+            or (snapshot.exists and cid != rid and not row.get('deleted'))
+            or merged_sources.listed_by_a_living(client, uid, cid, cid, tx, cuts=_released_cards(row))
+        ):
+            raise conversation_tombstones.SourcesUndecided('recording in use')
+        mark = user.collection('deleted_conversations').document(cid).get(transaction=tx).to_dict() or {}
+        if mark.get('recording_source') not in (None, rid):
+            raise conversation_tombstones.SourcesUndecided('source belongs to another recording')
+        for target in (row.get('sync_merged_into'), mark.get('sync_merged_into')):
+            if target is not None:
+                pending.extend(conversation_tombstones.source_list([target]))
+        if (
+            cid != rid
+            and mark.get('deleted_at')
+            and not any(
+                mark.get(key) for key in ('recording_release', 'recording_source', 'kept_by_merge', 'sync_merged_into')
+            )
+        ):
+            raise conversation_tombstones.SourcesUndecided('independent deletion')
+        if cid != rid and _released_cards(row):
+            if release_date(user, tx, row) is None:
+                raise conversation_tombstones.SourcesUndecided('earlier recording')
+    return current
+
+
+def _released_root(client, tx, uid, rid, *, claimed=False):
+    user = client.collection('users').document(uid)
+    snapshot = user.collection('conversations').document(rid).get(transaction=tx)
+    row = snapshot.to_dict() or {}
+    if not _audio_purge_due(row) or not release_date(user, tx, row):
+        return None
+    if _release_refusal(snapshot, tx, _release_sources(row, rid)):
+        return None
+    check_recording_ownership(client, tx, uid, rid, rid)
+    if claimed and not (row.get('deleted') and row.get('v3_audio_erased')):
+        raise conversation_tombstones.SourcesUndecided('recording changed')
+    return row
+
+
+def release_go_sources(uid, rid, *, firestore_client=None):
+    client = firestore_client or get_firestore_client()
+
+    @firestore.transactional
+    def ready(tx):
+        try:
+            row = _released_root(client, tx, uid, rid)
+        except merged_sources.UnrecordedCut as cut:
+            if cut.recording != rid:
+                raise
+            # Keep the evidence when ordinary cleanup removes the hidden card. The claim rereads it.
+            tx.update(
+                user_conversations(client, uid).document(rid), {'recording_cut_ids': firestore.ArrayUnion([cut.card])}
+            )
+            return False
+        return bool(row and (row.get(go_conversation_purge.GO_SESSION_BINDING) or go_conversation_purge.workerd_url()))
+
+    return frozenset([rid]) if ready(client.transaction()) else frozenset()
+
+
+def claim_release(uid, rid, *, defer_intake_purge=False, go_closed=frozenset(), firestore_client=None):
+    """Close the recording. Each listed source gets an independent, durable decision before completion."""
+    client = firestore_client or get_firestore_client()
+    user = client.collection('users').document(uid)
+    ref = user.collection('conversations').document(rid)
+    intent = user.collection('deleted_conversations').document(rid)
+
+    @firestore.transactional
+    def claim(tx):
+        row = _released_root(client, tx, uid, rid)
+        if not row:
+            return False
+        if (
+            row.get(go_conversation_purge.GO_SESSION_BINDING) or go_conversation_purge.workerd_url()
+        ) and rid not in go_closed:
+            raise Conflict('go_speech_unfinished')
+        mark = intent.get(transaction=tx)
+        sources = _release_sources(row, rid)
+        custody = has_retained_custody(row) or has_device_original(row) or bool(row.get(MERGE_PLAN_FIELD))
+        owed = row.get(AUDIO_PURGE_INTAKES_FIELD) or ('inline' if custody else 'none')
+        job = job_ref(client, uid, rid)
+        armed = owed != 'none' and job.get(transaction=tx).exists
+        later = session_audio_purge_jobs.covered_by_delete(tx, client, uid, rid) if defer_intake_purge else []
+        owe_source(tx, client, uid, rid, list(sources), release=True)
+        if not mark.exists:
+            tx.create(intent, {**deletion_metadata(rid, row, datetime.now(timezone.utc)), 'recording_release': True})
+        elif not (mark.to_dict() or {}).get('recording_release'):
+            raise conversation_tombstones.SourcesUndecided('independent deletion')
+        updates: dict[str, Any] = {**_custody_clear(row), 'deleted': True, 'v3_audio_erased': True}
+        if row.get(RETAINED_DONORS_FIELD):
+            updates[AUDIO_PURGE_DONORS_FIELD] = row[RETAINED_DONORS_FIELD]
+        if owed == 'inline' and defer_intake_purge:
+            if not armed:
+                tx.set(job, arm_fields(uid, rid))
+            updates[AUDIO_PURGE_INTAKES_FIELD] = 'armed'
+            owed = 'pending'
+        elif owed == 'armed':
+            owed = ('pending' if defer_intake_purge else 'inline') if armed else 'done'
+        elif owed == 'inline':
+            updates[AUDIO_PURGE_INTAKES_FIELD] = owed
+        if rid in go_closed:
+            go_conversation_purge.arm(tx, client, uid, rid, row, owner_deleted=True)
+        tx.update(ref, updates)
+        if defer_intake_purge:
+            session_audio_purge_jobs.schedule(tx, client, uid, [], rid, later, release=True)
+        return ReleaseClaim(custody, owed, sources)
+
+    return claim(client.transaction())
+
+
+def check_release(uid, rid, claim, *, finish=False):
+    """Only finish the same listing that committed its source obligations."""
+    client = get_firestore_client()
+
+    @firestore.transactional
+    def check(tx):
+        row = _released_root(client, tx, uid, rid, claimed=True)
+        if not row or _release_sources(row, rid) != claim.sources:
+            raise conversation_tombstones.SourcesUndecided('recording lineage changed')
+        if finish:
+            tx.update(
+                user_conversations(client, uid).document(rid),
+                {
+                    'v3_audio_purge_pending': False,
+                    'audio_files': [],
+                    AUDIO_PURGE_DONORS_FIELD: firestore.DELETE_FIELD,
+                    AUDIO_PURGE_GO_SOURCES_FIELD: firestore.DELETE_FIELD,
+                },
+            )
+
+    check(client.transaction())
+
+
+def check_recording_source(uid, rid, source, *, close=False, debt=None):
+    client = get_firestore_client()
+    user = client.collection('users').document(uid)
+
+    @firestore.transactional
+    def check(tx):
+        if debt and debt.reference.get(transaction=tx).update_time != debt.update_time:
+            raise conversation_tombstones.SourcesUndecided('source dispatch changed')
+        root = check_recording_ownership(client, tx, uid, rid, rid)
+        if not root.get('deleted') or not root.get('v3_audio_erased') or not release_date(user, tx, root):
+            raise conversation_tombstones.SourcesUndecided('owner changed')
+        ordinary = user.collection('deleted_conversations').document(source).get(transaction=tx).to_dict() or {}
+        if (
+            ordinary.get(go_conversation_purge.ERASED_WITH)
+            or (
+                isinstance(ordinary.get('deleted_at'), datetime)
+                and not any(
+                    ordinary.get(key)
+                    for key in ('recording_release', 'recording_source', 'kept_by_merge', 'sync_merged_into')
+                )
+            )
+        ) and not user.collection('conversations').document(source).get(transaction=tx).exists:
+            return None  # An ordinary delete took it and owes its later passes.
+        row = check_recording_ownership(client, tx, uid, rid, source)
+        if close:
+            ref = user.collection('deleted_conversations').document(source)
+            later = session_audio_purge_jobs.covered_by_delete(tx, client, uid, source)
+            if not ordinary:
+                tx.create(ref, {**deletion_metadata(source, row, datetime.now(timezone.utc)), 'recording_source': rid})
+            elif not ordinary.get('recording_source'):
+                tx.update(ref, {'recording_source': rid})
+            if row:
+                tx.update(
+                    user.collection('conversations').document(source), {**_custody_clear(row), 'v3_audio_erased': True}
+                )
+            go_conversation_purge.arm(tx, client, uid, source, row, owner_deleted=True)
+            session_audio_purge_jobs.schedule(tx, client, uid, [], source, later, release=True)
+        return row
+
+    return check(client.transaction())
+
+
+def check_later_release(client, tx, uid, rid, cid):
+    if recording_release_from() is None:
+        return None
+    root = check_recording_ownership(client, tx, uid, rid, rid)
+    if (
+        not root.get('deleted')
+        or not root.get('v3_audio_erased')
+        or not release_date(client.collection('users').document(uid), tx, root)
+    ):
+        return None
+    if cid != rid:
+        check_recording_ownership(client, tx, uid, rid, cid)
+    return True
+
+
+def takes_release(uid, rid):
+    """Choose the release or report why the ordinary policy still applies."""
+    client = get_firestore_client()
+
+    @firestore.transactional
+    def check(tx):
+        user = client.collection('users').document(uid)
+        snapshot = user.collection('conversations').document(rid).get(transaction=tx)
+        row = snapshot.to_dict() or {}
+        claimed = user.collection('deleted_conversations').document(rid).get(transaction=tx).to_dict() or {}
+        started = bool(claimed.get('recording_release'))
+        if not started and not release_date(user, tx, row):
+            return 'prior', False
+        return _release_refusal(snapshot, tx, _release_sources(row, rid)) or 'release', started
+
+    return check(client.transaction())
 
 
 def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=None):

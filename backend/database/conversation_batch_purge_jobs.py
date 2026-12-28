@@ -35,6 +35,7 @@ from google.cloud import firestore
 from prometheus_client import Gauge
 
 from config.conversation_purge_switches import gate_peer_busy_enabled
+from config.conversations_v3 import recording_release_from
 from database.account_deletion_policy import ACCOUNT_DELETION_INVALID_STATUS
 from database.account_deletion_projection_fence import read_account_deletion_projection_fence
 from database.canonical_apply_errors import (
@@ -63,6 +64,9 @@ SOURCE_HOURLY = timedelta(hours=1)
 SOURCE_DAILY = timedelta(days=1)
 SOURCE_CENSUS_LIMIT = 1000
 SOURCE_CHECKS_PER_PASS = 5
+RELEASE_WAITING = Gauge(
+    'omi_recording_release_waiting', 'Outstanding recording checks, capped at the census limit', ['queue']
+)
 OLD_SOURCE_DEBTS = Gauge(
     'omi_sync_merged_sources_owed_over_thirty_days',
     'Outstanding source checks older than thirty days, capped at the census limit',
@@ -137,7 +141,7 @@ def clear_source_observations() -> None:
     OLDEST_SOURCE_WAIT.set(0)
 
 
-def owe_source(tx, client, uid, owner, source: str | Iterable[str]):
+def owe_source(tx, client, uid, owner, source: str | Iterable[str], *, release=False):
     """Return one debt reference for a string or a list in first-seen order for several sources.
 
     Call once before any writes. The caller must write the owner's delete mark in the same transaction
@@ -150,7 +154,8 @@ def owe_source(tx, client, uid, owner, source: str | Iterable[str]):
     debts = []
     for cid in sources:
         key = hashlib.sha256(f'{uid}\x00{owner}\x00{cid}'.encode()).hexdigest()
-        ref = client.collection(COLLECTION).document(SOURCE_PREFIX + key)
+        # Separate identities as well as clocks, even if an ordinary source has the same pair.
+        ref = client.collection(COLLECTION).document(SOURCE_PREFIX + ('release-' if release else '') + key)
         debts.append((cid, ref, ref.get(transaction=tx).exists))
 
     if debts:
@@ -167,15 +172,15 @@ def owe_source(tx, client, uid, owner, source: str | Iterable[str]):
                 'source_owner': uid,
                 'source_parent': owner,
                 'owed_source': cid,
-                'source_owed_at': now,
-                'source_due': now + SOURCE_HOURLY,
+                'release_owed_at' if release else 'source_owed_at': now,
+                'release_due' if release else 'source_due': now + SOURCE_HOURLY,
                 'last_outcome': 'listed',
             },
         )
     return debts[0][1] if single else [ref for _, ref, _ in debts]
 
 
-def run_source(job: str, generation: int, *, erase: Callable) -> str:
+def run_source(job: str, generation: int, *, erase: Callable, recording: Callable | None = None) -> str:
     """Only the dispatch of a recorded source can enter the full source cascade."""
     from database import conversation_tombstones, merged_sources
 
@@ -183,14 +188,23 @@ def run_source(job: str, generation: int, *, erase: Callable) -> str:
     ref = client.collection(COLLECTION).document(job)
     snapshot = ref.get()
     row = snapshot.to_dict() or {}
-    if not row.get('dispatched_at') or row.get('source_generation') != generation:
+    field = 'release_generation' if 'release_due' in row else 'source_generation'
+    if not row.get('dispatched_at') or row.get(field) != generation:
         return 'superseded'
     uid, parent, source = row['source_owner'], row['source_parent'], row['owed_source']
+    released = 'release_due' in row
     try:
-        outcome = merged_sources.recheck(snapshot)
+        if released:
+            fence = read_account_deletion_projection_fence(uid, db_client=client)
+            if fence.blocks_projection_writes:
+                outcome = 'wiped' if fence.status == 'completed' else 'undecided'
+            else:
+                outcome = recording(uid, parent, source, snapshot) if recording else 'undecided'
+        else:
+            outcome = merged_sources.recheck(snapshot)
         if outcome == 'superseded':
             return outcome
-        if outcome == 'erased':
+        if outcome == 'erased' and not released:
             with legal_holds.destructive_operation_gate(uid, kind='explicit_memory_deletion', firestore_client=client):
                 if ref.get().update_time != snapshot.update_time:
                     return 'superseded'
@@ -214,7 +228,7 @@ def run_source(job: str, generation: int, *, erase: Callable) -> str:
         outcome = 'undecided'
 
     now = _now()
-    age = now - row['source_owed_at']
+    age = now - row['release_owed_at' if released else 'source_owed_at']
     version = client.write_option(last_update_time=snapshot.update_time)
     if outcome in ('erased', 'moved', 'living', 'wiped'):
         ref.delete(option=version)
@@ -222,7 +236,7 @@ def run_source(job: str, generation: int, *, erase: Callable) -> str:
         delay = SOURCE_HOURLY if age < SOURCE_DAILY else SOURCE_DAILY
         ref.update(
             {
-                'source_due': now + delay,
+                'release_due' if released else 'source_due': now + delay,
                 'last_outcome': outcome,
                 'attempts': 0,
                 'dispatched_at': firestore.DELETE_FIELD,
@@ -321,6 +335,8 @@ def delayed_slot(row: dict) -> datetime | None:
 
 
 def _schedule(row: dict, at: datetime) -> dict[str, Any]:
+    if 'release_due' in row:
+        return {'release_due': at}
     if 'source_due' in row:
         return {'source_due': at, **({'due_at': firestore.DELETE_FIELD} if 'due_at' in row else {})}
     if row.get('originals'):
@@ -331,6 +347,8 @@ def _schedule(row: dict, at: datetime) -> dict[str, Any]:
 
 
 def _scheduled_at(row: dict) -> datetime | None:
+    if 'release_due' in row:
+        return row['release_due']
     if 'source_due' in row:
         # A mixed-version writer can also have advanced the ordinary clock. Honor the earlier deadline.
         return min(row['source_due'], row.get('due_at', row['source_due']))
@@ -370,6 +388,17 @@ def _in_transaction(client: Any, body: Callable[[Any], Any]) -> Any:
     return run(client.transaction())
 
 
+def release_counts(client):
+    """Independent census, also callable during a pause without dispatching any work."""
+    counts = []
+    for collection in (COLLECTION, SESSION_AUDIO_COLLECTION):
+        query = client.collection(collection).order_by('release_due').limit(SOURCE_CENSUS_LIMIT)
+        count = query.count().get(timeout=5, retry=None)[0][0].value
+        RELEASE_WAITING.labels(collection).set(count)
+        counts.append(count)
+    return tuple(counts)
+
+
 def due_jobs(
     *,
     now: datetime | None = None,
@@ -390,6 +419,9 @@ def due_jobs(
             sources = queue.where(filter=firestore.FieldFilter('source_due', '<=', now or _now()))
             allowance = limit if session_audio else min(limit, SOURCE_CHECKS_PER_PASS)
             rows.extend(sources.order_by('source_due').limit(allowance).stream())
+            if recording_release_from() is not None:
+                releases = queue.where(filter=firestore.FieldFilter('release_due', '<=', now or _now()))
+                rows.extend(releases.order_by('release_due').limit(allowance).stream())
         if session_audio:
             originals = queue.where(filter=firestore.FieldFilter('original_due', '<=', now or _now()))
             rows.extend(originals.order_by('original_due').limit(limit).stream())
@@ -410,6 +442,8 @@ def due_jobs(
             oldest = next(iter(first.stream(timeout=5, retry=None)), None)
             age = (current - oldest.get('source_owed_at')).total_seconds() if oldest else 0
             OLDEST_SOURCE_WAIT.set(max(0, age))
+            if recording_release_from() is not None:
+                release_counts(client)
         except Exception as error:
             logger.warning('event=conversation_source_census error_type=%s', type(error).__name__)
     if session_audio:
@@ -447,6 +481,8 @@ def lease_held(row: dict[str, Any], *, now: datetime | None = None) -> bool:
 
 
 def _generation_field(row):
+    if 'release_due' in row:
+        return 'release_generation'
     # Earlier handlers must see generation zero for a task that only a newer worker understands.
     if 'source_due' in row:
         return 'source_generation'
@@ -491,7 +527,7 @@ def claim_dispatch(
             return None
         generation = (
             next_purge_generation(snapshot, row)
-            if collection == COLLECTION or row.get('originals') or 'source_due' in row
+            if collection == COLLECTION or row.get('originals') or 'source_due' in row or 'release_due' in row
             else int(row.get('generation') or 0) + 1
         )
         attempts = int(row.get('attempts') or 0) + 1

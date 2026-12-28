@@ -126,7 +126,9 @@ def run_session_audio(job: str, generation: int) -> str:
 
 
 def run_source(job: str, generation: int) -> str:
-    return purge_jobs.run_source(job, generation, erase=_erase_owed_source)
+    from utils.conversations.v3.service import purge_recording_source
+
+    return purge_jobs.run_source(job, generation, erase=_erase_owed_source, recording=purge_recording_source)
 
 
 def _erase_owed_source(uid: str, parent: str, source: str) -> None:

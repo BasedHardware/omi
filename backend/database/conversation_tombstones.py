@@ -14,6 +14,7 @@ from uuid import uuid4
 from google.api_core.exceptions import Aborted, FailedPrecondition, InvalidArgument, NotFound
 from google.cloud import firestore
 
+from config.conversations_v3 import recording_release_from
 from config.parked_conversations import parked_terminal_status_enabled
 from database import _client, conversation_batch_purge_jobs
 from database._client import db
@@ -262,6 +263,7 @@ def _tombstone_payload(
     kept_by_merge: bool = False,
     sources=(),
     unused_recording: bool = False,
+    release_mark: dict | None = None,
 ) -> dict:
     # Store only identifiers, timing and deletion metadata.
     external = row.get('external_data') or {}
@@ -272,6 +274,18 @@ def _tombstone_payload(
         **({} if voice_samples_too is None else {ERASES_VOICE_SAMPLES: voice_samples_too}),
         **({UNUSED_RECORDING: True} if unused_recording else {}),
     }
+    if (
+        recording_release_from() is not None
+        and _is_card(row)
+        and (release_mark is not None or not source_has_merge_receipt(row))
+        and not kept_by_merge
+        and not row.get('deleted')
+        and not row.get('sync_merged_into')
+    ):
+        if release_mark is None:
+            payload['recording_release_at'] = firestore.SERVER_TIMESTAMP
+        elif isinstance(release_mark.get('recording_release_at'), datetime):
+            payload['recording_release_at'] = release_mark['recording_release_at']
     try:
         if row.get('status') == 'in_progress' and not external.get('merge_metadata'):
             payload['open_at_delete'] = [
@@ -356,6 +370,7 @@ def accept_deletion(
     firestore_client: Any = None,
     legal_hold_deferred: bool = False,
     arm_erasure: bool = True,
+    release_owner: str | None = None,
     expected_exists: bool = False,
     seen_open: bool = False,
     voice_samples_too: Optional[bool] = False,
@@ -455,7 +470,13 @@ def accept_deletion(
             _plan_recordings(client, uid, conversation_id, row, cut=False, sources=seen) if write_recordings else []
         )
         if not tombstone_exists:
-            payload = _tombstone_payload(conversation_id, row, voices_too, sources=seen, unused_recording=unused)
+            # Cleanup inherits the original decision even if the release date moved while the merge waited.
+            inherited = None if release_owner is None else {}
+            if release_owner is not None and recording_release_from() is not None and _is_card(row):
+                inherited = deletion_of(client, uid, release_owner, transaction=transaction) or {}
+            payload = _tombstone_payload(
+                conversation_id, row, voices_too, sources=seen, unused_recording=unused, release_mark=inherited
+            )
             # Only a new request can opt into tracing recordings. Retries have no stable tap identifier.
             if voices_too and expected_exists and not row.get('deleted'):
                 payload['voice_sources'] = True

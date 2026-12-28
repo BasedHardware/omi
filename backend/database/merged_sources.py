@@ -21,6 +21,7 @@ from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from database.go_conversation_purge import (
     ERASED_WITH,
     GO_SESSION_BINDING,
+    MAX_MERGE_HOPS,
     UNLISTED,
     UNRESOLVED_SOURCES,
     arm,
@@ -91,8 +92,24 @@ def _open_merge(client: Any, uid: str, source: str, tx: Any) -> bool:
     return False
 
 
+class UnrecordedCut(tombstones.SourcesUndecided):
+    """A deleted card still names a recording whose cut list omits it."""
+
+    def __init__(self, recording, card):
+        super().__init__('unaccounted recording cut')
+        self.recording, self.card = recording, card
+
+
 def listed_by_a_living(
-    client: Any, uid: str, source: str, besides: str, tx: Any = None, lists: Any = LISTS, *, into: str | None = None
+    client: Any,
+    uid: str,
+    source: str,
+    besides: str,
+    tx: Any = None,
+    lists: Any = LISTS,
+    *,
+    into: str | None = None,
+    cuts=None,
 ) -> bool:
     """Whether a conversation that lives on names this source. Raises while a merge can still change the answer."""
     if _open_merge(client, uid, source, tx):
@@ -116,6 +133,16 @@ def listed_by_a_living(
                     return True
                 if row.get('merge_job_id') and _open_merge(client, uid, snapshot.id, tx):
                     raise tombstones.SourcesUndecided('a merge of a conversation that lists the source is open')
+                # A hidden card can still prove a covered cut after its claim and interval are gone. One that was
+                # folded into another card gave its claims away, so the cut is that card's.
+                if cuts is not None and field == 'v3_recording_ids' and row.get('deleted'):
+                    card, hops = snapshot.id, 0
+                    while target := (row if card == snapshot.id else read(card)).get('sync_merged_into'):
+                        card, hops = target, hops + 1
+                        if not isinstance(card, str) or '/' in card or hops > MAX_MERGE_HOPS:
+                            raise tombstones.MergeDepthExceeded('recording lineage')
+                    if card not in cuts:
+                        raise UnrecordedCut(source, card)
             if len(page) < _LISTING_PAGE:
                 break
             query = query.start_after(page[-1])
@@ -250,7 +277,7 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
             tx.update(ref, fields)
         else:
             payload = tombstones._tombstone_payload(  # pyright: ignore[reportPrivateUsage]  # the delete's own mark
-                source, row, voice_samples_too=None, kept_by_merge=bool(merging)
+                source, row, voice_samples_too=None, kept_by_merge=bool(merging), release_mark={}
             )
             payload.pop('open_at_delete', None)  # The recordings are not read here, so nothing is said about them.
             tx.create(ref, {**payload, **fields})

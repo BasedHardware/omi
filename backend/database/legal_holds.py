@@ -25,6 +25,7 @@ from google.api_core.exceptions import Aborted, GoogleAPICallError
 from google.cloud.firestore_v1 import transactional
 
 from database import rpc_deadline
+from database.firestore_read_scope import request_read_budget
 from database.account_deletion_marker import account_deletion_firestore_client
 from database.account_deletion_policy import (
     account_deletion_blocks_access,
@@ -1022,6 +1023,15 @@ def audio_purge_authority() -> UnitAuthority | None:
 
 def _finish_through_contention(uid: str, kind: str, token: str, outcome: str, client: Any) -> None:
     """Release the gate; a release lost to waiter contention would otherwise pin it until stale."""
+    # A spent read allowance must not keep the account closed.
+    budget = request_read_budget.set(None)
+    try:
+        _finish_gate(uid, kind, token, outcome, client)
+    finally:
+        request_read_budget.reset(budget)
+
+
+def _finish_gate(uid: str, kind: str, token: str, outcome: str, client: Any) -> None:
     for attempt in range(_RELEASE_CONTENTION_ATTEMPTS):
         try:
             finish_destructive_operation(uid, kind=kind, token=token, outcome=outcome, firestore_client=client)
@@ -1104,17 +1114,23 @@ def mark_remote_erasure(
 ) -> None:
     """Record (or clear) that this unit has an irreversible remote erasure whose outcome is unknown."""
     extra = {} if unit is None else {"unit": unit}
-    _mark_remote_erasure_transaction(
-        firestore_client.transaction(),
-        firestore_client,
-        uid,
-        kind,
-        token,
-        inflight,
-        datetime.now(timezone.utc),
-        target,
-        **extra,
-    )
+    # Storage has answered. A spent read allowance must not leave that outcome open.
+    budget = request_read_budget.set(None) if not inflight and request_read_budget.get() is not None else None
+    try:
+        _mark_remote_erasure_transaction(
+            firestore_client.transaction(),
+            firestore_client,
+            uid,
+            kind,
+            token,
+            inflight,
+            datetime.now(timezone.utc),
+            target,
+            **extra,
+        )
+    finally:
+        if budget is not None:
+            request_read_budget.reset(budget)
 
 
 @transactional

@@ -1115,3 +1115,24 @@ Use daily increases of `omi_sync_original_cleanup_total` by outcome and the late
 `omi_sync_original_cleanup_records` by state and `omi_sync_original_cleanup_oldest_seconds` from the
 dispatcher. The existing session audio alert includes a cleanup with no answer an hour after its due
 time, or open for more than 15 days. `lookup_limit` counts accounts with too many pending links to check.
+
+### Recording release
+
+Leave `RECORDING_RELEASE_FROM` absent during deployment. Set a zoned ISO timestamp only after the
+delete writers, sweep and queue consumers support recording release. Each original owner mark must
+have a server time at or after that instant. An interval-free cut contributes its card ID. Older
+recordings follow `CONVERSATIONS_V3_AUDIO_PURGE_PAUSED` (on by default). While paused, the sweep
+skips older recordings until the date changes and waits one day on uncertain ownership.
+The recording and every source it would erase must have a Firestore document created at or
+after the start. Sync can rewrite `created_at`. A missing source waits a day. The sweep records
+`older_recording`, `older_source` or `missing_source` in `recording_release_outcome` and logs
+separate refused and undecided counts across up to 1,024 rows per sweep, without identifiers.
+With a date set, the sweep resumes by document path after 3,000 budgeted reads or 45 seconds.
+Recording a storage answer and finishing an acquired account gate run outside that budget.
+Merge cleanup inherits the deleted target's original time. A folded card uses the surviving
+card’s cut. Other hidden cards without a matching cut prevent release. Earlier cuts that lost both their interval and their link are unknown.
+The card keeps its ordinary passes. Recording jobs use `release_due`, `release_generation`,
+`release_owed_at` for sources and `release_overdue_at` for later passes. The independent
+`release_counts(client)` census measures each queue up to 1,000 rows, including during a pause.
+Clearing the setting stops release work at the next check.
+Keep the pause on and retain consumers during rollback. No backfill.

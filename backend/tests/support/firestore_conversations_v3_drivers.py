@@ -1,5 +1,6 @@
 """Execute recording-builder and sweeper query shapes without external effects."""
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from importlib import import_module
 from unittest.mock import patch
@@ -15,6 +16,14 @@ from tests.support.firestore_query_drivers import (
     ref_transaction,
 )
 from utils.other.list_budget import ListReadBudget
+
+
+@dataclass
+class _AudioPosition:
+    after: str = f'users/{SHAPE_UID}/conversations/c'
+
+    def advance(self, path):
+        self.after = path
 
 
 def _pending_source(client, combo, trial):
@@ -454,7 +463,12 @@ def entries():
             )
             for phase in ('_sweep_stale_owners', '_sweep_processing')
         ),
-        DriverEntry('utils.conversations.v3.service._sweep_audio_purges', base={'client': CLIENT, 'now': FROZEN_NOW}),
+        DriverEntry(
+            'utils.conversations.v3.service._run_audio_purges',
+            base={'client': CLIENT, 'now': FROZEN_NOW},
+            domains={'position': [None, _AudioPosition()]},
+            patchers=(lambda client: patch.dict('os.environ', RECORDING_RELEASE_FROM=FROZEN_NOW.isoformat()),),
+        ),
         DriverEntry('utils.conversations.v3.unopened.has_agent_credentials', base={'uid': SHAPE_UID}),
         DriverEntry('utils.conversations.v3.memory.redrive_pending', base={'client': CLIENT, 'now': FROZEN_NOW}),
         DriverEntry('utils.conversations.v3.service.measure_legacy_users'),
