@@ -1,4 +1,8 @@
 {
+  "backend/database/live_words.py:collection": {
+    "policy": "storage",
+    "reason": "Checks routing metadata on all open source recordings within a bounded read and skips derived or deleted rows."
+  },
   "backend/scripts/repair_live_archive.py:user_conversations": {
     "policy": "operator",
     "reason": "Private job list scoped to the source recording and its claimed cards."

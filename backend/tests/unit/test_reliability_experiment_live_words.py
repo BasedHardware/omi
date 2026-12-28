@@ -266,7 +266,7 @@ async def test_device_and_platform_changes_share_one_account_limit(h):
 async def test_reconnect_survives_a_missed_release_within_one_handoff(h, monkeypatch):
     first = Phone()
     with monkeypatch.context() as patch:
-        patch.setattr(module, '_release_account_slot', AsyncMock())
+        patch.setattr(module, 'release_account_slot', AsyncMock())
         task = start(first)
         try:
             await until(lambda: first.accepted)
@@ -456,6 +456,7 @@ def test_the_page_only_stream_stands_down_while_this_experiment_is_on(monkeypatc
         batch_record_capture={'record_lane_owner': 'batch_live_v1', 'server_batch_only': True},
         local_preview_batch=False,
         use_custom_stt=False,
+        private_cloud_sync_enabled=True,
         is_multi_channel=False,
     )
     receiver = SimpleNamespace(host=host)

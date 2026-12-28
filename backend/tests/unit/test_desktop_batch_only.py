@@ -67,6 +67,7 @@ def host(row=None):
         pusher_enabled=True,
         language='en',
         language_profile=SimpleNamespace(primary='en', expected=('en',)),
+        spawn=lambda work, *, name: work.close(),
     )
 
 
