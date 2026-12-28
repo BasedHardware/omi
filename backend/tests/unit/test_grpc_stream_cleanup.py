@@ -1,6 +1,9 @@
 """An abandoned gRPC stream must never wait for the channel lock in the thread that collects it (SCA-11400)."""
 
+import subprocess
+import sys
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import grpc
@@ -9,6 +12,8 @@ from grpc import _channel
 from database.grpc_stream_cleanup import install_stream_cleanup
 
 install_stream_cleanup()
+
+BACKEND = Path(__file__).resolve().parents[2]
 
 
 class _Call:
@@ -65,11 +70,34 @@ def test_a_failed_cancel_does_not_stop_later_ones():
     assert later.done.wait(5)
 
 
-def test_the_firestore_client_module_installs_it_once():
-    import database._client  # noqa: F401
+def _run(script):
+    done = subprocess.run([sys.executable, '-c', script], cwd=BACKEND, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.split()
 
-    before = _channel._MultiThreadedRendezvous.__del__
-    install_stream_cleanup()
-    assert _channel._MultiThreadedRendezvous.__del__ is before
-    assert before.__module__ == 'database.grpc_stream_cleanup'
-    assert sum(t.name == 'grpc-stream-cleanup' for t in threading.enumerate()) == 1
+
+def test_importing_the_firestore_client_installs_it_without_starting_a_thread():
+    assert _run(
+        'import threading; before = threading.active_count(); import database._client; from grpc import _channel; '
+        'print(threading.active_count() - before, _channel._MultiThreadedRendezvous.__del__.__module__)'
+    ) == ['0', 'database.grpc_stream_cleanup']
+
+
+def test_a_forked_child_cancels_its_own_streams():
+    assert _run(
+        'import os, threading\n'
+        'from types import SimpleNamespace as N\n'
+        'from grpc import _channel\n'
+        'from database.grpc_stream_cleanup import install_stream_cleanup\n'
+        'install_stream_cleanup(); install_stream_cleanup()\n'
+        'def cancels():\n'
+        '    done = threading.Event()\n'
+        '    state = N(condition=threading.Condition(), code=None, details=None, cancelled=False)\n'
+        '    _channel._MultiThreadedRendezvous(state, N(cancel=lambda *_: done.set()), None, None)\n'
+        '    return done.wait(10)\n'
+        'assert cancels() and cancels()\n'
+        "assert sum(t.name == 'grpc-stream-cleanup' for t in threading.enumerate()) == 1\n"
+        'child = os.fork()\n'
+        'if not child: os._exit(0 if cancels() else 1)\n'
+        "print('child', os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]))"
+    ) == ['child', '0']
