@@ -130,9 +130,9 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
 
     No merge moves a source that has the mark, so what is returned stays true. Every reader of the list must use
     this answer before it marks, fences or erases a source. A failed read raises: nothing is erased, and the delete
-    is repeated. Undecided sources stay owed. ``merging`` names the target when a merge removes the conversation, not
-    its owner. A source that Go published to is then not marked, because the merge moves it on instead. One whose
-    pointers break off stays, because ``review_overlay_merge.transfer`` passed it on to the merged conversation.
+    is repeated. Only an intact link can defer an undecided listing. ``merging`` names the target
+    when a merge removes the conversation. The merge moves Go sources without marking them.
+    ``review_overlay_merge.transfer`` passes sources with broken pointers to the merged conversation.
     Pass what ``named_by`` returns.
     """
     if isinstance(source_ids, (str, bytes, Mapping)):
@@ -173,16 +173,6 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
         return 'listed', reason
 
     @firestore.transactional
-    def claim_or_defer(tx, source):
-        try:
-            return decide(tx, source)
-        except tombstones.SourcesUndecided as error:
-            if debt is not None or merging:
-                raise
-            reason = 'held_merge' if isinstance(error, tombstones.HeldMerge) else check_reason or 'hop_limit'
-            retain(tx, reason)
-            return 'waiting', reason
-
     def decide(tx: Any, source: str) -> tuple[str, str] | None:
         nonlocal check_reason
         check_reason = None
@@ -238,7 +228,15 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
                 raise LegalHoldActive('a hold keeps the source')
         check_reason = reason or 'linked'
         besides = source if debt is not None else conversation_id
-        if listed_by_a_living(client, uid, source, besides, tx, **({'into': merging} if merging else {})):
+        try:
+            listed = listed_by_a_living(client, uid, source, besides, tx, **({'into': merging} if merging else {}))
+        except tombstones.SourcesUndecided as error:
+            # Broken pointers already required this decision before the delete could proceed.
+            if reason is not None or merging or debt is not None:
+                raise
+            retain(tx, check_reason)
+            return 'waiting', 'held_merge' if isinstance(error, tombstones.HeldMerge) else check_reason
+        if listed:
             return retain(tx, check_reason)
         if (with_this and debt is None) or (merging and row.get(GO_SESSION_BINDING)):
             return None
@@ -268,7 +266,7 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
         return 'erased', check_reason or ''
 
     try:
-        answer = _client.run_transactional(client, claim_or_defer, source, transient=True)
+        answer = _client.run_transactional(client, decide, source, transient=True)
     except (tombstones.SourcesUndecided, GoogleAPICallError, RetryError) as error:
         if isinstance(error, tombstones.MergeDepthExceeded):
             check_reason = 'hop_limit'

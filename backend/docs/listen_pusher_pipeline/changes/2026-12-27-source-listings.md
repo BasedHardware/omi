@@ -1,7 +1,10 @@
 # Source listings during conversation deletion
 
-The claim checks for a living conversation in its transaction. When another conversation lists a source,
-or a merge or listing limit leaves the answer undecided, the delete records a source obligation in the batch purge queue. Metadata can protect a source. Only a
+The transaction checks whether a living conversation lists the source, including in merge history.
+A listed source stays owed in the batch purge queue. When the source points back to the deleting
+conversation and the listing check cannot decide, the delete owes that source and continues.
+Broken pointers still require a decision before deletion proceeds. Excessive pointer depth and
+failed reads still delay deletion. Only a
 delete that already named the source can create this obligation. A later check uses the same claim and
 cleanup as a foreground delete, or closes when the source lives independently or its new owner names it.
 

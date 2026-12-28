@@ -345,7 +345,7 @@ def test_an_open_merge_can_still_lose_its_target(plane, remove, bucket, sent):
 
 
 @pytest.mark.parametrize('linked', [True, False])
-def test_only_the_undecided_source_waits(plane, remove, bucket, sent, linked):
+def test_only_the_undecided_listing_of_a_linked_source_can_be_deferred(plane, remove, bucket, sent, linked):
     job = plane.client.collection(conversation_merge_jobs.COLLECTION).document()
     job.set(dict(uid=plane.uid, kind=conversation_merge_jobs.KIND, phase='held', conversation_ids=['source']))
     if not linked:
@@ -354,7 +354,16 @@ def test_only_the_undecided_source_waits(plane, remove, bucket, sent, linked):
     _row(plane, 'ready').set({'id': 'ready', 'deleted': True, 'sync_merged_into': 'owner'})
     audio = _store(plane, bucket, 'source')
     ready = _store(plane, bucket, 'ready')
-    assert remove('owner').is_success and audio.exists() and _debts(plane)
+    response = remove('owner')
+    assert audio.exists()
+    if not linked:
+        assert response.status_code == 503 and not _debts(plane)
+        assert ready.exists() and _row(plane, 'owner').get().exists
+        job.delete()
+        assert remove('owner').is_success
+        assert not audio.exists() and not ready.exists()
+        return
+    assert response.is_success and _debts(plane)
     assert not ready.exists() and not _row(plane, 'ready').get().exists and not _row(plane, 'owner').get().exists
     job.delete()
     _check(plane, sent)
