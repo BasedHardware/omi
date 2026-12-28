@@ -12971,5 +12971,6 @@
     "storageDeleteAllUnconfirmedNote": "Audio bez potvrđene rezervne kopije ({duration}) može biti trajno izgubljen.",
     "exportIncomplete": "Omi nije mogao uključiti sve vaše podatke. Nijedna datoteka nije podijeljena.",
     "exportSaveFailed": "Nije moguće sačuvati izvoz na ovom uređaju. Provjerite dostupan prostor i pokušajte ponovo.",
-    "syncInvalidFile": "Omi nije mogao otpremiti datoteku u ovom formatu. Kontaktirajte podršku za pomoć."
+    "syncInvalidFile": "Omi nije mogao otpremiti datoteku u ovom formatu. Kontaktirajte podršku za pomoć.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

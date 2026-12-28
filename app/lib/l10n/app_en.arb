@@ -23038,5 +23038,9 @@
     },
     "@storedLocallyNeverShared": {
         "description": "Where the transcription API key is stored and sent."
+    },
+    "transcriptReadUnavailable": "We can't load this transcript right now.",
+    "@transcriptReadUnavailable": {
+        "description": "Shown with Try Again when the saved transcript cannot be read."
     }
 }
