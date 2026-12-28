@@ -828,6 +828,21 @@ def test_replacing_a_deleted_lead_agent_hands_over_the_last_hour(client, db, han
     assert 'call mum' not in str(db.docs)
 
 
+@pytest.mark.parametrize('switch', ['config', 'app'])
+@pytest.mark.parametrize('old', ['agent:chatgpt', 'agent:claude'])
+def test_a_press_that_an_agent_may_already_have_stays_with_it(client, db, handed_off, old, switch):
+    """ChatGPT or Claude may be doing it although no answer came back. Here the person has disconnected it since."""
+    _set_lead(db, old)
+    _add_prompt(db, 'm1', key_id=old)
+    if switch == 'config':
+        assert _configure(client)['is_lead_agent']
+    else:
+        assert client.put('/v1/users/lead-agent', json={'key_id': KEY}).status_code == 200
+    assert db.docs[f'users/{UID}']['lead_agent_key_id'] == KEY
+    assert _route(db, 'm1') == (old, None)
+    handed_off.assert_not_awaited()
+
+
 def test_switching_from_a_working_agent_or_to_none_moves_nothing(client, db, handed_off):
     _add_prompt(db, 'm1', key_id=OTHER_KEY)
     _set_lead(db, OTHER_KEY)

@@ -284,7 +284,13 @@ async def hand_off_voice_prompt(uid: str, agent: LeadAgent, message_id: str, tex
 
 
 async def move_pending_prompts(uid: str, old_key_id: str, new_key_id: str) -> None:
-    """Give the last hour's undelivered prompts of a replaced Lead Agent to the new one."""
+    """Give the last hour's undelivered prompts of a replaced Lead Agent to the new one.
+
+    A press that ChatGPT or Claude did not confirm stays with it. It may have arrived, and then the new agent would do
+    the same again. The person was already told about it.
+    """
+    if button_agent_for_id(old_key_id):
+        return
     agent = await run_blocking(db_executor, resolve_lead_agent, uid)
     # ChatGPT and Claude would answer each old prompt at once, as if it was just said.
     if agent is None or agent.key_id != new_key_id or agent.receiver_id:
