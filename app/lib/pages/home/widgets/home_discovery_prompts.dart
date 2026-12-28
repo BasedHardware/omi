@@ -15,7 +15,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
 import 'package:omi/pages/home/widgets/home_agent_card.dart';
-import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
+import 'package:omi/pages/settings/integrations_page.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
@@ -282,7 +282,7 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
             case HomeRemoteCardAction.tasks:
               context.read<HomeProvider>().setIndex(HomeProvider.tasksTab);
             case HomeRemoteCardAction.connectAgent:
-              routeToPage(context, const ConnectAgentPage(surface: AgentConnectOptionTappedSurface.homeCard));
+              routeToPage(context, const IntegrationsPage(surface: AgentConnectOptionTappedSurface.homeCard));
             case HomeRemoteCardAction.url:
               unawaited((widget.openLink ?? _openLink)(card.link!));
           }

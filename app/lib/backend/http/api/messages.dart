@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/schema/gen/messages_wire.g.dart' as wire;
+import 'package:omi/backend/schema/agent_delivery.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/chat_video_sampler.dart';
@@ -77,11 +78,18 @@ Future<List<ServerMessage>> parseMessageHistory(String body) {
   );
 }
 
+/// The history could not be read.
+class ChatHistoryUnavailable implements Exception {
+  const ChatHistoryUnavailable();
+}
+
+/// An unreadable history is an empty list, unless [throwIfUnread] asks for [ChatHistoryUnavailable].
 Future<List<ServerMessage>> getMessagesServer({
   String? appId,
   bool dropdownSelected = false,
   int limit = 100,
   int offset = 0,
+  bool throwIfUnread = false,
 }) async {
   if (appId == 'no_selected') appId = null;
   var response = await makeApiCall(
@@ -91,7 +99,7 @@ Future<List<ServerMessage>> getMessagesServer({
     method: 'GET',
     body: '',
   );
-  if (response == null) return [];
+  if (response == null) return throwIfUnread ? throw const ChatHistoryUnavailable() : [];
   if (response.statusCode == 200) {
     var body = utf8.decode(response.bodyBytes);
     var messages = await parseMessageHistory(body);
@@ -109,7 +117,7 @@ Future<List<ServerMessage>> getMessagesServer({
     }
     return messages;
   }
-  return [];
+  return throwIfUnread ? throw const ChatHistoryUnavailable() : [];
 }
 
 Future<List<ServerMessage>> clearChatServer({String? appId, String? chatSessionId}) async {
@@ -261,10 +269,23 @@ ServerMessageChunk? parseVoiceMessageStreamChunk(String line, String messageId) 
     final fields = details is Map ? details : const {};
     final routedId = fields['message_id'];
     final agentName = fields['agent_name'];
+    ServerMessage? reply;
+    try {
+      if (fields['reply'] case final Map<String, dynamic> json) reply = ServerMessage.fromResponseJson(json);
+    } catch (e) {
+      Logger.debug('Lead Agent frame without a readable reply: ${e.runtimeType}');
+    }
     return ServerMessageChunk(
       routedId is String ? routedId : messageId,
       agentName is String ? agentName : '',
       MessageChunkType.routedToAgent,
+      message: reply,
+      delivery: AgentDelivery.fromMessageJson({
+        'routed_to_agent_key_id': fields['agent_key_id'],
+        'routed_to_agent_name': agentName,
+        'delivery_status': fields['delivery_status'],
+        'delivery_error': fields['delivery_error'],
+      }),
     );
   }
 
@@ -309,7 +330,7 @@ Stream<ServerMessageChunk> sendMessageStreamServer(
 
   await for (var line in makeStreamingApiCall(
     url: url,
-    headers: const {'X-Omi-Chat-Failure-Protocol': '1'},
+    headers: const {'X-Omi-Chat-Failure-Protocol': '1', ..._agentQuestionHeader},
     body: jsonEncode(body),
     seams: seams,
     cancelSignal: cancelSignal,
@@ -353,6 +374,9 @@ Future<ServerMessage> getInitialAppMessage(String? appId) {
   });
 }
 
+/// This app shows "Send this to ChatGPT?" with its two buttons, so Omi may ask it.
+const _agentQuestionHeader = {'X-Omi-Agent-Question': '1'};
+
 Stream<ServerMessageChunk> sendVoiceMessageStreamServer(List<File> files,
     {String? language, String? source, ApiStreamingSeams? seams, Future<void>? abort}) async* {
   var messageId = "1000"; // Default new message
@@ -360,6 +384,7 @@ Stream<ServerMessageChunk> sendVoiceMessageStreamServer(List<File> files,
   await for (var line in makeMultipartStreamingApiCall(
     url: '${Env.apiBaseUrl}v2/voice-messages',
     files: files,
+    headers: _agentQuestionHeader,
     fields: {
       if (language != null) 'language': language,
       if (source != null) 'source': source,

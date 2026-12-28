@@ -16,6 +16,7 @@ import 'package:omi/widgets/shimmer_with_timeout.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/streaming_error.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/chat_content_block.dart';
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/message.dart';
@@ -333,6 +334,11 @@ Widget buildMessageWidget(
         )
       : null;
 
+  // "Connect an agent and I'll pass this on" is about the card right under it.
+  final blocksBelongToText = message.typedContentBlocks.any((block) =>
+      block is AgentHandoffContentBlock || block is AskAgentContentBlock || block is ConnectAgentContentBlock);
+  var blocksShown = blocksReplaceBody;
+
   final Widget messageWidget;
   if (blocksReplaceBody) {
     messageWidget = contentBlocks!;
@@ -362,7 +368,9 @@ Widget buildMessageWidget(
       onAskOmi: onAskOmi,
     );
   } else {
+    blocksShown = blocksBelongToText;
     messageWidget = NormalMessageWidget(
+      belowText: blocksBelongToText ? contentBlocks : null,
       showTypingIndicator: showTypingIndicator,
       showThinkingAfterText: showThinkingAfterText,
       thinkings: message.thinkings,
@@ -374,7 +382,7 @@ Widget buildMessageWidget(
     );
   }
 
-  final appendBlocks = contentBlocks != null && !blocksReplaceBody;
+  final appendBlocks = contentBlocks != null && !blocksShown;
   // Native content blocks. Both are additive chrome: an absent or malformed
   // block leaves the answer exactly as it renders today.
   final reviewCard = showTypingIndicator ? null : message.memoryReviewCard;
@@ -528,6 +536,9 @@ class NormalMessageWidget extends StatefulWidget {
   final DateTime createdAt;
   final Function(String)? onAskOmi;
 
+  /// Part of the answer, so it stands above the action bar.
+  final Widget? belowText;
+
   const NormalMessageWidget({
     super.key,
     required this.showTypingIndicator,
@@ -538,6 +549,7 @@ class NormalMessageWidget extends StatefulWidget {
     this.showThinkingAfterText = false,
     this.thinkings = const [],
     this.onAskOmi,
+    this.belowText,
   });
 
   @override
@@ -650,6 +662,7 @@ class _NormalMessageWidgetState extends State<NormalMessageWidget> {
           )
         else if (widget.showTypingIndicator && widget.message.thinkings.any((t) => t.toLowerCase().contains('chart')))
           const _ChartShimmer(),
+        if (widget.belowText case final belowText?) belowText,
         if (widget.messageText.isNotEmpty && !widget.showTypingIndicator)
           MessageActionBar(
             messageText: widget.messageText,

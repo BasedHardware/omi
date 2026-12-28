@@ -115,6 +115,93 @@ void main() {
     expect(isAutoUploadEligible(restored), isFalse);
   });
 
+  Wal savedRecording(int index, String id, OnDeviceProvenance origin) {
+    final time = DateTime.utc(2026, 1, 1);
+    final saved = ServerConversation(
+      id: id,
+      createdAt: time,
+      startedAt: time,
+      finishedAt: time.add(const Duration(minutes: 1)),
+      source: ConversationSource.omi,
+      structured: Structured('Synthetic $index', ''),
+      transcriptSegments: [],
+      onDeviceProvenance: {'engine': origin.engine, 'summary': origin.summary.name, 'reason': origin.reason.name},
+    );
+    return Wal(
+      timerStart: 1700000000 + index * 60,
+      codec: BleAudioCodec.pcm16,
+      seconds: 60,
+      status: WalStatus.miss,
+      storage: WalStorage.disk,
+      filePath: 'saved_$index.bin',
+      onDeviceOnly: true,
+      conversationId: id,
+      onDeviceConversation: saved.toJson(),
+    );
+  }
+
+  const phone = OnDeviceProvenance(
+    summary: OnDeviceSummaryOrigin.phone,
+    engine: 'apple',
+    reason: OnDeviceReason.savingLiveHours,
+  );
+  const cloud = OnDeviceProvenance(
+    summary: OnDeviceSummaryOrigin.cloud,
+    engine: 'other',
+    reason: OnDeviceReason.liveHoursUsed,
+  );
+  for (final (first, last) in [(phone, cloud), (cloud, phone)]) {
+    test('cold start publishes saved IDs once and tracks ${first.summary.name} then ${last.summary.name}', () async {
+      final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {});
+      final controller = OnDeviceTranscriptionController(model: FakeOnDeviceModel(), power: FakePhonePowerSource())
+        ..debugActivate(settings: const OnDeviceSettings(enabled: true, keepEverythingOnDevice: true));
+      addTearDown(controller.dispose);
+      final published = <ServerConversation>[];
+      final runner = OnDeviceRunner(sync: sync, controller: controller, publish: published.add);
+      addTearDown(runner.dispose);
+      final a = savedRecording(1, 'same', first);
+      final b = savedRecording(2, 'same', last);
+      sync.testWals = [a, b];
+      await runner.run(transcribeNow: true);
+      expect(runner.lastError, isNull);
+      expect(published.map((row) => row.id), ['same']);
+      expect(OnDeviceProvenance.fromConversation(published.single), first);
+      expect(controller.provenanceFor('same'), last);
+      // Keep an already published ID before a new ID in the same pass.
+      sync.testWals = [b, savedRecording(3, 'new', first)];
+      await runner.run(transcribeNow: true);
+      expect(published.map((row) => row.id), ['same', 'new']);
+      expect(controller.completedRecordingNames, containsAll(['saved_1.bin', 'saved_2.bin', 'saved_3.bin']));
+      expect(controller.provenanceFor('new'), first);
+    });
+  }
+
+  test('later saved edit updates provenance without a second publication', () async {
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {});
+    final wal = savedRecording(1, 'same', phone);
+    sync.testWals = [wal];
+    final controller = OnDeviceTranscriptionController(model: FakeOnDeviceModel(), power: FakePhonePowerSource())
+      ..debugActivate(settings: const OnDeviceSettings(enabled: true, keepEverythingOnDevice: true));
+    addTearDown(controller.dispose);
+    final ids = <String>[];
+    final runner = OnDeviceRunner(sync: sync, controller: controller, publish: (row) => ids.add(row.id));
+    addTearDown(runner.dispose);
+    await runner.run(transcribeNow: true);
+    expect(controller.provenanceFor('same'), phone);
+    for (final origin in const [
+      OnDeviceProvenance(summary: OnDeviceSummaryOrigin.cloud, engine: 'apple', reason: OnDeviceReason.savingLiveHours),
+      OnDeviceProvenance(summary: OnDeviceSummaryOrigin.cloud, engine: 'other', reason: OnDeviceReason.savingLiveHours),
+      cloud,
+      phone,
+    ]) {
+      wal.onDeviceConversation = savedRecording(2, 'same', origin).onDeviceConversation;
+      await runner.run(transcribeNow: true);
+      expect(runner.lastError, isNull);
+      expect(controller.provenanceFor('same'), origin);
+      expect(ids, ['same']);
+    }
+  });
+
   test('runner commits a transcript-only conversation and retries safely across runs', () async {
     await recording();
     final wal = Wal(
@@ -159,9 +246,16 @@ void main() {
     expect(OnDeviceProvenance.fromConversation(rows.single)?.summary, OnDeviceSummaryOrigin.none);
     expect(usage, hasLength(1));
     expect(usage.single.properties, {'route': 'offline_batch', 'audio_ms': 61000, 'segment_count': 3});
+    // Matching provenance must not trigger another parse of the conversation.
+    final sibling = Wal.fromJson(wal.toJson())
+      ..filePath = 'sibling.bin'
+      ..onDeviceConversation = {...wal.onDeviceConversation!, 'created_at': 'unparseable'};
+    sync.testWals = [wal, sibling];
     await runner.run(transcribeNow: true);
     expect(calls, 3);
     expect(rows, hasLength(1));
+    expect(runner.lastError, isNull);
+    expect(controller.completedRecordingNames, contains('sibling.bin'));
     expect(usage, hasLength(1));
     runner.dispose();
     controller.dispose();

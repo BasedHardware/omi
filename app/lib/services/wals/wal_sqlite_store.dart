@@ -373,7 +373,7 @@ class WalSqliteStore {
     });
   }
 
-  /// Replaces the working set only (see [warmRows]): cold rows stay as stored.
+  /// Replaces the working set only (see [visitRows]): cold rows stay as stored.
   /// For full-snapshot writers whose ledger loaded only the working set.
   int replaceWarm(Iterable<Map<String, dynamic>> rows, int coldBefore, {bool requireAuthority = false, int? nowMs}) {
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
@@ -529,14 +529,73 @@ class WalSqliteStore {
     return older.isEmpty ? null : boundary;
   }
 
-  /// The UI isolate's working set: every resident row plus every non-resident
-  /// row at or after [coldBefore] (all rows when null), in insertion order.
-  List<Map<String, dynamic>> warmRows(int? coldBefore) {
-    if (coldBefore == null) return allRows();
-    return _payloads(_db.select(
-        'SELECT seq, payload_json FROM wals WHERE resident=1 '
-        'UNION ALL SELECT seq, payload_json FROM wals WHERE resident=0 AND timer_start >= ? ORDER BY seq',
-        [coldBefore]));
+  /// Walk one snapshot without materializing a ResultSet. The cursor holds just
+  /// the current row. Account for the decoded Dart strings (at most two bytes
+  /// per UTF-16 code unit), including the detached conversation. An oversized
+  /// row runs alone. Only the caller's final projection survives a page.
+  void visitRows(
+    void Function(Map<String, dynamic>, String?) visit, {
+    int? coldBefore,
+    bool inventory = false,
+    int pageBytes = 1024 * 1024,
+    int pageRows = 1000,
+    void Function(int rows, int bytes)? onPage,
+  }) {
+    if (pageBytes <= 0 || pageRows <= 0) throw ArgumentError('Invalid recording page budget');
+    // Separate the large value before Dart decodes it. Never repair broken
+    // JSON here: feed the original to the decoder so the snapshot fails closed.
+    const field = r'$.on_device_conversation';
+    const hasText = "CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$field') = 'object' ELSE 0 END";
+    final text = inventory ? 'NULL' : "CASE WHEN $hasText THEN json_extract(payload_json, '$field') END";
+    final projection =
+        "CASE WHEN $hasText THEN json_remove(payload_json, '$field') ELSE payload_json END AS metadata, $text AS conversation";
+    var count = 0, bytes = 0;
+    void read(Row record) {
+      final raw = record['metadata'] as String;
+      final conversation = record['conversation'] as String?;
+      final size = 2 * (raw.length + (conversation?.length ?? 0));
+      if (count > 0 && (bytes + size > pageBytes || count >= pageRows)) {
+        onPage?.call(count, bytes);
+        count = bytes = 0;
+      }
+      bytes += size;
+      count++;
+      visit(jsonDecode(raw) as Map<String, dynamic>, conversation);
+    }
+
+    if (coldBefore == null) {
+      final statement = _db.prepare('SELECT $projection FROM wals ORDER BY seq');
+      try {
+        final cursor = statement.selectCursor();
+        while (cursor.moveNext()) {
+          read(cursor.current);
+        }
+      } finally {
+        statement.dispose();
+      }
+    } else {
+      // Seek both ranges and order only keys. Scanning in sequence order
+      // would visit all retired history, even on a small active ledger.
+      final keys = _db.prepare(
+        'SELECT row_key, seq FROM wals INDEXED BY wals_terminal_recent WHERE resident=1 '
+        'UNION ALL SELECT row_key, seq FROM wals INDEXED BY wals_terminal_recent '
+        'WHERE resident=0 AND timer_start >= ? ORDER BY seq, row_key',
+      );
+      try {
+        final cursor = keys.selectCursor([coldBefore]);
+        final byKey = _db.prepare('SELECT $projection FROM wals WHERE row_key=?');
+        try {
+          while (cursor.moveNext()) {
+            read(byKey.select([cursor.current['row_key']]).single);
+          }
+        } finally {
+          byKey.dispose();
+        }
+      } finally {
+        keys.dispose();
+      }
+    }
+    if (count > 0) onPage?.call(count, bytes);
   }
 
   /// Cold rows (non-resident, started before [coldBefore]) matching [where],
@@ -667,11 +726,19 @@ class WalSqliteStore {
   /// Every row in insertion order, as the JSON index held them.
   List<Map<String, dynamic>> allRows() => _payloads(_db.select('SELECT payload_json FROM wals ORDER BY seq'));
 
-  /// Every row with its key, in [allRows] order.
-  List<(String, Map<String, dynamic>)> allKeyedRows() => [
-        for (final row in _db.select('SELECT row_key, payload_json FROM wals ORDER BY seq'))
-          (row['row_key'] as String, jsonDecode(row['payload_json'] as String) as Map<String, dynamic>),
-      ];
+  /// Visit in [allRows] order. A bad payload aborts the entire projection.
+  void visitKeyedRows(void Function(String, Map<String, dynamic>) visit) {
+    final statement = _db.prepare('SELECT row_key, payload_json FROM wals ORDER BY seq');
+    try {
+      final cursor = statement.selectCursor();
+      while (cursor.moveNext()) {
+        final row = cursor.current;
+        visit(row['row_key'] as String, jsonDecode(row['payload_json'] as String) as Map<String, dynamic>);
+      }
+    } finally {
+      statement.dispose();
+    }
+  }
 
   List<Map<String, dynamic>> byWalId(String walId) =>
       _payloads(_db.select('SELECT payload_json FROM wals WHERE wal_id=?', [walId]));

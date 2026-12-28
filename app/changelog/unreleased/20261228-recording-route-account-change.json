@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Corrects 1.0.622 before it reaches the store; its own entries already describe the change."
+}

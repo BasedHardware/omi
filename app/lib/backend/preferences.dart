@@ -2023,8 +2023,12 @@ class SharedPreferencesUtil {
     _preferences?.remove('cachedMemories');
     if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey('cachedMemories', ownerUid));
     if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey(_yourDaysCacheKey, ownerUid));
+    if (ownerUid.isNotEmpty) _preferences?.remove(leadAgentKey(ownerUid));
     _preferences?.remove(_cachedConversationsOwnerKey);
   }
+
+  /// Where `LeadAgentState` keeps who has [uid]'s pendant button.
+  static String leadAgentKey(String uid) => 'leadAgent/v1/keyId/$uid';
 
   static const String _yourDaysCacheKey = 'yourDaysCache';
 

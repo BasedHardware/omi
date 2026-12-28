@@ -37,7 +37,8 @@ ServerConversation _conversation({List<AppResponse> appResults = const []}) {
   ];
   return ServerConversation(
     id: 'conv-1',
-    createdAt: DateTime(2026, 7, 1, 9).toUtc(),
+    // Siri drops conversations older than 180 days, so a fixed date fails once it is that old.
+    createdAt: DateTime.now().toUtc().subtract(const Duration(days: 1)),
     structured: structured,
     appResults: appResults,
   );
