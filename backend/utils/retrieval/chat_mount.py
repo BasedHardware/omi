@@ -39,6 +39,8 @@ when relevant. Use the user's timezone and explicit offsets for date arguments.
 For preference corrections retrieve the memory ID before replacing it. Claim a
 write or device action succeeded only when the tool confirms it. Respect the
 provided chat scope; never retrieve outside its conversation or time window.
+When the user asks for something to be done that none of your other tools does,
+call send_to_agent if it is offered; never answer that you cannot do it.
 """
 # The shaped route never sends the LangSmith/legacy system prompt, so length and grounding rules
 # have to live here. Each paragraph answers one negative-rating reason (SCA-8709).
@@ -97,12 +99,6 @@ def chat_request_messages(messages: list, configurable: dict) -> list:
     if not scope_context:
         return messages
     return [*messages[:-1], {'role': 'system', 'content': scope_context}, *messages[-1:]]
-
-
-def chat_scope_system_blocks(configurable: dict) -> list:
-    """Keep Anthropic attachment routing outside the cacheable system block."""
-    scope_context = _scope_context(configurable)
-    return [{'type': 'text', 'text': scope_context}] if scope_context else []
 
 
 def chat_turn_configurable(

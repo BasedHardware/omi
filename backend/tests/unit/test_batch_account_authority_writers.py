@@ -19,11 +19,6 @@ TRACKED_USER_UPDATES = frozenset(ACCOUNT_FIELD_GROUPS['users']) | {'pendant_stop
 # Count sites by enclosing function so adding a raw call to an existing writer
 # still needs review. See the reason on every admitted site.
 KNOWN_RAW = {
-    ('scripts/qualify_pendant_journal.py', 'run', 'users', 'create'): (
-        1,
-        'Creates a random synthetic privacy fixture only on the literal loopback Firestore emulator '
-        'in a demo project with anonymous credentials; refuses an existing owner.',
-    ),
     ('database/apps.py', 'record_paid_app_subscription_id', 'users', 'update'): (
         1,
         'Exists-only atomic append to paid-app billing receipts. The update cannot create an account '
@@ -71,6 +66,11 @@ KNOWN_RAW = {
         1,
         'Shopify prepaid grant claim (SCA-9589): writes only subscription_promo, in the transaction that reads '
         'the grant and the owner subscription first and refuses a live paid plan or unexpired promo.',
+    ),
+    ('database/live_account_writes.py', 'change_user_row.write', 'users', 'set'): (
+        1,
+        'Merges what the caller makes of the stored row. The same transaction reads the deletion marker first and '
+        'refuses an account in deletion.',
     ),
     ('database/shopify_prepaid_grants.py', 'claim_grant._claim', 'users', 'set'): (
         1,
@@ -152,6 +152,11 @@ KNOWN_RAW = {
         1,
         'Voice confirmation can provision a root in its existing voice-pool transaction.',
     ),
+    ('database/voice_profiles.py', 'retract_owner_samples.retract', 'users', 'update'): (
+        1,
+        'Exists-only transactional update of the voice sample fields. It cannot create an account or write '
+        'privacy, entitlement, or deletion authority fields.',
+    ),
     ('routers/dream_cohort.py', 'record_channel._write', 'users', 'set'): (
         1,
         'Dream channel enrollment may provision a root, fenced transactionally against account_deletions/{uid}.',
@@ -183,6 +188,12 @@ KNOWN_RAW = {
         'Loopback-only setup and cleanup for synthetic authority fixtures.',
     ),
     (
+        'scripts/provider_merge_emulator_test.py',
+        'test_speech_of_a_deleted_conversation_stays_held',
+        'users',
+        'set',
+    ): (1, 'Loopback-only setup and cleanup for synthetic authority fixtures.'),
+    (
         'scripts/listen_lifecycle_emulator_test.py',
         '_assert_restore_fences_fanout_until_record_registration',
         'users',
@@ -191,6 +202,10 @@ KNOWN_RAW = {
     ('scripts/listen_lifecycle_emulator_test.py', '_assert_batch_reconnect_contention', 'users', 'set'): (
         1,
         'Loopback-only setup and cleanup for synthetic authority fixtures.',
+    ),
+    ('scripts/listen_lifecycle_emulator_test.py', '_assert_projection_settlement', 'users', 'set'): (
+        1,
+        'Seeds cloud sync consent for a fresh synthetic owner in the Firestore emulator to test writer settlement.',
     ),
     ('scripts/erase_barrier_drill.py', 'seed_generation', 'account_deletions', 'delete'): (
         1,

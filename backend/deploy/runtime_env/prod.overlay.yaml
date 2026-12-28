@@ -250,8 +250,6 @@ overlay:
           value: http://prod-omi-diarizer.prod-omi-backend.svc.cluster.local:8080
         PUBLIC_SHARED_CONVERSATION_CHAT_MODE:
           value: 'off'
-        REFERRAL_PUBLIC_BASE_URL:
-          value: https://omi.me
         DREAM_AGENT_ENABLED:
           value: 'true'
           category: rollout
@@ -796,8 +794,6 @@ overlay:
           # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
           # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
           OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
-          OMI_DESKTOP_SPARKLE_BRIDGE_BUILD: {value: "12594", category: rollout}
-          OMI_DESKTOP_SPARKLE_BRIDGE_TAG: {value: "v0.12.594+12594-macos", category: rollout}
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
@@ -1482,7 +1478,7 @@ overlay:
           FIRST_SUMMARY_DEADLINE_SECONDS: {value: '60', category: rollout}
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
-          CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: rollout}
+          CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
@@ -1543,8 +1539,9 @@ overlay:
           HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}
           HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED: {value: 'true', category: ops_kill}
           SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'true', category: rollout}
-          # SCA-3376: coverage-ticket metadata precheck, registry ramp 5% (48 h, clean) -> 25% (48 h) -> 100% on
-          # guard readback; expander Release. Needs ENCRYPTION_SECRET (present). Rollback: '0'.
+          # SCA-3376: coverage-ticket metadata precheck, registry ramp 5% -> 25% -> 100%, stepped back
+          # to 25% on 2026-12-28 when p95 exceeded its +20% bound; expander Release. Needs ENCRYPTION_SECRET
+          # (present). Rollback: '0'.
           SYNC_RECORD_COVERAGE_PRECHECK_PERCENT: {value: '25', category: rollout}
           RECORD_SEAL_REPAIR_FRESH_ENABLED: {value: 'true', category: ops_kill}
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
@@ -2522,6 +2519,10 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-11369: off after the one-hour CPU sampler run. Never delete the lines while a serving revision
+          # has the sampler on: the deployer carries omitted keys over from it.
+          OMI_CPU_SAMPLER: {value: '0', category: rollout}
+          OMI_CPU_SAMPLER_FRACTION: {value: '1', category: rollout}
           CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # Nonempty pin binds the matching Secret Manager version during composition.
           RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
@@ -2682,12 +2683,12 @@ overlay:
           # RAMP_STEP_25K, weekday-matched Firestore stop +$50/day. Rollback: RATE back to '15000'.
           # Closed 2026-12-16 (SCA-8765 stop rule): guard 02:25Z tripped firestore_gt_100_over_baseline
           # (+$119.46/day over $622.31/day). Reopen: STATE back to open after a new GO.
-          # Reopened for the first paid accounts, transcripts only (SCA-10452): allowlist_only, RATE 1000.
-          # Owner digests are set live by Release (live_only.yaml carries them); with none, nothing is released.
-          # Rollback: STATE closed, or remove OWNER_KEYS from the serving revision.
+          # Closed again: #29773 (SCA-10452) merged STATE open, RATE 1000 with an empty owner list. It opens for named
+          # accounts only (OWNER_KEYS, set live; live_only.yaml carries them), once every committer runs the per-piece
+          # checks (docs/listen_pusher_pipeline/changes/2026-12-25-named-account-release.md). Close it before a rollback.
           BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '1000', category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: closed, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '100', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: allowlist_only, category: config}
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
@@ -3019,7 +3020,7 @@ overlay:
           # Preserve the production recap job's existing LangSmith configuration.
           LANGCHAIN_ENDPOINT: {value: 'https://api.smith.langchain.com', category: integrations}
           LANGCHAIN_PROJECT: {value: 'production', category: integrations}
-          LANGCHAIN_TRACING_V2: {value: 'true', category: rollout}
+          LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
           PINECONE_INDEX_NAME:
             value: memories-backend
           REDIS_DB_HOST:

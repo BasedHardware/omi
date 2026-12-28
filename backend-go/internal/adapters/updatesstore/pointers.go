@@ -206,13 +206,17 @@ local function generation(key)
   if not ok or type(value) ~= "table" or type(value.pointer) ~= "table" then return 0 end
   local number = value.pointer.generation
   if type(number) ~= "number" and type(number) ~= "string" then return 0 end
-  return tonumber(number) or 0, raw
+  return tonumber(number) or 0, raw, value.pending
 end
 local next = tonumber(ARGV[2])
-local live, liveRaw = generation(KEYS[1])
-local lkg, lkgRaw = generation(KEYS[2])
+local live, liveRaw, livePending = generation(KEYS[1])
+local lkg, lkgRaw, lkgPending = generation(KEYS[2])
 if lkg > next and lkg > live then return lkgRaw end
 if live > next then return liveRaw end
+if cjson.decode(ARGV[1]).pending then
+  if live == next and liveRaw and not livePending then return liveRaw end
+  if lkg == next and lkgRaw and not lkgPending then return lkgRaw end
+end
 redis.call("SET", KEYS[1], ARGV[1], "EX", ARGV[3])
 redis.call("SET", KEYS[2], ARGV[1], "EX", ARGV[4])
 return 1

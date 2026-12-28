@@ -12,17 +12,17 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from prometheus_client import Counter, Gauge
 
 from config.record_audio import record_identity
-from database import archive_links as links
+from database import archive_links as links, session_audio_purge_jobs as jobs
 from database._client import get_firestore_client
 from database.sync_content_documents import sync_content_document
-from utils.executors import run_blocking, storage_executor
+from utils.executors import run_blocking, storage_executor, sync_executor
 from utils.other import storage
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
 
 logger = logging.getLogger(__name__)
 _next_counts = 0.0
 # Only new originals participate. A create-only upload can reuse a much older generation.
-_FIRST_CREATION = datetime(2026, 12, 25, 18, 51, tzinfo=timezone.utc)
+_FIRST_CREATION = links.FIRST_CREATION
 
 
 def _load_original(blob, uid):
@@ -62,9 +62,43 @@ def patch(blob, uid, ids, uncertain, *, completed_empty=False, incomplete=False,
     return set(combined)
 
 
-def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partial):
+OUTCOMES = Counter(
+    'omi_sync_archive_outcomes_total',
+    'Uploads, not files, measured from first ready to row retirement, which can be later than first linkage.',
+    ['outcome', 'within_3h'],
+)
+
+
+def _outcome(row, current):
+    previous = row.get('archive_outcome', current)
+    if previous == current:
+        return current
+    if {previous, current} & {'linked', 'linked_incomplete'}:
+        return 'linked_incomplete'
+    return 'other'
+
+
+def _retired(row, outcome):
+    # Generation-specific retry children and suppression receipts are not uploads.
+    if 'generation' not in row:
+        ready_at = row.get('ready_at')
+        within = 'unknown'
+        if isinstance(ready_at, (float, int)):
+            within = 'yes' if time.time() - ready_at <= 3 * 3600 else 'no'
+        OUTCOMES.labels(_outcome(row, outcome), within).inc()
+
+
+def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partial, gone=False):
     """The final deletion and redirect reads share the queue acknowledgement transaction."""
     ref = snapshot.reference
+    outcome = 'other'
+    if gone:
+        outcome = 'file_gone'
+    elif applied:
+        incomplete = suppressed or (blob.metadata or {}).get(links.UNCERTAIN) == links.INCOMPLETE
+        outcome = 'linked_incomplete' if incomplete else 'linked'
+    elif snapshot.to_dict().get('empty') and not suppressed and not partial:
+        outcome = 'no_sound'
 
     @firestore.transactional
     def commit(tx):
@@ -100,6 +134,9 @@ def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partia
             )
         changed = set(resolved.values()) - applied
         unknown = any(state == 'unknown' for _, state in states)
+        advance = {'offset': row.get('offset', 0) + 1, 'due': now}
+        if not partial:
+            advance['archive_outcome'] = _outcome(row, outcome)
         if unknown and not changed and row.get('offset', 0) + 1 < len(row['paths']):
             # One missing destination must not strand unrelated siblings.
             child = ref.parent.document(links.key('retry', ref.id, blob.name, str(blob.generation)))
@@ -117,20 +154,24 @@ def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partia
                     **({'unresolved_expiry': row['expiry']} if row.get('expiry') else {}),
                 },
             )
-            tx.update(ref, {'offset': row.get('offset', 0) + 1, 'due': now})
+            tx.update(ref, {**advance, 'archive_outcome': _outcome(row, 'other')})
         elif changed or unknown:
             tx.update(
                 ref, {**links.transition(row, 'unresolved'), 'edges': resolved, 'due': now + (1 if changed else 86400)}
             )
         elif row.get('offset', 0) + 1 < len(row['paths']):
-            tx.update(ref, {'offset': row.get('offset', 0) + 1, 'edges': resolved, 'due': now})
+            tx.update(ref, {**advance, 'edges': resolved})
         elif partial:
             tx.update(ref, {**links.transition(row, 'waiting'), 'offset': 0, 'edges': resolved, 'due': now + 300})
         else:
             tx.delete(ref)
-        return bool(deleted)
+            return bool(deleted), True
+        return bool(deleted), False
 
-    if commit(client.transaction()):
+    committed = commit(client.transaction())
+    if committed and committed[1]:
+        _retired(snapshot.to_dict(), outcome)
+    if committed and committed[0]:
         DELETED.inc()
 
 
@@ -150,16 +191,22 @@ def deliver(client, bucket, snapshot):
     blob = bucket.blob(name, generation=row.get('generation'))
     try:
         eligible = _load_original(blob, uid)
+        skipped = 'too_old' if blob.time_created is not None else 'other'
     except NotFound:
         if time.time() - row.get('registered', row['since']) < 600:
             raise
         eligible = False
+        skipped = "file_gone"
     if not eligible:
         remaining = [path for path in row['paths'] if path != name]
         if remaining:
-            ref.update({'paths': remaining, 'offset': 0, 'due': time.time()}, option=option)
+            ref.update(
+                {'paths': remaining, 'offset': 0, 'due': time.time(), 'archive_outcome': _outcome(row, skipped)},
+                option=option,
+            )
         else:
             ref.delete(option=option)
+            _retired(row, skipped)
         return
     ids = set(row.get('ids', []))
     suppressed = row.get('suppressed', False)
@@ -219,6 +266,7 @@ def deliver(client, bucket, snapshot):
     edges = dict(row.get('edges', {}))
     for cid in ids:
         links.resolve(client, uid, cid, edges=edges)
+    gone = False
     try:
         applied = patch(
             blob,
@@ -232,8 +280,9 @@ def deliver(client, bucket, snapshot):
     except NotFound:
         if time.time() - row.get('registered', row['since']) < 600:
             raise
+        gone = True
         applied, edges, suppressed = set(), {}, False
-    settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partial)
+    settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partial, gone)
 
 
 @object_get_reader(Reader.ARCHIVE_RECONCILE)
@@ -262,10 +311,49 @@ OLDEST = Gauge('omi_sync_archive_oldest_seconds', 'Age of oldest outstanding arc
 OVERDUE = Gauge('omi_sync_archive_overdue_rows', 'Archive work over 30 days beyond original expiry', ['cause'])
 
 
+REASON_ROWS = Gauge('omi_sync_archive_waiting_uploads', 'Distinct waiting uploads', ['reason'])
+REASON_FILES = Gauge('omi_sync_archive_waiting_files', 'Distinct waiting files by latest registration', ['reason'])
+REASON_AGE = Gauge('omi_sync_archive_waiting_oldest_seconds', 'Oldest waiting upload', ['reason'])
+
+
+def waiting_report(work, now):
+    totals = {reason: [0, 0, 0] for reason in links.WAIT_REASONS}
+    # Same sparse index as the oldest-age report. Bound this diagnostic
+    # projection to about 720k daily reads at a ten-minute cadence, never publish a partial count.
+    try:
+        waiting = work.order_by('waiting_since').limit(5_001)
+        # Rebundling can put the same original on multiple upload rows.
+        latest = {}
+        rows = waiting.select(['wait_reason', 'since', 'registered', 'paths']).stream(timeout=5, retry=None)
+        for index, snap in enumerate(rows):
+            if index == 5_000:
+                logger.warning('event=archive_followup outcome=reason_report_overflow')
+                return None
+            row = snap.to_dict()
+            reason = row.get('wait_reason')
+            reason = reason if reason in links.WAIT_REASONS else 'other'
+            totals[reason][0] += 1
+            totals[reason][2] = max(totals[reason][2], now - row['since'])
+            registered = row.get('registered', row['since'])
+            for path in row['paths']:
+                if path not in latest or registered > latest[path][0]:
+                    latest[path] = (registered, reason)
+    except Exception as error:
+        # A diagnostic scan failure must not reset the sweep cadence.
+        logger.warning('event=archive_followup outcome=reason_report_failed exception_type=%s', type(error).__name__)
+        return None
+    for _, reason in latest.values():
+        totals[reason][1] += 1
+    return totals
+
+
+AGED = Gauge('omi_sync_archive_aged_links', 'Active archive links older than a fortnight', ['state'])
+
+
 def clear_report():
     global _next_counts
     _next_counts = 0.0
-    for gauge in (WAITING, OLDEST, OVERDUE):
+    for gauge in (WAITING, OLDEST, OVERDUE, AGED, REASON_ROWS, REASON_FILES, REASON_AGE):
         gauge.clear()
 
 
@@ -277,12 +365,25 @@ def report(work, now):
         age = max(0, now - oldest.to_dict()[since]) if oldest else 0
         count = work.where(filter=FieldFilter('state', '==', state)).count().get()[0][0].value
         overdue = work.where(filter=FieldFilter(state + '_expiry', '<', now - 30 * 86400)).count().get()[0][0].value
-        results.append((state, count, age, overdue))
-    return results
+        aged = None
+        if state in ('waiting', 'ready', 'unresolved'):
+            query = work.where(filter=FieldFilter(since, '<', now - 14 * 86400))
+            aged = query.count().get(timeout=5, retry=None)[0][0].value
+        results.append((state, count, age, overdue, aged))
+    return results, waiting_report(work, now)
 
 
-def publish_report(rows):
-    for state, count, age, overdue in rows:
+def publish_report(rows, reasons=None):
+    if reasons is None:
+        for gauge in (REASON_ROWS, REASON_FILES, REASON_AGE):
+            gauge.clear()
+    for reason, (uploads, files, age) in (reasons or {}).items():
+        REASON_ROWS.labels(reason).set(uploads)
+        REASON_FILES.labels(reason).set(files)
+        REASON_AGE.labels(reason).set(age)
+    for state, count, age, overdue, *aged in rows:
+        if aged and aged[0] is not None:
+            AGED.labels(state).set(aged[0])
         WAITING.labels(state).set(count)
         OLDEST.labels(state).set(age)
         OVERDUE.labels(state).set(overdue)
@@ -301,9 +402,49 @@ def _load_page(firestore_client):
     return db, work, due(work, time.time())
 
 
+def revisit_shared(client, now):
+    if not links.cleanup_enabled() or not links.enabled():
+        return
+    selected = jobs.shared_page(client, now)
+    if not selected:
+        return
+    uid, refs = selected
+    with storage.audio_purge_gate(uid):
+        rows = {}
+        for ref in refs:
+            snap = ref.get(timeout=2, retry=None)
+            row = snap.to_dict() or {}
+            if row.get('original_owner') == uid and row.get('last_outcome') == 'shared':
+                rows[row['original_id']] = snap
+        if rows:
+            bucket = storage.get_private_cloud_sync_bucket()
+            storage.audio_purge.delete_linked_originals(
+                bucket, uid, None, real_gcs=storage.uses_real_gcs_bucket(bucket), review=rows
+            )
+
+
 def _current_report(work):
     rows = report(work, time.time())
     return rows if links.enabled() else None
+
+
+async def _review_with_lease(db, lease):
+    # The supervisor normally renews between sweeps. A shared page can use its entire 30-second lease.
+    if lease is not None and lease.seconds_left() <= 10 and not await run_blocking(sync_executor, lease.acquire):
+        clear_report()
+        return
+    review = asyncio.create_task(run_blocking(storage_executor, revisit_shared, db, datetime.now(timezone.utc)))
+    try:
+        while lease is not None:
+            done, _ = await asyncio.wait([review], timeout=10)
+            if done:
+                break
+            if not await run_blocking(sync_executor, lease.acquire):
+                clear_report()
+                break
+    finally:
+        # The account gate protects the outstanding page even if leadership changes.
+        await review
 
 
 async def sweep(lease=None, *, firestore_client=None):
@@ -327,7 +468,11 @@ async def sweep(lease=None, *, firestore_client=None):
         _next_counts = time.monotonic() + 600
         rows = await run_blocking(storage_executor, _current_report, work)
         if rows is not None and (lease is None or lease.seconds_left() > 0):
-            publish_report(rows)
+            publish_report(*rows)
+            try:
+                await _review_with_lease(db, lease)
+            except Exception as error:
+                logger.warning('event=archive_followup outcome=shared_retry exception_type=%s', type(error).__name__)
         else:
             clear_report()
     return bool(page)

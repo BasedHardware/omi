@@ -65,13 +65,9 @@ import database.llm_usage as llm_usage_db
 from database.apps import record_app_usage
 from models.app import App, UsageHistoryType
 from models.chat import (
-    ChatEvidenceEnvelope,
-    ChatSession,
     Message,
     SendMessageRequest,
-    MessageSender,
     ResponseMessage,
-    MessageConversation,
     FileChat,
     RateMessageRequest,
     ShareChatMessagesRequest,
@@ -90,6 +86,7 @@ from utils.chat import (
     transcribe_voice_message_segment,
     transcribe_pcm_bytes,
 )
+from config.agent_handoff import CAN_ASK_HEADER
 from utils.voice_inbox import resolve_lead_agent
 from utils.voice_answer_delivery import VoiceAnswerDelivery, VoiceAnswerStreamingResponse
 from utils.other.owned_paths import cleanup_temp_voice_wavs as _cleanup_temp_voice_wavs, is_sync_path_segment
@@ -98,6 +95,7 @@ from routers import chat_video
 from utils.stt.streaming import STTService, connect_stt_socket_with_fallback, drain_stt_socket
 from utils.stt.streaming import get_stt_service_for_language, process_audio_modulate, process_audio_parakeet
 from utils.stt.provider_resilience import close_rejected_socket, fallback_socket_is_serving
+from utils.stt import server_text
 from utils.stt.pre_recorded import get_prerecorded_service
 from config.prerecorded_stt import TranscriptionOutcome
 from models.transcription_wire import TranscriptionOutcome as WireTranscriptionOutcome
@@ -114,7 +112,13 @@ from utils.llm.gateway_client import CHAT_AGENT_ROUTE_DIRECT, get_chat_agent_rou
 from utils.subscription import enforce_chat_quota
 from utils import share_links
 from utils.other import chat_file_thumbnails, endpoints as auth, storage
-from utils.other.chat_file import FileChatTool, UnsupportedChatFileError, safe_file_chats, stored_file_row
+from utils.other.chat_file import (
+    FileChatTool,
+    UnsupportedChatFileError,
+    delete_session_files,
+    safe_file_chats,
+    stored_file_row,
+)
 from utils.multipart import (
     CHAT_FILE_MAX_PART_SIZE,
     MultipartMaxPartSizeRoute,
@@ -235,17 +239,6 @@ def _parse_context_keywords(raw: Optional[str]) -> List[str]:
     return keywords
 
 
-def filter_messages(messages, app_id):
-    logger.info(f'filter_messages {len(messages)} {app_id}')
-    collected = []
-    for message in messages:
-        if message.sender == MessageSender.ai and message.plugin_id != app_id:
-            break
-        collected.append(message)
-    logger.info(f'filter_messages output: {len(collected)}')
-    return collected
-
-
 @router.post('/v2/messages', tags=['chat'], response_model=ResponseMessage)
 def send_message(
     data: SendMessageRequest,
@@ -345,12 +338,7 @@ def clear_chat_messages(
 
     # clean thread chat file
     if chat_session and chat_session.get('id'):
-        try:
-            fc_tool = FileChatTool(uid, chat_session['id'])
-            fc_tool.cleanup()
-        except ValueError:
-            # Session not found, continue with cleanup
-            pass
+        delete_session_files(uid, chat_session['id'])
 
     # clear session
     if chat_session_id is not None and not explicit:
@@ -434,7 +422,10 @@ def create_voice_message_stream(
     source: Optional[str] = Form(None),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "voice:message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
+    x_omi_agent_question: Optional[str] = Header(None, alias=CAN_ASK_HEADER),
 ):
+    if server_text.refused(uid):
+        raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
     # A pendant prompt for the user's own Lead Agent calls no Omi model, so it uses no chat quota.
     lead_agent = resolve_lead_agent(uid) if source == 'pendant' else None
     if lead_agent is None:
@@ -523,6 +514,7 @@ def create_voice_message_stream(
                     platform=x_app_platform,
                     register_answer=delivery.register,
                     lead_agent=lead_agent,
+                    can_ask_agent=x_omi_agent_question == '1',
                 )
             ) as stream:
                 async for chunk in stream:
@@ -561,6 +553,8 @@ def create_voice_message_stream(
             # After a successful transcription the answer stage failed: keep that outcome, still end with error.
             if not attempt.finished:
                 attempt.finish(failure.outcome)
+                # The person got no text: give the time back (used_ms is 0 when nothing could be recorded).
+                await run_blocking(db_executor, settle_reserved_duration, uid, min(used_ms, budget_duration_ms), 0)
             yield f"error: {json.dumps(failure.as_detail(), separators=(',', ':'))}\n\n"
         finally:
             if not attempt.finished:
@@ -597,6 +591,8 @@ async def transcribe_voice_message(
 
     Returns {"transcript": "...", "language": "..."}.
     """
+    if await server_text.refused_async(uid):
+        raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
     content_type = request.headers.get("content-type", "")
 
     if "application/octet-stream" in content_type:
@@ -687,6 +683,7 @@ async def transcribe_voice_message(
         scope = current_allowance_operation.get()
         if scope is not None:
             scope.seconds = duration_ms / 1000
+        billed_seconds = duration_ms / 1000
         attempt = TranscriptionAttempt(
             route='voice_rest_pcm',
             provider=stt_provider,
@@ -729,12 +726,14 @@ async def transcribe_voice_message(
         except Exception as error:
             failure = failure_from_exception(error, provider=stt_provider)
             attempt.finish(failure.outcome)
+            billed_seconds = 0  # The person got no text: nothing counts against the free allowance either.
+            await run_blocking(db_executor, settle_reserved_duration, uid, min(used_ms, duration_ms), 0)
             raise _transcription_http_error(failure, error=error) from error
         finally:
             if not attempt.finished:
                 attempt.finish(TranscriptionOutcome.UPSTREAM_ERROR)
             if scope is not None:
-                await run_blocking(db_executor, scope.billed, duration_ms / 1000, daily_ptt=True)
+                await run_blocking(db_executor, scope.billed, billed_seconds, daily_ptt=True)
             parity_capture.persist()
             del audio_bytes
 
@@ -840,26 +839,31 @@ async def transcribe_voice_message(
             platform=x_app_platform,
             audio_seconds=measured_duration_ms / 1000,
         )
-        for wav_path in wav_paths:
-            transcription_result = await run_blocking(
-                sync_executor,
-                transcribe_voice_message_segment,
-                wav_path,
-                uid,
-                language=resolved_language,
-                return_provider=True,
-            )
-            if len(transcription_result) == 4:
-                transcript, detected_language, segment_provider, segment_model = transcription_result
-                # A multipart response must disclose Soniox if any segment used it.
-                if stt_provider != 'soniox':
-                    stt_provider, stt_model = segment_provider, segment_model
-            else:
-                transcript, detected_language = transcription_result
-            if transcript:
-                transcripts.append(transcript)
-            if is_multi and detected_language:
-                detected_languages.append(detected_language)
+        try:
+            for wav_path in wav_paths:
+                transcription_result = await run_blocking(
+                    sync_executor,
+                    transcribe_voice_message_segment,
+                    wav_path,
+                    uid,
+                    language=resolved_language,
+                    return_provider=True,
+                )
+                if len(transcription_result) == 4:
+                    transcript, detected_language, segment_provider, segment_model = transcription_result
+                    # A multipart response must disclose Soniox if any segment used it.
+                    if stt_provider != 'soniox':
+                        stt_provider, stt_model = segment_provider, segment_model
+                else:
+                    transcript, detected_language = transcription_result
+                if transcript:
+                    transcripts.append(transcript)
+                if is_multi and detected_language:
+                    detected_languages.append(detected_language)
+        except Exception:
+            daily_budget_seconds = 0
+            await run_blocking(db_executor, settle_reserved_duration, uid, min(used_ms, total_duration_ms), 0)
+            raise
 
         if is_multi:
             unique_languages = {lang for lang in detected_languages if lang}
@@ -993,6 +997,10 @@ async def transcribe_voice_message_stream(
     )
 
     await websocket.accept()
+
+    if await server_text.refused_async(uid):
+        await websocket.close(code=1008, reason=server_text.OFF_MESSAGE)
+        return
 
     if codec != 'linear16':
         await websocket.close(code=1008, reason='Unsupported codec; only linear16 is supported')
@@ -1321,18 +1329,30 @@ async def transcribe_voice_message_stream(
             scope.closed = True
             await run_blocking(db_executor, scope.billed, 0)
 
+    drain_cancelled = False
+
+    def cancel_requests() -> int:
+        task = asyncio.current_task()
+        return task.cancelling() if task is not None else 0
+
     async def drain_stt_or_close() -> bool:
         """Finalize and await the selected provider's tail before sender teardown."""
-        nonlocal stt_drained
+        nonlocal stt_drained, drain_cancelled
         if stt_send_failed:
             return False
         if stt_drained:
             return True
+        requests_before = cancel_requests()
         try:
             if dg_socket is None:
                 raise RuntimeError('missing STT socket')
             dg_socket.finalize()
             await drain_stt_socket(dg_socket)
+            if cancel_requests() > requests_before:  # Also when a provider client swallowed the cancellation.
+                raise asyncio.CancelledError()
+        except asyncio.CancelledError:
+            drain_cancelled = True
+            raise
         except Exception:
             await close_stt_failure()
             return False
@@ -1439,6 +1459,11 @@ async def transcribe_voice_message_stream(
                 await websocket.close(code=1008, reason='Transcription already finalized')
                 break
 
+            if server_text.refused(uid):
+                stt_audio_buffer.clear()
+                await websocket.close(code=1008, reason=server_text.OFF_MESSAGE)
+                break
+
             last_audio_time = asyncio.get_event_loop().time()
 
             # Guard against oversized frames (5 MB matches REST endpoint limit)
@@ -1476,47 +1501,57 @@ async def transcribe_voice_message_stream(
         await close_stt_failure()
     finally:
         websocket_active = False
-
-        # Flush remaining audio buffer
-        if dg_socket and not stt_send_failed and not stt_drained and len(stt_audio_buffer) > 0:
-            if await send_stt_audio_or_close(bytes(stt_audio_buffer)):
-                accepted_audio_bytes += len(stt_audio_buffer)
-                stt_audio_buffer.clear()
-
-        # Await a healthy provider's final tail before stopping the segment sender.
-        # A rejected send still gets a best-effort close but no final transcript or usage charge.
-        if dg_socket and not stt_send_failed and await drain_stt_or_close():
-            await record_stt_usage_once()
-
-        # Close the failed provider before the optional shadow settlement can
-        # yield. The peer has already received its terminal close and may
-        # cancel the route while that observer is waiting on its executor.
         try:
-            if dg_socket and not stt_drained:
-                try:
-                    await drain_stt_socket(dg_socket)
-                except Exception:
-                    try:
-                        dg_socket.finish()
-                    except Exception:
-                        pass
-        finally:
-            if not stt_drained:
-                # The synchronous daily refund must also survive cancellation
-                # during the failed provider's asynchronous close.
-                await refund_reservation_once()
-
-        # Signal sender task to drain and stop, then wait for it
-        loop.call_soon_threadsafe(segment_queue.put_nowait, _SENTINEL)
-        if sender_task is not None:
             try:
-                await asyncio.wait_for(sender_task, timeout=2.0)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
-                sender_task.cancel()
-                try:
-                    await sender_task
-                except asyncio.CancelledError:
-                    pass
+                if not drain_cancelled:
+                    # Flush remaining audio buffer
+                    if dg_socket and not stt_send_failed and not stt_drained and len(stt_audio_buffer) > 0:
+                        if await send_stt_audio_or_close(bytes(stt_audio_buffer)):
+                            accepted_audio_bytes += len(stt_audio_buffer)
+                            stt_audio_buffer.clear()
+
+                    # Await a healthy provider's final tail before stopping the segment sender.
+                    # A rejected send still gets a best-effort close but no final transcript or usage charge.
+                    if dg_socket and not stt_send_failed and await drain_stt_or_close():
+                        await record_stt_usage_once()
+            except asyncio.CancelledError:
+                drain_cancelled = True
+                raise
+            finally:
+                # Close the failed provider before the optional shadow settlement can
+                # yield. The peer has already received its terminal close and may
+                # cancel the route while that observer is waiting on its executor.
+                if dg_socket and not stt_drained:
+                    if drain_cancelled:
+                        from utils.stt.replay_delivery import abort_replay_socket
+
+                        await abort_replay_socket(dg_socket)
+                    else:
+                        try:
+                            await drain_stt_socket(dg_socket)
+                        except Exception:
+                            try:
+                                dg_socket.finish()
+                            except Exception:
+                                pass
+        finally:
+            try:
+                if not stt_drained:
+                    # The synchronous daily refund must also survive cancellation
+                    # during the failed provider's asynchronous close.
+                    await refund_reservation_once()
+            finally:
+                # Signal sender task to drain and stop, then wait for it
+                loop.call_soon_threadsafe(segment_queue.put_nowait, _SENTINEL)
+                if sender_task is not None:
+                    try:
+                        await asyncio.wait_for(sender_task, timeout=2.0)
+                    except (asyncio.TimeoutError, asyncio.CancelledError):
+                        sender_task.cancel()
+                        try:
+                            await sender_task
+                        except asyncio.CancelledError:
+                            pass
 
         if not journey_attempt.finished:
             if client_disconnected:
@@ -1725,12 +1760,7 @@ def clear_chat_messages_v1(
 
     # clean thread chat file (v1 endpoint)
     if chat_session and chat_session.get('id'):
-        try:
-            fc_tool = FileChatTool(uid, chat_session['id'])
-            fc_tool.cleanup()
-        except ValueError:
-            # Session not found, continue with cleanup
-            pass
+        delete_session_files(uid, chat_session['id'])
 
     # clear session
     if chat_session_id is not None:

@@ -239,6 +239,7 @@ class AuthService {
     return ""
   }
 
+  private var restoredSessionRetry: Task<Void, Never>?
   private let sessionCoordinator = AuthSessionCoordinator.shared
   let sessionAttemptFence = AuthSessionAttemptFence()
   /// Set while a session is ending. A validation started then would run under the ending attempt.
@@ -581,6 +582,20 @@ class AuthService {
     await validateRestoredSessionNow(attempt: attempt)
   }
 
+  /// A launch before the network is up leaves the session waiting for recovery, and
+  /// recording cannot start until it resolves. Keep trying without the user.
+  private func scheduleRestoredSessionRetry() {
+    restoredSessionRetry?.cancel()
+    restoredSessionRetry = Task { [weak self] in
+      await NetworkReachability.waitForRetry(seconds: 30)
+      guard !Task.isCancelled, let self, self.endingSessionAttempt == nil,
+        self.sessionCoordinator.phase == .recoveryRequired,
+        !AuthState.shared.isLoading, UserDefaults.standard.bool(forKey: .authIsSignedIn)
+      else { return }
+      await self.validateRestoredSessionNow(attempt: self.currentSessionAttempt())
+    }
+  }
+
   private func validateRestoredSessionNow(attempt: AuthSessionAttempt) async {
     guard sessionAttemptFence.isCurrent(attempt) else { return }
     let hasFirebaseUser = !DesktopLocalProfile.isEnabled && configuredFirebaseAuth()?.currentUser != nil
@@ -610,11 +625,13 @@ class AuthService {
       } else {
         NSLog("OMI AUTH: Restored session validation deferred - preserving credentials for retry")
         AuthState.shared.transition(to: .recoveryRequired)
+        scheduleRestoredSessionRetry()
       }
     } catch {
       guard sessionAttemptFence.isCurrent(attempt) else { return }
       NSLog("OMI AUTH: Restored session validation deferred (transient): %@", error.localizedDescription)
       AuthState.shared.transition(to: .recoveryRequired)
+      scheduleRestoredSessionRetry()
     }
   }
 
@@ -700,7 +717,9 @@ class AuthService {
     } catch {
       guard sessionAttemptFence.isCurrent(attempt) else { return }
       log("AUTH_LISTENER: saved REST session validation deferred: \(error.localizedDescription)")
-      AuthState.shared.transition(to: .recoveryRequired)
+      if sessionCoordinator.phase != .authenticated {
+        AuthState.shared.transition(to: .recoveryRequired)
+      }
     }
   }
 
@@ -820,7 +839,6 @@ class AuthService {
     Task { await FloatingBarUsageLimiter.shared.fetchPlan() }
 
     NSLog("OMI AUTH: Apple Sign in complete!")
-    fetchConversations()
   }
 
   // MARK: - Sign in with Google (Web OAuth Flow)
@@ -1114,9 +1132,6 @@ class AuthService {
 
       NSLog("OMI AUTH: Sign in complete!")
 
-      // Fetch conversations after successful sign-in
-      fetchConversations()
-
     } catch AuthError.cancelled {
       // User-initiated cancel: clear any stale error and stay silent.
       NSLog("OMI AUTH: %@ web OAuth sign-in cancelled by user", provider)
@@ -1187,7 +1202,7 @@ class AuthService {
 
   // MARK: - OAuth URL Building
 
-  private func buildAuthorizationURL(provider: String, state: String, codeChallenge: String, redirectURI: String)
+  func buildAuthorizationURL(provider: String, state: String, codeChallenge: String, redirectURI: String)
     -> String
   {
     var components = URLComponents(string: "\(apiBaseURL)v1/auth/authorize")
@@ -1198,6 +1213,10 @@ class AuthService {
       URLQueryItem(name: "code_challenge", value: codeChallenge),
       URLQueryItem(name: "code_challenge_method", value: "S256"),
     ]
+    // Signing out leaves the browser's Google session, which would pick the same account again.
+    if provider == "google" {
+      components?.queryItems?.append(URLQueryItem(name: "select_account", value: "true"))
+    }
     return components?.url?.absoluteString ?? ""
   }
 
@@ -2467,34 +2486,6 @@ class AuthService {
     return nil
   }
 
-  // MARK: - Fetch User Conversations
-
-  /// Fetches and logs user conversations (called after sign-in or on startup)
-  func fetchConversations() {
-    Task {
-      do {
-        log("Fetching user conversations...")
-        let conversations = try await APIClient.shared.getConversations(limit: 10)
-        log("Fetched \(conversations.count) conversations")
-
-        for (index, conversation) in conversations.prefix(5).enumerated() {
-          log(
-            "[\(index + 1)] \(conversation.structured.emoji) \(conversation.title) (\(conversation.formattedDuration))")
-          if !conversation.overview.isEmpty {
-            let preview = String(conversation.overview.prefix(100))
-            log("    Summary: \(preview)\(conversation.overview.count > 100 ? "..." : "")")
-          }
-        }
-
-        if conversations.count > 5 {
-          log("... and \(conversations.count - 5) more conversations")
-        }
-      } catch {
-        logError("Failed to fetch conversations", error: error)
-      }
-    }
-  }
-
   // MARK: - Sign Out
 
   /// The backend has durably admitted deletion. Persist the cleanup owner before any local transition so a
@@ -2577,6 +2568,7 @@ class AuthService {
     // it from the server within ~200ms of sign-in. Instead, onboarding force-starts
     // monitoring regardless of this setting.
     UserDefaults.standard.removeObject(forKey: AssistantSettings.audioRecordingModeDefaultsKey)
+    UserDefaults.standard.removeObject(forKey: AssistantSettings.lastEnabledAudioRecordingModeDefaultsKey)
 
     if acceptedAccountDeletion {
       UserDefaults.standard.removeObject(forKey: .acceptedAccountDeletionOwnerId)

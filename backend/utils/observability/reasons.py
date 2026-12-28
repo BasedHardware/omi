@@ -375,8 +375,6 @@ class PersonVoiceQualityReason(StrEnum):
 
 
 class RecordingRotationOutcome(StrEnum):
-    """Disposition of one listen v3 recording rotation step."""
-
     UNKNOWN = 'unknown'
     ROTATED = 'rotated'
     SAME_ROW = 'same_row'
@@ -388,6 +386,7 @@ class RecordingRotationOutcome(StrEnum):
     POINTER_FAILED = 'pointer_failed'
     SKIPPED_PRODUCER = 'skipped_producer'
     SUCCESSOR_KEPT = 'successor_kept'
+    ATTEMPT_LIMIT = 'attempt_limit'
 
 
 class StaleRecoveryOutcome(StrEnum):
@@ -497,6 +496,21 @@ class HeldRecoverySkipOutcome(StrEnum):
     TEXT_OUT_OF_SCOPE = 'text_out_of_scope'
     # Intended: Free owners never recover (David, 2026-11-01). Kept out of the recovery gate.
     NOT_PAID = 'not_paid'
+
+
+class HeldLiveGapOutcome(StrEnum):
+    """Whether the live lane that owns a refused held file already stored the same minutes."""
+
+    UNKNOWN = 'unknown'
+    COVERED = 'covered'
+    PARTLY = 'partly'
+    # Under 20% of the file: nobody has these words.
+    MISSING = 'missing'
+    NOT_CLOSED = 'not_closed'
+    GONE = 'gone'
+    ON_HOLD = 'on_hold'
+    # A partial or discarded recording, no stored-audio spans, or a failed read.
+    UNPROVEN = 'unproven'
 
 
 class TemporaryFileReason(StrEnum):
@@ -635,6 +649,7 @@ class AdmissionHoldReason(StrEnum):
     BUDGET_EXHAUSTED = 'budget_exhausted'
     ALLOWANCE_UNAVAILABLE = 'allowance_unavailable'
     ACCESS_DENIED = 'access_denied'
+    SERVER_TEXT_OFF = 'server_text_off'
     # The upload intake is gone and the unit has no positive duration of its own: nothing can price it.
     INTAKE_MISSING = 'intake_missing'
 

@@ -301,6 +301,9 @@ Prepared EOF/deadline recovery still blocks default-on admission. See the
 Admission is limited to consented `batch_live_v1` owners with matching source/device and a fresh privacy/deletion fence. It does not enable
 token leases or provider work.
 
+A session mismatch refusal returns HTTP 409 and leaves the original on the device. The retired
+[refusal experiment](../runbooks/record-wal-rollover-probe.md) no longer reads audio after this decision.
+
 Before negative coverage memos or decoding can discard upload paths, every original file is validated and retained create-only under
 `record-wal/{uid}/{conversation_id}/`. A versioned, all-file receipt pins its plaintext digest/size/name, codec/time, object generation and
 stored checksum. The same transaction advances the record upload revision and creates stable per-file obligations and outbox wakes. A
@@ -456,20 +459,16 @@ recording of the device and nothing deleted in between
 A new socket never clears `server_batch_audio_closed`, a batch job ID, revision, generation or terminal status. Archive capture-session IDs
 keep each socket's packs immutable; custody ACKs still require their committed receipts.
 
-Keep the rollout flag off until readers and every listen pod run the new revision and all old sockets have drained: old listeners can bypass
-producer tokens, so mixed active revisions are unsafe. Rollback: switch off on new binaries, drain their active sockets, wait >120 seconds
-plus one observed reconciler period, verify zero marked in-progress rows, then roll back listen. Keep upgraded workers until outstanding
-finalization work drains.
+Old listeners can bypass producer tokens. Enable only after upgrading all readers and listen pods and draining old sockets.
+To roll back, disable on new binaries, drain sockets, wait >120 s plus one observed reconciler period, verify zero marked
+in-progress rows, then revert listen. Keep upgraded workers until finalization drains.
 
-A phone that returns while its old connection still holds the recording waits instead of being refused at once:
-up to 10 s, or 15 s while that connection says it is closing, then 1013 as before. `LISTEN_PRODUCER_WAIT_ENABLED`
-(ops_kill, default on). It never shortens the holder's lease or takes over its token, and nothing is stored or
-acknowledged before the claim succeeds. Only sockets with a `Dart/` user agent may wait, because the app gives each
-packet to one socket; Android's background socket runs beside it and is refused at once. So is an app build before 1789,
-which may count sound as delivered once it is sent. A holder that received
-nothing for 5 s, asked through `listen_batch_producer.handover`, closes, stores its sound and releases, leaving
-`last_packet_at`. The claim refuses held packets (`overlap`) unless the exact holder it waited for released, drained,
-with its last packet and the stored end both before the new connection opened. At most 256 connections wait per
-process, holding at most 512 KiB each and 16 MiB together. See [the change note](changes/2026-12-25-reconnect-wait.md).
+`LISTEN_PRODUCER_WAIT_ENABLED` (ops_kill, default on) lets returning `Dart/` sockets on builds 1789+ wait 10 s for the
+holder, or 15 s if closing, before 1013. Reject parallel Android background sockets and older builds immediately.
+Only the app sends each packet to one socket, and older builds may treat sending as delivery.
+Waiting preserves the lease and token. Store and ACK only after claiming. On `listen_batch_producer.handover`, a holder
+that received no packets for 5 s closes, stores audio and releases with `last_packet_at`. Reject held packets (`overlap`) unless that same
+holder drained and released with both its last packet and stored end preceding the new connection.
+[Wait limits](changes/2026-12-25-reconnect-wait.md) per process are 256 sockets, 512 KiB each and 16 MiB total.
 Details, aggregate readback query and ramp:
 [change note](changes/2026-11-16-batch-reconnect-grace.md).

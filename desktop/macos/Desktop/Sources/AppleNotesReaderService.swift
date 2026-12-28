@@ -115,14 +115,6 @@ enum AppleNotesReadProbe {
 
 actor AppleNotesReaderService {
   static let shared = AppleNotesReaderService()
-  private static let classifierNoise = [
-    "Document Documents Papers Written Document Written Documents",
-    "Chart Charts Graph Graphs",
-    "Machine Apparatus Machines",
-    "Consumer Electronics Electronic Device Electronic Devices Electronics",
-    "Computer Computers Computing Device Computing Devices Computing Machine Computing Machines",
-    "Electronic Computer Electronic Computers",
-  ]
 
   private let selectedFolderDefaultsKey = "onboardingAppleNotesFolderPath"
 
@@ -283,37 +275,29 @@ actor AppleNotesReaderService {
       let rows = try Row.fetchAll(
         db,
         sql: """
-            SELECT
-              Z_PK,
-              ZTITLE,
-              ZSUMMARY,
-              ZMODIFICATIONDATE
+            SELECT Z_PK, ZTITLE1, ZSNIPPET, ZMODIFICATIONDATE1
             FROM ZICCLOUDSYNCINGOBJECT
-            WHERE ZNOTE IS NOT NULL
-              AND ZMARKEDFORDELETION = 0
-              AND ZTITLE IS NOT NULL
-            ORDER BY ZMODIFICATIONDATE DESC
+            WHERE \(try Self.noteFilter(db))
+            ORDER BY ZMODIFICATIONDATE1 DESC
             LIMIT ?
           """,
-        arguments: [maxResults * 3]
+        arguments: [maxResults]
       )
 
-      let notes = rows.compactMap { row -> AppleNoteRecord? in
-        guard let rawTitle = row["ZTITLE"] as? String else {
+      return rows.compactMap { row -> AppleNoteRecord? in
+        guard let rawTitle = row["ZTITLE1"] as? String else {
           return nil
         }
 
         let id = (row["Z_PK"] as? Int64) ?? Int64(row["Z_PK"] as? Int ?? 0)
         let modifiedAtValue =
-          (row["ZMODIFICATIONDATE"] as? Double)
-          ?? Double(row["ZMODIFICATIONDATE"] as? Int64 ?? 0)
+          (row["ZMODIFICATIONDATE1"] as? Double)
+          ?? Double(row["ZMODIFICATIONDATE1"] as? Int64 ?? 0)
 
         let title = Self.normalizeNoteField(rawTitle)
-        let summary = Self.normalizeNoteField(row["ZSUMMARY"] as? String ?? "")
+        let summary = Self.normalizeNoteField(row["ZSNIPPET"] as? String ?? "")
 
-        guard !title.isEmpty, !Self.isLikelyAttachment(title: title, summary: summary) else {
-          return nil
-        }
+        guard !title.isEmpty else { return nil }
 
         return AppleNoteRecord(
           id: id,
@@ -322,9 +306,25 @@ actor AppleNotesReaderService {
           modifiedAt: Date(timeIntervalSinceReferenceDate: modifiedAtValue)
         )
       }
-
-      return Array(notes.prefix(maxResults))
     }
+  }
+
+  /// Notes, folders and attachments share one table. A note is the row with its own
+  /// `ZTITLE1`; `ZTITLE` and `ZNOTE` belong to the attachments inside it. Locked notes
+  /// and notes in Recently Deleted are left out.
+  private static func noteFilter(_ db: Database) throws -> String {
+    var filter = "ZTITLE1 IS NOT NULL AND COALESCE(ZMARKEDFORDELETION, 0) = 0"
+    let columns = Set(try db.columns(in: "ZICCLOUDSYNCINGOBJECT").map(\.name))
+    if columns.contains("ZISPASSWORDPROTECTED") {
+      filter += " AND COALESCE(ZISPASSWORDPROTECTED, 0) = 0"
+    }
+    if columns.contains("ZFOLDER"), columns.contains("ZIDENTIFIER") {
+      filter += """
+         AND COALESCE(ZFOLDER, 0) NOT IN
+        (SELECT Z_PK FROM ZICCLOUDSYNCINGOBJECT WHERE ZIDENTIFIER LIKE 'TrashFolder%')
+        """
+    }
+    return filter
   }
 
   private func countReadableNotes(from dbQueue: DatabaseQueue) async throws -> Int {
@@ -334,9 +334,7 @@ actor AppleNotesReaderService {
         sql: """
             SELECT COUNT(*)
             FROM ZICCLOUDSYNCINGOBJECT
-            WHERE ZNOTE IS NOT NULL
-              AND ZMARKEDFORDELETION = 0
-              AND ZTITLE IS NOT NULL
+            WHERE \(try Self.noteFilter(db))
           """
       ) ?? 0
     }
@@ -531,46 +529,7 @@ actor AppleNotesReaderService {
   }
 
   private static func normalizeNoteField(_ value: String) -> String {
-    var normalized = value.trimmingCharacters(in: .whitespacesAndNewlines)
-    for noise in Self.classifierNoise {
-      normalized = normalized.replacingOccurrences(of: noise, with: "")
-    }
-    normalized = normalized.replacingOccurrences(
-      of: #"\s+"#,
-      with: " ",
-      options: .regularExpression
-    )
-    return normalized.trimmingCharacters(in: .whitespacesAndNewlines)
+    value.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
   }
-
-  nonisolated static func isLikelyAttachment(title: String, summary: String) -> Bool {
-    let combined = "\(title) \(summary)".trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !combined.isEmpty else { return true }
-
-    // "SOLITE" / "kMDItem" are distinctive metadata/artifact tokens safe to match as
-    // substrings. "exec" must match only as a whole word — as a raw substring it wrongly
-    // dropped ordinary notes whose title/summary merely *contained* it ("Q3 execution
-    // plan", "Executive summary", "executed tasks").
-    let hasExecToken = combined.range(of: #"\bexec\b"#, options: [.regularExpression, .caseInsensitive]) != nil
-    if combined.contains("SOLITE") || combined.contains("kMDItem") || hasExecToken {
-      return true
-    }
-
-    let lowerTitle = title.lowercased()
-    let attachmentExtensions = [".png", ".jpg", ".jpeg", ".heic", ".pdf", ".mov", ".mp4"]
-    if attachmentExtensions.contains(where: { lowerTitle.hasSuffix($0) }) {
-      return true
-    }
-
-    if lowerTitle.hasPrefix("cleanshot ") || lowerTitle.hasPrefix("image ") {
-      return true
-    }
-
-    if lowerTitle.contains("scan") && lowerTitle.contains("document") {
-      return true
-    }
-
-    return title.count < 3 && summary.count < 12
-  }
-
 }

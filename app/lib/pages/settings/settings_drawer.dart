@@ -239,12 +239,6 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               tag: SettingsTag(l10n.beta, OmiColors.textSecondary),
             ),
             _row(
-              SettingsDestination.connectAgent,
-              key: 'settings_row_connect_agent',
-              icon: FontAwesomeIcons.terminal,
-              title: l10n.connectAnAgent,
-            ),
-            _row(
               SettingsDestination.getOmiForMac,
               key: 'settings_row_get_omi_for_mac',
               icon: FontAwesomeIcons.laptop,
@@ -379,7 +373,10 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
                   onChanged: (value) => setState(() => _searchQuery = value),
                 ),
               ),
-              OmiButton.tertiary(label: l10n.cancel, size: OmiButtonSize.compact, onPressed: _stopSearch),
+              MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.8,
+                child: OmiButton.tertiary(label: l10n.cancel, size: OmiButtonSize.compact, onPressed: _stopSearch),
+              ),
             ],
           ),
         ),
@@ -396,7 +393,15 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
             Expanded(
               child: Semantics(
                 header: true,
-                child: Text(l10n.settings, textAlign: TextAlign.center, style: OmiType.headline),
+                child: Text(
+                  l10n.settings,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: OmiType.headline,
+// The 48pt bar holds the title up to this scale.
+                  textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.8),
+                ),
               ),
             ),
             const OmiCloseButton(),

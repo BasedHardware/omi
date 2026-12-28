@@ -178,14 +178,15 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
 - There is no inverse to Python. `wave_plan.py plan` and `canary.py plan` refuse
   `--to-weight` below 100 for a graduated route and for a wave that holds one. Roll back apid
   (the previous image), or revert the deletion and deploy `backend` before moving the map.
-- A wave is one URL-map rule, so waves 2B, 2C and 2E also lose the planner inverse for
+- A wave is one URL-map rule, so waves 2A, 2B, 2C and 2E also lose the planner inverse for
   their other routes until the graduated ones have a rule of their own. A `gate` `ROLLBACK`
   on those waves cannot be planned.
 - `wave_plan.py restore` (back to the pre-conversion map) refuses a saved map that would send
   a graduated route to a Python that no longer serves it.
 - Their app-client contract lives in `backend/scripts/openapi_go_app_client.json`. A contract
   change is made there and in Go.
-- Dev runs no apid: these routes answer 404 or 405 there and on a local Python backend.
+- The dev project's own Python backend and local Python return 404 or 405 for these routes.
+  The public api.omiapi.com host forwards to the production load balancer.
 
 ## Domain-unit waves
 
@@ -609,9 +610,10 @@ paid-lock repair and the deferred enrichment lease. Require sampled zero refusal
 both `detail paid_lock_heal` and `detail enrichment_owed`. Missing or positive
 counts hold D1.
 
-Once a gated, read-only snapshot finds enrichment due or an account only Firebase Auth can
-date (`pairing_unknown`), and the query has only `source`, `include_discarded` or `status_poll`, apid
-forwards once to the pinned HTTPS API host with the fallback header. Python checks
+Once a gated, read-only snapshot finds enrichment due, an account only Firebase Auth can
+date (`pairing_unknown`) or a device-sync copy beside live lines, and the query has only `source`,
+`include_discarded` or `status_poll`, apid forwards once with the same query to the pinned HTTPS API
+host with the fallback header. Python checks
 the original credential and deletion state again, reads the current row and owns
 all writes. This costs a second read path on those requests. The header grants
 no authority and never marks an explicit open. A marked request reaching Go
@@ -818,6 +820,8 @@ Rollout order (Release; verify before queueing/merging this PR — do NOT set `D
      Delete the other one and send it again: 409 once the purge is done. Then send new audio: it is accepted.
    - Keep the share of 409 and of 503 on POST `/v2/sync-local-files` for the last 24 hours on backend-sync, so
      both can be compared with apid's from the first step on.
+   - apid does not refuse an owner of the `no-server-text` cohort as Python's route does. Add that first, or their
+     uploads wait in `session-staging/`, which keeps them 14 days, instead of on the phone.
 6. Ramp `wave_plan.py plan --wave sync-upload` `0 -> 10 -> 100` (15m gate per R-20261215-01).
    Rollback: plan weight back to `0` (`inverseWeight: 0`) first; keep
    `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'` until admitted upload retries drain, then set `'off'`.

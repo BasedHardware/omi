@@ -87,7 +87,31 @@ func (x *exchange) verify(ctx context.Context, class AuthClass, in Input, body [
 	case AuthSignedToken:
 		in.Body = body
 		return x.m.route.Verify(in, x.start)
-	case AuthFirebaseUser, AuthAdminKeyUID, AuthDevAPIKey, AuthMCPKey, AuthMCPOAuth, AuthAdminKey,
+	case AuthAdminKey:
+		if validate := x.m.route.ValidateSecretKeyRequest; validate != nil {
+			check := in
+			check.Body = body
+			if problem := validate(check); problem != nil {
+				return Principal{}, problem
+			}
+			header := in.Header
+			in.Header = func(name string) string {
+				if http.CanonicalHeaderKey(name) == "X-Admin-Key" {
+					return ""
+				}
+				return header(name)
+			}
+		}
+		return x.s.auth[class].Authenticate(ctx, class, in)
+	case AuthFirebaseUser:
+		principal, refused := x.s.auth[class].Authenticate(ctx, class, in)
+		if refused != nil && refused.Status == http.StatusUnauthorized {
+			if mismatch, ok := rules.FirebaseKeyMismatch(in.Header("Authorization")); ok {
+				return Principal{}, errorFrom(mismatch)
+			}
+		}
+		return principal, refused
+	case AuthAdminKeyUID, AuthDevAPIKey, AuthMCPKey, AuthMCPOAuth,
 		AuthInternalOIDC, AuthSupportCaller:
 		return x.s.auth[class].Authenticate(ctx, class, in)
 	}

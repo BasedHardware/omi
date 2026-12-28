@@ -12,6 +12,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
@@ -35,6 +36,29 @@ func TestSharedIndexCannotKeepARevokedShareVisible(t *testing.T) {
 	seedDetail(t, b, "note", map[string]any{"visibility": "private"})
 	if row, err := store.Shared(t.Context(), call, "note"); row.ID != "" || !errors.Is(err, conversations.ErrPrivate) {
 		t.Fatalf("revoked share returned an unexpected result: %+v, %v", row, err)
+	}
+}
+
+func TestMediaOfAnEarlyRecording(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	store := New(b.Store, crypt.New("")).WithMedia(shareIndexStub(ownerID), nil)
+	call := apitest.CallForTest(t, ownerID)
+	public := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthNone}})
+	for key, value := range map[string]any{"pre_pairing_quarantined": true, "home_hidden_reason": "pre_account_untrusted_capture"} {
+		seedDetail(t, b, "note", map[string]any{"visibility": "shared", key: value})
+		if rows, err := store.Photos(t.Context(), call, "note"); len(rows) != 0 || !errors.Is(err, ErrMissing) {
+			t.Errorf("%s photos: %v", key, err)
+		}
+		if rows, err := store.Transcripts(t.Context(), call, "note"); len(rows) != 0 || !errors.Is(err, ErrMissing) {
+			t.Errorf("%s transcripts: %v", key, err)
+		}
+		if found, err := store.Recording(t.Context(), call, "note"); found || !errors.Is(err, ErrMissing) {
+			t.Errorf("%s recording: %v", key, err)
+		}
+		if row, err := store.Shared(t.Context(), public, "note"); row.ID != "" || !errors.Is(err, conversations.ErrPrivate) {
+			t.Errorf("%s shared: %v", key, err)
+		}
 	}
 }
 
@@ -72,5 +96,21 @@ func TestPhotoProtection(t *testing.T) {
 	fields["data_protection_level"] = "enhanced"
 	if _, err := decodePhoto(fields); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("protected photo: %v", err)
+	}
+}
+
+func TestSharedUnreadableInline(t *testing.T) {
+	b := docstoretest.Open(t)
+	store := New(b.Store, crypt.New("")).WithMedia(shareIndexStub(ownerID), nil)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthNone}})
+	for _, fields := range []map[string]any{
+		{"data_protection_level": "enhanced", "transcript_segments": "bm90IGNpcGhlcnRleHQgYXQgYWxsIGJ1dCBsb25nIGVub3VnaA=="},
+		{"transcript_segments_compressed": true, "transcript_segments": []byte("not zlib")},
+	} {
+		fields["visibility"] = "shared"
+		seedDetail(t, b, "note", fields)
+		if row, err := store.Shared(t.Context(), call, "note"); !errors.Is(err, ErrUnsupported) || row.ID != "" {
+			t.Errorf("unreadable inline: %v, %v", row, err)
+		}
 	}
 }

@@ -414,3 +414,41 @@ func parenthetical(s string, i int) int {
 	}
 	return -1
 }
+
+const sharedUUID = `[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`
+
+var sharedReferences = regexp.MustCompile(`(?i)[ \t]?\((` + sharedUUID + `(?:[ \t,;]+` + sharedUUID + `)*)\)`)
+
+// PresentSharedNote also removes citations made entirely of this transcript's
+// IDs from the editable overview. Leave Markdown link targets untouched.
+func PresentSharedNote(row readmodel.Row) readmodel.Row {
+	row = PresentNoteSections(row)
+	note := asMap(row["structured"])
+	overview, ok := note["overview"].(string)
+	if !ok || !sharedReferences.MatchString(overview) {
+		return row
+	}
+	ids := transcriptIDs(row["transcript_segments"])
+	var clean strings.Builder
+	last := 0
+	for _, loc := range sharedReferences.FindAllStringSubmatchIndex(overview, -1) {
+		if loc[0] > 0 && overview[loc[0]-1] == ']' {
+			if overview[loc[0]] == '(' {
+				continue
+			}
+			// Retry at the opening parenthesis after a space, as Python's lookbehind does.
+			loc[0]++
+		}
+		tokens := splitTokens(overview[loc[2]:loc[3]])
+		if !slices.ContainsFunc(tokens, func(id string) bool { return !ids[id] }) {
+			clean.WriteString(overview[last:loc[0]])
+			last = loc[1]
+		}
+	}
+	clean.WriteString(overview[last:])
+	row = maps.Clone(row)
+	note = maps.Clone(note)
+	note["overview"] = clean.String()
+	row["structured"] = note
+	return row
+}

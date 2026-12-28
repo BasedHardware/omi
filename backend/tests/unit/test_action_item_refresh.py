@@ -15,11 +15,16 @@ from google.api_core.exceptions import Aborted
 
 from config.action_item_identity import action_item_refresh_preserve_enabled
 from database import action_item_refresh as db
-from database.action_item_refresh_policy import RECEIPT, carry, current_receipt, kept_wordings, key, rewordings
+from config.action_item_similarity import sketch, sketch_likeness
+from database import action_item_refresh_policy as policy
+from database.action_item_refresh_policy import RECEIPT, carry, current_receipt, kept_wordings, key, pair, rewordings
+from models.conversation import Conversation, SharedConversationResponse
+from routers.mcp import FullConversation
 from database.conversation_markers import ConversationMarkersUnavailable
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
 from utils.conversations import action_item_refresh as flow, export_marker
 from utils.conversations import process_conversation as pc, smart_merge
+from utils.conversations.action_item_extraction import tasks_left_out
 from utils.conversations.processing_trigger import ProcessingTrigger as Trigger
 
 UID = 'synthetic-refresh'
@@ -221,6 +226,7 @@ def test_a_merged_desktop_conversation_suggests_only_what_no_task_says(world, mo
     merged = SimpleNamespace(id='survivor', source=pc.ConversationSource.desktop, structured=notes)
     pc._save_action_items(UID, merged, trigger=Trigger.MERGE)
     assert [[task.description for task in structured.action_items] for structured in proposed] == [['Book room']]
+    assert [task.description for task in tasks_left_out(merged)] == ['Send report']
     notes.action_items = [SimpleNamespace(description=text) for text in ('Send report', '')]
     monkeypatch.setattr(db, 'get_firestore_client', MagicMock(side_effect=RuntimeError('store unavailable')))
     pc._save_action_items(UID, merged, trigger=Trigger.MERGE)
@@ -625,3 +631,143 @@ def test_empty_donor_transfer_keeps_first_processing_legacy(world):
     flow.transfer_donor(UID, 'donor', 'survivor')
     assert world.store.rows == before
     assert db.reconcile(UID, 'survivor', [item('New')], expected_revision=1) is None
+
+
+def said(description, *lines, **extra):
+    return {'description': description, 'provenance': [{'transcript_segment_ids': list(lines)}], **extra}
+
+
+def gone(description, *lines):
+    return {'removed': {'x': {'lines': list(lines), 'sketch': sketch(description, 'x')}}}
+
+
+@pytest.mark.parametrize(
+    'items, rows, receipt, found',
+    [
+        # Alike words from the same line. Neither tells anything alone.
+        ([said('Mail the report to Ann', 's1')], {'t': said('Send Ann the report', 's1')}, {}, {0: 't'}),
+        ([said('Mail the report to Ann', 's2')], {'t': said('Send Ann the report', 's1')}, {}, {}),
+        ([said('Mow the lawn', 's1')], {'t': said('Send Ann the report', 's1')}, {}, {}),
+        ([said('明日までに牛乳を買う', 's1')], {'t': said('牛乳を買う', 's1')}, {}, {0: 't'}),
+        # One line with several tasks: alike words decide, and what is left over stays apart, also if it is one and one.
+        (
+            [said('Mow the lawn', 's1'), said('Call the plumber today', 's1'), said('Pay the rent', 's1')],
+            {'call': said('Call the plumber', 's1'), 'reworded': said('Ask Tom', 's1')},
+            {},
+            {1: 'call'},
+        ),
+        (
+            [said('Call the plumber today', 's1'), said('Pay the rent', 's1')],
+            {'call': said('Call the plumber', 's1'), 'reworded': said('Ask Tom', 's1')},
+            {},
+            {0: 'call'},
+        ),
+        # A removed task has no row: its sketch tells that the words are alike, in its line only.
+        ([said('Pay the rent today', 's1'), said('Buy milk', 's1')], {}, gone('Pay the rent', 's1'), {0: 'x'}),
+        ([said('Pay the rent today', 's2')], {}, gone('Pay the rent', 's1'), {}),
+        ([said('Buy milk', 's1')], {}, gone('Pay the rent', 's1'), {}),
+        # A record without one knows the exact words only.
+        ([said('Pay the rent today', 's1')], {}, {'removed': {'x': {'lines': ['s1']}}}, {}),
+        ([said('Pay the rent', 's9')], {}, {'keys': {key('Pay the rent'): ['gone']}}, {0: 'gone'}),
+        (
+            [said('Renew insurance', 's1')],
+            {},
+            {'keys': {key('Water plants'): ['x']}, 'removed': {'x': {'lines': ['s1']}}},
+            {},
+        ),
+        # One that came back since stands for itself, whatever day the notes give it now.
+        (
+            [said('Pay the rent')],
+            {'back': said('Pay the rent', due_at=1)},
+            {'keys': {key('Pay the rent'): ['gone', 'back']}, 'removed': {'gone': {'lines': []}}},
+            {0: 'back'},
+        ),
+        # No two items are the same task.
+        ([said('Call mom', due_at=2), said('Call mom', due_at=1)], {'t': said('Call mom', due_at=1)}, {}, {1: 't'}),
+        # Of two equal ones the day decides, then the open one: a done task must not cost the open one its place.
+        (
+            [said('Call mom', due_at=2), said('Call mom', due_at=1)],
+            {'a': said('Call mom', due_at=1), 'b': said('Call mom', due_at=2)},
+            {},
+            {0: 'b', 1: 'a'},
+        ),
+        (
+            [said('Call mom')],
+            {'done': said('Call mom', completed=True), 'open': said('Call mom')},
+            {},
+            {0: 'open'},
+        ),
+        # The hidden copy of a task stands for nothing.
+        ([said('Buy milk', 's1')], {'copy': said('Call mom', 's1', deleted=True, refresh_duplicate_of='t')}, {}, {}),
+        ([said('', 's1')], {'t': said('Call mom', 's2')}, {}, {}),
+    ],
+)
+def test_which_task_the_new_notes_say_again(items, rows, receipt, found):
+    assert pair(items, rows, receipt) == found
+
+
+def test_a_sketch_recognizes_a_paraphrase_but_not_just_shared_filler_words():
+    def matches(left, right):
+        return sum(sketch_likeness(sketch(left, str(i)), sketch(right, str(i))) >= 0.5 for i in range(1000))
+
+    assert matches('Send the report to Ann', 'Mail the report to Ann') >= 990
+    assert matches('Water the plants', 'Call the plumber') <= 20
+
+
+def test_a_sketch_is_32_bytes_and_of_one_task_and_one_server_only(monkeypatch):
+    text = 'Send the report to Ann'
+    assert len(sketch(text, 'a')) == 32 and sketch(text, 'a') == sketch(text.upper(), 'a') and not sketch('', 'a')
+    assert sketch_likeness(sketch(text, 'a'), sketch(text, 'b')) < 0.3
+    stored = sketch(text, 'a')
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'another')
+    assert sketch_likeness(stored, sketch(text, 'a')) < 0.3
+
+
+def test_no_answer_of_the_app_or_the_mcp_holds_the_record():
+    for model in (Conversation, SharedConversationResponse, FullConversation):
+        assert RECEIPT not in model.model_fields and model.model_config.get('extra', 'ignore') == 'ignore'
+
+
+def test_no_words_of_a_task_stay_in_memory_after_a_look():
+    from config import action_item_similarity
+
+    assert not [name for name, value in vars(action_item_similarity).items() if hasattr(value, 'cache_info')]
+
+
+@pytest.mark.parametrize('count, expected', [(20, 100), (200, 10)])
+def test_only_recent_deletions_are_compared(monkeypatch, count, expected):
+    gone = {str(i): dict(at=i, lines=['s'], sketch=b'z' * 32) for i in reversed(range(500))}
+    seen = []
+    monkeypatch.setattr(policy, 'sketch', lambda text, task: seen.append(int(task)) or b'x' * 32)
+    pair([said('new', 's')] * count, {}, {'removed': gone})
+    assert len(seen) == 2000
+    assert set(seen) == set(range(500 - expected, 500))
+
+
+def test_a_rewording_keeps_the_finished_task_and_does_not_hide_its_neighbour():
+    rows = {'a': said('Send Ann the report', 's1', completed=True)}
+    items = [said('Mail the report to Ann', 's1'), said('Call Dave', 's1')]
+    ledger, creates, stay, removed = policy.rewrite(rows, set(), items, {})
+    assert creates == items[1:] and not stay and not removed
+    assert ledger[key(items[0]['description'])] == ['a']
+    assert policy.follow_person(items, ledger, rows)[0]['completed']
+    assert policy.rewrite({}, set(), items, {'keys': ledger})[1] == items[1:]
+
+
+def test_the_refresh_of_a_survivor_knows_a_removed_donor_task(world):
+    seed_donor(world)
+    receipt = dict(generation=0, keys={key('Pay the rent'): ['x']}, **gone('Pay the rent', 's'))
+    world.store.rows[conv_path('donor')][RECEIPT] = receipt
+    flow.transfer_donor(UID, 'donor', 'survivor')
+    assert world.store.rows[conv_path('survivor')][RECEIPT]['removed'] == receipt['removed']
+    for _ in range(2):
+        result = db.reconcile(UID, 'survivor', [said('Pay the rent today', 's')], expected_revision=1)
+        assert result['counts']['added_new'] == 0
+        assert world.store.rows[conv_path('survivor')][RECEIPT]['removed'] == receipt['removed']
+
+
+def test_several_phrasings_of_one_finished_task_stay_finished():
+    rows = {'done': said('Send the budget report to Morgan', 's', completed=True)}
+    items = [said(text, 's') for text in ('Email Morgan the budget report', 'Share the budget report to Morgan')]
+    ledger, creates, _, _ = policy.rewrite(rows, set(), items, {})
+    assert not creates and all(ledger[key(item['description'])] == ['done'] for item in items)

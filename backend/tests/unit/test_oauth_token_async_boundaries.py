@@ -35,7 +35,7 @@ class _App:
         self.uid = None
         self.is_paid = False
         self.external_integration = SimpleNamespace(
-            app_home_url='https://app.test/complete',
+            app_home_url=values.get('home', 'https://app.test/complete'),
             setup_completed_url=None,
             actions=[],
             triggers_on=None,

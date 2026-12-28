@@ -2,7 +2,7 @@
 
 The draft reads the tenant marker, conversation tombstone and parent in one
 Firestore snapshot. It decodes reviewed standard transcript shapes and exposes
-a partial typed read model. The wire renderer and both folder views are pending.
+a typed read model. The tests below cover wire rendering and folder reads.
 
 | Rule | Test |
 | --- | --- |
@@ -22,5 +22,10 @@ a partial typed read model. The wire renderer and both folder views are pending.
 | When a recording, a marker or the owner's pairing cannot be read, the answer is a counted retryable refusal (`deletion_unread`, `pairing_unknown`), never the uncut card and never Go's own 404. Python answers 404 there, which the apps take as a deleted conversation. A detail read with `pairing_unknown` hands off to Python when enabled, because Python can ask Firebase Auth when the account was created; its 404 is then served | `disclosure.TestUnreadIsNeverShown`, `TestDetailCutUnread`, `TestUnreadCutIsARefusal`, `TestDetailPairingUnknown`, `cmd/apid.TestDetailFallbackUndatedAccount` |
 | A stored id that no Firestore document can have (a slash, `.`, `..`, `__x__`, over 1,500 bytes) names no marker, so the row is checked by its document id alone. Python refuses such a row's page with a 503 every time | `TestUnaddressableStoredIDIsCheckedByDocumentID` |
 | Bridges, bad hop ids, missing blobs and locked rows answer as Python; an odd subscription or an unaddressable id is a counted 503 | `TestDetailBridge`, `TestDetailTombstonedBadID`, `TestDetailMissingBlob404`, `TestDetailLockedSubscription` |
+| With the Omi flag rule `free-history-30d` on, a free account’s old note is a 402 with `X-Omi-Lock-Reason: history` for an account that was told, on a new enough app, decided as in Python; any doubt shows it (`backend/docs/free-history-30d.md`) | `TestDetailFreeHistory`, `readmodel/historygate` |
 | A heal, an owed enrichment, the pending-audio status poll and an admission read stay on Python, counted; an unprovable transcript is a counted 503 | `TestDetailStaysOnPython`, `TestDetailUnprovableTranscript`, `TestDetailRejectedGroupingSidecarLeavesWire`, `TestDetailVisibleRaises`, `TestDetailLiveRecapCohortUnset` |
 | Plain detail serves the owner's pending-audio row, returns 404 on absence and asks for a retry on a failed read. Legacy and disabled clients read stored detail. | `TestPendingAudioPythonDetail`, `TestPendingAudioWindowsAndFallback`, `TestPendingAudioWaitingAndStretch` |
+| MCP transcript search counts an untrusted capture without a known account date as examined and hidden. A search by ID returns `not_found`. Go uses the dates stored in Firestore and does not query Firebase Auth. | `cmd/apidreplay.TestSpeechSearchPython` |
+| MCP lists check source recordings before filling a page. Plain cards and transcript excerpts use the same visible intervals. The 500-document allowance includes cards, markers, sources and transcript reads. Paging resumes after the last examined row. | `TestMCPListResume`, `TestMCPListPartialSource`, `TestMCPListSourceBudget`, `cmd/apidreplay.TestSpeechSearchPython` |
+| A failed or incomplete marker lookup returns 503 for the entire folder page. Transcript search can report unreadable rows in its coverage. | `TestPageMarkers`, `TestPageMarkerFailure` |
+| Shared links return a retryable 503 for unreadable inline speech where Python can return an empty transcript. | `TestSharedUnreadableInline`, `cmd/apidreplay.TestProductReadsPython` |

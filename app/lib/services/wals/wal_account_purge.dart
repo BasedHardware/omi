@@ -37,7 +37,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
         if (!owners.contains(wal.ownerUid)) walStoredFileKey(wal.fileBasename),
     };
     return WalFileManager.purgeDeletedBatchJournals(owners,
-        worker: _workerCleanup,
+        worker: _useSqliteWorker,
         mayDelete: (name) =>
             _isCurrent(generation) &&
             revision == _retentionRevision &&
@@ -65,6 +65,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
         if (!_isCurrent(generation)) break;
         await HeldReplayQueue.purge(uid);
         await _purgeCoverageWaits(uid);
+        await eraseLegacyPendantRecordings(uid);
       }
       await StorageSpoolFile.purge(deleted);
       if (!_isCurrent(generation)) {
@@ -72,6 +73,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
         return false;
       }
       await _purgeBatchJournals(deleted, generation);
+      await _purgeNativeRecordings(deleted, generation);
     }
     if (deleted.isNotEmpty && _coldBefore != null) {
       await _hydrateCold(WalColdQuery(owners: deleted.toList()));
@@ -125,7 +127,11 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     await _retentionSweepInFlight?.then<void>((_) {}, onError: (Object _) {});
     if (!_isCurrent(generation)) return 0;
     final ownerless = _ownerlessOwnerUid();
-    bool owned(Wal wal) => (wal.ownerUid ?? ownerless) == uid;
+    bool owned(Wal wal) {
+      if (wal.ownerUid == null && wal.fileBasename.startsWith('audio_omibatch')) return false;
+      return (wal.ownerUid ?? ownerless) == uid;
+    }
+
     if (_coldBefore != null) {
       // The account's cold history goes too: read all of it in by owner_uid.
       await _hydrateCold(WalColdQuery(owners: [uid, if (uid == ownerless) null]));
@@ -133,7 +139,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     }
     final doomed = [..._wals, ..._retiredWals, ..._foreignWals].where(owned).toList();
     final unindexedPurge = await _purgeUnindexedAccountWals({uid}, generation);
-    final unindexedRemoved = unindexedPurge.removed;
+    final unindexedRemoved = unindexedPurge.removed + await _purgeNativeRecordings({uid}, generation);
     var referenceScanIncomplete = unindexedPurge.referenceScanIncomplete;
     final needsPurgeSnapshot = doomed.any((wal) =>
         LiveWalReceipt.isManagedBasename(path.basename(wal.filePath ?? '')) &&
@@ -169,7 +175,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
   Future<Set<Wal>> _purgeRows(List<Wal> doomed, int generation, bool Function(Wal) owned,
       {bool accountPurge = false, LiveWalPurgeSnapshot? snapshot}) async {
     if (doomed.isEmpty) return const {};
-    if (_workerCleanup) {
+    if (_useSqliteWorker) {
       return _cleanupRows(doomed, generation,
           eligible: owned, purge: true, checkPending: accountPurge, snapshot: snapshot);
     }
@@ -182,6 +188,15 @@ extension _WalAccountPurge on LocalWalSyncImpl {
       }
     }
     return gone;
+  }
+
+  Future<int> _purgeNativeRecordings(Set<String> owners, int generation) {
+    final revision = _referenceRevision;
+    late final reserved = {for (final wal in _ledgerRows) walStoredFileKey(wal.fileBasename)};
+    return purgeNativeRecordings(owners,
+        current: () => _isCurrent(generation) && revision == _referenceRevision,
+        unindexed: (name) async =>
+            !reserved.contains(walStoredFileKey(name)) && !await WalFileManager.fileIndexed(name));
   }
 
   /// Ring markers the app wrote but died before indexing: they can hold raw pendant

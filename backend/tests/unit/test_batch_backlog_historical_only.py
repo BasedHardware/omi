@@ -1,18 +1,22 @@
 """Metered batch speech cannot fund an automatic summary, even through a live target or v3."""
 
+from copy import deepcopy
 from dataclasses import asdict, replace
+from datetime import timedelta
 from unittest.mock import Mock
 
 import pytest
 
 from config import historical_tier
 from database import llm_usage
+from database.batch_pipeline_projection_session import ProjectionSession
 from tests.unit.test_cap_hold_batch_debit import projection as cap_hold_projection
 from tests.unit.test_batch_pipeline_projection_donor_dedupe import batch_projection  # noqa: F401
 from tests.unit.test_conversations_v3_review import builder, source  # noqa: F401
 from tests.unit.test_historical_summary_open import Gates
 from tests.unit.test_reliability_experiment_outline_keep_stored import passes  # noqa: F401
 from utils.batch_pipeline import projection
+from utils.batch_pipeline.projection_parts import projection_part_id
 from utils.conversations import (
     historical_projection,
     historical_summary,
@@ -21,7 +25,7 @@ from utils.conversations import (
     process_conversation,
 )
 from utils.conversations.processing_trigger import ProcessingTrigger
-from utils.conversations.v3 import memory, policy, service, summary
+from utils.conversations.v3 import memory, policy, service, summary, triggers
 
 
 @pytest.mark.parametrize('replacement', [False, True])
@@ -61,7 +65,9 @@ def test_projection_into_existing_row(batch_projection, monkeypatch, replacement
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('outline_policy', ['key', 'off'])
-async def test_reconcile_historical_recording_owes_only_owner_open(passes, monkeypatch, outline_policy):
+async def test_reconcile_historical_recording_owes_only_owner_open(
+    passes, monkeypatch, outline_policy, no_deletion_markers
+):
     monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', outline_policy)
     run, calls, _ = passes
     recording = source(
@@ -138,3 +144,56 @@ def test_already_summarized_row_keeps_its_notes_and_suppresses_stale_work(batch_
     monkeypatch.setattr(process_conversation, 'apply_settled_enrichment', apply)
     lazy_enrichment.enrich_settled('u', 'live', 'en')
     apply.assert_not_called()
+
+
+@pytest.mark.parametrize('released', [False, True])
+def test_exact_live_retry_keeps_target_policy_across_crash(batch_projection, monkeypatch, released):
+    lane = batch_projection
+    # Absorbing the fixture's donor would require a write even on an exact retry.
+    del lane.client.rows[('users', 'u', 'conversations', 'donor')]
+    result_key = (f'{lane.namespace}_results', 'segment')
+    lane.client.rows[result_key]['backlog_release'] = released
+    target = ('users', 'u', 'conversations', 'live')
+    live = lane.client.rows[target]
+    live['finished_at'] = live['started_at'] + timedelta(seconds=24)
+    live['transcript_segments'] = [
+        dict(
+            start=20,
+            end=24,
+            text=lane.payload['words'][0]['word'],
+            speaker_id=0,
+            speaker_id_scope=f"sync:{projection_part_id('segment', 0)}",
+        )
+    ]
+    before = deepcopy(live)
+    persist = ProjectionSession.persist
+    planned = []
+
+    def observe(session, transaction, assignment, **kwargs):
+        planned.append(deepcopy(assignment))
+        return persist(session, transaction, assignment, **kwargs)
+
+    monkeypatch.setattr(ProjectionSession, 'persist', observe)
+    reconcile = Mock()
+    monkeypatch.setattr(triggers, 'committed_sync_assignment', reconcile)
+    dispatch = Mock()
+    monkeypatch.setattr(projection, 'dispatch_batch_realtime_webhooks', dispatch)
+    lane.projector.project('segment')
+    ((row, created, survivors),) = planned
+    assert not created and not survivors
+    assert row['_sync_lineage_repeat_only'] and row['_sync_lineage_completion_pending']
+    # Stop after assignment, materialize the fixture's ArrayUnion and resume from Firestore.
+    for collection in ('jobs', 'results'):
+        lane.client.rows[(f'{lane.namespace}_{collection}', 'segment')]['conversation_ids'] = ['live']
+    lane.projector.project('segment')
+    assert len(planned) == 1
+    assert lane.client.rows[target] == before
+    entry = lane.client.rows[result_key]
+    assert entry['backlog_release'] is released
+    if released:
+        dispatch.assert_not_called()
+        reconcile.assert_not_called()
+        assert entry['projection_parts']['0']['backlog_release'] is True
+    receipt = entry['projection']
+    assert receipt['enrichment_required'] is (not released)
+    assert bool(receipt.get('silent_redrive')) is released

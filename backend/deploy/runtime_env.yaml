@@ -232,7 +232,6 @@ environments:
               name: dev-omi-backend-config
               key: MCP_OAUTH_PUBLIC_REDIRECT_URIS
           OMI_LLM_GATEWAY_ALLOW_DIRECT_MODEL_EXCEPTION: {value: 'false', category: rollout}
-          DESKTOP_UPDATE_POINTERS_MODE: {value: primary, category: rollout}
           OMI_LLM_GATEWAY_FEATURE_MODE: {value: gateway, category: rollout}
           OMI_LLM_CHAT_AGENT_ROUTE: {value: gateway, category: rollout}
           GOOGLE_CLIENT_ID:
@@ -269,9 +268,6 @@ environments:
             value: '1'
           PARAKEET_WINDOW_MAX_SESSIONS: {category: rollout, value: '1'}
           PARAKEET_WINDOW_POST_TIMEOUT_SECONDS: {value: '8', category: rollout}
-          PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS:
-            value: '1.2'
-            category: reliability
           PARAKEET_WINDOW_PACE_SECONDS: {value: '6', category: rollout}
           PARAKEET_WINDOW_MAX_CONTEXT_SECONDS: {value: '24', category: rollout}
           PARAKEET_BATCH_PRESSURE_POOL_HOST:
@@ -314,7 +310,6 @@ environments:
             category: reliability
           PUBLIC_SHARED_CONVERSATION_CHAT_MODE: {category: rollout, value: gateway}
           ACCOUNT_CUTOVER_ENFORCEMENT: {value: 'off', category: rollout}
-          DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE: {value: '0.01', category: rollout}
           MODULATE_API_KEY:
             secret:
               name: dev-omi-backend-secrets
@@ -377,9 +372,6 @@ environments:
             config_map:
               name: dev-omi-backend-config
               key: MCP_RESOURCE_URL
-          REFERRAL_PUBLIC_BASE_URL:
-            category: service_discovery
-            value: https://api.omiapi.com
           DREAM_AGENT_ELIGIBILITY: {value: allowlist, category: rollout}
           DREAM_AGENT_UID_ALLOWLIST: {category: rollout, value: ''}
           DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
@@ -706,10 +698,6 @@ environments:
             secret:
               name: dev-omi-backend-secrets
               key: OPENAI_API_KEY
-          FAL_KEY:
-            secret:
-              name: dev-omi-backend-secrets
-              key: FAL_KEY
           PINECONE_API_KEY:
             secret:
               name: dev-omi-backend-secrets
@@ -769,10 +757,6 @@ environments:
             secret:
               name: dev-omi-backend-secrets
               key: ENCRYPTION_SECRET
-          DD_API_KEY:
-            secret:
-              name: dev-omi-backend-secrets
-              key: DD_API_KEY
           LANGCHAIN_API_KEY:
             secret:
               name: dev-omi-backend-secrets
@@ -1286,7 +1270,6 @@ environments:
               provisional: true
               category: service_auth
             OMI_LLM_GATEWAY_ALLOW_DIRECT_MODEL_EXCEPTION: {value: 'false', category: rollout}
-            DESKTOP_UPDATE_POINTERS_MODE: {value: primary, category: rollout}
             OMI_LLM_GATEWAY_FEATURE_MODE: {value: gateway, category: rollout}
             OMI_LLM_CHAT_AGENT_ROUTE: {value: gateway, category: rollout}
             GOOGLE_CLIENT_ID:
@@ -1319,7 +1302,6 @@ environments:
             ACCOUNT_CUTOVER_ENFORCEMENT: {value: 'off', category: rollout}
             LOCKED_CONTENT_RESET_RECOVERY_ENABLED: {value: 'false', category: rollout}
             DIRECTORY_ROUTING_MODE: {value: 'off', category: rollout}
-            DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE: {value: '0.01', category: rollout}
             POSTHOG_HOST:
               category: telemetry
               value: https://app.posthog.com
@@ -1334,9 +1316,6 @@ environments:
               value: 'on'
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
-              category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: dev-v1
               category: memory_rollout
             DREAM_AGENT_ELIGIBILITY: {value: allowlist, category: rollout}
             DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
@@ -2584,9 +2563,6 @@ environments:
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
               category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: dev-v1
-              category: memory_rollout
             POSTHOG_HOST:
               category: telemetry
               value: https://app.posthog.com
@@ -3305,7 +3281,6 @@ environments:
               name: prod-omi-backend-config
               key: MCP_OAUTH_PUBLIC_REDIRECT_URIS
           OMI_LLM_GATEWAY_ALLOW_DIRECT_MODEL_EXCEPTION: {value: 'false', category: rollout}
-          DESKTOP_UPDATE_POINTERS_MODE: {value: primary, category: rollout}
           OMI_LLM_GATEWAY_FEATURE_MODE: {value: gateway, category: rollout}
           OMI_LLM_CHAT_AGENT_ROUTE: {value: gateway, category: rollout}
           GOOGLE_CLIENT_ID:
@@ -3342,9 +3317,6 @@ environments:
             value: '100'
           PARAKEET_WINDOW_MAX_SESSIONS: {category: rollout, value: '16'}
           PARAKEET_WINDOW_POST_TIMEOUT_SECONDS: {value: '8', category: rollout}
-          PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS:
-            value: '1.2'
-            category: reliability
           PARAKEET_WINDOW_PACE_SECONDS: {value: '6', category: rollout}
           PARAKEET_WINDOW_MAX_CONTEXT_SECONDS: {value: '24', category: rollout}
           PARAKEET_BATCH_PRESSURE_POOL_HOST:
@@ -3387,7 +3359,6 @@ environments:
             category: reliability
           PUBLIC_SHARED_CONVERSATION_CHAT_MODE: {category: rollout, value: 'off'}
           ACCOUNT_CUTOVER_ENFORCEMENT: {value: 'off', category: rollout}
-          DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE: {value: '0.01', category: rollout}
           MODULATE_API_KEY:
             secret:
               name: prod-omi-backend-secrets
@@ -3450,9 +3421,6 @@ environments:
             config_map:
               name: prod-omi-backend-config
               key: MCP_RESOURCE_URL
-          REFERRAL_PUBLIC_BASE_URL:
-            category: service_discovery
-            value: https://omi.me
           DREAM_AGENT_ELIGIBILITY: {value: allowlist, category: rollout}
           DREAM_AGENT_UID_ALLOWLIST: {category: rollout, value: vi7SA9ckQCe4ccobWNxlbdcNdC23}
           DREAM_ON_DEMAND_ENABLED: {value: 'false', category: rollout}
@@ -4642,7 +4610,6 @@ environments:
               provisional: true
               category: service_auth
             OMI_LLM_GATEWAY_ALLOW_DIRECT_MODEL_EXCEPTION: {value: 'false', category: rollout}
-            DESKTOP_UPDATE_POINTERS_MODE: {value: primary, category: rollout}
             OMI_LLM_GATEWAY_FEATURE_MODE: {value: gateway, category: rollout}
             OMI_LLM_CHAT_AGENT_ROUTE: {value: gateway, category: rollout}
             GOOGLE_CLIENT_ID:
@@ -4675,7 +4642,6 @@ environments:
             ACCOUNT_CUTOVER_ENFORCEMENT: {value: 'off', category: rollout}
             LOCKED_CONTENT_RESET_RECOVERY_ENABLED: {value: 'false', category: rollout}
             DIRECTORY_ROUTING_MODE: {value: 'off', category: rollout}
-            DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE: {value: '0.01', category: rollout}
             POSTHOG_HOST:
               category: telemetry
               value: https://us.posthog.com
@@ -4690,9 +4656,6 @@ environments:
               value: 'on'
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
-              category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: prod-v1
               category: memory_rollout
             DREAM_AGENT_ELIGIBILITY: {value: paid, category: rollout}
             DREAM_ON_DEMAND_ENABLED: {value: 'false', category: rollout}
@@ -4735,8 +4698,6 @@ environments:
             OMI_LEXICAL_RECALL_ENABLED:
               value: 'false'
               category: ops_kill
-            OMI_DESKTOP_SPARKLE_BRIDGE_BUILD: {value: '12594', category: rollout}
-            OMI_DESKTOP_SPARKLE_BRIDGE_TAG: {value: v0.12.594+12594-macos, category: rollout}
             CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
             CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: '0', category: rollout}
             OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
@@ -5572,7 +5533,9 @@ environments:
             FIRST_SUMMARY_DEADLINE_SECONDS: {value: '60', category: rollout}
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
-            CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: rollout}
+            CONVERSATIONS_V3_LIVE_TITLE:
+              value: 'on'
+              category: ops_kill
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
               category: ops_kill
@@ -6919,9 +6882,6 @@ environments:
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
               category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: prod-v1
-              category: memory_rollout
             POSTHOG_HOST:
               category: telemetry
               value: https://us.posthog.com
@@ -6957,6 +6917,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            OMI_CPU_SAMPLER: {value: '0', category: rollout}
+            OMI_CPU_SAMPLER_FRACTION: {value: '1', category: rollout}
             RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             OMI_LEXICAL_RECALL_ENABLED:
               value: 'false'
@@ -7139,10 +7101,10 @@ environments:
               value: enabled
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_STATE:
-              value: open
+              value: closed
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR:
-              value: '1000'
+              value: '100'
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS:
               value: '0'
@@ -7466,7 +7428,7 @@ environments:
             LANGCHAIN_PROJECT:
               value: production
               category: integrations
-            LANGCHAIN_TRACING_V2: {value: 'true', category: rollout}
+            LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
             REDIS_DB_HOST:
               value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
             REDIS_DB_PORT:

@@ -53,7 +53,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
   @override
   void dispose() {
     // Stop audio playback when exiting the detail page
-    if (_syncProvider != null && _syncProvider!.isWalPlaying(widget.wal.id)) {
+    if (_syncProvider != null && _syncProvider!.isWalPlaying(widget.wal)) {
       _syncProvider!.toggleWalPlayback(widget.wal);
     }
     super.dispose();
@@ -68,7 +68,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
     });
 
     try {
-      final waveformData = await context.read<SyncProvider>().getWaveformForWal(widget.wal.id);
+      final waveformData = await context.read<SyncProvider>().getWaveformForWal(widget.wal);
       if (!mounted) return;
       _waveformData = waveformData;
       _waveformLoadFailed = waveformData == null;
@@ -85,9 +85,10 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
   }
 
   PlaybackState _getPlaybackState(SyncProvider syncProvider) {
+    final isPlaying = syncProvider.isWalPlaying(widget.wal);
     return PlaybackState(
-      isPlaying: syncProvider.isWalPlaying(widget.wal.id),
-      isProcessing: syncProvider.isProcessingAudio && syncProvider.currentPlayingWalId == widget.wal.id,
+      isPlaying: isPlaying,
+      isProcessing: syncProvider.isProcessingAudio && isPlaying,
       canPlayOrShare: syncProvider.canPlayOrShareWal(widget.wal),
       isSynced: widget.wal.status == WalStatus.synced,
       hasError: syncProvider.failedWal?.id == widget.wal.id,
@@ -137,7 +138,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
         Text(
           dates.time(start),
           style: Theme.of(context).textTheme.bodyMedium!.copyWith(
-                color: Colors.grey.shade400,
+                color: OmiColors.textSecondary,
                 fontSize: 16,
                 fontWeight: FontWeight.w400,
               ),
@@ -253,7 +254,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
                             : context.l10n.transferRequiredDescription,
                         style: Theme.of(
                           context,
-                        ).textTheme.bodyMedium!.copyWith(color: Colors.grey.shade400, fontSize: 14),
+                        ).textTheme.bodyMedium!.copyWith(color: OmiColors.textSecondary, fontSize: 14),
                         textAlign: TextAlign.center,
                       ),
 
@@ -264,7 +265,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
                           borderRadius: BorderRadius.circular(4),
                           child: LinearProgressIndicator(
                             value: transferProgress,
-                            backgroundColor: Colors.grey.shade800,
+                            backgroundColor: OmiColors.surface3,
                             color: OmiColors.accent,
                             minHeight: 6,
                           ),
@@ -277,12 +278,13 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
                           children: [
                             Text(
                               transferProgress != null ? '${(transferProgress * 100).toInt()}%' : context.l10n.unknown,
-                              style: TextStyle(color: Colors.grey.shade400, fontSize: 14, fontWeight: FontWeight.w500),
+                              style:
+                                  TextStyle(color: OmiColors.textSecondary, fontSize: 14, fontWeight: FontWeight.w500),
                             ),
                             if (transferSpeedKBps != null && transferSpeedKBps > 0)
                               Text(
                                 '${transferSpeedKBps.toStringAsFixed(1)} KB/s',
-                                style: TextStyle(color: Colors.grey.shade500, fontSize: 14),
+                                style: TextStyle(color: OmiColors.textSecondary, fontSize: 14),
                               ),
                           ],
                         ),
@@ -290,7 +292,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
                           const SizedBox(height: 8),
                           Text(
                             context.l10n.etaLabel(_formatTransferEta(transferEtaSeconds)),
-                            style: TextStyle(color: Colors.grey.shade500, fontSize: 13),
+                            style: TextStyle(color: OmiColors.textSecondary, fontSize: 13),
                           ),
                         ],
                       ],
@@ -327,7 +329,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
     return Consumer<SyncProvider>(
       builder: (context, syncProvider, child) {
         final playbackState = _getPlaybackState(syncProvider);
-        final isPlaying = syncProvider.isWalPlaying(widget.wal.id);
+        final isPlaying = playbackState.isPlaying;
 
         return Column(
           children: [
@@ -342,17 +344,17 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
-                      color: Colors.grey.withValues(alpha: 0.15),
+                      color: OmiColors.surface2,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.security, color: Colors.grey.shade400, size: 14),
+                        Icon(Icons.security, color: OmiColors.textSecondary, size: 14),
                         const SizedBox(width: 6),
                         Text(
                           context.l10n.privateAndSecureOnDevice,
-                          style: TextStyle(color: Colors.grey.shade400, fontSize: 12, fontWeight: FontWeight.w500),
+                          style: TextStyle(color: OmiColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w500),
                         ),
                       ],
                     ),

@@ -5,6 +5,7 @@ links that history to an existing newer fact or a new ledger tail. Undo restores
 all prior row fields and graph assertions; a new tail remains closed history.
 """
 
+from database.review_change_sources import require_visible_change
 from copy import deepcopy
 from utils.observability.queue_flow_transaction import track_queue_transaction
 from typing import Any
@@ -339,6 +340,7 @@ def set_undone(uid, change_id, undone):
     @track_queue_transaction(firestore.transactional)
     def reverse(tx):
         data = store.require_doc(uid, ref.get(transaction=tx).to_dict())
+        require_visible_change(uid, data, tx)
         if data['change']['undone'] == undone:
             return parse_payload_strict(ReviewChange, data['change'], document_path='review_changes')
         journal = data['memory_hygiene']

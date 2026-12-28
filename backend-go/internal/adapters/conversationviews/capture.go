@@ -47,6 +47,9 @@ type ListConfig struct {
 	LiveRecapSet    bool
 	// ExperimentEnabled resolves the owner's pending-audio experiment on plain detail.
 	ExperimentEnabled func(context.Context, apix.Call, string) bool
+	// FreeHistory is the free-history-30d rule's payload when it admits the owner, for the
+	// detail route only (readmodel/historygate). Nil hides nothing.
+	FreeHistory func(context.Context, apix.Call) (payload string, on bool)
 	// LeanSkip is OMI_LIST_LEAN_SKIP_ENABLED (unset, or anything but 0/false/off/no, is on):
 	// a budgeted read without include_discarded refills through pagefill.Scout.
 	LeanSkip bool
@@ -427,7 +430,8 @@ func (s *Store) position(req readmodel.ListRequest, mode readmodel.HomeMode) (*r
 // parts is the multipart pointer loader (transcript_multipart.Manifest.load_parts): each part's
 // stored blob in manifest order, nil for a part that does not exist. Like Python it refuses
 // before any read when the manifest holds more parts than the budget has left, then charges
-// every part, misses included; an exhaustion is recorded in spent so the page is cut there.
+// every part, misses included. Preserve read errors separately from invalid or missing data
+// so a failed lookup cannot be mistaken for an unreadable row.
 func (s *Store) parts(ctx context.Context, tx docstore.TenantReadTx, id string, b *readmodel.Budget, spent *error) func(map[string]any) ([]any, error) {
 	return func(manifest map[string]any) ([]any, error) {
 		var keys []any
@@ -448,7 +452,8 @@ func (s *Store) parts(ctx context.Context, tx docstore.TenantReadTx, id string, 
 			var part map[string]any
 			found, err := tx.Get([]string{"conversations", id, "transcript_parts", key}, &part)
 			if err != nil {
-				if pastDeadline(ctx, err, s.list.clk, b) {
+				*spent = err
+				if s.list != nil && pastDeadline(ctx, err, s.list.clk, b) {
 					*spent = readmodel.ErrBudgetExhausted
 				}
 				return nil, err

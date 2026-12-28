@@ -182,6 +182,8 @@ func (status *UploadStatus) addChunk(result *UploadResult, state session.State, 
 // and the owner filter and queue_tenants key apply outside the lookup.
 // Carry just the result flag and possible repeat duration through the CTE.
 // Cast the duration only after the owner join, so another owner's data cannot fail the poll.
+// Both lateral lookups are unique by primary key. LIMIT 1 keeps a large
+// waiter batch from turning either lookup into a full-table hash join.
 const finishedSQL = `WITH w AS (SELECT w.uid,w.handle FROM unnest($1::text[],$2::text[]) AS w(uid,handle)),
 		c AS MATERIALIZED (SELECT h.handle,c.uid,c.session_id,c.chunk_key,c.state,
 			c.result IS NOT NULL AS has_result,
@@ -193,7 +195,9 @@ const finishedSQL = `WITH w AS (SELECT w.uid,w.handle FROM unnest($1::text[],$2:
 		c.has_result,COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false)
 		FROM w JOIN c ON c.handle=w.handle AND c.uid=w.uid
-		JOIN queue_tenants t ON t.uid=w.uid LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id`
+		CROSS JOIN LATERAL (SELECT 1 FROM queue_tenants WHERE uid=w.uid LIMIT 1) t
+		LEFT JOIN LATERAL (SELECT deleted_at,revision,flushed,conversation_id,live,session_id
+			FROM sessions WHERE uid=c.uid AND session_id=c.session_id LIMIT 1) s ON true`
 
 // Upload names one admitted upload of one owner.
 type Upload struct{ UID, Handle string }

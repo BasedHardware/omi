@@ -246,7 +246,7 @@ abstract class AppLocalizations {
   /// Message for delete confirmation dialog
   ///
   /// In en, this message translates to:
-  /// **'This also deletes its memories, tasks, and audio files.'**
+  /// **'Its tasks, audio and memories are deleted too, except memories you wrote or edited.'**
   String get deleteConversationMessage;
 
   /// Confirm button label
@@ -3039,10 +3039,10 @@ abstract class AppLocalizations {
   /// **'Enter your API key'**
   String get enterApiKey;
 
-  /// No description provided for @storedLocallyNeverShared.
+  /// Where the transcription API key is stored and sent.
   ///
   /// In en, this message translates to:
-  /// **'Saved on this phone. Only sent to your transcription provider.'**
+  /// **'Your API key is stored on this phone and sent to your transcription provider.'**
   String get storedLocallyNeverShared;
 
   /// No description provided for @host.
@@ -17115,6 +17115,12 @@ abstract class AppLocalizations {
   /// **'Apply to Current Plan'**
   String get applyCodeToCurrentPlan;
 
+  /// A code for monthly Omi Pro was entered on another plan. The code is still unused.
+  ///
+  /// In en, this message translates to:
+  /// **'This code is for the monthly Omi Pro plan.'**
+  String get monthlyProCodeOnly;
+
   /// Existing-subscription code application result; never promises payment or entitlement. result: applied, refused, conflict, rateLimited, other.
   ///
   /// In en, this message translates to:
@@ -18192,7 +18198,7 @@ abstract class AppLocalizations {
   /// Explains that disabling raw audio forwarding preserves transcript-based cloud features
   ///
   /// In en, this message translates to:
-  /// **'Turn off to prevent raw audio from being sent to Omi. Transcripts and data needed by cloud features may still be sent to Omi.'**
+  /// **'Turning this off stops the live audio copy sent alongside your provider\'s transcript. Voice questions and other features can still send audio to Omi.'**
   String get sendRawAudioToOmiDescription;
 
   /// Action that makes a nearby connected Omi pendant vibrate so the user can locate it
@@ -18564,7 +18570,7 @@ abstract class AppLocalizations {
   /// Message of the confirm dialog for deleting several selected conversations
   ///
   /// In en, this message translates to:
-  /// **'This also deletes their memories, tasks, and audio files.'**
+  /// **'Their tasks, audio and memories are deleted too, except memories you wrote or edited.'**
   String get deleteConversationsMessage;
 
   /// Undo toast after deleting several conversations
@@ -24435,23 +24441,17 @@ abstract class AppLocalizations {
   /// **'Connect ChatGPT'**
   String get connectChatGptTitle;
 
-  /// Step 1 title in the Connect ChatGPT sheet
-  ///
-  /// In en, this message translates to:
-  /// **'We open Omi in ChatGPT'**
-  String get connectChatGptStepOpen;
-
   /// Step 2 title in the Connect ChatGPT sheet
   ///
   /// In en, this message translates to:
   /// **'Tap Connect, then sign in to Omi'**
   String get connectChatGptStepApprove;
 
-  /// Step 3 title in the Connect ChatGPT sheet
+  /// Second step of connecting ChatGPT: a chat opens with a message already typed.
   ///
   /// In en, this message translates to:
-  /// **'Come back to Omi'**
-  String get connectChatGptStepReturn;
+  /// **'Send the message we typed for you'**
+  String get connectChatGptStepSend;
 
   /// Button that opens ChatGPT
   ///
@@ -24537,12 +24537,6 @@ abstract class AppLocalizations {
   /// **'Copy Prompt'**
   String get copyPrompt;
 
-  /// Sheet title for an agent that holds an Omi key; name is the agent's product name
-  ///
-  /// In en, this message translates to:
-  /// **'{name} Is Connected'**
-  String connectAgentActiveTitle(String name);
-
   /// Confirm dialog title before deleting an agent's Omi key
   ///
   /// In en, this message translates to:
@@ -24566,12 +24560,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Needs more access. Reconnect to fix.'**
   String get chatGptNeedsReconnect;
-
-  /// Sheet title for an agent whose Omi key has never been used; name is the agent's product name such as Muse
-  ///
-  /// In en, this message translates to:
-  /// **'{name} Hasn\'t Connected Yet'**
-  String connectAgentWaitingTitle(String name);
 
   /// Title of the card shown on a conversation that has no summary yet.
   ///
@@ -25101,10 +25089,10 @@ abstract class AppLocalizations {
   /// **'The summary was written on this iPhone too.'**
   String get onDeviceWhySummaryOnPhone;
 
-  /// Explanation: no summary because the user keeps everything local
+  /// Why an on-device transcript has no summary.
   ///
   /// In en, this message translates to:
-  /// **'You keep everything on this phone, so there\'s no summary.'**
+  /// **'Summaries are off for on-device transcripts, so there’s no summary.'**
   String get onDeviceWhyNoSummary;
 
   /// Heading of an explanation box
@@ -25137,16 +25125,16 @@ abstract class AppLocalizations {
   /// **'Upgrade to Omi Pro for speaker separation and higher accuracy'**
   String get onDeviceRedoHint;
 
-  /// Setting: never send anything to the cloud
+  /// Switch to skip summaries for transcripts made on this device.
   ///
   /// In en, this message translates to:
-  /// **'Keep everything on this phone'**
+  /// **'Skip summaries for on-device transcripts'**
   String get onDeviceKeepEverything;
 
-  /// Subtitle of the keep-everything setting
+  /// What the setting does and when audio or text can still reach Omi. Turning the setting off can send text.
   ///
   /// In en, this message translates to:
-  /// **'Transcripts only, no summaries'**
+  /// **'On-device transcripts get no automatic summary. Omi can still get audio from live transcription and cloud sync, and text when you chat, edit or turn this off.'**
   String get onDeviceKeepEverythingSubtitle;
 
   /// Settings section header for what happens when the usage limit is reached
@@ -25341,35 +25329,23 @@ abstract class AppLocalizations {
   /// **'Processing paused. You\'ve reached this month\'s limit.'**
   String get processingPaused;
 
-  /// No description provided for @processingStored.
+  /// Message of the dialog titled 'Monthly limit reached': the waiting recordings are kept and can be processed later. Keep it short enough for one line.
   ///
   /// In en, this message translates to:
-  /// **'Your recordings and transcripts are saved. Waiting recordings stay waiting until you choose to process them.'**
+  /// **'Your recordings are saved for later.'**
   String get processingStored;
 
-  /// No description provided for @processingWaiting.
+  /// Message of the dialog that asks whether to process the waiting recordings. {duration} is 'About 20 minutes', 'About 1.5 hours' or 'Less than a minute'; {percent} is the share of the plan's transcription time for this month that it uses.
   ///
   /// In en, this message translates to:
-  /// **'{duration} waiting · Process now uses about {percent}% of this month'**
-  String processingWaiting(String duration, String percent);
-
-  /// No description provided for @processingEstimate.
-  ///
-  /// In en, this message translates to:
-  /// **'About {hours} hours of processing · {percent}% of this month\'s allowance.'**
-  String processingEstimate(String hours, String percent);
+  /// **'{duration}, {percent}% of this month\'s time.'**
+  String processingEstimate(String duration, String percent);
 
   /// No description provided for @processingNewestFirst.
   ///
   /// In en, this message translates to:
   /// **'We\'ll process the newest recordings first, up to what fits. The rest will stay waiting.'**
   String get processingNewestFirst;
-
-  /// No description provided for @processingAction.
-  ///
-  /// In en, this message translates to:
-  /// **'Process waiting recordings'**
-  String get processingAction;
 
   /// No description provided for @processingProgress.
   ///
@@ -26967,6 +26943,12 @@ abstract class AppLocalizations {
   /// **'Your Omi plan did not start. Update your card to turn it on.'**
   String get trialChargeDeclinedMessage;
 
+  /// Home row under 'Your card was declined' while the user still has access. It refers to the card. The plan is a product name such as Omi Pro.
+  ///
+  /// In en, this message translates to:
+  /// **'Update it to keep {plan}'**
+  String paymentDeclinedKeepPlanMessage(String plan);
+
   /// Home row line under 'Your card was declined'. it = the card; plan = a product name such as Omi Pro
   ///
   /// In en, this message translates to:
@@ -28419,6 +28401,12 @@ abstract class AppLocalizations {
   /// **'On this phone'**
   String get activityOnThisPhone;
 
+  /// Count only. Older recordings without a verified account stay on the phone.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{We couldn\'t tell which account made {count} recording on this phone. It stays on this phone.} few{We couldn\'t tell which account made {count} recordings on this phone. They stay on this phone.} many{We couldn\'t tell which account made {count} recordings on this phone. They stay on this phone.} other{We couldn\'t tell which account made {count} recordings on this phone. They stay on this phone.}}'**
+  String activityUnlinkedRecordings(int count);
+
   /// Line under the 'On this phone' header in Activity: how many recordings exist only on this phone (the audio has not reached Omi's servers yet). {count} is how many.
   ///
   /// In en, this message translates to:
@@ -28611,12 +28599,6 @@ abstract class AppLocalizations {
   /// **'Using another device? See all supported devices'**
   String get pairingHelpOtherDevices;
 
-  /// Settings › Connect an Agent: section header over the ChatGPT and Claude rows.
-  ///
-  /// In en, this message translates to:
-  /// **'Chat Apps'**
-  String get connectAgentChatApps;
-
   /// Title of the sheet that walks the user through adding Omi to Claude (the AI assistant).
   ///
   /// In en, this message translates to:
@@ -28640,6 +28622,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Tap Add, then Connect, and sign in to Omi'**
   String get connectClaudeStepApprove;
+
+  /// First step of the Claude routine: the form's Name and Instructions fields.
+  ///
+  /// In en, this message translates to:
+  /// **'Name it Omi and paste what we copied'**
+  String get connectClaudeStepRoutine;
+
+  /// Second step of the Claude routine: the trigger and the form's button.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap API, then Create'**
+  String get connectClaudeStepApi;
+
+  /// Third step of the Claude routine.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy the token, come back and paste it'**
+  String get connectClaudeStepToken;
+
+  /// No description provided for @connectClaudePasteEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing to paste yet. Copy it in Claude first.'**
+  String get connectClaudePasteEmpty;
+
+  /// No description provided for @connectClaudeTokenMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'That isn\'t the token. Copy it in Claude, then paste it here.'**
+  String get connectClaudeTokenMissing;
+
+  /// No description provided for @connectClaudeRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'Claude didn\'t accept that token. Make a new one in Claude and paste it.'**
+  String get connectClaudeRejected;
+
+  /// Last step of the Claude routine. "Done" closes Claude's token window. Its page then has a copy button next to "API".
+  ///
+  /// In en, this message translates to:
+  /// **'Tap Done, copy the API link, come back and paste it'**
+  String get connectClaudeStepLink;
+
+  /// No description provided for @connectClaudeLinkMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'That isn\'t the API link. Copy it in Claude, then paste it here.'**
+  String get connectClaudeLinkMissing;
 
   /// Primary button in the Claude setup sheet: copies the server link and opens Claude.
   ///
@@ -29433,12 +29463,6 @@ abstract class AppLocalizations {
   /// **'Key'**
   String get connectAgentKeyWhat;
 
-  /// Header of the Connect an Agent group for agents the person added by name.
-  ///
-  /// In en, this message translates to:
-  /// **'Other Agents'**
-  String get connectAgentYourAgents;
-
   /// Title of a confirmation before disconnecting an agent. {name} is the agent's name.
   ///
   /// In en, this message translates to:
@@ -29492,6 +29516,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Other'**
   String get onboardingAiToolsOther;
+
+  /// Integrations row that opens the rest of the agents.
+  ///
+  /// In en, this message translates to:
+  /// **'More Agents'**
+  String get moreAgents;
+
+  /// Integrations row that opens the rest of the apps.
+  ///
+  /// In en, this message translates to:
+  /// **'More Apps'**
+  String get moreApps;
 
   /// Connect an Agent: header of the group listing agents such as Muse, Grok Bot, Instinct, Hermes, OpenClaw
   ///
@@ -31299,30 +31335,6 @@ abstract class AppLocalizations {
   /// **'Copy Voice Setup Prompt'**
   String get leadAgentCopySetupPrompt;
 
-  /// Status under an agent's name: it is the Lead Agent and is listening for pendant voice messages now. Keep the middle dot.
-  ///
-  /// In en, this message translates to:
-  /// **'Lead · Listening'**
-  String get leadAgentStatusListening;
-
-  /// Status under an agent's name: it is the Lead Agent and receives pendant voice messages through a webhook. Keep the middle dot and the word Webhook.
-  ///
-  /// In en, this message translates to:
-  /// **'Lead · Webhook'**
-  String get leadAgentStatusWebhook;
-
-  /// Status under an agent's name: it is the Lead Agent but is offline, so voice messages wait for it. Keep the middle dot.
-  ///
-  /// In en, this message translates to:
-  /// **'Lead · Queuing offline'**
-  String get leadAgentStatusQueuing;
-
-  /// Status under a connected agent's name: it can receive pendant voice messages but is not the Lead Agent.
-  ///
-  /// In en, this message translates to:
-  /// **'Voice ready'**
-  String get leadAgentStatusVoiceReady;
-
   /// Small label under a voice message in chat: which AI agent received it. {name} is the agent's product name, such as OpenClaw.
   ///
   /// In en, this message translates to:
@@ -31863,17 +31875,197 @@ abstract class AppLocalizations {
   /// **'Ask Omi (single tap off)'**
   String get doubleTapAskOmi;
 
+  /// Shown with a small lock under a memory that is returned to its owner and to nobody else.
+  ///
+  /// In en, this message translates to:
+  /// **'Only you can see this'**
+  String get memoryOnlyYouCanSee;
+
+  /// Snackbar on a conversation: the user's rewritten summary was not saved because the summary was changed by something else meanwhile. Their text is kept and comes back in the editor, which opens with a double tap on the summary.
+  ///
+  /// In en, this message translates to:
+  /// **'The summary changed, so your edit wasn\'t saved. Double-tap the summary to see your text.'**
+  String get summaryEditChanged;
+
+  /// Error after choosing the list or workspace for a task app (ClickUp, Asana): the choice was saved, but making the app the one that receives tasks failed. Shown with a Try Again button.
+  ///
+  /// In en, this message translates to:
+  /// **'Your choice is saved, but {appName} isn\'t getting your tasks yet.'**
+  String taskAppNotDefault(String appName);
+
+  /// Button on a connected task app that cannot receive tasks until the person picks where they go
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a list'**
+  String get chooseAList;
+
+  /// OmiGlass OTA went silent near the end; Try Again reads its state and firmware version
+  ///
+  /// In en, this message translates to:
+  /// **'{deviceName} didn\'t confirm that the update finished. Wait a moment, then try again to check its version.'**
+  String otaUnconfirmed(Object deviceName);
+
+  /// Title of the one phone notification sent when a connected pendant has been paused for 12 hours.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is still paused'**
+  String get omiStillPaused;
+
+  /// Error on the phone calls page when the number the person picked or typed cannot be a real phone number, so no call is placed.
+  ///
+  /// In en, this message translates to:
+  /// **'This phone number doesn’t look right. Check it, or add the country code.'**
+  String get phoneCallNumberInvalid;
+
+  /// Success message after a plan change that took effect and was charged immediately.
+  ///
+  /// In en, this message translates to:
+  /// **'Your new plan is active now.'**
+  String get planChangedNowMessage;
+
+  /// Success message after changing the plan during a free trial: the trial keeps its end date.
+  ///
+  /// In en, this message translates to:
+  /// **'Your free trial continues. Your new plan starts when it ends.'**
+  String get planChangedAfterTrialMessage;
+
+  /// Success message when a change from the annual to the monthly price is scheduled for the end of the billing period. Sibling of planUpgradeScheduledMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.'**
+  String get planChangeScheduledMonthlyMessage;
+
+  /// Error when saving a corrected transcript line that no longer exists because the transcript was updated while the edit sheet was open.
+  ///
+  /// In en, this message translates to:
+  /// **'This line changed while you were editing. Open it again to correct it.'**
+  String get transcriptLineChanged;
+
+  /// Error on the AI app generator's prompt page when the app text was generated but its icon was not. Sending the unchanged prompt again retries only the icon.
+  ///
+  /// In en, this message translates to:
+  /// **'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.'**
+  String get aiGenIconFailedSendAgain;
+
+  /// Status in place of a title or summary when Omi gave up on turning a recording into text. There is no transcript or summary to wait for. Sibling of summaryTranscriptionPendingTitle, which is for a recording that is only late.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t transcribe'**
+  String get summaryTranscriptionFailedTitle;
+
+  /// The one line in the middle of the Tasks page when the task list could not be loaded and there is nothing to show. A Try Again button is under it.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your tasks.'**
+  String get tasksLoadFailed;
+
+  /// One quiet line on a task card inside a chat, shown when the task could not be read from the server. The whole card is a button that tries again. No trailing period.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load this task'**
+  String get couldNotLoadTask;
+
+  /// Second line of the Home row '2 recordings waiting' for a reader on a paid plan: tapping the row asks whether to process (transcribe and summarize) the waiting recordings now.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap to process'**
+  String get homeLockedProcess;
+
+  /// Second line of the Home row '2 recordings waiting', and title of the dialog it opens, when the plan's transcription time for this month is used up. Keep it short enough for one line.
+  ///
+  /// In en, this message translates to:
+  /// **'Monthly limit reached'**
+  String get processingLimitReached;
+
+  /// Title of the dialog that asks whether to process (transcribe and summarize) the waiting recordings now. {count} is how many wait.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}'**
+  String processingConfirmTitle(int count);
+
+  /// Estimated amount of recorded time to process, under an hour. Shown on its own, or as {duration} in 'About 20 minutes, 5% of this month's time.'
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{About {count} minute} other{About {count} minutes}}'**
+  String processingAboutMinutes(int count);
+
+  /// Estimated amount of recorded time to process, an hour or more. {count} is the number and only picks singular or plural; {hours} is the same number formatted for the language, such as '1.5' or '2'.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{About {hours} hour} other{About {hours} hours}}'**
+  String processingAboutHours(num count, String hours);
+
+  /// Title of the live row on Home when the pendant is connected again but has not sent any sound yet, as in a quiet room. The line under it says Connected. It must not say that Omi is listening. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for sound'**
+  String get waitingForSound;
+
+  /// Status on a chat card: the AI agent did not get the request. Try Again is beside it.
+  ///
+  /// In en, this message translates to:
+  /// **'Not delivered'**
+  String get agentHandoffNotDelivered;
+
+  /// Title of the card of a request that the agent may have received, although no answer came back
+  ///
+  /// In en, this message translates to:
+  /// **'Not confirmed'**
+  String get agentHandoffUnconfirmedTitle;
+
+  /// Text on a chat card, under the title 'Not confirmed'. Omi sent the request to {name} (an AI agent such as Claude) but got no answer, so the agent may be working on it. Asking again could do it twice.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} may already have this. Check {name} before you ask again.'**
+  String agentHandoffUnconfirmed(String name);
+
+  /// Status on a chat card: the AI agent {name} refused the request because its own usage limit is used up.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is at its limit'**
+  String agentHandoffAtLimit(String name);
+
+  /// Status on a chat card: the AI agent {name} did not get the request because its connection to Omi ended.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is not connected'**
+  String agentHandoffNotConnected(String name);
+
+  /// On a chat card, after the person said no to passing the request on to an AI agent. Omi is the app; it has no way to do this request itself.
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent. Omi can\'t do this itself.'**
+  String get agentHandoffDeclined;
+
+  /// On a chat card with the buttons Not Now and Send, above the buttons. The request goes to another company's AI agent such as ChatGPT, and recent messages from this chat are sent with it.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent chat messages are sent too.'**
+  String get agentHandoffEarlierMessages;
+
+  /// On a chat card without buttons. The person did not answer whether to send this request to an AI agent, and then its words went to the agent as part of a later request.
+  ///
+  /// In en, this message translates to:
+  /// **'Included in a later request.'**
+  String get agentHandoffIncluded;
+
+  /// On the same chat card, above the buttons. After a tap on Send, Omi passes later requests on to this agent without asking again, together with recent chat messages when the request refers to them.
+  ///
+  /// In en, this message translates to:
+  /// **'Next time Omi sends right away, with recent messages if needed.'**
+  String get agentHandoffAsksOnce;
+
+  /// On the same chat card, above the buttons, for a person who chose Omi to answer the button on their Omi pendant. After a tap on Send, {name} (an AI agent such as ChatGPT) answers that button from then on, not Omi. Integrations is the screen with that choice.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} will also answer your pendant button instead of Omi. You can change that in Integrations.'**
+  String agentHandoffTakesButton(String name);
+
   /// Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case.
   ///
   /// In en, this message translates to:
   /// **'Pendant Button'**
   String get pendantButtonTitle;
-
-  /// The default choice for who answers the pendant button. Omi is the product name; never translate it.
-  ///
-  /// In en, this message translates to:
-  /// **'Omi (Default)'**
-  String get pendantButtonOmi;
 
   /// Line under 'Omi (Default)': Omi answers when the person presses the button on their pendant.
   ///
@@ -31881,41 +32073,17 @@ abstract class AppLocalizations {
   /// **'Answers your pendant button'**
   String get pendantButtonOmiDetail;
 
-  /// Short status under an agent's name: it receives pendant questions at once, through a webhook. Keep the word Webhook and the middle dot.
+  /// What one press of the pendant button does. {name} is an agent.
   ///
   /// In en, this message translates to:
-  /// **'Live · Webhook'**
-  String get pendantButtonLiveWebhook;
-
-  /// Short status under an agent's name: the agent is connected and listening for pendant questions right now. Keep the middle dot.
-  ///
-  /// In en, this message translates to:
-  /// **'Live · Listening'**
-  String get pendantButtonLiveListening;
-
-  /// Short status under an agent's name: voice is set up but the agent is not listening now, so questions wait for it. Keep the middle dot.
-  ///
-  /// In en, this message translates to:
-  /// **'Ready · Queuing offline'**
-  String get pendantButtonQueuing;
+  /// **'Press once to talk to {name}'**
+  String pendantButtonPressOnce(String name);
 
   /// Short warning status under an agent's name: it was chosen for the pendant button but cannot receive voice yet.
   ///
   /// In en, this message translates to:
   /// **'Needs voice setup'**
   String get pendantButtonNeedsSetup;
-
-  /// Last row of the sheet that chooses who answers the pendant button. Explains how to make another agent available. Ends with a single … character.
-  ///
-  /// In en, this message translates to:
-  /// **'Set up an agent for voice…'**
-  String get pendantButtonSetUpAgent;
-
-  /// Short message shown over the list of agents after tapping 'Set up an agent for voice…'.
-  ///
-  /// In en, this message translates to:
-  /// **'Tap an agent in this list to connect it or copy its voice setup prompt.'**
-  String get pendantButtonSetUpHint;
 
   /// Row that sends one test message to the agent chosen for the pendant button. Title Case.
   ///
@@ -31982,6 +32150,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t send the test. Try again.'**
   String get pendantButtonTestFailed;
+
+  /// Main button on the Plan & Usage card after the charge for the user's plan failed. It opens the Stripe billing page, where the card is changed and the open invoice is paid.
+  ///
+  /// In en, this message translates to:
+  /// **'Update payment method'**
+  String get updatePaymentMethod;
+
+  /// Warning before deleting all phone recordings. Duration is a compact time such as 2h.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio without a confirmed backup ({duration}) may be lost permanently.'**
+  String storageDeleteAllUnconfirmedNote(String duration);
+
+  /// A data export was incomplete and cannot be shared.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi couldn’t include all your data. No file was shared.'**
+  String get exportIncomplete;
+
+  /// Saving an exported file failed on the device.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t save the export on this device. Check available storage and try again.'**
+  String get exportSaveFailed;
+
+  /// Offline recording sync encountered an invalid local file. Trying again cannot change the format.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi couldn’t upload a file in this format. Contact support for help.'**
+  String get syncInvalidFile;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

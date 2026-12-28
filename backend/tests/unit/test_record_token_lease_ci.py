@@ -1,6 +1,8 @@
 """The strongest local lease proofs must have an automatic CI caller."""
 
+from collections import Counter
 from functools import lru_cache
+from unittest.mock import Mock
 import os
 from pathlib import Path
 import subprocess
@@ -44,25 +46,117 @@ def test_transaction_and_lifecycle_proofs_are_in_the_emulator_ci_lane():
     assert any('run-emulator-proofs.sh' in step.get('run', '') for step in steps)
 
 
-def test_emulator_deals_run_every_proof_exactly_once():
+@pytest.mark.parametrize('case', ['full', 'protected', 'affected', 'empty-deals'])
+def test_emulator_deals_run_every_proof_exactly_once(monkeypatch, case):
+    monkeypatch.syspath_prepend(str(ROOT / 'backend/scripts'))
+    from scripts import select_emulator_proofs as selector
+
+    proofs = list(selector.inventory())
+    floor = selector.select(['README.md'], proofs)
+    assert floor
+    selection = ''
+    if case == 'protected':
+        selection = floor
+    elif case == 'affected':
+        # One real non-floor proof file, without parsing the entire backend in a unit test.
+        changed = 'tests/integration/test_conversations_v3_finish_emulator.py'
+        graph = Mock(path_modules={changed}, unparseable=set())
+        graph.dependent_tests.return_value = {changed}
+        monkeypatch.setattr(selector, 'cached_import_graph', lambda _: graph)
+        selection = selector.select(['backend/' + changed], proofs)
+        assert set(floor.split(',')) < set(selection.split(','))
+    elif case == 'empty-deals':
+        selection = '0'
+
     def labels(shard):
-        # `true` stands in for Python, so every dealt proof reports PASS at once.
-        env = {**os.environ, 'PYTHON': 'true', 'FIRESTORE_EMULATOR_HOST': '127.0.0.1:1', 'EMULATOR_PROOF_SHARD': shard}
+        env = dict(
+            os.environ,
+            PYTHON='true',
+            FIRESTORE_EMULATOR_HOST='127.0.0.1:1',
+            EMULATOR_PROOF_SHARD=shard,
+            EMULATOR_PROOF_SELECTION=selection,
+        )
         result = subprocess.run(
             ['bash', str(ROOT / 'backend/scripts/run-emulator-proofs.sh')], env=env, capture_output=True, text=True
         )
         assert result.returncode == 0, result.stderr
         return [line.removeprefix('PASS ') for line in result.stdout.splitlines() if line.startswith('PASS ')]
 
-    workflow = yaml.safe_load((ROOT / '.github/workflows/backend-emulator-proofs.yml').read_text())
-    step = next(s for s in workflow['jobs']['emulator-proofs']['steps'] if s.get('name') == 'Run emulator proofs')
-    assert 'for deal in 1 2 3; do\n  run_deal "$deal/3"' in step['run']
-    assert 'if ! run_deal timing' in step['run']
-    # Deals start together, and firebase-tools shares one hub file per project in the temp directory.
-    assert 'TMPDIR="$RUNNER_TEMP/deal-$name" EMULATOR_PROOF_SHARD=' in step['run']
-    dealt = [labels(shard) for shard in ('1/3', '2/3', '3/3', 'timing')]
-    assert all(dealt)
-    assert sorted(label for deal in dealt for label in deal) == sorted(labels(''))
+    expected = labels('')
+    assert len(expected) == (len(selection.split(',')) if selection else len(proofs))
+    timing = labels('timing')
+    assert timing == [
+        label for label in expected if label.startswith(('conversation purge', 'batch push wakes', 'v3 user End'))
+    ]
+    ordinary = [labels(f'{deal}/6') for deal in range(1, 7)]
+    assert sum(not group for group in ordinary) == (5 if case == 'empty-deals' else 0)
+    assert Counter(timing + [label for group in ordinary for label in group]) == Counter(expected)
+
+
+@pytest.mark.parametrize(
+    'leg,deals', [('timing', ['timing']), ('odd', ['1/6', '3/6', '5/6']), ('even', ['2/6', '4/6', '6/6'])]
+)
+@pytest.mark.parametrize('status', [0, 17, 143])
+def test_emulator_worker_joins_every_deal_and_reports_only_success(tmp_path, leg, deals, status):
+    job = _workflow('backend-emulator-proofs.yml')['jobs']['emulator-proofs']
+    assert job['strategy'] == {'fail-fast': False, 'matrix': {'slice': ['timing', 'odd', 'even']}}
+    step = next(s for s in job['steps'] if s.get('id') == 'run')
+    assert step['env'] == {
+        'SLICE': '${{ matrix.slice }}',
+        'EMULATOR_PROOF_SELECTION': '${{ steps.proofs.outputs.selection }}',
+    }
+    # Exercise the workflow shell. Block each fake emulator until all siblings have started.
+    stubs = r"""
+    jq() { echo "$3"; }
+    redis-server() { echo "$4" > "$RUNNER_TEMP/redis-$4"; }
+    firebase() {
+      if [[ "$1" == setup:emulators:firestore ]]; then echo setup; return; fi
+      [[ "$1" == emulators:exec && "$2" == --config ]] || exit 2
+      echo "$TMPDIR $3 $(cat "$3") $REDIS_DB_PORT" > "$TMPDIR/started"
+      for ((n=0; n<100; n++)); do
+        files=("$RUNNER_TEMP"/deal-*/started)
+        if (( ${#files[@]} == COUNT )); then break; fi
+        sleep 0.02
+      done
+      (( n < 100 )) || exit 3
+      bash -c "${!#}"
+    }
+    """
+    script = tmp_path / 'backend/scripts/run-emulator-proofs.sh'
+    script.parent.mkdir(parents=True)
+    script.write_text('if [[ "$EMULATOR_PROOF_SHARD" == "$FAIL_DEAL" ]]; then exit "$STATUS"; fi\n')
+    output = tmp_path / 'output'
+    env = dict(
+        os.environ,
+        RUNNER_TEMP=str(tmp_path),
+        SLICE=leg,
+        GITHUB_OUTPUT=str(output),
+        FAIL_DEAL=deals[len(deals) // 2],
+        STATUS=str(status),
+        COUNT=str(len(deals)),
+        EMULATOR_PROOF_SELECTION='0,3',
+    )
+    result = subprocess.run(
+        ['bash', '-ec', stubs + step['run']], cwd=tmp_path, env=env, text=True, capture_output=True, timeout=15
+    )
+    assert result.returncode == status, result.stdout + result.stderr
+    assert result.stdout.splitlines().count('setup') == 1
+    for deal in deals:
+        name = deal.split('/')[0]
+        port = 8088 if leg == 'timing' else 8084 + int(name)
+        directory = tmp_path / f'deal-{name}'
+        assert (
+            directory / 'started'
+        ).read_text().strip() == f'{directory} firebase.proof-deal-{name}.json {port} {port + 400}'
+        assert (tmp_path / f'redis-{port + 400}').exists()
+        log = result.stdout if leg == 'timing' else (tmp_path / f'proof-deal-{name}.log').read_text()
+        assert log in result.stdout
+        for event in ('start', 'ready', f'exit={status if deal == env["FAIL_DEAL"] else 0}'):
+            assert log.count(f'Z deal={deal} {event}\n') == 1
+    if status:
+        assert not output.exists()
+    else:
+        assert output.read_text() == f'{leg}=passed:0,3\n'
 
 
 def test_real_promql_proof_is_required_in_local_and_ci_manifests():
@@ -240,3 +334,46 @@ def test_stack_callers_use_the_same_lease_expressions_as_listen_and_pusher():
             for name, job_name, _, step in callers:
                 for key in LEASE_FALLBACKS:
                     assert step['with'][key.lower()] == env[key], f'{name}:{job_name} vs {workflow} {key}'
+
+
+def test_account_wipe_replay_gets_the_regular_shards_postgres(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / 'backend/scripts'))
+    from scripts import select_emulator_proofs as selector
+
+    job = _workflow('backend-emulator-proofs.yml')['jobs']['emulator-proofs']
+    checkout = next(step for step in job['steps'] if step.get('id') == 'checkout')
+    recovery = next(step for step in job['steps'] if 'SPARSE_PATTERNS' in step.get('env', {}))
+    for paths in (checkout['with']['sparse-checkout'], recovery['env']['SPARSE_PATTERNS']):
+        assert 'backend-go/internal/queue/migrations' in paths.split()
+
+    node = 'tests/integration/test_conversation_batch_purge_emulator.py::test_account_wipe_fences_late_intake_mark_and_redefer'
+    proofs = list(selector.inventory())
+    [index] = [i for i, (_, _, command) in enumerate(proofs) if command.endswith(node)]
+    assert str(index) in selector.select(['README.md'], proofs).split(',')
+    [purge] = [cmd for label, _, cmd in proofs if label.startswith('conversation purge')]
+    assert f'--deselect {node}' in purge
+    probe = tmp_path / 'python'
+    probe.write_text('#!/bin/sh\nprintf "%s|%s\\n" "$TEST_DATABASE_URL" "$*" > "$RESULT"\n')
+    probe.chmod(0o700)
+    # A single selected command is dealt to the first regular shard.
+    for shard in ('timing', '1/6'):
+        result = tmp_path / 'invocation'
+        env = dict(
+            os.environ,
+            PYTHON=str(probe),
+            RESULT=str(result),
+            GITHUB_ACTIONS='true',
+            TEST_DATABASE_URL='must-not-inherit',
+            FIRESTORE_EMULATOR_HOST='127.0.0.1:1',
+            EMULATOR_PROOF_SELECTION=str(index),
+            EMULATOR_PROOF_SHARD=shard,
+            OMI_PROOF_POSTGRES_16='1',
+        )
+        subprocess.run(['bash', str(ROOT / 'backend/scripts/run-emulator-proofs.sh')], env=env, check=True)
+        if shard == 'timing':
+            assert not result.exists()
+        else:
+            assert result.read_text().strip() == (
+                'host=127.0.0.1 port=15432 user=postgres password=test dbname=proof_1|'
+                f'-m testing.required_proof --expected-count 4 {node}'
+            )

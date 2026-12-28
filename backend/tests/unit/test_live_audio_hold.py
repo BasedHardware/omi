@@ -5,12 +5,14 @@ the production fences. Only the Firestore and GCS clients are fakes.
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
 import struct
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -86,7 +88,11 @@ def world(monkeypatch):
         return cid in merged
 
     monkeypatch.setattr(conversation_merge_jobs, 'merged_away', merged_away)
-    return SimpleNamespace(bucket=bucket, rows=store.rows, merged=merged, lookups=lookups)
+    # Expiry cancels the asyncio task, but a storage thread can still be between
+    # media and manifest writes. Join it before monkeypatch swaps out the bucket.
+    with ThreadPoolExecutor() as pool:
+        monkeypatch.setattr(live_audio_archive, 'storage_executor', pool)
+        yield SimpleNamespace(bucket=bucket, rows=store.rows, merged=merged, lookups=lookups)
 
 
 @pytest.fixture
@@ -567,7 +573,7 @@ async def test_a_fault_that_is_not_a_gate_ends_the_socket_without_losing_the_fra
 
 
 @pytest.mark.asyncio
-async def test_a_second_fault_closes_the_socket_even_if_storage_recovers_first(world, quick):
+async def test_a_second_fault_closes_the_socket_even_if_storage_recovers_first(world, quick, caplog):
     archive, attempts = LiveAudioArchive(host()), []
 
     def fail_twice(name):
@@ -582,6 +588,7 @@ async def test_a_second_fault_closes_the_socket_even_if_storage_recovers_first(w
         await speak(archive, 60, 1)
     await archive.leave()
     assert len(stored(world)) == 61
+    assert 'outcome=closing stage=storage' in caplog.text
 
 
 @pytest.mark.asyncio
@@ -799,8 +806,10 @@ async def test_sockets_that_close_while_the_process_is_full_are_not_held(world, 
 
 
 @pytest.mark.asyncio
-async def test_one_failing_object_does_not_cost_the_pack_that_was_never_tried(world, quick):
+async def test_one_failing_object_does_not_cost_the_pack_that_was_never_tried(world, quick, monkeypatch):
     """The short wait of a full process, with one object that always times out."""
+    now = 100.0
+    monkeypatch.setattr(live_audio_archive, 'time', SimpleNamespace(monotonic=lambda: now, time=time.time))
     minute = 60 * (2 * 2 * RATE + hold.FRAME_OVERHEAD_BYTES)
     # The open last second fits, and closing it passes the limit.
     quick(PROCESS_HELD_BYTES=hold._held_bytes + minute + 3 * RATE + hold.FRAME_OVERHEAD_BYTES, SETTLE_WAIT_SECONDS=0.3)
@@ -815,14 +824,68 @@ async def test_one_failing_object_does_not_cost_the_pack_that_was_never_tried(wo
     world.bucket.before_upload = refuse_the_first_object
     await speak(archive, 0, 61)
     await until(lambda: archive.failed)
-    await archive.leave()
+    # Give both packs their handover attempt before advancing the archive clock.
+    await asyncio.wait_for(archive.leave(), timeout=5)
+    assert archive._ends_at == now + hold.SETTLE_WAIT_SECONDS
+    now += hold.SETTLE_WAIT_SECONDS
     await settled(archive)
     assert len(attempts) > 1 and stored(world) == [60]
     assert account.delta() == {'received': 61, 'committed': 1, 'hold_expired': 60}
 
 
 @pytest.mark.asyncio
-async def test_no_write_starts_after_the_deadline(world, quick):
+async def test_oldest_hold_starts_at_handover_and_clears_on_last_pack(world, quick, monkeypatch):
+    now = 100.0
+    monkeypatch.setattr(hold, 'time', SimpleNamespace(monotonic=lambda: now))
+    first, second_queue = LiveAudioArchive(host('first')), LiveAudioArchive(host('second'))
+    gate_up(world, 'first')
+    gate_up(world, 'second')
+    await speak(first, 0, 61)
+    await until(lambda: first.failed)
+    now += 400
+    assert hold._oldest_close_age() == 0  # Still connected.
+    first.hand_over()
+    now += 30
+    first.hand_over()  # Re-entry cannot reset the timer.
+    await speak(second_queue, 0, 2)
+    second_queue.hand_over()
+    now += 5
+    assert hold._oldest_close_age() == 35
+    timer = first._close_watch
+    gate_down(world, 'first')
+    await settled(first)
+    assert timer.cancelled() and hold._oldest_close_age() == 5
+    gate_down(world, 'second')
+    await settled(second_queue)
+    assert hold._oldest_close_age() == 0
+    assert stored(world, 'first') == list(range(61))
+    assert stored(world, 'second') == [0, 1]
+
+
+@pytest.mark.asyncio
+async def test_warning_is_once_per_closed_queue_and_does_not_release_audio(world, quick, caplog):
+    assert hold.CLOSE_WARNING_SECONDS == 180 < hold.HOLD_SECONDS
+    quick(CLOSE_WARNING_SECONDS=0.02)
+    warning = hold.HOLD_EVENTS.labels('close_wait_warning')
+    before = warning._value.get()
+    archive = LiveAudioArchive(host())
+    gate_up(world, 'owner')
+    await speak(archive, 0, 3)
+    archive.hand_over()
+    deadline = archive._ends_at
+    await until(lambda: warning._value.get() > before)
+    archive.hand_over()
+    assert archive._ends_at == deadline and not stored(world) and not archive.host.events
+    gate_down(world, 'owner')
+    await settled(archive)
+    assert stored(world) == [0, 1, 2]
+    assert warning._value.get() == before + 1
+    assert caplog.text.count('outcome=waiting_after_close') == 1
+    assert not hold._closing
+
+
+@pytest.mark.asyncio
+async def test_no_write_starts_after_the_deadline(world, quick, caplog):
     """After the one retry at session end, the next pause is longer than the time that is left."""
     quick(HOLD_SECONDS=0.1, RETRY_FIRST_SECONDS=1.0, RETRY_MAX_SECONDS=1.0)
     account, archive, attempts = Account(), LiveAudioArchive(host()), []
@@ -837,13 +900,16 @@ async def test_no_write_starts_after_the_deadline(world, quick):
     await archive.leave()
     await settled(archive)
     await asyncio.sleep(0.05)
+    assert not hold._closing
     assert len(attempts) == 2 and stored(world) == [] and archive.host.events == []
+    assert attempts[0] == attempts[1] and attempts[0] not in caplog.text
+    assert f'route_hash={expiry_route_hash(attempts[0])} receipt_observed=0 receipt_hash=unknown' in caplog.text
     assert account.delta() == {'received': 5, 'hold_expired_client_copy': 5}
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('by', ['deadline', 'drain'])
-async def test_giving_up_on_a_running_write_is_final(world, quick, stalled, by):
+async def test_giving_up_on_a_running_write_is_final(world, quick, stalled, by, caplog):
     """The write returns after the session gave up: no receipt, and the counts stay as reported."""
     before = hold._held_bytes
     quick(SETTLE_WAIT_SECONDS=0.05)
@@ -867,6 +933,8 @@ async def test_giving_up_on_a_running_write_is_final(world, quick, stalled, by):
     await asyncio.sleep(0.05)
     assert h.events == [] and archive.audio.committed == 0
     assert account.delta() == reported and hold._held_bytes == before
+    # The worker was stopped before it had a destination. A late success cannot rewrite this observation.
+    assert caplog.text.count('route_hash=unknown receipt_observed=0 receipt_hash=unknown') == 1
 
 
 @pytest.mark.asyncio
@@ -994,6 +1062,110 @@ async def test_expiry_log_feeds_the_alert_that_survives_a_stopped_scrape(world, 
     assert [re.search(label, line).group(1) for line in lines] == ['hold_expired_client_copy']
     # The scrape that would have carried the seconds is gone too, so the line names the length.
     assert [re.search(r' lost_seconds=(\S+)', line).group(1) for line in lines] == ['5.0']
+    details = [r.getMessage() for r in caplog.records if 'outcome=pack_expired ' in r.getMessage()]
+    assert len(details) == 1
+    assert re.fullmatch(
+        r'event=live_audio_hold outcome=pack_expired route_hash=[0-9a-f]{64} receipt_observed=0 receipt_hash=unknown '
+        r'channel=0 first_sequence=0 last_sequence=4 frame_count=5',
+        details[0],
+    )
+
+
+def expiry_route_hash(path):
+    key = hashlib.sha256(path.removesuffix('.enc').encode()).hexdigest()
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('stage', ['batch_refused', 'projection_due'])
+async def test_post_commit_failure_stage_without_logging_identity(world, quick, monkeypatch, caplog, stage):
+    """Both failures close intake with RuntimeError after storage. Only the new phase distinguishes them."""
+    quick(HOLD_SECONDS=0.25)
+    account, h = Account(), host('private-test-owner')
+    h.server_batch_only = True
+    archive = LiveAudioArchive(h)
+    monkeypatch.setattr(live_audio_archive, 'projection_debt_enabled', lambda: True)
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio_received', lambda *args: True)
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio', lambda *args: False)
+    if stage == 'projection_due':
+        monkeypatch.setattr(
+            live_audio_archive.record_projection_rebuild,
+            'mark_due',
+            MagicMock(side_effect=RuntimeError('private-detail')),
+        )
+    with caplog.at_level(logging.WARNING):
+        await speak(archive, 0, 60, conversation='private-test-recording')
+        await until(lambda: archive._moving is not None)
+        with pytest.raises(RuntimeError):
+            await speak(archive, 60, 1, conversation='private-test-recording')
+        await archive.leave()
+        await settled(archive)
+
+    assert stored(world, h.request.uid) == list(range(61))
+    assert acknowledged(h) == []
+    assert account.delta() == {'received': 61, 'committed': 61}
+    lines = [r.getMessage() for r in caplog.records if 'event=live_audio_hold ' in r.getMessage()]
+    assert any('lost_packs=0 unlinked_packs=2' in line for line in lines)
+    assert any(f'outcome=waiting reason=other type=RuntimeError stage={stage}' in line for line in lines)
+    assert any(f'outcome=closing stage={stage}' in line for line in lines)
+    assert not any('private-' in line or archive.capture_session_id in line or 'uid=' in line for line in lines)
+    # Exact allowlist: no paths, identities, raw digests, exception details or frame payloads.
+    expected = []
+    for blob in world.bucket.list_blobs(f'audio-outbox/{h.request.uid}/'):
+        manifest = json.loads(blob.data)
+        media, frames = manifest['media'], manifest['frames']
+        route = expiry_route_hash(media['path'])
+        receipt = hashlib.sha256(f"{route}:{media['generation']}:{blob.generation}".encode()).hexdigest()
+        expected.append(
+            f'event=live_audio_hold outcome=pack_expired route_hash={route} receipt_observed=1 receipt_hash={receipt} '
+            f"channel=0 first_sequence={frames[0]['sequence']} last_sequence={frames[-1]['sequence']} frame_count={len(frames)}"
+        )
+        for value in (
+            media['path'],
+            media['bucket'],
+            blob.name,
+            media['sha256'],
+            blob.metadata['sha256'],
+            frames[0]['sha256'],
+        ):
+            assert value not in caplog.text
+    assert len(expected) == 2
+    assert sorted(line for line in lines if 'outcome=pack_expired ' in line) == sorted(expected)
+    assert not archive.uncommitted and not archive._windows
+
+
+@pytest.mark.asyncio
+async def test_expiry_log_failure_does_not_retain_packs(world, quick, monkeypatch):
+    quick(HOLD_SECONDS=0.15)
+    before = hold._held_bytes
+    account, archive = Account(), LiveAudioArchive(host())
+    gate_up(world, 'owner')
+    await speak(archive, 0, 61)
+    await until(lambda: archive.failed)
+    error = MagicMock(side_effect=OSError('log unavailable'))
+    warning = MagicMock(side_effect=OSError('log unavailable'))
+    monkeypatch.setattr(live_audio_archive.logger, 'error', error)
+    monkeypatch.setattr(live_audio_archive.logger, 'warning', warning)
+    await archive.leave()
+    await settled(archive)
+    assert error.call_count == 1 and warning.call_count == 2
+    assert account.delta() == {'received': 61, 'hold_expired_client_copy': 61}
+    assert not archive.uncommitted and not archive._windows and not archive.frames
+    assert hold._held_bytes == before
+
+
+@pytest.mark.asyncio
+async def test_expiry_diagnostics_cannot_block_storage_or_ack(world, quick, monkeypatch):
+    broken = MagicMock(side_effect=ValueError('unavailable'))
+    monkeypatch.setattr(live_audio_archive.LiveAudioWindow, 'expect_path', broken)
+    monkeypatch.setattr(live_audio_archive.LiveAudioWindow, 'observe_receipt', broken)
+    archive = LiveAudioArchive(host())
+    await speak(archive, 0, 3)
+    await archive.leave()
+    await settled(archive)
+    assert broken.call_count == 2
+    assert stored(world) == acknowledged(archive.host) == [0, 1, 2]
+    assert not archive.uncommitted and not archive._windows
 
 
 def test_shutdown_waits_for_held_audio_within_the_pods_grace():

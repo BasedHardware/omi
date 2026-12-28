@@ -101,7 +101,7 @@ void main() {
     });
   }
 
-  testWidgets('Delete everything names saved conversation backups and the gaps they may hold', (tester) async {
+  testWidgets('Delete everything warns about both saved backups and unconfirmed originals', (tester) async {
     const backupsOnly = StorageAmounts(
       uploadedSeconds: 0,
       uploadedCount: 0,
@@ -114,6 +114,18 @@ void main() {
       savedBackupSeconds: 36 * 3600,
       savedBackupCount: 1,
     );
+    const unconfirmed = StorageAmounts(
+      uploadedSeconds: 0,
+      uploadedCount: 0,
+      phonePendingSeconds: 0,
+      devicePendingSeconds: 0,
+      phonePendingCount: 0,
+      devicePendingCount: 0,
+      allCount: 1,
+      allSeconds: 15 * 60,
+      unconfirmedSeconds: 15 * 60,
+      unconfirmedCount: 1,
+    );
     late BuildContext page;
     await tester.pumpWidget(MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -124,9 +136,10 @@ void main() {
       })),
     ));
     final calls = <String>[];
-    final done =
-        runStorageClear(context: page, provider: _Sync(calls), scope: StorageClearScope.all, amounts: backupsOnly);
+    final done = runStorageClear(
+        context: page, provider: _Sync(calls), scope: StorageClearScope.all, amounts: backupsOnly.plus(unconfirmed));
     await tester.pumpAndSettle();
+    expect(find.textContaining(AppLocalizations.of(page).storageDeleteAllUnconfirmedNote('15m')), findsOneWidget);
     expect(find.textContaining('Also deletes 36h of saved conversation backups.'), findsOneWidget);
     expect(find.textContaining("can't be recovered afterwards"), findsOneWidget);
     await tester.tap(find.text('Cancel').last);

@@ -78,7 +78,7 @@ from utils.capture.batch_coverage import covered_response
 from utils.batch_pipeline import go_record_wal, go_session, go_session_intake, late_rollover
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
-from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, record_wal_rollover_shadow, refused_speech
+from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, refused_speech
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
@@ -163,6 +163,7 @@ class _WaitResponse(JSONResponse):
     handoff_held: bool = False
     awaiting_recovery: bool = False
     waiting_for_jobs: bool = False
+    archive_record_open: bool = False
 
 
 # A failed read or write is not an intentional wait, even though it shares the same
@@ -245,6 +246,8 @@ def _mismatch(cause: ReplayMismatch):
 
 
 def _privacy_blocked(error=None):
+    if error is not None and error.passing:
+        return _mismatch(ReplayMismatch.PRIVACY_BLOCKED)
     return JSONResponse(
         status_code=409,
         headers=sync_disabled_headers(error),
@@ -1183,25 +1186,6 @@ async def _registered_record_response(
                     return accepted
             record_wal_metrics.observe_phone_clock(measurement_clock)
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
-            probe = await record_wal_rollover_shadow.observe(
-                *proof_args,
-                first=(binding or {}).get('conversation_id'),
-                paths=paths,
-                artifacts=lambda: artifacts_for(store),
-                covered=_covered_units,
-                excluded=bool(
-                    prior
-                    or coalesced
-                    or positioned
-                    or coverage_recovery_handle
-                    or recovery_file_ids
-                    or claims
-                    or not jobs
-                    or len(jobs) > 4
-                ),
-            )
-            if probe:
-                setattr(response, 'rollover_probe', probe)
             if proof is not None and outcome == 'not_attested':
                 setattr(response, 's1_proof', proof.reason)
             upload_response_attribution.mark_rollover(
@@ -1313,6 +1297,8 @@ async def _registered_record_response(
             wait_for_jobs=job_route == 'open' or bool(job_route and replay_pin is None),
             replay_receipt=replay_receipt if expired else None,
         )
+        if isinstance(response, _WaitResponse) and row.get('status') == 'in_progress':
+            response.archive_record_open = True
         if (
             isinstance(response, _WaitResponse)
             and response.waiting_for_jobs

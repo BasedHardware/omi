@@ -10,14 +10,16 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, cast
 
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import DeadlineExceeded, NotFound
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database._client import get_firestore_client, run_transactional
+from database import conversation_markers
 from database.conversation_markers import deleted_ids
 from database.document_ids import system_folder_doc_id
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.ports.base import MutationConflict, Page, RevisionConflict
 from database.ports.folders import (
     CATEGORY_TO_FOLDER_MAPPING as CATEGORY_TO_FOLDER_MAPPING,
@@ -27,6 +29,8 @@ from database.ports.folders import (
     FolderUpdate,
     resolve_category_folder_id as resolve_category_folder_id,
 )
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
+from models.pre_pairing_quarantine import QUARANTINE_REASON, is_pre_pairing_quarantined
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +47,7 @@ _COPY_COUNT_FIELDS = (
     'dream_duplicate_of',
     'status',
     'pre_pairing_quarantined',
+    'home_hidden_reason',
 )
 
 
@@ -58,7 +63,7 @@ def counts_in_folder(row: dict[str, Any]) -> bool:
         or row.get('deleted')
         or row.get('dream_duplicate_of')
         or row.get('status') == 'failed'
-        or row.get('pre_pairing_quarantined')
+        or is_pre_pairing_quarantined(row)
     )
 
 
@@ -173,8 +178,23 @@ class FirestoreFolders:
     def _read(self, ref: Any) -> Any:
         return ref.get(transaction=self.transaction) if self.transaction is not None else ref.get()
 
-    def _stream(self, query: Any) -> Iterable[Any]:
-        return query.stream(transaction=self.transaction) if self.transaction is not None else query.stream()
+    def _stream(self, query: Any, budget: ListReadBudget | None = None) -> Iterable[Any]:
+        if budget is None:
+            if self.transaction is not None:
+                yield from query.stream(transaction=self.transaction)
+            else:
+                yield from query.stream()
+            return
+        try:
+            options = {'retry': FIRESTORE_NO_RETRY, 'timeout': budget.rpc_timeout()}
+            if self.transaction is not None:
+                options['transaction'] = self.transaction
+            for doc in query.stream(**options):
+                budget.charge()
+                yield doc
+        except DeadlineExceeded as exc:
+            budget.mark_exhausted('deadline')
+            raise ListReadBudgetExhausted('deadline') from exc
 
     def _write(self, operation: str, ref: Any, *args: Any) -> None:
         if self.transaction is None:
@@ -197,12 +217,29 @@ class FirestoreFolders:
         values: dict[str, Any] = {**data, 'id': entity_id}
         return FolderEntity.model_construct(**values)
 
-    def list(self, *, limit: int | None = None, cursor: str | None = None) -> Page[FolderEntity]:
+    def list(
+        self,
+        *,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Page[FolderEntity]:
+        return self.list_with_budget(limit=limit, cursor=cursor)
+
+    def list_with_budget(
+        self,
+        *,
+        limit: int | None = None,
+        cursor: str | None = None,
+        budget: ListReadBudget | None = None,
+    ) -> Page[FolderEntity]:
+        """List folders with an optional request budget; not part of FoldersRepo."""
         if limit is not None and limit <= 0:
             raise ValueError('limit must be positive')
         # Keep the serving query shape; keyset filtering is over the existing ordered
         # result, so the cursor survives deletion without adding an index requirement.
-        rows = [self._entity(_typed_doc(doc), doc.id) for doc in self._stream(self.ref.order_by('order'))]
+        rows = [
+            self._entity(_typed_doc(doc), doc.id) for doc in self._stream(self.ref.order_by('order'), budget=budget)
+        ]
         rows.sort(key=lambda row: (_order_key(row.order), row.id.encode()))
         if cursor is not None:
             order, entity_id = json.loads(base64.urlsafe_b64decode(cursor))
@@ -474,6 +511,7 @@ class FirestoreFolders:
         for layer in (
             listed.where(filter=FieldFilter('deleted', '==', True)),
             listed.where(filter=FieldFilter('pre_pairing_quarantined', '==', True)),
+            listed.where(filter=FieldFilter('home_hidden_reason', '==', QUARANTINE_REASON)),
             listed.where(filter=FieldFilter('status', '==', 'failed')),
             # Owner-wide, like the shared conversation count: with a folder it would need its own index.
             conversations.where(filter=FieldFilter('dream_duplicate_of', '>', '')),
@@ -525,66 +563,57 @@ class FirestoreFolders:
         return count
 
     def move_conversation(self, conversation_id: str, folder_id: str | None, *, mutation_id: str | None = None) -> bool:
-        if self.transaction is not None or mutation_id is not None:
-            if self.transaction is None:
+        if self.transaction is None:
+            try:
                 return self._atomic('move_conversation', conversation_id, folder_id, mutation_id=mutation_id)
-            return bool(self._move_many([conversation_id], folder_id, mutation_id, 'move'))
-        ref = self.owner.collection('conversations').document(conversation_id)
-        doc = ref.get()
-        if not getattr(doc, 'exists', False):
-            return False
-        old = _typed_doc(doc).get('folder_id')
-        try:
-            ref.update({'folder_id': folder_id, 'folder_user_set': True})
-        except NotFound:
-            return False
-        if old:
-            self.refresh_conversation_count(str(old))
-        if folder_id:
-            self.refresh_conversation_count(folder_id)
-        return True
+            except NotFound:
+                return False
+        return bool(self._move_many([conversation_id], folder_id, mutation_id, 'move'))
 
     def bulk_move_conversations(
         self, conversation_ids: list[str], folder_id: str, *, mutation_id: str | None = None
     ) -> int:
-        if self.transaction is not None or mutation_id is not None:
-            if self.transaction is None:
-                return self._atomic('bulk_move_conversations', conversation_ids, folder_id, mutation_id=mutation_id)
-            return self._move_many(conversation_ids, folder_id, mutation_id, 'bulk_move')
         if not conversation_ids:
             return 0
-        ref = self.owner.collection('conversations')
-        docs = self.client.get_all([ref.document(cid) for cid in conversation_ids])
-        affected: Set[str] = set()
-        batch = self.client.batch()
-        moved = count = 0
-        for doc in docs:
-            if doc is None or not getattr(doc, 'exists', False):
-                continue
-            old = _typed_doc(doc).get('folder_id')
-            if old:
-                affected.add(str(old))
-            batch.update(doc.reference, {'folder_id': folder_id, 'folder_user_set': True})
-            moved += 1
-            count += 1
-            if count >= 450:
-                batch.commit()
-                batch = self.client.batch()
-                count = 0
-        if count:
-            batch.commit()
-        affected.add(folder_id)
-        for fid in affected:
-            self.refresh_conversation_count(fid)
-        return moved
+        if self.transaction is None:
+            return self._atomic('bulk_move_conversations', conversation_ids, folder_id, mutation_id=mutation_id)
+        return self._move_many(conversation_ids, folder_id, mutation_id, 'bulk_move')
 
     def _move_many(self, ids: list[str], target: str | None, mutation_id: str | None, operation: str) -> int:
         digest = port_mutation_digest('folders', operation, [ids, target])
+        refs = [self.owner.collection('conversations').document(cid) for cid in dict.fromkeys(ids)]
+        fields = [
+            'id',
+            'folder_id',
+            'discarded',
+            'deleted',
+            'dream_duplicate_of',
+            'status',
+            'pre_pairing_quarantined',
+            'home_hidden_reason',
+            'recording',
+        ]
+        docs = list(self.client.get_all(refs, field_paths=fields, transaction=self.transaction))
+        keys = {
+            doc.id: conversation_markers.marker_ids(doc.id, _typed_doc(doc).get('id')) for doc in docs if doc.exists
+        }
+        markers = self.owner.collection('deleted_conversations')
+        names = {key for group in keys.values() for key in group}
+        snapshots = (
+            self.client.get_all(
+                [markers.document(key) for key in names], field_paths=['id'], transaction=self.transaction
+            )
+            if names
+            else ()
+        )
+        found = {doc.id: doc.exists for doc in snapshots}
+        if found.keys() != names:
+            raise conversation_markers.MarkerReadUnavailable('Conversation visibility unavailable')
+        visible = {key for key, exists in found.items() if exists is False}
+        docs = [doc for doc in docs if doc.exists and visible.issuperset(keys[doc.id])]
         receipt = read_port_mutation(self.owner, self.transaction, mutation_id, digest)
         if receipt is not None:
             return receipt['count']
-        docs = [self._read(self.owner.collection('conversations').document(cid)) for cid in dict.fromkeys(ids)]
-        docs = [doc for doc in docs if doc.exists]
         deltas: dict[str, int] = {}
         for doc in docs:
             data = _typed_doc(doc)
@@ -620,8 +649,8 @@ def _rehome_folder_conversations(
     run_with_transaction_contention_retry(client.transaction, rehome, operation_name='folder_delete_rehome')
 
 
-def get_folders(uid: str, *, firestore_client: Any = None) -> list[FolderEntity]:
-    return FirestoreFolders(uid, firestore_client=firestore_client).list().items
+def get_folders(uid: str, *, firestore_client: Any = None, budget: ListReadBudget | None = None) -> list[FolderEntity]:
+    return FirestoreFolders(uid, firestore_client=firestore_client).list_with_budget(budget=budget).items
 
 
 def get_folder(uid: str, folder_id: str, *, firestore_client: Any = None) -> FolderEntity | None:

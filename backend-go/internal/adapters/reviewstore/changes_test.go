@@ -26,6 +26,7 @@ import (
 )
 
 type journalBench struct {
+	docs   *docstore.Store
 	store  *reviewstore.ChangesStore
 	after  map[string]func() // Runs when a read of this collection returned.
 	raw    docstoretest.Bench
@@ -65,6 +66,7 @@ func openJournal(t *testing.T) journalBench {
 	})
 	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
 	return journalBench{
+		docs:  docs,
 		store: reviewstore.NewChanges(docs, clock.Fixed{T: now}, journalTestSecret(), reviewstore.DreamAudience{}),
 		after: after, raw: raw, reads: reads, writes: writes, now: now,
 	}
@@ -189,7 +191,7 @@ func TestJournalChangesDecodesEnvelopeAndRefusesCorruptLookahead(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.row(t, journalOwner, id, b.now, map[string]any{"change": map[string]any{"review_encrypted_v1": sealed}})
-	page, err := b.page(t, "", 3)
+	page, err := b.page(t, "", 4)
 	assertJournalPage(t, page, err, []string{id}, "")
 	got := page.Changes[0]
 	if got.CreatedAt != "2026-12-11T07:00:00.000123Z" || got.Diff == nil ||
@@ -310,8 +312,8 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 		b.row(t, journalOwner, row.id, b.now.Add(-time.Duration(i)*time.Minute), row.fields)
 	}
 	b.seed(t, "users/"+journalOwner+"/action_items/deleted", map[string]any{"conversation_id": "live"})
-	// The journal rows, the account marker, one task, and one marker per distinct conversation.
-	page, err := b.page(t, "", int64(len(rows)+1+1+4))
+	// The journal rows, the account marker, one task, one marker per distinct conversation, and the marks of those left.
+	page, err := b.page(t, "", int64(len(rows)+1+1+4+1))
 	assertJournalPage(t, page, err, []string{
 		"ref-live", "ref-task", "edit-live", "edit-task", "transcript-live", "cleanup-live",
 		"rewrite-mixed", "rewrite-source-live", "rewrite-other-source", "rewrite-no-source", "merge-mixed", "no-source",

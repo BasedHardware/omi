@@ -1,7 +1,7 @@
 """A merge keeps a Go-bound source as an empty redirect; only a deletion owes its purge."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 from google.cloud import firestore
@@ -146,7 +146,8 @@ def test_a_merge_owes_the_later_erasures_of_a_source_once(delete, bound):
     row = _source(sync_merged_from=['donor'])
     if not bound:
         del row[purge.GO_SESSION_BINDING]
-    store = {SOURCE: row, MERGED: {}}
+    donor = (*SOURCE[:-1], 'donor')
+    store = {SOURCE: row, MERGED: {}, donor: {'deleted': True, 'sync_merged_into': 'source'}}
     assert delete(store, erase_later=True) == []
     (owed,) = _later(store)
     assert (owed['uid'], owed['conversation_ids']) == ('u', ['donor', 'source'])
@@ -198,7 +199,12 @@ def test_only_a_deletion_tombstones_a_go_bound_donor(monkeypatch, merged_into, b
     from utils.conversations import merge_conversations as merge
 
     monkeypatch.setattr(merge, '_purge_rederive_priors', MagicMock())
+    monkeypatch.setattr(merge.merged_sources, 'claim', lambda uid, cid, listed, **_: list(listed))
     monkeypatch.setattr(merge, 'record_survivor_deleted', MagicMock())
+    monkeypatch.setattr(merge, 'delete_voice_samples_taught_from', MagicMock())
+    monkeypatch.setattr(merge.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
+    everything = merge.conversation_tombstones.DeleteScope.EVERYTHING
+    monkeypatch.setattr(merge.conversation_tombstones, 'owner_scope', lambda *_a, **_k: everything)
     cleanup, record, delete_row = MagicMock(), MagicMock(), MagicMock()
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', cleanup)
     monkeypatch.setattr(merge.conversation_tombstones, 'record_deletion', record)
@@ -210,11 +216,13 @@ def test_only_a_deletion_tombstones_a_go_bound_donor(monkeypatch, merged_into, b
         'u', 'survivor', merged_into=merged_into, conversation_row={'sync_merged_from': ['donor']}
     )
 
-    assert record.called is tombstoned
-    if tombstoned:
-        # Audio that Go holds for a donor still belongs to the survivor.
-        record.assert_called_once_with('u', 'donor', **({'kept_by_merge': True} if merged_into else {}))
-    cleanup.assert_called_once_with('u', 'donor', purge_sync_sources=False, merged_into=merged_into)
+    # Audio that Go holds for a donor still belongs to the survivor.
+    kept = {'kept_by_merge': True} if merged_into else {}
+    marked = [call('u', 'donor', voice_samples_too=None if merged_into else True, **kept)]
+    assert record.call_args_list == (marked if tombstoned else [])
+    cleanup.assert_called_once_with(
+        'u', 'donor', purge_sync_sources=False, merged_into=merged_into, source_of='survivor'
+    )
     delete_row.assert_called_once_with('u', 'survivor', **({'merged_into': merged_into} if merged_into else {}))
 
 

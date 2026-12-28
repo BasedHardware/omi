@@ -49,6 +49,7 @@ setattr(_fake_client_mod, 'delete_collection_recursive', MagicMock())
 setattr(_fake_client_mod, 'document_id_from_seed', MagicMock())
 setattr(_fake_client_mod, 'get_firestore_client', MagicMock())
 setattr(_fake_client_mod, 'get_data_plane_firestore_client', MagicMock())
+setattr(_fake_client_mod, 'is_expired_transaction_error', MagicMock(return_value=False))
 setattr(_fake_client_mod, 'run_transactional', MagicMock())
 setattr(_fake_client_mod, 'data_plane_db', getattr(_fake_client_mod, 'db'))
 _install_stub('database._client', _fake_client_mod)
@@ -260,6 +261,14 @@ def test_mark_completed_refuses_outstanding_late_vm_cleanup():
     assert sets[0][1]['wipe_status'] == 'failed'
 
 
+def test_mark_completed_waits_for_chat_files_still_at_the_provider():
+    result, sets = _run_mark_completed({'wipe_status': 'running', 'pending_chat_provider_files': ['file-1']})
+
+    assert result is False
+    assert sets[0][1]['wipe_status'] == 'failed'
+    assert 'wipe_attempts' in sets[0][1], 'the next attempt backs off'
+
+
 def test_mark_completed_commits_without_late_vm_cleanup():
     from google.cloud.firestore_v1 import DELETE_FIELD
 
@@ -273,6 +282,7 @@ def test_mark_completed_commits_without_late_vm_cleanup():
     assert payload['post_delete_t7_due_at'] > payload['wipe_completed_at']
     assert payload['post_delete_t0_check'] is DELETE_FIELD
     assert payload['post_delete_t7_check'] is DELETE_FIELD
+    assert payload['post_delete_t7_pending_residual_since'] is DELETE_FIELD
 
 
 def test_record_late_cleanup_persists_numeric_instance_fence():

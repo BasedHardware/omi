@@ -85,7 +85,10 @@ class _Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         return _AutoMock(spec.name)
 
     def exec_module(self, module):
-        pass
+        if module.__name__ == 'utils.observability':
+            module.transcript_omissions = types.SimpleNamespace(
+                reader=lambda _site: lambda read: read, record_invalid_row=MagicMock()
+            )
 
 
 _finder = _Finder()
@@ -118,11 +121,14 @@ def test_malformed_conversation_skipped_not_500():
         folders_mod, 'redact_conversation_for_list', lambda row: row
     ), patch.object(
         folders_mod.transcribing_hold, 'project', lambda row: row
+    ), patch.object(
+        folders_mod.history_gate, 'HistoryGate', return_value=MagicMock(row=lambda row: row)
     ):
         result = folders_mod.get_folder_conversations(
             folder_id='f1', limit=100, offset=0, include_discarded=False, uid='u1'
         )
     assert [c.id for c in result] == ['c1', 'c2']
+    folders_mod.transcript_omissions.record_invalid_row.assert_called_once()
 
 
 def test_update_folder_router_strips_explicit_null_non_nullable_fields():

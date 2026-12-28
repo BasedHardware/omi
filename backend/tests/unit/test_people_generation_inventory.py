@@ -69,3 +69,30 @@ def reader(client):
     assert audit.changes({}, reviewed)['new'] == ['reader']
     changed = audit.fingerprints(source.replace("['name']", "['name', 'is_dismissed']"))
     assert audit.changes(reviewed, changed)['changed'] == ['reader']
+
+
+def test_independently_reviewed_writers_compose_but_drift_still_fails(tmp_path):
+    directory = tmp_path / 'backend/database'
+    directory.mkdir(parents=True)
+    first = directory / 'first.py'
+    second = directory / 'second.py'
+    writer = "def save(client):\n    client.collection('people').document('p').update({'name': 'A'})\n"
+    first.write_text(writer)
+    reviewed_first = audit.inventory(tmp_path)
+    first.unlink()
+    second.write_text(writer)
+    reviewed_second = audit.inventory(tmp_path)
+
+    first.write_text(writer)
+    combined = audit.inventory(tmp_path)
+    reviewed = reviewed_first | reviewed_second
+    assert not any(audit.changes(reviewed, combined).values())
+    assert audit.changes(reviewed_first, combined)['new'] == ['backend/database/second.py:save']
+
+    first.write_text(writer.replace("'A'", "'B'"))
+    second.unlink()
+    assert audit.changes(reviewed, audit.inventory(tmp_path)) == {
+        'new': [],
+        'changed': ['backend/database/first.py:save'],
+        'removed': ['backend/database/second.py:save'],
+    }

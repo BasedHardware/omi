@@ -277,9 +277,9 @@ struct RewindPage: View {
         guard span > 0, viewModel.activeSearchQuery == nil else { return }
         Task { await viewModel.loadTimelineWindow(from: start, to: start + span) }
       }
-      .onChange(of: viewModel.activeSearchQuery) { oldQuery, newQuery in
-        // When search becomes active, default to results view
-        if oldQuery == nil && newQuery != nil {
+      .onChange(of: viewModel.activeSearchQuery) { _, newQuery in
+        // Every new search opens on its results, also from inside a result of the last one
+        if newQuery != nil {
           searchViewMode = .results
           selectedGroupIndex = 0
         }

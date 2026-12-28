@@ -240,7 +240,7 @@ def test_prod_notifications_job_renders_recap_bindings(monkeypatch):
         'REDIS_DB_PORT=13151',
         'LANGCHAIN_ENDPOINT=https://api.smith.langchain.com',
         'LANGCHAIN_PROJECT=production',
-        'LANGCHAIN_TRACING_V2=true',
+        'LANGCHAIN_TRACING_V2=false',
     } <= set(env_lines)
 
 

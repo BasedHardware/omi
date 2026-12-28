@@ -395,8 +395,10 @@ Play internal (self-healing review mode)", runs
 `app/scripts/play_internal_publish.py`. That script runs
 `google-play bundles publish` without `--changes-not-sent-for-review`, retries
 once with it only when Play's output says to "set the query parameter
-changesNotSentForReview to true", and fails on anything else. It records the
-mode Play accepted as the artifact `play-internal-publish-<normal|held>.json`
+changesNotSentForReview to true". An explicit rejection for unfinished bundle
+uploads repeats the same command after 60 seconds, preserving the review mode.
+Both paths share a four-attempt limit. Every other failure stops the job.
+It records the accepted mode as `play-internal-publish-<normal|held>.json`
 (and the log line `PLAY_INTERNAL_PUBLISH_MODE=`). `mobile_distribution.py`
 counts the build as distributed only when that step succeeded and exactly one
 mode artifact exists, and attaches the mode as `play_review_mode`. When

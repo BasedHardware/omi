@@ -15,6 +15,7 @@ from google.api_core.exceptions import ServiceUnavailable
 
 from config import shopify_prepaid_grant as grant_config
 from database import (
+    button_agents,
     chat,
     conversation_headroom,
     conversation_recorded_time,
@@ -84,6 +85,11 @@ STRICT = {
     'pairing_marked': lambda db, uid: _pair(db, uid, True),
     'voice': lambda db, uid: voice_preferences.set_assistant_voice(uid, 'x', firestore_client=db),
     'lead_agent': lambda db, uid: lead_agent.set_lead_agent_key_id(uid, 'k', firestore_client=db),
+    'agent_yes': lambda db, uid: lead_agent.agree_to_requests(uid, 'k', choice='None|None|None', firestore_client=db),
+    'button_chat': lambda db, uid: button_agents.save_subscription(
+        uid, 'sub_1', agent='chatgpt', url='u', secret='s', grant_id='g', expires_at=NOW, firestore_client=db
+    ),
+    'button_routine': lambda db, uid: button_agents.save_routine(uid, 'trig_1', 't', firestore_client=db),
     'prepaid_grant': _claim,
 }
 # Telemetry: the same refusal, swallowed by the writer.
@@ -166,7 +172,7 @@ def test_first_seen_and_created_stamps_are_set_once(store):
     users.set_integration(UID, 'notion', {'b': 2})
     row = store.rows[('users', UID, 'integrations', 'notion')]
     assert (row['a'], row['b'], row['created_at']) == (1, 2, first) and row['updated_at'] > first
-    users.set_task_integration(UID, 'todoist', {'a': 1})
+    users.set_task_integration(UID, 'todoist', {'access_token': 't'})
     assert store.rows[('users', UID, 'task_integrations', 'todoist')]['created_at']
 
 
@@ -200,6 +206,29 @@ def test_an_update_of_the_existing_row_is_refused_until_the_deletion_is_cancelle
     store.rows[('account_deletions', UID)] = {'wipe_status': 'cancelled'}
     UPDATES[name](UID)
     assert store.rows[('users', UID)] != row
+
+
+# A task app that is connected already: a list choice, and what a token refresh or a refused call found out.
+TASK_APP_UPDATES = {
+    'choice': lambda started: users.set_task_integration(UID, 'asana', {'project_gid': 'p'}),
+    'refreshed': lambda started: users.update_task_integration_sign_in(UID, 'asana', started, {'access_token': 'n'}),
+    'refused': lambda started: users.update_task_integration_sign_in(UID, 'asana', started, {'connected': False}),
+}
+
+
+@pytest.mark.parametrize('status', ['pending_deletion', *ERASING])
+@pytest.mark.parametrize('name', TASK_APP_UPDATES)
+def test_a_connected_task_app_is_left_alone_during_a_deletion(store, name, status):
+    users.set_task_integration(UID, 'asana', {'connected': True, 'access_token': 's', 'refresh_token': 'r'})
+    path = ('users', UID, 'task_integrations', 'asana')
+    before = dict(store.rows[path])
+    store.rows[('account_deletions', UID)] = {'wipe_status': status}
+    with pytest.raises(AccountUnavailable):
+        TASK_APP_UPDATES[name](before)
+    assert store.rows[path] == before
+    store.rows[('account_deletions', UID)] = {'wipe_status': 'cancelled'}
+    TASK_APP_UPDATES[name](before)
+    assert store.rows[path] != before
 
 
 def test_an_old_push_token_is_moved_only_for_an_open_account(store):

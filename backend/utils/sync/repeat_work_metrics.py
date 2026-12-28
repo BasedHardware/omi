@@ -39,6 +39,7 @@ LLM_FEATURES = frozenset(
         'app_integrations',
         'chat',
         'conv_action_items',
+        'spoken_task_dates',
         'conv_apps',
         'conv_discard',
         'conv_folder',

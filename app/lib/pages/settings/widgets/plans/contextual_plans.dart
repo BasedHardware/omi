@@ -5,6 +5,7 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/plan_storefront_api.dart';
 import 'package:omi/models/plan_storefront.dart';
+import 'package:omi/pages/paywall/code_check_page.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/settings/widgets/plans_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -26,6 +27,8 @@ Future<bool> openContextualPlans(
   // so Upgrade always opens a working payment sheet.
   if (!provider.showSubscriptionUI) return false;
   if (trigger.isEmpty && await PaywallRouter.openVariant(context, source: source)) return true;
+  if (!context.mounted) return false;
+  if (provider.codePending && await CodeCheckPage.holdsOffer(context)) return true;
   if (!context.mounted) return false;
   PlatformManager.instance.analytics
       .paywallOpened(source, currentPlan: provider.subscription?.subscription.plan.wireName ?? 'unknown');

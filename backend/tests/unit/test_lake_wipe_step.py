@@ -150,7 +150,7 @@ def ceremony(monkeypatch, world):
         database.account_deletion_grace database.account_deletion_marker database.users database.processing_backlog
         database.action_items database.conversations database.screen_activity database.frame_requests database.vector_db
         firebase_admin firebase_admin.auth utils utils.stripe utils.cloud_tasks utils.executors utils.log_sanitizer
-        utils.observability utils.observability.fallback utils.other utils.other.endpoints utils.other.storage
+        utils.observability utils.observability.fallback utils.other utils.other.chat_file utils.other.endpoints utils.other.storage
         utils.memory utils.memory.canonical_memory_adapter utils.memory.memory_service utils.memory.memory_system
         utils.retrieval utils.retrieval.frame_request_storage utils.twilio_service utils.integration_telemetry
         utils.sync utils.sync.cap_hold services.users.agent_vm_account_cleanup
@@ -423,8 +423,14 @@ def test_conversation_retry_uses_raw_inventory_after_blob_already_purged(world, 
     )
     monkeypatch.setattr(evidence.frame_requests_db, 'delete_frame_requests_for_conversation', lambda *args: None)
     monkeypatch.setattr(merge, '_purge_rederive_priors', lambda *args: None)
-    monkeypatch.setattr(merge.conversation_tombstones, 'record_deletion', lambda *args: None)
+    monkeypatch.setattr(merge, 'delete_voice_samples_taught_from', lambda *_a, **_k: None)
+    monkeypatch.setattr(merge.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
+    everything = merge.conversation_tombstones.DeleteScope.EVERYTHING
+    monkeypatch.setattr(merge.conversation_tombstones, 'owner_scope', lambda *_a, **_k: everything)
+    monkeypatch.setattr(merge.conversation_tombstones, 'record_deletion', lambda *args, **kwargs: None)
     monkeypatch.setattr(merge, 'record_survivor_deleted', lambda *args: None)
+    for module in (evidence, merge):
+        monkeypatch.setattr(module.merged_sources, 'claim', lambda uid, cid, listed, **_: list(listed))
 
     def delete(uid, cid, **kwargs):
         # Both lake entities must already be absent before any metadata deletion.

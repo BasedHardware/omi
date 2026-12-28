@@ -21,6 +21,20 @@ describe('getMemories ledger boundary', () => {
     vi.unstubAllGlobals();
   });
 
+  it('sends edited text in the body, not in the address', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json({ status: 'ok' }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await updateMemoryContent('m1', 'synthetic edit');
+
+    const [address, init] = fetchMock.mock.calls[0];
+    expect(String(address)).toMatch(/\/v3\/memories\/m1$/);
+    expect(init?.method).toBe('PATCH');
+    expect(JSON.parse(String(init?.body))).toEqual({ value: 'synthetic edit' });
+  });
+
   it('normalizes malformed/future rows at the used API consumer without dropping text rows', async () => {
     const fetchMock = vi.fn<
       (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>

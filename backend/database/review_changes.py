@@ -20,6 +20,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from pydantic import BaseModel, ConfigDict, Field
 
 from database import (
+    action_items,
     entities,
     memory_ledger,
     transcript_pointer,
@@ -36,6 +37,8 @@ from utils.dream_metrics import record_undo
 from utils.review_projection import sync_conversations
 from config.dream_agent import canary_uid, dream_journal_key, eligible
 from database.read_boundary import parse_payload_strict
+from database.review_change_sources import require_visible_change, without_marked
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.review import ReviewChange, ReviewChangeDiff, ReviewChangesResponse
 
 WINDOW = timedelta(days=30)
@@ -67,6 +70,15 @@ def _wire(data: dict) -> ReviewChange:
         data['change'],
         document_path='review_changes/' + store.safe_id(data['change'].get('change_id', 'unknown')),
     )
+
+
+def _mirror_completion(uid: str, edits: list[dict], state: str) -> None:
+    """Tick or reopen the copy of each task that its conversation lists, as every other task write does."""
+    for edit in edits:
+        if edit['collection'] == 'action_items' and 'completed' in edit[state]:
+            action_items.mirror_completion_to_conversation(
+                uid, edit['document_id'], edit[state]['completed'].get('value')
+            )
 
 
 def agent_change_allowed(uid: str, edit_key: str) -> bool:
@@ -133,6 +145,7 @@ def record_agent_change(
     ref = store.user(uid).collection('review_changes').document(store.safe_id(change.change_id))
     marker = store.user(uid).collection('review_do_not_redo').document(store.safe_id(edit_key))
     result = {}
+    applied = True
 
     def build(tx):
         existing = store.decode_doc(uid, ref.get(transaction=tx).to_dict())
@@ -160,6 +173,8 @@ def record_agent_change(
             }:
                 raise store.ReviewStale('Edit target deleted')
             if data is None or data.get('deleted') or data.get('is_dismissed') or data.get('discarded'):
+                raise store.ReviewConflict('Edit target unavailable')
+            if is_pre_pairing_quarantined(data):
                 raise store.ReviewConflict('Edit target unavailable')
             records.append(
                 {
@@ -217,10 +232,12 @@ def record_agent_change(
             except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
                 raise store.ReviewConflict('Transcript unavailable') from None
     except _Unchanged:
-        pass
+        applied = False
     sync_conversations(uid, edits, firestore_client=store.client())
     if edits and any(edit.collection == 'action_items' for edit in edits):
         bump_action_items_list_version(uid)
+    if applied:  # a retry must not tick a task the person has reopened since
+        _mirror_completion(uid, result['edits'], 'after')
     return _wire(result)
 
 
@@ -321,6 +338,10 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
     ref = store.user(uid).collection('review_changes').document(store.safe_id(change_id))
     data = store.decode_doc(uid, ref.get().to_dict())
 
+    # Before anything else: an already settled change is returned with its text.
+    if data and data['created_at'] >= now - WINDOW and not without_marked(uid, [data]):
+        raise store.ReviewConflict('Edit target no longer available')
+
     # The canary undoes its own fixture every run; it is not an owner decision.
     counted = uid != canary_uid()
 
@@ -363,6 +384,7 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
         data = store.decode_doc(uid, ref.get(transaction=tx).to_dict())
         if not data or data['created_at'] < now - WINDOW:
             raise store.ReviewNotFound('Change is outside the 30-day undo window')
+        require_visible_change(uid, data, tx)
         result.update(data)
         if data.get('memory_edit'):
             raise store.ReviewConflict('Canonical memory edit requires its own apply path')
@@ -392,8 +414,10 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
             target = store.user(uid).collection(edit['collection']).document(edit['document_id'])
             current = target.get(transaction=tx).to_dict()
             exact = review_exact_undo.validate_row(data, edit['collection'], edit['document_id'], current, expected)
-            if current is None or (
-                not exact and (current.get('deleted') or current.get('is_dismissed') or current.get('discarded'))
+            if (
+                current is None
+                or is_pre_pairing_quarantined(current)
+                or (not exact and (current.get('deleted') or current.get('is_dismissed') or current.get('discarded')))
             ):
                 raise store.ReviewConflict('Edit target no longer available')
             if (
@@ -501,6 +525,7 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
     sync_conversations(uid, result['edits'], firestore_client=store.client())
     if any(edit.get('collection') == 'action_items' for edit in result.get('edits', [])):
         bump_action_items_list_version(uid)
+    _mirror_completion(uid, result['edits'], 'before' if undone else 'after')
     return tracked(_wire(result), transitioned=True)
 
 
@@ -526,11 +551,12 @@ def list_changes(uid: str, cursor: str | None = None, *, now: datetime | None = 
     user = store.user(uid).get().to_dict() or {}
     show_dream = eligible(uid, user)
     changes = []
-    for row in rows[:30]:
-        if row.get('phase', 'applied') != 'applied':
-            continue
-        if not show_dream and dream_journal_key(row.get('edit_key')):
-            continue
+    shown = [
+        row
+        for row in rows[:30]
+        if row.get('phase', 'applied') == 'applied' and (show_dream or not dream_journal_key(row.get('edit_key')))
+    ]
+    for row in without_marked(uid, shown):
         change = _wire(row)
         diff = extract_change_diff(row)
         if diff is not None:

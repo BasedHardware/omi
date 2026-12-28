@@ -17,6 +17,7 @@ import (
 	gcs "google.golang.org/api/storage/v1"
 	"google.golang.org/api/transport"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/playbackwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/cloudtasks"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/opusdec"
 	pw "github.com/BasedHardware/omi/backend-go/internal/adapters/playbackworker"
@@ -33,7 +34,7 @@ import (
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	cfg, err := readConfig(os.Getenv)
+	cfg, err := playbackwire.ReadMergeConfig(os.Getenv)
 	if err == nil {
 		err = serve(ctx, cfg)
 	}
@@ -44,18 +45,18 @@ func main() {
 	}
 }
 
-func serve(ctx context.Context, cfg config) (err error) {
+func serve(ctx context.Context, cfg playbackwire.MergeConfig) (err error) {
 	if opusdec.Version() == "" {
 		return errors.New("audio merge requires libopus")
 	}
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	docs, err := docstore.Open(startup, cfg.docs)
+	docs, err := docstore.Open(startup, cfg.Docs)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, docs.Close()) }()
-	redis, err := redisx.New(cfg.redis)
+	redis, err := redisx.New(cfg.Redis)
 	if err != nil {
 		return err
 	}
@@ -64,16 +65,16 @@ func serve(ctx context.Context, cfg config) (err error) {
 	if err != nil {
 		return err
 	}
-	queue, err := dispatcher(ctx, cfg.tasks)
+	queue, err := dispatcher(ctx, cfg.Tasks)
 	if err != nil {
 		return err
 	}
 	owner := routing{cfg, docs}
-	codec := crypt.New(cfg.secret)
-	sources := pw.Chunks{Docs: docs, Objects: storage.Objects, Codec: &codec, Regional: cfg.regional, AAC: cfg.aac, DisableGapped: cfg.disableGapped,
-		RawEnabled: func(string) bool { return cfg.raw }, Buckets: cfg.buckets, Opus: func(rate int) (pw.Decoder, error) { return opusdec.NewOpus(rate) }}
-	w, err := pw.New(startup, pw.Config{Docs: docs, Redis: redis, Stage: cfg.stage, Bucket: owner.bucket, CheckWrite: writeGate(pushdowner.Store{Docs: docs, Clock: clock.System{}}), Cutover: owner.cutover,
-		Objects: storage.Objects, Sources: sources, Queue: queue, Clock: clock.System{}, OnDemand: cfg.demand, MaxAttempts: cfg.attempts})
+	codec := crypt.New(cfg.Secret)
+	sources := pw.Chunks{Docs: docs, Objects: storage.Objects, Codec: &codec, Regional: cfg.Regional, AAC: cfg.AAC(), DisableGapped: cfg.DisableGapped,
+		RawEnabled: func(string) bool { return cfg.ReadArchive() }, Buckets: owner.buckets, Opus: func(rate int) (pw.Decoder, error) { return opusdec.NewOpus(rate) }}
+	w, err := pw.New(startup, pw.Config{Docs: docs, Redis: redis, Stage: cfg.Stage, Bucket: owner.bucket, CheckWrite: writeGate(pushdowner.Store{Docs: docs, Clock: clock.System{}}), Cutover: owner.cutover,
+		Objects: storage.Objects, Sources: sources, Queue: queue, Clock: clock.System{}, OnDemand: cfg.OnDemand(), MaxAttempts: cfg.MaxAttempts()})
 	if err != nil {
 		return err
 	}
@@ -104,8 +105,8 @@ func dispatcher(ctx context.Context, cfg cloudtasks.Config) (*cloudtasks.Dispatc
 	return cloudtasks.New(cfg)
 }
 
-func listener(cfg config, w synchttp.AudioMerge, validate apix.TokenValidator) (*apix.Server, error) {
-	auth, err := apix.NewInternalOIDC(apix.OIDCConfig{Audience: cfg.tasks.Audience, Invoker: cfg.tasks.ServiceAccount}, validate)
+func listener(cfg playbackwire.MergeConfig, w synchttp.AudioMerge, validate apix.TokenValidator) (*apix.Server, error) {
+	auth, err := apix.NewInternalOIDC(apix.OIDCConfig{Audience: cfg.Tasks.Audience, Invoker: cfg.Tasks.ServiceAccount}, validate)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +116,7 @@ func listener(cfg config, w synchttp.AudioMerge, validate apix.TokenValidator) (
 	}
 	auths := make(apix.Authenticators)
 	auths[apix.AuthInternalOIDC] = auth
-	s, err := apix.New(cfg.shell, auths, unused{}, unused{}, prometheus.NewRegistry(), clock.System{}, slog.Default())
+	s, err := apix.New(cfg.Shell, auths, unused{}, unused{}, prometheus.NewRegistry(), clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
 	}

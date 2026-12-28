@@ -383,14 +383,6 @@ def add_app_to_db(app_data: Dict[str, Any]) -> None:
     marketplace_drafts.save(get_firestore_client(), {'private': False, **app_data, 'approved': False}, creating=True)
 
 
-def upsert_app_to_db(app_data: Dict[str, Any]) -> None:
-    app_id = app_data.get('id')
-    if not app_id:
-        raise ValueError("app_data must include 'id'")
-    app_ref = db.collection(apps_collection).document(app_id)
-    app_ref.set(app_data, merge=True)
-
-
 def mark_mcp_sign_in_required(
     app_id: str,
     uid: str,
@@ -685,20 +677,20 @@ _REVIEW_LOOKUP_BATCH = 300
 def reviewed_app_ids_by_uid(uid: str, client: Any) -> List[str]:
     """Ids of the marketplace apps this user has reviewed.
 
-    Reviews are keyed by reviewer uid (plugins_data/{app_id}/reviews/{uid}), so this
-    reads that one document per app instead of a collection-group query, which would
-    need an index and would also match Dream's unrelated `reviews` subcollections.
+    Reviews are keyed by reviewer uid (plugins_data/{app_id}/reviews/{uid}). There are far more apps
+    than reviews, so this reads the name of every marketplace review instead of one document per app.
+    The bounds are the collection names just before and just after plugins_data, so every app id is
+    inside them and Dream's unrelated `reviews` subcollections are not.
     """
-    reviewed: List[str] = []
-    app_refs = list(client.collection(apps_collection).list_documents())
-    for start in range(0, len(app_refs), _REVIEW_LOOKUP_BATCH):
-        review_refs = [
-            ref.collection('reviews').document(uid) for ref in app_refs[start : start + _REVIEW_LOOKUP_BATCH]
-        ]
-        reviewed.extend(
-            snapshot.reference.parent.parent.id for snapshot in client.get_all(review_refs) if snapshot.exists
-        )
-    return reviewed
+    before, after = 'plugins_dat', 'plugins_data~'
+    reviews = (
+        client.collection_group('reviews')
+        .where(filter=FieldFilter('__name__', '>', client.document(f'{before}/_/reviews/_')))
+        .where(filter=FieldFilter('__name__', '<', client.document(f'{after}/_/reviews/_')))
+        .select([])
+    )
+    app_reviews = ((review.reference.parent.parent, review.id) for review in reviews.stream())
+    return [app.id for app, reviewer in app_reviews if reviewer == uid and app.parent.id == apps_collection]
 
 
 def delete_reviews_by_uid(uid: str, app_ids: List[str], client: Any) -> None:

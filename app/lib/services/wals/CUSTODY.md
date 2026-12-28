@@ -5,11 +5,23 @@ Status: contract for the unified-custody change (David, 2026-10-22). It supersed
 
 ## The rule
 
-Every byte of captured audio that the server has not confirmed lives in exactly one place: the WAL
-ledger owned by `LocalWalSyncImpl` (its durable index, `wal_index.sqlite` or under the kill switch
-`wals.json` — see [Durable index store](#durable-index-store-sca-6336) — plus the `.bin` files beside it). Every upload goes
-through that ledger's drain (`SyncUploadGate`, `SyncJobPoller`). Nothing else on the phone uploads
-audio, polls sync jobs, or decides when audio may be deleted.
+Every byte of captured audio that the server has not confirmed lives in exactly one durable WAL
+file and sidecar. Flutter batches are owned by `LocalWalSyncImpl` (its durable index,
+`wal_index.sqlite` or under the kill switch `wals.json` — see
+[Durable index store](#durable-index-store-sca-6336) — plus the `.bin` files beside it). Android
+background batches use the native journal while Flutter is absent. Every upload is serialized with
+the shared `.lock` file, and only a validated server job completion or the existing explicit user
+actions authorize deletion.
+
+The Android background batch journal is a narrow exception to the uploader rule below: while
+Flutter is absent, the native BLE service may append sealed Opus batches and its WorkManager worker
+may upload and poll those batches. It uses the same app-private batch directory and WAL sidecar
+format. Both native (Android JNI) and Flutter (Dart FFI) acquire OS `flock(2)` open-file-description
+locks on `<file_path>.lock` before upload, recovery, or deletion and on `.budget.lock` for shared
+budget admission, so only one engine owns a batch at a time even within the same Android process.
+The native worker parks files when owner, token, cached sync policy, or network checks fail. It
+deletes only after a validated `completed`/`synced` job receipt. `android_bg_batch_journal_enabled`
+starts off pending David's Dec 16 battery gate and real-device Android measurement.
 
 There are exactly three audio paths:
 
@@ -85,9 +97,12 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
 
 ## Invariants (each has a test)
 
-1. **One uploader.** Only `LocalWalSyncImpl` calls `SyncUploadGate.upload`. A lint-style test
-   fails if any other file under `lib/` does. It also forbids direct `uploadLocalFilesV2`,
-   `fetchSyncJobStatus`, and the custody endpoint path outside the ledger and HTTP-client namespace.
+1. **One uploader per engine.** Flutter uploads only through `LocalWalSyncImpl` and
+   `SyncUploadGate.upload`; the Android background batch worker is the sole native exception when
+   Flutter is absent. A lint-style test fails if another file under `lib/` calls
+   `SyncUploadGate.upload`. It also forbids direct `uploadLocalFilesV2`, `fetchSyncJobStatus`, and
+   the custody endpoint path outside the ledger and HTTP-client namespace. Native upload is
+   serialized with Flutter by the same kernel file lock.
 2. **Delete only on confirmation.** A custody file is deleted only when its upload job completes,
    when audited audio receipts cover it, when the user deletes it,
    or when a Watch copy is proven redundant (invariant 5), when a pendant playback copy (never
@@ -113,14 +128,15 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    `WAL Custody Audit` records aggregate per-frame audit agreement, disagreement, unknown
    proof and persisted receipt releases by build.
 3. **Owner before anything.** A WAL's `ownerUid` is set before it is listed, played, uploaded or
-   deleted. Watch copies take the owner from their iPhone receipt. Other native files take the
-   signed-in uid at intake, the same as every other producer. Once registered, the ledger
-   keeps that owner across account changes. During upgrade, an existing legacy owners-file stamp
-   is preserved (including parked foreign-account WALs). A malformed owners file stays intact:
-   potentially legacy-stamped files are deferred, with telemetry on each deferral. Intake continues
-   for receipt-owned Watch files and non-Watch files whose native creation timestamp AND file mtime
-   are newer than the owners file mtime; these cannot have a legacy stamp. Overflow uses the same
-   resolver. New ownership is never assigned while signed out.
+   deleted. Watch copies take the owner from their iPhone receipt.
+   Native batch and overflow writers receive a directory with a durable account receipt before
+   capture. Intake records the owner beside each sealed file before moving it into the WAL store.
+   Legacy receipts and indexed owners survive account changes. An older unindexed file without a
+   receipt needs a verified sign-in, a matching container and both a phone start and a filesystem
+   birth time more than ten minutes after sign-in. A clock disagreement over five minutes, a
+   missing birth time, an ambiguous boundary or an invalid receipt keeps the file on disk. Intake
+   retries unavailable sign-in evidence on the next pass. Watch and locked park keep their
+   dedicated receipts. New ownership is never assigned while signed out.
 4. **Idempotent intake.** Registering the same native file twice is a no-op, keyed by file name.
    A file already uploaded under the old path (its job id in the legacy `localRecordingJobs`
    sidecar) is registered as `uploaded` with that job id, so the shared poller finishes it rather
@@ -144,9 +160,8 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    for another explicit retry. Acceptance wakes the shared coordinator to reconcile even when
    automatic uploading is disabled. This replaces acceptance-time release to preserve Home recovery. Everything else is visible on the Sync page, as every other custody WAL already is.
 
-Native batch directory and WAL documents directory must match. A mismatch (for example a stale
-absolute path after an iOS update moves the app container) emits `Native Custody Observed /
-directory_mismatch`, repoints `batchAudioDir` at the documents directory, and scans there.
+The native inbox lives under Documents. After a container move, intake saves the old path for
+upgrade checks and repoints capture to the signed-in account's inbox in the new container.
 
 On-device transcript exports send one from-segments request of at most 500 segments. A longer group
 splits between recordings; one recording over the limit keeps its audio and waits. The chunked continuation export (flag
@@ -262,10 +277,13 @@ always loads every row. `wal_working_set.dart` owns it.
 - **Row keys.** Each row keeps its `walRowKey`, rebuilt only when an identity field changes; the
   working-set load and cold reads build it on the SQLite worker. The shadow-key set is rebuilt
   only when a row joins, leaves or changes.
-- **Readers.** Local playback falls back to SQLite for rows stamped with the conversation or
-  overlapping its window. Offline Sync lists cold rows in pages of 100 below the working set, loaded
-  when the list end becomes visible, with totals and Manage Storage amounts from one summary pass
-  off the UI isolate (`SyncedHistoryPager`).
+- **Readers.** The read-only worker returns Offline Sync history and eligible playback files
+  in detached, read-only pages of at most 100, ordered by descending start and row key. Playback
+  combines all pages for the signed-in account before choosing a device and checking coverage.
+  Grouped totals and Manage Storage amounts share one cursor pass. The paced census worker
+  streams all owners' rows into reference metadata on its own read-only snapshot, keeping its
+  cancellation and directory fences. A cached true for `wal_worker_mutations_off` restores the
+  previous list reads as well as cleanup. Neither path admits history pages into custody.
 
 ## Synced retention policy
 
@@ -781,7 +799,7 @@ sign-in and after a restore):
 
 | Server's answer | What the phone does |
 |---|---|
-| Active: no deletion, or a cancelled one | Takes the account off the list, and ends the in-memory fences and the pendant journal's tombstone |
+| Active: no deletion, or a cancelled one | Takes the account off the list and ends the in-memory fences |
 | The deletion stands | Erases the account's audio, as at launch for an account that is not signed in |
 | `billing_failed`: the account works, and its deletion may still finish | The recordings and the list stay. An erase that failed earlier is not finished any more |
 | No answer, an older server, or a value the app does not know | Nothing. The recordings and the list stay |
@@ -972,7 +990,7 @@ there is no startup census, separate timer, uploader or UI.
 A complete #25573 census reserves every file named by every current/backup/tmp/quarantined
 index generation, live/retired/foreign/held memory row, live receipt sidecar, ring
 checkpoint/download receipt, batch journal, native owner receipt and legacy file/job
-preference. Every owner in `wal_index.sqlite` and its pendant checkpoints counts. The separate
+preference. Every owner in `wal_index.sqlite` and its pendant checkpoints counts. The legacy
 `omi-pendant-v1.sqlite` stores active and stored packets inline, with no external file references.
 Neither database nor its companion files can be candidates. Working `.part`,
 `.torn`, `omibatch`, `omilocked` and `omimobilebatch` files stay intact. The filename capture time

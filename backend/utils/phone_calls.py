@@ -70,19 +70,6 @@ def countries_from_e164(number: str) -> FrozenSet[str]:
     return frozenset()
 
 
-def country_from_e164(number: str) -> Optional[str]:
-    """Back-compat: return a representative ISO-2 for ``number`` if known.
-
-    Prefer ``countries_from_e164`` when checking allowlists — it returns the
-    full set so shared dial prefixes (notably +1 for US + CA) don't silently
-    pick one country over another.
-    """
-    matches = countries_from_e164(number)
-    if not matches:
-        return None
-    return next(iter(matches))
-
-
 class QuotaSnapshot:
     __slots__ = (
         'plan',

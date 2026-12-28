@@ -178,3 +178,18 @@ def test_failed_reminder_cancel_after_failed_read_keeps_batch_receipt(monkeypatc
         receipt = sync_batch_update(SyncBatchRequest(items=[SyncBatchItem(id='t1', completed=True)]), uid='u1')
 
     assert receipt == {'status': 'ok', 'updated_count': 1}
+
+
+def test_failed_post_commit_read_after_explicit_due_clear_cancels_reminder(monkeypatch, reminders):
+    before = {'id': 't1', 'completed': False, 'due_at': datetime(2027, 1, 15, tzinfo=timezone.utc)}
+    monkeypatch.setattr(action_items_router, 'record_fallback', MagicMock())
+    with patch.object(action_items_router, 'action_items_db') as mock_db:
+        mock_db.get_action_item.side_effect = [before, RuntimeError('post-commit read unavailable')]
+        mock_db.batch_sync_update_action_items.return_value = _batch_result(['t1'])
+        request = SyncBatchRequest(items=[SyncBatchItem(id='t1', due_at=None)])
+        receipt = sync_batch_update(request, uid='u1')
+
+    assert receipt == {'status': 'ok', 'updated_count': 1}
+    assert reminders == [
+        {'user_id': 'u1', 'action_item_id': 't1', 'description': '', 'completed': False, 'due_at': None}
+    ]
