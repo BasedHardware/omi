@@ -400,7 +400,11 @@ def entries():
             neutrals={'keep_level': (None, 'only filters which existing prior documents are stubbed; no query shape')},
         ),
         DriverEntry('database.conversations_v3_backfill_runs.pending_starts', base={'limit': 20}),
-        DriverEntry('database.conversations_v3_processing.pending_created', base={'uid': SHAPE_UID}),
+        DriverEntry(
+            'database.conversations_v3_processing.pending_created',
+            base={'uid': SHAPE_UID},
+            domains={'after': [None, 'last-paused']},
+        ),
         DriverEntry(
             'database.conversations_v3_processing.pending_memory',
             base={'uid': SHAPE_UID},
