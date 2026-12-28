@@ -412,6 +412,11 @@ class SaverGuard:
             written = blob
             created(blob)
 
+        def fail_check():
+            save.check_failed = True
+            with self.slots:
+                self.reason = 'check'
+
         def check(blob, opus, skipped, beside):
             nonlocal gone
             if (written is None and not self.limit) or random() >= self.share:
@@ -430,7 +435,10 @@ class SaverGuard:
             except GoAdmissionUnavailable:
                 if not self.limit:
                     raise
-                outcome = 'unreadable'
+                # No check ran. Stop now, even if the owner's settings changed during the credit wait.
+                CHECKED.labels('unreadable').inc()
+                fail_check()
+                return
             except Exception:
                 outcome = 'unreadable'
             try:
@@ -446,9 +454,7 @@ class SaverGuard:
                 outcome = 'unreadable'
             CHECKED.labels(outcome).inc()
             if outcome not in ('equal', 'gone'):
-                save.check_failed = True
-                with self.slots:
-                    self.reason = 'check'
+                fail_check()
 
         try:
             result = piece_audio.store(

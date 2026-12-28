@@ -445,6 +445,21 @@ def test_read_back_out_of_credit_twice_stops_only_capped_runs(world, playback, m
     assert world.states == {} and world.finished == 0 and world.projected == []
 
 
+def test_cancelled_capped_read_stops_and_still_erases_on_sync_off(world, playback, monkeypatch):
+    def denied(*args):
+        raise api.GoAdmissionUnavailable('credit denied')
+
+    def cancel():
+        world.user['private_cloud_sync_enabled'] = False
+        return False
+
+    monkeypatch.setattr(go_session_audio, '_read_back', denied)
+    guard = go_session_audio.SaverGuard(1, 1, retry_credit=cancel)
+    save_world(guard=guard)
+    assert guard.reason == 'check' and guard.stored == 1
+    assert world.stored == {} and world.projected == []
+
+
 @pytest.mark.parametrize('limit,draw,checked', [(1, 0.49, True), (1, 0.5, False), (0, 0.49, False)])
 def test_retry_samples_present_generation_only_when_capped(world, playback, monkeypatch, limit, draw, checked):
     world.chunks = world.chunks[:1]
