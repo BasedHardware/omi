@@ -1465,11 +1465,16 @@ async def test_a_neighbour_that_was_quiet_before_stays_quiet(world, stored_notes
     assert bool(stored.get('v3_memory_pending')) is bool(woken) is owed
 
 
-async def test_a_second_deletion_before_the_notes_keeps_the_first_answer(world):
+@pytest.mark.parametrize('asked', [False, True], ids=['still owed', 'the owner asked for notes meanwhile'])
+async def test_a_second_deletion_before_the_notes_keeps_the_first_answer(world, asked):
+    """Notes the owner asks for are stored as no quiet ones, and refused again when the second deletion comes."""
     three(world)
     world.delete('gone')
+    if asked:
+        world.cards['kept']['v3_quiet_repair'] = False
     world.delete('last')
-    assert world.cards['kept'][policy.REWRITE_WAS_QUIET] is False
+    card = world.cards['kept']
+    assert card[policy.REWRITE_WAS_QUIET] is False and card['v3_quiet_repair'] is True
 
 
 async def test_first_notes_are_no_rewrite(world):
