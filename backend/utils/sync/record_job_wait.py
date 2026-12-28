@@ -1,5 +1,6 @@
 """One aggregate observation per final conversation-level record_jobs_missing answer."""
 
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -11,6 +12,7 @@ from config.record_wal_identity import valid_id
 from database import mobile_batch_guard
 from database.quiet_check_retirement import quiet_check_id
 from utils.conversations.recovery import structured_has_protected_content
+from utils.executor_marks import no_provider_call
 from utils.executors import db_executor, submit_with_context
 
 COUNTER = Counter(
@@ -30,8 +32,11 @@ _BRANCHES = {
         'active_or_unknown_lease',
         'over_24h_unexplained',
         'unclassified',
+        'not_looked',
     )
 }
+# The uploads need the same threads. When the store is slow, the answers over this limit are counted without a read.
+_places = threading.BoundedSemaphore(2)
 
 # The fresh provenance projection can omit lifecycle fields. Never fetch title, notes, files or audio for telemetry.
 _RECORD_FIELDS = [
@@ -175,21 +180,27 @@ def _count(branch: str) -> None:
         pass
 
 
+@no_provider_call
 def _observe(probe: Probe) -> None:
     try:
         branch = _classify(probe)
     except Exception:
         branch = 'unclassified'
+    finally:
+        _places.release()
     _count(branch)
 
 
 def observe(answer: object) -> None:
     """The final-answer hook runs once, outside transaction retries and after any replacement response."""
-    try:
-        probe = getattr(answer, 'wait_probe', None)
-        if isinstance(probe, Probe):
+    probe = getattr(answer, 'wait_probe', None)
+    if not isinstance(probe, Probe):
+        _count('unclassified')
+    elif not _places.acquire(blocking=False):
+        _count('not_looked')
+    else:
+        try:
             submit_with_context(db_executor, _observe, probe)
-            return
-    except Exception:
-        pass
-    _count('unclassified')
+        except Exception:
+            _places.release()
+            _count('not_looked')

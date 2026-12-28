@@ -1,7 +1,9 @@
 """One final conversation wait, one bounded series. Synthetic recording/session/queue state only."""
 
+import threading
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -11,6 +13,8 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocu
 from tests.unit.test_missing_record_job_retry import SESSION, stalled  # noqa: F401
 from tests.unit.test_record_wal_handoff import CID, ROW_PATH, UID, world  # noqa: F401
 from utils.batch_pipeline import live_upload
+from utils.executor_marks import holds_provider_permit
+from utils.executors import ExecutorSaturatedError, db_executor
 from utils.sync import fsr_metadata, record_job_wait as wait, upload_response_attribution as attribution
 
 NOW = datetime.now(timezone.utc)
@@ -194,6 +198,74 @@ async def test_other_final_answers_are_excluded(recording, status, reason, branc
     assert counts() == before
 
 
+class SlowStore:
+    """Its reads wait until they are let go, and then fail."""
+
+    def __init__(self):
+        self.reads, self.let_go = threading.Semaphore(0), threading.Event()
+
+    def collection(self, _name):
+        self.reads.release()
+        self.let_go.wait(10)
+        raise RuntimeError('unavailable')
+
+    def answer(self):
+        return SimpleNamespace(wait_probe=wait.Probe(self, UID, CID, NOW, None, False))
+
+
+def _settled(expected):
+    """The counts once the reads that still ran are over."""
+    for _ in range(200):
+        if counts() == expected:
+            break
+        threading.Event().wait(0.01)
+    return counts() == expected
+
+
+def test_a_slow_store_takes_two_threads_from_the_uploads_and_no_more():
+    store, expected = SlowStore(), counts()
+    try:
+        for _ in range(96):
+            wait.observe(store.answer())
+        assert db_executor.submit(lambda: 'ran').result(timeout=5) == 'ran'
+        assert store.reads.acquire(timeout=5) and store.reads.acquire(timeout=5)
+        expected['not_looked'] += 94
+        assert counts() == expected and not store.reads.acquire(blocking=False)
+    finally:
+        store.let_go.set()
+
+    # Both places are free again after an error in the read.
+    expected['unclassified'] += 2
+    assert _settled(expected)
+    for _ in range(2):
+        wait.observe(store.answer())
+    expected['unclassified'] += 2
+    assert _settled(expected)
+
+
+def test_a_refused_task_gives_its_place_back(monkeypatch):
+    def full(*_):
+        raise ExecutorSaturatedError('full')
+
+    expected = counts()
+    with monkeypatch.context() as patch:
+        patch.setattr(wait, 'submit_with_context', full)
+        for _ in range(3):
+            wait.observe(SlowStore().answer())
+    expected['not_looked'] += 3
+    assert counts() == expected
+
+    store = SlowStore()
+    store.let_go.set()
+    wait.observe(store.answer())
+    expected['unclassified'] += 1
+    assert _settled(expected)
+
+
+def test_the_read_does_not_hold_up_a_privacy_change():
+    assert not holds_provider_permit(wait._observe)
+
+
 def test_only_closed_branches_and_metadata():
     assert wait.COUNTER._labelnames == ('branch',)
     assert set(counts()) == {
@@ -206,6 +278,7 @@ def test_only_closed_branches_and_metadata():
         'active_or_unknown_lease',
         'over_24h_unexplained',
         'unclassified',
+        'not_looked',
     }
     for field in wait._CHECK_FIELDS + wait._RECORD_FIELDS:
         assert not any(token in field for token in ('transcript', 'title', 'structured', 'path', 'token', 'files'))

@@ -17,6 +17,9 @@ First match wins in this order.
 8. `over_24h_unexplained` means server creation was over a day ago with none of those signals.
 9. `unclassified` covers younger unexplained waits, partial continuations and incomplete observations.
 
+`not_looked` stands outside this order. A process makes at most two of these reads at
+once, because uploads need the same threads. Further answers are counted there without a read.
+
 A background read checks the quiet job and session together. A short provenance
 snapshot can require one extra metadata read. The edit check uses only content
 already loaded for the upload. No title, notes, transcript or audio is fetched
