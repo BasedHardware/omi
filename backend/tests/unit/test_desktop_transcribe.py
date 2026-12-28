@@ -5,18 +5,21 @@ Verifies:
 - transcribe_pcm_bytes language/model selection and error propagation
 """
 
+import asyncio
 import importlib.util
-from contextlib import ExitStack
+import json
+from contextlib import ExitStack, contextmanager
 import os
 import shutil as _shutil
 import sys
 import threading
 import time
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import HTTPException
 from starlette.websockets import WebSocketDisconnect
 
 # Load the real live-STT failure machinery (and its pydantic status-event
@@ -1842,6 +1845,146 @@ class TestFailedTranscriptionGivesTheTimeBack:
     @pytest.mark.parametrize('route', ['_pcm', '_multipart', '_chat'])
     def test_success_keeps_the_charge(self, route):
         assert self._run(getattr(self, route), result=('Hello', 'en')) == []
+
+    @staticmethod
+    @contextmanager
+    def _question(stream, *, duration_ms=60_000, **limiter):
+        """The real route of a question. ``stream`` stands for its words and its answer."""
+        _client, module, saved = _make_chat_client()
+        names = {
+            'try_consume_budget': MagicMock(return_value=(True, duration_ms or 120_000, 1)),
+            'settle_reserved_duration': MagicMock(),
+            'read_wav_duration_ms': lambda path: duration_ms,
+            'retrieve_file_paths': lambda files, uid: ['/tmp/test_vm.bin'],
+            'decode_files_to_wav': lambda paths: ['/tmp/test_vm.wav'],
+            'process_voice_message_segment_stream': stream,
+            '_cleanup_temp_voice_wavs': lambda paths, uid: None,
+            **limiter,
+        }
+        ask = lambda: module.create_voice_message_stream(
+            files=[], language='en', source=None, uid='u', x_app_platform='ios'
+        )
+        try:
+            with patch.multiple(module, **names):
+                yield module, ask
+        finally:
+            _cleanup_chat_client(saved)
+
+    @pytest.mark.parametrize('ending', ['the answer failed', 'silence', 'the phone left'])
+    def test_a_question_that_did_not_fail_before_its_words_keeps_its_charge(self, ending):
+        async def listen(module, ask, waits):
+            async def read():
+                return [frame async for frame in ask().body_iterator]
+
+            reading = asyncio.create_task(read())
+            if ending == 'the phone left':
+                await waits.wait()
+                reading.cancel()
+            await asyncio.wait({reading})
+            assert reading.cancelled() == (ending == 'the phone left')
+            module.settle_reserved_duration.assert_not_called()
+
+        async def question(*args, **kwargs):
+            if ending == 'the phone left':
+                waits.set()
+                await asyncio.Event().wait()
+            if ending == 'the answer failed':
+                yield 'message: e30=\n\n'
+                raise RuntimeError('the answer failed')
+
+        waits = asyncio.Event()
+        with self._question(question) as (module, ask):
+            asyncio.run(listen(module, ask, waits))
+
+    @pytest.mark.parametrize('duration_ms', [60_000, 120_000, 121_000, None])
+    @pytest.mark.parametrize('failure', ['its time limit', 'provider down'])
+    def test_a_failed_question_gets_its_minutes_back_before_its_error(self, failure, duration_ms):
+        """Once, for a recording of any length or of an unknown one, also at the end of its 45 seconds."""
+        steps = []
+
+        async def fails(*args, **kwargs):
+            if failure == 'provider down':
+                raise RuntimeError(failure)
+            async with asyncio.timeout(0):
+                await asyncio.Event().wait()
+            yield  # pragma: no cover - keeps it an async generator
+
+        async def listen(ask):
+            async for frame in ask().body_iterator:
+                steps.append(json.loads(frame.removeprefix('error: '))['error'])
+
+        with self._question(
+            fails, duration_ms=duration_ms, settle_reserved_duration=lambda *args: steps.append(args)
+        ) as (_module, ask):
+            asyncio.run(listen(ask))
+
+        reason = 'stt_upstream_error' if failure == 'provider down' else 'stt_timeout'
+        assert steps == [('u', duration_ms or 120_000, 0), reason]
+
+    @pytest.mark.parametrize('other', ['question', 'dictation', 'live session'])
+    @pytest.mark.parametrize('ending', ['words', 'failure', 'the other was first'])
+    def test_the_last_minute_is_spent_once(self, ending, other):
+        """However long the words of the question take, and with the real budget script."""
+        import fakeredis
+
+        spec = importlib.util.spec_from_file_location(
+            'limiter_under_test', Path(__file__).parents[2] / 'utils' / 'voice_duration_limiter.py'
+        )
+        clock, minute = [1_700_000_000.0], 60_000
+
+        async def listen(ask, limiter):
+            def other_is_let_in():
+                if other == 'dictation':
+                    return limiter.try_consume_budget('u', minute)[0]
+                if other == 'live session':
+                    return limiter.try_reserve_session_budget('u', minute)[0]
+                try:
+                    ask()
+                except HTTPException as refused:
+                    assert refused.status_code == 429
+                    return False
+                return True
+
+            used = lambda: limiter.get_budget_status('u')['used_ms']
+            if ending == 'the other was first':
+                assert other_is_let_in()
+                with pytest.raises(HTTPException):
+                    ask()
+                assert used() == limiter.DAILY_BUDGET_MS
+                return
+
+            frames = ask().body_iterator
+            first = asyncio.ensure_future(anext(frames))
+            await waits.wait()
+            for later in (0, 119, 121, 3600):
+                clock[0] = 1_700_000_000.0 + later
+                assert not other_is_let_in(), later
+            words.set()
+            assert (await first).startswith('message: ' if ending == 'words' else 'error: ')
+            assert other_is_let_in() == (ending == 'failure')
+            await frames.aclose()
+            assert not other_is_let_in()
+            assert used() == limiter.DAILY_BUDGET_MS
+
+        async def question(*args, **kwargs):
+            waits.set()
+            await words.wait()
+            if ending == 'failure':
+                raise TimeoutError
+            yield 'message: e30=\n\n'
+
+        waits, words = asyncio.Event(), asyncio.Event()
+        limiter = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(limiter)
+        limiter.time = SimpleNamespace(time=lambda: clock[0])
+        limiter._consume_lua = fakeredis.FakeRedis(decode_responses=True).register_script(limiter._CONSUME_LUA_SRC)
+        limiter.try_consume_budget('u', limiter.DAILY_BUDGET_MS - minute)
+        with self._question(
+            question,
+            try_consume_budget=limiter.try_consume_budget,
+            settle_reserved_duration=limiter.settle_reserved_duration,
+        ) as (_module, ask):
+            asyncio.run(listen(ask, limiter))
 
 
 class TestVoiceMessagesEndpointBudget:

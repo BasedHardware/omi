@@ -15,7 +15,13 @@ from uuid import UUID
 
 import httpx
 
-from utils.batch_pipeline.vendor_admission import AdmissionRefused, before_post, before_post_async, AudioDispatch
+from utils.batch_pipeline.vendor_admission import (
+    AdmissionRefused,
+    AudioDispatch,
+    before_post,
+    before_post_async,
+    recognition_ended,
+)
 from config.batch_language_recovery import MAX_AUDIO_SECONDS, allowed
 from config.batch_pipeline import second_multilingual_enabled
 from config.prerecorded_stt import SONIOX_HELD_RECOVERY_MODEL, require_provider_environment
@@ -379,6 +385,7 @@ def transcribe(
         finally:
             # Remove only this call's temporary vendor resources. Original Omi
             # artifacts stay in custody. Cleanup cannot authorize another POST.
+            recognition_ended()
             for path in _cleanup_paths(transcription_id, file_id):
                 try:
                     response = client.request('DELETE', BASE_URL + path, timeout=5)

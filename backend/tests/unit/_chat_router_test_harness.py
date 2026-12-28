@@ -12,6 +12,7 @@ per-test fixture that snapshots ``sys.modules`` first and restores it in a
 scope.
 """
 
+import asyncio
 import importlib.util
 import os
 import shutil
@@ -69,6 +70,8 @@ _PROCESS_MODULES = (
     'utils.stt.parakeet_request_metrics',
     'utils.stt.server_text',
     'utils.stt.server_text_send',
+    'utils.stt.vendor_guard',
+    'utils.batch_pipeline.vendor_admission',
 )
 
 
@@ -208,7 +211,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     executors.storage_executor = MagicMock()
     executors.sync_executor = MagicMock()
     executors.submit_with_context = MagicMock()
-    executors.start_background_task = MagicMock()
+    executors.start_background_task = lambda work, **_kwargs: asyncio.ensure_future(work)
 
     async def run_blocking_side_effect(_executor, fn, *args, **kwargs):
         return fn(*args, **kwargs)
@@ -268,6 +271,13 @@ def wire_common_stubs(install) -> SimpleNamespace:
     # Keep both owner checks with their process-wide Prometheus counters across chat fixtures.
     _real_module_once('utils.stt.server_text', BACKEND_DIR / 'utils' / 'stt' / 'server_text.py', 'READS')
     _real_module_once('utils.stt.server_text_send', BACKEND_DIR / 'utils' / 'stt' / 'server_text_send.py', 'REFUSED')
+    # utils.chat stops a question's sound with these two, which own vendor gauges.
+    _real_module_once('utils.stt.vendor_guard', BACKEND_DIR / 'utils' / 'stt' / 'vendor_guard.py', 'BREAKER_OPEN_GAUGE')
+    _real_module_once(
+        'utils.batch_pipeline.vendor_admission',
+        BACKEND_DIR / 'utils' / 'batch_pipeline' / 'vendor_admission.py',
+        'StopSending',
+    )
     # utils.metrics also installs the logged exception-event counter (SCA-7910).
     exception_events = _real_observability_module('exception_events', 'EXCEPTION_EVENTS')
     sys.modules['utils.observability.exception_events'] = exception_events

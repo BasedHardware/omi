@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import uuid
@@ -16,7 +17,7 @@ from models.chat import ChatSession, Message, ResponseMessage, MessageConversati
 from models.notification_message import NotificationMessage
 from models.transcript_segment import TranscriptSegment
 from utils.apps import get_available_app_by_id
-from utils.executors import db_executor, run_blocking, sync_executor
+from utils.executors import db_executor, run_blocking, start_background_task, sync_executor
 from utils.conversation_helpers import extract_memory_ids
 from utils.chat_citations import resolve_conversation_citations
 from utils.llm.chat import initial_chat_message
@@ -26,6 +27,12 @@ from utils.observability.fallback import record_fallback
 from utils.other.storage import (
     get_syncing_file_temporal_signed_url_with_receipt,
     schedule_syncing_temporal_file_deletion,
+)
+from utils.batch_pipeline.vendor_admission import (
+    StopSending,
+    attempt as vendor_attempt,
+    recognition_ended,
+    stop_if_nobody_waits,
 )
 from utils.retrieval.graph import execute_graph_chat_stream
 from utils.stt import server_text_send
@@ -60,6 +67,8 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# The app gives one question 60 seconds, its upload and the answer included. Its words may take this much of them.
+VOICE_QUESTION_SECONDS = 45.0
 # Three windows of the speech check. Nobody can say a subtitle credit or a video sign-off in this.
 CREDIT_LINE_MIN_SPEECH_SECONDS = 0.1
 SPOKEN_LANGUAGE_CHAT_MESSAGES = 30
@@ -281,11 +290,13 @@ def transcribe_voice_message_segment(
     *,
     return_provider: bool = False,
 ) -> Any:
+    stop_if_nobody_waits()
     if not language:
         language = resolve_voice_message_language(uid, None)
     provider, provider_language, provider_model = get_prerecorded_service(language)
     url, cleanup_receipt = _prepare_voice_message_url(path, uid)
     try:
+        stop_if_nobody_waits()
         if _validated_wav_is_silent(path, provider=provider):
             detected_language = provider_language if provider_language != 'multi' else None
             if return_provider:
@@ -301,6 +312,7 @@ def transcribe_voice_message_segment(
             return (None, None, *result[2:])
         return result
     finally:
+        recognition_ended()
         # This worker owns the actual VAD/download/provider lifecycle. If an
         # async caller is cancelled, its executor thread still runs to this
         # boundary before the sole staged generation becomes eligible for cleanup.
@@ -539,14 +551,27 @@ async def process_voice_message_segment_stream(
 
     # The synchronous consumer owns cleanup so client cancellation cannot
     # schedule deletion while its worker is still downloading or transcribing.
-    text, _detected_language = await run_blocking(
-        sync_executor,
-        transcribe_voice_message_segment,
-        path,
-        uid,
-        language,
-        detect_language=False,
-    )
+    # The clock is around all of it, its queue included. A worker left behind ends on its own, sends no more sound,
+    # and a server that stops gives it a few seconds for its removals.
+    question = StopSending(VOICE_QUESTION_SECONDS)
+
+    async def outcome():
+        # Its failure belongs to the question: raised below while somebody waits, and to nobody afterwards.
+        work = run_blocking(sync_executor, transcribe_voice_message_segment, path, uid, language, detect_language=False)
+        return await asyncio.gather(work, return_exceptions=True)
+
+    with vendor_attempt(None, dispatch_check=question):
+        work = start_background_task(outcome(), name='voice_question', finish_on_shutdown=True)
+    try:
+        await asyncio.wait({work}, timeout=VOICE_QUESTION_SECONDS)
+        if not work.done() and not question.ended_in_time:
+            raise TimeoutError()
+        (heard,) = await asyncio.shield(work)
+    finally:
+        question.set()
+    if isinstance(heard, BaseException):
+        raise heard
+    text, _detected_language = heard
     if text is None:
         return
     # Room noise that passes VAD can come back as a stock word in an unrelated language.

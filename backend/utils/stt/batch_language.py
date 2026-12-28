@@ -25,7 +25,7 @@ from config.prerecorded_language import (
 )
 from config.stt_provider_policy import MODULATE_SUPPORTED_LANGUAGES, normalized_stt_language
 from utils.batch_pipeline import vendor_admission
-from utils.batch_pipeline.vendor_admission import AudioDispatch
+from utils.batch_pipeline.vendor_admission import AudioDispatch, stop_if_nobody_waits
 from utils.stt.prerecorded_deadline import probe_timeout
 from utils.stt import language_gate
 from utils.stt.prerecorded_health import CREDIT_AUTH, PROVIDER_ERROR, note_provider_failure
@@ -212,7 +212,8 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
             return decision, outcome
         decision = LanguageDecision(code.lower(), float(confidence), 'audio_lid', seconds)
         return decision, outcome
-    except server_text_send.SourceUnavailable:
+    except server_text_send.SourceUnavailable as error:
+        sent = sent and not guard.refused(error)
         record_breaker_other_failure(ENDPOINT_LID)  # Nothing was sent: release a half-open trial.
         raise
     except Exception as e:
@@ -462,6 +463,7 @@ def probe_wav_from_reader(source):
 def resolve_url(language, url, *, selector):
     if not language_guard_enabled() or language_class(language) != 'unknown':
         return selector(language)
+    stop_if_nobody_waits()
     try:
         chunks, size = [], 0
         with httpx.Client(timeout=httpx.Timeout(10, connect=2)) as client:

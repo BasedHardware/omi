@@ -18,6 +18,7 @@ from prometheus_client import Counter
 
 from config.live_stt_gpu_fleet import gpu_fleet_off
 from config.prerecorded_language import language_class, self_lid_confidence_floor
+from utils.batch_pipeline.vendor_admission import own_client_options
 from utils.stt import server_text_send
 from utils.stt.prerecorded_deadline import probe_timeout
 
@@ -95,7 +96,7 @@ def self_detect(probe: bytes, *, surface: str) -> SelfVerdict | None:
         if not base:
             outcome = 'no_url'
             return None
-        with httpx.Client(timeout=probe_timeout(GATE_TIMEOUT)) as client:
+        with httpx.Client(timeout=probe_timeout(GATE_TIMEOUT), **own_client_options()) as client:
             server_text_send.check_source()
             response = client.post(base + '/v2/language', files={'file': ('language.wav', probe, 'audio/wav')})
         if response.status_code != 200:
