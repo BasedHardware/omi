@@ -216,6 +216,7 @@ BODY_DIGEST = {
     'utils.support.early_recordings._opened': 'd5f04afa48815508ac5265fb346f3de79d5addc9a1be4def648cf1287ece50b7',
     'utils.support.early_recordings._rows': '0a14dd8a7eeb816d21b3de9d2e29170f3a90e3c36e181fa2527e75f82fdd86b8',
     'utils.support.held_uploads._held_ledger_rows': '1288c3ab0c5cb26aebe0c23476e79e2dc7051817fbf3689a356ce6b09adb3a51',
+    'utils.support.staging_sweep._documents': 'a060e2502ea92e3b968294a5946e28cce65f60609739262a7819ed425d39c22a',
     'utils.support.holds._events': '360ff57663deaf3c17c934276f219cce74f4a468dc28c8a1145623524625927e',
     'utils.support.holds._held_deferred_deletes': '612a521045553ef1b02d1eb81aac37a3c63a75c598ce5e99484c007c7c87e878',
     'utils.support.uploads._receipts': 'da1c50e02551d9b0e3564c16ff74195e295fc89fcc272254eee9127332b9b415',
@@ -5544,6 +5545,11 @@ for _key, _reason in (
         'Support operator CLI `hold list`, and batch artifact cleanup at most once a minute (SCA-8001): bounded '
         'limit() scan of the small legal_holds collection by document id (no filter, no order); active/review '
         'state filtered in Python.',
+    ),
+    (
+        'utils.support.staging_sweep._documents',
+        'Internal support sweep only: legal_holds and support_staging_pending paged 200 at a time '
+        'by built-in __name__ order with a snapshot cursor and no filter or composite index.',
     ),
     (
         'database.deletion_requests.marked_uids',
