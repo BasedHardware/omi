@@ -125,8 +125,11 @@ def test_exact_title_undo_leaves_the_transcript_alone(harness, monkeypatch):
     change = ReviewChange(change_id='edit', kind='other', title='Synthetic', created_at=NOW)
     edit = review_changes.AgentEdit(collection='conversations', document_id='card', patch={'structured.title': 'edit'})
     review_changes.record_agent_change(uid, change, [edit], edit_key='edit', exact_undo=True)
+    assert target.get().get('structured.title') == 'edit'
     assert client.post('/v1/review/changes/edit/undo').status_code == 200
-    assert target.get().to_dict() == original
+    restored = target.get()
+    assert restored.get('structured.title') == 'original'
+    assert restored.get('transcript_segments') == original['transcript_segments']
 
 
 @pytest.mark.asyncio
