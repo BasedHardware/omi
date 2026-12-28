@@ -12,6 +12,10 @@ import (
 	"time"
 )
 
+// StagingExceptionEnd is the exclusive UTC boundary for the temporary
+// staging lifecycle check and the SQL window for reopening expired copies.
+const StagingExceptionEnd = "2027-02-28T00:00:00Z"
+
 // IdempotencyKey identifies an owner's chunk by capture time and content.
 type IdempotencyKey string
 

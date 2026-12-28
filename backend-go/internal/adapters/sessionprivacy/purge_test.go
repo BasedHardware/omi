@@ -442,3 +442,34 @@ func TestOwnerPurgeErasesPendingSpeechAndReadClock(t *testing.T) {
 		t.Fatalf("remaining receipts %d %v", n, err)
 	}
 }
+
+// A fresh external upload is fenced and erased on the first two purge steps,
+// without advancing the clock or waiting for a bucket lifecycle deadline.
+func TestOwnerErasureIgnoresStagingAge(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `
+        INSERT INTO queue_tenants(uid) VALUES ('owner');
+        INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s) VALUES ('owner','s','conv',1,2);
+        INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,kind,received_at)
+        VALUES ('owner','fresh','s',1,2,'pending','external_upload',statement_timestamp());`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnqueueConversation(ctx, "owner", "conv"); err != nil {
+		t.Fatal(err)
+	}
+	var removed []string
+	erase := noHold(func(_ context.Context, uid, key string) error {
+		removed = append(removed, uid+"/"+key)
+		return nil
+	})
+	for range 2 {
+		if worked, err := s.Purge(ctx, erase); !worked || err != nil {
+			t.Fatalf("purge: %t %v", worked, err)
+		}
+	}
+	if !slices.Equal(removed, []string{"owner/fresh"}) {
+		t.Fatalf("removed %v", removed)
+	}
+	assertPurgeRows(t, s, 0)
+}

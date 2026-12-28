@@ -17,7 +17,9 @@ func TestStagingIncidentWindow(t *testing.T) {
 	normal := strings.Replace(rule, "14", "7", 1)
 	longer := strings.Replace(rule, "14", "21", 1)
 	start := time.Date(2026, time.December, 22, 0, 0, 0, 0, time.UTC)
-	end := time.Date(2027, time.January, 27, 0, 0, 0, 0, time.UTC)
+	oldCopy := time.Date(2027, time.January, 11, 14, 0, 0, 0, time.UTC)
+	oldCheck := time.Date(2027, time.January, 27, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2027, time.February, 28, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		test, name, path, policy string
 		at                       time.Time
@@ -26,6 +28,13 @@ func TestStagingIncidentWindow(t *testing.T) {
 		{"before", bucket, prefix, rule, start.Add(-time.Nanosecond), false},
 		{"start", bucket, prefix, rule, start, true},
 		{"early rollback", bucket, prefix, normal, start, true},
+		{"before old copy cutoff", bucket, prefix, rule, oldCopy.Add(-time.Nanosecond), true},
+		{"after old copy cutoff", bucket, prefix, rule, oldCopy.Add(time.Nanosecond), true},
+		{"before old check", bucket, prefix, longer, oldCheck.Add(-time.Nanosecond), true},
+		{"at old check", bucket, prefix, rule, oldCheck, true},
+		{"after old check", bucket, prefix, longer, oldCheck.Add(time.Nanosecond), true},
+		{"after end", bucket, prefix, rule, end.Add(time.Nanosecond), false},
+		{"seven days after end", bucket, prefix, normal, end.Add(time.Nanosecond), true},
 		{"last instant", bucket, prefix, rule, end.Add(-time.Nanosecond), true},
 		{"expired", bucket, prefix, rule, end, false},
 		{"longer age", bucket, prefix, longer, end.Add(-time.Nanosecond), true},

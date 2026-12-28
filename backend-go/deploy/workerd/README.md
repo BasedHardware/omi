@@ -41,7 +41,7 @@ stop for staged objects, including results written by a late external worker.
 
 For [#29267](https://github.com/BasedHardware/omi/issues/29267), apid upload
 startup and workerd preflight also accept a 14-day or 21-day Delete rule from December 22,
-2026 through January 26, 2027 UTC. It must cover only
+2026 through February 27, 2027 UTC. It must cover only
 `batch-pipeline/batch_pipeline_prod/session-staging/` in
 `based-hardware-batch-pipeline-staging` with no other condition. This covers
 all staged generations under the prefix, including results. Deploy compatible
@@ -49,18 +49,20 @@ binaries before replacing the rule. Verify the effective policy separately,
 including the absence of a shorter overlapping Delete. The rule does not
 change SQL deadlines, entitlements or explicit erasure.
 
-Restore seven days only through SCA-10711, no earlier than January 11 at 18:00 UTC.
-First verify lasting copies of Go audio and check for dependent inputs older than
-seven days. Seven days remains valid throughout. The exception ends January 27
-at 00:00 UTC, when apid upload startup and workerd preflight accept only seven days.
-It does not itself modify GCS.
-`expiredFence` in `sessionstore/cover.go` returns to the seven-day limit by itself at
-January 11, 14:00 UTC. The restore is planned for January 11, 18:00 UTC to January 12,
-00:00 UTC, so the playback saver can still read 14-day copies while it catches up.
-If that window moves, move this date too. Restoring seven days earlier
-deletes expired audio a paying owner could still get back, so deploy the earlier date in
-`expiredFence` first.
-`TestStagingIncidentWindow` covers both boundaries and early rollback.
+At February 28, 2027 00:00 UTC, apid upload startup and workerd preflight
+accept only seven days. At the same instant, `copyKept` in `sessionstore/cover.go`
+reduces the eligible age from strictly under 13 days 20 hours to strictly under
+6 days 20 hours. The four-hour margin is unchanged. Even with a 21-day rule,
+the longer eligibility window stays below 14 days. Neither check edits GCS.
+The playback saver may prioritize older copies earlier. That scheduling hint
+never grants permission to restore seven days.
+
+Returning the bucket to seven days requires separate Chief of Staff approval
+and verification that no older input is still needed. Do not shorten the rule
+while either service can reopen older copies. If the checks and effective rule
+would disagree, stop the rollout and resolve the deadline before restarting.
+`TestStagingIncidentWindow` and `TestStagingAgeAtCutovers` cover the deadlines.
+`TestOwnerErasureIgnoresStagingAge` covers immediate explicit erasure.
 
 **Do not restore seven days until the Go audio backfill has finished.** Until
 Python saves a recording under `chunks/`, which has no delete rule, the staged
