@@ -3299,6 +3299,7 @@ async def _sweep_processing(client, now, users, attempted=None):
                     'v3_process_attempts',
                     'sync_content_revision',
                     'v3_quiet_repair',
+                    'v3_notes_written',
                     SPEECH_LANDED_FIELD,
                     'finished_at',
                     'created_at',

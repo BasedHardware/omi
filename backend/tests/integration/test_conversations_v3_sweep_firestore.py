@@ -10,6 +10,7 @@ import pytest
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
+from database.account_deletion_marker import account_deletion_document
 from utils.conversations.v3 import delivery_origin, metrics, recovery_sweep, service
 
 pytestmark = pytest.mark.integration
@@ -167,6 +168,19 @@ def test_quiet_write_rechecks_the_current_row(client, change):
     assert not service.writers.prepare_sweep_summary('owner', 'c', row, NOW, firestore_client=client)
     after = ref.get()
     assert after.update_time == before.update_time and after.to_dict() == before.to_dict()
+
+
+@pytest.mark.parametrize('written, wipe, ready', [(True, None, True), (False, 'pending_deletion', False)])
+def test_written_or_deleting_rows_are_left_unmarked(client, written, wipe, ready):
+    row = dict(v3_process_pending=True, v3_derived=True, sync_content_revision=1, finished_at=NOW - timedelta(days=2))
+    row['v3_notes_written'] = written
+    ref = client.document('users/owner/conversations/c')
+    ref.set(row)
+    if wipe:
+        account_deletion_document('owner', firestore_client=client).set({'wipe_status': wipe})
+    before = ref.get()
+    assert service.writers.prepare_sweep_summary('owner', 'c', row, NOW, firestore_client=client) is ready
+    assert before.update_time == ref.get().update_time
 
 
 def test_delayed_created_claim_is_scoped_to_sweep_delivery(client):

@@ -686,7 +686,8 @@ def prepare_sweep_summary(uid, cid, row, now, *, firestore_client=None):
     age = quiet_late.sweep_age(row, now)
     if age is None or age > quiet_late.SWEEP_MAX_AGE:
         return False
-    if not quiet_late.needs_silence(row, age):
+    # Written notes already had their deliveries, and the card's text clock does not move when late words are added.
+    if row.get('v3_notes_written') or not quiet_late.needs_silence(row, age):
         return True
     client = firestore_client or store.get_firestore_client()
     ref = store.user_conversations(client, uid).document(cid)
@@ -699,19 +700,23 @@ def prepare_sweep_summary(uid, cid, row, now, *, firestore_client=None):
             or not current.get('v3_process_pending')
             or current.get('deleted')
             or current.get('is_locked')
+            or current.get('v3_notes_written')
             or current.get('sync_content_revision') != row.get('sync_content_revision')
             or not policy.processing_due(current, now)
             or quiet_late.sweep_age(current, now) != age
             or policy.manual_intent(current)
         ):
             return False
-        require_active_account(tx, client, uid)
-        require_conversation_not_tombstoned(tx, client, uid, cid)
+        try:
+            require_active_account(tx, client, uid)
+            require_conversation_not_tombstoned(tx, client, uid, cid)
+        except ConversationEffectFenced:
+            return False  # Deletion owns this row now. That is not a sweep failure.
         if not current.get(quiet_late.QUIET_FIELD):
             tx.update(ref, {quiet_late.QUIET_FIELD: True})
         return True
 
-    if not mark(client.transaction(max_attempts=1)):
+    if not run_preloaded_transaction_with_contention_retry(client, mark):
         return False
     row[quiet_late.QUIET_FIELD] = True
     return True
