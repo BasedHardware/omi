@@ -155,6 +155,8 @@ class Query:
     def stream(self, transaction=None, timeout=None, retry=None):
         if timeout is not None:
             assert 0 < timeout <= 3
+        if self.path[-1] == 'deleted_conversations' and self.projection == [] and self.bound == 1:
+            return [self.document(path[-1]).get() for path, _ in self._rows()[:1]]
         assert self.order and self.bound
         if transaction is not None:
             assert transaction._database is self.database

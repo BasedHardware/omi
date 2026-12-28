@@ -1,5 +1,6 @@
 """Wire contracts for the owner-scoped processing projection and recovery API."""
 
+from models.visibility_response import VisibilityResponse
 from datetime import datetime
 from typing import Literal
 
@@ -18,7 +19,7 @@ class PendingWorkItem(BaseModel):
     updated_at: datetime | None
 
 
-class PendingWorkSnapshot(BaseModel):
+class PendingWorkSnapshot(VisibilityResponse):
     enabled: bool
     home_processing_today: bool = False
     items: list[PendingWorkItem]
@@ -44,7 +45,7 @@ class AttentionItem(BaseModel):
     retry: AttentionRetryStatus
 
 
-class AttentionItemsPage(BaseModel):
+class AttentionItemsPage(VisibilityResponse):
     enabled: bool
     items: list[AttentionItem]
     unseen_count: int

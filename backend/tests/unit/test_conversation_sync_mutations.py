@@ -170,7 +170,8 @@ def test_title_mutation_commits_compact_receipt_and_exact_canonical_revision():
     receipt_paths = [path for path in database.rows if path[-2:-1] == ('mutation_receipts',)]
     assert len(receipt_paths) == 1
     assert 'transcript_segments' not in database.rows[receipt_paths[0]]
-    assert database.transactions[0].read_paths == [receipt_paths[0], database.conversation_path]
+    marker_path = ('users', 'user-1', 'deleted_conversations', 'conversation-1')
+    assert database.transactions[0].read_paths == [receipt_paths[0], database.conversation_path, marker_path]
     assert database.transactions[0].write_paths == [database.conversation_path, receipt_paths[0]]
 
 

@@ -25,6 +25,7 @@ def _stubbed_recap_inputs(monkeypatch):
         return start, read(uid, start_date=start, end_date=now, date_field='started_at')
 
     monkeypatch.setattr(recap_window, 'uncovered_inputs', inputs)
+    monkeypatch.setattr(recap_window, 'app_cards', lambda _uid, rows: rows)
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -1066,6 +1067,7 @@ class TestMcpSseLockRedaction:
 class TestUsersLockEnforcement:
     """L2/L3: Users endpoints must enforce lock."""
 
+    @pytest.mark.usefixtures('no_deletion_markers')
     def test_followup_question_rejects_locked(self):
         """L2: delete_followup_question_endpoint must raise 402 for locked conversations."""
         from routers.users import delete_followup_question_endpoint
@@ -1079,6 +1081,7 @@ class TestUsersLockEnforcement:
                 delete_followup_question_endpoint(memory_id="conv-1", uid="test-uid")
             assert exc_info.value.status_code == 402
 
+    @pytest.mark.usefixtures('no_deletion_markers')
     def test_followup_question_allows_unlocked(self):
         """delete_followup_question_endpoint should proceed for unlocked conversations."""
         from routers.users import delete_followup_question_endpoint
@@ -1559,6 +1562,7 @@ class TestPersonaGenerationLockFilter:
                 mock_track.__enter__ = MagicMock(return_value=None)
                 mock_track.__exit__ = MagicMock(return_value=False)
                 real_apps.track_usage = MagicMock(return_value=mock_track)
+                real_apps.visible_cards = lambda _uid, rows, budget: rows
                 real_apps.condense_conversations = MagicMock(return_value='condensed convos')
                 real_apps.condense_memories = MagicMock(return_value='condensed mems')
 
@@ -1903,6 +1907,7 @@ class TestMcpSseMemoryLockEnforcement:
 class TestFolderMoveLockEnforcement:
     """Gap 10 + bonus: Folder move must reject locked conversations."""
 
+    @pytest.mark.usefixtures('no_deletion_markers')
     def test_move_conversation_rejects_locked(self):
         import database.conversations as conversations_db
 
@@ -1917,6 +1922,7 @@ class TestFolderMoveLockEnforcement:
         except Exception as e:
             assert e.status_code == 402
 
+    @pytest.mark.usefixtures('no_deletion_markers')
     def test_move_conversation_allows_unlocked(self):
         import database.conversations as conversations_db
         import database.folders as folders_db
