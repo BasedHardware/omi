@@ -1,9 +1,7 @@
 """One declined first trial charge per account, retained after expiry, and the read of Free funding facts."""
 
 from datetime import datetime, timezone
-from threading import Lock
 
-from cachetools import TTLCache
 from google.cloud.firestore_v1 import transactional
 from google.cloud.firestore_v1.base_query import FieldFilter
 
@@ -14,10 +12,6 @@ from models.pre_pairing_quarantine import is_pre_pairing_quarantined, utc_dateti
 FIELD = 'cloud_admission_grace'
 # Written once by database.device_pairing_state; only ever read here.
 FIRST_PAIRED = 'first_device_paired_at'
-
-# Reuse history during upload bursts. The user projection and the expiry check stay fresh.
-_HISTORY = TTLCache(maxsize=4096, ttl=15)
-_HISTORY_LOCK = Lock()
 
 
 def first_paired_seconds(user_data) -> int | None:
@@ -63,19 +57,11 @@ def read_funding(uid, *, include_credit, firestore_client=None, window=None):
         # Only membership matters. Check for expired use first so neither a late stamp nor
         # repeated recent activity can restart the window. Never persist a witness as first use.
         if paired is None or paired > cutoff:
-            key = (client, uid, paired)
-            with _HISTORY_LOCK:
-                try:
-                    return data.get(FIELD), data.get(CREDIT), _HISTORY[key]
-                except KeyError:
-                    pass
             expired = pendant_use_by(uid, cutoff, firestore_client=client)
             if expired is not None:
                 paired = expired
             elif paired is None:
                 paired = pendant_use_by(uid, now, firestore_client=client)
-            with _HISTORY_LOCK:
-                _HISTORY[key] = paired
     return data.get(FIELD), data.get(CREDIT), paired
 
 

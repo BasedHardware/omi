@@ -42,19 +42,24 @@ a percentage rollout can refuse. It counts uploads, not accounts, and retries co
   closes the window even with a newer stamp. Otherwise a live stamp or recent use
   funds it. No backfill or write occurs. Use means a non-quarantined conversation
   created with source `omi` or legacy `friend`. Limitless imports cannot establish
-  Omi pairing. Missing evidence or uncertain history makes the percentage upload
-  gate fall through to monthly admission. Shadow sampling stays stamp-only.
-  The window answers before the 48-hour grace and support credit. Credit is derived
-  from monthly usage, including seconds transcribed in the window.
-  The window also covers percentage users outside the upload gate: they keep
-  monthly credits, and only when those run out does the resolver read the pairing
-  time and answer `first_pairing_window`. The enrolled, exhausted Free path reads
-  the user projection and at most two indexed queries for creation time and quarantine
-  markers. Each checks up to five rows, skipping quarantined or malformed rows.
-  Each process caches the history timestamp or absence for 15 seconds per account
-  and stamp (4,096 entries maximum). Errors are never cached. Each request checks
-  expiry against the current time. An expired stamp needs no query. Otherwise check for use
-  through the cutoff, then through now only if neither stamp nor older use exists.
+  Omi pairing. Shadow sampling stays stamp-only.
+  Named and full enforcement check history before grace and support credit.
+  Monthly usage, including seconds transcribed in the window, counts against grants.
+
+  **1% phone-first canary exception.** The percentage upload gate reads the user
+  projection only for pairing. An expired stamp permits refusal unless grace or
+  support credit funds the upload. Missing, future or live stamps fall through
+  to monthly admission without a history query. Even an owner whose first use
+  was over seven days ago can keep monthly minutes when the stamp is missing.
+  Release must resolve this exception before expanding past 1%.
+
+  At monthly exhaustion, `_percentage_pairing_window` checks history for enrolled
+  Free accounts. As in named and full enforcement, an expired stamp needs no
+  history query. Otherwise check for use through the cutoff, then through now
+  only if neither stamp nor older use exists. Each indexed query projects creation
+  time and quarantine markers for at most five rows, skipping quarantined and
+  malformed rows. A late stamp cannot restart a window closed by earlier use.
+
   `transcription_allowance.pairing_cloud_window_ends_at` (Unix seconds) tells the
   app the stamp-based end, which may be late. History is admission-only. It is omitted for paid and BYOK accounts, accounts with
   no recorded pairing, and accounts the policy does not cover, so no client

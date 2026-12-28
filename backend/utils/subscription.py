@@ -1567,7 +1567,6 @@ def _funding_facts(
             trialing = getattr(subscription, 'status', None) == 'trialing'
             return Facts(now, paid=True, trialing=trialing), None if limit is None else limit - used
 
-    uncertain = False
     credit_enabled = credits.enabled()
     if paid:
         if credit_enabled and support_credit is credits.UNREAD:
@@ -1575,33 +1574,31 @@ def _funding_facts(
     else:
         read_credit = credit_enabled and support_credit is credits.UNREAD
         if shadow_data is None:
+            percent = cloud_admission_upload_scope(uid, phone_first=True) == 'percent'
             raw, stored, first_paired_at = cloud_admission_grace.read_funding(
                 uid,
                 include_credit=read_credit,
                 firestore_client=firestore_client,
-                window=(now - FIRST_PAIRING_WINDOW_SECONDS, now),
+                window=None if percent else (now - FIRST_PAIRING_WINDOW_SECONDS, now),
             )
+            # Only an expired stamp is conclusive at the 1% upload gate. Sync falls through
+            # on an unresolved window. The monthly path checks history only at exhaustion.
+            if percent and (first_paired_at is None or first_paired_at > now - FIRST_PAIRING_WINDOW_SECONDS):
+                return Facts(now, unavailable=True), 0
         else:
             raw, stored = shadow_data.get(cloud_admission_grace.FIELD), shadow_data.get(credits.FIELD)
             first_paired_at = cloud_admission_grace.first_paired_seconds(shadow_data)
-        # First: the upload gate funds a percentage user on this answer alone, so grace must not hide it.
         if first_pairing_window_live(first_paired_at, now):
             return Facts(now, first_paired_at=first_paired_at), None
         grace = Grace(**raw) if raw is not None else None
         if grace and grace.live(now):
             return Facts(now, grace=grace), None
-        uncertain = (
-            first_paired_at is None
-            and shadow_data is None
-            and cloud_admission_upload_scope(uid, phone_first=True) == 'percent'
-        )
-        # Unknown history falls through to monthly admission only after checking support credit.
         if read_credit:
             support_credit = stored
 
     grants = credits.retained(credits.parse_grants(support_credit), now) if credit_enabled else []
     if not grants:
-        return Facts(now, unavailable=uncertain), 0
+        return Facts(now), 0
     if used is None:
         used = seconds_used()
         if used is None:
@@ -1609,7 +1606,7 @@ def _funding_facts(
     if shadow_data is not None and credits.month_of(grants[0].granted_at) != credits.month_of(now):
         raise LookupError('Shadow admission never loads prior months')
     balance = credits.balance(uid, grants, used=used, allowance=limit if paid else 0, now=now)
-    return Facts(now, support_seconds=balance, unavailable=uncertain and not balance), balance
+    return Facts(now, support_seconds=balance), balance
 
 
 def _with_go_published(allowance: TranscriptionAllowance, usage: Any) -> TranscriptionAllowance:
@@ -1687,9 +1684,8 @@ def resolve_transcription_allowance(
 ) -> TranscriptionAllowance:
     """Resolve once for sync, batch and listen. Only the enabled gate retires monthly admission.
 
-    ``enforce`` None follows the per-user gate (named accounts only). The sync upload gate passes True
-    for a percentage user, and False to ask for the monthly-credit answer regardless of enrolment. The
-    first-pairing window funds every enrolled Free user either way."""
+    ``enforce`` None follows named and full enrolment. For the percentage canary, sync passes True
+    to check the stamp and False for monthly admission, including history at exhaustion."""
     now = time.time()
     limit = remaining = None
     enforce = cloud_admission_enabled(uid) if enforce is None else enforce

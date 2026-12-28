@@ -454,11 +454,14 @@ def _enroll(monkeypatch, scope):
 
 @pytest.mark.parametrize('enforce', [None, True, False])
 @pytest.mark.parametrize('scope', ['named', 'percent'])
-def test_window_funds_every_enrolled_free_user_and_ends_on_time(monkeypatch, pairing, scope, enforce):
+def test_window_funds_every_enrolled_free_user_and_ends_on_time(sub, monkeypatch, pairing, scope, enforce):
     resolve_at, _ = pairing
     _enroll(monkeypatch, scope)
     for now in (PAIRED, WINDOW_END - 1):
         answer = resolve_at(now, enforce=enforce)
+        if scope == 'percent' and enforce is True:
+            assert answer.reason in sub.TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+            continue
         assert (answer.mode, answer.remaining_seconds, answer.reason) == ('managed', None, 'first_pairing_window')
     for now in (WINDOW_END, WINDOW_END + 365 * 86400):
         answer = resolve_at(now, enforce=enforce)
@@ -519,14 +522,13 @@ def test_failed_window_read_keeps_credit_and_is_never_a_denial(sub, monkeypatch,
     assert resolve_at(PAIRED).reason == reason
 
 
-def test_a_live_grace_never_hides_the_window_from_the_upload_gate(monkeypatch, pairing):
-    """The gate funds a percentage upload on the window's reason alone, even with monthly credits left."""
+def test_percentage_gate_checks_grace_after_window_expiry(monkeypatch, pairing):
     resolve_at, read = pairing
     started = WINDOW_END - 86400  # live across the end of the window
     grace = dict(invoice_id='invoice', started_at=started, expires_at=started + 172800, consumed_at=None)
     read.return_value = (grace, None, PAIRED)
     _enroll(monkeypatch, 'percent')
-    assert resolve_at(started, used=0, enforce=True).reason == 'first_pairing_window'
+    assert resolve_at(started, used=0, enforce=True).reason == 'allowance_unavailable'
     assert resolve_at(WINDOW_END, used=0, enforce=True).reason == 'trial_charge_declined'
     assert resolve_at(WINDOW_END, used=0, enforce=False).reason == 'plan_within_allowance'
 
@@ -541,11 +543,13 @@ def test_a_live_grace_never_hides_the_window_from_the_upload_gate(monkeypatch, p
         (WINDOW_END - 1, [PAIRED], 'plan_allowance_exhausted', 1),
         (PAIRED, [WINDOW_END], 'plan_allowance_exhausted', 0),
         (PAIRED + 1, [], 'first_pairing_window', 1),
-        (None, [], 'allowance_unavailable', 2),
+        (None, [], 'plan_allowance_exhausted', 2),
         (None, None, 'allowance_unavailable', 1),
     ],
 )
-def test_percent_upload_uses_pendant_history(sub, monkeypatch, stamp, history, reason, reads):
+def test_percent_upload_defers_pendant_history_until_monthly_exhaustion(
+    sub, monkeypatch, stamp, history, reason, reads
+):
     from datetime import datetime, timezone
 
     funding = sub.cloud_admission_grace.read_funding
@@ -580,18 +584,21 @@ def test_percent_upload_uses_pendant_history(sub, monkeypatch, stamp, history, r
         return rows
 
     query.get.side_effect = get
-    answer = sub.resolve_transcription_allowance('uid', enforce=True, firestore_client=client)
-    assert answer.reason == reason
+    gate = sub.resolve_transcription_allowance('uid', enforce=True, firestore_client=client)
+    if stamp == PAIRED:
+        assert gate.reason == 'plan_allowance_exhausted'
+    else:
+        assert gate.reason in sub.TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+    user.get.assert_called_once()
+    query.get.assert_not_called()
+    monthly = sub.resolve_transcription_allowance(
+        'uid', enforce=False, usage={'transcription_seconds': 0}, firestore_client=client
+    )
+    assert monthly.reason == 'plan_within_allowance'
+    query.get.assert_not_called()
+    exhausted = sub.resolve_transcription_allowance('uid', enforce=False, firestore_client=client)
+    assert exhausted.reason == reason
     assert query.get.call_count == reads
-    monkeypatch.setattr(sub.time, 'time', lambda: WINDOW_END + 0.5)
-    again = sub.resolve_transcription_allowance('uid', enforce=True, firestore_client=client)
-    assert again.reason == reason
-    assert query.get.call_count == (reads if history is not None else 2 * reads)
-    if reason == 'first_pairing_window':
-        monkeypatch.setattr(sub.time, 'time', lambda: WINDOW_END + 1)
-        assert sub.resolve_transcription_allowance('uid', enforce=True, firestore_client=client).reason == (
-            'plan_allowance_exhausted'
-        )
     if reads:
         user.collection.assert_called_with('conversations')
         query.limit.assert_called_with(5)
@@ -616,9 +623,9 @@ def test_percent_paid_and_byok_skip_history(sub, monkeypatch, paid, byok):
         ('stamp', 'first_pairing_window'),
         ('grace', 'trial_charge_declined'),
         ('credit', 'support_credit'),
-        ('spent', 'allowance_unavailable'),
-        ('none', 'allowance_unavailable'),
-        ('malformed', 'allowance_unavailable'),
+        ('spent', 'plan_allowance_exhausted'),
+        ('none', 'plan_allowance_exhausted'),
+        ('malformed', 'plan_allowance_exhausted'),
     ],
 )
 def test_unusable_pendant_row_preserves_other_funding(sub, monkeypatch, funding, reason):
@@ -626,7 +633,7 @@ def test_unusable_pendant_row_preserves_other_funding(sub, monkeypatch, funding,
 
     read = sub.cloud_admission_grace.read_funding
     _situate(monkeypatch, sub, plan=PlanType.basic, used_seconds=BASIC_CAP)
-    _enroll(monkeypatch, 'percent')
+    _enroll(monkeypatch, 'named')
     monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', read)
     monkeypatch.setattr(sub.time, 'time', lambda: WINDOW_END)
     monkeypatch.setattr(sub.credits, 'enabled', lambda: True)
