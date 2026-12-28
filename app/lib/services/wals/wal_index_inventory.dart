@@ -175,7 +175,12 @@ class WalIndexInventory {
   }
 
   /// [delta] is durable: its rows may be evicted again once clean.
-  void settle(WalIndexDelta delta) => _inFlight.removeAll(delta.dirty);
+  void settle(WalIndexDelta delta) {
+    _inFlight.removeAll(delta.dirty);
+    for (final wal in delta.disk) {
+      if (wal.awaitingSplitSave) wal.confirmSplitSave(delta.changed[_tokens[wal]]);
+    }
+  }
 
   void retry(WalIndexDelta delta) {
     _inFlight.removeAll(delta.dirty);

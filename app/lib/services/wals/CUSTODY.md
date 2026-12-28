@@ -437,6 +437,14 @@ unlinked and recoverable. `unit/conversation_wal_snapshot_test.dart` covers queu
 post-cut ingress, same-second cuts, owner changes and durable source coordinates; the capture
 architecture documents the per-conversation close lifecycle.
 
+When Listen splits one capture into several cards, each `conversation_session` event names a session
+and its card. A new file that lies wholly inside the frames received under one event is uploaded with
+that pair. The row keeps the capture session in `source_recording_session_id` and stores the upload
+session in `recording_session_id`, so an earlier version retries the same pair. Both upload paths wait
+until the pair is on disk. Any other file (across a boundary, event late or missing, connection
+replaced, reloaded or already offered for upload) keeps the capture session with its card, and the
+server decides. A saved pair is never changed afterwards.
+
 ## Recordings of a deleted conversation
 
 A confirmed conversation deletion leaves a marker in preferences until its cached copy is gone. Before

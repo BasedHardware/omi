@@ -315,7 +315,7 @@ String recordingGroupKey(Wal wal) {
   final memo = _recordingGroupKeys[wal];
   if (memo != null && memo.matches(wal, filePath, geolocation)) return memo.key;
   final key =
-      '${wal.conversationId}|${wal.recordingSessionId}|${isMobileStandardBatchWal(wal)}|${_walLocationBatchKey(wal) ?? ''}';
+      '${wal.conversationId}|${wal.uploadSessionId}|${isMobileStandardBatchWal(wal)}|${_walLocationBatchKey(wal) ?? ''}';
   // Without a file path the batch family comes from the WAL's generated name; keep that uncached.
   if (filePath != null && filePath.isNotEmpty) {
     _recordingGroupKeys[wal] = _RecordingGroupKeyMemo(wal, filePath, geolocation, key);
@@ -328,7 +328,7 @@ final _recordingGroupKeys = Expando<_RecordingGroupKeyMemo>('recordingGroupKey')
 class _RecordingGroupKeyMemo {
   _RecordingGroupKeyMemo(Wal wal, this.filePath, this.geolocation, this.key)
       : conversationId = wal.conversationId,
-        recordingSessionId = wal.recordingSessionId,
+        recordingSessionId = wal.uploadSessionId,
         latitude = geolocation?.latitude,
         longitude = geolocation?.longitude,
         timeMicros = geolocation?.time?.microsecondsSinceEpoch;
@@ -345,7 +345,7 @@ class _RecordingGroupKeyMemo {
   bool matches(Wal wal, String? currentPath, Geolocation? currentGeolocation) =>
       currentPath == filePath &&
       wal.conversationId == conversationId &&
-      wal.recordingSessionId == recordingSessionId &&
+      wal.uploadSessionId == recordingSessionId &&
       identical(currentGeolocation, geolocation) &&
       currentGeolocation?.latitude == latitude &&
       currentGeolocation?.longitude == longitude &&
@@ -540,7 +540,7 @@ const _refusedLastChanceSeconds = 3 * Duration.secondsPerDay;
 
 typedef _BatchKey = (String?, String?, bool);
 
-_BatchKey _batchKey(Wal wal) => (wal.conversationId, wal.recordingSessionId, wal.recoveredMobileBatchHold);
+_BatchKey _batchKey(Wal wal) => (wal.conversationId, wal.uploadSessionId, wal.recoveredMobileBatchHold);
 
 class _DrainRow {
   _DrainRow(this.wal, this.index, int now, bool Function(Wal)? refusedBefore)

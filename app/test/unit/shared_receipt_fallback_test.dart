@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -41,18 +42,26 @@ void main() {
       Env.overrideApiBaseUrl('http://127.0.0.1:${server.port}/');
       addTearDown(Env.clearApiBaseUrlOverrideForTesting);
       final paths = <String>[];
+      final uploads = <Uri>[];
       final parts = <String>[];
+      final payloads = <List<int>>[];
       server.listen((request) async {
         paths.add(request.uri.path);
         final body = await request.fold<List<int>>([], (a, b) => a..addAll(b));
-        if (paths.length == 1) {
+        if (request.uri.path == '/v2/capture-receipts') {
           request.response.statusCode = code == 503 ? 503 : 200;
           request.response.write('{"version":1,"ranges":[[0,1]]}');
-        } else if (request.uri.path.endsWith('/upload')) {
+        } else {
+          uploads.add(request.uri);
+          // Transport generates a fresh delimiter on every POST.
+          final boundary = request.headers.contentType!.parameters['boundary']!;
+          payloads.add(latin1.encode(latin1.decode(body).replaceAll(boundary, '<boundary>')));
+        }
+        if (request.uri.path.endsWith('/upload')) {
           parts.add(latin1.decode(body));
           request.response.statusCode = code;
           if (code == 409) request.response.headers.set('X-Omi-Shared-Receipt', 'miss');
-        } else {
+        } else if (request.uri.path.endsWith('/sync-local-files')) {
           parts.add(latin1.decode(body));
           request.response.statusCode = 202;
           request.response.write(
@@ -72,7 +81,20 @@ void main() {
           }
         ]
       });
-      final result = await uploadLocalFilesV2([file], conversationId: 'conv', captureEvidence: evidence);
+      final session = code == 409 ? 'session-2' : 'session-1';
+      final saved = Wal.fromJson({
+        'timer_start': 1790000000,
+        'codec': 'BleAudioCodec.opus',
+        'recording_session_id': session,
+        'conversation_id': 'conv',
+        if (code == 409) 'source_recording_session_id': 'session-1',
+      });
+      final result = await uploadLocalFilesV2([file],
+          conversationId: saved.conversationId, recordingSessionId: saved.uploadSessionId, captureEvidence: evidence);
+      expect(uploads.map((u) => u.path), [if (code != 503) '/v2/capture-receipts/upload', '/v2/sync-local-files']);
+      for (final uri in uploads) {
+        expect(utf8.encode(uri.query), utf8.encode('conversation_id=conv&recording_session_id=$session'));
+      }
       expect(result.jobId, 'bp_original');
       expect(paths.first, '/v2/capture-receipts');
       expect(parts, hasLength(code == 503 ? 1 : 2));
@@ -81,6 +103,18 @@ void main() {
         expect(parts.first, isNot(contains(latin1.decode(original))));
       }
       expect(parts.last, contains(latin1.decode(original)));
+      if (code == 404) {
+        final before = payloads.toList();
+        final queries = uploads.map((u) => utf8.encode(u.query)).toList();
+        // Replay with the field used by the unpatched caller.
+        reloadWalUploadAttemptsForTesting();
+        await uploadLocalFilesV2([file],
+            conversationId: saved.conversationId,
+            recordingSessionId: saved.recordingSessionId,
+            captureEvidence: evidence);
+        expect(payloads.skip(before.length), before);
+        expect(uploads.skip(queries.length).map((u) => utf8.encode(u.query)), queries);
+      }
       expect(await file.readAsBytes(), original);
     });
   }

@@ -400,6 +400,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   // Weak identity reservations keep an unresolved close from being claimed
   // by the next conversation without retaining removed WALs indefinitely.
   var _conversationWalReservations = _ConversationWalReservations();
+  final _listenIntervals = <_ListenInterval>[];
   late final Future<bool> Function(String, String) _settleDeletedAudio = _settleDeletedCard;
 
   // Snapshot the presence of the persisted hold at load, independently of
@@ -439,6 +440,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final trimmed = recordingSessionId?.trim();
     final next = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
     if (next == _activeRecordingSessionId) return;
+    _listenIntervals.clear();
     _activeRecordingSessionId = next;
     _recordingOwner = next == null ? null : _currentWalOwnerUid();
   }
@@ -651,6 +653,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _frames = [];
     _pendingPhoneOnly = false;
     _frameSynced = [];
+    _listenIntervals.clear();
     _activeRecordingSessionId = null;
     _recordingOwner = null;
     _conversationStampRecordingId = null;
@@ -4435,7 +4438,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     return rows.map((wal) => (
           path: wal.filePath!,
           conversationId: wal.conversationId!,
-          recordingSessionId: wal.recordingSessionId!,
+          recordingSessionId: wal.uploadSessionId!,
           askable: wal.timerStart > nowSeconds - serverSyncLookbackSeconds &&
               isAutoUploadEligible(wal, nowSeconds: nowSeconds) &&
               !_isDiscardedRecording(wal),
@@ -4943,10 +4946,15 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
               files,
               sessionCurrent: () =>
                   current() && batchWals.every((w) => _walAdmittedAtLoad(w) && !_uploadTargetDeleted(w)),
-              onDispatch: () => _observePendantWals(batchWals),
+              onDispatch: () {
+                for (final wal in batchWals) {
+                  wal.noteUploadStarted();
+                }
+                _observePendantWals(batchWals);
+              },
               conversationId: batchWals.first.conversationId,
               captureEvidence: captureEvidenceUploadHeader(batchWals, files),
-              recordingSessionId: batchWals.first.recordingSessionId,
+              recordingSessionId: batchWals.first.uploadSessionId,
               recordingGroup: recordingWaitGroupKey(batchWals.first),
               audioStartSeconds: audioBounds.start,
               audioEndSeconds: audioBounds.end,
@@ -5295,7 +5303,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       return null;
     }
     final walToSync = matches.first;
-    if (_uploadTargetDeleted(walToSync)) return null;
+    if (walToSync.awaitingSplitSave || _uploadTargetDeleted(walToSync)) return null;
     await syncWalCoverageReady();
     if (!_isCurrent(generation)) return null;
     if (!SyncRateLimiter.instance.isLimited && _isRecordingWaiting(walToSync)) throw const SyncRecordingWaitException();
@@ -5410,10 +5418,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
               session == SharedPreferencesUtil().accountSession &&
               _walAdmittedAtLoad(walToSync) &&
               !_uploadTargetDeleted(walToSync),
-          onDispatch: () => _observePendantWals([walToSync]),
+          onDispatch: () {
+            walToSync.noteUploadStarted();
+            _observePendantWals([walToSync]);
+          },
           conversationId: walToSync.conversationId,
           captureEvidence: captureEvidenceUploadHeader([walToSync], [uploadFile]),
-          recordingSessionId: walToSync.recordingSessionId,
+          recordingSessionId: walToSync.uploadSessionId,
           recordingGroup: recordingWaitGroupKey(walToSync),
           audioStartSeconds: audioBounds.start,
           audioEndSeconds: audioBounds.end,

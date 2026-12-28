@@ -4296,6 +4296,35 @@ class CaptureController extends ChangeNotifier
   void onMessageEventReceived(MessageEvent event) {
     if (_captureControllerDisposed) return;
     if (event is ConversationSessionEvent) {
+      final socket = _socket;
+      final identity = _liveSocketIdentity;
+      final capture = activeRecordingId;
+      if (socket != null &&
+          identity != null &&
+          capture != null &&
+          identity.recordingId == capture &&
+          identity.uid.isNotEmpty &&
+          identity.uid == _preferences.uid &&
+          _captureSessionIsCurrent(identity.token) &&
+          socket.clientConversationId == capture &&
+          socket.state == SocketServiceState.connected &&
+          !socket.stoppedIntentionally &&
+          (!event.inProgress || identical(socket.liveRecording, event)) &&
+          (!(socket.audioCustodyEnabled || socket.localPreview) || socket.hasCurrentListenOwner(identity.uid))) {
+        final phone = _wal.getSyncs().phone;
+        final generation = _socketEventGeneration;
+        if (phone is LocalWalSyncImpl) {
+          phone.observeListenSession(event,
+              owner: identity.uid,
+              capture: capture,
+              root: _captureEvidenceRoot,
+              current: () =>
+                  generation == _socketEventGeneration &&
+                  identical(socket, _socket) &&
+                  identity == _liveSocketIdentity &&
+                  _captureSessionIsCurrent(identity.token));
+        }
+      }
       notifyListeners();
       return;
     }

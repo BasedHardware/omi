@@ -381,6 +381,7 @@ bool canClaimLiveCapture(List<Wal> batch, List<Wal> pendingForConversation, int 
 /// ([LocalWalSyncImpl.syncWal]) deliberately ignores this budget.
 bool isAutoUploadEligible(Wal wal, {int? nowSeconds}) =>
     // A manual refusal never releases user-held audio into a later auto drain.
+    !wal.awaitingSplitSave &&
     wal.canAttemptCloudUpload &&
     !_uploadTargetDeleted(wal) &&
     ((wal.status == WalStatus.uploadRejected &&

@@ -11,16 +11,20 @@ import 'package:omi/backend/http/api/conversations.dart'
         SyncJobFetch,
         SyncJobFetchOutcome,
         SyncUploadHttpException,
+        deleteConversationServer,
         reloadWalUploadAttemptsForTesting,
         uploadLocalFilesV2;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/synced_history_pager.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
+import 'package:omi/services/wals/sync_upload_batch.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -107,7 +111,38 @@ void main() {
   Future<ConversationWalSnapshot> cut({String? recording = 'recording-1'}) async =>
       (await sync.finalizeAndSnapshotSession(sessionStartSeconds: getStart(), recordingSessionId: recording))!;
 
+  void listen(String session, String conversation,
+      {String captureId = 'recording-1', bool open = true, bool Function()? current}) {
+    final event = MessageEvent.fromJson({
+      'type': 'conversation_session',
+      'status': open ? 'in_progress' : 'processing',
+      'conversation_id': conversation,
+      'recording_session_id': session,
+    }) as ConversationSessionEvent;
+    sync.observeListenSession(event,
+        owner: 'owner-a', capture: captureId, root: 'capture-root', current: current ?? () => true);
+  }
+
+  /// Two seconds of audio unless told otherwise, with bytes of its own.
+  void filler([int frames = 200]) {
+    for (var i = 0; i < frames; i++) {
+      sync.onFrameCaptured(WalFrame(payload: [0xBB, i], syncKey: FrameSyncKey([i, 0xFF])), captureRoot: 'capture-root');
+    }
+  }
+
+  /// The first card. [split]: Listen names the second card's pair before the first card closes, as the server does.
+  Future<void> firstWindow({bool split = false, bool Function()? current}) async {
+    listen('recording-1', 'first');
+    capture(0, 3);
+    if (split) listen('second-session', 'second', current: current);
+    filler();
+    await sync.stampConversationSnapshot(await cut(), 'first');
+  }
+
   void tick([Duration by = const Duration(seconds: 1)]) => scheduler.clock.advanceTo(scheduler.clock.now().add(by));
+
+  /// A refused file is tried again once a day.
+  void nextDay() => tick(const Duration(hours: 25));
 
   /// Loopback peer: takes only [accepted] pairs and refuses any other pair for good.
   Future<List<({(String?, String?) pair, String body, bool taken})>> peer(Set<(String?, String?)> accepted) async {
@@ -158,6 +193,7 @@ void main() {
         limiter: SyncRateLimiter.instance,
         uploader: uploadLocalFilesV2,
         fairUseStatusLoader: () async => {'stage': 'none'},
+        recordingWaits: RecordingWaitDeferrals(scheduler.clock.now, persist: true),
       ),
     );
     sync.setDeviceInfo('phone-mic', 'Phone Microphone');
@@ -188,10 +224,10 @@ void main() {
   const s2c2 = ('second-session', 'second');
 
   /// Two cards with one file each: two ordinary recordings, or one recording that became two cards.
-  Future<void> twoCards({required bool split}) async {
+  /// [named]: Listen named the second card's own pair.
+  Future<void> twoCards({required bool split, bool named = false}) async {
     final next = split ? 'recording-1' : 'second-session';
-    capture(0, 3);
-    await sync.stampConversationSnapshot(await cut(), 'first');
+    await firstWindow(split: named);
     tick();
     sync.setActiveRecordingSessionId(next);
     capture(3, 4);
@@ -207,12 +243,17 @@ void main() {
     expect(prefs.isConversationDeleteConfirmed(id), isFalse);
   }
 
-  for (final split in [false, true]) {
+  for (final (kind, split, named) in [
+    ('ordinary', false, false),
+    ('split', true, false),
+    ('split and paired', true, true),
+  ]) {
     for (final manual in [false, true]) {
       test(
           'a deleted card is never sent after its cache is evicted and the app restarts: '
-          '${split ? 'split' : 'ordinary'} recording, ${manual ? 'manual' : 'automatic'} upload', () async {
-        await twoCards(split: split);
+          '$kind recording, ${manual ? 'manual' : 'automatic'} upload', () async {
+        await twoCards(split: split, named: named);
+        expect(sync.testWals.last.uploadSessionId, split && !named ? 'recording-1' : 'second-session');
         final audio = await audioOf(sync.testWals.last);
         await deleteCard('second');
         await reopen();
@@ -245,31 +286,34 @@ void main() {
     }
   }
 
-  test('a deleted card stays unsent when its accepted job later disappears', () async {
-    await twoCards(split: false);
-    await reopen();
-    final posts = await peer({s1c1, s2c2});
-    await sync.syncAll();
-    expect(posts, hasLength(2));
-    final row = sync.testWals.last;
-    final audio = await audioOf(row);
-    await deleteCard('second');
-    expect(row.status, WalStatus.uploaded);
-    expect(row.jobId, isNotNull);
-    await reopen(jobStatus: (_) async => const SyncJobFetch(SyncJobFetchOutcome.notFound));
-    for (var read = 0; read < 2; read++) {
-      await sync.reconcileUploadedWals();
-      tick(const Duration(minutes: 6));
-    }
-    expect(sync.testWals.map((w) => (w.status, w.jobId)), everyElement((WalStatus.miss, null)));
-    posts.clear();
-    await sendAll(manual: true);
-    await sync.syncAll();
-    expect(posts.map((p) => p.pair), [s1c1]);
-    final kept = sync.testWals.last;
-    expect((kept.conversationId, kept.status), ('second', WalStatus.synced));
-    expect(await audioOf(kept), audio);
-  });
+  for (final named in [false, true]) {
+    test('a deleted card stays unsent when its accepted job later disappears: ${named ? 'paired' : 'ordinary'}',
+        () async {
+      await twoCards(split: named, named: named);
+      await reopen();
+      final posts = await peer({s1c1, s2c2});
+      await sync.syncAll();
+      expect(posts, hasLength(2));
+      final row = sync.testWals.last;
+      final audio = await audioOf(row);
+      await deleteCard('second');
+      expect(row.status, WalStatus.uploaded);
+      expect(row.jobId, isNotNull);
+      await reopen(jobStatus: (_) async => const SyncJobFetch(SyncJobFetchOutcome.notFound));
+      for (var read = 0; read < 2; read++) {
+        await sync.reconcileUploadedWals();
+        tick(const Duration(minutes: 6));
+      }
+      expect(sync.testWals.map((w) => (w.status, w.jobId)), everyElement((WalStatus.miss, null)));
+      posts.clear();
+      await sendAll(manual: true);
+      await sync.syncAll();
+      expect(posts.map((p) => p.pair), [s1c1]);
+      final kept = sync.testWals.last;
+      expect((kept.conversationId, kept.status), ('second', WalStatus.synced));
+      expect(await audioOf(kept), audio);
+    });
+  }
 
   test('the deletion marker stays until the mark on the recording is on disk', () async {
     await twoCards(split: false);
@@ -285,22 +329,24 @@ void main() {
     expect(rows.map(isAutoUploadEligible), [true, false]);
   });
 
-  test('a card deleted before its last file is linked never sends that file', () async {
-    capture(0, 3);
-    await sync.stampConversationSnapshot(await cut(), 'first');
-    tick();
-    capture(3, 4);
-    final snapshot = await cut();
-    await SharedPreferencesUtil().recordConfirmedConversationDelete('second');
-    await SharedPreferencesUtil().evictCachedConversation('second');
-    await sync.stampConversationSnapshot(snapshot, 'second');
-    await SharedPreferencesUtil().evictCachedConversation('second');
-    await reopen();
-    final posts = await peer({s1c1, s1c2});
-    await sendAll(manual: true);
-    await sync.syncAll();
-    expect(posts.map((p) => p.pair), [s1c1]);
-  });
+  for (final named in [false, true]) {
+    test('a card deleted before its last file is linked never sends that file: ${named ? 'paired' : 'ordinary'}',
+        () async {
+      await firstWindow(split: named);
+      tick();
+      capture(3, 4);
+      final snapshot = await cut();
+      await SharedPreferencesUtil().recordConfirmedConversationDelete('second');
+      await SharedPreferencesUtil().evictCachedConversation('second');
+      await sync.stampConversationSnapshot(snapshot, 'second');
+      await SharedPreferencesUtil().evictCachedConversation('second');
+      await reopen();
+      final posts = await peer({s1c1, s1c2, s2c2});
+      await sendAll(manual: true);
+      await sync.syncAll();
+      expect(posts.map((p) => p.pair), [s1c1]);
+    });
+  }
 
   test('the mark belongs to the account that deleted the card', () async {
     await twoCards(split: false);
@@ -334,6 +380,585 @@ void main() {
     };
     expect(changed.keys, unorderedEquals(['status', 'synced_at', 'on_device_upload_failure']));
     expect((changed['status'], changed['on_device_upload_failure']), ('synced', 'conversation_deleted'));
+  });
+
+  test('split preserves source, stores a rollback-readable pair and freezes each cut before awaits', () async {
+    await firstWindow(split: true);
+    final first = sync.testWals.single;
+    final firstBytes = jsonEncode(first.toJson());
+    expect(first.uploadSessionId, 'recording-1');
+    expect(first.toJson(), isNot(contains('source_recording_session_id')));
+    capture(3, 2);
+    listen('second-session', 'second');
+    capture(5, 2);
+    final snapshot = await cut();
+    final second = sync.testWals.last;
+    final audio = File((await Wal.getFilePath(second.filePath))!);
+    final bytes = await audio.readAsBytes();
+    capture(7, 2);
+    await sync.stampConversationSnapshot(snapshot, 'second');
+    expect(jsonEncode(first.toJson()), firstBytes);
+    expect(await audio.readAsBytes(), bytes);
+    expect(second.awaitingSplitSave, isFalse);
+    final saved = (await WalFileManager.loadIndexedWals()).last;
+    expect((saved.recordingSessionId, saved.uploadSessionId, saved.conversationId),
+        ('recording-1', 'second-session', 'second'));
+    expect((saved.sourceFrameStart, saved.totalFrames), (203, 4));
+    final legacy = saved.toJson()..remove('source_recording_session_id');
+    expect((legacy['recording_session_id'], legacy['conversation_id']), ('second-session', 'second'));
+    final replay = Wal.fromJson(legacy);
+    expect((replay.uploadSessionId, replay.conversationId), ('second-session', 'second'));
+    expect(recordingGroupKey(saved), recordingGroupKey(replay));
+    final stale = Wal.fromJson({...legacy, 'recording_session_id': 'recording-1'});
+    expect(recordingGroupKey(saved), isNot(recordingGroupKey(stale)));
+    final before = jsonEncode(stale.toJson());
+    stale.bindSplitUpload('second', 'second-session');
+    expect(jsonEncode(stale.toJson()), before);
+  });
+
+  Future<void> splitCapture() async {
+    await firstWindow(split: true);
+    tick();
+    capture(3, 4);
+  }
+
+  test('switching accounts between the Listen event and the queued stamp cannot persist the pair', () async {
+    await splitCapture();
+    final snapshot = await cut();
+    final barrier = Completer<void>();
+    final queued = sync.testQueueWalIo(barrier.future);
+    final pending = sync.stampConversationSnapshot(snapshot, 'second');
+    SharedPreferencesUtil().uid = 'owner-b';
+    barrier.complete();
+    await queued;
+    await pending;
+    SharedPreferencesUtil().uid = 'owner-a';
+    final saved = (await WalFileManager.loadIndexedWals()).last;
+    expect(saved.conversationId, isNull);
+    expect(saved.uploadSessionId, 'recording-1');
+    expect(saved.toJson().containsKey('source_recording_session_id'), isFalse);
+  });
+
+  test('a recording removed before the split cannot reappear under the next pair', () async {
+    await firstWindow(split: true);
+    final old = sync.testWals.single;
+    final path = (await Wal.getFilePath(old.filePath))!;
+    await sync.deleteWal(old);
+    expect(await File(path).exists(), isFalse);
+    capture(3, 4);
+    await sync.stampConversationSnapshot(await cut(), 'second');
+    final restored = (await WalFileManager.loadWals()).single;
+    expect(restored.filePath, isNot(old.filePath));
+    expect((restored.uploadSessionId, restored.conversationId), ('second-session', 'second'));
+    expect(await File(path).exists(), isFalse);
+  });
+
+  // Both fixtures send S1+C1 and S2+C2. Only the second part's source capture differs.
+  for (final split in [false, true]) {
+    for (final deletion in [
+      'none',
+      'before',
+      'during',
+      'lost reply',
+      'after restart',
+      'recovered job',
+      'restart after lost reply',
+      'file before',
+      'file during',
+      'file lost reply',
+      'file after restart',
+    ]) {
+      test('${split ? "split" : "ordinary"} capture, restart before upload, deletion: $deletion', () async {
+        await firstWindow(split: split);
+        tick();
+        final source = split ? 'recording-1' : 'second-session';
+        if (!split) sync.setActiveRecordingSessionId(source);
+        listen('second-session', 'second', captureId: source);
+        capture(3, 4);
+        await sync.stampConversationSnapshot(await cut(recording: source), 'second');
+        final files = sync.testWals.toList();
+        expect(files, hasLength(2));
+        expect(files.every((w) => w.jobId == null && w.status == WalStatus.miss), isTrue);
+        final audio = [
+          for (final w in files) latin1.decode(await File((await Wal.getFilePath(w.filePath))!).readAsBytes()),
+        ];
+        expect(audio.first, isNotEmpty);
+        expect(audio.last, isNotEmpty);
+        expect(audio.first, isNot(audio.last));
+
+        // Forget the live session and the index cache. Only durable rows survive this restart.
+        await sync.stop();
+        await WalFileManager.resetIndexStoreForTesting();
+        scheduler = ManualScheduler(clock: scheduler.clock);
+        reloadWalUploadAttemptsForTesting();
+        final target = File((await Wal.getFilePath(files.last.filePath))!);
+        final neighbor = File((await Wal.getFilePath(files.first.filePath))!);
+        final previous = HttpOverrides.current;
+        HttpOverrides.global = null;
+        addTearDown(() => HttpOverrides.global = previous);
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        Env.overrideApiBaseUrl('http://127.0.0.1:${server.port}/');
+        addTearDown(Env.clearApiBaseUrlOverrideForTesting);
+        PlatformManager.initializeForLocalHarness();
+        const pairs = [('recording-1', 'first'), ('second-session', 'second')];
+        final attempts = <(String?, String?)>[];
+        final deletes = <String>[];
+        final lookups = <String>[];
+        String job(int index) =>
+            '{"job_id":"bp_part_$index","total_files":1,"total_segments":0,"poll_after_ms":2000,"status":"queued"}';
+        final posted = Completer<void>();
+        final release = Completer<void>();
+        addTearDown(() {
+          if (!release.isCompleted) release.complete();
+        });
+        server.listen((request) async {
+          final body = await latin1.decoder.bind(request).join();
+          if (request.method == 'DELETE') {
+            deletes.add(request.uri.toString());
+            if (request.uri.path.startsWith('/v2/sync-local-files/')) {
+              request.response.write('{"outcome":"cancelled","erasure":"complete"}');
+            } else {
+              request.response.statusCode = 204;
+            }
+            await request.response.close();
+            return;
+          }
+          if (request.method == 'PUT' && request.uri.path == '/v2/sync-local-files') {
+            final claim = jsonDecode(body) as Map<String, dynamic>;
+            lookups.add(claim['conversation_id'] as String);
+            request.response.headers.set('X-Omi-Wal-Receipt', 'found');
+            request.response.write(job(1));
+            await request.response.close();
+            return;
+          }
+          if (request.method == 'POST' && request.uri.path == '/v2/sync-capture-manifest') {
+            request.response.write('{"manifest":"synthetic"}');
+            await request.response.close();
+            return;
+          }
+          final query = request.uri.queryParameters;
+          final pair = (query['recording_session_id'], query['conversation_id']);
+          attempts.add(pair);
+          final index = pairs.indexWhere((p) => p == pair);
+          if (request.method != 'POST' ||
+              request.uri.path != '/v2/sync-local-files' ||
+              index < 0 ||
+              !body.contains(audio[index]) ||
+              body.contains(audio[1 - index])) {
+            request.response.statusCode = 409;
+            request.response.write('{"detail":"session_mismatch"}');
+          } else {
+            if (index == 1 && deletion.endsWith('during')) {
+              posted.complete();
+              await release.future;
+            }
+            if (index == 1 && (deletion.endsWith('lost reply') || deletion == 'recovered job')) {
+              // Bytes reached the peer, but the phone never received the job id.
+              final socket = await request.response.detachSocket(writeHeaders: false);
+              socket.destroy();
+              return;
+            }
+            request.response.statusCode = 202;
+            request.response.write(job(index));
+          }
+          await request.response.close();
+        });
+        Future<Wal> boot() async {
+          sync = LocalWalSyncImpl(
+            _Listener(),
+            now: scheduler.clock.now,
+            periodic: scheduler.periodic,
+            freeDiskBytes: () async => 1 << 40,
+            uploadGate: SyncUploadGate(
+              limiter: SyncRateLimiter.instance,
+              uploader: uploadLocalFilesV2,
+              fairUseStatusLoader: () async => {'stage': 'none'},
+            ),
+          )..start();
+          await sync.walReady;
+          expect(sync.testWals, hasLength(2));
+          final row = sync.testWals.singleWhere((w) => w.conversationId == 'second');
+          expect((row.recordingSessionId, row.uploadSessionId), (source, 'second-session'));
+          return row;
+        }
+
+        var second = await boot();
+        final local = deletion.startsWith('file ');
+        Future<void> remove() async {
+          if (local) {
+            await sync.deleteWal(second);
+            return;
+          }
+          final id = second.conversationId!;
+          expect(await deleteConversationServer(id), isTrue);
+          await SharedPreferencesUtil().recordConfirmedConversationDelete(id);
+          expect(await SharedPreferencesUtil().evictCachedConversation(id), isTrue);
+        }
+
+        if (deletion.endsWith('before')) await remove();
+        final drain = sync.syncAll();
+        if (deletion.endsWith('during')) {
+          await posted.future.timeout(const Duration(seconds: 5));
+          await remove();
+          release.complete();
+        }
+        await drain;
+        if (deletion.endsWith('lost reply')) {
+          expect(second.jobId, isNull);
+          await remove();
+        }
+        final reopen = deletion == 'restart after lost reply';
+        if (reopen || deletion.endsWith('after restart')) {
+          await sync.stop();
+          await WalFileManager.resetIndexStoreForTesting();
+          await SharedPreferencesUtil.init();
+          scheduler = ManualScheduler(clock: scheduler.clock);
+          reloadWalUploadAttemptsForTesting();
+          second = await boot();
+          if (reopen) {
+            // The cache marker is gone. The mark on the row keeps the file from being sent or asked about.
+            expect(SharedPreferencesUtil().isConversationDeleteConfirmed('second'), isFalse);
+            expect(second.jobId, isNull);
+          } else {
+            expect(second.jobId, 'bp_part_1');
+            await remove();
+          }
+        }
+        if (deletion == 'recovered job') {
+          expect(second.jobId, isNull);
+          await sync.syncWal(wal: second);
+          expect(second.jobId, 'bp_part_1');
+          await sync.deleteWal(second);
+        }
+        final cancel = deletion == 'recovered job' || deletion == 'file after restart';
+        final card = !local && !cancel && deletion != 'none';
+        if (card) {
+          expect(SharedPreferencesUtil().isConversationDeleteConfirmed('first'), isFalse);
+          expect(isAutoUploadEligible(second), isFalse);
+          await sync.syncWal(wal: second);
+          await sync.syncAll();
+        }
+        expect(lookups, deletion == 'recovered job' ? ['second'] : isEmpty);
+        expect(deletes, [
+          if (card) '/v1/conversations/second?cascade=true',
+          if (cancel) '/v2/sync-local-files/bp_part_1',
+        ]);
+        expect(await PreferencesWalServerCancelStore().load(), isEmpty);
+        expect(attempts, unorderedEquals([pairs.first, if (!deletion.endsWith('before')) pairs.last]));
+        final first = sync.testWals.singleWhere((w) => w.conversationId == 'first');
+        expect((first.status, first.jobId), (WalStatus.uploaded, 'bp_part_0'));
+        expect(latin1.decode(await neighbor.readAsBytes()), audio.first);
+        final kept = !cancel && (!local || deletion == 'file during');
+        expect(await target.exists(), kept);
+        expect(sync.testWals.contains(second), kept);
+        if (kept) {
+          expect(latin1.decode(await target.readAsBytes()), audio.last);
+          if (deletion == 'before' || deletion.endsWith('lost reply')) {
+            expect((second.status, second.jobId), (WalStatus.synced, null));
+          } else {
+            expect((second.status, second.jobId), (WalStatus.uploaded, 'bp_part_1'));
+          }
+        }
+      });
+    }
+  }
+
+  for (final manual in [false, true]) {
+    final path = manual ? 'manual' : 'automatic';
+    test('a row reloaded before the split keeps its link to the next card: $path upload', () async {
+      await firstWindow();
+      tick();
+      capture(3, 4);
+      await sync.finalizeCurrentSession();
+      await reopen(recording: 'recording-1');
+      expect(sync.testWals.last.conversationId, isNull);
+      tick();
+      listen('second-session', 'second');
+      capture(7, 4);
+      await sync.stampConversationSnapshot(await cut(), 'second');
+      final rows = sync.testWals.toList();
+      expect([for (final w in rows) (w.uploadSessionId, w.conversationId)], [s1c1, s1c2, s2c2]);
+      final audio = [for (final w in rows) await audioOf(w)];
+
+      await reopen();
+      final posts = await peer({s1c1, s2c2});
+      await sendAll(manual: manual);
+      expect(posts.map((p) => p.pair), unorderedEquals([s1c1, s1c2, s2c2]));
+      for (final (i, pair) in [s1c1, s1c2, s2c2].indexed) {
+        final body = posts.singleWhere((p) => p.pair == pair).body;
+        expect([for (final a in audio) body.contains(a)], [for (var j = 0; j < 3; j++) j == i]);
+      }
+      // A refused file stays on the phone and is never given the other session afterwards.
+      for (var pass = 0; pass < 2; pass++) {
+        final refused = sync.testWals.singleWhere((w) => w.jobId == null);
+        expect((refused.uploadSessionId, refused.conversationId, refused.status),
+            ('recording-1', 'second', WalStatus.miss));
+        expect(await audioOf(refused), audio[1]);
+        nextDay();
+        await reopen();
+        posts.clear();
+        await sendAll(manual: manual);
+        expect(posts.map((p) => p.pair), [s1c2]);
+      }
+    });
+  }
+
+  test('a file refused before the split is never given the next session', () async {
+    await firstWindow();
+    await reopen(recording: 'recording-1');
+    final posts = await peer({s1c1});
+    tick();
+    capture(3, 4);
+    await sync.finalizeCurrentSession();
+    await sync.syncAll();
+    expect(posts.map((p) => p.pair), unorderedEquals([s1c1, ('recording-1', null)]));
+    final audio = await audioOf(sync.testWals.last);
+    listen('second-session', 'second');
+    await sync.stampConversationSnapshot(await cut(), 'second');
+    for (final restart in [false, true]) {
+      nextDay();
+      if (restart) await reopen();
+      posts.clear();
+      await sync.syncAll();
+      expect(posts.map((p) => p.pair), [s1c2]);
+      expect(await audioOf(sync.testWals.last), audio);
+    }
+  });
+
+  test('the next session event before the previous close leaves each card its own pair', () async {
+    await firstWindow(split: true);
+    tick();
+    capture(3, 3);
+    await sync.stampConversationSnapshot(await cut(), 'second');
+    expect([for (final w in sync.testWals) (w.uploadSessionId, w.conversationId)], [s1c1, s2c2]);
+    expect(sync.testWals.every(isAutoUploadEligible), isTrue);
+  });
+
+  test('a reconnect that repeats the pair keeps the files sealed before it', () async {
+    var connected = true;
+    await firstWindow(split: true, current: () => connected);
+    tick();
+    capture(3, 4);
+    connected = false;
+    capture(7, 4);
+    listen('second-session', 'second');
+    capture(11, 4);
+    await sync.stampConversationSnapshot(await cut(), 'second');
+    expect((sync.testWals.last.uploadSessionId, sync.testWals.last.conversationId), s2c2);
+  });
+
+  for (final removed in ['file', 'first card', 'second card', 'both cards', 'recording', 'account']) {
+    test('removed before upload, never sent after the cache is evicted and the app restarts: $removed', () async {
+      await splitCapture();
+      await sync.stampConversationSnapshot(await cut(), 'second');
+      final rows = sync.testWals.toList();
+      expect([for (final w in rows) (w.uploadSessionId, w.conversationId)], [s1c1, s2c2]);
+      switch (removed) {
+        case 'file':
+          await sync.deleteWal(rows.last);
+        case 'recording':
+          expect(await sync.discardRecording('recording-1'), 2);
+        case 'account':
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+              const MethodChannel('plugins.flutter.io/path_provider'), (_) async => tempDir.path);
+          expect(await sync.purgeAccountWals('owner-a'), 2);
+        default:
+          for (final card in [if (removed != 'second card') 'first', if (removed != 'first card') 'second']) {
+            await SharedPreferencesUtil().recordConfirmedConversationDelete(card);
+            expect(await SharedPreferencesUtil().evictCachedConversation(card), isTrue);
+          }
+      }
+      await reopen();
+      final posts = await peer({s1c1, s2c2});
+      for (final manual in [false, true]) {
+        await sendAll(manual: manual);
+      }
+      expect(posts.map((p) => p.pair), [
+        if (removed == 'file' || removed == 'second card') s1c1,
+        if (removed == 'first card') s2c2,
+      ]);
+    });
+  }
+
+  // Two hours through the real seal timers with three splits. Each split lists when the previous card
+  // closes and when Listen names the next one (null: never), in tenths of a second. [expected] counts
+  // the files of the first card, those sent with their own later pair, and those left on the old path.
+  for (final (name, cards, expected) in [
+    ('event 0.2 s after close', [(18673, 18675), (37604, 37606), (56009, 56011)], (187, 533, 3)),
+    ('event 3 s before close', [(18673, 18643), (37604, 37574), (56009, 55979)], (187, 532, 4)),
+    ('event 90 s late, then never', [(18673, 18675), (37604, 38504), (56009, null)], (187, 365, 171)),
+  ]) {
+    test('two hours, three splits: $name', () async {
+      const names = ['first', 'second', 'third', 'fourth'];
+      const sessions = ['recording-1', 'second-session', 'third-session', 'fourth-session'];
+      const tenths = 72000, perTenth = 10;
+      final stops = {
+        for (var t = 10; t <= tenths; t += 10) t,
+        for (final (close, event) in cards) ...[close, if (event != null) event],
+      }.toList()
+        ..sort();
+      var card = 0, from = 0;
+      listen(sessions[0], names[0]);
+      for (final to in stops) {
+        for (var i = from * perTenth; i < to * perTenth; i++) {
+          final bytes = [i & 0xFF, i >> 8 & 0xFF, i >> 16];
+          sync.onFrameCaptured(WalFrame(payload: bytes, syncKey: FrameSyncKey(bytes)), captureRoot: 'capture-root');
+        }
+        scheduler.elapse(Duration(milliseconds: (to - from) * 100));
+        if (scheduler.hasInFlightIo) await scheduler.waitForCallbackIo();
+        for (final (i, (close, event)) in cards.indexed) {
+          if (event == to) listen(sessions[i + 1], names[i + 1]);
+          if (close == to) await sync.stampConversationSnapshot(await cut(), names[card++]);
+        }
+        from = to;
+      }
+      await sync.stampConversationSnapshot(await cut(), names[card]);
+
+      List<int> framesIn(List<int> bytes) => [
+            for (var i = 0; i < bytes.length; i += 7) bytes[i + 4] | bytes[i + 5] << 8 | bytes[i + 6] << 16,
+          ];
+      await reopen();
+      final rows = sync.testWals.toList();
+      final files = {
+        for (final w in rows) w: await File((await Wal.getFilePath(w.filePath))!).readAsBytes(),
+      };
+      expect(files.values.expand(framesIn).toList()..sort(), [for (var i = 0; i < tenths * perTenth; i++) i],
+          reason: 'every frame saved exactly once');
+
+      final posts = await peer({for (var i = 0; i < 4; i++) (sessions[i], names[i])});
+      // Two pieces that start in the same second share a row id, so the second one goes in the next pass.
+      await sync.syncAll();
+      await sync.syncAll();
+      final sent = <Wal>[];
+      for (final post in posts) {
+        for (final w in rows.where((w) => post.body.contains(w.filePath!.split('/').last))) {
+          expect(post.pair, (w.uploadSessionId, w.conversationId));
+          expect(post.body.contains(latin1.decode(files[w]!)), isTrue);
+          if (post.taken) sent.add(w);
+        }
+      }
+      final waiting = rows.where((w) => w.jobId == null).toList();
+      expect(sent.toSet().length, sent.length, reason: 'no file accepted twice');
+      expect({...waiting, ...sent}, rows.toSet());
+      for (final w in rows) {
+        expect(await File((await Wal.getFilePath(w.filePath))!).readAsBytes(), files[w]);
+      }
+      int count(bool Function(Wal) test) => rows.where(test).length;
+      final first = count((w) => w.conversationId == 'first');
+      final paired = count((w) => w.uploadSessionId != 'recording-1');
+      final old = count((w) => w.uploadSessionId == 'recording-1' && w.conversationId != 'first');
+      expect((first, paired, old), expected);
+      expect(waiting, hasLength(old));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+  }
+
+  test('a close for another card cannot inherit the only observed session', () async {
+    listen('recording-1', 'first');
+    capture(0, 2);
+    await sync.stampConversationSnapshot(await cut(), 'second');
+    final row = (await WalFileManager.loadIndexedWals()).single;
+    expect((row.uploadSessionId, row.conversationId), s1c2);
+  });
+
+  test('a new session contradicting the previous card is not a split proof', () async {
+    await firstWindow();
+    listen('second-session', 'first');
+    capture(3, 2);
+    await sync.stampConversationSnapshot(await cut(), 'first');
+    expect((sync.testWals.last.uploadSessionId, sync.testWals.last.conversationId), s1c1);
+  });
+
+  for (final scenario in ['missing', 'cross-start', 'cross-end', 'stale', 'wrong-card', 'other-root', 'conflict']) {
+    test('an unproven file goes out as before, with the capture session and its card: $scenario', () async {
+      var current = true;
+      final early = !['missing', 'cross-start'].contains(scenario);
+      await firstWindow(split: early, current: () => current);
+      if (scenario == 'cross-start') {
+        capture(3, 1);
+        listen('second-session', 'second');
+      }
+      capture(4, 2, root: scenario == 'other-root' ? 'foreign-root' : 'capture-root');
+      if (scenario == 'cross-end') {
+        listen('second-session', 'second', open: false);
+        capture(6, 1);
+      }
+      if (scenario == 'stale') current = false;
+      if (scenario == 'conflict') listen('contradiction', 'second');
+      final snapshot = await cut();
+      final wal = sync.testWals.last;
+      final card = scenario == 'wrong-card' ? 'other' : 'second';
+      final ordinary = wal.toJson()..['conversation_id'] = card;
+      await sync.stampConversationSnapshot(snapshot, card);
+      expect(jsonEncode(wal.toJson()), jsonEncode(ordinary));
+      final stored = (await WalFileManager.loadIndexedWals()).last;
+      expect((stored.uploadSessionId, stored.conversationId, stored.holdForUser), ('recording-1', card, false));
+      expect(stored.toJson().containsKey('source_recording_session_id'), isFalse);
+      expect(isAutoUploadEligible(stored), isTrue);
+    });
+  }
+
+  for (final manual in [false, true]) {
+    test('a refused unproven file stays on the phone until removed: ${manual ? 'manual' : 'automatic'} upload',
+        () async {
+      await firstWindow();
+      tick();
+      capture(3, 4);
+      await sync.stampConversationSnapshot(await cut(), 'second');
+      await reopen();
+      final posts = await peer({s1c1});
+      final row = sync.testWals.last;
+      final file = File((await Wal.getFilePath(row.filePath))!);
+      final bytes = await file.readAsBytes();
+      await sendAll(manual: manual);
+      expect(posts.map((p) => (p.pair, p.taken)), unorderedEquals([(s1c1, true), (s1c2, false)]));
+      expect((row.status, row.jobId, row.holdForUser), (WalStatus.miss, null, false));
+      expect(await file.readAsBytes(), bytes);
+      posts.clear();
+      await sync.deleteWal(row);
+      expect(await file.exists(), isFalse);
+      await reopen();
+      await sendAll(manual: manual);
+      expect(posts, isEmpty);
+      expect(sync.testWals.single.conversationId, 'first');
+    });
+  }
+
+  test('repeated original event keeps the ordinary unsplit metadata byte-for-byte', () async {
+    await firstWindow();
+    listen('recording-1', 'first');
+    capture(3, 2);
+    final snapshot = await cut();
+    final wal = sync.testWals.last;
+    final expected = wal.toJson()..['conversation_id'] = 'first';
+    await sync.stampConversationSnapshot(snapshot, 'first');
+    expect(utf8.encode(jsonEncode(wal.toJson())), utf8.encode(jsonEncode(expected)));
+    expect(wal.uploadSessionId, 'recording-1');
+  });
+
+  test('a failed pair write blocks both upload paths until the identical cut is durable', () async {
+    await firstWindow(split: true);
+    capture(3, 2);
+    final snapshot = await cut();
+    final wal = sync.testWals.last;
+    failuresRemaining = 1;
+    await expectLater(sync.stampConversationSnapshot(snapshot, 'second'), throwsA(isA<FileSystemException>()));
+    expect(wal.awaitingSplitSave, isTrue);
+    expect(isAutoUploadEligible(wal), isFalse);
+    expect((await WalFileManager.loadIndexedWals()).last.conversationId, isNull);
+    await sync.stampConversationSnapshot(snapshot, 'second');
+    expect(wal.awaitingSplitSave, isFalse);
+    expect((await WalFileManager.loadIndexedWals()).last.uploadSessionId, 'second-session');
+  });
+
+  test('a dispatched file cannot be regrouped when its outcome is unknown', () async {
+    await firstWindow(split: true);
+    capture(3, 2);
+    final snapshot = await cut();
+    final waiting = sync.testWals.last..noteUploadStarted();
+    final ordinary = waiting.toJson()..['conversation_id'] = 'second';
+    await sync.stampConversationSnapshot(snapshot, 'second');
+    expect(jsonEncode(waiting.toJson()), jsonEncode(ordinary));
   });
 
   test('retrying a failed close keeps its exact audio, including after a second failure', () async {

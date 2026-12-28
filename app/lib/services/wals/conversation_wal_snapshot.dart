@@ -11,6 +11,84 @@ bool _uploadTargetDeleted(Wal wal) =>
         wal.ownerUid == SharedPreferencesUtil().uid &&
         SharedPreferencesUtil().isConversationDeleteConfirmed(wal.conversationId!));
 
+/// A frame's place in its capture. The epoch grows whenever the source restarts its frame count.
+typedef _FramePosition = (int epoch, int frame);
+
+bool _reaches(_FramePosition a, _FramePosition b) => a.$1 > b.$1 || (a.$1 == b.$1 && a.$2 >= b.$2);
+
+/// The pair one in-progress event named and the capture frames received while it held.
+class _ListenInterval {
+  _ListenInterval(ConversationSessionEvent event, this.root, this.start, this.current)
+      : session = event.clientSessionId,
+        conversation = event.recordingId;
+  final String session, conversation, root;
+  final _FramePosition start;
+  _FramePosition? end;
+
+  /// Whether the connection that named this pair is still live. A closed pair no longer needs it.
+  bool Function() current;
+  bool conflicting = false;
+
+  bool names(ConversationSessionEvent event) => session == event.clientSessionId && conversation == event.recordingId;
+
+  bool covers(Wal wal) {
+    final epoch = wal.sourceClockEpoch, first = wal.sourceFrameStart, until = end;
+    return !conflicting &&
+        wal.captureRoot == root &&
+        epoch != null &&
+        first != null &&
+        wal.totalFrames > 0 &&
+        _reaches((epoch, first), start) &&
+        (until == null || _reaches(until, (epoch, first + wal.totalFrames)));
+  }
+}
+
+extension ListenSessionPairs on LocalWalSyncImpl {
+  /// Listen may open a new server session on the same client capture. The next pair can be named
+  /// before or after the previous card closes, so each pair keeps its own frames.
+  void observeListenSession(ConversationSessionEvent event,
+      {required String owner, required String capture, required String root, required bool Function() current}) {
+    if (capture != _activeRecordingSessionId ||
+        owner != _recordingOwner ||
+        owner != _currentWalOwnerUid() ||
+        owner.isEmpty ||
+        owner == 'legacy' ||
+        !current()) {
+      return;
+    }
+    // A delayed notification never covers already buffered frames.
+    final now = root == _captureEvidenceRoot ? (_sourceClockEpoch, _nextSourceFramePosition) : (0, 0);
+    if (!event.inProgress) {
+      for (final pair in _listenIntervals.where((pair) => pair.root == root && pair.names(event))) {
+        pair.end ??= now;
+      }
+      return;
+    }
+    final open = _listenIntervals.where((pair) => pair.end == null).firstOrNull;
+    if (open != null) {
+      // A reconnect repeats the pair it resumed.
+      if (open.root == root && open.names(event)) {
+        open.current = current;
+        return;
+      }
+      if (open.root == root && open.current()) {
+        open.end = now;
+      } else {
+        _listenIntervals.remove(open);
+      }
+    }
+    // Contradictory bindings cannot be resolved by choosing the last message.
+    if (_listenIntervals.any((pair) =>
+        !pair.names(event) && (pair.session == event.clientSessionId || pair.conversation == event.recordingId))) {
+      for (final pair in _listenIntervals) {
+        pair.conflicting = true;
+      }
+      return;
+    }
+    _listenIntervals.add(_ListenInterval(event, root, now, current));
+  }
+}
+
 class _ConversationWalReservations {
   final _owners = Expando<Object>('conversationWalReservations');
   final failed = <_CloseKey, List<ConversationWalSnapshot>>{};
@@ -37,6 +115,7 @@ class ConversationWalSnapshot {
   final String? _recordingSessionId;
   final Object _reservation;
   final Map<Wal, String?> _walRecordings;
+  final List<_ListenInterval> _pairs;
   String? _linkAwaitingSave;
 
   ConversationWalSnapshot._(
@@ -46,6 +125,7 @@ class ConversationWalSnapshot {
     this._recordingSessionId,
     this._reservation,
     this._walRecordings,
+    this._pairs,
   );
 }
 
@@ -78,7 +158,13 @@ extension _ConversationWalSnapshots on LocalWalSyncImpl {
       _conversationWalReservations[wal] = reservation;
       recordings[wal] = walRecording;
     }
-    final snapshot = ConversationWalSnapshot._(this, generation, owner, recording, reservation, recordings);
+    final live = recording != null && recording == _activeRecordingSessionId && owner == _recordingOwner;
+    final pairs = [
+      if (live)
+        for (final pair in _listenIntervals)
+          if (pair.end != null || pair.current()) pair,
+    ];
+    final snapshot = ConversationWalSnapshot._(this, generation, owner, recording, reservation, recordings, pairs);
 
     return _persistConversationCut(key, snapshot);
   }
@@ -130,7 +216,17 @@ extension _ConversationWalSnapshots on LocalWalSyncImpl {
         // session rolls while the server is producing the conversation ID.
         final recording = wal.recordingSessionId;
         if (recording != null && recording.isNotEmpty && recording != snapshot._recordingSessionId) continue;
-        wal.conversationId = conversationId;
+        final session = snapshot._pairs
+            .where((pair) => pair.conversation == conversationId && pair.covers(wal))
+            .firstOrNull
+            ?.session;
+        // Without proof of another pair the file keeps its capture session and the server decides.
+        if (recording == null ||
+            session == null ||
+            session == recording ||
+            !wal.bindSplitUpload(conversationId, session)) {
+          wal.conversationId = conversationId;
+        }
         if (_uploadTargetDeleted(wal)) _markCardDeleted(wal);
         stamped++;
       }
