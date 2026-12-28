@@ -16,6 +16,7 @@ from models.product_memory import (
     ProcessingState,
 )
 
+from tests.unit.test_fsr_wq7_canonical_statuses import CountingStore
 from tests.unit.test_memory_service_parity import (
     _load_memory_service,
     _purge_stub_memory_modules,
@@ -1993,7 +1994,7 @@ def test_default_search_preserves_empty_history_merge_order(service_mod, monkeyp
 
 def test_search_deduplicates_canonical_and_historical_candidates(service_mod, monkeypatch):
     monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")
-    db = _Db()
+    db = CountingStore()
     service = service_mod.MemoryService(db_client=db)
     service._canonical.search = MagicMock(
         return_value=[service_mod.MemorySearchMatch(_memory(service_mod, "same", content="canonical"), 0.9)]
@@ -2013,7 +2014,7 @@ def test_search_deduplicates_canonical_and_historical_candidates(service_mod, mo
 
 def test_search_batches_historical_suppression_lookups(service_mod, monkeypatch):
     monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")
-    db = _BatchStatusDb()
+    db = CountingStore()
     service = service_mod.MemoryService(db_client=db)
     service._canonical.search = MagicMock(return_value=[])
     service.history.search = MagicMock(
@@ -2026,16 +2027,16 @@ def test_search_batches_historical_suppression_lookups(service_mod, monkeypatch)
     result = service.search("uid-test", "query", limit=10)
 
     assert [match.memory.id for match in result] == ["legacy-a", "legacy-b"]
-    assert db.get_all_calls[0] == [
+    assert db.queries[0][1][:2] == [
         "users/uid-test/memory_items/legacy-a",
         "users/uid-test/memory_items/legacy-b",
     ]
-    assert all("memory_historical_overrides" not in path for path in db.get_all_calls[0])
+    assert len(db.get_all_calls) == 1 and len(db.get_all_calls[0]) == 4
 
 
 def test_search_applies_result_filter_before_final_limit(service_mod, monkeypatch):
     monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")
-    service = service_mod.MemoryService(db_client=_Db())
+    service = service_mod.MemoryService(db_client=CountingStore())
     service._canonical.search = MagicMock(
         return_value=[service_mod.MemorySearchMatch(_memory(service_mod, "ledger-document"), 0.5)]
     )

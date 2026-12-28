@@ -318,7 +318,7 @@ def test_search_mcp_ranks_canonical_and_historical_hits_by_one_cosine_scale(serv
     historical = MemoryDB(**_sample_memory_dict("hist-home") | {"content": "David is currently based in New York City"})
     service = service_mod.MemoryService(db_client=_FirestoreFake())
     service.history.search = MagicMock(return_value=[service_mod.MemorySearchMatch(memory=historical, score=0.6017)])
-    service.canonical_statuses = MagicMock(return_value={})
+    service._canonical_statuses_by_query = MagicMock(return_value={})
     with patch.object(service_mod, "search_canonical_memories", side_effect=canonical_search):
         rows = service.search_mcp("uid-test", "where David lives", limit=5, project_fields=lambda _memory: {})
         assert canonical_calls[-1]["similarity_ranked"] is True
