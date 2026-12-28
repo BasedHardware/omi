@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from config.record_audio import record_identity
+from config.sync_owner_cancel import owner_cancelled
 from database.sync_ledger import batch_ledger_owes_held_units
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
 from tests.unit.test_sync_owner_cancel import (
@@ -131,9 +132,25 @@ def test_a_request_the_app_may_have_sent_by_itself_stops_the_upload_and_erases_n
     assert store.rows['jobs', 'b']['audio_uri'] == 'gs://synthetic/b'
     hold = store.rows['allowance_holds', owner_key(OWNER)]
     assert (hold['held_count'], hold['active']) == (0, False)
+    # The phone has its answer. The next one ends the request, or it would ask for ever.
     before = deepcopy(store.rows)
-    assert cancel(store, eraser, now=500.0) == result and store.rows == before
+    again = cancel(store, eraser, now=500.0)
+    assert (again.outcome, again.conversation_ids) == (Outcome.ALREADY_PROCESSED, result.conversation_ids)
+    assert store.rows == before
     assert (eraser.deleted_uris, eraser.archive_calls, eraser.settled) == ([], [], [])
+
+
+def test_an_upload_the_app_may_have_dropped_keeps_its_originals_when_its_rows_are_gone():
+    store = MemoryStore()
+    admit(store, ['a', 'b'])
+    store.rows['intakes', JOB].update(raw_capture_paths=[path_of(T), path_of(T + 60)], total_files=2)
+    allowance_held(store)
+    eraser = FakeEraser(store)
+    assert accepted(cancel(store, eraser)) and poll(store)['status'] == 'failed'
+    for segment in 'ab':
+        del store.rows['jobs', segment]
+    assert cancel(store, eraser, now=9e6).outcome is Outcome.ALREADY_PROCESSED
+    assert eraser.archive_calls == []
 
 
 def test_a_request_the_app_may_have_sent_waits_for_a_running_piece():
@@ -143,6 +160,17 @@ def test_a_request_the_app_may_have_sent_waits_for_a_running_piece():
     assert cancel(store).outcome is Outcome.IN_PROGRESS
     publish(store, 'c', None, disposition='superseded')
     assert cancel(store, now=200.0).outcome is Outcome.ALREADY_PROCESSED
+
+
+def test_a_request_the_app_may_have_sent_stays_open_while_a_piece_runs():
+    store = MemoryStore()
+    admit(store, ['a', 'b'])
+    allowance_held(store)
+    store.rows['jobs', 'a'].update(state='leased', token='worker', lease_until=220.0)
+    assert accepted(cancel(store)) and accepted(cancel(store, now=150.0))
+    publish(store, 'a', None, disposition='superseded')
+    result = cancel(store, now=400.0)
+    assert (result.outcome, result.conversation_ids) == (Outcome.ALREADY_PROCESSED, ())
 
 
 def test_a_released_allowance_hold_still_counts_as_perhaps_the_app():
@@ -216,11 +244,39 @@ def test_a_running_piece_records_the_request_and_never_answers_already_processed
     assert eraser.archive_calls == []  # no recorded original paths: nothing says which ones are only theirs
 
 
+@pytest.mark.parametrize('why', ['a piece runs', 'erasure failed', 'legal hold'])
+def test_with_several_originals_nothing_is_sent_again_before_they_are_erased(why):
+    """The same file gets the same original, so a later erasure would take the one of the new upload."""
+    store = MemoryStore()
+    admit(store, ['a', 'b'])
+    store.rows['intakes', JOB].update(raw_capture_paths=[path_of(T), path_of(T + 60)], total_files=2)
+    if why == 'a piece runs':
+        store.rows['jobs', 'b'].update(state='leased', token='worker', lease_until=220.0)
+    eraser = FakeEraser(store, fail_archives=1 if why == 'erasure failed' else 0)
+    assert cancel(store, eraser, erase=why != 'legal hold').outcome is Outcome.IN_PROGRESS
+    assert owner_cancelled(ledger_of(store))
+    assert (poll(store)['status'], poll(store)['reason_code']) == ('processing', 'batch_unit_held')
+    assert eraser.archive_calls == []
+    if why == 'a piece runs':
+        publish(store, 'b', None, disposition='superseded')
+    result = cancel(store, eraser, now=400.0)
+    assert (result.outcome, result.erasure) == (Outcome.CANCELLED, 'complete')
+    assert eraser.archive_calls == [(OWNER, JOB)]
+    assert (poll(store)['status'], poll(store)['reason_code']) == ('failed', owner_cancel.REASON_CODE)
+
+
+def test_an_older_upload_without_a_list_of_originals_may_have_several():
+    store = MemoryStore()
+    admit(store, ['a', 'b'])
+    store.rows['intakes', JOB]['total_files'] = 2
+    assert cancel(store, FakeEraser(store, fail_archives=1)).outcome is Outcome.IN_PROGRESS
+
+
 def test_a_running_piece_alone_ends_as_a_plain_cancellation():
     store = MemoryStore()
     admit(store, ['a'])
     store.rows['jobs', 'a'].update(state='leased', token='worker', lease_until=220.0)
-    store.rows['intakes', JOB]['total_files'] = 2
+    store.rows['intakes', JOB].update(raw_capture_paths=[], total_files=2)
     eraser = FakeEraser(store)
     assert accepted(cancel(store, eraser))
     # Another recording of the upload was not deleted: the phone gets it back at once and sends it again.

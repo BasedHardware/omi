@@ -560,7 +560,7 @@ def test_coalesced_and_record_handoff_uploads_are_not_cancellable():
 def test_a_go_handle_is_not_cancellable_instead_of_unknown():
     """``not_found`` would settle the phone's request without a word to the owner."""
     store = MemoryStore()
-    assert cancel(store, job_id='bp_go_' + 'a' * 64).outcome is Outcome.NOT_CANCELLABLE
+    assert cancel(store, job_id='bp_go_' + 'a' * 64).outcome is Outcome.IN_PROGRESS
     assert store.rows == {}
 
 

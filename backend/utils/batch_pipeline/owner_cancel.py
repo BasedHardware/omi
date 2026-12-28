@@ -21,7 +21,9 @@
 
 While no text of the upload is in a conversation, the recorded request already guarantees that
 none will be: the answer is ``cancelled``, with ``erasure`` pending until a running unit has
-finished and everything is erased.
+finished and everything is erased. After ``cancelled`` the phone sends the upload's other
+recordings again, and the same file gets the same original. So an upload with several originals
+answers ``in_progress`` until they are erased, or the erasure would take one that is in use again.
 
 Text that is already in a conversation is never touched here. The answer is ``in_progress``
 until nothing runs and everything else is erased, then ``already_processed`` with the
@@ -31,7 +33,8 @@ that at once and is not changed.
 Only the fence runs, and nothing is erased, in two cases. Under a legal hold (``erase=False``)
 the next request after the hold finishes the erasure. And when a unit has waited for the
 monthly allowance: the app cancels such uploads by itself once the phone has transcribed them,
-and its request looks the same as the owner's.
+and its request looks the same as the owner's. The next request ends as ``already_processed``,
+because nothing is left to do for it.
 """
 
 from collections import Counter
@@ -343,7 +346,7 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
     running: list[dict] = []
     spans: dict[str, tuple[float, float]] = {}
     textless: set[str] = set()
-    maybe_app = assigned = False
+    maybe_app, assigned = intake.get('owner_cancel_kept') is True, False
     for segment_id in segments:
         job, entry = tx.get('jobs', segment_id), tx.get('results', segment_id)
         if job and job.get('owner_id') != uid:
@@ -368,7 +371,10 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
         # A unit that was settled without text has none to stop; only an erasure would touch it.
         fence = [job for job in fence if job['segment_id'] not in textless]
     shared = bool(running or published)
-    in_conversation = bool(published) or assigned
+    # After ``cancelled`` the phone sends the upload's other recordings again, and the same file gets the
+    # same original: erase before that answer. Rows without the list of originals may have some.
+    several = intake.get('total_files', 0) > 1 and intake.get('raw_capture_paths') != []
+    settle_first = bool(published) or assigned or (several and not maybe_app)
     removed: dict[str, str | None] = {}
     holds: dict[str, int] = {}
     for job in fence:
@@ -401,11 +407,13 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
         intake.pop('expires_at', None)
         if paths:  # Erasure removes the rows that say where each unit was; a later call still needs it.
             intake['owner_cancel_spans'] = {segment_id: list(span) for segment_id, span in spans.items()}
-    if not requested or bool(intake.get('owner_cancel_shared')) is not in_conversation:
+    marks = {'owner_cancel_shared': settle_first, 'owner_cancel_kept': maybe_app}
+    if not requested or any(bool(intake.get(name)) is not value for name, value in marks.items()):
         intake['owner_cancelled_at'] = intake.get('owner_cancelled_at') or now
-        intake['owner_cancel_shared'] = True
-        if not in_conversation:
-            intake.pop('owner_cancel_shared')
+        for name, value in marks.items():
+            intake.pop(name, None)
+            if value:
+                intake[name] = True
         tx.put('intakes', job_id, intake)
     status = ledger.get('status') if shared else LEDGER_STATUS
     if ledger and (not requested or ledger.get('status') != status):
@@ -415,11 +423,13 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
         updated = datetime.fromtimestamp(now, timezone.utc)
         mark = {OWNER_CANCEL_REQUESTED_FIELD: intake['owner_cancelled_at']} if shared else {}
         tx.put('content', ledger_key, {**ledger, **mark, 'status': status, 'updated_at': updated})
-    result = (
-        CancelResult(Outcome.IN_PROGRESS, archive_paths=paths)
-        if in_conversation
-        else CancelResult(Outcome.CANCELLED, erasure='pending', archive_paths=paths)
-    )
+    if settle_first:
+        result = CancelResult(Outcome.IN_PROGRESS, archive_paths=paths)
+    elif requested and maybe_app and not running:
+        # The phone had ``cancelled`` for the first request. ``pending`` would have it ask for ever.
+        result = CancelResult(Outcome.ALREADY_PROCESSED)
+    else:
+        result = CancelResult(Outcome.CANCELLED, erasure='pending', archive_paths=paths)
     busy = {job['segment_id'] for job in running}
     recorded = {segment_id: tuple(span) for segment_id, span in (intake.get('owner_cancel_spans') or {}).items()}
     # A native recording's later units commit only past an earlier sibling whose row still says it stopped.
@@ -508,7 +518,7 @@ def cancel_owner_upload(
     if job_id.startswith(WAL_HANDOFF_PREFIX):
         return CancelResult(Outcome.NOT_CANCELLABLE)  # live-record handoff: its conversation already exists
     if job_id.startswith(GO_PREFIX):
-        return CancelResult(Outcome.NOT_CANCELLABLE)  # not ``not_found``: the phone tells the owner on this answer
+        return CancelResult(Outcome.IN_PROGRESS)  # not ``not_found``: the phone would drop its request
     now = time.time() if now is None else now
     if not _handle_shape_ok(job_id):
         from utils.sync import owner_cancel_legacy

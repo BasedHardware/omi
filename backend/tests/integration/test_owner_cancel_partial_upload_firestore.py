@@ -62,6 +62,7 @@ def upload(lane):
                 'content_id': batch.binding.content_id,
                 'segment_ids': list(batch.ids),
                 'total_files': files,
+                'raw_capture_paths': [],
                 'lane': 'fresh',
             }
         )

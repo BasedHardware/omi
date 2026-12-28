@@ -167,14 +167,21 @@ def _mark_erased(tx: Any, uid: str, job_id: str, content_id: str, now: float) ->
 def cancel_legacy_upload(
     uid: str, job_id: str, *, store: LegacyStore, eraser: LegacyEraser, now: float, erase: bool = True
 ) -> CancelResult:
-    """``erase=False`` stops at the fence: nothing transcribes, and the owner's next call erases."""
+    """``erase=False`` stops at the fence: nothing transcribes, and the owner's next call erases.
+
+    An upload with several originals answers ``cancelled`` only once they are erased, as in ``owner_cancel``.
+    """
     content_id = store.find_content(uid, job_id)
     if content_id is None:
         return CancelResult(Outcome.NOT_FOUND)
     result, hold_ids = store.run(lambda tx: _fence(tx, uid, job_id, content_id, now))
+    unfinished = CancelResult(Outcome.CANCELLED, erasure='pending')
+    if len(result.archive_paths) > 1:
+        unfinished = CancelResult(Outcome.IN_PROGRESS)
     if result.outcome is not Outcome.CANCELLED or result.erasure == 'complete' or not erase:
-        logger.info('event=sync_owner_cancel lane=legacy outcome=%s erasure=%s', result.outcome.value, result.erasure)
-        return result
+        answer = unfinished if result.erasure == 'pending' else result
+        logger.info('event=sync_owner_cancel lane=legacy outcome=%s erasure=%s', answer.outcome.value, answer.erasure)
+        return answer
     try:
         for hold_id in hold_ids:
             eraser.erase_hold(uid, hold_id)
@@ -182,10 +189,11 @@ def cancel_legacy_upload(
         store.run(lambda tx: _mark_erased(tx, uid, job_id, content_id, now))
     except Exception as error:  # The fence holds; the owner's next call resumes erasure.
         logger.warning(
-            'event=sync_owner_cancel lane=legacy outcome=cancelled erasure=pending exception_type=%s',
+            'event=sync_owner_cancel lane=legacy outcome=%s erasure=pending exception_type=%s',
+            unfinished.outcome.value,
             type(error).__name__,
         )
-        return CancelResult(Outcome.CANCELLED, erasure='pending')
+        return unfinished
     logger.info('event=sync_owner_cancel lane=legacy outcome=cancelled erasure=complete holds=%d', len(hold_ids))
     return CancelResult(Outcome.CANCELLED, erasure='complete')
 

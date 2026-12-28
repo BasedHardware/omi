@@ -80,15 +80,15 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
     unknown and legacy handles share the ``not_found`` answer. The request is recorded even when only part of
     the upload can be erased now. ``cancelled`` means that no text of the upload is in a conversation and none
     will be; ``erasure`` is ``pending`` until its server copy is gone (ask again later). While some text is in a
-    conversation and the rest is not settled yet, the answer is 409 ``sync_job_processing`` (retry later).
-    ``already_processed`` means that every other piece is stopped; a completed upload answers it at once and is
-    not changed.
+    conversation, or the upload has several stored originals, and the rest is not settled yet, the answer is 409
+    ``sync_job_processing`` (retry later). ``already_processed`` means that every other piece is stopped and there
+    is nothing to ask again; a completed upload answers it at once and is not changed.
     Transcripts already in a conversation are never deleted here and are named by their conversations, and
     original audio that may belong to one stays with it. Coalesced uploads and live handoffs answer
     409 ``sync_job_not_cancellable`` and nothing is recorded. A ``bp_go_`` handle always answers 409
     ``sync_job_processing``, and nothing is recorded either.
     Erasure runs under the account destructive-operation gate. Where the account's data may not be erased, the
-    request is still recorded and the upload stopped; the answer is the same ``cancelled`` / ``pending``.
+    request is still recorded and the upload stopped; the answers are those of an unfinished erasure.
     """
     if not admit_sync_job_poll(uid):
         raise HTTPException(

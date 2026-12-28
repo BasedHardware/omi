@@ -223,6 +223,19 @@ def test_erasure_failure_keeps_earlier_archive_reachable_past_receipt_ttl():
     assert ledger['expires_at'] == datetime.fromtimestamp(retry_at, timezone.utc) + timedelta(days=45)
 
 
+@pytest.mark.parametrize('hold_active', [False, True])
+def test_with_several_originals_nothing_is_sent_again_before_they_are_erased(hold_active):
+    store = MemoryLegacyStore()
+    held_upload(store, raw_capture_paths=[f'raw-mobile-batch/{OWNER}/{name}/x.bin' for name in 'ab'])
+    eraser = FakeLegacyEraser(store, fail_holds=0 if hold_active else 1)
+    assert cancel(store, eraser, erase=not hold_active).outcome is Outcome.IN_PROGRESS
+    assert store.rows[('hold', OWNER, 'h1')]['state'] == cap_hold.OWNER_CANCELLED_STATE
+    assert eraser.archives == []
+    result = cancel(store, eraser, now=NOW + 300)
+    assert (result.outcome, result.erasure) == (Outcome.CANCELLED, 'complete')
+    assert eraser.archives == [(OWNER, JOB)]
+
+
 @pytest.mark.parametrize('mode', tuple(legacy_dark.LegacySyncMode))
 def test_cancelled_legacy_content_is_terminal_in_duplicate_admission(mode):
     from database import sync_ledger
