@@ -561,6 +561,7 @@ def test_uncertain_review_keeps_previous_count_and_age_after_a_bad_page(plane, b
     age = metrics.UNCERTAIN_AGE.labels('reviewed')._value
     clear = metrics.SESSION_AUDIO_PURGE_PASSES.labels('clear')._value
     errors = metrics.SESSION_AUDIO_PURGE_PASSES.labels('error')._value
+    limits = metrics.SESSION_AUDIO_PURGE_PASSES.labels('incomplete')._value
 
     def page():
         audio_purge.delete_linked_originals(
@@ -574,7 +575,7 @@ def test_uncertain_review_keeps_previous_count_and_age_after_a_bad_page(plane, b
     monkeypatch.setattr(audio_purge, '_REVIEW_FILES', 1)
     page()
     assert age.get() >= 40 * 86400
-    before = clear.get(), errors.get()
+    before = clear.get(), errors.get(), limits.get()
     with monkeypatch.context() as patch:
 
         def failed(*args, **kwargs):
@@ -589,7 +590,9 @@ def test_uncertain_review_keeps_previous_count_and_age_after_a_bad_page(plane, b
         page()
     page()
     assert count.get() == 3 and age.get() >= 40 * 86400
-    assert (clear.get(), errors.get()) == (before[0], before[1] + 2)
+    # A spent allowance is an incomplete review. Only a failed read is an error.
+    spent = 2 if fault == 'deadline' else 0
+    assert (clear.get(), errors.get(), limits.get()) == (before[0], before[1] + 2 - spent, before[2] + spent)
     for _ in range(3):
         page()
     assert count.get() == 3 and age.get() < 86400

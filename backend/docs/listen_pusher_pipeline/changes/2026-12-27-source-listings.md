@@ -17,7 +17,7 @@ Checks run hourly at first and then daily. An open merge, legal hold or uncertai
 obligation. The queue records the original time and latest outcome. The dispatcher checks up to five sources per pass
 separately from the ordinary queue. The purge leader publishes the oldest wait in seconds and a
 count of obligations older than 30 days, capped at 1,000. Any positive count for five minutes
-triggers a warning. The account wipe clears these rows through the owner registry.
+triggers a warning in the agent tier, which sends no message. The account wipe clears these rows through the owner registry.
 
 Update account wipes, purge consumers and the dispatcher before delete handlers. Earlier dispatchers and consumers
 ignore the separate source schedule and generation. Retain listing checks on existing audio jobs during

@@ -586,6 +586,7 @@ class StrictSourceQuery:
         'v3_recording_ids',
         'external_data.merge_metadata.source_conversation_ids',
         'external_data.merge_metadata.earlier_source_ids',
+        'external_data.merge_metadata.joined_source_ids',
     )
     mask = ['deleted', 'sync_merged_into', 'merge_job_id']
 
