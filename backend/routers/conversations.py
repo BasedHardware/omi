@@ -10,7 +10,6 @@ from utils.generated_compute import require_generated_compute, generated_compute
 import asyncio
 import base64
 import contextvars
-import hashlib
 import json
 import os
 import re
@@ -199,6 +198,7 @@ from utils.ignored_voice_markers import record_exclusion_markers, retire_exclusi
 from utils.speaker_learning_jobs import schedule_reprocessed_learning
 from utils.speech_profile_deletion import has_voice_samples_taught_from
 from utils.observability.speaker_edits import observe_edit
+from utils.observability.speaker_identification import speaker_assignment as _speaker_assignment
 from utils.other import endpoints as auth
 from utils.other.request_deadline import (
     REPROCESS_REQUEST_BUDGET_SECONDS,
@@ -437,14 +437,6 @@ def cut_view(uid: str, conversation_id: str, conversation: dict) -> dict | None:
     if card.view is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return card.view if card.cut else None
-
-
-def _speaker_assignment(segment: TranscriptSegment) -> str:
-    if segment.is_user:
-        return 'self'
-    if segment.person_id:
-        return f"person:{hashlib.sha256(str(segment.person_id).encode('utf-8')).hexdigest()[:16]}"
-    return 'unassigned'
 
 
 def _speaker_assignment_kind(assignment: str) -> str:
