@@ -121,6 +121,8 @@ type Request struct {
 	Job, ChunkKey, Reservation string
 	// FinalTry forbids another create even after a rate limit.
 	FinalTry bool
+	// ObserveUpload reports a completed HTTP write of reserved audio.
+	ObserveUpload func() `json:"-"`
 }
 
 // Transcript is the vendor-normalized result in memory.

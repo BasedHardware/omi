@@ -6,8 +6,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -24,56 +27,35 @@ const chunkBindingSQL = vendorBinding + ` FROM session_chunks c JOIN sessions s 
 const uploadBindingSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,capture_start_s,capture_end_s,metadata
  FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])` + vendorBinding + ` FROM c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1`
 
+// DeletionTiming covers the initial lookup only. A zero ReadStarted means no
+// document read ran. The final policy check has its own deadline.
+type DeletionTiming struct {
+	Query                     pg.QueryTiming
+	ReadStarted, ReadFinished time.Time
+	ReadFailed, OverBudget    bool
+}
+
 // CheckVendorDeletion resolves current bindings, including a card created after
 // the lease was granted. No SQL connection is held during the document read.
 // A handle asks only whether its whole upload is deleted, so a cut inside one
 // chunk is a no. That chunk still cannot be sent: its own check refuses it.
 func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, key session.IdempotencyKey, handle string) error {
+	return s.checkVendorDeletion(caller, a, key, handle, &DeletionTiming{})
+}
+
+func (s *Store) checkVendorDeletion(caller context.Context, a queue.Admitting, key session.IdempotencyKey, handle string, timing *DeletionTiming) error {
 	if err := a.Err(); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(caller, 350*time.Millisecond)
 	defer cancel()
-	query, arg := chunkBindingSQL, string(key)
-	if handle != "" {
-		query, arg = uploadBindingSQL, handle
-	}
-	rows, err := s.pool.Query(ctx, query, a.Tenant(), arg)
+	extra, err := s.deletionLookup(ctx, a, key, handle, timing)
+	// WithTimeout inherits a shorter caller deadline. An error alone does
+	// not tell us which budget, if any, was exhausted.
+	deadline, _ := ctx.Deadline()
+	parent, bounded := caller.Deadline()
+	timing.OverBudget = (!bounded || deadline.Before(parent)) && !clock.System{}.Now().Before(deadline)
 	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var ids []docstore.DeletionBinding
-	var fenced, extra bool
-	for rows.Next() {
-		var sid, cid, target string
-		var deleted bool
-		var binding docstore.DeletionBinding
-		if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted, &extra); err != nil {
-			return err
-		}
-		if deleted {
-			fenced = true
-			continue
-		}
-		binding.IDs, binding.Send = []string{sid, cid, target}, handle == ""
-		ids = append(ids, binding)
-	}
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	if len(ids) == 0 {
-		if fenced {
-			return session.ErrDeleted
-		}
-		if handle != "" {
-			// Purging just one chunk cancels the receipt. Only consult this bit
-			// when no session remains. A silent-only upload may have no session.
-			return s.checkCancelledReceipt(ctx, a.Tenant(), handle)
-		}
-		return session.ErrPrivacyPending
-	}
-	if err := s.checkDeletionBindings(ctx, a, ids, handle); err != nil {
 		return err
 	}
 	if extra && handle == "" {
@@ -84,11 +66,62 @@ func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, k
 	return nil
 }
 
-func (s *Store) checkDeletionBindings(ctx context.Context, a queue.Admitting, ids []docstore.DeletionBinding, handle string) error {
+func (s *Store) deletionLookup(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, handle string, timing *DeletionTiming) (bool, error) {
+	query, arg := chunkBindingSQL, string(key)
+	if handle != "" {
+		query, arg = uploadBindingSQL, handle
+	}
+	uid := a.Tenant()
+	var ids []docstore.DeletionBinding
+	var fenced, extra bool
+	measured, err := pg.MeasureQuery(ctx, s.pool, func(conn *pgxpool.Conn) error {
+		rows, err := conn.Query(ctx, query, uid, arg)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var sid, cid, target string
+			var deleted bool
+			var binding docstore.DeletionBinding
+			if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted, &extra); err != nil {
+				return err
+			}
+			if deleted {
+				fenced = true
+				continue
+			}
+			binding.IDs, binding.Send = []string{sid, cid, target}, handle == ""
+			ids = append(ids, binding)
+		}
+		return rows.Err()
+	})
+	timing.Query = measured
+	if err != nil {
+		return false, err
+	}
+	if len(ids) == 0 {
+		if fenced {
+			return false, session.ErrDeleted
+		}
+		if handle != "" {
+			// Purging just one chunk cancels the receipt. Only consult this bit
+			// when no session remains. A silent-only upload may have no session.
+			return false, s.checkCancelledReceipt(ctx, uid, handle)
+		}
+		return false, session.ErrPrivacyPending
+	}
+	return extra, s.checkDeletionBindings(ctx, a, ids, handle, timing)
+}
+
+func (s *Store) checkDeletionBindings(ctx context.Context, a queue.Admitting, ids []docstore.DeletionBinding, handle string, timing *DeletionTiming) error {
 	if s.ReadDeletion == nil {
 		return session.ErrPrivacyPending
 	}
+	clk := clock.System{}
+	timing.ReadStarted = clk.Now()
 	gone, err := s.ReadDeletion(ctx, a, ids)
+	timing.ReadFinished, timing.ReadFailed = clk.Now(), err != nil
 	if handle != "" && (errors.Is(err, docstore.ErrSpanOverlap) || errors.Is(err, docstore.ErrSpanUnknown)) {
 		return nil
 	}
@@ -188,7 +221,8 @@ func (s *Store) CheckSonioxPost(ctx context.Context, a queue.Admitting, key stri
 
 // CheckVendorSend classifies every refusal other than a deletion as pending.
 func (s *Store) CheckVendorSend(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, stage VendorStage) error {
-	err := s.CheckVendorDeletion(ctx, a, key, "")
+	var timing DeletionTiming
+	err := s.checkVendorDeletion(ctx, a, key, "", &timing)
 	outcome := "allow"
 	deleted := errors.Is(err, session.ErrDeleted)
 	switch {
@@ -206,7 +240,7 @@ func (s *Store) CheckVendorSend(ctx context.Context, a queue.Admitting, key sess
 		outcome = "unavailable"
 	}
 	if s.ObserveDeletion != nil {
-		s.ObserveDeletion(string(stage), outcome)
+		s.ObserveDeletion(stage, outcome, timing)
 	}
 	if err == nil && stage != AfterReply {
 		// Sound already sent cannot be called back. Before a send, it waits.

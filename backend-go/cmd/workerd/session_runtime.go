@@ -100,6 +100,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		PartsEnabled:       s.parts.admits,
 	}
 	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
+	registerDeletionMetrics(registry, &gpu, &privacy)
 	vendors := sessionVendors(s, registry, &gpu, sampler, logger, store)
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.AdmitPrepared,
 		ownerPending: func(ctx context.Context, uid string) (bool, error) {
@@ -170,7 +171,6 @@ func registerSamplers(registry *prometheus.Registry, store *sessionstore.Store, 
 }
 
 func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, sampler *leader, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
-	gpu.store.ObserveDeletion = newDeletionMetrics(registry)
 	gpu.store.ObserveServerText = newServerTextMetrics(registry)
 	var count429 map[session.Route]func()
 	if s.routeMetrics {
@@ -457,12 +457,6 @@ func (s *sessionRuntime) observeStep(phase string, err error) {
 		}
 		s.steps.WithLabelValues(phase, outcome).Inc()
 	}
-}
-
-func newDeletionMetrics(registry *prometheus.Registry) func(string, string) {
-	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_vendor_deletion_checks_total", Help: "Deletion checks by boundary and outcome, including discarded provider replies."}, []string{"stage", "outcome"})
-	registry.MustRegister(checks)
-	return func(stage, outcome string) { checks.WithLabelValues(stage, outcome).Inc() }
 }
 
 func newServerTextMetrics(registry *prometheus.Registry) func(string, string) {

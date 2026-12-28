@@ -32,6 +32,8 @@ type sessionGPU struct {
 	vendorSlots *prometheus.GaugeVec
 	slotSeconds *prometheus.CounterVec
 	routes      *routeCollector
+	countResend func()
+	countReread func()
 	// shutdownCall replaces defaultShutdownCall in tests.
 	shutdownCall time.Duration
 }

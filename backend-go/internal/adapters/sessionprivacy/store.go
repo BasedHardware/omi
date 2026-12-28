@@ -40,6 +40,8 @@ var purgeWaitSchema string
 // Store maintains session privacy projections and purge requests in Postgres.
 type Store struct {
 	pool *pgxpool.Pool
+	// ObservePublication measures the privacy query before publication.
+	ObservePublication func(pg.QueryTiming)
 	// DiscardProvisional retires a device witness or an unacknowledged named placeholder.
 	DiscardProvisional func(ctx context.Context, uid, id string, device bool) error
 }
