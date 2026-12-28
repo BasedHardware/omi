@@ -7428,7 +7428,7 @@ environments:
             LANGCHAIN_PROJECT:
               value: production
               category: integrations
-            LANGCHAIN_TRACING_V2: {value: 'true', category: rollout}
+            LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
             REDIS_DB_HOST:
               value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
             REDIS_DB_PORT:

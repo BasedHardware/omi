@@ -3019,7 +3019,7 @@ overlay:
           # Preserve the production recap job's existing LangSmith configuration.
           LANGCHAIN_ENDPOINT: {value: 'https://api.smith.langchain.com', category: integrations}
           LANGCHAIN_PROJECT: {value: 'production', category: integrations}
-          LANGCHAIN_TRACING_V2: {value: 'true', category: rollout}
+          LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
           PINECONE_INDEX_NAME:
             value: memories-backend
           REDIS_DB_HOST:
