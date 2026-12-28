@@ -44,7 +44,7 @@ func (s *Store) releaseReplayed(ctx context.Context, uid, period string) {
 // heldFitsSQL is true when some held audio is as short as the seconds left. Which one is the oldest that no
 // conversation has takes a read of Firestore, so this first spares that read when nothing could be released.
 // heldChunk is releaseHeldSQL's own condition, so a hold that ran out and waits for a worker to close it is in neither.
-const heldFitsSQL = `SELECT EXISTS (SELECT` + ownerCoverable + ` AND ` + heldChunk + ` AND c.capture_end_s-c.capture_start_s<=$2)`
+const heldFitsSQL = `SELECT EXISTS (SELECT` + ownerCoverable + ` AND ` + heldChunk + ` AND c.capture_end_s-c.capture_start_s<=$4)`
 
 // setAsideHeldSQL leaves alone what another release took up since it was compared.
 const setAsideHeldSQL = setAsideSQL + ` AND c.state='pending' AND ` + parkedChunk
@@ -56,7 +56,7 @@ func (s *Store) releaseFitting(ctx context.Context, a queue.Admitting, period st
 	uid := a.Tenant()
 	fits := false
 	err := s.withLeft(ctx, uid, period, func(tx pgx.Tx, left float64) error {
-		return tx.QueryRow(ctx, heldFitsSQL, uid, left).Scan(&fits)
+		return tx.QueryRow(ctx, heldFitsSQL, uid, s.locked.from, s.locked.until, left).Scan(&fits)
 	})
 	if err != nil || !fits {
 		return err

@@ -91,6 +91,16 @@ type ObjectRef struct {
 	Generation int64
 }
 
+// StagedCopy says what the bucket has of the staged audio a chunk names.
+type StagedCopy int
+
+// A stored copy goes by its age. A hold keeps one whatever its age.
+const (
+	NoCopy StagedCopy = iota
+	CopyStored
+	CopyHeld
+)
+
 // Chunk capture clocks are seconds since Unix epoch. SpeechSeconds and Result
 // are populated at settlement. Result uses the existing batch worker JSON.
 type Chunk struct {

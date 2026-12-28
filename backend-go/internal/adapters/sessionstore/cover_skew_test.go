@@ -151,7 +151,7 @@ func coverPageBlocks(t *testing.T, s *Store, after string) int {
 			Reads int `json:"Shared Read Blocks"`
 		}
 	}
-	err := s.pool.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+coverDueSQL, after, 50).Scan(&plan)
+	err := s.pool.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+coverDueSQL, after, s.locked.from, s.locked.until, 50).Scan(&plan)
 	if err != nil {
 		t.Fatal(err)
 	}

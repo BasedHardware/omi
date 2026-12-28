@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -30,6 +31,19 @@ const copyWritten = `CASE WHEN c.object_generation>1000000000000000
 const copyKept = copyWritten + `>statement_timestamp()-
   CASE WHEN statement_timestamp()<'2027-01-11 14:00:00+00'::timestamptz THEN interval '13 days 20 hours' ELSE interval '6 days 20 hours' END`
 
+// lockedUploads is when the copies were written that an operator locks in the bucket
+// for up to 60 days, because audio that waits for minutes had no other copy.
+type lockedUploads struct{ from, until time.Time }
+
+func lockedInDecember() lockedUploads {
+	return lockedUploads{time.Date(2026, 12, 23, 20, 45, 0, 0, time.UTC), time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)}
+}
+
+// copyMayBeLocked holds while a lock may still keep a chunk's stored copy past copyKept.
+// The row does not know, so only expiredCopies decides. Without the bounds in $2 and $3
+// each release would look up every copy that went by its age. It ends a day before the locks do.
+const copyMayBeLocked = `(` + copyWritten + `>=$2 AND ` + copyWritten + `<$3 AND ` + copyWritten + `>statement_timestamp()-interval '59 days')`
+
 // The expired fence keeps an expired chunk closed when its stored copy is about to be
 // deleted by age, when an owner privacy purge began after its upload, or once a
 // handback to Python could have finished. A sealed epoch is still Go's while one
@@ -38,16 +52,21 @@ const copyKept = copyWritten + `>statement_timestamp()-
 // is reused, later when a new upload replaced it. The bucket's 14-day rule returns
 // to 7 days on January 11 at 18:00 UTC (deploy/workerd/README.md). copyKept returns four
 // hours earlier, so nothing reopened is still waiting when the copies go.
-const expiredCopy = `(c.kind='external_upload' AND ` + copyKept + `
- AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid
-  AND p.generation<>COALESCE((c.metadata->>'privacy_generation')::bigint,0)))`
+const expiredCopy = `(c.kind='external_upload' AND ` + copyKept + ` AND ` + samePrivacy + `)`
+
+// coverCopy is expiredCopy for a covered release, which can also take a locked copy.
+const coverCopy = `(c.kind='external_upload' AND (` + copyKept + ` OR ` + copyMayBeLocked + `) AND ` + samePrivacy + `)`
+
+const samePrivacy = `NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid
+  AND p.generation<>COALESCE((c.metadata->>'privacy_generation')::bigint,0))`
 
 const drainedSeal = `NOT EXISTS (SELECT FROM session_chunks u WHERE u.uid=e.uid AND u.state IN ('pending','reserved')
  AND COALESCE((u.metadata->>'engine_epoch')::bigint,1)<=e.sealed_through)`
 
 const chunkEpoch = `COALESCE((c.metadata->>'engine_epoch')::bigint,1)`
-const expiredFence = `(` + expiredCopy + ` AND NOT EXISTS (SELECT FROM session_engine_seals e WHERE e.uid=c.uid
- AND e.sealed_through>=` + chunkEpoch + ` AND ` + drainedSeal + `))`
+const notHandedBack = `NOT EXISTS (SELECT FROM session_engine_seals e WHERE e.uid=c.uid
+ AND e.sealed_through>=` + chunkEpoch + ` AND ` + drainedSeal + `)`
+const expiredFence = `(` + expiredCopy + ` AND ` + notHandedBack + `)`
 
 const coverAccess = `NOT ` + byokChunk + ` AND ` + visibleSession + `
  AND NOT EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
@@ -56,18 +75,24 @@ const coverAccess = `NOT ` + byokChunk + ` AND ` + visibleSession + `
 const pendingCover = `(c.state='pending' AND ` + parkedChunk + `)`
 const ownerCoverable = ` FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
  WHERE c.uid=$1 AND t.entitlement_check_at IS NULL AND ` + coverAccess + `
- AND (` + pendingCover + ` OR (` + expiredHold + ` AND ` + expiredFence + `))`
+ AND (` + pendingCover + ` OR (` + expiredHold + ` AND ` + coverCopy + ` AND ` + notHandedBack + `))`
 
-// Oldest first, so a finite allowance pays for the audio closest to deletion.
+// lockColumn is true for an expired chunk whose copy is there only while it is locked.
+const lockColumn = `(c.state='failed' AND NOT ` + copyKept + `) AS needs_lock`
+
 const oldestFirst = ` ORDER BY c.capture_start_s,c.chunk_key`
 
-const expiredSQL = `SELECT c.chunk_key,c.object_uri,c.object_generation` + ownerCoverable + ` AND c.state='failed'` + oldestFirst
+// Oldest first, so a finite allowance pays for the audio closest to deletion. That is why
+// locked audio, which can wait for the next month's allowance, comes last.
+const lockedLast = ` ORDER BY needs_lock,c.capture_start_s,c.chunk_key`
 
-const coveredSQL = `SELECT c.chunk_key,c.state='failed',c.capture_start_s,c.capture_end_s,COALESCE(c.object_generation,0),
+const expiredSQL = `SELECT c.chunk_key,c.object_uri,c.object_generation,` + lockColumn + ownerCoverable + ` AND c.state='failed'` + lockedLast
+
+const coveredSQL = `SELECT c.chunk_key,c.state='failed',` + lockColumn + `,c.capture_start_s,c.capture_end_s,COALESCE(c.object_generation,0),
  COALESCE(NULLIF(c.metadata->>'source',''),'omi'),COALESCE(c.metadata->>'client_device_id',''),
  c.kind='external_upload' AND ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)
  AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false)` +
-	ownerCoverable + oldestFirst
+	ownerCoverable + lockedLast
 
 // releaseCoveredSQL returns the picked chunks to work at their paced start. A
 // reopened chunk's session may have closed as empty when the hold ran out. A
@@ -96,15 +121,20 @@ type stagedCopy struct {
 // expiredCopies looks up the stored copies of the owner's expired chunks, oldest
 // first, and maps each one it looked up to whether it exists. A row can name a
 // copy that is gone: a new upload replaced it and was then refused, or the bucket
-// deleted it early. The calls run before the release takes any lock. It stops
-// after the first batch that found a copy, so missing ones never hide the rest.
+// deleted it early. A copy that needs its lock and has none is about to go too. The
+// calls run before the release takes any lock. It stops after the first batch that
+// found a copy, so missing ones never hide the rest.
 func (s *Store) expiredCopies(ctx context.Context, a queue.Admitting) (map[stagedCopy]bool, error) {
-	rows, err := s.pool.Query(ctx, expiredSQL, a.Tenant())
+	rows, err := s.pool.Query(ctx, expiredSQL, a.Tenant(), s.locked.from, s.locked.until)
 	if err != nil {
 		return nil, err
 	}
+	needsLock := make(map[session.IdempotencyKey]bool)
 	chunks, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (c session.Chunk, err error) {
-		return c, row.Scan(&c.Key, &c.Object.URI, &c.Object.Generation)
+		var needs bool
+		err = row.Scan(&c.Key, &c.Object.URI, &c.Object.Generation, &needs)
+		needsLock[c.Key] = needs
+		return c, err
 	})
 	if err != nil {
 		return nil, err
@@ -115,10 +145,13 @@ func (s *Store) expiredCopies(ctx context.Context, a queue.Admitting) (map[stage
 		if err != nil {
 			return nil, err
 		}
+		found := false
 		for i, c := range batch {
-			copies[stagedCopy{c.Key, c.Object.Generation}] = stored[i]
+			there := stored[i] == session.CopyHeld || stored[i] == session.CopyStored && !needsLock[c.Key]
+			copies[stagedCopy{c.Key, c.Object.Generation}] = there
+			found = found || there
 		}
-		if slices.Contains(stored, true) {
+		if found {
 			break
 		}
 	}
@@ -138,10 +171,10 @@ type coverPick struct {
 // seconds of it. The rest is only counted. An expired chunk is picked only while
 // its row names a copy that copies found. One not looked up, there or in recorded,
 // waits for the next call.
-func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies map[stagedCopy]bool, recorded map[session.IdempotencyKey]float64) (coverPick, PaidRelease, error) {
+func (s *Store) pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies map[stagedCopy]bool, recorded map[session.IdempotencyKey]float64) (coverPick, PaidRelease, error) {
 	var pick coverPick
 	var out PaidRelease
-	rows, err := tx.Query(ctx, coveredSQL+` FOR UPDATE OF c`, uid)
+	rows, err := tx.Query(ctx, coveredSQL+` FOR UPDATE OF c`, uid, s.locked.from, s.locked.until)
 	if err != nil {
 		return pick, out, err
 	}
@@ -228,7 +261,7 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 		}
 		limit, period = min(limit, left), plan.claimPeriod()
 	}
-	pick, out, err := pickCovered(ctx, tx, uid, limit, copies, recorded)
+	pick, out, err := s.pickCovered(ctx, tx, uid, limit, copies, recorded)
 	if err != nil {
 		return out, err
 	}
@@ -267,7 +300,7 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 // Keep the cursor over all owners, including empty pages. Scan each partial
 // index once within the page bounds, then check drained seals once per expired
 // owner and probe privacy and retention by their full keys.
-const coverDueSQL = `WITH page AS MATERIALIZED (SELECT DISTINCT uid FROM sessions WHERE uid>$1 ORDER BY uid LIMIT $2),
+const coverDueSQL = `WITH page AS MATERIALIZED (SELECT DISTINCT uid FROM sessions WHERE uid>$1 ORDER BY uid LIMIT $4),
  risk AS MATERIALIZED (
   SELECT c.uid,c.session_id,c.received_at,NULL::bigint AS epoch FROM session_chunks c
   WHERE c.uid>$1 AND c.uid<=(SELECT max(uid) FROM page) AND NOT ` + byokChunk + `
@@ -275,7 +308,7 @@ const coverDueSQL = `WITH page AS MATERIALIZED (SELECT DISTINCT uid FROM session
   UNION ALL
   SELECT c.uid,c.session_id,c.received_at,` + chunkEpoch + ` FROM session_chunks c
   WHERE c.uid>$1 AND c.uid<=(SELECT max(uid) FROM page) AND NOT ` + byokChunk + `
-   AND ` + expiredHold + ` AND ` + expiredCopy + `),
+   AND ` + expiredHold + ` AND ` + coverCopy + `),
  drained AS MATERIALIZED (SELECT owners.uid,(SELECT e.sealed_through FROM session_engine_seals e
   WHERE e.uid=owners.uid AND ` + drainedSeal + `) AS sealed_through
   FROM (SELECT DISTINCT uid FROM risk WHERE epoch IS NOT NULL) owners),
@@ -300,7 +333,7 @@ type CoverDueOwner struct {
 // is the last owner it looked at, or empty at the end. The edge decides which of
 // them are covered.
 func (s *Store) CoverDue(ctx context.Context, after string, limit int) (due []CoverDueOwner, next string, err error) {
-	rows, err := s.pool.Query(ctx, coverDueSQL, after, limit)
+	rows, err := s.pool.Query(ctx, coverDueSQL, after, s.locked.from, s.locked.until, limit)
 	if err != nil {
 		return nil, "", err
 	}
