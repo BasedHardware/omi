@@ -2,6 +2,7 @@
 
 import os
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -94,10 +95,10 @@ def test_real_writers(db):
     shown = adapter.read_canonical_memories(UID, db_client=db, check_search_sources=True)
     index = Index(db)
     stats = job.Run(db, index).run(True)
-    assert stats.get("retired") == 5, stats
+    assert stats.get("retired") == 10, stats
     assert len(shown) == 5
     assert {row.content for row in shown} == {doc["content"] for doc in index.entries[UID].values()}
-    assert len(list(user.collection("memory_outbox").stream())) == 15
+    assert {row.get("event_type") for row in user.collection("memory_outbox").stream()} == {"vector_sync"}
 
 
 def test_basic(db):
@@ -122,6 +123,8 @@ def test_retirement(db):
         "pending-live": dict(lease_expires_at=PAST + timedelta(days=2)),
         "unknown": dict(status="processing"),
         "barrier": dict(payload={"action": "barrier"}),
+        "valid": dict(payload={"action": "barrier"}, memory_id=None),
+        "held": dict(payload={"action": "barrier"}, memory_id=None, lease_expires_at=PAST + timedelta(days=2)),
         "vector": dict(event_type="vector_sync"),
         "wrong": dict(uid="other"),
         "event": dict(event_id="wrong"),
@@ -134,8 +137,8 @@ def test_retirement(db):
     for key, data in cases.items():
         outbox.document(key).set(dict(_event(key), **data))
     result = job.Run(db, Index(db)).run(True)
-    assert result.get("retired") == 4, result
-    assert {row.id for row in outbox.stream()} == cases.keys() - {"expired", "retry", "delete"}
+    assert result.get("retired") == 5, result
+    assert {row.id for row in outbox.stream()} == cases.keys() - {"expired", "retry", "delete", "valid"}
 
 
 def test_newer_rows_survive(db):
@@ -314,7 +317,7 @@ def test_changes(db, change, phase):
 
         def charge(self, reads=1, writes=0, calls=0, **kwargs):
             super().charge(reads, writes, calls, **kwargs)
-            if writes and "remove" in index.calls and not db.document(f"{job.NOTES}/{UID}").get().exists:
+            if kwargs.get("deletes") and "remove" in index.calls and not db.document(f"{job.NOTES}/{UID}").get().exists:
                 mutate("retire")
 
     index.hook = mutate
@@ -511,7 +514,7 @@ def test_sample_sizes(db):
     index = Index(db)
     stats = job.Run(db, index, preview=True).run(sample=100000)
     assert stats.get("accounts") == 200 and stats["largest"] == 17, stats
-    assert stats["documents"] == stats["memories"]
+    assert stats["candidates"] == 208 and stats["memories"] >= 216
     assert stats["projected_usd"] > 0
     assert not index.calls and not db.document(job.CONTROL).get().exists
 
@@ -618,3 +621,257 @@ def test_real_edit_and_rejection(db):
     result = job.Run(db, index).run(True)
     assert result.get("retired"), result
     assert not index.entries[UID]
+
+
+@pytest.mark.parametrize("repair", [False, True])
+@pytest.mark.parametrize("failure", ["timeout", "deadline", "crash", "slow"])
+def test_resume_after_stopped_account(db, repair, failure):
+    index = Index(db)
+    for uid in ("a", "aa"):
+        seed(db, uid)
+        if repair:
+            db.document(f"{job.NOTES}/{uid}").set(dict(attempt="old", sent=PAST))
+
+    class Interrupted(job.Run):
+        def refresh(self, uid, *args):
+            if uid == "a":
+                if failure == "deadline":
+                    self.deadline = 0
+                if failure == "crash":
+                    raise KeyboardInterrupt
+                if failure == "slow":
+                    raise job.DeadlineExceeded("slow")
+            super().refresh(uid, *args)
+
+    def provider(uid, action, values):
+        if uid == "a":
+            raise TimeoutError
+        return index(uid, action, values)
+
+    if failure == "crash":
+        with pytest.raises(KeyboardInterrupt):
+            Interrupted(db, provider).run(not repair)
+    else:
+        reason = {"deadline": "time", "timeout": "provider", "slow": "slow"}[failure]
+        assert Interrupted(db, provider).run(not repair)[reason] == 1
+    state = db.document(job.CONTROL).get().get("backlog")
+    assert state["repair" if repair else "cursor"] is not None
+    assert Interrupted(db, provider).run(not repair)["success"] == 1
+    assert set(index.entries) == {"aa"}
+    note = db.document(f"{job.NOTES}/a")
+    if note.get().exists:
+        note.update(dict(sent=PAST))
+    assert job.Run(db, index).run(not repair)["success"] >= 1
+    assert index.entries["a"] and not note.get().exists
+
+
+def test_rejected_documents_do_not_stop_provider(db):
+    index = Index(db)
+    for uid in "abcd":
+        seed(db, uid)
+        db.document(f"{job.NOTES}/{uid}").set(dict(attempt="old", sent=PAST))
+
+    def reject(uid, action, values):
+        if uid != "d":
+            raise ValueError("partial import")
+        return index(uid, action, values)
+
+    stats = job.Run(db, reject).run()
+    assert stats["ValueError"] == 3 and not stats.get("provider_errors")
+    assert index.entries["d"] and len(list(db.collection(job.NOTES).stream())) == 3
+
+
+def test_addition_keeps_new_barrier(db):
+    user = seed(db)
+    index = Index(db)
+    outbox = user.collection("memory_outbox")
+    outbox.document("first").set(_event("first", action="barrier", memory_id=None))
+
+    def add(action):
+        if action == "send":
+            user.collection("memory_items").document("new").set(_item("new"))
+            outbox.document("late").set(_event("late", action="barrier", memory_id=None))
+
+    index.hook = add
+    assert job.Run(db, index).run(True)["retired"] == 2
+    assert [row.id for row in outbox.stream()] == ["late"]
+    index.hook = lambda _: None
+    assert job.Run(db, index).run(True)["retired"] == 1
+    assert len(index.entries[UID]) == 2
+
+
+@pytest.mark.parametrize("marker", ["pending_deletion", None])
+def test_marker_during_repair(db, marker):
+    seed(db)
+    index = Index(db)
+    note = db.document(f"{job.NOTES}/{UID}")
+    note.set(dict(attempt="old", sent=PAST))
+    ref = db.document(f"account_deletions/{UID}")
+    ref.set(dict(wipe_status=marker))
+    assert job.Run(db, index).run()["ValueError"] == 1
+    assert note.get().exists and not index.calls
+    ref.update(dict(wipe_status="cancelled"))
+    assert job.Run(db, index).run()["success"] == 1
+    assert index.entries[UID]
+
+
+def test_generation(db):
+    user = seed(db)
+    user.collection("memory_items").document("old").set(_item("old", account_generation=6))
+    assert len(adapter.read_canonical_memories(UID, db_client=db, check_search_sources=True)) == 2
+    index = Index(db)
+    assert job.Run(db, index).run(True)["generation_mismatch"] == 1
+    assert not index.calls and user.collection("memory_outbox").document("evt-1").get().exists
+
+
+@pytest.mark.parametrize("repair", [False, True])
+def test_missing_parent(db, repair):
+    seed(db).delete()
+    if repair:
+        db.document(f"{job.NOTES}/{UID}").set(dict(attempt="old", sent=PAST))
+    index = Index(db)
+    assert job.Run(db, index).run(not repair)["success"] == 1
+    assert index.entries[UID] and "purge" not in index.calls
+
+
+def test_fence(db):
+    seed(db)
+    index = Index(db)
+
+    class Deleting(job.Run):
+        def project(self, owner):
+            docs = super().project(owner)
+            db.document(f"account_deletions/{UID}").set(dict(wipe_status="wiping"))
+            return docs
+
+    assert Deleting(db, index).run(True)["DestructiveOperationInProgress"] == 1
+    assert not index.calls
+
+
+def test_charges_and_refunds(db):
+    seed(db)
+    result = job.Run(db, Index(db)).run(True)
+    # Admission, empty notes, owner seek + end, note, count, queue, two 4-read scans and the fence.
+    assert result["reads"] == 17
+    assert result["units"] == 17 * 3 + 2 * 9 + 2 * 10 + 2
+    run = job.Run(db, preview=True)
+    run.charge(job.PREVIEW_LIMIT - 1)
+    assert not run.page(db.collection("empty"), 1)
+    with pytest.raises(job.Stop, match="preview_limit"):
+        run.charge()
+
+
+def test_owner_cap(db):
+    seed(db)
+    seed(db, "zzz")
+    run = job.Run(db, Index(db))
+    run.stats["owners"] = 999
+    assert run.run(True)["accounts"] == 1
+    assert run.stats["retired"] == 1
+    assert job.Run(db, Index(db)).run(True)["retired"] == 1
+
+
+def test_deadline(db, monkeypatch):
+    now = SimpleNamespace(monotonic=lambda: 100)
+    monkeypatch.setattr(job, "time", now)
+    run = job.Run(db, preview=True)
+    assert run.deadline == 1300
+    now.monotonic = lambda: 1300
+    assert run.run()["time"] == 1
+
+
+def test_midnight(db):
+    run = job.Run(db)
+    stamp = datetime(2026, 1, 1, 23, 59, 46, tzinfo=timezone.utc)
+    run.control = SimpleNamespace(get=lambda **kw: SimpleNamespace(read_time=stamp, update_time=None, to_dict=dict))
+    assert run.run(True)["time"] == 1
+
+
+def test_lost_control(db):
+    seed(db)
+    index = Index(db)
+    index.hook = lambda _: db.document(job.CONTROL).update({"until": PAST})
+    stats = job.Run(db, index).run(True)
+    assert stats["release_failed"] and stats["lease"] and stats["retired"] == 1
+
+
+def test_indexability_and_lineage(db):
+    user = seed(db)
+    items = user.collection("memory_items")
+    items.document("alias").set(_item("alias", canonical_memory_id="mem-1"))
+    items.document("missing").set(_item("missing", source_state="missing"))
+    index = Index(db)
+    assert job.Run(db, index).run(True)["success"] == 1
+    assert [doc["memory_id"] for doc in index.entries[UID].values()] == ["mem-1"]
+
+
+def test_oversized(db, monkeypatch):
+    monkeypatch.setattr(job, "MAX_ITEMS", 1)
+    index = Index(db)
+    for uid in ("a", "b"):
+        user = seed(db, uid)
+        user.collection("memory_items").document("extra").set(_item("extra", uid=uid))
+    note = db.document(f"{job.NOTES}/b")
+    note.set(dict(attempt="old", sent=PAST))
+    version = note.get().update_time
+    seed(db, "c")
+    for _ in range(2):
+        stats = job.Run(db, index, regular=True).run(True)
+        assert stats["oversized"] == 2
+        assert set(index.entries) == {"c"} and note.get().update_time == version
+        assert db.document("users/a/memory_outbox/evt-1").get().exists
+
+
+def test_entity_order(db):
+    seed(db)
+    index = Index(db)
+
+    class Reordered(job.Run):
+        def project(self, owner):
+            docs = super().project(owner)
+            next(iter(docs.values()))["entity_terms"] = "alpha beta" if index.calls else "beta alpha"
+            return docs
+
+    assert Reordered(db, index).run(True)["success"] == 1
+    assert next(iter(index.entries[UID].values()))["entity_terms"] == "beta alpha"
+
+
+def test_weighted_sample(db, monkeypatch):
+    monkeypatch.setattr(job, "MAX_ITEMS", 10000)
+    batch = db.batch()
+    for i in range(400):
+        uid = f"owner{i}"
+        user = db.document(f"users/{uid}")
+        for j in range(10002 if i == 399 else 1):
+            batch.set(user.collection("memory_items").document(str(j)), {})
+            if len(batch) >= 400:
+                batch.commit()
+                batch = db.batch()
+        for j in range(86 if i < 50 else 1):
+            batch.set(user.collection("memory_outbox").document(str(j)), dict(_event(str(j)), uid=uid))
+    batch.commit()
+    stats = job.Run(db, preview=True).run(sample=10401)
+    assert stats["candidates"] == 400 and stats["accounts"] == 200
+    assert stats["largest"] == 10002 and stats["memories"] == 10201
+    assert stats["oversized_share"] == 10002 / 10401
+    assert stats["reads"] == 1011 and stats["writes"] == stats["requests"] == 0
+    assert stats["waiting_usd"] == pytest.approx(stats["projected_usd"])
+    assert stats["waiting_usd"] == pytest.approx(stats["usd_per_memory"] * 10401)
+    # Oversampling the largest twofold would add at least 120,000 units.
+    assert 160000 < stats["waiting_usd"] * job.DOLLAR < 200000
+    assert stats["estimated_writes"] == 500 and stats["estimated_requests"] == 500
+    monkeypatch.setattr(job, "PREVIEW_LIMIT", 6)
+    partial = job.Run(db, preview=True).run(sample=10401)
+    assert partial["preview_limit"] and partial["reads"] == 6 and "waiting_usd" not in partial
+
+
+def test_barrier_after_start(db):
+    outbox = seed(db).collection("memory_outbox")
+
+    class AddedAfterStart(job.Run):
+        def count(self, query):
+            outbox.document("late").set(_event("late", action="barrier", memory_id=None))
+            return super().count(query)
+
+    assert AddedAfterStart(db, Index(db)).run(True)["retired"] == 1
+    assert [row.id for row in outbox.stream()] == ["late"]

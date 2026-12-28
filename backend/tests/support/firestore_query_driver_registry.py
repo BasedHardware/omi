@@ -6012,7 +6012,7 @@ _add(
         patchers=(_refresh_read_time,),
     )
 )
-for helper in ('page', 'sample'):
+for helper in ('page', 'count'):
     _add(
         CoveredByEntry(
             f'jobs.memory_search_refresh.Run.{helper}',

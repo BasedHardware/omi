@@ -4,11 +4,9 @@ import argparse
 import json
 import logging
 import random
-import string
 import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from itertools import groupby
 from uuid import uuid4
 
 import httpx
@@ -33,6 +31,8 @@ CONTROL = "memory_search_refresh/control"
 NOTES = "memory_search_attempts"
 WAITING = ["pending", "retryable_failure", "processing"]
 DOLLAR = 10_000_000
+MAX_ITEMS = 90_000
+PREVIEW_LIMIT = 100_000
 
 
 class Stop(BaseException):
@@ -48,6 +48,10 @@ def instant(value):
     return value if isinstance(value, datetime) else value.ToDatetime(tzinfo=timezone.utc)
 
 
+def comparable(doc):
+    return dict(doc, entity_terms=sorted(doc["entity_terms"].split())) if doc else None
+
+
 def eligible(row):
     try:
         data = row.to_dict()
@@ -57,13 +61,16 @@ def eligible(row):
         live = expiry > instant(row.read_time) if expiry is not None else event.status == "processing"
         if live:
             return "leased"
-        if payload["action"] == "barrier":
-            return "barrier"
         if (
-            row.reference.path == f"users/{event.uid}/memory_outbox/{event.event_id}"
-            and event.event_type.value == "projection_sync"
-            and data["status"] in WAITING
-            and payload["action"] in ("upsert", "delete")
+            row.reference.path != f"users/{event.uid}/memory_outbox/{event.event_id}"
+            or event.event_type.value != "projection_sync"
+            or data["status"] not in WAITING
+        ):
+            return "malformed"
+        if payload == {"action": "barrier"} and event.memory_id is None:
+            return "waiting"
+        if (
+            payload["action"] in ("upsert", "delete")
             and (event.memory_id or "").strip()
             and payload["memory_id"] == event.memory_id
             and type(payload["item_revision"]) is int
@@ -86,15 +93,16 @@ class Run:
         self.db, self.provider, self.preview = bind_firestore_client(db), provider, preview
         self.control = db.document(CONTROL)
         self.mode, self.stats = ("regular" if regular else "backlog"), Counter()
+        self.estimates: dict[str, float] = {}
         self.deadline = time.monotonic() + 1200
         self.credit, self.reads, self.recovery = 0, 0, True
 
-    def charge(self, reads=1, writes=0, calls=0, until=None, **checkpoint):
+    def charge(self, reads=1, writes=0, calls=0, until=None, deletes=0, **checkpoint):
         if time.monotonic() >= self.deadline:
             raise Stop("time")
-        units = 6 * reads + 18 * writes + 10 * calls
+        units = 3 * reads + 9 * writes + 10 * calls + deletes
         if self.preview:
-            if self.stats["reads"] + reads > 10_000_000:
+            if self.stats["reads"] + reads > PREVIEW_LIMIT:
                 raise Stop("preview_limit")
         elif checkpoint or self.reads < reads or self.credit < units:
             # Reserve chunks before use. Lost replies and unused credit stay spent.
@@ -103,8 +111,8 @@ class Run:
             state = self.state
             state.update(checkpoint)
             state["reads"] += r
-            state["daily"] += cost + 18
-            state["total"] += cost + 18
+            state["daily"] += cost + 9
+            state["total"] += cost + 9
             reserve = 0 if self.recovery else 1
             if (
                 state["reads"] > 10_000_000 - reserve * 100000
@@ -125,15 +133,27 @@ class Run:
             self.credit += cost
         self.reads -= reads
         self.credit -= units
-        self.stats.update(reads=reads, writes=writes, requests=calls, units=units)
+        self.stats.update(reads=reads, writes=writes, deletes=deletes, requests=calls, units=units)
 
     def page(self, query, size=100):
         self.charge(size)
         rows = list(query.limit(size).stream(retry=FIRESTORE_NO_RETRY, timeout=5))
-        spare = size - max(1, len(rows))
-        self.reads, self.credit = self.reads + spare, self.credit + 6 * spare
-        self.stats.subtract({"reads": spare, "units": 6 * spare})
+        self.refund(size - max(1, len(rows)))
         return rows
+
+    def refund(self, spare):
+        self.reads += spare
+        self.credit += 3 * spare
+        self.stats.subtract({"reads": spare, "units": 3 * spare})
+
+    def count(self, query):
+        reserve = PREVIEW_LIMIT - self.stats["reads"] if self.preview else MAX_ITEMS // 1000 + 1
+        self.charge(max(1, reserve))
+        count = query.limit(reserve * 1000).count().get(**RPC)[0][0].value
+        self.refund(reserve - max(1, (count + 999) // 1000))
+        if self.preview and count == reserve * 1000:
+            raise Stop("preview_limit")
+        return count
 
     def scan(self, query, cursor=None):
         while True:
@@ -150,25 +170,28 @@ class Run:
         fence = read_account_deletion_projection_fence(uid, db_client=self.db, **RPC)
         if fence.status == ACCOUNT_DELETION_INVALID_STATUS or account_deletion_restorable(fence.status):
             raise ValueError("marker")
-        if not account.exists or fence.blocks_projection_writes:
+        if fence.blocks_projection_writes:
             return None
-        control = MemoryControlState.model_validate(
-            user.collection("memory_state").document("apply_control").get(**RPC).to_dict()
-        )
+        state = user.collection("memory_state").document("apply_control").get(**RPC)
+        control = MemoryControlState.model_validate(state.to_dict()) if state.exists else None
         items = []
         for row in self.scan(user.collection("memory_items").order_by("__name__")):
             item = MemoryItem.model_validate(row.to_dict())
-            identity = (uid, row.id, control.account_generation)
-            if control.uid != uid or (item.uid, item.memory_id, item.account_generation) != identity:
+            if not control or control.uid != uid or (item.uid, item.memory_id) != (uid, row.id):
                 raise ValueError("identity")
+            if item.account_generation != control.account_generation:
+                self.stats["generation_mismatch"] += 1
+                raise ValueError("generation")
             items.append(item)
+        if not items and not state.exists:
+            return None
         self.stats["scanned"] += len(items)
         visible = filter_canonical_default_visible_items(
             items, policy=MemoryAccessPolicy.for_omi_chat(), now=account.read_time
         )
         kept = collapse_canonical_lineages(visible, lineage_context=items, survivor_context=visible)
         shown = visible_records(uid, kept, client=self.db, budget=self)
-        if account.to_dict().get("data_protection_level") == "e2ee":
+        if (account.to_dict() or {}).get("data_protection_level") == "e2ee":
             return {}
         docs = (build_atom_keyword_document(item) for item in shown if is_indexable_atom(item))
         return {doc["id"]: doc for doc in docs}
@@ -177,6 +200,8 @@ class Run:
         self.charge(0, calls=1)
         try:
             return self.provider(self.note.id, action, values or [])
+        except ValueError:
+            raise
         except Exception as exc:
             self.stats["provider_errors"] += 1
             if isinstance(exc, (TimeoutError, httpx.TimeoutException)) or self.stats["provider_errors"] >= 3:
@@ -192,7 +217,7 @@ class Run:
             write = self.note.create(data, **RPC)
         self.version_note = write.update_time
 
-    def refresh(self, uid, rows, old=None):
+    def refresh(self, uid, queue, old=None):
         self.charge()
         self.note = self.db.collection(NOTES).document(uid)
         start = self.note.get(**RPC)
@@ -201,9 +226,21 @@ class Run:
             return
         self.version_note, self.attempt = start.update_time, uuid4().hex
         user = self.db.collection("users").document(uid)
+        if self.count(user.collection("memory_items")) > MAX_ITEMS:
+            self.stats["oversized"] += 1
+            return
+        rows = []
+        if queue is not None:
+            for row in self.scan(queue):
+                reason = eligible(row)
+                self.stats[reason] += 1
+                if reason == "waiting":
+                    rows.append(row)
+            if not rows:
+                return
         sent = self.project(user)
         if sent is None and old is None:
-            self.stats["absent"] += 1
+            self.stats["blocked"] += 1
             return
         if self.preview:
             self.stats["documents"] += len(sent or {})
@@ -222,20 +259,20 @@ class Run:
             if self.index("list"):
                 raise ValueError("purge")
         else:
-            changed = {key for key, doc in (sent or {}).items() if doc != current.get(key)}
+            changed = {key for key, doc in (sent or {}).items() if comparable(doc) != comparable(current.get(key))}
             obsolete = (actual - current.keys()) | changed
             for batch in batches(sorted(obsolete)):
                 self.mark()
                 self.index("remove", batch)
             confirmed = self.index("list") if obsolete else actual
-            if current != sent or confirmed != current.keys():
+            if changed or not (sent or {}).keys() <= confirmed <= current.keys():
                 raise ValueError("drift")
         if self.version_note:
-            self.charge(0, 1)
+            self.charge(0, deletes=1)
             self.note.delete(LastUpdateOption(self.version_note), **RPC)
         if current is not None:
             for group in batches([row for row in rows if instant(row.update_time) < start.read_time]):
-                self.charge(0, len(group))
+                self.charge(0, deletes=len(group))
                 txn = self.db.batch()
                 for row in group:
                     txn.delete(row.reference, LastUpdateOption(row.update_time))
@@ -251,41 +288,39 @@ class Run:
         except Exception as exc:
             self.stats[type(exc).__name__] += 1
 
+    def owners(self, query, cursor=None):
+        while page := self.page(query.start_after([cursor]) if cursor else query, 1):
+            first = page[0].reference
+            user = first.parent.parent
+            # Firestore sorts name components separately. Seek past every event for this uid.
+            cursor = self.db.document(f"{user.path}\0/memory_outbox/\0")
+            self.charge(0, cursor=cursor)
+            yield user, query.start_at([first]).end_before([cursor])
+
     def sample(self, query, population):
-        owners = set()
-        for pivot in random.Random(0).sample(string.ascii_letters + string.digits, 40):
-            ref = self.db.document(f"users/{pivot}/memory_outbox/0")
-            for row in self.page(query.start_at([ref])):
-                if eligible(row) == "waiting" and len(owners) < 800:
-                    owners.add(row.reference.parent.parent)
-        sizes = []
-        for user in owners:
-            self.charge(11)
-            count = user.collection("memory_items").limit(10001).count().get(**RPC)[0][0].value
-            sizes.append((count, user.id))
-        sizes.sort()
-        selected = sizes[-20:]
-        rest = sizes[:-20]
-        for i in range(3):
-            third = rest[i * len(rest) // 3 : (i + 1) * len(rest) // 3]
-            selected.extend(random.sample(third, min(60, len(third))))
-        largest = max(sizes, default=(0,))[0]
-        self.stats.update(candidates=len(sizes), largest=largest, ties=sum(n == largest for n, _ in sizes))
-        for _, uid in selected:
-            before = self.stats["units"]
-            scanned = self.stats["scanned"]
-            docs = self.stats["documents"]
-            outbox = self.db.collection(f"users/{uid}/memory_outbox").order_by("__name__")
-            rows = list(self.scan(outbox.where(filter=FieldFilter("event_type", "==", "projection_sync"))))
-            self.attempt_account(uid, [])
-            sends = (self.stats["documents"] - docs + 99) // 100
-            # Two reads of the account, one discovery pass, notes, cursor, imports and export.
-            deletes = sum(eligible(row) == "waiting" for row in rows)
-            reads = 2 * (self.stats["units"] - before) - 6 * len(rows)
-            self.stats["estimate"] += reads + 18 * (deletes + 2 + sends) + 22 * sends + 10
-            self.stats["memories"] += self.stats["scanned"] - scanned
-        if self.stats["memories"]:
-            self.stats["projected_usd"] = self.stats["estimate"] * population / self.stats["memories"] / DOLLAR
+        sizes = sorted((self.count(u.collection("memory_items")), u.id, q) for u, q in self.owners(query))
+        total = sum(n for n, _, _ in sizes)
+        large = sum(n for n, _, _ in sizes if n > MAX_ITEMS)
+        self.stats.update(candidates=len(sizes), largest=sizes[-1][0] if sizes else 0, waiting_memories=total)
+        self.estimates["oversized_share"] = large / max(1, total)
+        # One random owner per size stratum. The largest represents only itself.
+        rest = len(sizes) - 1
+        k = min(199, rest)
+        cost = 0
+        for i in range(k + 1):
+            lo, hi = (i * rest // k, (i + 1) * rest // k) if i < k else (rest, rest + 1)
+            n, _, queue = sizes[random.randrange(lo, hi)]
+            rows = self.count(queue)
+            sends = (n + 99) // 100
+            reads = 4 * n + rows + 8 + 2 * sends + max(1, (n + 999) // 1000)
+            writes, deletes, calls = sends + 1, rows + bool(sends), sends + 1
+            self.stats.update(accounts=1, memories=n, estimated_reads=reads, estimated_writes=writes)
+            self.stats.update(estimated_deletes=deletes, estimated_requests=calls)
+            cost += (hi - lo) * (3 * reads + 9 * writes + deletes + 10 * calls)
+        self.estimates["waiting_usd"] = cost / DOLLAR
+        if total:
+            self.estimates["usd_per_memory"] = cost / total / DOLLAR
+            self.estimates["projected_usd"] = self.estimates["usd_per_memory"] * population
 
     def work(self, enabled, sample):
         query = self.db.collection_group("memory_outbox").where(
@@ -301,27 +336,18 @@ class Run:
             page = self.page(notes.start_after([repair]) if repair else notes)
             for note in page:
                 sent = note.to_dict().get("sent")
-                if not isinstance(sent, datetime):
-                    self.stats["bad_note"] += 1
-                elif instant(note.read_time) - sent >= timedelta(minutes=10):
-                    self.attempt_account(note.id, [], note)
-            self.charge(0, repair=page[-1].reference if len(page) == 100 else None)
+                self.charge(0, repair=note.reference)
+                if isinstance(sent, datetime) and instant(note.read_time) - sent >= timedelta(minutes=10):
+                    self.attempt_account(note.id, None, note)
+            if len(page) < 100:
+                self.charge(0, repair=None)
             self.recovery = False
             if not enabled:
                 raise Stop("disabled")
             cursor = self.state.get("cursor")
             self.charge(0, cursor=cursor)
-        for user, group in groupby(self.scan(query, cursor), lambda row: row.reference.parent.parent):
-            waiting = []
-            for row in group:
-                cursor = row.reference
-                reason = eligible(row)
-                self.stats[reason] += 1
-                if reason == "waiting":
-                    waiting.append(row)
-            if waiting:
-                self.attempt_account(user.id, waiting)
-            self.charge(0, cursor=cursor)
+        for user, queue in self.owners(query, cursor):
+            self.attempt_account(user.id, queue)
             self.stats["owners"] += 1
             if self.stats["owners"] >= 1000:
                 raise Stop("accounts")
@@ -337,7 +363,7 @@ class Run:
                 if data.get("until", snap.read_time) > snap.read_time:
                     raise Stop("busy")
                 today = snap.read_time.date().isoformat()
-                midnight = snap.read_time.replace(hour=0, minute=0, second=0) + timedelta(days=1)
+                midnight = snap.read_time.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
                 self.deadline = min(self.deadline, time.monotonic() + (midnight - snap.read_time).total_seconds() - 15)
                 self.state = data.get(self.mode, dict(total=0))
                 if self.state.get("day") != today:
@@ -347,10 +373,13 @@ class Run:
                 try:
                     self.work(enabled, 0)
                 finally:
-                    self.control.update(dict(until=SERVER_TIMESTAMP), LastUpdateOption(self.version), **RPC)
+                    try:
+                        self.control.update(dict(until=SERVER_TIMESTAMP), LastUpdateOption(self.version), **RPC)
+                    except Exception:
+                        self.stats["release_failed"] += 1
         except Stop as exc:
             self.stats[str(exc)] += 1
-        return dict(self.stats)
+        return {**self.stats, **self.estimates}
 
 
 if __name__ == "__main__":
@@ -362,7 +391,7 @@ if __name__ == "__main__":
     parser.add_argument("--regular", action="store_true")
     parser.add_argument("--population", type=int)
     args = parser.parse_args()
-    if args.sample and not args.population:
+    if args.sample and (args.population or 0) <= 0:
         parser.error("provide --population")
     job = Run(get_data_plane_firestore_client(), regular=args.regular, preview=args.dry_run or args.sample)
     print(json.dumps(job.run(args.apply, args.population if args.sample else 0)))
