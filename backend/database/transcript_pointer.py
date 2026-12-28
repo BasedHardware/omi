@@ -55,12 +55,17 @@ except ValueError:  # Test isolation reloads this module against the same regist
 
 
 def require_own_reference(uid: str, cid: str | None, row: Mapping[str, Any], writer: str) -> None:
+    if count_reference_mismatch(uid, cid, row, writer):
+        raise TranscriptReferenceMismatch('Transcript reference does not match the destination')
+
+
+def count_reference_mismatch(uid: str, cid: str | None, row: Mapping[str, Any], writer: str) -> bool:
     """Validate locally. Firestore updates must not patch a reference one field at a time."""
     value = row.get('transcript_segments')
     if any(key.startswith(('transcript_segments.', '`transcript_segments`')) for key in row):
         kind = 'partial'
     elif not isinstance(value, Mapping):
-        return
+        return False
     else:
         kind = 'multipart' if transcript_multipart.is_multipart(value) else 'lake'
         try:
@@ -72,9 +77,9 @@ def require_own_reference(uid: str, cid: str | None, row: Mapping[str, Any], wri
         except (object_lake.LakeObjectCorrupt, ValueError, TypeError):
             matches = False
         if matches:
-            return
+            return False
     reference_refusals.labels(writer, kind).inc()
-    raise TranscriptReferenceMismatch('Transcript reference does not match the destination')
+    return True
 
 
 class TranscriptPointerFetchError(TranscriptPointerError):

@@ -463,7 +463,7 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
                 # transforms. Missing fields stay missing, including after Redo.
                 exact_restores[target.path] = review_exact_undo.restored_row(current, edit[destination])
             patch = {key: write_field_state(value) for key, value in edit[destination].items()}
-            if edit['collection'] == 'conversations':
+            if edit['collection'] == 'conversations' and 'transcript_segments' in edit[destination]:
                 transcript_pointer.require_own_reference(
                     uid, target.id, exact_restores.get(target.path, patch), 'review_undo'
                 )

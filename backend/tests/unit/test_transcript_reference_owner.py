@@ -9,13 +9,14 @@ from database import conversations, conversations_v3, transcript_multipart, tran
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_cross_job_assignment import chunk, intake
 from scripts import repair_live_archive
+from utils.conversations.v3 import Conflict
 from utils.other.object_lake import LakeObjectRef
 
 
-def lake(cid):
+def lake(cid, owner='owner'):
     digest = 'a' * 64
     return LakeObjectRef(
-        'bucket', f'v1/spaces/owner/transcript/{cid}/{digest}', digest, 512, 'transcript', 1
+        'bucket', f'v1/spaces/{owner}/transcript/{cid}/{digest}', digest, 512, 'transcript', 1
     ).to_pointer_dict()
 
 
@@ -35,6 +36,7 @@ def test_own_reference_round_trips_without_io(reference, monkeypatch):
     'kind,value',
     [
         ('lake', lake('foreign')),
+        ('lake', lake('card', owner='foreign')),
         ('lake', {**lake('card'), 'key': 'v1/spaces/owner/transcript/card'}),
         ('lake', {**lake('card'), 'key': 3}),
         ('lake', lake('')),
@@ -90,18 +92,21 @@ def test_archive_restore_checks_the_destination_before_staging_any_row():
         )
 
 
-@pytest.mark.parametrize('checked', [True, False])
-def test_builder_rejects_a_foreign_cached_encoding_or_retained_manifest(monkeypatch, checked):
+def test_prepare_checks_the_path_even_when_the_payload_supplies_its_own_id():
+    with pytest.raises(transcript_pointer.TranscriptReferenceMismatch):
+        conversations._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage]
+            {'id': 'foreign', 'transcript_segments': manifest('foreign')}, 'owner', 'standard', conversation_id='card'
+        )
+
+
+def test_builder_parks_a_foreign_cached_encoding(monkeypatch):
     monkeypatch.setattr(conversations_v3, 'multipart_transcript_write_enabled', lambda uid: False)
     monkeypatch.setattr(conversations_v3, 'encrypt', lambda data, uid: b'cache')
     row = {'id': 'card', 'status': 'completed', 'transcript_segments': []}
     prior = dict(row)
-    if checked:
-        row[conversations_v3.CHECKED_ENCODING] = {**row, 'transcript_segments': lake('foreign')}
-    else:
-        prior[transcript_multipart.PRIOR_FIELD] = manifest('foreign')
+    row[conversations_v3.CHECKED_ENCODING] = {**row, 'transcript_segments': lake('foreign')}
     client = StrictFirestore()
-    with pytest.raises(transcript_pointer.TranscriptReferenceMismatch):
+    with pytest.raises(Conflict, match='recording_decode_unavailable'):
         conversations_v3.commit_projection('owner', 'token', {}, {'card': prior}, [row], {}, firestore_client=client)
     assert not client.rows
 
