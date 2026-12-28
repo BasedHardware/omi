@@ -212,7 +212,7 @@ INVENTORY: dict[str, Writer] = {
     ),
     'backend/database/conversation_merge_jobs.py::finish_recovery': _writer(
         NOT_LIVE,
-        "Writes only sources with status=='merging' and a matching merge_job_id (conversation_merge_jobs.py:281)",
+        "Sets status only on sources with status=='merging' and a matching merge_job_id. From any other it removes only that claim",
     ),
     'backend/database/conversation_mutations.py::apply_conversation_sync_mutation': _writer(
         NOT_LIVE,
