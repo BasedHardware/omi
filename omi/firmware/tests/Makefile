@@ -4,8 +4,18 @@ CFLAGS = -pthread -std=c11 -O2 -Wall -Wextra -Werror
 CPPFLAGS = -Istubs -I../omi/sim -DCONFIG_OMI_NATIVE_SIM=1 -DOMI_SAFE_MODE_HOST=1 \
  -DCONFIG_OMI_SAFE_MODE_BOOT_LIMIT=3 -DCONFIG_OMI_SAFE_MODE_GOOD_UPTIME_S=60 \
  -DCONFIG_OMI_WATCHDOG_TIMEOUT_MS=30000 -DCONFIG_BT_DIS_FW_REV_STR='"3.0.23"'
-.PHONY: test
-test:
+.DEFAULT_GOAL := test
+.PHONY: test test-nrf7002-park
+test-nrf7002-park:
+	mkdir -p $(BUILD_DIR)
+	$(CC) $(CFLAGS) -I../omi/tests/stubs -DTEST_NRF70=1 test_nrf7002_park.c -o $(BUILD_DIR)/test_nrf7002_park
+	$(BUILD_DIR)/test_nrf7002_park
+	$(CC) $(CFLAGS) -I../omi/tests/stubs -DTEST_NRF70=1 -DCONFIG_WIFI=1 test_nrf7002_park.c -o $(BUILD_DIR)/test_nrf7002_wifi
+	$(BUILD_DIR)/test_nrf7002_wifi
+	$(CC) $(CFLAGS) -I../omi/tests/stubs -DTEST_NRF70=0 test_nrf7002_park.c -o $(BUILD_DIR)/test_nrf7002_absent
+	$(BUILD_DIR)/test_nrf7002_absent
+
+test: test-nrf7002-park
 	mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) test_end_checkpoint.c -o $(BUILD_DIR)/test_end_checkpoint
 	$(BUILD_DIR)/test_end_checkpoint
