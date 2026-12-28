@@ -1537,7 +1537,8 @@ class AppLocalizationsLt extends AppLocalizations {
   String get enterApiKey => 'Įveskite savo API raktą';
 
   @override
-  String get storedLocallyNeverShared => 'Išsaugota šiame telefone. Siunčiama tik jūsų transkribavimo teikėjui.';
+  String get storedLocallyNeverShared =>
+      'API raktas saugomas šiame telefone ir siunčiamas jūsų transkribavimo paslaugos teikėjui.';
 
   @override
   String get host => 'Pagrindinis kompiuteris';
@@ -14064,7 +14065,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Santrauka taip pat parašyta šiame iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Viską laikote šiame telefone, todėl santraukos nėra.';
+  String get onDeviceWhyNoSummary => 'Įrenginyje sukurtų nuorašų santraukos išjungtos, todėl santraukos nėra.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Kodėl šią santrauką parašė Omi Cloud';
@@ -14084,10 +14085,11 @@ class AppLocalizationsLt extends AppLocalizations {
   String get onDeviceRedoHint => 'Pereikite į Omi Pro, kad būtų atskirti kalbėtojai ir padidėtų tikslumas';
 
   @override
-  String get onDeviceKeepEverything => 'Viską laikyti šiame telefone';
+  String get onDeviceKeepEverything => 'Praleisti įrenginyje sukurtų nuorašų santraukas';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Tik transkripcijos, be santraukų';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Įrenginyje sukurtų nuorašų santraukos automatiškai nekuriamos. Omi vis tiek gali gauti garsą transkribuojant tiesiogiai ir sinchronizuojant su debesimi, o tekstą – kai kalbatės, redaguojate arba išjungiate šį nustatymą.';
 
   @override
   String get onDeviceAfterLiveHours => 'Kai pasiekiate limitą';
@@ -18384,6 +18386,44 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Laukiama garso';
+
+  @override
+  String get agentHandoffNotDelivered => 'Nepristatyta';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Nepatvirtinta';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name galbūt jau tai gavo. Prieš prašydami dar kartą, patikrinkite $name.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name pasiekė limitą';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name neprijungtas';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Neišsiųsta. Omi pats to padaryti negali.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Kartu siunčiamos ir naujausios pokalbio žinutės.';
+
+  @override
+  String get agentHandoffIncluded => 'Įtraukta į vėlesnę užklausą.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Kitą kartą Omi išsiųs iškart, prireikus su naujausiomis žinutėmis.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name vietoj Omi atsakys ir į jūsų pakabuko mygtuką. Tai galite pakeisti skiltyje „Integracijos“.';
+  }
 
   @override
   String get pendantButtonTitle => 'Pakabuko mygtukas';

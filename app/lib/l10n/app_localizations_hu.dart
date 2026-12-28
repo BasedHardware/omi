@@ -1551,7 +1551,8 @@ class AppLocalizationsHu extends AppLocalizations {
   String get enterApiKey => 'Add meg az API kulcsodat';
 
   @override
-  String get storedLocallyNeverShared => 'Ezen a telefonon mentve. Csak az átíró szolgáltatódnak küldjük el.';
+  String get storedLocallyNeverShared =>
+      'Az API-kulcsot ezen a telefonon tároljuk, és elküldjük az átírási szolgáltatódnak.';
 
   @override
   String get host => 'Host';
@@ -14098,7 +14099,8 @@ class AppLocalizationsHu extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Az összefoglaló is ezen az iPhone-on készült.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Mindent ezen a telefonon tartasz, ezért nincs összefoglaló.';
+  String get onDeviceWhyNoSummary =>
+      'Az eszközön készült átiratokhoz ki vannak kapcsolva az összefoglalók, ezért nincs összefoglaló.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Miért az Omi Cloud készítette ezt az összefoglalót';
@@ -14118,10 +14120,11 @@ class AppLocalizationsHu extends AppLocalizations {
   String get onDeviceRedoHint => 'Válts Omi Pro-ra a beszélők elkülönítéséhez és a nagyobb pontosságért';
 
   @override
-  String get onDeviceKeepEverything => 'Minden maradjon ezen a telefonon';
+  String get onDeviceKeepEverything => 'Az eszközön készült átiratok összefoglalóinak kihagyása';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Csak átiratok, összefoglalók nélkül';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Az eszközön készült átiratokhoz nem készül automatikus összefoglaló. Az Omi továbbra is kaphat hangot élő átíráskor és felhőszinkronizáláskor, szöveget pedig csevegéskor, szerkesztéskor vagy a beállítás kikapcsolása után.';
 
   @override
   String get onDeviceAfterLiveHours => 'Amikor eléri a keretét';
@@ -18429,6 +18432,44 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Várakozás a hangra';
+
+  @override
+  String get agentHandoffNotDelivered => 'Nincs kézbesítve';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Nincs megerősítve';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Lehet, hogy már megkapta: $name. Mielőtt újra kérnéd, nézd meg itt: $name.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name elérte a korlátját';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nincs csatlakoztatva';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Nincs elküldve. Az Omi ezt nem tudja maga megtenni.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'A legutóbbi csevegésüzenetek is elküldésre kerülnek.';
+
+  @override
+  String get agentHandoffIncluded => 'Egy későbbi kérésbe került.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Legközelebb az Omi azonnal elküldi, szükség esetén a legutóbbi üzenetekkel.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'Az Omi helyett $name válaszol a medálgombra is. Ezt az Integrációk alatt módosíthatod.';
+  }
 
   @override
   String get pendantButtonTitle => 'Medálgomb';

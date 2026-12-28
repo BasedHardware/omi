@@ -1528,7 +1528,8 @@ class AppLocalizationsAr extends AppLocalizations {
   String get enterApiKey => 'أدخل مفتاح API الخاص بك';
 
   @override
-  String get storedLocallyNeverShared => 'محفوظ على هذا الهاتف. يُرسل فقط إلى مزوّد النسخ.';
+  String get storedLocallyNeverShared =>
+      'يُحفظ مفتاح API على هذا الهاتف ويُرسل إلى مزوّد خدمة تحويل الكلام إلى نص الذي اخترته.';
 
   @override
   String get host => 'المضيف';
@@ -13961,7 +13962,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'كُتب الملخص أيضًا على هذا iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'تحتفظ بكل شيء على هذا الهاتف، لذا لا يوجد ملخص.';
+  String get onDeviceWhyNoSummary => 'لا يوجد ملخص لأن التلخيص معطّل للنصوص المفرّغة على الجهاز.';
 
   @override
   String get onDeviceWhyCloudTitle => 'لماذا كتب Omi Cloud هذا الملخص';
@@ -13981,10 +13982,11 @@ class AppLocalizationsAr extends AppLocalizations {
   String get onDeviceRedoHint => 'قم بالترقية إلى Omi Pro لفصل المتحدثين ودقة أعلى';
 
   @override
-  String get onDeviceKeepEverything => 'الاحتفاظ بكل شيء على هذا الهاتف';
+  String get onDeviceKeepEverything => 'تخطّي ملخصات النصوص المفرّغة على الجهاز';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'نصوص فقط، بدون ملخصات';
+  String get onDeviceKeepEverythingSubtitle =>
+      'لا يُنشأ ملخص تلقائي للنصوص المفرّغة على الجهاز. قد يظل Omi يتلقى الصوت من التفريغ المباشر والمزامنة السحابية، والنص عند الدردشة أو التعديل أو بعد إيقاف هذا الخيار.';
 
   @override
   String get onDeviceAfterLiveHours => 'عند بلوغ حدك';
@@ -18238,6 +18240,44 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get waitingForSound => 'في انتظار الصوت';
+
+  @override
+  String get agentHandoffNotDelivered => 'لم يتم التسليم';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'غير مؤكد';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'ربما وصل هذا إلى $name بالفعل. تحقق من $name قبل أن تطلب مرة أخرى.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return 'بلغ $name حدّه';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name غير متصل';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'لم يُرسل. لا يستطيع Omi القيام بذلك بنفسه.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'تُرسل معه رسائل الدردشة الأخيرة.';
+
+  @override
+  String get agentHandoffIncluded => 'أُدرج هذا في طلب لاحق.';
+
+  @override
+  String get agentHandoffAsksOnce => 'في المرة القادمة يرسل Omi مباشرةً، مع الرسائل الأخيرة عند الحاجة.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'سيجيب $name أيضًا عند الضغط على زر قلادتك بدلًا من Omi. يمكنك تغيير ذلك في التكاملات.';
+  }
 
   @override
   String get pendantButtonTitle => 'زر القلادة';

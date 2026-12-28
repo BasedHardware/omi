@@ -1548,7 +1548,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Naka-save sa telepono na ito. Ipinapadala lang sa iyong transcription provider.';
+      'Naka-save sa teleponong ito ang API key at ipinapadala ito sa provider mo ng transkripsyon.';
 
   @override
   String get host => 'Host';
@@ -14155,7 +14155,8 @@ class AppLocalizationsTl extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Sa iPhone na ito rin isinulat ang buod.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Itinatago mo ang lahat sa phone na ito, kaya walang buod.';
+  String get onDeviceWhyNoSummary =>
+      'Walang buod dahil naka-off ang mga buod para sa mga transcript na ginawa sa device.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Bakit Omi Cloud ang sumulat ng buod na ito';
@@ -14176,10 +14177,11 @@ class AppLocalizationsTl extends AppLocalizations {
       'Mag-upgrade sa Omi Pro para sa paghihiwalay ng mga nagsasalita at mas mataas na katumpakan';
 
   @override
-  String get onDeviceKeepEverything => 'Itago ang lahat sa phone na ito';
+  String get onDeviceKeepEverything => 'Laktawan ang mga buod ng mga transcript na ginawa sa device';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Mga transcript lang, walang buod';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Walang awtomatikong buod ang mga transcript na ginawa sa device. Makakatanggap pa rin ang Omi ng audio mula sa live na transkripsyon at pag-sync sa cloud, at ng teksto kapag nakikipag-chat ka, nag-e-edit o pinapatay ang setting na ito.';
 
   @override
   String get onDeviceAfterLiveHours => 'Kapag naabot mo ang limitasyon';
@@ -18513,6 +18515,45 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Naghihintay ng tunog';
+
+  @override
+  String get agentHandoffNotDelivered => 'Hindi naihatid';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Hindi pa kumpirmado';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Maaaring natanggap na ito ng $name. Tingnan muna ang $name bago humiling ulit.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return 'Naabot na ng $name ang limitasyon nito';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return 'Hindi nakakonekta ang $name';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Hindi ipinadala. Hindi ito kayang gawin ni Omi nang mag-isa.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Kasamang ipapadala ang mga kamakailang mensahe sa chat.';
+
+  @override
+  String get agentHandoffIncluded => 'Isinama sa mas huling kahilingan.';
+
+  @override
+  String get agentHandoffAsksOnce =>
+      'Sa susunod, ipapadala agad ito ni Omi, kasama ang mga kamakailang mensahe kung kailangan.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'Si $name na rin ang sasagot sa button ng iyong pendant sa halip na si Omi. Mababago mo ito sa Mga Integration.';
+  }
 
   @override
   String get pendantButtonTitle => 'Button ng Pendant';

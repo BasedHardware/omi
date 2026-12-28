@@ -1540,7 +1540,8 @@ class AppLocalizationsBs extends AppLocalizations {
   String get enterApiKey => 'Unesite vaš API ključ';
 
   @override
-  String get storedLocallyNeverShared => 'Sačuvano na ovom telefonu. Šalje se samo vašem dobavljaču transkripcije.';
+  String get storedLocallyNeverShared =>
+      'API ključ se čuva na ovom telefonu i šalje vašem pružaocu usluge transkripcije.';
 
   @override
   String get host => 'Domaćin';
@@ -14070,7 +14071,7 @@ class AppLocalizationsBs extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Sažetak je također napravljen na ovom iPhoneu.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Sve čuvate na ovom telefonu, pa nema sažetka.';
+  String get onDeviceWhyNoSummary => 'Sažeci za transkripte nastale na uređaju su isključeni, pa nema sažetka.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Zašto je Omi Cloud napisao ovaj sažetak';
@@ -14090,10 +14091,11 @@ class AppLocalizationsBs extends AppLocalizations {
   String get onDeviceRedoHint => 'Nadogradite na Omi Pro za razdvajanje govornika i veću preciznost';
 
   @override
-  String get onDeviceKeepEverything => 'Čuvaj sve na ovom telefonu';
+  String get onDeviceKeepEverything => 'Preskoči sažetke za transkripte nastale na uređaju';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Samo prepisi, bez sažetaka';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Za transkripte na uređaju ne izrađuju se automatski sažeci. Omi i dalje može primati zvuk pri transkripciji uživo i sinhronizaciji s oblakom, a tekst tokom chata, uređivanja ili nakon isključivanja ove postavke.';
 
   @override
   String get onDeviceAfterLiveHours => 'Kada dostignete svoje ograničenje';
@@ -18384,6 +18386,44 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Čekanje zvuka';
+
+  @override
+  String get agentHandoffNotDelivered => 'Nije isporučeno';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Nije potvrđeno';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name je ovo možda već dobio. Provjeri $name prije nego što ponovo zatražiš.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name je dostigao ograničenje';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nije povezan';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Nije poslano. Omi to ne može sam uraditi.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Šalju se i nedavne poruke iz chata.';
+
+  @override
+  String get agentHandoffIncluded => 'Uključeno u kasniji zahtjev.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Sljedeći put Omi šalje odmah, po potrebi s nedavnim porukama.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name će odgovarati i na dugme vašeg medaljona umjesto Omi-ja. To možeš promijeniti u odjeljku Integracije.';
+  }
 
   @override
   String get pendantButtonTitle => 'Dugme na medaljonu';

@@ -1545,7 +1545,7 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Запазено на този телефон. Изпраща се само към вашия доставчик на транскрипция.';
+      'Ключът за API се съхранява на този телефон и се изпраща на вашия доставчик на транскрипция.';
 
   @override
   String get host => 'Хост';
@@ -14090,7 +14090,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Резюмето също е създадено на този iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Пазите всичко на този телефон, затова няма резюме.';
+  String get onDeviceWhyNoSummary => 'Резюметата за транскрипции на устройството са изключени, затова няма резюме.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Защо Omi Cloud написа това резюме';
@@ -14110,10 +14110,11 @@ class AppLocalizationsBg extends AppLocalizations {
   String get onDeviceRedoHint => 'Надстройте до Omi Pro за разделяне на говорителите и по-висока точност';
 
   @override
-  String get onDeviceKeepEverything => 'Пазене на всичко на този телефон';
+  String get onDeviceKeepEverything => 'Без резюмета за транскрипции на устройството';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Само транскрипти, без резюмета';
+  String get onDeviceKeepEverythingSubtitle =>
+      'За транскрипциите на устройството не се създават автоматични резюмета. Omi все още може да получава звук при транскрипция на живо и синхронизиране с облака, а текст при чат, редактиране или след изключване на тази настройка.';
 
   @override
   String get onDeviceAfterLiveHours => 'Когато достигнете лимита си';
@@ -18418,6 +18419,44 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Изчакване на звук';
+
+  @override
+  String get agentHandoffNotDelivered => 'Не е доставено';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Не е потвърдено';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name може вече да е получил това. Проверете в $name, преди да поискате отново.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name достигна лимита си';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name не е свързан';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Не е изпратено. Omi не може да направи това сам.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Изпращат се и последните съобщения от чата.';
+
+  @override
+  String get agentHandoffIncluded => 'Включено в по-късна заявка.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Следващия път Omi изпраща веднага, при нужда с последните съобщения.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name ще отговаря и на бутона на медальона вместо Omi. Можете да промените това в „Интеграции“.';
+  }
 
   @override
   String get pendantButtonTitle => 'Бутон на медальона';

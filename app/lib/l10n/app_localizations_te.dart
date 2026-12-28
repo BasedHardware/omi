@@ -1544,8 +1544,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get enterApiKey => 'మీ API కీని నమోదు చేయండి';
 
   @override
-  String get storedLocallyNeverShared =>
-      'ఈ ఫోన్‌లో సేవ్ చేయబడింది. మీ ట్రాన్స్‌క్రిప్షన్ ప్రొవైడర్‌కు మాత్రమే పంపబడుతుంది.';
+  String get storedLocallyNeverShared => 'API కీ ఈ ఫోన్‌లో నిల్వ చేయబడి, మీ లిప్యంతరీకరణ సేవా ప్రదాతకు పంపబడుతుంది.';
 
   @override
   String get host => 'హోస్ట్';
@@ -14099,7 +14098,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'సారాంశం కూడా ఈ iPhone‌లోనే రాయబడింది.';
 
   @override
-  String get onDeviceWhyNoSummary => 'మీరు అన్నింటినీ ఈ ఫోన్‌లోనే ఉంచుతారు, కాబట్టి సారాంశం లేదు.';
+  String get onDeviceWhyNoSummary => 'పరికరంలో రూపొందించిన లిప్యంతరీకరణలకు సారాంశాలు ఆఫ్ చేసి ఉన్నందున సారాంశం లేదు.';
 
   @override
   String get onDeviceWhyCloudTitle => 'ఈ సారాంశాన్ని Omi Cloud ఎందుకు రాసింది';
@@ -14120,10 +14119,11 @@ class AppLocalizationsTe extends AppLocalizations {
       'మాట్లాడేవారిని వేరు చేయడానికి మరియు మరింత ఖచ్చితత్వం కోసం Omi Proకి అప్‌గ్రేడ్ చేయండి';
 
   @override
-  String get onDeviceKeepEverything => 'అన్నింటినీ ఈ ఫోన్‌లోనే ఉంచండి';
+  String get onDeviceKeepEverything => 'పరికరంలో రూపొందించిన లిప్యంతరీకరణల సారాంశాలను దాటవేయండి';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'ట్రాన్‌స్క్రిప్ట్‌లు మాత్రమే, సారాంశాలు ఉండవు';
+  String get onDeviceKeepEverythingSubtitle =>
+      'పరికరంలో రూపొందించిన లిప్యంతరీకరణలకు ఆటోమేటిక్‌గా సారాంశం రాదు. ప్రత్యక్ష లిప్యంతరీకరణ, క్లౌడ్ సింక్ ద్వారా Omi ఇప్పటికీ ఆడియోను పొందవచ్చు. మీరు చాట్ చేసినప్పుడు, సవరించినప్పుడు లేదా ఈ సెట్టింగ్‌ను ఆఫ్ చేసిన తర్వాత Omi టెక్స్ట్‌ను కూడా పొందవచ్చు.';
 
   @override
   String get onDeviceAfterLiveHours => 'మీరు పరిమితిని చేరుకున్నప్పుడు';
@@ -18424,6 +18424,44 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get waitingForSound => 'ధ్వని కోసం ఎదురుచూస్తోంది';
+
+  @override
+  String get agentHandoffNotDelivered => 'డెలివరీ కాలేదు';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'నిర్ధారణ కాలేదు';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name కు ఇది ఇప్పటికే అంది ఉండవచ్చు. మళ్లీ అడిగే ముందు $name చూడండి.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name దాని పరిమితికి చేరుకుంది';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name కనెక్ట్ కాలేదు';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'పంపలేదు. Omi దీన్ని స్వయంగా చేయలేదు.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'ఇటీవలి చాట్ సందేశాలు కూడా వెళ్తాయి.';
+
+  @override
+  String get agentHandoffIncluded => 'తర్వాతి అభ్యర్థనలో చేర్చబడింది.';
+
+  @override
+  String get agentHandoffAsksOnce => 'తదుపరిసారి Omi నేరుగా పంపుతుంది, అవసరమైతే ఇటీవలి సందేశాలతో.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'Omi బదులుగా $name మీ పెండెంట్ బటన్‌కు కూడా స్పందిస్తుంది. దీన్ని ఇంటిగ్రేషన్‌లులో మార్చవచ్చు.';
+  }
 
   @override
   String get pendantButtonTitle => 'పెండెంట్ బటన్';

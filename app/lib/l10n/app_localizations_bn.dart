@@ -1538,7 +1538,8 @@ class AppLocalizationsBn extends AppLocalizations {
   String get enterApiKey => 'আপনার API চাবি লিখুন';
 
   @override
-  String get storedLocallyNeverShared => 'এই ফোনে সংরক্ষিত। শুধু আপনার ট্রান্সক্রিপশন প্রদানকারীর কাছে পাঠানো হয়।';
+  String get storedLocallyNeverShared =>
+      'API কী এই ফোনে সংরক্ষিত থাকে এবং আপনার প্রতিলিপি পরিষেবা প্রদানকারীর কাছে পাঠানো হয়।';
 
   @override
   String get host => 'হোস্ট';
@@ -14037,7 +14038,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'সারসংক্ষেপও এই iPhone-এ লেখা হয়েছে।';
 
   @override
-  String get onDeviceWhyNoSummary => 'আপনি সবকিছু এই ফোনেই রাখেন, তাই কোনো সারসংক্ষেপ নেই।';
+  String get onDeviceWhyNoSummary => 'ডিভাইসে তৈরি প্রতিলিপির জন্য সারসংক্ষেপ বন্ধ আছে, তাই কোনো সারসংক্ষেপ নেই।';
 
   @override
   String get onDeviceWhyCloudTitle => 'কেন Omi Cloud এই সারসংক্ষেপ লিখেছে';
@@ -14057,10 +14058,11 @@ class AppLocalizationsBn extends AppLocalizations {
   String get onDeviceRedoHint => 'বক্তা পৃথকীকরণ ও আরও নির্ভুলতার জন্য Omi Pro-তে আপগ্রেড করুন';
 
   @override
-  String get onDeviceKeepEverything => 'সবকিছু এই ফোনেই রাখুন';
+  String get onDeviceKeepEverything => 'ডিভাইসে তৈরি প্রতিলিপির সারসংক্ষেপ বাদ দিন';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'শুধু ট্রান্সক্রিপ্ট, সারসংক্ষেপ নয়';
+  String get onDeviceKeepEverythingSubtitle =>
+      'ডিভাইসে তৈরি প্রতিলিপির সারসংক্ষেপ স্বয়ংক্রিয়ভাবে তৈরি হয় না। সরাসরি প্রতিলিপি তৈরি ও ক্লাউড সিঙ্কের সময় Omi এখনও অডিও পেতে পারে। চ্যাট বা সম্পাদনার সময় কিংবা এই সেটিং বন্ধ করার পরও Omi লেখা পেতে পারে।';
 
   @override
   String get onDeviceAfterLiveHours => 'যখন আপনি আপনার সীমায় পৌঁছান';
@@ -18337,6 +18339,44 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get waitingForSound => 'শব্দের জন্য অপেক্ষা';
+
+  @override
+  String get agentHandoffNotDelivered => 'পৌঁছায়নি';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'নিশ্চিত নয়';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name হয়তো এটি আগেই পেয়ে গেছে। আবার বলার আগে $name দেখে নিন।';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name তার সীমায় পৌঁছেছে';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name সংযুক্ত নেই';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'পাঠানো হয়নি। Omi নিজে এটি করতে পারে না।';
+
+  @override
+  String get agentHandoffEarlierMessages => 'সাম্প্রতিক চ্যাট বার্তাগুলোও সঙ্গে যাবে।';
+
+  @override
+  String get agentHandoffIncluded => 'পরের একটি অনুরোধে অন্তর্ভুক্ত করা হয়েছে।';
+
+  @override
+  String get agentHandoffAsksOnce => 'পরের বার Omi সরাসরি পাঠাবে, প্রয়োজনে সাম্প্রতিক বার্তাসহ।';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'Omi-এর বদলে $name আপনার পেন্ড্যান্ট বোতামেরও উত্তর দেবে। আপনি এটি ইন্টিগ্রেশনগুলি থেকে বদলাতে পারবেন।';
+  }
 
   @override
   String get pendantButtonTitle => 'পেন্ড্যান্ট বোতাম';

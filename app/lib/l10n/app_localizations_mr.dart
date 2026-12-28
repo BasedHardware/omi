@@ -1540,7 +1540,8 @@ class AppLocalizationsMr extends AppLocalizations {
   String get enterApiKey => 'आपली API की प्रविष्ट करा';
 
   @override
-  String get storedLocallyNeverShared => 'या फोनवर सेव्ह केले. फक्त तुमच्या ट्रान्स्क्रिप्शन प्रदात्याला पाठवले जाते.';
+  String get storedLocallyNeverShared =>
+      'API की या फोनवर साठवली जाते आणि तुमच्या प्रतिलेखन सेवा प्रदात्याला पाठवली जाते.';
 
   @override
   String get host => 'होस्ट';
@@ -14050,7 +14051,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'सारांशही या iPhone वरच लिहिला गेला.';
 
   @override
-  String get onDeviceWhyNoSummary => 'तुम्ही सर्व काही या फोनवर ठेवता, म्हणून सारांश नाही.';
+  String get onDeviceWhyNoSummary => 'डिव्हाइसवर तयार केलेल्या प्रतिलेखांसाठी सारांश बंद आहेत, त्यामुळे सारांश नाही.';
 
   @override
   String get onDeviceWhyCloudTitle => 'हा सारांश Omi Cloud ने का लिहिला';
@@ -14070,10 +14071,11 @@ class AppLocalizationsMr extends AppLocalizations {
   String get onDeviceRedoHint => 'वक्ते वेगळे ओळखण्यासाठी आणि अधिक अचूकतेसाठी Omi Pro वर अपग्रेड करा';
 
   @override
-  String get onDeviceKeepEverything => 'सर्व काही या फोनवर ठेवा';
+  String get onDeviceKeepEverything => 'डिव्हाइसवर तयार केलेल्या प्रतिलेखांचे सारांश वगळा';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'फक्त ट्रान्सक्रिप्ट, सारांश नाहीत';
+  String get onDeviceKeepEverythingSubtitle =>
+      'डिव्हाइसवर तयार केलेल्या प्रतिलेखांचा सारांश आपोआप तयार होत नाही. थेट प्रतिलेखन आणि क्लाउड सिंकमधून Omi ला अजूनही ऑडिओ मिळू शकतो. चॅट किंवा संपादन करताना किंवा ही सेटिंग बंद केल्यानंतर Omi ला मजकूरही मिळू शकतो.';
 
   @override
   String get onDeviceAfterLiveHours => 'जेव्हा तुम्ही मर्यादा गाठता';
@@ -18354,6 +18356,44 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get waitingForSound => 'आवाजाची प्रतीक्षा';
+
+  @override
+  String get agentHandoffNotDelivered => 'पोहोचले नाही';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'पुष्टी झाली नाही';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name ला हे आधीच मिळाले असू शकते. पुन्हा सांगण्यापूर्वी $name तपासा.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ची मर्यादा संपली आहे';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name कनेक्ट केलेले नाही';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'पाठवले नाही. Omi हे स्वतः करू शकत नाही.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'अलीकडील चॅट संदेशही सोबत जातील.';
+
+  @override
+  String get agentHandoffIncluded => 'नंतरच्या विनंतीत समाविष्ट केले.';
+
+  @override
+  String get agentHandoffAsksOnce => 'पुढच्या वेळी Omi थेट पाठवेल, गरज असल्यास अलीकडील संदेशांसह.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'Omi ऐवजी $name तुमच्या पेंडंट बटणालाही प्रतिसाद देईल. तुम्ही हे एकीकरण मध्ये बदलू शकता.';
+  }
 
   @override
   String get pendantButtonTitle => 'पेंडंट बटण';

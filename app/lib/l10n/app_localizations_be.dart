@@ -1542,7 +1542,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Захавана на гэтым тэлефоне. Адпраўляецца толькі вашаму пастаўшчыку транскрыпцыі.';
+      'Ключ API захоўваецца на гэтым тэлефоне і адпраўляецца вашаму правайдару расшыфроўкі.';
 
   @override
   String get host => 'Хост';
@@ -14077,7 +14077,7 @@ class AppLocalizationsBe extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Зводка таксама створана на гэтым iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Вы захоўваеце ўсё на гэтым тэлефоне, таму зводкі няма.';
+  String get onDeviceWhyNoSummary => 'Для расшыфровак на тэлефоне зводкі выключаны, таму зводкі няма.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Чаму гэту зводку напісаў Omi Cloud';
@@ -14097,10 +14097,11 @@ class AppLocalizationsBe extends AppLocalizations {
   String get onDeviceRedoHint => 'Перайдзіце на Omi Pro для падзелу суразмоўцаў і большай дакладнасці';
 
   @override
-  String get onDeviceKeepEverything => 'Захоўваць усё на гэтым тэлефоне';
+  String get onDeviceKeepEverything => 'Без зводак для расшыфровак на тэлефоне';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Толькі стэнаграмы, без зводак';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Для расшыфровак на тэлефоне зводкі не ствараюцца аўтаматычна. Omi па-ранейшаму можа атрымліваць гук пры расшыфроўцы ў рэальным часе і воблачнай сінхранізацыі, а тэкст у чаце, пры праўках і пасля выключэння гэтай налады.';
 
   @override
   String get onDeviceAfterLiveHours => 'Калі вы дасягнеце ліміту';
@@ -18392,6 +18393,44 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Чаканне гуку';
+
+  @override
+  String get agentHandoffNotDelivered => 'Не дастаўлена';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Не пацверджана';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Магчыма, $name ужо мае гэты запыт. Праверце $name, перш чым прасіць зноў.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return 'Агент $name дасягнуў ліміту';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return 'Агент $name не падключаны';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Не адпраўлена. Omi не можа зрабіць гэта сам.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Разам адпраўляюцца нядаўнія паведамленні чата.';
+
+  @override
+  String get agentHandoffIncluded => 'Уключана ў пазнейшы запыт.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Наступны раз Omi адправіць адразу, пры патрэбе з нядаўнімі паведамленнямі.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name таксама будзе адказваць на кнопку вашага медальёна замест Omi. Гэта можна змяніць у раздзеле «Інтэграцыі».';
+  }
 
   @override
   String get pendantButtonTitle => 'Кнопка медальёна';

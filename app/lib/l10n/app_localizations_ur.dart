@@ -1538,7 +1538,8 @@ class AppLocalizationsUr extends AppLocalizations {
   String get enterApiKey => 'اپنی API کلید درج کریں';
 
   @override
-  String get storedLocallyNeverShared => 'اس فون پر محفوظ۔ صرف آپ کے ٹرانسکرپشن فراہم کنندہ کو بھیجا جاتا ہے۔';
+  String get storedLocallyNeverShared =>
+      'API کلید اس فون پر محفوظ ہوتی ہے اور آپ کے ٹرانسکرپشن سروس فراہم کنندہ کو بھیجی جاتی ہے۔';
 
   @override
   String get host => 'میزبان';
@@ -14057,7 +14058,7 @@ class AppLocalizationsUr extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'خلاصہ بھی اسی iPhone پر لکھا گیا۔';
 
   @override
-  String get onDeviceWhyNoSummary => 'آپ سب کچھ اسی فون پر رکھتے ہیں، اس لیے کوئی خلاصہ نہیں ہے۔';
+  String get onDeviceWhyNoSummary => 'ڈیوائس پر تیار کردہ تحریروں کے خلاصے بند ہیں، اس لیے کوئی خلاصہ نہیں ہے۔';
 
   @override
   String get onDeviceWhyCloudTitle => 'یہ خلاصہ Omi Cloud نے کیوں لکھا';
@@ -14077,10 +14078,11 @@ class AppLocalizationsUr extends AppLocalizations {
   String get onDeviceRedoHint => 'بولنے والوں کو الگ پہچاننے اور زیادہ درستگی کے لیے Omi Pro میں اپ گریڈ کریں';
 
   @override
-  String get onDeviceKeepEverything => 'سب کچھ اسی فون پر رکھیں';
+  String get onDeviceKeepEverything => 'ڈیوائس پر تیار کردہ تحریروں کے خلاصے چھوڑ دیں';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'صرف ٹرانسکرپٹس، کوئی خلاصہ نہیں';
+  String get onDeviceKeepEverythingSubtitle =>
+      'ڈیوائس پر تیار کردہ تحریروں کا خلاصہ خودکار طور پر نہیں بنتا۔ Omi کو براہ راست نقل نویسی اور کلاؤڈ کی مطابقت پذیری سے اب بھی آڈیو مل سکتی ہے۔ چیٹ یا ترمیم کرتے وقت یا یہ سیٹنگ بند کرنے کے بعد Omi کو متن بھی مل سکتا ہے۔';
 
   @override
   String get onDeviceAfterLiveHours => 'جب آپ اپنی حد تک پہنچیں';
@@ -18366,6 +18368,44 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get waitingForSound => 'آواز کا انتظار';
+
+  @override
+  String get agentHandoffNotDelivered => 'نہیں پہنچا';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'تصدیق نہیں ہوئی';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'ہو سکتا ہے $name کو یہ پہلے ہی مل چکا ہو۔ دوبارہ کہنے سے پہلے $name دیکھ لیں۔';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name اپنی حد تک پہنچ گیا ہے';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name منسلک نہیں ہے';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'نہیں بھیجا گیا۔ Omi یہ خود نہیں کر سکتا۔';
+
+  @override
+  String get agentHandoffEarlierMessages => 'حالیہ چیٹ پیغامات بھی ساتھ جائیں گے۔';
+
+  @override
+  String get agentHandoffIncluded => 'بعد کی ایک درخواست میں شامل کیا گیا۔';
+
+  @override
+  String get agentHandoffAsksOnce => 'اگلی بار Omi فوراً بھیج دے گا، ضرورت ہو تو حالیہ پیغامات کے ساتھ۔';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'Omi کی جگہ $name آپ کے پینڈنٹ کے بٹن کا بھی جواب دے گا۔ آپ اسے انضمام میں تبدیل کر سکتے ہیں۔';
+  }
 
   @override
   String get pendantButtonTitle => 'پینڈنٹ کا بٹن';

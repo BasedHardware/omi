@@ -1544,7 +1544,8 @@ class AppLocalizationsTr extends AppLocalizations {
   String get enterApiKey => 'API anahtarınızı girin';
 
   @override
-  String get storedLocallyNeverShared => 'Bu telefonda kaydedilir. Yalnızca transkripsiyon sağlayıcınıza gönderilir.';
+  String get storedLocallyNeverShared =>
+      'API anahtarı bu telefonda saklanır ve deşifre hizmeti sağlayıcınıza gönderilir.';
 
   @override
   String get host => 'Sunucu';
@@ -14057,7 +14058,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Özet de bu iPhone\'da yazıldı.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Her şeyi bu telefonda tutuyorsunuz, bu yüzden özet yok.';
+  String get onDeviceWhyNoSummary => 'Cihazda oluşturulan dökümler için özetler kapalı olduğundan özet yok.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Bu özeti neden Omi Cloud yazdı';
@@ -14077,10 +14078,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get onDeviceRedoHint => 'Konuşmacı ayrımı ve daha yüksek doğruluk için Omi Pro\'ya yükseltin';
 
   @override
-  String get onDeviceKeepEverything => 'Her şeyi bu telefonda tut';
+  String get onDeviceKeepEverything => 'Cihazda oluşturulan dökümler için özetleri atla';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Yalnızca transkriptler, özet yok';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Cihazda oluşturulan dökümler otomatik olarak özetlenmez. Omi canlı deşifre ve bulut eşitlemesinden ses, sohbet ettiğinizde, düzenleme yaptığınızda veya bu ayarı kapattıktan sonra da metin alabilir.';
 
   @override
   String get onDeviceAfterLiveHours => 'Sınırınıza ulaştığınızda';
@@ -18369,6 +18371,44 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Ses bekleniyor';
+
+  @override
+  String get agentHandoffNotDelivered => 'Teslim edilmedi';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Doğrulanmadı';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name bunu zaten almış olabilir. Yeniden istemeden önce $name uygulamasına bakın.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name sınırına ulaştı';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name bağlı değil';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Gönderilmedi. Omi bunu kendisi yapamaz.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Son sohbet mesajları da birlikte gönderilir.';
+
+  @override
+  String get agentHandoffIncluded => 'Daha sonraki bir isteğe dahil edildi.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Bir dahaki sefere Omi doğrudan gönderir, gerekirse son mesajlarla birlikte.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name, Omi yerine kolye düğmenizi de yanıtlar. Bunu Entegrasyonlar bölümünden değiştirebilirsiniz.';
+  }
 
   @override
   String get pendantButtonTitle => 'Kolye Düğmesi';

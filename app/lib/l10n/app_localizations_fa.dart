@@ -1539,7 +1539,8 @@ class AppLocalizationsFa extends AppLocalizations {
   String get enterApiKey => 'کلید API خود را وارد کنید';
 
   @override
-  String get storedLocallyNeverShared => 'روی این گوشی ذخیره می‌شود. فقط به ارائه‌دهنده رونویسی ارسال می‌شود.';
+  String get storedLocallyNeverShared =>
+      'کلید API در این گوشی ذخیره و برای ارائه‌دهندهٔ خدمات تبدیل گفتار به متن شما ارسال می‌شود.';
 
   @override
   String get host => 'میزبان';
@@ -14038,7 +14039,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'خلاصه هم روی همین iPhone نوشته شد.';
 
   @override
-  String get onDeviceWhyNoSummary => 'همه چیز را روی همین گوشی نگه می‌دارید، پس خلاصه‌ای وجود ندارد.';
+  String get onDeviceWhyNoSummary => 'خلاصه‌ای وجود ندارد چون خلاصه‌سازی برای متن‌های پیاده‌شده روی دستگاه خاموش است.';
 
   @override
   String get onDeviceWhyCloudTitle => 'چرا Omi Cloud این خلاصه را نوشت';
@@ -14058,10 +14059,11 @@ class AppLocalizationsFa extends AppLocalizations {
   String get onDeviceRedoHint => 'برای تفکیک گویندگان و دقت بیشتر به Omi Pro ارتقا دهید';
 
   @override
-  String get onDeviceKeepEverything => 'نگه‌داشتن همه چیز روی همین گوشی';
+  String get onDeviceKeepEverything => 'برای متن‌های پیاده‌شده روی دستگاه خلاصه نساز';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'فقط رونوشت، بدون خلاصه';
+  String get onDeviceKeepEverythingSubtitle =>
+      'برای متن‌های پیاده‌شده روی دستگاه خلاصهٔ خودکار ساخته نمی‌شود. Omi همچنان ممکن است هنگام پیاده‌سازی زنده و همگام‌سازی ابری صدا دریافت کند و هنگام گفت‌وگو، ویرایش یا پس از خاموش کردن این گزینه متن دریافت کند.';
 
   @override
   String get onDeviceAfterLiveHours => 'وقتی به سقف خود می‌رسید';
@@ -18344,6 +18346,44 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get waitingForSound => 'در انتظار صدا';
+
+  @override
+  String get agentHandoffNotDelivered => 'تحویل داده نشد';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'تأیید نشده';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'شاید $name این را قبلاً دریافت کرده باشد. پیش از درخواست دوباره، $name را بررسی کنید.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name به سقف مجاز خود رسیده است';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name متصل نیست';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'ارسال نشد. Omi خودش نمی‌تواند این کار را انجام دهد.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'پیام‌های اخیر گفتگو هم همراه آن ارسال می‌شوند.';
+
+  @override
+  String get agentHandoffIncluded => 'در درخواستی بعدی گنجانده شد.';
+
+  @override
+  String get agentHandoffAsksOnce => 'دفعهٔ بعد Omi مستقیم ارسال می‌کند، در صورت نیاز همراه با پیام‌های اخیر.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name به‌جای Omi به دکمه آویز شما هم پاسخ می‌دهد. می‌توانید این را در ادغام‌ها تغییر دهید.';
+  }
 
   @override
   String get pendantButtonTitle => 'دکمه آویز';

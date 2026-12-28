@@ -1540,7 +1540,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Tallennettu tähän puhelimeen. Lähetetään vain transkriptiopalvelun tarjoajalle.';
+      'API-avain tallennetaan tähän puhelimeen ja lähetetään litterointipalvelusi tarjoajalle.';
 
   @override
   String get host => 'Isäntä';
@@ -14045,7 +14045,8 @@ class AppLocalizationsFi extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Myös yhteenveto tehtiin tällä iPhonella.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Pidät kaiken tällä puhelimella, joten yhteenvetoa ei ole.';
+  String get onDeviceWhyNoSummary =>
+      'Laitteella tehtyjen litterointien yhteenvedot on poistettu käytöstä, joten yhteenvetoa ei ole.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Miksi Omi Cloud teki tämän yhteenvedon';
@@ -14065,10 +14066,11 @@ class AppLocalizationsFi extends AppLocalizations {
   String get onDeviceRedoHint => 'Päivitä Omi Pro-versioon puhujien erottelua ja parempaa tarkkuutta varten';
 
   @override
-  String get onDeviceKeepEverything => 'Pidä kaikki tällä puhelimella';
+  String get onDeviceKeepEverything => 'Ohita laitteella tehtyjen litterointien yhteenvedot';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Vain litteroinnit, ei yhteenvetoja';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Laitteella tehdyistä litteroinneista ei luoda automaattisia yhteenvetoja. Omi voi edelleen saada ääntä reaaliaikaisesta litteroinnista ja pilvisynkronoinnista sekä tekstiä, kun keskustelet, muokkaat tai poistat tämän asetuksen käytöstä.';
 
   @override
   String get onDeviceAfterLiveHours => 'Kun saavutat rajasi';
@@ -18369,6 +18371,44 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Odotetaan ääntä';
+
+  @override
+  String get agentHandoffNotDelivered => 'Ei toimitettu';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Ei vahvistettu';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name on ehkä jo saanut tämän. Tarkista $name ennen kuin pyydät uudelleen.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name on saavuttanut rajansa';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name ei ole yhdistetty';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Ei lähetetty. Omi ei voi tehdä tätä itse.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Myös viimeisimmät keskusteluviestit lähetetään.';
+
+  @override
+  String get agentHandoffIncluded => 'Sisällytetty myöhempään pyyntöön.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Ensi kerralla Omi lähettää heti, tarvittaessa viimeisimpien viestien kanssa.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name vastaa myös riipuksen painallukseen Omin sijaan. Voit muuttaa tämän kohdassa Integraatiot.';
+  }
 
   @override
   String get pendantButtonTitle => 'Riipuksen painike';

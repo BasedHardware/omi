@@ -6,6 +6,7 @@ import 'package:omi/backend/schema/message.dart';
 import 'package:omi/pages/chat/widgets/markdown_message_widget.dart';
 import 'package:omi/widgets/text_selection_controls.dart';
 
+import 'agent_handoff_blocks.dart';
 import 'agent_run_blocks.dart';
 import 'conversation_link_blocks.dart';
 import 'discovery_card_block.dart';
@@ -56,7 +57,10 @@ class ChatContentBlockList extends StatelessWidget {
         block is QuestionCardContentBlock ||
         block is DiscoveryCardContentBlock ||
         block is AgentSpawnContentBlock ||
-        block is AgentCompletionContentBlock;
+        block is AgentCompletionContentBlock ||
+        block is AgentHandoffContentBlock ||
+        block is AskAgentContentBlock ||
+        block is ConnectAgentContentBlock;
   }
 
   Widget? _build(ChatContentBlock block) {
@@ -85,6 +89,12 @@ class ChatContentBlockList extends StatelessWidget {
         return AgentSpawnBlock(block: block);
       case AgentCompletionContentBlock():
         return AgentCompletionBlock(block: block);
+      case AgentHandoffContentBlock():
+        return AgentHandoffBlock(block: block, writtenAt: message.createdAt);
+      case AskAgentContentBlock():
+        return AskAgentBlock(block: block, writtenAt: message.createdAt);
+      case ConnectAgentContentBlock():
+        return ConnectAgentBlock(block: block);
       case TextContentBlock():
         if (renderStructuredFallbackText && block.text.trim().isNotEmpty) {
           return _StructuredFallbackText(

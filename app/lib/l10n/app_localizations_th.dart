@@ -1533,7 +1533,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'บันทึกไว้ในโทรศัพท์เครื่องนี้ ส่งเฉพาะไปยังผู้ให้บริการถอดเสียงของคุณเท่านั้น';
+      'คีย์ API จะจัดเก็บไว้ในโทรศัพท์เครื่องนี้และส่งไปยังผู้ให้บริการถอดเสียงของคุณ';
 
   @override
   String get host => 'Host';
@@ -13974,7 +13974,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'สรุปนี้เขียนบน iPhone เครื่องนี้ด้วย';
 
   @override
-  String get onDeviceWhyNoSummary => 'คุณเก็บทุกอย่างไว้บนโทรศัพท์เครื่องนี้ จึงไม่มีสรุป';
+  String get onDeviceWhyNoSummary => 'ไม่มีสรุปเพราะปิดการสรุปข้อความที่ถอดเสียงบนอุปกรณ์ไว้';
 
   @override
   String get onDeviceWhyCloudTitle => 'ทำไม Omi Cloud จึงเขียนสรุปนี้';
@@ -13994,10 +13994,11 @@ class AppLocalizationsTh extends AppLocalizations {
   String get onDeviceRedoHint => 'อัปเกรดเป็น Omi Pro เพื่อแยกผู้พูดและเพิ่มความแม่นยำ';
 
   @override
-  String get onDeviceKeepEverything => 'เก็บทุกอย่างไว้บนโทรศัพท์เครื่องนี้';
+  String get onDeviceKeepEverything => 'ข้ามการสรุปข้อความที่ถอดเสียงบนอุปกรณ์';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'เฉพาะบันทึกคำพูด ไม่มีสรุป';
+  String get onDeviceKeepEverythingSubtitle =>
+      'ข้อความที่ถอดเสียงบนอุปกรณ์จะไม่มีสรุปอัตโนมัติ Omi ยังอาจได้รับเสียงจากการถอดเสียงสดและการซิงค์บนคลาวด์ รวมถึงข้อความเมื่อคุณแชท แก้ไข หรือปิดการตั้งค่านี้';
 
   @override
   String get onDeviceAfterLiveHours => 'เมื่อคุณถึงขีดจำกัด';
@@ -18264,6 +18265,44 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get waitingForSound => 'กำลังรอเสียง';
+
+  @override
+  String get agentHandoffNotDelivered => 'ส่งไม่ถึง';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'ยังไม่ยืนยัน';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name อาจได้รับคำขอนี้แล้ว ตรวจดู $name ก่อนขออีกครั้ง';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ถึงขีดจำกัดแล้ว';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name ไม่ได้เชื่อมต่อ';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'ไม่ได้ส่ง Omi ทำสิ่งนี้เองไม่ได้';
+
+  @override
+  String get agentHandoffEarlierMessages => 'ข้อความแชทล่าสุดจะถูกส่งไปด้วย';
+
+  @override
+  String get agentHandoffIncluded => 'รวมอยู่ในคำขอภายหลังแล้ว';
+
+  @override
+  String get agentHandoffAsksOnce => 'ครั้งต่อไป Omi จะส่งทันที พร้อมข้อความล่าสุดหากจำเป็น';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name จะตอบเมื่อคุณกดปุ่มบนเพนดันต์แทน Omi ด้วย คุณเปลี่ยนได้ในการเชื่อมต่อ';
+  }
 
   @override
   String get pendantButtonTitle => 'ปุ่มเพนดันต์';

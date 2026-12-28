@@ -1541,7 +1541,8 @@ class AppLocalizationsCs extends AppLocalizations {
   String get enterApiKey => 'Zadejte svůj API klíč';
 
   @override
-  String get storedLocallyNeverShared => 'Uloženo v tomto telefonu. Odesíláno pouze vašemu poskytovateli přepisu.';
+  String get storedLocallyNeverShared =>
+      'Klíč API je uložen v tomto telefonu a odesílá se vašemu poskytovateli přepisu.';
 
   @override
   String get host => 'Hostitel';
@@ -14043,7 +14044,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Souhrn byl také vytvořen v tomto iPhonu.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Vše uchováváte v tomto telefonu, proto souhrn není k dispozici.';
+  String get onDeviceWhyNoSummary => 'Souhrny přepisů vytvořených v zařízení jsou vypnuté, proto tu souhrn není.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Proč tento souhrn vytvořil Omi Cloud';
@@ -14063,10 +14064,11 @@ class AppLocalizationsCs extends AppLocalizations {
   String get onDeviceRedoHint => 'Přejděte na Omi Pro pro rozlišení mluvčích a vyšší přesnost';
 
   @override
-  String get onDeviceKeepEverything => 'Uchovávat vše v tomto telefonu';
+  String get onDeviceKeepEverything => 'Vynechat souhrny přepisů vytvořených v zařízení';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Jen přepisy, bez souhrnů';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Pro přepisy vytvořené v zařízení se automaticky nevytvářejí souhrny. Omi může dál přijímat zvuk při živém přepisu a synchronizaci s cloudem a text při chatování, úpravách nebo po vypnutí této volby.';
 
   @override
   String get onDeviceAfterLiveHours => 'Když dosáhnete svého limitu';
@@ -18345,6 +18347,44 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Čekání na zvuk';
+
+  @override
+  String get agentHandoffNotDelivered => 'Nedoručeno';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Nepotvrzeno';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name to už možná má. Než požádáte znovu, podívejte se do $name.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name dosáhl limitu';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name není připojen';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Neodesláno. Omi to sám udělat nemůže.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Odešlou se i nedávné zprávy z chatu.';
+
+  @override
+  String get agentHandoffIncluded => 'Zahrnuto do pozdějšího požadavku.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Příště Omi odešle rovnou, v případě potřeby i s nedávnými zprávami.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name bude místo Omi odpovídat i na tlačítko vašeho přívěsku. Změnit to můžete v části Integrace.';
+  }
 
   @override
   String get pendantButtonTitle => 'Tlačítko přívěsku';

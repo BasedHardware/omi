@@ -2,7 +2,7 @@
 Tools for accessing and managing user action items.
 """
 
-from utils.action_item_visibility import visible_action_items
+from utils.action_item_visibility import TASK_SOURCE_FIELDS, visible_action_items
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timedelta, timezone
 import re
@@ -300,6 +300,7 @@ def get_action_items_tool(
             due_end_date=due_end_dt,
             limit=limit,
             offset=offset,
+            extra_fields=TASK_SOURCE_FIELDS,
         )
 
         more_in_db = len(action_items or []) >= limit

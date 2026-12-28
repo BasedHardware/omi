@@ -1548,7 +1548,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get enterApiKey => 'Introdu cheia API';
 
   @override
-  String get storedLocallyNeverShared => 'Salvat pe acest telefon. Trimis doar furnizorului de transcriere.';
+  String get storedLocallyNeverShared =>
+      'Cheia API este stocată pe acest telefon și trimisă furnizorului tău de transcriere.';
 
   @override
   String get host => 'Gazdă';
@@ -14105,7 +14106,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Rezumatul a fost scris tot pe acest iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Păstrezi totul pe acest telefon, deci nu există rezumat.';
+  String get onDeviceWhyNoSummary =>
+      'Nu există niciun rezumat deoarece rezumatele transcrierilor realizate pe dispozitiv sunt dezactivate.';
 
   @override
   String get onDeviceWhyCloudTitle => 'De ce a scris Omi Cloud acest rezumat';
@@ -14125,10 +14127,11 @@ class AppLocalizationsRo extends AppLocalizations {
   String get onDeviceRedoHint => 'Treci la Omi Pro pentru separarea vorbitorilor și o precizie mai mare';
 
   @override
-  String get onDeviceKeepEverything => 'Păstrează totul pe acest telefon';
+  String get onDeviceKeepEverything => 'Omite rezumatele transcrierilor realizate pe dispozitiv';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Doar transcrieri, fără rezumate';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Transcrierile realizate pe dispozitiv nu primesc un rezumat automat. Omi poate primi în continuare audio din transcrierea în timp real și sincronizarea în cloud, iar text când discuți pe chat, editezi sau dezactivezi această opțiune.';
 
   @override
   String get onDeviceAfterLiveHours => 'Când atingi limita';
@@ -18433,6 +18436,44 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Se așteaptă sunet';
+
+  @override
+  String get agentHandoffNotDelivered => 'Nelivrat';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Neconfirmat';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Este posibil ca $name să fi primit deja cererea. Verifică în $name înainte să ceri din nou.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name și-a atins limita';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nu este conectat';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Netrimis. Omi nu poate face asta singur.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Se trimit și mesajele recente din chat.';
+
+  @override
+  String get agentHandoffIncluded => 'Inclus într-o cerere ulterioară.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Data viitoare Omi trimite direct, cu mesajele recente dacă este nevoie.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name va răspunde și la butonul pendantului tău în locul Omi. Poți schimba asta în Integrări.';
+  }
 
   @override
   String get pendantButtonTitle => 'Butonul pendantului';

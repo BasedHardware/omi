@@ -1543,7 +1543,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Saglabāts šajā tālrunī. Tiek nosūtīts tikai jūsu transkribēšanas pakalpojumu sniedzējam.';
+      'API atslēga tiek glabāta šajā tālrunī un nosūtīta jūsu transkripcijas pakalpojuma sniedzējam.';
 
   @override
   String get host => 'Resursdators';
@@ -14075,7 +14075,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Arī kopsavilkums tika uzrakstīts šajā iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Jūs visu glabājat šajā tālrunī, tāpēc kopsavilkuma nav.';
+  String get onDeviceWhyNoSummary => 'Ierīcē izveidoto atšifrējumu kopsavilkumi ir izslēgti, tāpēc kopsavilkuma nav.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Kāpēc šo kopsavilkumu uzrakstīja Omi Cloud';
@@ -14095,10 +14095,11 @@ class AppLocalizationsLv extends AppLocalizations {
   String get onDeviceRedoHint => 'Pārejiet uz Omi Pro runātāju nošķiršanai un augstākai precizitātei';
 
   @override
-  String get onDeviceKeepEverything => 'Glabāt visu šajā tālrunī';
+  String get onDeviceKeepEverything => 'Izlaist ierīcē izveidoto atšifrējumu kopsavilkumus';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Tikai transkripcijas, bez kopsavilkumiem';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Ierīcē izveidotajiem atšifrējumiem automātiski netiek veidoti kopsavilkumi. Omi joprojām var saņemt audio reāllaika atšifrēšanas un mākoņa sinhronizācijas laikā, bet tekstu var saņemt tērzējot, rediģējot vai pēc šī iestatījuma izslēgšanas.';
 
   @override
   String get onDeviceAfterLiveHours => 'Kad sasniedzat limitu';
@@ -18391,6 +18392,44 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Gaida skaņu';
+
+  @override
+  String get agentHandoffNotDelivered => 'Nav piegādāts';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Nav apstiprināts';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name, iespējams, to jau ir saņēmis. Pirms lūdzat vēlreiz, pārbaudiet $name.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ir sasniedzis limitu';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nav pievienots';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Nav nosūtīts. Omi pats to nevar izdarīt.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Līdzi tiek nosūtītas arī nesenās tērzēšanas ziņas.';
+
+  @override
+  String get agentHandoffIncluded => 'Iekļauts vēlākā pieprasījumā.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Nākamreiz Omi nosūtīs uzreiz, vajadzības gadījumā ar nesenajām ziņām.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name Omi vietā atbildēs arī uz jūsu piekariņa pogu. To var mainīt sadaļā Integrācijas.';
+  }
 
   @override
   String get pendantButtonTitle => 'Piekariņa poga';

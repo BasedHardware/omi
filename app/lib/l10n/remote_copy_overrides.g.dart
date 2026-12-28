@@ -174,6 +174,12 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'additionalSpeechSampleRemoved',
     'advanced',
     'advancedSettings',
+    'agentHandoffAsksOnce',
+    'agentHandoffDeclined',
+    'agentHandoffEarlierMessages',
+    'agentHandoffIncluded',
+    'agentHandoffNotDelivered',
+    'agentHandoffUnconfirmedTitle',
     'agreeAndContinue',
     'agreeToContributeData',
     'aiAppGeneratorBannerTitle',
@@ -4689,6 +4695,10 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'addedToService': ['serviceName'],
     'addingToService': ['serviceName'],
     'additionalSampleIndex': ['index'],
+    'agentHandoffAtLimit': ['name'],
+    'agentHandoffNotConnected': ['name'],
+    'agentHandoffTakesButton': ['name'],
+    'agentHandoffUnconfirmed': ['name'],
     'aiGenErrorOccurredWithDetails': ['message'],
     'alreadyExportedTo': ['platform'],
     'annualBillingSummary': ['months', 'price'],
@@ -5877,6 +5887,46 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get advancedSettings => RemoteCopy.active?.text('advancedSettings', localeName) ?? super.advancedSettings;
+
+  @override
+  String get agentHandoffAsksOnce =>
+      RemoteCopy.active?.text('agentHandoffAsksOnce', localeName) ?? super.agentHandoffAsksOnce;
+
+  @override
+  String agentHandoffAtLimit(String name) =>
+      RemoteCopy.active?.format('agentHandoffAtLimit', localeName, [name]) ?? super.agentHandoffAtLimit(name);
+
+  @override
+  String get agentHandoffDeclined =>
+      RemoteCopy.active?.text('agentHandoffDeclined', localeName) ?? super.agentHandoffDeclined;
+
+  @override
+  String get agentHandoffEarlierMessages =>
+      RemoteCopy.active?.text('agentHandoffEarlierMessages', localeName) ?? super.agentHandoffEarlierMessages;
+
+  @override
+  String get agentHandoffIncluded =>
+      RemoteCopy.active?.text('agentHandoffIncluded', localeName) ?? super.agentHandoffIncluded;
+
+  @override
+  String agentHandoffNotConnected(String name) =>
+      RemoteCopy.active?.format('agentHandoffNotConnected', localeName, [name]) ?? super.agentHandoffNotConnected(name);
+
+  @override
+  String get agentHandoffNotDelivered =>
+      RemoteCopy.active?.text('agentHandoffNotDelivered', localeName) ?? super.agentHandoffNotDelivered;
+
+  @override
+  String agentHandoffTakesButton(String name) =>
+      RemoteCopy.active?.format('agentHandoffTakesButton', localeName, [name]) ?? super.agentHandoffTakesButton(name);
+
+  @override
+  String agentHandoffUnconfirmed(String name) =>
+      RemoteCopy.active?.format('agentHandoffUnconfirmed', localeName, [name]) ?? super.agentHandoffUnconfirmed(name);
+
+  @override
+  String get agentHandoffUnconfirmedTitle =>
+      RemoteCopy.active?.text('agentHandoffUnconfirmedTitle', localeName) ?? super.agentHandoffUnconfirmedTitle;
 
   @override
   String get agreeAndContinue => RemoteCopy.active?.text('agreeAndContinue', localeName) ?? super.agreeAndContinue;

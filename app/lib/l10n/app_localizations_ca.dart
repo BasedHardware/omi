@@ -1549,7 +1549,8 @@ class AppLocalizationsCa extends AppLocalizations {
   String get enterApiKey => 'Introduïu la vostra clau API';
 
   @override
-  String get storedLocallyNeverShared => 'Desat en aquest telèfon. Només s\'envia al proveïdor de transcripció.';
+  String get storedLocallyNeverShared =>
+      'La clau de l’API es desa en aquest telèfon i s’envia al teu proveïdor de transcripció.';
 
   @override
   String get host => 'Amfitrió';
@@ -14114,7 +14115,8 @@ class AppLocalizationsCa extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'El resum també s\'ha fet en aquest iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Ho conserveu tot en aquest telèfon, per això no hi ha resum.';
+  String get onDeviceWhyNoSummary =>
+      'No hi ha cap resum perquè els resums de les transcripcions fetes al dispositiu estan desactivats.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Per què Omi Cloud ha escrit aquest resum';
@@ -14134,10 +14136,11 @@ class AppLocalizationsCa extends AppLocalizations {
   String get onDeviceRedoHint => 'Passa a Omi Pro per separar els parlants i obtenir més precisió';
 
   @override
-  String get onDeviceKeepEverything => 'Conserva-ho tot en aquest telèfon';
+  String get onDeviceKeepEverything => 'Omet els resums de les transcripcions fetes al dispositiu';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Només transcripcions, sense resums';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Les transcripcions fetes al dispositiu no tenen resum automàtic. Omi pot continuar rebent àudio de la transcripció en directe i la sincronització al núvol, i text quan xateges, edites o desactives aquesta opció.';
 
   @override
   String get onDeviceAfterLiveHours => 'Quan arribis al teu límit';
@@ -18456,6 +18459,44 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Esperant el so';
+
+  @override
+  String get agentHandoffNotDelivered => 'No s\'ha lliurat';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'No confirmat';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Potser $name ja ho té. Comproveu $name abans de tornar-ho a demanar.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ha arribat al límit';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name no està connectat';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'No s\'ha enviat. Omi no ho pot fer tot sol.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'També s\'envien els missatges recents del xat.';
+
+  @override
+  String get agentHandoffIncluded => 'Inclòs en una sol·licitud posterior.';
+
+  @override
+  String get agentHandoffAsksOnce => 'La propera vegada Omi ho enviarà directament, amb missatges recents si cal.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name també respondrà al botó del penjoll en lloc d\'Omi. Ho podeu canviar a Integracions.';
+  }
 
   @override
   String get pendantButtonTitle => 'Botó del penjoll';

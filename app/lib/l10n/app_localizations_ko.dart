@@ -1520,7 +1520,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get enterApiKey => 'API 키를 입력하세요';
 
   @override
-  String get storedLocallyNeverShared => '이 휴대폰에 저장돼요. 받아쓰기 제공업체로만 전송돼요.';
+  String get storedLocallyNeverShared => 'API 키는 이 휴대전화에 저장되며 이용 중인 녹취 서비스 제공업체로 전송됩니다.';
 
   @override
   String get host => '호스트';
@@ -13845,7 +13845,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => '요약도 이 iPhone에서 작성됐어요.';
 
   @override
-  String get onDeviceWhyNoSummary => '모든 것을 이 휴대폰에만 보관하도록 설정해서 요약이 없어요.';
+  String get onDeviceWhyNoSummary => '기기에서 만든 녹취록의 요약 기능이 꺼져 있어 요약이 없습니다.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Omi Cloud가 이 요약을 작성한 이유';
@@ -13864,10 +13864,11 @@ class AppLocalizationsKo extends AppLocalizations {
   String get onDeviceRedoHint => '화자 분리와 더 높은 정확도를 위해 Omi Pro로 업그레이드하세요';
 
   @override
-  String get onDeviceKeepEverything => '모두 이 휴대폰에 보관';
+  String get onDeviceKeepEverything => '기기에서 만든 녹취록의 요약 건너뛰기';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => '텍스트만, 요약 없음';
+  String get onDeviceKeepEverythingSubtitle =>
+      '기기에서 만든 녹취록은 자동으로 요약되지 않습니다. Omi는 실시간 받아쓰기와 클라우드 동기화로 여전히 오디오를 받을 수 있으며, 채팅하거나 편집할 때 또는 이 설정을 끈 후에 텍스트를 받을 수 있습니다.';
 
   @override
   String get onDeviceAfterLiveHours => '한도에 도달하면';
@@ -18078,6 +18079,44 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get waitingForSound => '소리 대기 중';
+
+  @override
+  String get agentHandoffNotDelivered => '전달되지 않음';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => '확인되지 않음';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name에 이미 전달되었을 수 있습니다. 다시 요청하기 전에 $name을(를) 확인하세요.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name의 한도에 도달했습니다';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name이(가) 연결되어 있지 않습니다';
+  }
+
+  @override
+  String get agentHandoffDeclined => '보내지 않았습니다. Omi가 직접 할 수 없는 일입니다.';
+
+  @override
+  String get agentHandoffEarlierMessages => '최근 채팅 메시지도 함께 전송됩니다.';
+
+  @override
+  String get agentHandoffIncluded => '이후 요청에 포함되었습니다.';
+
+  @override
+  String get agentHandoffAsksOnce => '다음부터 Omi가 바로 전송하며, 필요하면 최근 메시지도 포함합니다.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '펜던트 버튼에도 Omi 대신 $name이(가) 응답합니다. 연동에서 변경할 수 있습니다.';
+  }
 
   @override
   String get pendantButtonTitle => '펜던트 버튼';

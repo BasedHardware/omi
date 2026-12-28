@@ -1548,7 +1548,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Đã lưu trên điện thoại này. Chỉ gửi đến nhà cung cấp chuyển giọng nói thành văn bản của bạn.';
+      'Khóa API được lưu trên điện thoại này và gửi đến nhà cung cấp dịch vụ chép lời của bạn.';
 
   @override
   String get host => 'Máy chủ';
@@ -14039,7 +14039,8 @@ class AppLocalizationsVi extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Bản tóm tắt cũng được viết trên iPhone này.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Bạn giữ mọi thứ trên điện thoại này nên không có bản tóm tắt.';
+  String get onDeviceWhyNoSummary =>
+      'Không có bản tóm tắt vì tính năng tóm tắt cho bản chép lời tạo trên thiết bị đã tắt.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Vì sao Omi Cloud viết bản tóm tắt này';
@@ -14059,10 +14060,11 @@ class AppLocalizationsVi extends AppLocalizations {
   String get onDeviceRedoHint => 'Nâng cấp lên Omi Pro để phân biệt người nói và tăng độ chính xác';
 
   @override
-  String get onDeviceKeepEverything => 'Giữ mọi thứ trên điện thoại này';
+  String get onDeviceKeepEverything => 'Bỏ qua phần tóm tắt cho bản chép lời tạo trên thiết bị';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Chỉ bản ghi, không có tóm tắt';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Bản chép lời tạo trên thiết bị không được tóm tắt tự động. Omi vẫn có thể nhận âm thanh khi chép lời trực tiếp và đồng bộ đám mây, cùng văn bản khi bạn trò chuyện, chỉnh sửa hoặc tắt cài đặt này.';
 
   @override
   String get onDeviceAfterLiveHours => 'Khi bạn đạt giới hạn';
@@ -18358,6 +18360,44 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Đang chờ âm thanh';
+
+  @override
+  String get agentHandoffNotDelivered => 'Chưa gửi được';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Chưa xác nhận';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name có thể đã nhận được yêu cầu này. Hãy kiểm tra $name trước khi yêu cầu lại.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name đã đạt giới hạn';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name chưa được kết nối';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Chưa gửi. Omi không thể tự làm việc này.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Các tin nhắn trò chuyện gần đây cũng được gửi kèm.';
+
+  @override
+  String get agentHandoffIncluded => 'Đã gộp vào một yêu cầu sau đó.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Lần sau Omi sẽ gửi ngay, kèm tin nhắn gần đây nếu cần.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name cũng sẽ trả lời thay Omi khi bạn nhấn nút trên mặt dây. Bạn có thể thay đổi điều này trong Tích hợp.';
+  }
 
   @override
   String get pendantButtonTitle => 'Nút trên mặt dây';

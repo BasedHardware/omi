@@ -35,6 +35,7 @@ const (
 func flagFields() []string {
 	return []string{
 		"active", "rollout_percentage", "variant", "payload", "allow_uids", "deny_uids", "surfaces", "platforms",
+		"uid_payloads",
 	}
 }
 

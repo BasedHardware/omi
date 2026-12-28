@@ -1539,7 +1539,8 @@ class AppLocalizationsNo extends AppLocalizations {
   String get enterApiKey => 'Skriv inn API-nøkkelen din';
 
   @override
-  String get storedLocallyNeverShared => 'Lagret på denne telefonen. Sendes bare til transkripsjonstjenesten din.';
+  String get storedLocallyNeverShared =>
+      'API-nøkkelen lagres på denne telefonen og sendes til leverandøren av transkripsjonstjenesten din.';
 
   @override
   String get host => 'Vert';
@@ -14043,7 +14044,8 @@ class AppLocalizationsNo extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Sammendraget ble også skrevet på denne iPhonen.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Du beholder alt på denne telefonen, så det finnes ikke noe sammendrag.';
+  String get onDeviceWhyNoSummary =>
+      'Det finnes ikke noe sammendrag fordi sammendrag for transkripsjoner på enheten er slått av.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Hvorfor Omi Cloud skrev dette sammendraget';
@@ -14063,10 +14065,11 @@ class AppLocalizationsNo extends AppLocalizations {
   String get onDeviceRedoHint => 'Oppgrader til Omi Pro for å skille talere og få høyere nøyaktighet';
 
   @override
-  String get onDeviceKeepEverything => 'Behold alt på denne telefonen';
+  String get onDeviceKeepEverything => 'Hopp over sammendrag av transkripsjoner laget på enheten';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Bare transkripsjoner, ingen sammendrag';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Transkripsjoner på enheten får ikke automatisk sammendrag. Omi kan fortsatt motta lyd fra direktetranskripsjon og skysynkronisering, og tekst når du chatter, redigerer eller slår av denne innstillingen.';
 
   @override
   String get onDeviceAfterLiveHours => 'Når du når grensen din';
@@ -18350,6 +18353,44 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Venter på lyd';
+
+  @override
+  String get agentHandoffNotDelivered => 'Ikke levert';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Ikke bekreftet';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name har kanskje allerede fått dette. Sjekk $name før du spør igjen.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name har nådd grensen';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name er ikke koblet til';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Ikke sendt. Omi kan ikke gjøre dette selv.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Nylige chatmeldinger sendes med.';
+
+  @override
+  String get agentHandoffIncluded => 'Tatt med i en senere forespørsel.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Neste gang sender Omi med en gang, om nødvendig med nylige meldinger.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name svarer også på Pendant-knappen i stedet for Omi. Du kan endre dette under Integrasjoner.';
+  }
 
   @override
   String get pendantButtonTitle => 'Pendant-knappen';

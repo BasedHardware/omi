@@ -1540,7 +1540,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get enterApiKey => 'Vnesite svoj API ključ';
 
   @override
-  String get storedLocallyNeverShared => 'Shranjeno v tem telefonu. Pošlje se samo vašemu ponudniku transkripcije.';
+  String get storedLocallyNeverShared => 'Ključ API se shrani v ta telefon in pošlje vašemu ponudniku prepisovanja.';
 
   @override
   String get host => 'Gostitelj';
@@ -14066,7 +14066,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Tudi povzetek je bil napisan na tem iPhonu.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Vse hranite na tem telefonu, zato povzetka ni.';
+  String get onDeviceWhyNoSummary => 'Povzetki prepisov, ustvarjenih v napravi, so izklopljeni, zato ni povzetka.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Zakaj je ta povzetek napisal Omi Cloud';
@@ -14086,10 +14086,11 @@ class AppLocalizationsSl extends AppLocalizations {
   String get onDeviceRedoHint => 'Nadgradite na Omi Pro za ločevanje govorcev in večjo natančnost';
 
   @override
-  String get onDeviceKeepEverything => 'Vse obdrži na tem telefonu';
+  String get onDeviceKeepEverything => 'Preskoči povzetke prepisov, ustvarjenih v napravi';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Samo prepisi, brez povzetkov';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Za prepise v napravi se povzetki ne ustvarijo samodejno. Omi lahko še vedno prejme zvok pri prepisovanju v živo in sinhronizaciji z oblakom, besedilo pa med klepetom, urejanjem ali po izklopu te nastavitve.';
 
   @override
   String get onDeviceAfterLiveHours => 'Ko dosežete omejitev';
@@ -18381,6 +18382,44 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Čakanje na zvok';
+
+  @override
+  String get agentHandoffNotDelivered => 'Ni dostavljeno';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Ni potrjeno';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name je to morda že prejel. Preveri $name, preden znova prosiš.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name je dosegel omejitev';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name ni povezan';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Ni poslano. Omi tega ne more narediti sam.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Pošljejo se tudi nedavna sporočila iz klepeta.';
+
+  @override
+  String get agentHandoffIncluded => 'Vključeno v poznejšo zahtevo.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Naslednjič Omi pošlje takoj, po potrebi z nedavnimi sporočili.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name bo namesto Omi odgovarjal tudi na gumb na pendantu. To lahko spremeniš v razdelku Integracije.';
+  }
 
   @override
   String get pendantButtonTitle => 'Gumb na pendantu';

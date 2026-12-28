@@ -36,6 +36,9 @@ from testing.import_isolation import AutoMockModule, load_module_fresh, stub_mod
 # guard measuring the test rather than a one-time import.
 import utils.memory.learned_today  # noqa: F401
 
+# Loaded once here: a fresh recap_window would otherwise load the Firestore SDK a second time.
+import utils.action_item_visibility  # noqa: F401
+
 # Cases whose assertions are the legacy batch barrier's own timing or turn order.
 _LEGACY_ENGINE_ONLY = {
     'test_blocked_recipient_and_interrupted_page',

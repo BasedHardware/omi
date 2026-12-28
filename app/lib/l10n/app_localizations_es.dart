@@ -1537,7 +1537,8 @@ class AppLocalizationsEs extends AppLocalizations {
   String get enterApiKey => 'Ingresa tu API Key';
 
   @override
-  String get storedLocallyNeverShared => 'Guardado en este teléfono. Solo se envía a tu proveedor de transcripción.';
+  String get storedLocallyNeverShared =>
+      'La clave de API se guarda en este teléfono y se envía a tu proveedor de transcripción.';
 
   @override
   String get host => 'Host';
@@ -14086,7 +14087,8 @@ class AppLocalizationsEs extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'El resumen también se hizo en este iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Guardas todo en este teléfono, así que no hay resumen.';
+  String get onDeviceWhyNoSummary =>
+      'No hay resumen porque los resúmenes de las transcripciones hechas en el dispositivo están desactivados.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Por qué Omi Cloud hizo este resumen';
@@ -14106,10 +14108,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get onDeviceRedoHint => 'Mejora a Omi Pro para separar a los hablantes y obtener mayor precisión';
 
   @override
-  String get onDeviceKeepEverything => 'Guardar todo en este teléfono';
+  String get onDeviceKeepEverything => 'Omitir resúmenes de transcripciones hechas en el dispositivo';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Solo transcripciones, sin resúmenes';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Las transcripciones hechas en el dispositivo no se resumen automáticamente. Omi puede seguir recibiendo audio de la transcripción en vivo y la sincronización en la nube, y texto cuando chateas, editas o desactivas esta opción.';
 
   @override
   String get onDeviceAfterLiveHours => 'Cuando alcances tu límite';
@@ -18421,6 +18424,45 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Esperando audio';
+
+  @override
+  String get agentHandoffNotDelivered => 'No entregado';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Sin confirmar';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Puede que $name ya lo tenga. Revisa $name antes de volver a pedirlo.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name alcanzó su límite';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name no está conectado';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'No enviado. Omi no puede hacerlo por sí mismo.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'También se envían los mensajes recientes del chat.';
+
+  @override
+  String get agentHandoffIncluded => 'Incluido en una solicitud posterior.';
+
+  @override
+  String get agentHandoffAsksOnce =>
+      'La próxima vez Omi lo enviará directamente, con mensajes recientes si hace falta.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name también responderá al botón de tu colgante en lugar de Omi. Puedes cambiarlo en Integraciones.';
+  }
 
   @override
   String get pendantButtonTitle => 'Botón del colgante';

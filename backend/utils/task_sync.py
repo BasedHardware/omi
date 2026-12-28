@@ -1,10 +1,11 @@
 from datetime import date, datetime, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import httpx
 
 import database.users as users_db
 import database.action_items as action_items_db
+from utils.action_item_visibility import visible_action_items
 from utils.executors import db_executor, run_blocking
 from utils.notifications import send_apple_reminders_sync_push_async
 from utils.observability.fallback import record_fallback
@@ -15,6 +16,7 @@ from utils.observability.delivery import observe_action_export
 logger = logging.getLogger(__name__)
 
 _AUTO_SYNC_ERROR = 'Auto-sync failed'
+SOURCE_UNAVAILABLE = 'source_unavailable'
 
 # Closed outcomes for a single cloud create. The sweeper retries only the first two.
 # ``in_doubt`` means the provider may already have the task (timeout after POST, or
@@ -29,6 +31,11 @@ _PROVIDER_NOT_SENT = frozenset(
         "not_sent",
     }
 )
+
+
+def _still_sourced(uid: str, tasks: Sequence[Optional[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """The tasks that may still be sent. A failed check raises, so the export is tried again."""
+    return visible_action_items(uid, [task for task in tasks if task is not None], include_evidence=True)
 
 
 def _provider_attempt_outcome(result: Dict[str, Any]) -> str:
@@ -178,6 +185,8 @@ async def _sync_to_cloud_service(
             if attempt is not None:
                 attempt.note("not_sent")
             return {"synced": True, "platform": app_key, "reason": "already_exported"}
+        if not await run_blocking(db_executor, _still_sourced, uid, [existing]):
+            return {"synced": False, "platform": app_key, "reason": SOURCE_UNAVAILABLE}
 
     async with httpx.AsyncClient(timeout=10.0) as client:
         result = await create_task_internal(
@@ -229,6 +238,9 @@ async def _sync_to_cloud_service(
 
 async def _sync_to_apple_reminders(uid: str, action_items: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Mark items as sync_requested and send a single silent push for Apple Reminders."""
+    action_items = await run_blocking(db_executor, _still_sourced, uid, action_items)
+    if not action_items:
+        return {"synced": False, "platform": "apple_reminders", "reason": SOURCE_UNAVAILABLE}
     item_ids: List[Any] = [item['id'] for item in action_items]
     await run_blocking(db_executor, action_items_db.batch_set_sync_requested, uid, item_ids)
     success = await send_apple_reminders_sync_push_async(user_id=uid, action_items=action_items)

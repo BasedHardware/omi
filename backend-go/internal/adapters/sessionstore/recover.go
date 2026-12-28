@@ -224,7 +224,7 @@ func (s *Store) recoverPiece(ctx context.Context, conn *pgx.Conn, a queue.Admitt
 	if err != nil {
 		return RecoveryUnknown, ctx.Err()
 	}
-	if !copies[0] {
+	if copies[0] == session.NoCopy {
 		return RecoveryCopyGone, nil
 	}
 	if !send {

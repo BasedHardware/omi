@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 from google.api_core.exceptions import ServiceUnavailable
 
-from database import conversations as conversations_db
+from database import conversation_markers, conversations as conversations_db
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.transcript_pointer import MultipartPointerReadExpired
 from routers import users
@@ -39,6 +39,32 @@ def test_a_recap_lists_the_tasks_of_what_it_shows_whole(cards, store, monkeypatc
 
 def test_tasks_of_no_conversation_cost_a_recap_nothing(cards, unreadable):
     assert recap_window.tasks_as_shown(UID, [_task(None)]) == [_task(None)]
+
+
+def _sourced(name, *sources, cid=None):
+    refs = [{'kind': 'conversation', 'id': key} for key in sources]
+    return {'id': name, 'conversation_id': cid, 'description': 'synthetic', 'provenance': refs}
+
+
+def test_a_recap_checks_the_other_sources_of_a_task_like_the_task_list(monkeypatch):
+    asked = []
+    monkeypatch.setattr(
+        conversation_markers, 'deleted_ids', lambda uid, ids, **_: asked.extend(ids) or {'gone'} & set(ids)
+    )
+    tasks = [
+        _sourced('one', 'gone'),
+        _sourced('two', 'gone', 'there'),
+        _sourced('made by hand'),
+        _sourced('three', 'there'),
+    ]
+    assert [task['id'] for task in recap_window.tasks_as_shown(UID, tasks)] == ['two', 'made by hand', 'three']
+    assert set(asked) == {'gone', 'there'}
+
+
+def test_a_recap_stops_when_the_other_sources_cannot_be_checked(monkeypatch):
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', Mock(side_effect=ConversationMarkersUnavailable()))
+    with pytest.raises(ConversationMarkersUnavailable):
+        recap_window.tasks_as_shown(UID, [_sourced('one', 'gone')])
 
 
 @pytest.mark.parametrize('error', [ServiceUnavailable('synthetic'), MultipartPointerReadExpired('synthetic')])

@@ -1542,7 +1542,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'ಈ ಫೋನ್‌ನಲ್ಲಿ ಉಳಿಸಲಾಗಿದೆ. ಕೇವಲ ನಿಮ್ಮ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ಸೇವಾ ಪೂರೈಕೆದಾರರಿಗೆ ಮಾತ್ರ ಕಳುಹಿಸಲಾಗುತ್ತದೆ.';
+      'API ಕೀಯನ್ನು ಈ ಫೋನ್‌ನಲ್ಲಿ ಸಂಗ್ರಹಿಸಲಾಗುತ್ತದೆ ಮತ್ತು ನಿಮ್ಮ ಪ್ರತಿಲೇಖನ ಸೇವಾ ಪೂರೈಕೆದಾರರಿಗೆ ಕಳುಹಿಸಲಾಗುತ್ತದೆ.';
 
   @override
   String get host => 'ಹೋಸ್ಟ್';
@@ -14086,7 +14086,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'ಸಾರಾಂಶವನ್ನೂ ಈ iPhone ನಲ್ಲೇ ಬರೆಯಲಾಗಿದೆ.';
 
   @override
-  String get onDeviceWhyNoSummary => 'ನೀವು ಎಲ್ಲವನ್ನೂ ಈ ಫೋನ್‌ನಲ್ಲೇ ಇರಿಸುತ್ತೀರಿ, ಆದ್ದರಿಂದ ಸಾರಾಂಶ ಇಲ್ಲ.';
+  String get onDeviceWhyNoSummary => 'ಸಾಧನದಲ್ಲಿ ರಚಿಸಿದ ಪ್ರತಿಲಿಪಿಗಳಿಗೆ ಸಾರಾಂಶಗಳನ್ನು ಆಫ್ ಮಾಡಿರುವುದರಿಂದ ಸಾರಾಂಶ ಇಲ್ಲ.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Omi Cloud ಈ ಸಾರಾಂಶವನ್ನು ಏಕೆ ಬರೆಯಿತು';
@@ -14106,10 +14106,11 @@ class AppLocalizationsKn extends AppLocalizations {
   String get onDeviceRedoHint => 'ಮಾತನಾಡುವವರನ್ನು ಪ್ರತ್ಯೇಕಿಸಲು ಮತ್ತು ಹೆಚ್ಚಿನ ನಿಖರತೆಗಾಗಿ Omi Pro ಗೆ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ';
 
   @override
-  String get onDeviceKeepEverything => 'ಎಲ್ಲವನ್ನೂ ಈ ಫೋನ್‌ನಲ್ಲೇ ಇರಿಸಿ';
+  String get onDeviceKeepEverything => 'ಸಾಧನದಲ್ಲಿ ರಚಿಸಿದ ಪ್ರತಿಲಿಪಿಗಳಿಗೆ ಸಾರಾಂಶಗಳನ್ನು ಬಿಟ್ಟುಬಿಡಿ';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'ಪ್ರತಿಲಿಪಿಗಳು ಮಾತ್ರ, ಸಾರಾಂಶಗಳಿಲ್ಲ';
+  String get onDeviceKeepEverythingSubtitle =>
+      'ಸಾಧನದಲ್ಲಿ ರಚಿಸಿದ ಪ್ರತಿಲಿಪಿಗಳಿಗೆ ಸ್ವಯಂಚಾಲಿತ ಸಾರಾಂಶ ಸಿಗುವುದಿಲ್ಲ. ನೇರ ಪ್ರತಿಲೇಖನ ಮತ್ತು ಕ್ಲೌಡ್ ಸಿಂಕ್‌ನಿಂದ Omi ಇನ್ನೂ ಆಡಿಯೊ ಪಡೆಯಬಹುದು. ನೀವು ಚಾಟ್ ಮಾಡುವಾಗ, ಸಂಪಾದಿಸುವಾಗ ಅಥವಾ ಈ ಸೆಟ್ಟಿಂಗ್ ಆಫ್ ಮಾಡಿದ ನಂತರ Omi ಪಠ್ಯವನ್ನೂ ಪಡೆಯಬಹುದು.';
 
   @override
   String get onDeviceAfterLiveHours => 'ನಿಮ್ಮ ಮಿತಿಯನ್ನು ತಲುಪಿದಾಗ';
@@ -18414,6 +18415,44 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get waitingForSound => 'ಧ್ವನಿಗಾಗಿ ಕಾಯುತ್ತಿದೆ';
+
+  @override
+  String get agentHandoffNotDelivered => 'ತಲುಪಿಲ್ಲ';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'ದೃಢಪಟ್ಟಿಲ್ಲ';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name ಗೆ ಇದು ಈಗಾಗಲೇ ತಲುಪಿರಬಹುದು. ಮತ್ತೆ ಕೇಳುವ ಮೊದಲು $name ಪರಿಶೀಲಿಸಿ.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ತನ್ನ ಮಿತಿಯನ್ನು ತಲುಪಿದೆ';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name ಸಂಪರ್ಕಗೊಂಡಿಲ್ಲ';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'ಕಳುಹಿಸಲಾಗಿಲ್ಲ. Omi ಇದನ್ನು ತಾನೇ ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'ಇತ್ತೀಚಿನ ಚಾಟ್ ಸಂದೇಶಗಳೂ ಜೊತೆಗೆ ಹೋಗುತ್ತವೆ.';
+
+  @override
+  String get agentHandoffIncluded => 'ನಂತರದ ವಿನಂತಿಯಲ್ಲಿ ಸೇರಿಸಲಾಗಿದೆ.';
+
+  @override
+  String get agentHandoffAsksOnce => 'ಮುಂದಿನ ಬಾರಿ Omi ನೇರವಾಗಿ ಕಳುಹಿಸುತ್ತದೆ, ಅಗತ್ಯವಿದ್ದರೆ ಇತ್ತೀಚಿನ ಸಂದೇಶಗಳೊಂದಿಗೆ.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'Omi ಬದಲಿಗೆ $name ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಬಟನ್‌ಗೂ ಪ್ರತಿಕ್ರಿಯಿಸುತ್ತದೆ. ಇದನ್ನು ಸಮಾವೇಶದಲ್ಲಿ ಬದಲಾಯಿಸಬಹುದು.';
+  }
 
   @override
   String get pendantButtonTitle => 'ಪೆಂಡೆಂಟ್ ಬಟನ್';
