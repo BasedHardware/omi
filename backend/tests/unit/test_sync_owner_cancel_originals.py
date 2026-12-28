@@ -5,6 +5,7 @@ under another upload reuses the stored object together with the tag of the uploa
 """
 
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -316,12 +317,14 @@ def test_two_requests_at_once_get_the_same_answer(bucket, reuse_key):
 
     class Overtaken(StoredOriginals):
         def settle_siblings(self, uid, stopped, published):
-            answers.append(cancel(store, StoredOriginals(store)))
+            answers.append(cancel(store, StoredOriginals(store), now=200.0))
             super().settle_siblings(uid, stopped, published)
 
     answers.append(cancel(store, Overtaken(store)))
     assert answers == [CancelResult(Outcome.ALREADY_PROCESSED, ('conversation',))] * 2
     assert poll(store)['status'] == ('failed' if reuse_key else 'processing')
+    assert store.rows['intakes', JOB]['owner_cancel_erased_at'] == 200.0  # The first to finish has the last word.
+    assert ('expires_at' in store.rows['content', f'{OWNER}/{CONTENT}']) is bool(reuse_key)
 
 
 def purge(store, segment, conversation_id):
@@ -344,9 +347,42 @@ def test_originals_without_a_list_go_with_the_text_only_when_all_of_it_was_delet
     purge(store, 'a', 'conversation')
     if conversation == 'merged into another':
         store.rows['conversations', f'{OWNER}/conversation']['sync_merged_into'] = 'survivor'
-    assert cancel(store, StoredOriginals(store), now=400.0).outcome is Outcome.ALREADY_PROCESSED
+    last = cancel(store, StoredOriginals(store), now=400.0)
+    left = {'deleted': (), 'merged into another': ('survivor',), 'its second one stays': ('second',)}
+    assert (last.outcome, last.conversation_ids) == (Outcome.ALREADY_PROCESSED, left[conversation])
     assert set(bucket.tags) == ({other} if conversation == 'deleted' else {other, *paths})
     assert poll(store)['status'] == 'processing'
+
+
+def test_originals_whose_names_say_no_time_go_with_the_deleted_text(bucket):
+    store, _ = upload_of_two(bucket, listed=True)
+    publish(store, 'a', 'conversation')
+    assert cancel(store, StoredOriginals(store), erase=False).outcome is Outcome.IN_PROGRESS
+    purge(store, 'a', 'conversation')
+    assert cancel(store, StoredOriginals(store), now=400.0).outcome is Outcome.ALREADY_PROCESSED
+    assert not bucket.tags and store.rows['intakes', JOB]['raw_capture_paths'] == []
+
+
+DELETED, MERGED = {'erases_voice_samples': False}, {'erases_voice_samples': True, 'sync_merged_into': 'survivor'}
+
+
+@pytest.mark.parametrize(
+    'markers, gone',
+    [
+        ([DELETED], True),
+        ([DELETED, {'erases_voice_samples': True}], True),
+        ([DELETED, None], False),
+        ([MERGED], False),
+        ([{'deleted_at': 'some time'}], False),
+        ([], False),
+    ],
+)
+def test_text_counts_as_deleted_only_when_the_owner_deleted_every_conversation(markers, gone):
+    document = lambda index: SimpleNamespace(get=lambda: SimpleNamespace(to_dict=lambda: markers[index]))
+    owner = SimpleNamespace(collection=lambda _: SimpleNamespace(document=document))
+    client = SimpleNamespace(collection=lambda _: SimpleNamespace(document=lambda _: owner))
+    ids: Any = list(range(len(markers)))
+    assert FirestoreEraser('synthetic', client=client).text_deleted(OWNER, ids) is gone
 
 
 @pytest.mark.parametrize('reuse_key', [None, 'file-a'])
