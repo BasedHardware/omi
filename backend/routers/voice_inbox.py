@@ -389,7 +389,7 @@ async def retry_failed_handoff(
     body: HandoffRetry,
     uid: str = Depends(auth_endpoints.with_rate_limit(auth_endpoints.get_current_user_uid, 'users:lead_agent_test')),
 ):
-    """Send a chat message that no agent got: ChatGPT or Claude did not take it, or none was connected yet."""
+    """Send a chat message again that ChatGPT or Claude did not take."""
     return _sent(await retry_handoff(uid, body.message_id))
 
 

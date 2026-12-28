@@ -588,14 +588,14 @@ async def process_voice_message_segment_stream(
     mdata = base64.b64encode(bytes(message.model_dump_json(), 'utf-8')).decode('utf-8')
     yield f"message: {mdata}\n\n"
 
-    if lead_agent and press:
+    if lead_agent:
         routed: dict[str, Any] = {
             'agent_key_id': lead_agent.key_id,
             'agent_name': lead_agent.name,
             'message_id': message.id,
             'delivery_status': 'pending',
         }
-        handoff = await finished_press(press)
+        handoff = await finished_press(press) if press else None
         if handoff:
             line = handoff.line
             routed.update(

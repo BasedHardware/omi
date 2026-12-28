@@ -41,7 +41,9 @@ def voice():
         chat_utils.transcribe_voice_message_segment = MagicMock(return_value=('hello agent', 'en'))
         voice_inbox.deliver_voice_prompt = AsyncMock()
         voice_inbox.start_background_task = _run_in_background
-        sys.modules['utils.agent_handoff'].start_background_task = _run_in_background
+        handoff = sys.modules['utils.agent_handoff']
+        handoff.start_background_task = _run_in_background
+        handoff.tool_enabled = lambda _uid: True
         _delivery(status='delivered')
         llm_calls = []
 
@@ -122,6 +124,16 @@ def test_a_press_the_agent_did_not_take_says_so_and_has_no_second_push(voice):
     routed = _decode(post(source='pendant')[1][1])
     assert (routed['delivery_status'], routed['delivery_error']) == ('pending', 'limit')
     assert routed['reply']['text'] == 'Hermes is at its limit'
+    chat_utils.send_client_displayed_notification_async.assert_not_awaited()
+
+
+def test_outside_the_rollout_the_press_goes_out_and_the_chat_says_nothing(voice):
+    post, _, chat_utils, chat_db, wake, _, _ = voice
+    sys.modules['utils.agent_handoff'].tool_enabled = lambda _uid: False
+    routed = _decode(post(source='pendant')[1][1])
+    assert routed['delivery_status'] == 'pending' and 'reply' not in routed
+    assert chat_db.add_message.call_count == 1  # Only the person's words.
+    wake.publish_voice_inbox_message.assert_awaited_once()
     chat_utils.send_client_displayed_notification_async.assert_not_awaited()
 
 

@@ -155,18 +155,21 @@ def claim_unsent(
 ) -> Optional[Dict[str, Any]]:
     """Give this agent a message that no agent got, and return it decrypted. None when there is none.
 
-    That is a prompt ChatGPT or Claude did not take, or a message from before an agent was connected. With
-    ``said_yes`` it is only a request the person was asked about, for the agent the question named. Of two callers at
-    once only one gets it.
+    That is a prompt ChatGPT or Claude did not take, or with ``said_yes`` a request the person was asked about, for the
+    agent the question named. Of two callers at once only one gets it.
     """
     client = firestore_client or get_firestore_client()
     ref = _messages(uid, client).document(message_id)
     snapshot = ref.get()
     row = (snapshot.to_dict() or {}) if snapshot.exists else {}
     was_routed = bool(row.get('routed_to_agent_key_id'))
-    if row.get('sender') != 'human' or (was_routed and not row.get('delivery_error')):
+    if row.get('sender') != 'human' or row.get('delivery_error') == DECLINED:
         return None
-    if row.get('delivery_error') == DECLINED or (said_yes and (was_routed or row.get('asked_about_agent') != key_id)):
+    if said_yes:
+        unsent = not was_routed and row.get('asked_about_agent') == key_id
+    else:
+        unsent = was_routed and bool(row.get('delivery_error'))
+    if not unsent:
         return None
     patch = {
         'routed_to_agent_key_id': key_id,

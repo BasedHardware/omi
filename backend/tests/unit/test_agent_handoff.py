@@ -41,7 +41,13 @@ def db(monkeypatch, direct_account_writes):  # noqa: F811
     monkeypatch.setattr(chat_db, 'db', fake)
     monkeypatch.setattr(db_helpers.redis_db, 'get_user_data_protection_level', lambda _uid: 'standard')
     monkeypatch.setattr(button_agents_db.mcp_oauth_db, 'get_active_grant', lambda _grant: {})
+    fake.admitted = [UID]
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(1, {AGENT_HANDOFF_FLAG_KEY: _rule(fake)}))
     return fake
+
+
+def _rule(db):
+    return omi_flags.FlagRule(key=AGENT_HANDOFF_FLAG_KEY, active=True, allow_uids=frozenset(db.admitted))
 
 
 @pytest.fixture
@@ -119,6 +125,11 @@ def _say(db, message_id, text, *, minutes_ago=0.0, sender='human', **fields):
 
 def _row(db, message_id='m1'):
     return db.docs[f'users/{UID}/messages/{message_id}']
+
+
+def _lines(db):
+    rows = (row for path, row in db.docs.items() if path.startswith(f'users/{UID}/messages/'))
+    return [row['text'] for row in rows if row['sender'] == 'ai']
 
 
 def _turn(asked, *, can_ask=True):
@@ -240,7 +251,7 @@ def test_who_gets_a_request_and_who_must_be_asked_about(db):
         ({}, 'true', [UID], False),
     ],
 )
-async def test_the_tool_is_offered_for_a_stored_message_to_omi_itself(monkeypatch, turn, switch, allowed, offered):
+async def test_the_tool_is_offered_for_a_stored_message_to_omi_itself(db, monkeypatch, turn, switch, allowed, offered):
     tools = {}
 
     async def model(_prompt, _messages, _schemas, registry, callback, answer, _guard, _config):
@@ -249,8 +260,7 @@ async def test_the_tool_is_offered_for_a_stored_message_to_omi_itself(monkeypatc
         await callback.end()
 
     monkeypatch.setenv(AGENT_HANDOFF_TOOL_ENV, switch)
-    rule = omi_flags.FlagRule(key=AGENT_HANDOFF_FLAG_KEY, active=True, allow_uids=frozenset(allowed))
-    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(1, {rule.key: rule}))
+    db.admitted = allowed
     monkeypatch.setattr(agentic, '_run_openai_agent_stream', model)
     monkeypatch.setattr(agentic, 'load_legacy_prompt_for_surface', AsyncMock(return_value='You are Omi.'))
     asked = Message(id='m1', text='Text Anna', created_at=NOW, sender='human', type='text')
@@ -330,6 +340,17 @@ async def test_a_press_ends_with_a_true_line_in_the_chat(db, agents, answers, li
     assert done.line.text == _row(db, done.line.id)['text'] == line
     assert _row(db, done.line.id)['content_blocks'][0]['messageId'] == 'm1'
     assert (done.state.error is None) == (line == 'Sent to Claude')
+
+
+@pytest.mark.asyncio
+async def test_a_press_outside_the_rollout_goes_out_without_a_line(db, agents):
+    _connect_claude()
+    db.admitted = []
+    press = _say(db, 'm1', 'Text Anna', routed_to_agent_key_id=CLAUDE, delivery_status='pending')
+    assert await agent_handoff.hand_off_press(UID, agent_handoff.resolve_task_agent(UID).agent, press) is None
+    await asyncio.gather(*asyncio.all_tasks() - {asyncio.current_task()})
+    assert len(agents.got) == 1 and _row(db)['delivery_status'] == 'delivered'
+    assert not _lines(db)
 
 
 @pytest.mark.asyncio
@@ -516,23 +537,6 @@ def test_try_again_goes_to_nobody_else(db, agents, answer, retry):
 # --- Try Again --------------------------------------------------------------------------------------
 
 
-def test_what_was_said_before_an_agent_was_connected_goes_out_after(db, agents, retry):
-    turn = _turn(_say(db, 'm1', 'Text Anna that I am late'))
-    assert "Connect an agent and I'll pass this on." in asyncio.run(turn.call())
-    assert turn.blocks == [{'type': 'connectAgent', 'id': 'connect_m1', 'messageId': 'm1'}]
-    assert retry().status_code == 409
-
-    _connect_claude()
-    assert retry().json() == {
-        'routed_to_agent_key_id': CLAUDE,
-        'routed_to_agent_name': 'Claude',
-        'delivery_status': 'delivered',
-        'delivery_error': None,
-    }
-    assert retry().status_code == 409  # It went out.
-    assert agents.got == [{'text': 'Text Anna that I am late'}]
-
-
 @pytest.fixture
 def connected(monkeypatch):
     """Runs what starts when an agent is connected, to its end."""
@@ -547,36 +551,74 @@ def connected(monkeypatch):
     return run
 
 
-def _lines(db):
+def _wait_for_agent(db, *args, follow_up=False, **said):
+    """A request made while no agent is connected."""
+    told = asyncio.run(_turn(_say(db, *args, **said)).call(follow_up=follow_up))
+    assert "Connect an agent and I'll pass this on." in told
+
+
+def _questions(db):
     rows = (row for path, row in db.docs.items() if path.startswith(f'users/{UID}/messages/'))
-    return [row['text'] for row in rows if row['sender'] == 'ai']
+    return [(row['text'], row['content_blocks'][0]) for row in rows if row['sender'] == 'ai']
 
 
-@pytest.mark.asyncio
-async def test_a_newly_connected_agent_gets_the_last_request_that_waited_for_one(db, agents, connected):
-    await _turn(_say(db, 'old', 'Book a table for two', minutes_ago=3)).call()
-    _say(db, 'ask', 'What is on tonight?', minutes_ago=2)
-    await _turn(_say(db, 'm1', 'Text Anna about the table', minutes_ago=1)).call(follow_up=True)
-    await connected()
-    assert not agents.got and not _lines(db)
+def test_connecting_an_agent_brings_the_question_and_sends_nothing(db, agents, connected, answer, retry):
+    turn = _turn(_say(db, 'm1', 'Text Anna that I am late'))
+    assert "Connect an agent and I'll pass this on." in asyncio.run(turn.call())
+    assert turn.blocks == [{'type': 'connectAgent', 'id': 'connect_m1', 'messageId': 'm1'}]
+    asyncio.run(connected())
+    assert not _questions(db)  # Its setup did not end with a working agent.
 
-    _connect_claude(agreed=False)  # Connecting it was their answer to "Connect an agent and I'll pass this on".
-    await connected()
-    assert [got['text'].split('\n')[0] for got in agents.got] == ['Text Anna about the table']
-    assert '{"said_by": "me", "text": "Book a table for two"}' in agents.got[0]['text']
-    assert _lines(db) == ['Sent to Claude']
-    # The next agent gets neither the same one nor the one before it.
-    _connect_chatgpt()
-    await connected(CHATGPT)
-    assert len(agents.got) == 1 and len(_lines(db)) == 1
-
-
-@pytest.mark.asyncio
-async def test_an_old_request_is_not_sent_by_surprise(db, agents, connected):
-    await _turn(_say(db, 'm1', 'Text Anna that I am late', minutes_ago=61)).call()
     _connect_claude()
-    await connected()
+    assert retry().status_code == 409
+    asyncio.run(connected())
+    block = {'id': 'ask_m1', 'messageId': 'm1', 'agentId': CLAUDE, 'agentName': 'Claude', 'type': 'askAgent'}
+    assert _questions(db) == [('Send this to Claude?', {**block, 'task': 'Text Anna that I am late'})]
     assert not agents.got
+
+    assert answer(True).json()['delivery_status'] == 'delivered'
+    assert agents.got == [{'text': 'Text Anna that I am late'}]
+
+
+def test_with_several_agents_the_question_names_the_new_one_and_comes_once(db, agents, connected, answer):
+    _wait_for_agent(db, 'old', 'Book a table for two', minutes_ago=3)
+    _wait_for_agent(db, 'm1', 'Text Anna about the table', minutes_ago=1, follow_up=True)
+    _connect_claude(agreed=False)
+    _connect_chatgpt(agreed=False)
+    asyncio.run(connected(CHATGPT))
+    asyncio.run(connected(CLAUDE))
+    [(text, block)] = _questions(db)
+    assert text == 'Send this and what we said just before to ChatGPT?'
+    assert (block['messageId'], block['agentName']) == ('m1', 'ChatGPT')
+    assert not agents.got and answer(True, CLAUDE).status_code == 409
+    assert answer(True, CHATGPT).status_code == 200
+
+
+@pytest.mark.parametrize('hours_ago, questions', [(2, 1), (25, 0)])
+def test_an_old_request_is_only_asked_about(db, agents, connected, hours_ago, questions):
+    _wait_for_agent(db, 'm1', 'Text Anna that I am late', minutes_ago=60 * hours_ago)
+    _connect_claude()
+    asyncio.run(connected())
+    assert len(_questions(db)) == questions and not agents.got
+
+
+@pytest.mark.parametrize('when', ['before', 'meanwhile'])
+def test_a_deleted_request_is_gone(db, agents, connected, when):
+    _wait_for_agent(db, 'm1', 'Text Anna that I am late')
+    _connect_claude()
+    remove = lambda: db.docs.pop(f'users/{UID}/messages/m1', None)
+    if when == 'before':
+        remove()
+    else:
+        db.after_read = remove
+    asyncio.run(connected())
+    assert not _questions(db) and not agents.got
+
+
+def test_a_client_without_the_question_is_told_to_connect_and_ask_again(db):
+    told, turn = _ask(db, can_ask=False)
+    assert 'then ask me again' in told
+    assert not turn.blocks and 'waits_for_agent' not in _row(db)
 
 
 def test_a_failed_request_goes_to_the_agent_that_is_chosen_now(db, agents, retry):

@@ -6,7 +6,7 @@ from config.refactor_modes import default_on
 BUTTON_TO_AGENT_ENV = 'BUTTON_TO_AGENT_ENABLED'
 # Kill switch: on unless set to a false word. Off withholds send_to_agent from the chat agent.
 AGENT_HANDOFF_TOOL_ENV = 'CHAT_AGENT_HANDOFF_TOOL_ENABLED'
-# Who has the tool: a rule in the Omi flag store. Without a rule, or while the store cannot be read, nobody.
+# Who has the tool, and Omi's line about a press: a rule in the Omi flag store. Without a rule, or while the store cannot be read, nobody.
 AGENT_HANDOFF_FLAG_KEY = 'chat-agent-handoff'
 
 # A client sends this with a chat request when it can show "Send this to ChatGPT?" with its two buttons.

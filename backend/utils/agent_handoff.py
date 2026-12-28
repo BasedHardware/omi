@@ -28,6 +28,7 @@ import database.button_agents as button_agents_db
 import database.chat as chat_db
 import database.lead_agent as lead_agent_db
 import database.voice_inbox as voice_inbox_db
+from config.agent_handoff import tool_enabled
 from database.voice_inbox import DeliveryState
 from models.chat import Message, MessageSender, MessageType
 from utils.device_tools import DeviceToolGate
@@ -52,9 +53,9 @@ ASK_BLOCK_TYPE = 'askAgent'
 # A webhook answers in a second or two. A slower delivery goes on after the caller stopped waiting.
 WAIT_SECONDS = 6.0
 TASK_LENGTH = 300
-# How long after "Connect an agent and I'll pass this on" a new agent still gets the request, and how long it has to
-# finish its own setup first.
-REQUEST_WAITS_FOR = timedelta(hours=1)
+# How long after "Connect an agent and I'll pass this on" Omi still asks about the request, and how long the new agent
+# has to finish its own setup first.
+REQUEST_WAITS_FOR = timedelta(days=1)
 AGENT_SETTLES_SECONDS = 3.0
 
 OMI_CHAT_AGENT_HANDOFF_TOTAL = reuse_or_create(
@@ -152,6 +153,11 @@ def _block(message: Message, agent: LeadAgent, state: DeliveryState) -> Dict[str
     }
 
 
+def _question_text(agent: LeadAgent, is_follow_up: bool) -> str:
+    # A follow-up takes earlier messages along, and the person must know that before they agree.
+    return f'Send this{" and what we said just before" if is_follow_up else ""} to {agent.name}?'
+
+
 def _question(message: Message, agent: LeadAgent) -> Dict[str, Any]:
     return {
         'type': ASK_BLOCK_TYPE,
@@ -183,15 +189,16 @@ async def _outcome(
 # --- A press with a Lead Agent --------------------------------------------------------------------
 
 
-def _save_line(uid: str, agent: LeadAgent, message: Message, state: DeliveryState) -> Message:
+def _save_line(uid: str, message: Message, text: str, block: Dict[str, Any]) -> Message:
+    """Add Omi's line about the person's ``message`` to the same chat."""
     line = Message(
         id=str(uuid.uuid4()),
-        text=_summary(agent, state),
+        text=text,
         created_at=datetime.now(timezone.utc),
         sender=MessageSender.ai,
         type=MessageType.text,
         chat_session_id=message.chat_session_id,
-        content_blocks=[_block(message, agent, state)],
+        content_blocks=[block],
     )
     chat_db.add_message(uid, line.model_dump(), document_id=line.id)
     if line.chat_session_id:
@@ -203,12 +210,18 @@ async def _finish_press(
     uid: str, agent: LeadAgent, message: Message, delivery: Optional['asyncio.Task[None]']
 ) -> Handoff:
     state = await _outcome(uid, message.id, delivery, timeout=None)
-    return Handoff(await run_blocking(db_executor, _save_line, uid, agent, message, state), state)
+    text, block = _summary(agent, state), _block(message, agent, state)
+    return Handoff(await run_blocking(db_executor, _save_line, uid, message, text, block), state)
 
 
-async def hand_off_press(uid: str, agent: LeadAgent, message: Message) -> 'asyncio.Task[Handoff]':
-    """Send a stored press to the Lead Agent. The task ends with Omi's line, also when the app hangs up."""
+async def hand_off_press(uid: str, agent: LeadAgent, message: Message) -> Optional['asyncio.Task[Handoff]']:
+    """Send a stored press to the Lead Agent. The task ends with Omi's line, also when the app hangs up.
+
+    None when the flag does not admit this account: the press goes out, and the chat says nothing about it.
+    """
     delivery = await hand_off_voice_prompt(uid, agent, message.id, message.text, message.created_at)
+    if not await run_blocking(db_executor, tool_enabled, uid):
+        return None
     return start_background_task(
         _finish_press(uid, agent, message, delivery), name='agent_handoff:line', finish_on_shutdown=True
     )
@@ -231,13 +244,19 @@ _NO_AGENT = (
 # Nothing was sent, and only the person can change that.
 _ASK = (
     'Not passed on yet: they have to agree first. Do the part your own tools can do. For the rest say only this '
-    'question, whole and word for word, translated into the language of their last message: "Send {what} to {name}?" '
+    'question, whole and word for word, translated into the language of their last message: "{question}" '
     'The card under it shows the request, so do not repeat it. Do not say that you sent it, or what you cannot do.'
 )
 _CANNOT_ASK = (
     'Not passed on: they have not chosen {name} for this. Do the part your own tools can do. For the rest say only '
     'this, whole, translated into the language of their last message: "I can pass this on to {name}. Choose {name} for '
     'the pendant button in the Omi app, then ask me again." Do not say what you cannot do.'
+)
+# This client cannot show the question that follows once an agent is connected.
+_CONNECT_AND_REPEAT = (
+    'Not passed on: no agent is connected to Omi. Do the part your own tools can do. For the rest say only this, whole, '
+    'translated into the language of their last message: "Connect an agent like ChatGPT or Claude in the Omi app, then '
+    'ask me again and I\'ll pass this on." Do not say what you cannot do.'
 )
 _DELETED = 'Not passed on: they deleted this message.'
 _NOT_A_REQUEST = 'Not passed on: only a request goes to the agent. Answer this yourself.'
@@ -284,6 +303,9 @@ def build_handoff_tools(
             return refusal['error']
         task_agent = await run_blocking(db_executor, resolve_task_agent, uid)
         if task_agent is None:
+            if not can_ask:
+                _OUTCOMES['no_agent'].inc()
+                return _CONNECT_AND_REPEAT
             if not await save(voice_inbox_db.leave_for_next_agent, is_follow_up=is_follow_up):
                 return _DELETED
             _OUTCOMES['no_agent'].inc()
@@ -297,9 +319,7 @@ def build_handoff_tools(
                 return _DELETED
             _OUTCOMES['asked'].inc()
             blocks.append(_question(asked, agent))
-            # A follow-up takes earlier messages along, and the person must know that before they agree.
-            what = 'this and what we said just before' if is_follow_up else 'this'
-            return _ASK.format(what=what, name=agent.name)
+            return _ASK.format(question=_question_text(agent, is_follow_up))
         if not await save(voice_inbox_db.route_message, agent.key_id, agent.name, is_follow_up=is_follow_up):
             return _DELETED
         gate.mark_handled(TOOL_NAME)
@@ -384,22 +404,35 @@ async def decline_handoff(uid: str, message_id: str) -> bool:
     return declined
 
 
-async def _send_waiting_request(uid: str, agent_id: str) -> None:
+async def _ask_about_waiting_request(uid: str, agent_id: str) -> None:
     await asyncio.sleep(AGENT_SETTLES_SECONDS)
     recent = await run_blocking(
         db_executor, voice_inbox_db.list_recent_chat, uid, datetime.now(timezone.utc), window=REQUEST_WAITS_FOR
     )
-    # Only the last one: people say a request again when nothing happened. One that already went out stays sent.
+    # Only the last one: people say a request again when nothing happened.
     waiting = next((row for row in recent if row.get('waits_for_agent')), None)
-    if waiting is None or waiting.get('routed_to_agent_key_id'):
+    if waiting is None or waiting.get('asked_about_agent'):
         return
-    # The agent they set up after "Connect an agent and I'll pass this on", and no other one.
     agent = await run_blocking(db_executor, resolve_agent_by_id, uid, agent_id)
-    claimed = await _claim(uid, waiting['id'], agent)
-    if claimed:
-        await (await hand_off_press(uid, *claimed))
+    if agent is None:
+        return
+    message, is_follow_up = Message(**waiting), bool(waiting.get('routed_as_follow_up'))
+    ask = partial(voice_inbox_db.ask_before_sending, uid, message.id, agent.key_id, is_follow_up=is_follow_up)
+    try:
+        await run_blocking(db_executor, ask)
+    except NotFound:
+        return  # They deleted it.
+    _OUTCOMES['asked'].inc()
+    text, block = _question_text(agent, is_follow_up), _question(message, agent)
+    await run_blocking(db_executor, _save_line, uid, message, text, block)
 
 
 def agent_connected(uid: str, agent_id: str) -> None:
-    """Keep the promise "Connect an agent and I'll pass this on", now that the person set this one up."""
-    start_background_task(_send_waiting_request(uid, agent_id), name='agent_handoff:waiting', finish_on_shutdown=True)
+    """Come back to "Connect an agent and I'll pass this on", now that the person set this one up.
+
+    The person did not see the request while they connected the agent, so nothing goes out by itself: the chat gets
+    the question with its Send button.
+    """
+    start_background_task(
+        _ask_about_waiting_request(uid, agent_id), name='agent_handoff:waiting', finish_on_shutdown=True
+    )

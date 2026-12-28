@@ -86766,7 +86766,7 @@
     },
     "/v1/users/lead-agent/retry": {
       "post": {
-        "description": "Send a chat message that no agent got: ChatGPT or Claude did not take it, or none was connected yet.",
+        "description": "Send a chat message again that ChatGPT or Claude did not take.",
         "operationId": "retry_failed_handoff_v1_users_lead_agent_retry_post",
         "parameters": [
           {
