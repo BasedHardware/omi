@@ -38,6 +38,7 @@ import database.redis_db as redis_db
 from database import processing_attention as attention_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
+from utils.action_item_visibility import TASK_SOURCE_FIELDS, task_sources, visible_action_items
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index, speaker_assignment_access
 from database.conversation_markers import ConversationMarkersUnavailable
@@ -3133,6 +3134,22 @@ def _delete_privacy_audio_after_response(
         conversation_tombstones.settle_audio_purge(uid, conversation_id, revision=owed_revision, source_ids=source_ids)
 
 
+def _cancel_unsourced_reminders(uid: str, conversation_id: str) -> None:
+    """Cancel the phone reminders of tasks that this delete left without a source. The tasks stay stored."""
+    from utils.notifications import sync_action_item_reminder
+
+    due = action_items_db.get_action_items(
+        uid, completed=False, due_start_date=datetime.now(timezone.utc), extra_fields=TASK_SOURCE_FIELDS
+    )
+    linked = [task for task in due if conversation_id in task_sources(task)]
+    shown = {task['id'] for task in visible_action_items(uid, linked, include_evidence=True)}
+    for task in linked:
+        if task['id'] not in shown:
+            sync_action_item_reminder(
+                user_id=uid, action_item_id=task['id'], description='', completed=True, due_at=None
+            )
+
+
 def _delete_conversation_under_gate(
     conversation_id,
     background_tasks,
@@ -3300,6 +3317,7 @@ def _delete_conversation_under_gate(
                 raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
             delete_conversation_screen_frames(uid, conversation_id)
 
+    _cancel_unsourced_reminders(uid, conversation_id)
     try:
         if finish_inactive:
             # As on the developer route, finish history under the memory gate after the audio gate.
