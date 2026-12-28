@@ -18424,6 +18424,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'ಇತ್ತೀಚಿನ ಚಾಟ್ ಸಂದೇಶಗಳೂ ಜೊತೆಗೆ ಹೋಗುತ್ತವೆ.';
 
   @override
+  String get agentHandoffIncluded => 'ನಂತರದ ವಿನಂತಿಯಲ್ಲಿ ಸೇರಿಸಲಾಗಿದೆ.';
+
+  @override
   String get agentHandoffAsksOnce => 'ಮುಂದಿನ ಬಾರಿ Omi ನೇರವಾಗಿ ಕಳುಹಿಸುತ್ತದೆ, ಅಗತ್ಯವಿದ್ದರೆ ಇತ್ತೀಚಿನ ಸಂದೇಶಗಳೊಂದಿಗೆ.';
 
   @override

@@ -12947,6 +12947,7 @@
     "agentHandoffNotConnected": "{name} منسلک نہیں ہے",
     "agentHandoffDeclined": "نہیں بھیجا گیا۔ Omi یہ خود نہیں کر سکتا۔",
     "agentHandoffEarlierMessages": "حالیہ چیٹ پیغامات بھی ساتھ جائیں گے۔",
+    "agentHandoffIncluded": "بعد کی ایک درخواست میں شامل کیا گیا۔",
     "agentHandoffAsksOnce": "اگلی بار Omi فوراً بھیج دے گا، ضرورت ہو تو حالیہ پیغامات کے ساتھ۔",
     "agentHandoffTakesButton": "Omi کی جگہ {name} آپ کے پینڈنٹ کے بٹن کا بھی جواب دے گا۔ آپ اسے انضمام میں تبدیل کر سکتے ہیں۔",
     "pendantButtonTitle": "پینڈنٹ کا بٹن",

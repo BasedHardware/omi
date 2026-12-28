@@ -18412,6 +18412,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Mesej sembang terkini turut dihantar.';
 
   @override
+  String get agentHandoffIncluded => 'Disertakan dalam permintaan kemudian.';
+
+  @override
   String get agentHandoffAsksOnce => 'Lain kali Omi terus menghantar, dengan mesej terkini jika perlu.';
 
   @override

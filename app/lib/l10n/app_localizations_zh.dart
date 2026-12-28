@@ -18041,6 +18041,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get agentHandoffEarlierMessages => '最近的聊天消息会一并发送。';
 
   @override
+  String get agentHandoffIncluded => '已包含在之后的请求中。';
+
+  @override
   String get agentHandoffAsksOnce => '下次 Omi 会直接发送，必要时附上最近的消息。';
 
   @override

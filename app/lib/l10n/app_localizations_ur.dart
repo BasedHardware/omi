@@ -18379,6 +18379,9 @@ class AppLocalizationsUr extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'حالیہ چیٹ پیغامات بھی ساتھ جائیں گے۔';
 
   @override
+  String get agentHandoffIncluded => 'بعد کی ایک درخواست میں شامل کیا گیا۔';
+
+  @override
   String get agentHandoffAsksOnce => 'اگلی بار Omi فوراً بھیج دے گا، ضرورت ہو تو حالیہ پیغامات کے ساتھ۔';
 
   @override

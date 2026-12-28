@@ -18407,6 +18407,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Разом із цим буде надіслано нещодавні повідомлення чату.';
 
   @override
+  String get agentHandoffIncluded => 'Включено до пізнішого запиту.';
+
+  @override
   String get agentHandoffAsksOnce => 'Наступного разу Omi надішле одразу, за потреби з нещодавніми повідомленнями.';
 
   @override

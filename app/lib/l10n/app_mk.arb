@@ -12947,6 +12947,7 @@
     "agentHandoffNotConnected": "{name} не е поврзан",
     "agentHandoffDeclined": "Не е испратено. Omi не може сам да го направи тоа.",
     "agentHandoffEarlierMessages": "Се испраќаат и неодамнешните пораки од разговорот.",
+    "agentHandoffIncluded": "Вклучено во подоцнежно барање.",
     "agentHandoffAsksOnce": "Следниот пат Omi испраќа веднаш, по потреба со неодамнешните пораки.",
     "agentHandoffTakesButton": "{name} ќе одговара и на копчето од вашиот приврзок наместо Omi. Тоа може да го смените во Интеграции.",
     "pendantButtonTitle": "Копче на приврзокот",

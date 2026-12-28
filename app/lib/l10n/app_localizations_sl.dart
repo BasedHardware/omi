@@ -18391,6 +18391,9 @@ class AppLocalizationsSl extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Pošljejo se tudi nedavna sporočila iz klepeta.';
 
   @override
+  String get agentHandoffIncluded => 'Vključeno v poznejšo zahtevo.';
+
+  @override
   String get agentHandoffAsksOnce => 'Naslednjič Omi pošlje takoj, po potrebi z nedavnimi sporočili.';
 
   @override

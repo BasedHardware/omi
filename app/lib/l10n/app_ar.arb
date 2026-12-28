@@ -5473,6 +5473,7 @@
     "agentHandoffNotConnected": "{name} غير متصل",
     "agentHandoffDeclined": "لم يُرسل. لا يستطيع Omi القيام بذلك بنفسه.",
     "agentHandoffEarlierMessages": "تُرسل معه رسائل الدردشة الأخيرة.",
+    "agentHandoffIncluded": "أُدرج هذا في طلب لاحق.",
     "agentHandoffAsksOnce": "في المرة القادمة يرسل Omi مباشرةً، مع الرسائل الأخيرة عند الحاجة.",
     "agentHandoffTakesButton": "سيجيب {name} أيضًا عند الضغط على زر قلادتك بدلًا من Omi. يمكنك تغيير ذلك في التكاملات.",
     "pendantButtonTitle": "زر القلادة",

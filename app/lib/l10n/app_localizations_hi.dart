@@ -18349,6 +18349,9 @@ class AppLocalizationsHi extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'हाल के चैट संदेश भी साथ जाएंगे।';
 
   @override
+  String get agentHandoffIncluded => 'बाद के एक अनुरोध में शामिल किया गया।';
+
+  @override
   String get agentHandoffAsksOnce => 'अगली बार Omi सीधे भेज देगा, ज़रूरत होने पर हाल के संदेशों के साथ।';
 
   @override

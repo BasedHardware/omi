@@ -5473,6 +5473,7 @@
     "agentHandoffNotConnected": "{name} 未连接",
     "agentHandoffDeclined": "未发送。Omi 无法自行完成此操作。",
     "agentHandoffEarlierMessages": "最近的聊天消息会一并发送。",
+    "agentHandoffIncluded": "已包含在之后的请求中。",
     "agentHandoffAsksOnce": "下次 Omi 会直接发送，必要时附上最近的消息。",
     "agentHandoffTakesButton": "{name} 还会代替 Omi 响应你的挂坠按钮。你可以在“集成”中更改。",
     "pendantButtonTitle": "挂坠按钮",

@@ -5473,6 +5473,7 @@
     "agentHandoffNotConnected": "{name} ei ole yhdistetty",
     "agentHandoffDeclined": "Ei lähetetty. Omi ei voi tehdä tätä itse.",
     "agentHandoffEarlierMessages": "Myös viimeisimmät keskusteluviestit lähetetään.",
+    "agentHandoffIncluded": "Sisällytetty myöhempään pyyntöön.",
     "agentHandoffAsksOnce": "Ensi kerralla Omi lähettää heti, tarvittaessa viimeisimpien viestien kanssa.",
     "agentHandoffTakesButton": "{name} vastaa myös riipuksen painallukseen Omin sijaan. Voit muuttaa tämän kohdassa Integraatiot.",
     "pendantButtonTitle": "Riipuksen painike",

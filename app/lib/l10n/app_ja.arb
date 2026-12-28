@@ -5473,6 +5473,7 @@
     "agentHandoffNotConnected": "{name}が接続されていません",
     "agentHandoffDeclined": "送信していません。Omi自身ではこれを実行できません。",
     "agentHandoffEarlierMessages": "最近のチャットメッセージも一緒に送信されます。",
+    "agentHandoffIncluded": "後のリクエストに含めて送信しました。",
     "agentHandoffAsksOnce": "次回からOmiは確認せずに送信し、必要に応じて最近のメッセージも含めます。",
     "agentHandoffTakesButton": "ペンダントボタンにも、Omiの代わりに{name}が応答します。「連携」で変更できます。",
     "pendantButtonTitle": "ペンダントボタン",

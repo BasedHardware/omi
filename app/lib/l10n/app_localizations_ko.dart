@@ -18091,6 +18091,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get agentHandoffEarlierMessages => '최근 채팅 메시지도 함께 전송됩니다.';
 
   @override
+  String get agentHandoffIncluded => '이후 요청에 포함되었습니다.';
+
+  @override
   String get agentHandoffAsksOnce => '다음부터 Omi가 바로 전송하며, 필요하면 최근 메시지도 포함합니다.';
 
   @override

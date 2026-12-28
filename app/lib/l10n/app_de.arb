@@ -5473,6 +5473,7 @@
     "agentHandoffNotConnected": "{name} ist nicht verbunden",
     "agentHandoffDeclined": "Nicht gesendet. Omi kann das nicht selbst tun.",
     "agentHandoffEarlierMessages": "Letzte Chatnachrichten werden mitgesendet.",
+    "agentHandoffIncluded": "In einer späteren Anfrage enthalten.",
     "agentHandoffAsksOnce": "Nächstes Mal sendet Omi sofort, bei Bedarf mit letzten Nachrichten.",
     "agentHandoffTakesButton": "{name} antwortet dann auch auf deine Anhänger-Taste statt Omi. Das kannst du unter Integrationen ändern.",
     "pendantButtonTitle": "Anhänger-Taste",

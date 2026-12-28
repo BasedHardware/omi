@@ -18382,6 +18382,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Myös viimeisimmät keskusteluviestit lähetetään.';
 
   @override
+  String get agentHandoffIncluded => 'Sisällytetty myöhempään pyyntöön.';
+
+  @override
   String get agentHandoffAsksOnce => 'Ensi kerralla Omi lähettää heti, tarvittaessa viimeisimpien viestien kanssa.';
 
   @override

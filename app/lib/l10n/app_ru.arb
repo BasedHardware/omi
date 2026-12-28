@@ -5508,6 +5508,7 @@
     "agentHandoffNotConnected": "{name}: нет подключения",
     "agentHandoffDeclined": "Не отправлено. Сам Omi этого сделать не может.",
     "agentHandoffEarlierMessages": "Вместе с этим уйдут недавние сообщения чата.",
+    "agentHandoffIncluded": "Включено в более поздний запрос.",
     "agentHandoffAsksOnce": "В следующий раз Omi отправит сразу, при необходимости с недавними сообщениями.",
     "agentHandoffTakesButton": "{name} также будет отвечать на кнопку Pendant вместо Omi. Это можно изменить в разделе «Интеграции».",
     "pendantButtonTitle": "Кнопка Pendant",

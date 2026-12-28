@@ -18419,6 +18419,9 @@ class AppLocalizationsPl extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Wysyłane są też ostatnie wiadomości z czatu.';
 
   @override
+  String get agentHandoffIncluded => 'Dołączono do późniejszej prośby.';
+
+  @override
   String get agentHandoffAsksOnce => 'Następnym razem Omi wyśle od razu, w razie potrzeby z ostatnimi wiadomościami.';
 
   @override

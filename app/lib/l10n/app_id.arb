@@ -5508,6 +5508,7 @@
     "agentHandoffNotConnected": "{name} tidak terhubung",
     "agentHandoffDeclined": "Tidak dikirim. Omi tidak bisa melakukannya sendiri.",
     "agentHandoffEarlierMessages": "Pesan obrolan terbaru ikut dikirim.",
+    "agentHandoffIncluded": "Disertakan dalam permintaan berikutnya.",
     "agentHandoffAsksOnce": "Lain kali Omi langsung mengirim, dengan pesan terbaru jika perlu.",
     "agentHandoffTakesButton": "{name} juga akan menjawab tombol liontin Anda, menggantikan Omi. Anda dapat mengubahnya di Integrasi.",
     "pendantButtonTitle": "Tombol Liontin",

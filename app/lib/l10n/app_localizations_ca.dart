@@ -18469,6 +18469,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'També s\'envien els missatges recents del xat.';
 
   @override
+  String get agentHandoffIncluded => 'Inclòs en una sol·licitud posterior.';
+
+  @override
   String get agentHandoffAsksOnce => 'La propera vegada Omi ho enviarà directament, amb missatges recents si cal.';
 
   @override

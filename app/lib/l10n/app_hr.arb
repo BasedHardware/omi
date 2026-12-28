@@ -12947,6 +12947,7 @@
     "agentHandoffNotConnected": "{name} nije povezan",
     "agentHandoffDeclined": "Nije poslano. Omi to ne može učiniti sam.",
     "agentHandoffEarlierMessages": "Šalju se i nedavne poruke iz chata.",
+    "agentHandoffIncluded": "Uključeno u kasniji zahtjev.",
     "agentHandoffAsksOnce": "Sljedeći put Omi šalje odmah, po potrebi s nedavnim porukama.",
     "agentHandoffTakesButton": "{name} će odgovarati i na gumb tvog privjeska umjesto Omija. To možeš promijeniti u odjeljku Integracije.",
     "pendantButtonTitle": "Gumb privjeska",

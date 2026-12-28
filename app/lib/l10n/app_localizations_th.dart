@@ -18277,6 +18277,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'ข้อความแชทล่าสุดจะถูกส่งไปด้วย';
 
   @override
+  String get agentHandoffIncluded => 'รวมอยู่ในคำขอภายหลังแล้ว';
+
+  @override
   String get agentHandoffAsksOnce => 'ครั้งต่อไป Omi จะส่งทันที พร้อมข้อความล่าสุดหากจำเป็น';
 
   @override

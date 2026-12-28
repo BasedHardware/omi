@@ -18522,6 +18522,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Kasamang ipapadala ang mga kamakailang mensahe sa chat.';
 
   @override
+  String get agentHandoffIncluded => 'Isinama sa mas huling kahilingan.';
+
+  @override
   String get agentHandoffAsksOnce =>
       'Sa susunod, ipapadala agad ito ni Omi, kasama ang mga kamakailang mensahe kung kailangan.';
 

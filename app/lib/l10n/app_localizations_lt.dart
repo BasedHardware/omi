@@ -18397,6 +18397,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Kartu siunčiamos ir naujausios pokalbio žinutės.';
 
   @override
+  String get agentHandoffIncluded => 'Įtraukta į vėlesnę užklausą.';
+
+  @override
   String get agentHandoffAsksOnce => 'Kitą kartą Omi išsiųs iškart, prireikus su naujausiomis žinutėmis.';
 
   @override

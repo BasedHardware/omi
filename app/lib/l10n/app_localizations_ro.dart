@@ -18446,6 +18446,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Se trimit și mesajele recente din chat.';
 
   @override
+  String get agentHandoffIncluded => 'Inclus într-o cerere ulterioară.';
+
+  @override
   String get agentHandoffAsksOnce => 'Data viitoare Omi trimite direct, cu mesajele recente dacă este nevoie.';
 
   @override

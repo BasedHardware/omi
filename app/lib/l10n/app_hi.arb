@@ -5473,6 +5473,7 @@
     "agentHandoffNotConnected": "{name} कनेक्ट नहीं है",
     "agentHandoffDeclined": "नहीं भेजा गया। Omi यह खुद नहीं कर सकता।",
     "agentHandoffEarlierMessages": "हाल के चैट संदेश भी साथ जाएंगे।",
+    "agentHandoffIncluded": "बाद के एक अनुरोध में शामिल किया गया।",
     "agentHandoffAsksOnce": "अगली बार Omi सीधे भेज देगा, ज़रूरत होने पर हाल के संदेशों के साथ।",
     "agentHandoffTakesButton": "Omi की जगह {name} आपके पेंडेंट बटन का भी जवाब देगा। इसे आप एकीकरण में बदल सकते हैं।",
     "pendantButtonTitle": "पेंडेंट बटन",

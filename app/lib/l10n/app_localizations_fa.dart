@@ -18357,6 +18357,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'پیام‌های اخیر گفتگو هم همراه آن ارسال می‌شوند.';
 
   @override
+  String get agentHandoffIncluded => 'در درخواستی بعدی گنجانده شد.';
+
+  @override
   String get agentHandoffAsksOnce => 'دفعهٔ بعد Omi مستقیم ارسال می‌کند، در صورت نیاز همراه با پیام‌های اخیر.';
 
   @override

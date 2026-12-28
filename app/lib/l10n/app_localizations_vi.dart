@@ -18367,6 +18367,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Các tin nhắn trò chuyện gần đây cũng được gửi kèm.';
 
   @override
+  String get agentHandoffIncluded => 'Đã gộp vào một yêu cầu sau đó.';
+
+  @override
   String get agentHandoffAsksOnce => 'Lần sau Omi sẽ gửi ngay, kèm tin nhắn gần đây nếu cần.';
 
   @override

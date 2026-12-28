@@ -5473,6 +5473,7 @@
     "agentHandoffNotConnected": "{name} nav pievienots",
     "agentHandoffDeclined": "Nav nosūtīts. Omi pats to nevar izdarīt.",
     "agentHandoffEarlierMessages": "Līdzi tiek nosūtītas arī nesenās tērzēšanas ziņas.",
+    "agentHandoffIncluded": "Iekļauts vēlākā pieprasījumā.",
     "agentHandoffAsksOnce": "Nākamreiz Omi nosūtīs uzreiz, vajadzības gadījumā ar nesenajām ziņām.",
     "agentHandoffTakesButton": "{name} Omi vietā atbildēs arī uz jūsu piekariņa pogu. To var mainīt sadaļā Integrācijas.",
     "pendantButtonTitle": "Piekariņa poga",

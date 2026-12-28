@@ -12947,6 +12947,7 @@
     "agentHandoffNotConnected": "{name} कनेक्ट केलेले नाही",
     "agentHandoffDeclined": "पाठवले नाही. Omi हे स्वतः करू शकत नाही.",
     "agentHandoffEarlierMessages": "अलीकडील चॅट संदेशही सोबत जातील.",
+    "agentHandoffIncluded": "नंतरच्या विनंतीत समाविष्ट केले.",
     "agentHandoffAsksOnce": "पुढच्या वेळी Omi थेट पाठवेल, गरज असल्यास अलीकडील संदेशांसह.",
     "agentHandoffTakesButton": "Omi ऐवजी {name} तुमच्या पेंडंट बटणालाही प्रतिसाद देईल. तुम्ही हे एकीकरण मध्ये बदलू शकता.",
     "pendantButtonTitle": "पेंडंट बटण",

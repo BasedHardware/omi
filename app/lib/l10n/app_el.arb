@@ -5473,6 +5473,7 @@
     "agentHandoffNotConnected": "Το {name} δεν είναι συνδεδεμένο",
     "agentHandoffDeclined": "Δεν στάλθηκε. Το Omi δεν μπορεί να το κάνει μόνο του.",
     "agentHandoffEarlierMessages": "Στέλνονται και τα πρόσφατα μηνύματα της συνομιλίας.",
+    "agentHandoffIncluded": "Συμπεριλήφθηκε σε μεταγενέστερο αίτημα.",
     "agentHandoffAsksOnce": "Την επόμενη φορά το Omi στέλνει αμέσως, με πρόσφατα μηνύματα αν χρειάζεται.",
     "agentHandoffTakesButton": "Το {name} θα απαντά και στο κουμπί του μενταγιόν σας αντί για το Omi. Μπορείτε να το αλλάξετε στις Ενσωματώσεις.",
     "pendantButtonTitle": "Κουμπί μενταγιόν",

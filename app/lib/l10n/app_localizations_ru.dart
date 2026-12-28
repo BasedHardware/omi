@@ -18422,6 +18422,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Вместе с этим уйдут недавние сообщения чата.';
 
   @override
+  String get agentHandoffIncluded => 'Включено в более поздний запрос.';
+
+  @override
   String get agentHandoffAsksOnce => 'В следующий раз Omi отправит сразу, при необходимости с недавними сообщениями.';
 
   @override

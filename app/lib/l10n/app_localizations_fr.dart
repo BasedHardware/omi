@@ -18538,6 +18538,9 @@ class AppLocalizationsFr extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Les messages récents du chat sont aussi envoyés.';
 
   @override
+  String get agentHandoffIncluded => 'Inclus dans une demande ultérieure.';
+
+  @override
   String get agentHandoffAsksOnce =>
       'La prochaine fois, Omi enverra directement, avec les messages récents si nécessaire.';
 

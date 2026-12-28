@@ -183,11 +183,16 @@ class _AskAgentBlockState extends State<AskAgentBlock> {
   Future<void> _answer({required bool send}) async {
     if (_busy) return;
     setState(() => _busy = true);
+    final chat = context.read<MessageProvider>();
     try {
-      final tookButton = await context.read<MessageProvider>().answerHandoff(widget.block, send: send);
+      final tookButton = await chat.answerHandoff(widget.block, send: send);
       if (tookButton && mounted) _sayButtonMoved();
     } on HandoffNotSentException {
-      if (mounted) OmiFeedback.error(context, context.l10n.agentHandoffNotConnected(widget.block.agentName));
+      final id = widget.block.messageId;
+      final cardSaysIt = chat.deliveryOf(id) != null || chat.declinedHandoff(id) || chat.includedHandoff(id);
+      if (!cardSaysIt && mounted) {
+        OmiFeedback.error(context, context.l10n.agentHandoffNotConnected(widget.block.agentName));
+      }
     } catch (error) {
       Logger.debug('Answering the agent question failed: ${error.runtimeType}');
       if (mounted) OmiFeedback.error(context, context.l10n.cantConnectRightNow, icon: Icons.cloud_off_rounded);
@@ -239,11 +244,13 @@ class _AskAgentBlockState extends State<AskAgentBlock> {
       );
     }
     final declined = context.select<MessageProvider, bool>((chat) => chat.declinedHandoff(block.messageId));
+    final included = context.select<MessageProvider, bool>((chat) => chat.includedHandoff(block.messageId));
+    final open = !declined && !included;
     final notes = [
-      if (declined) l10n.agentHandoffDeclined,
-      if (!declined && block.earlierMessages) l10n.agentHandoffEarlierMessages,
-      if (!declined) l10n.agentHandoffAsksOnce,
-      if (!declined && block.takesButton) l10n.agentHandoffTakesButton(block.agentName),
+      if (included) l10n.agentHandoffIncluded else if (declined) l10n.agentHandoffDeclined,
+      if (open && block.earlierMessages) l10n.agentHandoffEarlierMessages,
+      if (open) l10n.agentHandoffAsksOnce,
+      if (open && block.takesButton) l10n.agentHandoffTakesButton(block.agentName),
     ];
     return ChatBlockCard(
       key: Key('chat-block-askAgent-${block.id}'),
@@ -277,7 +284,7 @@ class _AskAgentBlockState extends State<AskAgentBlock> {
               ),
             ],
           ),
-          if (!declined) ...[
+          if (open) ...[
             const SizedBox(height: OmiSpacing.sm),
             Row(
               children: [
@@ -305,7 +312,8 @@ class _AskAgentBlockState extends State<AskAgentBlock> {
   }
 }
 
-/// Under "Connect an agent and I'll pass this on". Gone once the chat asks whether to send the request.
+/// Under "Connect an agent and I'll pass this on". Gone once the chat asks whether to send the request, or the request
+/// went along with a later one.
 class ConnectAgentBlock extends StatelessWidget {
   const ConnectAgentBlock({super.key, required this.block});
 
@@ -320,7 +328,8 @@ class ConnectAgentBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final taken = context.select<MessageProvider, bool>((chat) => chat.hasHandoffCard(block.messageId));
+    final taken = context.select<MessageProvider, bool>(
+        (chat) => chat.hasHandoffCard(block.messageId) || chat.includedHandoff(block.messageId));
     if (taken) return const SizedBox.shrink();
     final l10n = context.l10n;
     return ChatBlockActionCard(

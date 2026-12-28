@@ -5515,6 +5515,7 @@
     "agentHandoffNotConnected": "{name} er ikke tilsluttet",
     "agentHandoffDeclined": "Ikke sendt. Omi kan ikke gøre det selv.",
     "agentHandoffEarlierMessages": "Seneste chatbeskeder sendes med.",
+    "agentHandoffIncluded": "Sendt med i en senere anmodning.",
     "agentHandoffAsksOnce": "Næste gang sender Omi med det samme, om nødvendigt med seneste beskeder.",
     "agentHandoffTakesButton": "{name} svarer også på vedhængsknappen i stedet for Omi. Du kan ændre det under Integrationer.",
     "pendantButtonTitle": "Vedhængsknap",

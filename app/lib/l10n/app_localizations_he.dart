@@ -18220,6 +18220,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'גם הודעות אחרונות מהצ\'אט יישלחו.';
 
   @override
+  String get agentHandoffIncluded => 'נכלל בבקשה מאוחרת יותר.';
+
+  @override
   String get agentHandoffAsksOnce => 'בפעם הבאה Omi ישלח מיד, עם הודעות אחרונות אם צריך.';
 
   @override

@@ -18251,6 +18251,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'تُرسل معه رسائل الدردشة الأخيرة.';
 
   @override
+  String get agentHandoffIncluded => 'أُدرج هذا في طلب لاحق.';
+
+  @override
   String get agentHandoffAsksOnce => 'في المرة القادمة يرسل Omi مباشرةً، مع الرسائل الأخيرة عند الحاجة.';
 
   @override

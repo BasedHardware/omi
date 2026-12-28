@@ -5473,6 +5473,7 @@
     "agentHandoffNotConnected": "{name} is niet gekoppeld",
     "agentHandoffDeclined": "Niet verzonden. Omi kan dit niet zelf doen.",
     "agentHandoffEarlierMessages": "Recente chatberichten gaan mee.",
+    "agentHandoffIncluded": "Opgenomen in een later verzoek.",
     "agentHandoffAsksOnce": "Volgende keer verstuurt Omi direct, zo nodig met recente berichten.",
     "agentHandoffTakesButton": "{name} antwoordt dan ook op je hangerknop in plaats van Omi. Je kunt dit wijzigen bij Integraties.",
     "pendantButtonTitle": "Hangerknop",

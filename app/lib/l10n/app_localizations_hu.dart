@@ -18438,6 +18438,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'A legutóbbi csevegésüzenetek is elküldésre kerülnek.';
 
   @override
+  String get agentHandoffIncluded => 'Egy későbbi kérésbe került.';
+
+  @override
   String get agentHandoffAsksOnce => 'Legközelebb az Omi azonnal elküldi, szükség esetén a legutóbbi üzenetekkel.';
 
   @override

@@ -12947,6 +12947,7 @@
     "agentHandoffNotConnected": "{name} متصل نیست",
     "agentHandoffDeclined": "ارسال نشد. Omi خودش نمی‌تواند این کار را انجام دهد.",
     "agentHandoffEarlierMessages": "پیام‌های اخیر گفتگو هم همراه آن ارسال می‌شوند.",
+    "agentHandoffIncluded": "در درخواستی بعدی گنجانده شد.",
     "agentHandoffAsksOnce": "دفعهٔ بعد Omi مستقیم ارسال می‌کند، در صورت نیاز همراه با پیام‌های اخیر.",
     "agentHandoffTakesButton": "{name} به‌جای Omi به دکمه آویز شما هم پاسخ می‌دهد. می‌توانید این را در ادغام‌ها تغییر دهید.",
     "pendantButtonTitle": "دکمه آویز",

@@ -328,6 +328,61 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('a request that went along with a later one has no answer left', (tester) async {
+    ServerMessage included(String id, String text) => _asked(id, text)..deliveryError = 'included';
+    final answers = <String>[];
+    final provider = MessageProvider()
+      ..handoffAnswerer = ((id, {required agentId, required send}) async {
+        answers.add(id);
+        return (delivery: _delivery(AgentDeliveryState.delivered), tookButton: false);
+      })
+      ..legacyMessagesLoader = (({appId, dropdownSelected = false}) async =>
+          [included('m0', 'Order coffee'), included('m1', 'Text Anna that I’m late')]);
+    await pump(
+      tester,
+      [
+        _asked('m0', 'Order coffee'),
+        _connect('m0'),
+        _asked('m1', 'Text Anna that I’m late'),
+        _question('m1', 'Text Anna that I’m late'),
+        _asked('m2', 'And tell Bob too'),
+        _question('m2', 'And tell Bob too', followUp: true),
+      ],
+      provider: provider,
+    );
+    expect(find.text('Connect an Agent'), findsOneWidget);
+    await tester.tap(find.text('Send').last);
+    await settleRenderFrames(tester);
+    expect(answers, ['m2']);
+    expect(find.text('Sent to ChatGPT'), findsOneWidget);
+    expect(find.text('Included in a later request.'), findsOneWidget);
+    expect(find.text("Not sent. Omi can't do this itself."), findsNothing);
+    expect(find.text('Send'), findsNothing);
+    expect(find.text('Not Now'), findsNothing);
+    expect(find.text('Connect an Agent'), findsNothing);
+    await captureRenderFrame(tester, 'included');
+    await close(tester);
+  });
+
+  for (final (error, line) in [
+    ('included', 'Included in a later request.'),
+    ('declined', "Not sent. Omi can't do this itself."),
+  ]) {
+    testWidgets('a card that was closed elsewhere says so instead of an error ($error)', (tester) async {
+      final provider = MessageProvider()
+        ..handoffAnswerer = ((_, {required agentId, required send}) async => throw const HandoffNotSentException())
+        ..legacyMessagesLoader =
+            (({appId, dropdownSelected = false}) async => [_asked('m1', 'Text Anna')..deliveryError = error]);
+      await pump(tester, [_asked('m1', 'Text Anna'), _question('m1', 'Text Anna')], provider: provider);
+      await tester.tap(find.text('Not Now'));
+      await settleRenderFrames(tester);
+      expect(find.text(line), findsOneWidget);
+      expect(find.text('ChatGPT is not connected'), findsNothing);
+      expect(find.text('Send'), findsNothing);
+      await close(tester);
+    });
+  }
+
   testWidgets('an answer that does not get through can be given again', (tester) async {
     final failures = <Exception>[const HandoffNotSentException(), Exception('offline')];
     final provider = MessageProvider()

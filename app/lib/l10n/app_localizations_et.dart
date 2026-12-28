@@ -18364,6 +18364,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Kaasa lähevad ka hiljutised vestluse sõnumid.';
 
   @override
+  String get agentHandoffIncluded => 'Lisatud hilisemasse päringusse.';
+
+  @override
   String get agentHandoffAsksOnce => 'Järgmisel korral saadab Omi kohe, vajadusel koos hiljutiste sõnumitega.';
 
   @override

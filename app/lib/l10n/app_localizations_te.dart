@@ -18437,6 +18437,9 @@ class AppLocalizationsTe extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'ఇటీవలి చాట్ సందేశాలు కూడా వెళ్తాయి.';
 
   @override
+  String get agentHandoffIncluded => 'తర్వాతి అభ్యర్థనలో చేర్చబడింది.';
+
+  @override
   String get agentHandoffAsksOnce => 'తదుపరిసారి Omi నేరుగా పంపుతుంది, అవసరమైతే ఇటీవలి సందేశాలతో.';
 
   @override

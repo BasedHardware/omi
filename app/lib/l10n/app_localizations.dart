@@ -32031,6 +32031,12 @@ abstract class AppLocalizations {
   /// **'Recent chat messages are sent too.'**
   String get agentHandoffEarlierMessages;
 
+  /// On a chat card without buttons. The person did not answer whether to send this request to an AI agent, and then its words went to the agent as part of a later request.
+  ///
+  /// In en, this message translates to:
+  /// **'Included in a later request.'**
+  String get agentHandoffIncluded;
+
   /// On the same chat card, above the buttons. After a tap on Send, Omi passes later requests on to this agent without asking again, together with recent chat messages when the request refers to them.
   ///
   /// In en, this message translates to:

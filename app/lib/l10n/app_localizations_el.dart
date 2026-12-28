@@ -18512,6 +18512,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Στέλνονται και τα πρόσφατα μηνύματα της συνομιλίας.';
 
   @override
+  String get agentHandoffIncluded => 'Συμπεριλήφθηκε σε μεταγενέστερο αίτημα.';
+
+  @override
   String get agentHandoffAsksOnce => 'Την επόμενη φορά το Omi στέλνει αμέσως, με πρόσφατα μηνύματα αν χρειάζεται.';
 
   @override

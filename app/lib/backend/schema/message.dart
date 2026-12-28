@@ -280,6 +280,9 @@ class ServerMessage {
   /// The person said no to "Send this to ChatGPT?".
   bool get declinedHandoff => deliveryError == 'declined';
 
+  /// The person never answered about this request, and then its words went to the agent with a later one.
+  bool get includedHandoff => deliveryError == 'included';
+
   /// Null for a message that went to no agent.
   AgentDelivery? get delivery => AgentDelivery.from(
         agentId: routedToAgentKeyId,

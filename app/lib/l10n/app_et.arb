@@ -5473,6 +5473,7 @@
     "agentHandoffNotConnected": "{name} pole ühendatud",
     "agentHandoffDeclined": "Ei saadetud. Omi ei saa seda ise teha.",
     "agentHandoffEarlierMessages": "Kaasa lähevad ka hiljutised vestluse sõnumid.",
+    "agentHandoffIncluded": "Lisatud hilisemasse päringusse.",
     "agentHandoffAsksOnce": "Järgmisel korral saadab Omi kohe, vajadusel koos hiljutiste sõnumitega.",
     "agentHandoffTakesButton": "{name} vastab Omi asemel ka teie ripatsi nupule. Seda saab muuta jaotises Integratsioonid.",
     "pendantButtonTitle": "Ripatsi nupp",

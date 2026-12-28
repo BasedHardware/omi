@@ -12947,6 +12947,7 @@
     "agentHandoffNotConnected": "Агент {name} не падключаны",
     "agentHandoffDeclined": "Не адпраўлена. Omi не можа зрабіць гэта сам.",
     "agentHandoffEarlierMessages": "Разам адпраўляюцца нядаўнія паведамленні чата.",
+    "agentHandoffIncluded": "Уключана ў пазнейшы запыт.",
     "agentHandoffAsksOnce": "Наступны раз Omi адправіць адразу, пры патрэбе з нядаўнімі паведамленнямі.",
     "agentHandoffTakesButton": "{name} таксама будзе адказваць на кнопку вашага медальёна замест Omi. Гэта можна змяніць у раздзеле «Інтэграцыі».",
     "pendantButtonTitle": "Кнопка медальёна",

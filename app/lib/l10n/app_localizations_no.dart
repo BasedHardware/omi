@@ -18363,6 +18363,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Nylige chatmeldinger sendes med.';
 
   @override
+  String get agentHandoffIncluded => 'Tatt med i en senere forespørsel.';
+
+  @override
   String get agentHandoffAsksOnce => 'Neste gang sender Omi med en gang, om nødvendig med nylige meldinger.';
 
   @override

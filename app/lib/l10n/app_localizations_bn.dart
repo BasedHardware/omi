@@ -18350,6 +18350,9 @@ class AppLocalizationsBn extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'সাম্প্রতিক চ্যাট বার্তাগুলোও সঙ্গে যাবে।';
 
   @override
+  String get agentHandoffIncluded => 'পরের একটি অনুরোধে অন্তর্ভুক্ত করা হয়েছে।';
+
+  @override
   String get agentHandoffAsksOnce => 'পরের বার Omi সরাসরি পাঠাবে, প্রয়োজনে সাম্প্রতিক বার্তাসহ।';
 
   @override

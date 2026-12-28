@@ -5473,6 +5473,7 @@
     "agentHandoffNotConnected": "{name} chưa được kết nối",
     "agentHandoffDeclined": "Chưa gửi. Omi không thể tự làm việc này.",
     "agentHandoffEarlierMessages": "Các tin nhắn trò chuyện gần đây cũng được gửi kèm.",
+    "agentHandoffIncluded": "Đã gộp vào một yêu cầu sau đó.",
     "agentHandoffAsksOnce": "Lần sau Omi sẽ gửi ngay, kèm tin nhắn gần đây nếu cần.",
     "agentHandoffTakesButton": "{name} cũng sẽ trả lời thay Omi khi bạn nhấn nút trên mặt dây. Bạn có thể thay đổi điều này trong Tích hợp.",
     "pendantButtonTitle": "Nút trên mặt dây",

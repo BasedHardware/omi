@@ -5473,6 +5473,7 @@
     "agentHandoffNotConnected": "{name} er ikke koblet til",
     "agentHandoffDeclined": "Ikke sendt. Omi kan ikke gjøre dette selv.",
     "agentHandoffEarlierMessages": "Nylige chatmeldinger sendes med.",
+    "agentHandoffIncluded": "Tatt med i en senere forespørsel.",
     "agentHandoffAsksOnce": "Neste gang sender Omi med en gang, om nødvendig med nylige meldinger.",
     "agentHandoffTakesButton": "{name} svarer også på Pendant-knappen i stedet for Omi. Du kan endre dette under Integrasjoner.",
     "pendantButtonTitle": "Pendant-knappen",

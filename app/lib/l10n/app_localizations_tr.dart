@@ -18382,6 +18382,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Son sohbet mesajları da birlikte gönderilir.';
 
   @override
+  String get agentHandoffIncluded => 'Daha sonraki bir isteğe dahil edildi.';
+
+  @override
   String get agentHandoffAsksOnce => 'Bir dahaki sefere Omi doğrudan gönderir, gerekirse son mesajlarla birlikte.';
 
   @override

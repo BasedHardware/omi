@@ -18522,6 +18522,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Letzte Chatnachrichten werden mitgesendet.';
 
   @override
+  String get agentHandoffIncluded => 'In einer späteren Anfrage enthalten.';
+
+  @override
   String get agentHandoffAsksOnce => 'Nächstes Mal sendet Omi sofort, bei Bedarf mit letzten Nachrichten.';
 
   @override

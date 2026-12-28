@@ -18425,6 +18425,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Recente chatberichten gaan mee.';
 
   @override
+  String get agentHandoffIncluded => 'Opgenomen in een later verzoek.';
+
+  @override
   String get agentHandoffAsksOnce => 'Volgende keer verstuurt Omi direct, zo nodig met recente berichten.';
 
   @override

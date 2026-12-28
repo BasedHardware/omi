@@ -5473,6 +5473,7 @@
     "agentHandoffNotConnected": "{name} не е свързан",
     "agentHandoffDeclined": "Не е изпратено. Omi не може да направи това сам.",
     "agentHandoffEarlierMessages": "Изпращат се и последните съобщения от чата.",
+    "agentHandoffIncluded": "Включено в по-късна заявка.",
     "agentHandoffAsksOnce": "Следващия път Omi изпраща веднага, при нужда с последните съобщения.",
     "agentHandoffTakesButton": "{name} ще отговаря и на бутона на медальона вместо Omi. Можете да промените това в „Интеграции“.",
     "pendantButtonTitle": "Бутон на медальона",

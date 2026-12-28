@@ -18391,6 +18391,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Pesan obrolan terbaru ikut dikirim.';
 
   @override
+  String get agentHandoffIncluded => 'Disertakan dalam permintaan berikutnya.';
+
+  @override
   String get agentHandoffAsksOnce => 'Lain kali Omi langsung mengirim, dengan pesan terbaru jika perlu.';
 
   @override

@@ -18360,6 +18360,9 @@ class AppLocalizationsDa extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Seneste chatbeskeder sendes med.';
 
   @override
+  String get agentHandoffIncluded => 'Sendt med i en senere anmodning.';
+
+  @override
   String get agentHandoffAsksOnce => 'Næste gang sender Omi med det samme, om nødvendigt med seneste beskeder.';
 
   @override

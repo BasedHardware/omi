@@ -18417,6 +18417,9 @@ class AppLocalizationsHr extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Šalju se i nedavne poruke iz chata.';
 
   @override
+  String get agentHandoffIncluded => 'Uključeno u kasniji zahtjev.';
+
+  @override
   String get agentHandoffAsksOnce => 'Sljedeći put Omi šalje odmah, po potrebi s nedavnim porukama.';
 
   @override

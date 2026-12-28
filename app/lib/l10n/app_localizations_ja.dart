@@ -18072,6 +18072,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get agentHandoffEarlierMessages => '最近のチャットメッセージも一緒に送信されます。';
 
   @override
+  String get agentHandoffIncluded => '後のリクエストに含めて送信しました。';
+
+  @override
   String get agentHandoffAsksOnce => '次回からOmiは確認せずに送信し、必要に応じて最近のメッセージも含めます。';
 
   @override

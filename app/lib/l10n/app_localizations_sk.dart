@@ -18361,6 +18361,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Odošlú sa aj nedávne správy z chatu.';
 
   @override
+  String get agentHandoffIncluded => 'Zahrnuté do neskoršej požiadavky.';
+
+  @override
   String get agentHandoffAsksOnce => 'Nabudúce Omi odošle rovno, v prípade potreby aj s nedávnymi správami.';
 
   @override

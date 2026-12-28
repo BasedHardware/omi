@@ -18386,6 +18386,9 @@ class AppLocalizationsSv extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Senaste chattmeddelandena skickas med.';
 
   @override
+  String get agentHandoffIncluded => 'Ingår i en senare begäran.';
+
+  @override
   String get agentHandoffAsksOnce => 'Nästa gång skickar Omi direkt, vid behov med de senaste meddelandena.';
 
   @override

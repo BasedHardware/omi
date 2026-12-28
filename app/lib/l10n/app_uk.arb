@@ -5473,6 +5473,7 @@
     "agentHandoffNotConnected": "{name}: немає підключення",
     "agentHandoffDeclined": "Не надіслано. Сам Omi цього зробити не може.",
     "agentHandoffEarlierMessages": "Разом із цим буде надіслано нещодавні повідомлення чату.",
+    "agentHandoffIncluded": "Включено до пізнішого запиту.",
     "agentHandoffAsksOnce": "Наступного разу Omi надішле одразу, за потреби з нещодавніми повідомленнями.",
     "agentHandoffTakesButton": "{name} також відповідатиме на кнопку вашого кулона замість Omi. Це можна змінити в розділі «Інтеграції».",
     "pendantButtonTitle": "Кнопка на кулоні",

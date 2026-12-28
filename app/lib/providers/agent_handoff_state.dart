@@ -33,6 +33,7 @@ mixin AgentHandoffState on ChatHistoryState {
   final Map<String, AgentDelivery> _deliveries = {};
   final Map<String, Timer> _checks = {};
   final Set<String> _declined = {};
+  final Set<String> _included = {};
   bool _handoffsDisposed = false;
 
   @visibleForTesting
@@ -55,6 +56,10 @@ mixin AgentHandoffState on ChatHistoryState {
   /// Whether the person said no to passing the request in [messageId] on.
   bool declinedHandoff(String messageId) =>
       _declined.contains(messageId) || messages.any((message) => message.id == messageId && message.declinedHandoff);
+
+  /// Whether the request in [messageId] went to the agent as part of a later one, so there is nothing left to answer.
+  bool includedHandoff(String messageId) =>
+      _included.contains(messageId) || messages.any((message) => message.id == messageId && message.includedHandoff);
 
   /// Whether a card in this chat already says where the request in [messageId] went.
   bool hasHandoffCard(String messageId) => messages.any((message) => _isCardFor(message, messageId));
@@ -85,11 +90,17 @@ mixin AgentHandoffState on ChatHistoryState {
   }
 
   /// The person's answer to [question]. Resolves whether the agent got the pendant button that Omi had. Throws when
-  /// it did not reach Omi, or when there is nothing to send any more.
+  /// it did not reach Omi, or when there is nothing to send any more. The chat then says what became of the request.
   Future<bool> answerHandoff(AskAgentContentBlock question, {required bool send}) async {
     final messageId = question.messageId;
     final account = SignedInAccount();
-    final answer = await (handoffAnswerer ?? McpApi.answerHandoff)(messageId, agentId: question.agentId, send: send);
+    final HandoffAnswer answer;
+    try {
+      answer = await (handoffAnswerer ?? McpApi.answerHandoff)(messageId, agentId: question.agentId, send: send);
+    } on HandoffNotSentException {
+      await _check(messageId);
+      rethrow;
+    }
     // The next press asks the phone who has the button.
     if (answer.tookButton) LeadAgentState.instance.record(question.agentId, uid: account.uid);
     if (_handoffsDisposed) return answer.tookButton;
@@ -99,7 +110,11 @@ mixin AgentHandoffState on ChatHistoryState {
       return false;
     }
     recordDelivery(messageId, answer.delivery);
-    if (answer.delivery?.state == AgentDeliveryState.queued) followHandoff(messageId);
+    if (answer.delivery?.state == AgentDeliveryState.queued) {
+      followHandoff(messageId);
+    } else if (question.earlierMessages) {
+      unawaited(_check(messageId)); // Requests that went along are closed now.
+    }
     return answer.tookButton;
   }
 
@@ -126,8 +141,8 @@ mixin AgentHandoffState on ChatHistoryState {
     });
   }
 
-  /// Reads the newest messages and takes from them only what is about [messageId], so the chat on screen keeps its
-  /// older pages and its place.
+  /// Reads the newest messages and takes from them only what is about [messageId] and which requests are closed, so
+  /// the chat on screen keeps its older pages and its place.
   Future<void> _check(String messageId) async {
     final List<ServerMessage>? loaded;
     try {
@@ -137,6 +152,9 @@ mixin AgentHandoffState on ChatHistoryState {
       return;
     }
     if (loaded == null || _handoffsDisposed) return;
+    _declined.addAll(loaded.where((message) => message.declinedHandoff).map((message) => message.id));
+    _included.addAll(loaded.where((message) => message.includedHandoff).map((message) => message.id));
+    notifyListeners();
     recordDelivery(messageId, loaded.firstWhereOrNull((message) => message.id == messageId)?.delivery);
     // A turn in flight holds the last row for its answer.
     if (chatMutationInProgress || hasHandoffCard(messageId)) return;

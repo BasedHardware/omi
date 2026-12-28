@@ -18430,6 +18430,9 @@ class AppLocalizationsBg extends AppLocalizations {
   String get agentHandoffEarlierMessages => 'Изпращат се и последните съобщения от чата.';
 
   @override
+  String get agentHandoffIncluded => 'Включено в по-късна заявка.';
+
+  @override
   String get agentHandoffAsksOnce => 'Следващия път Omi изпраща веднага, при нужда с последните съобщения.';
 
   @override
