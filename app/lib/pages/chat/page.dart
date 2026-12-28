@@ -1630,7 +1630,7 @@ class _ShortWindow extends StatelessWidget {
 
   static const double _plenty = 400;
 
-  /// Below this an error above the transcript and a full composer do not both fit.
+  /// Below this, over a keyboard, an error above the transcript and a full composer do not both fit.
   static const double _plentyForError = 560;
 
   final Widget child;
@@ -1642,9 +1642,13 @@ class _ShortWindow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final height =
-        MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom - MediaQuery.paddingOf(context).top;
-    return _ShortWindowHeight(height: height < _plenty ? height : null, tight: height < _plentyForError, child: child);
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final height = MediaQuery.sizeOf(context).height - keyboard - MediaQuery.paddingOf(context).top;
+    return _ShortWindowHeight(
+        height: height < _plenty ? height : null,
+        // Without a keyboard the error stays: its Try Again must not be lost in a window that is always tight.
+        tight: height < _plenty || keyboard > 0 && height < _plentyForError,
+        child: child);
   }
 }
 
@@ -1662,7 +1666,7 @@ class _ShortWindowHeight extends InheritedWidget {
 class _HiddenWhenShort extends StatelessWidget {
   const _HiddenWhenShort({this.tight = false, required this.child});
 
-  /// Also hidden in a window that is only tight, as over most keyboards.
+  /// Also hidden over a keyboard that leaves the window only tight.
   final bool tight;
   final Widget child;
 

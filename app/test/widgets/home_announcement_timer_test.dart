@@ -536,6 +536,9 @@ void main() {
             ..notifyListeners();
           await settleRenderFrames(tester);
           expect(find.text('Try Again'), findsOneWidget);
+          tester.view.physicalSize = Size(size.width, 540);
+          await settleRenderFrames(tester);
+          expect(find.text('Try Again'), findsOneWidget, reason: 'a split screen without a keyboard keeps it');
         });
       });
     }
