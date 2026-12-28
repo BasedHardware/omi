@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -143,6 +144,23 @@ func TestUploadStatusPlans(t *testing.T) {
 	batch := uploadPlans(t, s, finishedSQL, []string{"u1", "u5", "u9"}, []string{"hp7", "hs4", "hs4"})
 	checkUploadLookup(t, "finished", batch)
 	checkTenantKey(t, "finished", batch)
+	// The shared poller can have thousands of handles in a single read.
+	// A GIN lookup alone doesn't prevent full scans on the other two joins.
+	var owners, handles []string
+	for i := 1; i <= 5000; i++ {
+		owners = append(owners, "u"+strconv.Itoa(1+i%2500))
+		handles = append(handles, "hs"+strconv.Itoa(i))
+	}
+	large := uploadPlans(t, s, finishedSQL, owners, handles)
+	checkUploadLookup(t, "large finished", large)
+	checkTenantKey(t, "large finished", large)
+	for mode, plan := range large {
+		plan.walk(func(n uploadPlanNode) {
+			if n.Relation == "sessions" && n.Type == "Seq Scan" {
+				t.Errorf("large finished %s: Seq Scan on sessions", mode)
+			}
+		})
+	}
 	for name, query := range map[string]string{"heldAudio": heldAudioSQL, "release": releaseHeldSQL, "authorize": authorizeSQL, "recheck": recheckGPUSQL} {
 		checkTenantKey(t, name, uploadPlans(t, s, query, tenantArgs(name)...))
 	}
