@@ -218,6 +218,9 @@ def test_audio_bytes_startup_unchanged_and_send_path_blocks_deleted_creator(monk
         },
     )
     monkeypatch.setattr(apps_utils.app_state, 'get_app_grants', lambda uid, ids: {})
+    assert apps_utils.is_audio_bytes_app_enabled(OTHER_UID) is True
+    assert count_calls.pop() == ['kept-audio-app']
+    monkeypatch.setattr(apps_utils.app_state, 'get_app_grants', lambda uid, ids: {'kept-audio-app': set()})
     assert apps_utils.is_audio_bytes_app_enabled(OTHER_UID) is False
     monkeypatch.setattr(
         apps_utils.app_state,

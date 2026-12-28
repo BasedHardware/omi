@@ -19,9 +19,16 @@ def requested_access(app: dict[str, Any]) -> set[str]:
     return access
 
 
+def legacy_access(app: dict[str, Any]) -> set[str]:
+    """Use the published catalog at migration until the first promotion freezes it."""
+    if 'legacy_access' in app:
+        return set(app['legacy_access'])
+    return requested_access(app) if app.get('approved') else set()
+
+
 def permitted_app(app: dict[str, Any], grant: set[str] | None) -> dict[str, Any]:
     """Intersect with current access. Never mutate shared catalog records or restore removed access."""
-    allowed = grant or set()
+    allowed = legacy_access(app) if grant is None else grant
     result = dict(app)
     result['capabilities'] = [c for c in app.get('capabilities') or [] if f'capability:{c}' in allowed]
     if notifications := app.get('proactive_notification'):

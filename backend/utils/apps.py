@@ -1024,12 +1024,11 @@ def find_app_subscription(app_id: str, uid: str, status_filter: str = 'all') -> 
 
 
 def is_audio_bytes_app_enabled(uid: str):
-    grants = app_state.get_app_grants(uid, get_enabled_apps(uid))
-    enabled_apps = [
-        key
-        for key, access in grants.items()
-        if 'trigger:audio_bytes' in access and 'capability:external_integration' in access
-    ]
+    ids = get_enabled_apps(uid)
+    grants = app_state.get_app_grants(uid, ids)
+    # Startup selects candidates only. Delivery applies the published legacy access limit.
+    audio = {'trigger:audio_bytes', 'capability:external_integration'}
+    enabled_apps = [key for key in ids if key not in grants or audio <= grants[key]]
     # https://firebase.google.com/docs/firestore/query-data/queries#in_and_array-contains-any
     limit = 30
     enabled_apps = list(set(enabled_apps))

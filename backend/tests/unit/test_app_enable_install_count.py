@@ -111,9 +111,10 @@ def test_renewal_is_explicit_and_bound_to_current_access(monkeypatch, legacy):
     else:
         install()
         assert pending() is None
+    app['legacy_access'] = ['capability:memories']
     app['capabilities'].add('chat')
     install()  # ordinary retries cannot widen a grant
-    assert set(service.get_app_for_execution('app-1', 'user')['capabilities']) == (set() if legacy else {'memories'})
+    assert set(service.get_app_for_execution('app-1', 'user')['capabilities']) == {'memories'}
     headers = [(b'x-app-access-review', pending().encode())]
     app['capabilities'].add('other')
     with pytest.raises(apps.HTTPException) as error:
