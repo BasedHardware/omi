@@ -5,7 +5,8 @@ Free account has unlimited cloud transcription for seven days from first Omi pen
 (R-20261223-01). Ring sync may stamp `users/{uid}.first_device_paired_at` late or never.
 Admission also checks `omi` and `friend` conversation creation times. An expired stamp or use
 at least seven days ago prevents renewal. The existing descending source/time index supports
-at most two one-row metadata reads. Without reliable evidence the percentage upload gate
+at most two metadata queries of up to five rows each. Skip quarantined or malformed rows.
+Reuse the history result for 15 seconds per account and stamp, checking expiry on each upload. Without reliable evidence the percentage upload gate
 falls through to monthly admission. No app update or backfill is required.
 The allowance answers `first_pairing_window` with no limit; Listen, sync and batch follow it through the one resolver.
 `GET /v1/users/me/subscription` adds the optional `transcription_allowance.pairing_cloud_window_ends_at` (Unix seconds, stamp only).

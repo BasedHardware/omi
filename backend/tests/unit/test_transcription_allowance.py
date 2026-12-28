@@ -535,6 +535,8 @@ def test_a_live_grace_never_hides_the_window_from_the_upload_gate(monkeypatch, p
     'stamp,history,reason,reads',
     [
         (None, [PAIRED + 1], 'first_pairing_window', 2),
+        (None, [PAIRED + 2, PAIRED + 1], 'first_pairing_window', 2),
+        (None, [PAIRED, PAIRED - 1], 'plan_allowance_exhausted', 1),
         (None, [PAIRED - 1, WINDOW_END], 'plan_allowance_exhausted', 1),
         (WINDOW_END - 1, [PAIRED], 'plan_allowance_exhausted', 1),
         (PAIRED, [WINDOW_END], 'plan_allowance_exhausted', 0),
@@ -567,17 +569,32 @@ def test_percent_upload_uses_pendant_history(sub, monkeypatch, stamp, history, r
         matching = [ts for ts in history if ts <= cutoff.value.timestamp()]
         if not matching:
             return []
-        row = MagicMock()
-        row.to_dict.return_value = {'created_at': datetime.fromtimestamp(max(matching), timezone.utc)}
-        return [row]
+        rows = []
+        for ts in sorted(matching, reverse=True):
+            row = MagicMock()
+            row.to_dict.return_value = {
+                'created_at': datetime.fromtimestamp(ts, timezone.utc),
+                'pre_pairing_quarantined': len(matching) > 1 and not rows,
+            }
+            rows.append(row)
+        return rows
 
     query.get.side_effect = get
     answer = sub.resolve_transcription_allowance('uid', enforce=True, firestore_client=client)
     assert answer.reason == reason
     assert query.get.call_count == reads
+    monkeypatch.setattr(sub.time, 'time', lambda: WINDOW_END + 0.5)
+    again = sub.resolve_transcription_allowance('uid', enforce=True, firestore_client=client)
+    assert again.reason == reason
+    assert query.get.call_count == (reads if history is not None else 2 * reads)
+    if reason == 'first_pairing_window':
+        monkeypatch.setattr(sub.time, 'time', lambda: WINDOW_END + 1)
+        assert sub.resolve_transcription_allowance('uid', enforce=True, firestore_client=client).reason == (
+            'plan_allowance_exhausted'
+        )
     if reads:
         user.collection.assert_called_with('conversations')
-        query.limit.assert_called_with(1)
+        query.limit.assert_called_with(5)
         query.select.assert_called_with(['created_at', 'pre_pairing_quarantined', 'home_hidden_reason'])
 
 

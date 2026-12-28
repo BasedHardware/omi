@@ -49,8 +49,11 @@ a percentage rollout can refuse. It counts uploads, not accounts, and retries co
   The window also covers percentage users outside the upload gate: they keep
   monthly credits, and only when those run out does the resolver read the pairing
   time and answer `first_pairing_window`. The enrolled, exhausted Free path reads
-  the user projection and at most two indexed one-row projections of creation time
-  and quarantine markers. An expired stamp needs no query. Otherwise check for use
+  the user projection and at most two indexed queries for creation time and quarantine
+  markers. Each checks up to five rows, skipping quarantined or malformed rows.
+  Each process caches the history timestamp or absence for 15 seconds per account
+  and stamp (4,096 entries maximum). Errors are never cached. Each request checks
+  expiry against the current time. An expired stamp needs no query. Otherwise check for use
   through the cutoff, then through now only if neither stamp nor older use exists.
   `transcription_allowance.pairing_cloud_window_ends_at` (Unix seconds) tells the
   app the stamp-based end, which may be late. History is admission-only. It is omitted for paid and BYOK accounts, accounts with
