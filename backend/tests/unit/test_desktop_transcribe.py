@@ -825,6 +825,39 @@ class TestVoiceMessageTranscribeEndpoint:
         finally:
             _cleanup_chat_client(saved)
 
+    @patch('utils.chat.transcribe_pcm_bytes', return_value=('sample', 'en'))
+    def test_recognition_hints_precede_unmodified_pcm(self, transcribe):
+        client, module, saved = _make_chat_client()
+        try:
+            pcm = b'\n\x00\xff\x00' * 800
+            response = client.post(
+                '/v2/voice-message/transcribe?keywords=Old',
+                content='{"keywords":"Editor,editor,Пример"}\n'.encode() + pcm,
+                headers={'Content-Type': 'application/vnd.omi.pcm-with-hints'},
+            )
+            assert response.status_code == 200
+            assert transcribe.call_args.args[0] == pcm
+            assert transcribe.call_args.kwargs['keywords'] == ['Editor', 'Пример']
+        finally:
+            _cleanup_chat_client(saved)
+
+    @pytest.mark.parametrize(
+        'body', [b'{}', b'\xff\npcm', b'{"keywords":[]}\npcm', b'{"keywords":""}\n', b' ' * 65537 + b'\npcm']
+    )
+    @patch('utils.chat.transcribe_pcm_bytes')
+    def test_invalid_recognition_preamble_is_rejected(self, transcribe, body):
+        client, module, saved = _make_chat_client()
+        try:
+            response = client.post(
+                '/v2/voice-message/transcribe?keywords=Old',
+                content=body,
+                headers={'Content-Type': 'application/vnd.omi.pcm-with-hints'},
+            )
+            assert response.status_code == 400
+            transcribe.assert_not_called()
+        finally:
+            _cleanup_chat_client(saved)
+
     def test_octet_stream_empty_body_400(self):
         """Empty octet-stream body should return 400."""
         client, module, saved = _make_chat_client()
@@ -1027,7 +1060,8 @@ class TestVoiceMessageTranscribeEndpoint:
 class TestTranscribeStreamWebSocket:
     """Test /v2/voice-message/transcribe-stream WebSocket endpoint."""
 
-    def test_ws_connects_and_receives_segments(self):
+    @pytest.mark.parametrize("preamble", [True, False])
+    def test_ws_connects_and_receives_segments(self, preamble):
         """WebSocket should accept connection and forward Parakeet segments."""
         client, module, saved = _make_chat_client()
         try:
@@ -1041,8 +1075,11 @@ class TestTranscribeStreamWebSocket:
             mock_dg_socket.death_reason = None
 
             async def mock_process_audio_parakeet(stream_transcript, **kwargs):
+                assert kwargs['keywords'] == (['Editor', 'Пример'] if preamble else ['Old'])
+
                 # Simulate Parakeet returning a segment when audio is received.
                 def fake_send(data):
+                    assert data == b'\x00' * 960
                     stream_transcript(
                         [
                             {
@@ -1069,10 +1106,15 @@ class TestTranscribeStreamWebSocket:
                     with patch.object(
                         module, 'process_audio_parakeet', side_effect=mock_process_audio_parakeet
                     ), patch.object(module, 'ClientJourneyAttempt', return_value=attempt) as journey_factory:
+                        headers = {'X-App-Platform': 'macos'}
+                        if preamble:
+                            headers['X-Omi-Recognition-Hints'] = '1'
                         with client.websocket_connect(
-                            '/v2/voice-message/transcribe-stream?language=en&sample_rate=16000',
-                            headers={'X-App-Platform': 'macos'},
+                            '/v2/voice-message/transcribe-stream?language=en&sample_rate=16000&keywords=Old',
+                            headers=headers,
                         ) as ws:
+                            if preamble:
+                                ws.send_json({'keywords': 'Editor,editor,Пример'})
                             # Send enough audio to trigger a 30ms flush (16000 * 2 * 0.03 = 960 bytes)
                             ws.send_bytes(b'\x00' * 960)
                             # Receive the transcript segment
@@ -1084,6 +1126,28 @@ class TestTranscribeStreamWebSocket:
                         journey_factory.assert_called_once_with('realtime_voice', 'desktop_macos')
                         attempt.succeed.assert_called_once_with()
                         attempt.fail.assert_not_called()
+        finally:
+            _cleanup_chat_client(saved)
+
+    @pytest.mark.parametrize('frame', [b'audio', 'finalize', '{"keywords":null}', ' ' * 65537])
+    def test_ws_requires_hints_first_only_for_opted_in_clients(self, frame):
+        client, module, saved = _make_chat_client()
+        try:
+            with patch.object(module, 'try_reserve_session_budget') as reserve, patch.object(
+                module, 'process_audio_parakeet'
+            ) as connect:
+                with client.websocket_connect(
+                    '/v2/voice-message/transcribe-stream', headers={'X-Omi-Recognition-Hints': '1'}
+                ) as ws:
+                    if isinstance(frame, bytes):
+                        ws.send_bytes(frame)
+                    else:
+                        ws.send_text(frame)
+                    with pytest.raises(WebSocketDisconnect) as closed:
+                        ws.receive_json()
+                    assert closed.value.code == 1008
+                reserve.assert_not_called()
+                connect.assert_not_called()
         finally:
             _cleanup_chat_client(saved)
 

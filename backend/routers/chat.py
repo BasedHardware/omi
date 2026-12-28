@@ -160,6 +160,8 @@ _WS_IDLE_TIMEOUT_S = 60
 # Hard body-size cap for octet-stream uploads (200 MB).
 # Prevents memory exhaustion from oversized payloads regardless of budget.
 _MAX_PCM_BODY_BYTES = 200_000_000
+_PCM_WITH_HINTS = 'application/vnd.omi.pcm-with-hints'
+_MAX_HINT_BYTES = 64 * 1024
 
 
 class VoiceMessageTranscriptionResponse(BaseModel):
@@ -217,6 +219,15 @@ class SharedChatMessagesResponse(BaseModel):
     sender_name: str
     messages: List[SharedChatMessage] = []
     count: int
+
+
+def _read_recognition_hints(frame: str) -> str:
+    if len(frame) > _MAX_HINT_BYTES or len(frame.encode('utf-8')) > _MAX_HINT_BYTES:
+        raise ValueError('Recognition hints too large')
+    payload = json.loads(frame)
+    if not isinstance(payload, dict) or not isinstance(payload.get('keywords'), str):
+        raise ValueError('Invalid recognition hints')
+    return payload['keywords']
 
 
 def _parse_context_keywords(raw: Optional[str]) -> List[str]:
@@ -585,9 +596,10 @@ async def transcribe_voice_message(
 ):
     """Transcribe audio and return the transcript text.
 
-    Accepts two content types:
+    Accepts three content types:
     - multipart/form-data: file upload with optional 'language' form field (mobile)
     - application/octet-stream: raw PCM bytes with query params (desktop PTT)
+    - application/vnd.omi.pcm-with-hints: UTF-8 JSON line followed by raw PCM
 
     Returns {"transcript": "...", "language": "..."}.
     """
@@ -595,7 +607,8 @@ async def transcribe_voice_message(
         raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
     content_type = request.headers.get("content-type", "")
 
-    if "application/octet-stream" in content_type:
+    with_hints = content_type.partition(';')[0].strip().lower() == _PCM_WITH_HINTS
+    if with_hints or "application/octet-stream" in content_type:
         # Check Content-Length before buffering to reject oversized payloads early
         content_length = request.headers.get("content-length")
         if content_length:
@@ -612,17 +625,27 @@ async def transcribe_voice_message(
                 raise HTTPException(status_code=413, detail=f'Body too large (max {_MAX_PCM_BODY_BYTES} bytes)')
 
         audio_bytes = await request.body()
-        if not audio_bytes or len(audio_bytes) == 0:
-            raise HTTPException(status_code=400, detail='No audio data provided')
-
         if len(audio_bytes) > _MAX_PCM_BODY_BYTES:
             del audio_bytes
             raise HTTPException(status_code=413, detail=f'Body too large (max {_MAX_PCM_BODY_BYTES} bytes)')
 
+        keywords = request.query_params.get("keywords")
+        if with_hints:
+            boundary = audio_bytes.find(b'\n', 0, _MAX_HINT_BYTES + 1)
+            if boundary < 0:
+                raise HTTPException(status_code=400, detail='Missing recognition hints')
+            try:
+                keywords = _read_recognition_hints(audio_bytes[:boundary].decode('utf-8'))
+            except (ValueError, RecursionError):
+                raise HTTPException(status_code=400, detail='Invalid recognition hints') from None
+            audio_bytes = audio_bytes[boundary + 1 :]
+        if not audio_bytes:
+            raise HTTPException(status_code=400, detail='No audio data provided')
+
         language = request.query_params.get("language")
         resolved_language = await run_blocking(db_executor, resolve_voice_message_language, uid, language)
         stt_provider, _, stt_model = get_prerecorded_service(resolved_language)
-        context_keywords = _parse_context_keywords(request.query_params.get("keywords"))
+        context_keywords = _parse_context_keywords(keywords)
         encoding = request.query_params.get("encoding", "linear16")
         try:
             sample_rate = int(request.query_params.get("sample_rate", "16000"))
@@ -974,6 +997,7 @@ async def transcribe_voice_message_stream(
         keywords: Comma-separated context terms to boost recognition
 
     Client sends:
+        - with X-Omi-Recognition-Hints: 1, first send one JSON text frame with a keywords string
         - binary frames: audio data (PCM 16-bit)
         - text "finalize": flush remaining audio + trigger provider finalization
     Server sends: JSON arrays of transcript segments
@@ -1036,6 +1060,20 @@ async def transcribe_voice_message_stream(
             logger.warning(f'[shadow] rate_limit_exceeded policy=voice:transcribe_stream uid={uid}')
     except Exception:
         pass  # Fail-open, consistent with Redis rate limiting elsewhere
+
+    # Only opted-in clients send a preamble. Legacy audio and finalize frames
+    # must reach the existing receive loop intact, without waiting for metadata.
+    if websocket.headers.get('x-omi-recognition-hints') == '1':
+        try:
+            first = await asyncio.wait_for(websocket.receive(), timeout=5)
+            if first.get('type') == 'websocket.disconnect':
+                return
+            keywords = _read_recognition_hints(first.get('text') or '')
+        except WebSocketDisconnect:
+            return
+        except (asyncio.TimeoutError, ValueError, RecursionError):
+            await websocket.close(code=1008, reason='Expected recognition hints')
+            return
 
     # Daily budget reservation is taken inside the session try/finally so every
     # exit path (including STT connect failure) can settle/refund.
