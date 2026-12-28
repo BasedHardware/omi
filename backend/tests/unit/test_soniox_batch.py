@@ -480,3 +480,13 @@ def test_without_redis_this_server_keeps_file_and_job(key, monkeypatch):
     monkeypatch.setattr('database.redis_db.r', None)
     recognise('worker', soniox([], delete=500))
     assert sorted(module._DEFERRED_CLEANUP) == OWN
+
+
+def test_no_free_thread_for_the_bookkeeping_does_not_cost_the_words(key, monkeypatch):
+    async def full(*_):
+        raise RuntimeError('cannot schedule new futures after shutdown')
+
+    monkeypatch.setattr(module, 'run_blocking', full)
+    deleted = []
+    words, _ = recognise('loop', soniox(deleted))
+    assert words and sorted(deleted) == OWN

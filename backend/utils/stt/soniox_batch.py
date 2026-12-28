@@ -110,8 +110,17 @@ def _remember(path: str, *seconds: int) -> bool:
         return False
 
 
-def _cleanup_paths(transcription_id, file_id) -> list[str]:
-    own = [
+async def _off_loop(work, *args):
+    """The words of a call never depend on this bookkeeping, nor on a free thread for it."""
+    try:
+        return await run_blocking(db_executor, work, *args)
+    except Exception as error:
+        logger.warning('event=soniox_batch_cleanup outcome=not_run type=%s', type(error).__name__)
+        return None
+
+
+def _own_paths(transcription_id, file_id) -> list[str]:
+    return [
         path
         for path in (
             f'/transcriptions/{transcription_id}' if transcription_id else None,
@@ -119,6 +128,9 @@ def _cleanup_paths(transcription_id, file_id) -> list[str]:
         )
         if path
     ]
+
+
+def _older_paths() -> list[str]:
     older: list[str] = []
     while _DEFERRED_CLEANUP and len(older) < DEFERRED_CLEANUP_PER_CALL:
         try:
@@ -129,7 +141,7 @@ def _cleanup_paths(transcription_id, file_id) -> list[str]:
         older += soniox_leftovers.take(DEFERRED_CLEANUP_PER_CALL - len(older))
     except Exception as error:
         logger.warning('event=soniox_batch_cleanup outcome=not_read type=%s', type(error).__name__)
-    return own + older
+    return older
 
 
 def _cleanup_ended(answers: dict[str, int | None]) -> None:
@@ -414,7 +426,7 @@ def transcribe(
             # artifacts stay in custody. Cleanup cannot authorize another POST.
             recognition_ended()
             answers: dict[str, int | None] = {}
-            for path in _cleanup_paths(transcription_id, file_id):
+            for path in _own_paths(transcription_id, file_id) + _older_paths():
                 try:
                     answers[path] = client.request('DELETE', BASE_URL + path, timeout=5).status_code
                 except Exception:
@@ -507,7 +519,7 @@ async def transcribe_async(
         file_id = resource_id(
             (await request('POST', '/files', files={'file': ('recovery.wav', audio, 'audio/wav')}))['id']
         )
-        await run_blocking(db_executor, _remember, f'/files/{file_id}')
+        await _off_loop(_remember, f'/files/{file_id}')
         body = transcription_body(file_id, language)
         from utils.stt.allowance_watch import observe_async
         from utils.byok import get_byok_uid
@@ -516,7 +528,7 @@ async def transcribe_async(
         # request() alone sets ``submitted``: on a 2xx, on a 5xx, or once the POST was started.
         state = await request('POST', '/transcriptions', json=body)
         transcription_id = resource_id(state['id'])
-        await run_blocking(db_executor, _remember, f'/transcriptions/{transcription_id}')
+        await _off_loop(_remember, f'/transcriptions/{transcription_id}')
         while True:  # Bounded by the deadline, not an iteration cap.
             if state['status'] == 'completed':
                 return transcript_words(
@@ -535,7 +547,7 @@ async def transcribe_async(
         raise final_failure(error, submitted) from None
     finally:
         answers: dict[str, int | None] = {}
-        for path in await run_blocking(db_executor, _cleanup_paths, transcription_id, file_id):
+        for path in _own_paths(transcription_id, file_id) + (await _off_loop(_older_paths) or []):
             try:
                 async with asyncio.timeout(5):
                     async with semaphore:
@@ -545,4 +557,4 @@ async def transcribe_async(
                 answers[path] = response.status_code
             except Exception:
                 answers[path] = None
-        await run_blocking(db_executor, _cleanup_ended, answers)
+        await _off_loop(_cleanup_ended, answers)
