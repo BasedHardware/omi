@@ -59,6 +59,7 @@ From `backend/`, use a dedicated shell and set only the control document's
 boolean `enabled=true`. Each command requires separate authorization.
 
 ```sh
+unset PINECONE_API_KEY
 export CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED=1
 python -m jobs.memory_delivery --preflight
 python -m jobs.memory_delivery --first 10000

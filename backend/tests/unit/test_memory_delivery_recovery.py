@@ -169,3 +169,21 @@ def test_drain_requires_explicit_opt_in(db, monkeypatch, setting):
     with pytest.raises(job.Stop):
         job.Run(db).page(True)
     assert db.document(_event_path("evt-1")).get().to_dict()["status"] == "pending"
+
+
+def test_a_lost_acknowledgement_keeps_the_entry(db, calls, monkeypatch):
+    commit, lost = db._firestore_api.commit, []
+
+    def answer_lost(request, **kwargs):
+        response = commit(request=request, **kwargs)
+        if not lost and any("delivered_at" in str(write) for write in request["writes"]):
+            lost.append(True)
+            raise ServiceUnavailable("reply lost after commit")
+        return response
+
+    monkeypatch.setattr(db._firestore_api, "commit", answer_lost)
+    with pytest.raises(job.Stop):
+        job.Run(db).page(True)
+    row = db.document(_event_path("evt-1")).get().to_dict()
+    assert lost and row["status"] == "delivered" and not row["repair_required"]
+    assert calls == ["delete", "upsert"]

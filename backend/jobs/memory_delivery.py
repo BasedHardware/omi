@@ -12,8 +12,6 @@ from uuid import uuid4
 
 if __name__ == "__main__":
     logging.disable(logging.CRITICAL)
-    # Imported serving adapters may resolve an index host before main().
-    os.environ.pop("PINECONE_API_KEY", None)
 
 from google.cloud.firestore_v1 import FieldFilter, transactional
 
@@ -551,9 +549,13 @@ class Run:
         def check(tx, operation, cleanup=False):
             if cleanup:
                 # A late send may land after the row, the memory or the switch
-                # is gone. Taking it back needs only this run's ownership.
-                if (read(self.ref, tx).to_dict() or {}).get("owner") != self.owner:
+                # is gone. Taking it back needs only this run's ownership, but
+                # a delivered row means only the acknowledgement's reply was lost.
+                control, row = batch(tx, [self.ref, ref])
+                if (control.to_dict() or {}).get("owner") != self.owner:
                     raise Stop("lost_owner")
+                if (row.to_dict() or {}).get("status") == "delivered":
+                    raise Deferred
                 return
             if operation == "retry":
                 row = read(ref, tx).to_dict() or {}
