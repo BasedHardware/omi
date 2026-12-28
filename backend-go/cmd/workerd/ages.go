@@ -25,6 +25,7 @@ type ageCollector struct {
 	gpuAttempts int
 	samples     *prometheus.CounterVec
 	unpublished *prometheus.GaugeVec
+	parked      *parkedCollector
 
 	mu       sync.Mutex
 	last     sessionstore.Ages
@@ -34,7 +35,7 @@ type ageCollector struct {
 }
 
 func newAgeCollector(store *sessionstore.Store, l *leader, gpuAttempts int) *ageCollector {
-	return &ageCollector{store: store, leader: l, now: time.Now, gpuAttempts: gpuAttempts,
+	return &ageCollector{store: store, leader: l, now: time.Now, gpuAttempts: gpuAttempts, parked: newParkedCollector(store, l),
 		unpublished: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "omi_go_batch_unpublished_sessions_over_1h",
 			Help: "Sessions whose finished text has waited over an hour to reach a conversation, by owed step."}, []string{"step"}),
 		samples: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_age_samples_total",
