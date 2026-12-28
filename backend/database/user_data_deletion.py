@@ -25,6 +25,7 @@ from database.enrichment_outbox_schema import (
     receipt_owner_key,
 )
 from database._client import get_data_plane_firestore_client, run_transactional
+from database import account_wipe_budget
 from database.account_deletion_creator_apps import creator_owned_app_ids as creator_owned_app_ids, creator_owned_apps
 from database.account_deletion_plugin_holdback import (
     PluginHoldbackReadError,
@@ -64,13 +65,17 @@ def purge_selfheal_pilot_rows(uid: str, client: Any) -> None:
     rows = state.collection('rows').where(filter=FieldFilter('uid', '==', uid)).limit(100)
     while page := list(rows.stream()):
         for snapshot in page:
+            account_wipe_budget.check_remaining()
             ref = snapshot.reference
             # Fence charging before enumerating children. An interrupted sweep
             # can find this row on retry even when the user root is gone.
             ref.set({'uid': uid})
             for event in ref.collection('cost_events').list_documents():
+                account_wipe_budget.check_remaining()
                 event.delete()
+                account_wipe_budget.note_deletion()
             ref.delete()
+            account_wipe_budget.note_deletion()
 
 
 def purge_finalization_jobs(uid: str, client: Any) -> None:
@@ -95,25 +100,34 @@ def purge_finalization_jobs(uid: str, client: Any) -> None:
         batch = client.batch()
         for job in page:
             batch.delete(job.reference)
+        account_wipe_budget.check_remaining()
         batch.commit()
+        account_wipe_budget.note_deletion()
         deleted += len(page)
 
 
-def _purge_outbox_matches(collection, client: Any, field: str, value: str) -> None:
+def _purge_outbox_matches(
+    collection, client: Any, field: str, value: str, check_budget: Callable[[], None] | None = None
+) -> None:
     query = collection.where(filter=FieldFilter(field, '==', value)).select([]).limit(450)
     while page := list(query.stream()):
+        if check_budget:
+            check_budget()
         batch = client.batch()
         for row in page:
             batch.delete(row.reference)
         batch.commit()
+        account_wipe_budget.note_deletion()
 
 
-def _purge_legacy_enrichment_receipts(owner, collection, client: Any) -> None:
+def _purge_legacy_enrichment_receipts(owner, collection, client: Any, check_budget: Callable[[], None] | None) -> None:
     # Older receipts have no owner field. Commit their removal before deleting
     # the conversation IDs, so an interrupted wipe never loses its lookup keys.
     for name in ('conversations', 'deleted_conversations'):
         refs = owner.collection(name).list_documents()
         while page := list(islice(refs, 225)):
+            if check_budget:
+                check_budget()
             candidates = [
                 collection.document(enrichment_key(owner.id, ref.id + suffix))
                 for ref in page
@@ -125,6 +139,7 @@ def _purge_legacy_enrichment_receipts(owner, collection, client: Any) -> None:
                 for ref in existing:
                     batch.delete(ref)
                 batch.commit()
+                account_wipe_budget.note_deletion()
 
 
 def purge_keyed_notes_attempts(uid: str, firestore_client: Any) -> None:
@@ -139,7 +154,9 @@ def purge_keyed_notes_attempts(uid: str, firestore_client: Any) -> None:
         batch = firestore_client.batch()
         for row in page:
             batch.delete(row.reference)
+        account_wipe_budget.check_remaining()
         batch.commit()
+        account_wipe_budget.note_deletion()
 
 
 def _creator_drafts(uid: str, client: Any):
@@ -191,6 +208,7 @@ def purge_user_subtree(
     *,
     preserved_plugin_app_ids: Collection[str] | None = None,
     require_holdback_marker: bool = False,
+    check_budget: Callable[[], None] | None = None,
 ) -> dict:
     # Read and validate held-back creator app IDs before any deletion (including
     # top-level batch stores) so an unreadable or malformed preserve list fails closed.
@@ -227,15 +245,18 @@ def purge_user_subtree(
     # before deleting the last references needed for retryable object erasure.
     from database.batch_pipeline_purge import purge_batch_owner
 
-    purge_batch_owner(uid)
+    if check_budget:
+        purge_batch_owner(uid, check_budget=check_budget)
+    else:
+        purge_batch_owner(uid)
     # Membership is user data outside the recursive users/{uid} subtree, and it
     # lives in the customer data plane (which can differ from this compute
     # client's project). A failed delete must propagate so the account wipe
     # retries it.
     user_ref = client.collection('users').document(uid)
     enrichment_outbox = data_plane.collection(ENRICHMENT_OUTBOX_COLLECTION)
-    _purge_outbox_matches(enrichment_outbox, data_plane, 'uid', uid)
-    _purge_legacy_enrichment_receipts(user_ref, enrichment_outbox, data_plane)
+    _purge_outbox_matches(enrichment_outbox, data_plane, 'uid', uid, check_budget)
+    _purge_legacy_enrichment_receipts(user_ref, enrichment_outbox, data_plane, check_budget)
 
     cohort_ref = data_plane.collection('rollout_cohorts').document(uid)
     # Child audit rows (go_finalization_audit) survive a parent delete, so erase them first.
@@ -270,6 +291,8 @@ def purge_user_subtree(
     preserved_creator_app_ids: set[str] = set()
     deleted_popular = False
     for doc_id, app in creator_apps:
+        if check_budget:
+            check_budget()
         if not doc_id:
             raise ValueError('creator-owned app missing id during account deletion')
         if app.get('is_popular'):
@@ -332,7 +355,7 @@ def purge_user_subtree(
     # hourly_usage, meetings, screen_activity, files, people, chat_sessions,
     # messages, pipeline_ledger, and any future additions).
     for sub in user_ref.collections():
-        logger.info(f"Deleting subcollection {sub.id} for user {uid}")
+        logger.info("delete_account step=firestore_collection")
         with fenced_action_item_commit(uid) if sub.id == 'action_items' else nullcontext():
             delete_collection(sub, client=client)
     # A historical-source-index bump or build (database/memories.py) can land
@@ -350,6 +373,8 @@ def purge_user_subtree(
     # people_meta was enumerated. Missing metadata never authorizes memo reuse.
     generation_ref(user_ref).delete()
 
+    if check_budget:
+        check_budget()
     if root_exists and atomic_root:
         operation_id = uuid4().hex
 
@@ -361,20 +386,35 @@ def purge_user_subtree(
 
         run_transactional(client, delete_root, transient=True)
     elif root_exists:
-        logger.info(f"Deleting user document: {uid}")
+        logger.info("delete_account step=firestore_root")
         user_ref.delete()
     _sweep_speaker_evidence(uid, data_plane, delete_collection)
     purge_selfheal_pilot_rows(uid, data_plane)
     purge_finalization_jobs(uid, client)
     # Sweep again after the subtree. A receipt settled after the first UID
     # scan is still findable by its owner handle, even on a rootless retry.
-    _purge_outbox_matches(enrichment_outbox, data_plane, 'uid', uid)
-    _purge_outbox_matches(enrichment_outbox, data_plane, RECEIPT_OWNER_FIELD, receipt_owner_key(uid))
+    _purge_outbox_matches(enrichment_outbox, data_plane, 'uid', uid, check_budget)
+    _purge_outbox_matches(enrichment_outbox, data_plane, RECEIPT_OWNER_FIELD, receipt_owner_key(uid), check_budget)
     purge_keyed_notes_attempts(uid, data_plane)
     # Everything else the storage registry declares outside users/{uid}. Both planes: they can
     # be different projects, and these stores are reached through either.
     for plane in (client,) if data_plane is client else (client, data_plane):
+        if check_budget:
+            check_budget()
         erase_owner_records(uid, plane, delete_collection)
+    if check_budget:
+        from database.batch_pipeline_purge import assert_owner_queue_empty
+        from database.owner_data_registry import remaining_owner_records
+
+        check_budget()
+        assert_owner_queue_empty(data_plane, uid)
+        if user_ref.get().exists or any(
+            next(iter(sub.list_documents(page_size=1)), None) is not None for sub in user_ref.collections()
+        ):
+            raise RuntimeError('owner subtree still contains rows')
+        for plane in (client,) if data_plane is client else (client, data_plane):
+            if remaining_owner_records(uid, plane):
+                raise RuntimeError('registered owner rows remain')
     return {'status': 'ok', 'message': 'Account deleted successfully'}
 
 

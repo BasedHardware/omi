@@ -14,8 +14,15 @@ def entries():
         DriverEntry(
             'database.batch_pipeline_privacy_queries.owner_documents',
             base={'key': 'synthetic-owner-hash'},
-            domains={'namespace': namespaces, 'table': ['jobs', 'results', 'artifacts', 'projections', 'intakes']},
-            neutrals={'after': (None, 'document cursor only; filters unchanged')},
+            domains={
+                'namespace': namespaces,
+                'table': ['jobs', 'results', 'artifacts', 'projections', 'intakes'],
+                'existence_only': [True, False],
+            },
+            neutrals={
+                'after': (None, 'document cursor only; filters unchanged'),
+                'transaction': (None, 'transaction binding only'),
+            },
         ),
         DriverEntry(
             'database.batch_pipeline_privacy_queries.artifacts_by_owner_id',
@@ -31,8 +38,7 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_privacy_queries.predecessor_documents',
-            base={'segment_id': 'synthetic-segment'},
-            domains={'namespace': namespaces},
+            domains={'namespace': namespaces, 'segment_id': ['synthetic-segment', [f'segment-{i}' for i in range(20)]]},
             neutrals={'transaction': (None, 'transaction binding only')},
         ),
         DriverEntry(

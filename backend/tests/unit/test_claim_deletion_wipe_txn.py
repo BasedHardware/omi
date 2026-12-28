@@ -204,10 +204,15 @@ def _run_mark_completed(data):
     snapshot = _make_snapshot(data)
 
     class FakeDocRef:
+        id = 'synthetic-owner'
+
         def get(self, transaction=None):
             return snapshot
 
-    result = raw_fn(txn, FakeDocRef(), operation_id='complete')
+    client = MagicMock()
+    client.document.return_value.get.return_value = _make_snapshot(None)
+    client.collection.return_value.where.return_value.select.return_value.limit.return_value.stream.return_value = []
+    result = raw_fn(txn, FakeDocRef(), operation_id='complete', firestore_client=client)
     return result, txn._sets
 
 
@@ -1044,7 +1049,14 @@ def test_protected_task_reclaims_only_after_four_minutes(age, expected):
     ref = types.SimpleNamespace(get=lambda transaction=None: snapshot)
     raw_fn = users_db._claim_deletion_wipe_task_txn.to_wrap
     assert (
-        raw_fn(txn, ref, users_db.DELETION_WIPE_RUNNING_STALE_AFTER, operation_id='redelivery', expected_job_id='job')
+        raw_fn(
+            txn,
+            ref,
+            users_db.DELETION_WIPE_RUNNING_STALE_AFTER,
+            operation_id='redelivery',
+            expected_job_id='job',
+            protected=True,
+        )
         == expected
     )
     assert bool(txn._sets or txn._updates) == (expected == 'claimed')

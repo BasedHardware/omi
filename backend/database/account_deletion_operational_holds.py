@@ -169,6 +169,7 @@ def _delete_account_bucket_prefix(
     purge_submit: Callable[[], PurgeSubmit | None] | None,
 ) -> int:
     """Delete one owner prefix page by page. A later attempt lists, and continues with, what is left."""
+    from database import account_wipe_budget
 
     def owned() -> Any:
         for blob in bucket.list_blobs(prefix=prefix, **listing_kwargs):
@@ -179,6 +180,7 @@ def _delete_account_bucket_prefix(
         for blob in versions:
             if not may_go_on():
                 break
+            account_wipe_budget.check_remaining()
             if getattr(blob, 'temporary_hold', None) is True or getattr(bucket, 'name', None) == 'syncing-local':
                 release_operational_hold_for_account_deletion(uid, blob)
             try:
@@ -186,6 +188,7 @@ def _delete_account_bucket_prefix(
                     audio_purge.delete_generation(blob)
                 else:
                     blob.delete()
+                account_wipe_budget.note_deletion()
             except NotFound:
                 pass  # Already gone, as after a retried DELETE. The closing listing proves it.
         return len(versions)

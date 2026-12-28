@@ -3,6 +3,7 @@
 from collections.abc import Callable, Iterable, Set as AbstractSet
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 import math
 from config.batch_pipeline import scheduler_control_key
 from typing import Any
@@ -12,9 +13,9 @@ from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 
 from database.batch_engine_pin import pin_fields
-from database._client import get_data_plane_firestore_client
+from database._client import get_data_plane_firestore_client, run_transactional
 from database import batch_pipeline_privacy_queries as queries
-from database import record_wal_capacity
+from database import account_wipe_budget, record_wal_capacity, rpc_deadline
 from database.privacy_check_metrics import PURGE_COMPLETED, PURGE_ROWS
 from utils.batch_pipeline.record_wal_erasure import purge_record_wal_owner
 from database.batch_pipeline_privacy import (
@@ -26,10 +27,33 @@ from database.batch_pipeline_privacy import (
 from database.batch_pipeline_shadow_hook import mirror_refresh, purge_owner as purge_jobstore_owner
 from database.batch_pipeline_staging import artifact_id
 from database.batch_pipeline_allowance_hold import STATE as ALLOWANCE_HELD
-from database.batch_pipeline_detach import detach_job as _detach_job
+from database.batch_pipeline_detach import detach_job as _detach_job, detach_owner_jobs
 
 NAMESPACES = ('batch_pipeline_prod', 'batch_pipeline_dev')
 PAGE_SIZE = 100
+# One bounded "next in" query per group, with room for edge writes.
+OWNER_JOB_GROUP = 20
+OWNER_JOB_RPC_SECONDS = 10.0
+logger = logging.getLogger(__name__)
+
+
+def assert_wipe_active(client, uid: str, transaction=None) -> None:
+    """Require both the current account request and its live legal-hold gate."""
+    from database import legal_holds
+    from database.account_wipe_budget import WipeRevoked, matches_delivery
+    from database.account_deletion_marker import account_deletion_document
+
+    token = f'account-deletion:{uid}'
+    if transaction is None:
+        legal_holds.assert_account_deletion_permitted(uid, firestore_client=client)
+        legal_holds.assert_destructive_gate_still_ours(uid, 'account_deletion', token=token, firestore_client=client)
+    else:
+        legal_holds.assert_destructive_operation_transaction(
+            transaction, client, uid=uid, kind='account_deletion', token=token
+        )
+    marker = account_deletion_document(uid, firestore_client=client).get(transaction=transaction).to_dict() or {}
+    if not matches_delivery(marker) or marker.get('wipe_status') != 'running' or not marker.get('wipe_job_id'):
+        raise WipeRevoked('account wipe no longer active')
 
 
 def _belongs(data: dict, conversation_id: str | None) -> bool:
@@ -233,8 +257,178 @@ def _delete_job(
         else:
             transaction.delete(result_ref)
 
-    remove(client.transaction())
+    run_transactional(client, remove)
     mirror_refresh(namespace, touched)
+
+
+class _OwnerRowConflict(RuntimeError):
+    """Only these segment-local failures can be isolated from a failed group."""
+
+    def __init__(self, mismatched: set[str], changed: set[str]):
+        super().__init__('owner purge row mismatch' if mismatched else 'owner purge object changed')
+        self.mismatched = mismatched
+        self.changed = changed
+
+
+def _erase_owner_jobs(client, namespace, uid, generation, snapshots, delete_uri, check_budget, *, results_only=False):
+    """Erase objects before metadata. Revalidate the fence, owner and exact references on every attempt."""
+    if namespace not in NAMESPACES or not 0 < len(snapshots) <= OWNER_JOB_GROUP:
+        raise ValueError('invalid owner job group')
+    rpc_deadline.bind_firestore_client(client)
+    key = privacy_owner_key(uid)
+    privacy = client.collection(PRIVACY_COLLECTION).document(key)
+    owner = client.collection(f'{namespace}_owners').document(key)
+    collection = client.collection(f'{namespace}_jobs')
+    jobs = {s.id: collection.document(s.id) for s in snapshots}
+    results = {segment: result_document(client, namespace, segment) for segment in jobs}
+
+    def read(transaction=None):
+        refs = [privacy, owner, *jobs.values(), *results.values()]
+        rows = {s.reference.path: s.to_dict() for s in client.get_all(refs, transaction=transaction)}
+        fence = rows[privacy.path] or {}
+        if (
+            fence.get('generation') != generation
+            or fence.get('blocked') is not True
+            or fence.get('purging') is not True
+        ):
+            raise RuntimeError('owner purge no longer current')
+        authority = rows[owner.path] or {}
+        if authority.get('owner_key', key) != key or authority.get('owner_id', uid) != uid:
+            raise RuntimeError('owner purge authority mismatch')
+        return rows
+
+    def matches(row, segment):
+        return (
+            row.get('owner_key') == key
+            and row.get('owner_id', uid) == uid
+            and row.get('segment_id', segment) == segment
+        )
+
+    def verify(rows, expected=None):
+        objects = {}
+        mismatched, changed = set(), set()
+        for snapshot in snapshots:
+            segment = snapshot.id
+            job = rows[jobs[segment].path]
+            result = rows[results[segment].path]
+            if not results_only and job is None:
+                raise RuntimeError('owner purge job changed')
+            if results_only and result is None:
+                raise RuntimeError('owner purge result changed')
+            # A job missed by the owner-key query is never authority to erase its result.
+            if (results_only and job is not None) or any(
+                row is not None and not matches(row, segment) for row in (snapshot.to_dict(), job, result)
+            ):
+                mismatched.add(segment)
+                continue
+            objects[segment] = _references(job or {}) | _references(result or {})
+            if expected is not None and objects[segment] != expected[segment]:
+                changed.add(segment)
+        # Metadata-only groups prove authority in remove. A rejected group
+        # may never enter that transaction, so check before isolating it.
+        if expected is None and (mismatched or any(objects.values())):
+            assert_wipe_active(client, uid)
+        if mismatched or changed:
+            raise _OwnerRowConflict(mismatched, changed)
+        return objects
+
+    with rpc_deadline.rpc_deadline(rpc_deadline.now() + OWNER_JOB_RPC_SECONDS):
+        objects = verify(read())
+    for uris in objects.values():
+        for uri in uris:
+            if check_budget:
+                check_budget()
+            delete_uri(uid, uri)
+
+    @track_queue_transaction(firestore.transactional)
+    def remove(transaction):
+        if check_budget:
+            check_budget()
+        assert_wipe_active(client, uid, transaction)
+        rows = read(transaction)
+        verify(rows, objects)
+        current = {segment: rows[ref.path] for segment, ref in jobs.items()}
+        touched = []
+        if not results_only:
+            touched = detach_owner_jobs(client, namespace, uid, key, current, transaction, collection=collection)
+        if check_budget:
+            check_budget()
+        for segment, job in current.items():
+            if not results_only:
+                flow.stage_job(transaction, job, {})
+                transaction.delete(jobs[segment])
+                touched.append(('jobs', segment))
+            flow.stage_projection(transaction, rows[results[segment].path] or {}, 'erased')
+            transaction.delete(results[segment])
+            touched.append(('results', segment))
+        return touched
+
+    with rpc_deadline.rpc_deadline(rpc_deadline.now() + OWNER_JOB_RPC_SECONDS):
+        touched = run_transactional(client, remove, transient=True)
+    account_wipe_budget.note_deletion()
+    mirror_refresh(namespace, touched)
+
+
+def _drain_owner_group(client, namespace, uid, generation, group, delete_uri, check_budget, *, results_only):
+    skipped = set()
+    retried = False
+    while group:
+        check_budget()
+        try:
+            _erase_owner_jobs(
+                client, namespace, uid, generation, group, delete_uri, check_budget, results_only=results_only
+            )
+            break
+        except _OwnerRowConflict as conflict:
+            skipped.update(conflict.mismatched)
+            # Allow one fresh read for object drift. Every other conflict
+            # strictly shrinks the group, even under continuous churn.
+            if retried:
+                skipped.update(conflict.changed)
+            elif conflict.changed:
+                retried = True
+            group = [s for s in group if s.id not in skipped]
+    return skipped
+
+
+def _purge_owner_job_rows(client, namespaces, uid, generation, delete_uri, check_budget):
+    """Drain safe pairs and orphans across namespaces before any owner-wide cleanup."""
+    key = privacy_owner_key(uid)
+    deleted = failed = 0
+    rpc_deadline.bind_firestore_client(client)
+    for namespace in namespaces:
+        skipped = set()
+        for table in ('jobs', 'results'):
+            after = None
+            while True:
+                check_budget()
+                with rpc_deadline.rpc_deadline(rpc_deadline.now() + OWNER_JOB_RPC_SECONDS):
+                    rows = queries.owner_documents(client, namespace, table, key, after=after)
+                if not rows:
+                    break
+                after = rows[-1]
+                for start in range(0, len(rows), OWNER_JOB_GROUP):
+                    group = [s for s in rows[start : start + OWNER_JOB_GROUP] if s.id not in skipped]
+                    if not group:
+                        continue
+                    rejected = _drain_owner_group(
+                        client,
+                        namespace,
+                        uid,
+                        generation,
+                        group,
+                        delete_uri,
+                        check_budget,
+                        results_only=table == 'results',
+                    )
+                    skipped.update(rejected)
+                    deleted += len(group) - len(rejected)
+                    logger.info('delete_account step=batch_jobs committed=%d', deleted)
+        failed += len(skipped)
+    if failed:
+        logger.error('delete_account step=batch_jobs failed=%d', failed)
+        raise RuntimeError('owner purge incomplete')
+    return deleted
 
 
 def retire_recording_audio_job(client, namespace, transaction, artifact, segment_id, pinned_uri, now):
@@ -340,6 +534,7 @@ def purge_batch_owner(
     protection_generation: int | None = None,
     namespaces: Iterable[str] = NAMESPACES,
     delete_uri: Callable[[str, str], object] | None = None,
+    check_budget: Callable[[], None] | None = None,
 ) -> int:
     """Fence first; erase objects before metadata so partial failures can retry.
 
@@ -351,8 +546,11 @@ def purge_batch_owner(
     """
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
     namespaces = tuple(namespaces)
+    account_wipe = check_budget is not None and conversation_id is None and reason == 'deleted'
     for namespace in namespaces:
         if namespace not in NAMESPACES:
+            if account_wipe:
+                raise ValueError('unknown account wipe namespace')
             from database.batch_pipeline_store import FirestoreStore
 
             FirestoreStore(namespace, firestore_client=client)
@@ -361,6 +559,8 @@ def purge_batch_owner(
     opened_at_version = None
     if reason not in {'deleted', 'data_protection'}:
         raise ValueError('bounded privacy reason required')
+    if check_budget:
+        check_budget()
     if protection_generation is not None:
         if conversation_id is not None or reason != 'data_protection' or protection_generation < 1:
             raise ValueError('expected an account protection purge intent')
@@ -388,6 +588,8 @@ def purge_batch_owner(
     if default_storage_cleanup:
         purge_record_wal_owner(uid, conversation_id)
     deleted = 0
+    if account_wipe:
+        deleted = _purge_owner_job_rows(client, namespaces, uid, generation, delete_uri, check_budget)
     for namespace in namespaces:
         segments = set()
         for table in (
@@ -403,13 +605,19 @@ def purge_batch_owner(
             'allowance_holds',
             'language_decisions',
         ):
+            if account_wipe and table in {'jobs', 'results'}:
+                continue
             after = None
             while True:
+                if check_budget:
+                    check_budget()
                 rows = queries.owner_documents(client, namespace, table, key, after=after)
                 if not rows:
                     break
                 after = rows[-1]
                 for snapshot in rows:
+                    if check_budget:
+                        check_budget()
                     data = snapshot.to_dict() or {}
                     result = {}
                     if table == 'jobs':
@@ -460,11 +668,15 @@ def purge_batch_owner(
         # rows without scanning other owners or trusting a foreign URI.
         after = None
         while True:
+            if check_budget:
+                check_budget()
             rows = queries.artifacts_by_owner_id(client, namespace, uid, after=after)
             if not rows:
                 break
             after = rows[-1]
             for snapshot in rows:
+                if check_budget:
+                    check_budget()
                 data = snapshot.to_dict() or {}
                 if data.get('owner_key') == key:
                     continue  # Already handled above, including pending writes.
@@ -472,16 +684,26 @@ def purge_batch_owner(
                     continue
                 _erase_artifact(uid, namespace, snapshot, data, delete_uri)
                 deleted += 1
+        if check_budget:
+            check_budget()
         if conversation_id is None:
-            _purge_owner_fairness(client, namespace, key, preserve_pin=reason == 'data_protection')
+            _purge_owner_fairness(
+                client, namespace, key, preserve_pin=reason == 'data_protection', wipe_uid=uid if account_wipe else None
+            )
             if default_storage_cleanup:
                 from utils.batch_pipeline.retention import purge_batch_storage_owner
 
                 purge_batch_storage_owner(uid, namespace, go_staging=reason == 'deleted')
         # A5: the Postgres copy (A2 shadow) is erased in the same retryable flow, before the purge is
         # recorded as finished; a failure raises and the caller retries, even outside shadow mode.
+        if check_budget:
+            check_budget()
         purge_jobstore_owner(namespace, uid)
     if conversation_id is None:
+        if check_budget:
+            check_budget()
+        if account_wipe:
+            assert_owner_queue_empty(client, uid, namespaces)
         finish_privacy_purge(client, uid, generation, opened_at_version=opened_at_version)
     scope = 'conversation' if conversation_id is not None else reason
     PURGE_COMPLETED.labels(scope).inc()
@@ -489,9 +711,28 @@ def purge_batch_owner(
     return deleted
 
 
-def _purge_owner_fairness(client: Any, namespace: str, key: str, *, preserve_pin: bool = False) -> None:
+def owner_jobs_remain(client, uid, namespaces=NAMESPACES, *, transaction=None):
+    key = privacy_owner_key(uid)
+    for namespace in namespaces:
+        if namespace not in NAMESPACES:
+            raise ValueError('unknown account wipe namespace')
+        if queries.owner_documents(client, namespace, 'jobs', key, existence_only=True, transaction=transaction):
+            return True
+    return False
+
+
+def assert_owner_queue_empty(client, uid, namespaces=NAMESPACES):
+    if owner_jobs_remain(client, uid, namespaces):
+        raise RuntimeError('owner jobs remain')
+
+
+def _purge_owner_fairness(
+    client: Any, namespace: str, key: str, *, preserve_pin: bool = False, wipe_uid: str | None = None
+) -> None:
     @firestore.transactional
     def remove(transaction):
+        if wipe_uid:
+            assert_wipe_active(client, wipe_uid, transaction)
         control_ref = client.collection(f'{namespace}_control').document(scheduler_control_key(key))
         snapshot = control_ref.get(transaction=transaction)
         control = snapshot.to_dict() or {'rings': {}}
@@ -510,7 +751,7 @@ def _purge_owner_fairness(client: Any, namespace: str, key: str, *, preserve_pin
             transaction.delete(owner_ref)
         transaction.delete(client.collection(f'{namespace}_merge_holds').document(key))
 
-    remove(client.transaction())
+    run_transactional(client, remove, transient=True)
     queues = [('queues', f'{priority}_{key}') for priority in range(4)]
     mirror_refresh(namespace, [('control', scheduler_control_key(key)), ('owners', key), *queues])
 

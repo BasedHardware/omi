@@ -336,6 +336,23 @@ def test_frame_prefix_purge_covers_both_tiers(monkeypatch):
     assert permanent.names == {'frame-requests/other/keep'}
 
 
+def test_frame_prefix_yields_between_tiers_and_resumes(monkeypatch):
+    from database import account_wipe_budget
+
+    temporary = _Bucket({'frame-requests/u/a'})
+    permanent = _Bucket({'frame-requests/u/b', 'frame-requests/other/keep'})
+    client = _Client({'temporary': temporary, 'permanent': permanent})
+    monkeypatch.setenv('BUCKET_FRAME_REQUESTS_TEMPORARY', 'temporary')
+    monkeypatch.setenv('BUCKET_FRAME_REQUESTS', 'permanent')
+    monkeypatch.setattr(frame_request_storage, '_get_storage_client', lambda: client)
+    check = MagicMock(side_effect=[None, account_wipe_budget.ContinueWipe()])
+    with account_wipe_budget.file_walks(check), pytest.raises(account_wipe_budget.ContinueWipe):
+        frame_request_storage.delete_all_frame_request_pixels_for_user('u')
+    assert not temporary.names and 'frame-requests/u/b' in permanent.names
+    assert frame_request_storage.delete_all_frame_request_pixels_for_user('u') == 1
+    assert permanent.names == {'frame-requests/other/keep'}
+
+
 def test_real_gcs_owner_write_is_blocked_before_mutation(monkeypatch):
     monkeypatch.setattr(storage_mod, 'uses_real_gcs_bucket', lambda value: True)
 

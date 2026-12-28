@@ -435,6 +435,20 @@ def test_delete_is_idempotent_and_prefix_is_space_scoped(storage):
     assert bucket.blob(neighbor.key).exists()
 
 
+def test_wipe_budget_yields_between_files_without_removing_neighbor(storage):
+    from unittest.mock import Mock
+    from database.account_wipe_budget import ContinueWipe, file_walks
+
+    bucket, _ = storage
+    put()
+    lake.put_space_object('s', 'transcript', 'second', b'2')
+    neighbor = lake.put_space_object('ss', 'transcript', 'c', b'3')
+    with file_walks(Mock(side_effect=[None, ContinueWipe()])), pytest.raises(ContinueWipe):
+        lake.delete_space_prefix('s')
+    assert lake.delete_space_prefix('s') == 1
+    assert bucket.blob(neighbor.key).exists()
+
+
 def test_prefix_requires_verified_absence(storage):
     bucket, _ = storage
     put()

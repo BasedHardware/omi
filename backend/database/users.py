@@ -26,7 +26,9 @@ from config.firestore_read_levers import lever_enabled
 import hashlib
 import uuid
 from database.fsr_read_cache import cache_writer, cached_read, memo, plane_id, ttl, user_snapshot, writing
-from collections.abc import Collection
+from collections.abc import Callable, Collection
+from functools import partial
+from database import rpc_deadline
 from datetime import datetime, timedelta, timezone
 from itertools import islice, zip_longest
 from typing import Any, Literal, Mapping, NotRequired, Optional, TypedDict
@@ -531,14 +533,35 @@ def set_user_deletion_feedback(uid: str, reason: Optional[str], reason_details: 
 @cache_writer('deletion_marker_cache')
 def mark_user_deletion_wipe_running(uid: str, job_id: str | None = None, claim: str | None = None) -> bool | None:
     """Mark a legacy wipe running or bind a protected wipe to its current claim."""
-    client = account_deletion_firestore_client()
+    from database import account_wipe_budget
+
+    client = rpc_deadline.bind_firestore_client(account_deletion_firestore_client())
     ref = account_deletion_document(uid, firestore_client=client)
     if job_id is None:
-        merge_account_authority(client, ref, {'wipe_status': 'running', 'wipe_running_at': datetime.now(timezone.utc)})
+        patch = {'wipe_status': 'running', 'wipe_running_at': datetime.now(timezone.utc)}
+        if account_wipe_budget.delivery_job_id() is None:
+            merge_account_authority(client, ref, patch)
+            return None
+        operation_id = uuid.uuid4().hex
+
+        @transactional
+        def start(transaction):
+            snapshot = ref.get(transaction=transaction)
+            data = snapshot.to_dict() or {}
+            if (
+                not account_wipe_budget.matches_delivery(data)
+                or data.get('wipe_status') != 'retrying'
+                or data.get(ARMED_AT) is not None
+            ):
+                raise account_wipe_budget.WipeRevoked('account wipe claim changed')
+            write_account_authority(transaction, ref, patch, preimage=snapshot, operation_id=operation_id, merge=True)
+
+        run_transactional(client, start)
+        push_owner_privacy(client, uid)
         return None
     if claim is None:
         raise RuntimeError('Go queue erase requires a durable task claim')
-    started = mark_wipe_running(client.transaction(), ref, job_id, claim, uuid.uuid4().hex)
+    started = run_transactional(client, mark_wipe_running, ref, job_id, claim, uuid.uuid4().hex)
     if started:
         push_owner_privacy(client, uid)
     return started
@@ -546,8 +569,14 @@ def mark_user_deletion_wipe_running(uid: str, job_id: str | None = None, claim: 
 
 @transactional
 def _heartbeat_user_deletion_wipe_txn(transaction, doc_ref, protected: bool = False) -> bool | None:
+    from database.account_wipe_budget import delivery_job_id, matches_delivery
+
     snapshot = doc_ref.get(transaction=transaction)
     data = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    if delivery_job_id() is not None and (
+        not matches_delivery(data) or data.get('wipe_status') not in ('running', 'retrying')
+    ):
+        return False
     if not protected and data.get(ARMED_AT) is not None:
         return False
     if data.get('wipe_status') == 'running':
@@ -563,16 +592,16 @@ def _heartbeat_user_deletion_wipe_txn(transaction, doc_ref, protected: bool = Fa
 @cache_writer('deletion_marker_cache')
 def heartbeat_user_deletion_wipe(uid: str, protected: bool = False) -> bool | None:
     """Refresh a live wipe without resurrecting a failed/completed marker."""
-    client = account_deletion_firestore_client()
-    return _heartbeat_user_deletion_wipe_txn(
-        client.transaction(), account_deletion_document(uid, firestore_client=client), protected
+    client = rpc_deadline.bind_firestore_client(account_deletion_firestore_client())
+    return run_transactional(
+        client, _heartbeat_user_deletion_wipe_txn, account_deletion_document(uid, firestore_client=client), protected
     )
 
 
 @cache_writer('deletion_marker_cache')
 def mark_user_deletion_auth_deleted(uid: str) -> None:
     """Keep retries fenced once Firebase Auth deletion has succeeded."""
-    client = account_deletion_firestore_client()
+    client = rpc_deadline.bind_firestore_client(account_deletion_firestore_client())
     merge_account_authority(
         client,
         account_deletion_document(uid, firestore_client=client),
@@ -687,31 +716,85 @@ def mark_user_deletion_wipe_started(uid: str, wipe_job_id: str) -> bool:
 def mark_user_deletion_wipe_completed(uid: str) -> bool:
     """Complete the wipe only if no provider cleanup remains outstanding."""
     operation_id = uuid.uuid4().hex
-    client = account_deletion_firestore_client()
-    return _mark_user_deletion_wipe_completed_txn(
-        client.transaction(), account_deletion_document(uid, firestore_client=client), operation_id=operation_id
+    client = rpc_deadline.bind_firestore_client(account_deletion_firestore_client())
+    return run_transactional(
+        client,
+        _mark_user_deletion_wipe_completed_txn,
+        account_deletion_document(uid, firestore_client=client),
+        operation_id=operation_id,
+        firestore_client=client,
     )
+
+
+@cache_writer('deletion_marker_cache')
+def mark_user_deletion_wipe_continuing(uid: str) -> bool:
+    """Leave a reclaimable delivery with no failed-attempt charge."""
+    from database.account_wipe_budget import made_progress, matches_delivery
+
+    client = rpc_deadline.bind_firestore_client(account_deletion_firestore_client())
+    reference = account_deletion_document(uid, firestore_client=client)
+    operation_id = uuid.uuid4().hex
+
+    @transactional
+    def defer(transaction):
+        snapshot = reference.get(transaction=transaction)
+        data = snapshot.to_dict() or {}
+        if not matches_delivery(data) or data.get('wipe_status') not in ('running', 'retrying'):
+            return None
+        stalled = 0 if made_progress() else int(data.get('wipe_no_progress') or 0) + 1
+        write_account_authority(
+            transaction,
+            reference,
+            {'wipe_status': 'retrying', 'wipe_claimed_at': datetime.now(timezone.utc), 'wipe_no_progress': stalled},
+            preimage=snapshot,
+            operation_id=operation_id,
+        )
+        return stalled
+
+    stalled = run_transactional(client, defer)
+    if stalled is not None and stalled >= 3:
+        logger.error('delete_account step=continuation no_confirmed_deletion=%d', stalled)
+    return stalled is not None
 
 
 @cache_writer('deletion_marker_cache')
 def mark_user_deletion_wipe_failed(uid: str):
     """Mark the background data wipe as failed so a reconciliation worker can retry."""
-    client = account_deletion_firestore_client()
-    merge_account_authority(
-        client,
-        account_deletion_document(uid, firestore_client=client),
-        {
-            'wipe_status': 'failed',
-            'wipe_failed_at': datetime.now(timezone.utc),
-            'wipe_attempts': firestore.Increment(1),
-        },
-    )
+    from database.account_wipe_budget import delivery_job_id, matches_delivery
+
+    client = rpc_deadline.bind_firestore_client(account_deletion_firestore_client())
+    reference = account_deletion_document(uid, firestore_client=client)
+    patch = {
+        'wipe_status': 'failed',
+        'wipe_failed_at': datetime.now(timezone.utc),
+        'wipe_attempts': firestore.Increment(1),
+    }
+    if delivery_job_id() is None:
+        merge_account_authority(client, reference, patch)
+        return
+    operation_id = uuid.uuid4().hex
+
+    @transactional
+    def fail(transaction):
+        snapshot = reference.get(transaction=transaction)
+        data = snapshot.to_dict() or {}
+        if not matches_delivery(data) or data.get('wipe_status') not in ('running', 'retrying'):
+            return False
+        write_account_authority(transaction, reference, patch, preimage=snapshot, operation_id=operation_id, merge=True)
+        return True
+
+    if run_transactional(client, fail):
+        push_owner_privacy(client, uid)
 
 
 @transactional
 def _mark_user_deletion_wipe_hold_blocked_txn(transaction, doc_ref, *, operation_id: str, legal_hold: bool) -> bool:
+    from database.account_wipe_budget import matches_delivery
+
     snapshot = doc_ref.get(transaction=transaction)
     marker = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    if not matches_delivery(marker):
+        return False
     now = datetime.now(timezone.utc)
     if legal_hold:
         # Gate acquisition precedes 'running'. A claimed task is still 'retrying'
@@ -744,7 +827,7 @@ def _mark_user_deletion_wipe_hold_blocked_txn(transaction, doc_ref, *, operation
 
 @cache_writer('deletion_marker_cache')
 def mark_user_deletion_wipe_hold_blocked(uid: str, *, legal_hold: bool = False) -> bool:
-    client = account_deletion_firestore_client()
+    client = rpc_deadline.bind_firestore_client(account_deletion_firestore_client())
     return _mark_user_deletion_wipe_hold_blocked_txn(
         client.transaction(),
         account_deletion_document(uid, firestore_client=client),
@@ -920,7 +1003,7 @@ def mark_user_deletion_billing_failed(uid: str, subscription_id: str | None, err
     park here before Auth deletion; a post-Auth or terminal marker stays fenced.
     """
     operation_id = uuid.uuid4().hex
-    client = account_deletion_firestore_client()
+    client = rpc_deadline.bind_firestore_client(account_deletion_firestore_client())
     doc_ref = account_deletion_document(uid, firestore_client=client)
     transaction = client.transaction()
     changed = _mark_user_deletion_billing_failed_txn(
@@ -1304,7 +1387,13 @@ def claim_deletion_wipe(
 
 @transactional
 def _claim_deletion_wipe_task_txn(
-    transaction, doc_ref, running_stale_after: timedelta, *, operation_id: str, expected_job_id: str | None = None
+    transaction,
+    doc_ref,
+    running_stale_after: timedelta,
+    *,
+    operation_id: str,
+    expected_job_id: str | None = None,
+    protected: bool = False,
 ) -> str:
     """Claim a Cloud Tasks delivery before running an account-deletion wipe.
 
@@ -1329,7 +1418,7 @@ def _claim_deletion_wipe_task_txn(
         return 'not_actionable'
     if _legal_hold_still_active(transaction, snapshot.id, data):
         return 'not_actionable'
-    if expected_job_id is None and data.get(ARMED_AT) is not None:
+    if (not protected or expected_job_id is None) and data.get(ARMED_AT) is not None:
         return 'erase_required'
     if status == ACCOUNT_DELETION_GRACE_STATUS:
         if not account_deletion_grace_db.grace_wipe_is_due(data, now):
@@ -1358,19 +1447,29 @@ def _claim_deletion_wipe_task_txn(
 
 @cache_writer('deletion_marker_cache')
 def claim_deletion_wipe_for_task(
-    uid: str, running_stale_after: timedelta = DELETION_WIPE_RUNNING_STALE_AFTER, *, expected_job_id: str | None = None
+    uid: str,
+    running_stale_after: timedelta = DELETION_WIPE_RUNNING_STALE_AFTER,
+    *,
+    expected_job_id: str | None = None,
+    protected: bool = False,
 ) -> str:
     """Claim a Cloud Tasks wipe; only a claimed delivery may run the wipe."""
     operation_id = uuid.uuid4().hex
-    client = account_deletion_firestore_client()
+    client = rpc_deadline.bind_firestore_client(account_deletion_firestore_client())
     doc_ref = account_deletion_document(uid, firestore_client=client)
-    transaction = client.transaction()
-    result = _claim_deletion_wipe_task_txn(
-        transaction, doc_ref, running_stale_after, operation_id=operation_id, expected_job_id=expected_job_id
-    )
-    if result == 'claimed':
-        push_owner_privacy(client, uid)
-    return result
+    with rpc_deadline.rpc_deadline(rpc_deadline.now() + 10):
+        result = run_transactional(
+            client,
+            _claim_deletion_wipe_task_txn,
+            doc_ref,
+            running_stale_after,
+            operation_id=operation_id,
+            expected_job_id=expected_job_id,
+            protected=protected,
+        )
+        if result == 'claimed':
+            push_owner_privacy(client, uid)
+        return result
 
 
 def create_person(uid: str, data: dict):
@@ -1835,15 +1934,25 @@ def update_person_speech_samples_version(uid: str, person_id: str, version: int)
 
 @cache_writer('subscription_cache')
 @cache_writer('usage_month_cache')
-def delete_user_data(uid: str, *, preserved_plugin_app_ids: Collection[str] | None = None):
+def delete_user_data(
+    uid: str,
+    *,
+    preserved_plugin_app_ids: Collection[str] | None = None,
+    check_budget: Callable[[], None] | None = None,
+):
     from database.user_data_deletion import purge_user_subtree
 
     client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
     return purge_user_subtree(
         uid,
         client,
-        delete_collection_recursive,
+        (
+            partial(delete_collection_recursive, check_budget=check_budget)
+            if check_budget
+            else delete_collection_recursive
+        ),
         preserved_plugin_app_ids=preserved_plugin_app_ids,
+        check_budget=check_budget,
     )
 
 

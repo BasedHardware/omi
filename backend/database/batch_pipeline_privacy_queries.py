@@ -5,10 +5,21 @@ from google.cloud.firestore_v1 import FieldFilter
 from google.cloud.firestore_v1.base_query import Or
 
 
-def owner_documents(client: Any, namespace: str, table: str, key: str, *, after: Any = None) -> list:
+def owner_documents(
+    client: Any,
+    namespace: str,
+    table: str,
+    key: str,
+    *,
+    after: Any = None,
+    existence_only: bool = False,
+    transaction: Any = None,
+) -> list:
     query = client.collection(f'{namespace}_{table}').where(filter=FieldFilter('owner_key', '==', key))
     if after is not None:
         query = query.start_after(after)
+    if existence_only:
+        return list(query.select(()).limit(1).stream(transaction=transaction))
     return list(query.limit(100).stream())
 
 
@@ -34,13 +45,15 @@ def owner_artifacts(client: Any, namespace: str, key: str, uid: str, *, after: A
     return list(query.limit(100).stream())
 
 
-def predecessor_documents(client: Any, namespace: str, segment_id: str, transaction: Any) -> list:
+def predecessor_documents(client: Any, namespace: str, segment_id: str | list[str], transaction: Any) -> list:
     # Popped jobs retain old next pointers, so only ready jobs can be predecessors.
+    # An extra row lets a group reject a fork rather than silently dropping an edge.
+    group = isinstance(segment_id, list)
     return list(
         client.collection(f'{namespace}_jobs')
-        .where(filter=FieldFilter('next', '==', segment_id))
+        .where(filter=FieldFilter('next', 'in' if group else '==', segment_id))
         .where(filter=FieldFilter('state', '==', 'ready'))
-        .limit(1)
+        .limit(len(segment_id) + 1 if group else 1)
         .stream(transaction=transaction)
     )
 

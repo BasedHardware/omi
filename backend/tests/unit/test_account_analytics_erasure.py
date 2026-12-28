@@ -150,7 +150,7 @@ def _complete(monkeypatch, before):
     monkeypatch.setattr(transitions, 'write_account_authority', lambda _tx, _ref, data, **_kw: written.update(data))
     db = StrictFirestore({ROW: before})
     assert transitions.mark_wipe_completed(
-        db.transaction(), db.collection('account_deletions').document(UID), operation_id='op-1'
+        db.transaction(), db.collection('account_deletions').document(UID), operation_id='op-1', firestore_client=db
     )
     assert written['wipe_status'] == 'completed'
     return written

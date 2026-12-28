@@ -910,6 +910,14 @@ class TestVerifyCloudTasksOidc:
             audience='https://backend-sync.example.com/v1/users/account-deletion-wipes/run',
         )
 
+    def test_deferred_account_deletion_task_keeps_the_opaque_job_and_honors_the_schedule(self):
+        cloud_tasks = _load_cloud_tasks()
+        with patch.object(cloud_tasks, 'enqueue_named_task') as enqueue:
+            cloud_tasks.enqueue_account_deletion_wipe('job-1', schedule_at=1060)
+        assert enqueue.call_count == 1
+        assert enqueue.call_args.args[3] == {'job_id': 'job-1'}
+        assert enqueue.call_args.kwargs['schedule_at'] == 1060
+
     def test_account_deletion_oidc_verification_uses_its_handler_audience(self):
         cloud_tasks = _load_cloud_tasks()
         env = {

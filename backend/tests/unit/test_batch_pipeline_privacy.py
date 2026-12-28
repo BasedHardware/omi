@@ -161,6 +161,27 @@ def test_owner_orphan_sweep_stays_inside_owner_namespace_and_checks_versions(mon
     blob.delete.assert_called_once_with(if_generation_match=42)
 
 
+@pytest.mark.parametrize('prefix', ['wal', 'batch'])
+def test_owner_storage_yields_before_deleting_the_next_generation(monkeypatch, prefix):
+    from database import account_wipe_budget
+    from utils.batch_pipeline.record_wal_erasure import purge_wal_prefix
+
+    monkeypatch.setenv('BUCKET_BATCH_PIPELINE', 'synthetic-batch')
+    client = MagicMock()
+    bucket = client.bucket.return_value
+    first, second = MagicMock(generation='42'), MagicMock(generation='43')
+    bucket.list_blobs.return_value = [first, second]
+    monkeypatch.setattr('utils.other.local_storage.create_storage_client', lambda: client)
+    check = MagicMock(side_effect=[None, account_wipe_budget.ContinueWipe()])
+    with account_wipe_budget.file_walks(check), pytest.raises(account_wipe_budget.ContinueWipe):
+        if prefix == 'wal':
+            purge_wal_prefix(bucket, 'record-wal/synthetic/')
+        else:
+            purge_batch_storage_owner('synthetic', 'batch_pipeline_prod')
+    first.delete.assert_called_once()
+    second.delete.assert_not_called()
+
+
 @pytest.mark.parametrize('reason', ['deleted', 'data_protection'])
 def test_only_an_account_wipe_sweeps_the_go_staging_prefix(monkeypatch, reason):
     # Erasing the owner's Go queue drops the rows that name these objects, so the wipe lists the prefix itself.
@@ -369,8 +390,8 @@ class _PathRef:
         self.rows.pop(self.path, None)
 
 
-@pytest.mark.parametrize('conversation', [None, 'c1'])
-def test_account_and_conversation_purge_erase_sticky_language_decisions(monkeypatch, conversation):
+@pytest.mark.parametrize(('conversation', 'interrupt'), [(None, False), (None, True), ('c1', False)])
+def test_account_and_conversation_purge_erase_sticky_language_decisions(monkeypatch, conversation, interrupt):
     """F1: the per-conversation LID decision carries the owner/conversation keys both erasure scans match."""
     from database import batch_pipeline_language_decisions as decisions
 
@@ -386,7 +407,7 @@ def test_account_and_conversation_purge_erase_sticky_language_decisions(monkeypa
             )
     rows['users/synthetic-owner/deleted_conversations/c1'] = {'conversation_id': 'c1'}
 
-    def owner_documents(_client, namespace, table, key, *, after=None):
+    def owner_documents(_client, namespace, table, key, *, after=None, existence_only=False, transaction=None):
         if after is not None:
             return []
         prefix = f'{namespace}_{table}/'
@@ -412,11 +433,30 @@ def test_account_and_conversation_purge_erase_sticky_language_decisions(monkeypa
             if f'{namespace}_{decisions.TABLE}/{decisions.document_id(uid, cid)}' in rows
         )
 
+    finished = []
+    if interrupt:
+        monkeypatch.setattr(purge, 'finish_privacy_purge', lambda *a, **k: finished.append(True))
+
+        def stop_after_first_row():
+            if len(remaining('synthetic-owner')) < 4:
+                raise TimeoutError('yield')
+
+        with pytest.raises(TimeoutError, match='yield'):
+            purge.purge_batch_owner(
+                'synthetic-owner',
+                firestore_client=client,
+                delete_uri=lambda *a: None,
+                check_budget=stop_after_first_row,
+            )
+        assert len(remaining('synthetic-owner')) == 3 and not finished
+
     erased = purge.purge_batch_owner(
         'synthetic-owner', firestore_client=client, conversation_id=conversation, delete_uri=lambda *a: None
     )
+    if interrupt:
+        assert finished == [True]
     if conversation is None:
-        assert erased == 4 and remaining('synthetic-owner') == []
+        assert erased == (3 if interrupt else 4) and remaining('synthetic-owner') == []
     else:
         assert erased == 2 and remaining('synthetic-owner') == sorted((ns, 'c2') for ns in purge.NAMESPACES)
     # Another owner's decision for a same-named conversation is never touched.
@@ -493,3 +533,72 @@ def test_sync_store_reuses_only_the_current_transaction_snapshots(monkeypatch, t
         assert reads[tombstone] == 2
     finally:
         reset_read_scope(scope)
+
+
+@pytest.mark.parametrize('step', ['begin', 'job', 'group', 'fairness', 'finish'])
+def test_owner_erase_replaces_expired_transaction_and_preserves_other_owner(monkeypatch, step):
+    from google.api_core.exceptions import InvalidArgument
+    from database import _client, batch_pipeline_coalescing as coalescing, batch_pipeline_privacy as privacy
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
+
+    owner, ns = 'synthetic', purge.NAMESPACES[0]
+    key = privacy_owner_key(owner)
+    privacy_path = (privacy.PRIVACY_COLLECTION, key)
+    job = (ns + '_jobs', 'part')
+    queue = (ns + '_queues', '0_' + key)
+    group = (ns + '_coalesce_groups', 'group')
+    other = (ns + '_queues', '0_' + privacy_owner_key('other'))
+    db = StrictFirestore(
+        {
+            privacy_path: {'generation': 7, 'purging': True, 'blocked': True},
+            job: {'owner_key': key, 'priority': 0},
+            queue: {'head': 'part', 'tail': 'part'},
+            group: {'owner_id': owner, 'quota_released': True},
+            other: {'head': 'other'},
+        },
+        require_begun=True,
+    )
+    get = StrictFirestoreDocument.get
+    revision = datetime.now(timezone.utc)
+
+    def expire_first(ref, *, transaction):
+        if len(db.transactions) == 1:
+            raise InvalidArgument('The referenced transaction has expired or is no longer valid.')
+        transaction.write_results = [SimpleNamespace(update_time=revision)]
+        # This fixture supports flat updates but not the privacy generation merge.
+        if step == 'begin':
+
+            def merge_existing(reference, patch, *, merge):
+                assert merge and reference.path == privacy_path
+                transaction.update(reference, patch)
+
+            transaction.set = merge_existing
+        return get(ref, transaction=transaction)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', expire_first)
+    monkeypatch.setattr(_client, 'equal_jitter_delay', lambda *args: 0)
+    monkeypatch.setattr(purge.queries, 'predecessor_documents', lambda *args: [])
+    monkeypatch.setattr(purge, 'mirror_refresh', MagicMock())
+    monkeypatch.setattr(privacy, 'push_owner_privacy', MagicMock())
+    if step == 'begin':
+        assert privacy.begin_privacy_purge(db, owner, blocked=True) == (8, revision)
+        assert db.rows[privacy_path]['generation'] == 8
+        privacy.push_owner_privacy.assert_called_once()
+    elif step == 'job':
+        snapshot = SimpleNamespace(reference=db.document('/'.join(job)), id='part')
+        purge._delete_job(db, ns, snapshot, retain_ordering=False)
+        assert job not in db.rows and queue not in db.rows
+        purge.mirror_refresh.assert_called_once()
+    elif step == 'group':
+        coalescing.purge_group(db, ns, 'group', owner)
+        assert group not in db.rows
+    elif step == 'fairness':
+        purge._purge_owner_fairness(db, ns, key)
+        assert queue not in db.rows
+        purge.mirror_refresh.assert_called_once()
+    else:
+        privacy.finish_privacy_purge(db, owner, 7)
+        assert db.rows[privacy_path]['purging'] is False
+        privacy.push_owner_privacy.assert_called_once()
+    assert len(db.transactions) == 2 and db.transactions[0] is not db.transactions[1]
+    assert db.rows[other] == {'head': 'other'} and db.rows[privacy_path]['blocked'] is True

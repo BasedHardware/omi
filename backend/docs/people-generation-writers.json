@@ -1,5 +1,5 @@
 {
-  "backend/database/_client.py:delete_collection_recursive": "1764f58e1c5e34b46054f8f9af0d98d2b3ba30fd8b8e4047bac7da06e335d0b0",
+  "backend/database/_client.py:delete_collection_recursive": "3341785e81abf77dbc9b3581e649250d3dc6cbc5ab408cb60edbb0b52b1a9012",
   "backend/database/chat_edits.py:apply_update": "c68866ff82dcf16f9091668161b9bcb90f550ece16d1e6ddce9139c834690f53",
   "backend/database/chat_edits.py:apply_update.apply": "0b4e18d1c76af32beb6b4a82d3537eeb9dece8876bbae205c78f41546d1be9c6",
   "backend/database/chat_edits.py:restore": "a56e7e1728bc1a6c4deb44a46cb9c4faf2cbfb2cddd3e03991bb3263758445f7",
@@ -56,7 +56,7 @@
   "backend/database/speaker_learning_jobs.py:finish_job": "24bc1c0051fa74aa6e9447a17f964b5a27d30d1654acb678ed6cf10f417a37ba",
   "backend/database/speaker_learning_jobs.py:finish_job.body": "6f6f0208ebf018f9760efa79e4d243e810345ad9aa296179aae48d2092856e14",
   "backend/database/speaker_learning_jobs.py:prepare_assignment_jobs": "412ede10470cb5abbd5a34df70bf76b35d69f6ced3198add04fb273bb258db2d",
-  "backend/database/user_data_deletion.py:purge_user_subtree": "1cab61719f62ac47b0318cd45526de7d963c2c6b0f5fa9f51374330b945462dd",
+  "backend/database/user_data_deletion.py:purge_user_subtree": "ebae072c7f8b148e0d5f586f996cac9e341e69faace909f08c74c637e901d890",
   "backend/database/users.py:_invalidate_speech_profile_transaction": "56bf9dbdf4ab05214169019f77e2352644b8907d20d403f473019767dd5847ea",
   "backend/database/users.py:_remove_sample_transaction": "7e33932de87ec44695f710dfbfd82bf1adf03e9313d557bddf30bd21383ee36c",
   "backend/database/users.py:_replace_speech_profile_transaction": "e0cf3c371b652180727d0a757c3027dfb7de4d26ae4b05dd54585dab869a0e78",

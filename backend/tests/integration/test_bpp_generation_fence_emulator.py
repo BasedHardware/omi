@@ -247,6 +247,13 @@ def test_actual_writer_rotates_token_in_source_commit_and_revalidates(world, mon
             denial = 'account_deleted'
         elif writer == 'account_marker_complete':
             ref = w.client.document(f'account_deletions/{w.uid}')
+            # Warm the allow decision on the cancelled marker above. A new
+            # wipe must be running before it can write its completion.
+            assert not account_deletion_transitions.mark_wipe_completed(
+                w.client.transaction(), ref, operation_id='cancelled'
+            )
+            assert ref.get().get('wipe_status') == 'cancelled'
+            ref.update({'wipe_status': 'running'})
             assert account_deletion_transitions.mark_wipe_completed(w.client.transaction(), ref, operation_id=writer)
             denial = 'account_deleted'
         elif writer == 'account_marker_late_cleanup':

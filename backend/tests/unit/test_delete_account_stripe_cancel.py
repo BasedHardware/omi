@@ -32,7 +32,10 @@ def _pkg(name):
 @pytest.fixture(scope="module")
 def users_service():
     """Load a fresh services.users.account_deletion against stubbed database/utils namespaces."""
+    from database import account_wipe_budget
+
     fakes = {
+        'database.account_wipe_budget': account_wipe_budget,
         "database": _pkg("database"),
         "database.directory": _pkg("database.directory"),
         "database.directory.wipe": AutoMockModule("database.directory.wipe"),

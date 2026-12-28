@@ -346,7 +346,7 @@ BODY_DIGEST = {
     'database.apps.claim_username': '23b91144245bac9e517825f4bc52b0b9ab94978b6fdd803d3ee5c9fc91deb81e',
     # Re-reviewed 2026-12-20: also sweeps self-heal pilot rows before finalization jobs and deletes app reviews/usernames on wipe.
     # Re-reviewed 2026-12-24: reads account_deletions/{uid} + global holdback point docs and delegates creator-owned app enumeration to account_deletion_creator_apps.creator_owned_apps.
-    'database.user_data_deletion.purge_user_subtree': 'abf5b1e8935f50c2e929bf34e5189813a20f4548a3e84c60890d9b2515418c3e',
+    'database.user_data_deletion.purge_user_subtree': '78ff3b51ae6cd4bea96fd7b34c11537ea26363645ff743fca84ee803ac2732ec',
     'database.account_deletion_creator_apps.creator_owned_app_ids': 'e250be3610f95fafe7be6bcabc4c650ab65d51cf786a9d8732bbadcb6dfebefa',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '70d8781c61173f0d0302e63b5db15cff051edffb61efcfca1bfe00a9dc35c3a3',
@@ -891,6 +891,7 @@ _add(
         'database.user_data_deletion._purge_outbox_matches',
         base={'collection': ref_collection('sync_reprocess_outbox'), 'value': UID},
         domains={'field': ['uid', 'receipt_owner_key']},
+        neutrals={'check_budget': (None, 'stop before committing a page without changing the selector')},
     )
 )
 
