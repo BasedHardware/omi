@@ -47,11 +47,16 @@ conversation are stopped and erased, and the owner is told that the request was 
   files get one), no original is erased. The intake keeps the paths of the originals that stay (`raw_capture_paths`),
   so they can be found from it. The follow-up of an upload files all its originals under all its conversations
   (`final_conversation_ids`), also those of a recording without text there. For an original on the upload's own list
-  that filing is no reason to stay; the filing under a living conversation of another upload is. If the owner has
-  deleted every conversation of a published piece by the time of the erasure, its original goes with the others. A
-  merge is not a deletion: there the original stays until the conversation that has the text now is deleted. For a
-  piece that was taken off the intake before the request, the filing decides, and an original that is not filed goes.
-  If that conversation was merged, its filing also keeps the upload's other originals.
+  that filing is no reason to stay; the filing under a living conversation of another upload is, unless this upload has
+  text in the same conversation. If the owner has deleted every conversation of a published piece by the time of the
+  erasure, its original goes with the others. A merge that the request can follow is not a deletion: there the original
+  stays until the conversation that has the text now is deleted.
+- **Originals of a piece that was taken off the intake before the request.** Its conversation was deleted or merged by
+  hand, and nothing on the upload says which. So the filing decides: the original goes if all conversations it is filed
+  under are deleted, leaving out those that hold the upload's other text, and it stays if none is left to ask. An
+  original that is not filed goes, also after a merge by hand: nothing is filed before the upload is complete or
+  partial. If the conversation was merged into one without other text of the upload, its filing also keeps the
+  upload's other originals.
 - **An upload without a list of originals** (older rows, and uploads whose files get none). The erasure takes every
   unlinked original that names the upload, if none of its text is in a conversation; otherwise all of them stay. A file
   that an earlier upload stored first names that one, so nothing proves that none is left while the owner has unlinked
@@ -64,9 +69,10 @@ conversation are stopped and erased, and the owner is told that the request was 
   but only if the row that recognises the source file of every published piece (`projections/source-<key>`) stands for
   one more day, so its text is recognised and not added twice. That row ends 45 days after the text was written. Every
   poll checks that again. Otherwise the answer stays held and the phone keeps the file; its text is not added automatically.
-  The same goes after the owner deletes a conversation of the upload: its words would come back as a new one.
-- **Pieces stopped by hand.** `token: stopped-dec26` marks pieces that an operator script stopped for the same request.
-  The owner's next request takes them over and erases them.
+  The same goes after the owner deletes a conversation of the upload: its words would come back as a new one. The
+  deletion counts from the moment it hides the conversation, not from the later purge of its pieces.
+- **Pieces stopped earlier.** `token: stopped-dec26` marks pieces that were already stopped for the same request. The
+  owner's next request takes them over and erases them.
 
 No new switch: `SYNC_JOB_OWNER_CANCEL_ENABLED` still pauses the route. Rollback: stopped units stay stopped.
 

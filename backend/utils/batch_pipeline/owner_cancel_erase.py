@@ -7,7 +7,7 @@ partial failure leaves the rows reachable for the next call.
 """
 
 from datetime import datetime, timedelta, timezone
-from functools import cache
+from functools import cache, partial
 from typing import Any, Callable
 
 from google.cloud import firestore
@@ -179,16 +179,18 @@ class FirestoreEraser:
         paths: tuple[str, ...] = (),
         keep: tuple[str, ...] = (),
         own: tuple[str, ...] = (),
+        others: tuple[str, ...] = (),
     ) -> None:
         # Older receipts only have the router's job id. New receipts also record
         # the exact objects returned by create-only archive writes, including reused ones.
-        merged_into: set[str] = set()
+        trail = cache(partial(self._trail, uid))
 
-        @cache
-        def skip(conversation_id: str) -> bool:
-            if not merged_into:
-                merged_into.update(cid for first in own for cid in self._trail(uid, first)[0])
-            return conversation_id in merged_into or self._trail(uid, conversation_id)[1]
+        def merged(firsts: tuple[str, ...]) -> set[str]:
+            return {cid for first in firsts for cid in trail(first)[0]}
+
+        def skip(filed: list[str]) -> bool:
+            named = [cid for cid in filed if cid not in merged(others)]
+            return bool(named) and all(trail(cid)[1] or not merged(own).isdisjoint(trail(cid)[0]) for cid in named)
 
         try:
             self.delete_archives(uid, job_id.removeprefix(JOB_PREFIX), paths, keep=keep, skip=skip)

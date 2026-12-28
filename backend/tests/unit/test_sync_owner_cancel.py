@@ -61,7 +61,7 @@ class FakeEraser:
         if entry is not None:  # A unit in the owner's order leaves an empty marker behind.
             self.store.rows['results', segment_id] = {'segment_id': segment_id, 'projection_state': 'erased'}
 
-    def erase_archives(self, uid, job_id, paths=(), keep=(), own=()):
+    def erase_archives(self, uid, job_id, paths=(), keep=(), own=(), others=()):
         if self.fail_archives:
             self.fail_archives -= 1
             raise RuntimeError('archive listing unavailable')

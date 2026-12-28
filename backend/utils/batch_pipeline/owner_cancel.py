@@ -146,13 +146,20 @@ class Eraser(Protocol):
         """Erase one fenced unit's objects and rows; a no-op for an absent row. Raises on failure."""
 
     def erase_archives(
-        self, uid: str, job_id: str, paths: tuple[str, ...], keep: tuple[str, ...] = (), own: tuple[str, ...] = ()
+        self,
+        uid: str,
+        job_id: str,
+        paths: tuple[str, ...],
+        keep: tuple[str, ...] = (),
+        own: tuple[str, ...] = (),
+        others: tuple[str, ...] = (),
     ) -> None:
         """Erase the upload's unlinked private-cloud originals except ``keep``. Raises on failure.
 
-        ``own`` are the conversations with text of the upload. Every original of an upload is filed under all of
-        them, so that alone does not keep one. Nor does a conversation that the owner deleted. ``OriginalsUnproven``
-        when only originals are left that may belong to another upload.
+        Every original of an upload is filed under all its conversations. ``own`` are those: being filed there does
+        not keep an original. Nor does a conversation that the owner deleted. ``others`` have the text of other
+        units and say nothing: an original that is filed under no conversation besides them stays.
+        ``OriginalsUnproven`` when only originals are left that may belong to another upload.
         """
 
     def text_deleted(self, uid: str, conversation_ids: list[str]) -> bool:
@@ -414,9 +421,17 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
         maybe_app = maybe_app or (not requested and job.get('allowance_held_at') is not None)
         if span := _span(job):
             spans[segment_id] = span
-        if segment_id not in segments and not job and not known.get(segment_id):
+        # Its conversation went. The purge took it already, or a follow-up met the deletion before the purge did.
+        state = entry.get('projection_state')
+        if job:
+            deleted = any(receipt.get('disposition') == 'output_deleted' for receipt in _receipts(entry))
+            gone = deleted and state in ('ready', 'completed') and _idle(job)
+        else:
+            gone = segment_id not in segments or state == 'erased'
+        earlier = not requested or segment_id in known  # not a unit that this request erased itself
+        if gone and earlier and not output_ids(entry) and not known.get(segment_id):
             published[segment_id] = (job, entry)  # Nothing says which conversation it was, deleted or merged.
-            taken[segment_id] = entry.get('capture_at')
+            taken[segment_id] = None if job else entry.get('capture_at')
             continue
         if segment_id in known and not output_ids(entry):
             published[segment_id] = (job, entry)  # Its rows are gone, or its conversation was deleted.
@@ -554,8 +569,10 @@ def _published_answer(tx, intake: dict) -> tuple[tuple[str, ...], bool]:
     order = dict.fromkeys((*(intake.get('segment_ids') or ()), *sorted(texts)))
     ids = tuple(dict.fromkeys(cid for segment_id in order for cid in texts.get(segment_id, ())))
     units = [(segment_id, tx.get('jobs', segment_id), tx.get('results', segment_id)) for segment_id in texts]
+    # The rows of a deleted conversation go later than the conversation itself, and then its words would be new again.
+    alive = all(_live_conversations(tx, intake['owner_id'], (cid,)) for cid in ids)
     siblings = intake.get('total_files', 0) > 1
-    return ids, siblings and all(output_ids(unit[2]) and _reupload_is_recognised(tx, *unit) for unit in units)
+    return ids, siblings and alive and all(output_ids(unit[2]) and _reupload_is_recognised(tx, *unit) for unit in units)
 
 
 def _mark_erased(tx, uid: str, job_id: str, now: float, kept: tuple[str, ...] | None = ()) -> CancelResult:
@@ -644,8 +661,9 @@ def cancel_owner_upload(
                 unsure = paths if unsure is None else unsure
                 try:
                     eraser.erase_archives(uid, job_id, paths, (*kept, *unsure), fenced.own)
-                    if unsure:  # Their text may have been merged: one that is filed under a living conversation stays.
-                        eraser.erase_archives(uid, job_id, paths, kept)
+                    if unsure:  # Their text may have been merged: then they are filed under a living conversation.
+                        rest = tuple(cid for sid in with_text for cid in fenced.texts[sid])
+                        eraser.erase_archives(uid, job_id, paths, kept, others=rest)
                         kept = tuple(path for path in paths if path in {*kept, *unsure})
                 except OriginalsUnproven:
                     if not fenced.published:
