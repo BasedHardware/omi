@@ -559,7 +559,7 @@ def test_uncertain_review_keeps_previous_count_and_age_after_a_bad_page(plane, b
         elif fault == 'reads':
             patch.setattr(audio_purge._ReviewBudget, '__call__', failed)
         else:
-            patch.setattr(audio_purge, '_EARLIER_SECONDS', -1)
+            patch.setattr(audio_purge, '_REVIEW_SECONDS', -1)
         page()
     page()
     assert count.get() == 3 and age.get() >= 40 * 86400

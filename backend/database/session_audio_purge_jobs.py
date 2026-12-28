@@ -347,14 +347,17 @@ def shared_originals(uid):
     return {row.get('original_id'): row for row in query.stream(timeout=2, retry=None)}
 
 
-def advance_shared(row, following, kept, uncertain=False, paged=True, observed=(), *, unresolved=False):
+def advance_shared(
+    row, following, kept, uncertain=False, paged=True, observed=(), *, unresolved=False, limited=False, failed=False
+):
     """Age only complete reviews with no living or indeterminate destination. Never authorize from a clock."""
     data = row.to_dict()
     more = any(following.values())
     retained = kept or (paged and data.get('shared_kept', False))
-    failed = observed is None
-    unknown = uncertain or failed or (paged and data.get('shared_uncertain', False))
-    incomplete = failed or (paged and data.get('partial_failed', False))
+    failed = failed or (paged and data.get('partial_failed', False))
+    limited = limited or (paged and data.get('partial_limited', False))
+    incomplete = failed or limited
+    unknown = uncertain or incomplete or (paged and data.get('shared_uncertain', False))
     if not more and not retained and not incomplete:
         settle_shared(row)
         return
@@ -367,15 +370,19 @@ def advance_shared(row, following, kept, uncertain=False, paged=True, observed=(
         }
     # During a scan report at least the previous total, without adding the same versions twice.
     if paged:
-        # A bad page invalidates the whole rotation. Keep the last observation through the next
-        # complete pass, including when a different lease holder reads the counters.
-        if incomplete:
+        # A limit and a read failure both keep the lower bound. Only a failure is an error.
+        if failed:
             changes['review_failed'] = True
+            if more:
+                changes['partial_failed'] = True
         elif not more and data.get('review_failed'):
             changes['review_failed'] = firestore.DELETE_FIELD
-        if more and failed:
-            changes['partial_failed'] = True
-    if paged and not incomplete:
+        if more or limited:
+            changes['review_incomplete'] = True
+            if more and limited:
+                changes['partial_limited'] = True
+        elif data.get('review_incomplete'):
+            changes['review_incomplete'] = firestore.DELETE_FIELD
         count = data.get('partial_count', 0) + len(observed)
         oldest = data.get('partial_oldest')
         for created in observed:
@@ -383,14 +390,17 @@ def advance_shared(row, following, kept, uncertain=False, paged=True, observed=(
             oldest = min(oldest, at) if oldest else at
         if more and count:
             changes.update(partial_count=count, partial_oldest=oldest)
+        if (more or incomplete) and count:
             count = max(count, data.get('uncertain_count', 0))
             oldest = min(oldest, data.get('uncertain_oldest', oldest))
         if count:
             changes.update(uncertain_count=count, uncertain_oldest=oldest)
-        elif not more and data.get('uncertain_count'):
+        elif not more and not incomplete and data.get('uncertain_count'):
             changes.update(uncertain_count=firestore.DELETE_FIELD, uncertain_oldest=firestore.DELETE_FIELD)
-    if (not more or not paged) and data.get('partial_failed'):
-        changes['partial_failed'] = firestore.DELETE_FIELD
+    if not more or not paged:
+        for field in ('partial_failed', 'partial_limited'):
+            if data.get(field):
+                changes[field] = firestore.DELETE_FIELD
     if (not more or not paged) and data.get('partial_count'):
         changes.update(partial_count=firestore.DELETE_FIELD, partial_oldest=firestore.DELETE_FIELD)
     since = data.get('original_owed_at')

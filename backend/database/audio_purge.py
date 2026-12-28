@@ -37,6 +37,7 @@ _MARKS_SAY_WHO = datetime(2026, 12, 27, 3, 0, tzinfo=timezone.utc)
 _LOOKUP: dict[str, Any] = {'timeout': 2, 'retry': None}
 # Time budget for shared records during an owner delete.
 _EARLIER_SECONDS = 10
+_REVIEW_SECONDS = 30
 _PREFIXES = frozenset(
     ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox', 'record-wal', 'raw-sync', 'raw-mobile-batch')
 )
@@ -102,18 +103,22 @@ def _uncertain(blob, metadata, names):
     return True
 
 
+class _ReviewLimit(TimeoutError):
+    """The review used its time or read allowance."""
+
+
 class _ReviewBudget:
     """Reserve the maximum reads of each lookup before starting it. A limit keeps the original."""
 
     def __init__(self):
         self.living = set()
         self.left = 3000
-        self.until = time.monotonic() + _EARLIER_SECONDS
+        self.until = time.monotonic() + _REVIEW_SECONDS
 
     def __call__(self, reads):
         self.left -= reads
         if self.left < 0 or time.monotonic() > self.until:
-            raise TimeoutError('shared review limit')
+            raise _ReviewLimit('shared review limit')
 
 
 def _recording_needed(client, uid, name, mark, charge, multiple, ancestry, *, besides=None):
@@ -243,8 +248,8 @@ def _is_needed_by(
 class _Needs:
     """Cache by conversation and evidence requirement under a single account gate and deadline."""
 
-    def __init__(self, ask):
-        self.ask, self.known, self.failed, self.until = ask, {}, None, None
+    def __init__(self, ask, *, until=None):
+        self.ask, self.known, self.failed, self.until = ask, {}, None, until
         self.expired = False
 
     def any(self, names, own=True, *, source_of=None):
@@ -347,7 +352,7 @@ def delete_linked_originals(
     kept = set()
     charge = _ReviewBudget() if review is not None else None
     ask = functools.partial(_is_needed_by, uid, None if paused else conversation_id)
-    needs = _Needs(functools.partial(ask, charge=charge) if charge else ask)
+    needs = _Needs(functools.partial(ask, charge=charge), until=charge.until) if charge else _Needs(ask)
     uncertain = set()
     doubtful = []
     for prefix in ('raw-sync', 'raw-mobile-batch'):
@@ -357,7 +362,7 @@ def delete_linked_originals(
             # Leave the cursor at this page. A storage error cannot certify an empty review.
             if review is not None:
                 for row in left.values():
-                    jobs.advance_shared(row, tokens, kept=True, observed=None)
+                    jobs.advance_shared(row, tokens, kept=True, failed=True)
             raise
         for blob in page:
             metadata = blob.metadata or {}
@@ -446,6 +451,8 @@ def delete_linked_originals(
                 if shared_names[name]:
                     observed.setdefault(name, []).append(created)
                     break
+        except _ReviewLimit:
+            needs.expired = True
         except Exception:
             failed = True
     unresolved_ids = set()
@@ -459,6 +466,9 @@ def delete_linked_originals(
             try:
                 if needs.any({cid}, own=False):
                     kept.add(cid)
+            except _ReviewLimit:
+                kept.add(cid)
+                needs.expired = True
             except Exception:
                 kept.add(cid)
                 failed = True
@@ -470,8 +480,10 @@ def delete_linked_originals(
                 unresolved = needs.any({cid}, own=False) and cid not in charge.living
         if unresolved:
             unresolved_ids.add(cid)
-    if review is not None and (failed or needs.failed is not None or needs.expired):
-        observed = dict.fromkeys(left)  # None means the page could not be counted.
+    if isinstance(needs.failed, _ReviewLimit):
+        needs.expired = True
+    elif needs.failed is not None:
+        failed = True
     for cid, row in left.items():
         unresolved = cid in unresolved_ids
         jobs.advance_shared(
@@ -482,6 +494,8 @@ def delete_linked_originals(
             review is not None,
             observed.get(cid, ()),
             unresolved=unresolved,
+            limited=review is not None and needs.expired,
+            failed=review is not None and failed,
         )
     return 'paused' if paused and pending else outcome
 

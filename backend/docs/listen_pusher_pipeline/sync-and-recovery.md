@@ -1112,7 +1112,8 @@ A waiting owner delete with full proof can finish during the audio purge pause.
 For a single name the ordinary owner rule applies. Multiple names also require a known creation time in the
 delivery window, active follow-up, a final projection without uncertainty and complete claim evidence.
 The archive worker checks at most one account every ten minutes and one group of up to 16 shared records per
-account per day. It reads a page per prefix and uses fresh proof at each visit. The owner path checks up to
+account per day. It reads a page per prefix with a 30-second lookup budget and renews the archive
+supervisor lease during long reviews. The owner path checks up to
 1,000 shared records with a ten-second lookup budget. Age is diagnostic only. The unresolved series counts owed
 sources without a provable destination, excluding confirmed living destinations. The lease holder withdraws its
 samples on loss of ownership. Active links older than a fortnight appear in omi_sync_archive_aged_links.
@@ -1131,4 +1132,7 @@ whose known destinations are gone but whose list is uncertain. Each scan counts 
 on its first shared record in name order, using creation time or the review record's start if unavailable.
 This diagnostic checks known owners individually. Erasure still requires proof for every name together.
 During a scan each record reports the larger of the count so far and the previous total, and the older age.
-These are lower bounds when no record remains or proof exceeds the review budget.
+An incomplete review retains these bounds until a full scan finishes.
+The [shared review](changes/2026-12-28-shared-review.md) uses
+`omi_go_session_audio_purge_passes_total{result="incomplete"}` while a page is pending or a lookup budget
+was reached. Overdue jobs and actual scan failures take priority and still match the overdue alert.
