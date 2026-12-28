@@ -367,6 +367,8 @@ def _seed_two_conversations(monkeypatch, *, grant_write: bool = True, grant_pres
     from utils.retrieval.tool_services import memories as memories_tool
 
     reset_universal_memory_fixture(monkeypatch)
+    # test_action_item_source_answers_emulator.py runs the real look at the tasks.
+    monkeypatch.setattr(dev_routes, 'cancel_unsourced_reminders', lambda *_args: None)
     monkeypatch.setattr(read_resilience, "_retry_allowance", read_resilience.RetryAllowance())
     rate_policies = []
     _bind_attrs(

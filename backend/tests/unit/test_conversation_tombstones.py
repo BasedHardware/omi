@@ -737,6 +737,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
     frame_evidence.delete_conversation_and_frame_evidence = MagicMock(side_effect=lambda *a: calls.append('parent'))
     vector_db = SimpleNamespace(delete_vector=MagicMock(), delete_transcript_chunk_vectors=MagicMock())
 
+    reminders = MagicMock()
     delete = function(
         'routers/developer.py',
         'delete_conversation_endpoint',
@@ -748,6 +749,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
             'conversations_db': SimpleNamespace(get_conversation=lambda *a: {'id': 'c', 'sync_merged_from': ['donor']}),
             'released_audio_purge_paused': lambda: True,
             'vector_db': vector_db,
+            'cancel_unsourced_reminders': reminders,
         },
     )
     with stub_modules(
@@ -768,6 +770,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
         'u', 'c', source_ids=['donor'], owner_delete=True, keep_shared_originals=True
     )
     screen_frames.delete_conversation_screen_frames.assert_called_once_with('u', 'c')
+    reminders.assert_called_once_with('u', 'c')
     frame_evidence.delete_conversation_and_frame_evidence.assert_called_once_with('u', 'c')
     vector_db.delete_vector.assert_called_once_with('u', 'c')
     vector_db.delete_transcript_chunk_vectors.assert_called_once_with('u', 'c')

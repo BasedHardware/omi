@@ -26,6 +26,13 @@ from routers.developer import UpdateConversationRequest
 pytestmark = pytest.mark.usefixtures('nothing_deleted')
 
 
+@pytest.fixture(autouse=True)
+def reminders(monkeypatch):
+    """test_action_item_source_answers_emulator.py runs the real look at the tasks."""
+    monkeypatch.setattr(dev_routes, 'cancel_unsourced_reminders', cancel := MagicMock())
+    return cancel
+
+
 def _make_conversation(deleted: bool = False, locked: bool = False, conversation_id: str = 'conv-1') -> dict:
     return {
         'id': conversation_id,
