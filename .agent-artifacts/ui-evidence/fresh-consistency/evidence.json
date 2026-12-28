@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-light-look-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Before (top) and after (bottom), synthetic data: Submit App, a conversation, its player, Integrations, Import Data, Memories",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
