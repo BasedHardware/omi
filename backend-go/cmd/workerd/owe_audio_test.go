@@ -77,7 +77,7 @@ func TestOweAudio(t *testing.T) {
 	if r.Total.Sessions != 0 || r.Skipped["marked"] != 6 || !f.mark("z").Equal(first) || !f.mark("a").Equal(second) {
 		t.Fatal("rerun clobbered mark")
 	}
-	claims, err := f.s.ClaimAudio(t.Context(), time.Now(), 1)
+	claims, _, err := f.s.ClaimAudio(t.Context(), time.Now(), 1)
 	if err != nil || len(claims) != 1 {
 		t.Fatal(claims, err)
 	}
@@ -168,7 +168,7 @@ func TestOweAudioPublishClaimAndStop(t *testing.T) {
 			f.exec("UPDATE session_chunks SET staging_purge_at=now() WHERE session_id='erased'")
 		}
 		if bytes.Contains(p, []byte(`"changed":1`)) {
-			claims, e := f.s.ClaimAudio(t.Context(), time.Now(), 2)
+			claims, _, e := f.s.ClaimAudio(t.Context(), time.Now(), 2)
 			if e != nil || len(claims) != 2 {
 				t.Fatal(claims, e)
 			}
@@ -201,7 +201,7 @@ func TestOweAudioRecheck(t *testing.T) {
 			}
 			f.publish("b", 4)
 
-			claims, e := f.s.ClaimAudio(t.Context(), time.Now(), 1)
+			claims, _, e := f.s.ClaimAudio(t.Context(), time.Now(), 1)
 			if e != nil || len(claims) != 1 || claims[0].ID != "b" {
 				t.Fatal(claims, e)
 			}
