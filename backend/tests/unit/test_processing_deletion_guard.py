@@ -1,6 +1,7 @@
 """No model is given words that were deleted, and no result puts them back, whichever path has a conversation processed."""
 
 import ast
+import re
 from datetime import timedelta
 from functools import cache
 from pathlib import Path
@@ -34,12 +35,21 @@ def _sources():
     }
 
 
+def _parsed(text, names):
+    """The functions and classes of a file that say one of the names. To parse everything takes seconds."""
+    if not any(name.encode() in text for name in names):
+        return []
+    word = re.compile(rb'(?<![.\w])(?:%s)\b' % '|'.join(names).encode())  # not the module of the same name
+    try:
+        return [ast.parse(piece) for piece in re.split(rb'\n(?=async def |def |class |@)', text) if word.search(piece)]
+    except SyntaxError:  # cut inside a string
+        return [ast.parse(text)]
+
+
 def _calls(*names):
     """Where one of these is called, or handed to another thread: run_blocking(executor, process_conversation, ...)."""
     for path, text in _sources().items():
-        if not any(name.encode() in text for name in names):
-            continue  # To parse every file takes seconds.
-        for node in ast.walk(ast.parse(text)):
+        for node in (node for piece in _parsed(text, names) for node in ast.walk(piece)):
             if isinstance(node, ast.Call):
                 named = [getattr(part, 'id', None) for part in (node.func, *node.args)]
                 yield from ((path, name, node) for name in names if name in named)
