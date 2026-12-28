@@ -209,6 +209,7 @@ export function ConversationSplitView() {
     hasMore,
     loadMore,
     refresh,
+    refreshNewest,
     updateConversation,
     removeConversations,
   } = useConversations(conversationFilterParams);
@@ -406,7 +407,7 @@ export function ConversationSplitView() {
       !filterDate &&
       selectedFolderId === FOLDER_ALL &&
       !isSelectionMode,
-    refresh,
+    refreshNewest,
     conversations,
   );
   const dayGroups = useMemo(

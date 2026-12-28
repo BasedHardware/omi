@@ -60,6 +60,7 @@ from database.firestore_index_registry import (
     ACTION_ITEMS_COMPLETION_ID_SCAN_QUERY,
 )
 from ._client import db, get_firestore_client, is_document_size_limit_error, run_in_transaction
+from utils.action_item_visibility import TASK_SOURCE_FIELDS
 from utils.observability.fallback import record_fallback
 from utils.observability.external_lists import observe_action_items_rows
 from utils.observability.firestore_request_reads import ReadComponent, read_component
@@ -272,6 +273,7 @@ def get_visible_action_item_refs(
     completed: bool,
     firestore_client: Any = None,
     budget: Optional[ListReadBudget] = None,
+    extra_fields: tuple[str, ...] = (),
 ) -> List[Dict[str, Any]]:
     """Return task and source conversation IDs for one bucket. Callers must drop deleted sources.
 
@@ -294,7 +296,9 @@ def get_visible_action_item_refs(
     client = firestore_client or get_firestore_client()
     coll = client.collection('users').document(uid).collection(action_items_collection)
     query = ACTION_ITEMS_COMPLETION_ID_SCAN_QUERY.build(
-        coll.select(['completed', 'deleted', 'conversation_id', 'hidden', 'suppressed', *PAIRING_READ_FIELDS]),
+        coll.select(
+            ['completed', 'deleted', 'conversation_id', 'hidden', 'suppressed', *PAIRING_READ_FIELDS, *extra_fields]
+        ),
         {'completed': completed},
         field_filter_factory=FieldFilter,
     ).order_by('__name__')
@@ -305,7 +309,8 @@ def get_visible_action_item_refs(
         data = typed_doc(doc)
         if _is_hidden_action_item(data):
             continue
-        refs.append({'id': doc.id, 'conversation_id': data.get('conversation_id')})
+        sources = {field: data.get(field) for field in ('conversation_id', *extra_fields)}
+        refs.append({'id': doc.id, **sources})
     record_firestore_read(
         FirestoreReadFamily.ACTION_ITEMS_VISIBLE_IDS,
         FirestoreReadMode.BOUNDED,
@@ -658,7 +663,15 @@ def _probe_legacy_completion_rows(
 
 
 def _harvest_legacy_docs(
-    base_query_fn, budget, need, seen, active, can_probe_legacy, probe_query_fn=None, preserve_missing_owner=False
+    base_query_fn,
+    budget,
+    need,
+    seen,
+    active,
+    can_probe_legacy,
+    probe_query_fn=None,
+    preserve_missing_owner=False,
+    extra_fields=(),
 ):
     should_scan_legacy = True
     total_docs = 0
@@ -703,7 +716,11 @@ def _harvest_legacy_docs(
         legacy_scan = min(_ACTION_ITEMS_LIST_HARD_MAX, max(need * 8, 128))
         with read_component(ReadComponent.LEGACY):
             raw_legacy, docs = _stream_action_items_bounded(
-                base_query_fn(), max_docs=legacy_scan, budget=budget, preserve_missing_owner=preserve_missing_owner
+                base_query_fn(),
+                max_docs=legacy_scan,
+                budget=budget,
+                extra_fields=extra_fields,
+                preserve_missing_owner=preserve_missing_owner,
             )
         total_docs += docs
         for item in raw_legacy:
@@ -749,6 +766,9 @@ def get_action_items(
     """
     if check_recording and _of_marked_recording(uid, conversation_id, budget):
         return []
+    if getattr(budget, 'route', '') == 'action-items':
+        # The app list checks every source, then leaves them out of its response.
+        extra_fields = (*extra_fields, *TASK_SOURCE_FIELDS)
     offset = max(0, int(offset or 0))
     if limit is None or limit <= 0:
         effective_limit = _ACTION_ITEMS_LIST_HARD_MAX
@@ -841,6 +861,7 @@ def get_action_items(
                 # >32 deleted rows saturate the first prefix. Keep that path.
                 unfiltered or (probe_filtered_legacy and active_bucket_exhausted),
                 preserve_missing_owner=preserve_missing_owner,
+                extra_fields=extra_fields,
                 probe_query_fn=_owner_query if probe_filtered_legacy and not unfiltered else None,
             )
             total_docs += docs_billed

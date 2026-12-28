@@ -319,6 +319,7 @@ SCHEMA_GROUPS = {
             'ConnectorAccess',
             'DevApiKey',
             'DevApiKeyCreated',
+            'HandoffRetryResponse',
             'HostedAgent',
             'LeadAgentResponse',
             'McpApiKey',

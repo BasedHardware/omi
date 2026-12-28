@@ -94,7 +94,7 @@ def harness(monkeypatch):
         '_begin_mutation',
         '_finish_mutation',
         '_mark_mutation_uncertain',
-        '_uncertain_mutations_allow_account_purge',
+        '_outstanding_mutations_allow_account_purge',
         '_begin_migration',
         '_cancel_migration',
         '_cutover',
@@ -737,6 +737,55 @@ def _request_deletion(
     if requested_at is not None:
         marker['wipe_intent_at'] = requested_at
     db.rows[db.collection('account_deletions').document(key.uid).path] = marker
+
+
+def test_account_purge_requires_matching_pending_journal_entry(harness):
+    scoped, _, key, db = harness
+    ticket = state.begin_mutation(key, affected_ids=['owner-a-record'], operation_kind='delete', firestore_client=db)
+    scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
+    operation = (
+        db.collection(state.COLLECTION).document(key.document_id).collection('operations').document(ticket.token)
+    )
+    db.rows[operation.path]['revision'] += 1
+    with pytest.raises(state.PartitionBusy, match='outstanding vector work'):
+        scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+    db.rows.pop(operation.path)
+    with pytest.raises(state.PartitionBusy, match='outstanding vector work'):
+        scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+
+
+@pytest.mark.parametrize(
+    ('kind', 'admission_hours', 'read_hours', 'allowed'),
+    [
+        ('delete', -48, 1, True),
+        ('upsert', -48, 1, True),
+        ('update', -48, 1, True),
+        ('upsert', -1, 1, False),
+        ('update', 1, 48, False),
+        ('copy_upsert', -48, 1, False),
+    ],
+)
+def test_account_purge_checks_pending_admissions(harness, monkeypatch, kind, admission_hours, read_hours, allowed):
+    scoped, raw, key, db = harness
+    state.begin_mutation(key, affected_ids=['owner-a-record'], operation_kind=kind, firestore_client=db)
+    _request_deletion(
+        monkeypatch,
+        db,
+        key,
+        admitted_at=DELETION_REQUESTED_AT + timedelta(hours=admission_hours),
+        read_at=DELETION_REQUESTED_AT + timedelta(hours=read_hours),
+    )
+    scoped.delete_all_copies(namespace=key.family, filter={'uid': key.uid})
+    if allowed:
+        scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+        assert len([call for call in raw.calls if call[0] == 'query']) == 2
+    else:
+        with pytest.raises(state.PartitionBusy, match='outstanding vector work'):
+            scoped.verify_empty_all_copies(namespace=key.family, filter={'uid': key.uid})
+    assert_pending(key, db)
+    db.rows.pop(db.collection('account_deletions').document(key.uid).path)
+    with pytest.raises(state.PartitionBusy, match='unfinished provider mutations'):
+        state.begin_migration(key, uuid4().hex, firestore_client=db)
 
 
 @pytest.mark.parametrize('method', ['upsert', 'update'])

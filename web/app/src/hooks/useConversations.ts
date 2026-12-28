@@ -69,8 +69,8 @@ const MAX_HIDDEN_PAGES = 10;
 interface ListState {
   // What the server returned, from the top down to `nextOffset`. Only this is saved.
   read: Conversation[];
-  // Older rows still on screen after the server stopped early. The next pages confirm
-  // them or drop them.
+  // Older rows still on screen after the server stopped early, or after a read of the
+  // newest page alone. The next pages confirm them or drop them.
   kept: Conversation[];
   nextOffset: number;
   hasMore: boolean;
@@ -106,6 +106,8 @@ interface UseConversationsReturn {
   loadMore: () => Promise<void>;
   /** Whether the server answered with the list from the top. */
   refresh: () => Promise<boolean>;
+  /** The same for the newest page alone. Older pages already loaded stay on screen. */
+  refreshNewest: () => Promise<boolean>;
   updateConversation: (id: string, changes: ConversationChanges) => void;
   /** Take out conversations that the server has deleted. */
   removeConversations: (ids: string[]) => void;
@@ -160,6 +162,9 @@ export function useConversations(
   const runningRef = useRef<Promise<void>>(Promise.resolve());
   // A reload was asked for while a fetch was in flight: read once more after it.
   const reloadQueuedRef = useRef(false);
+  // Whether that reload may leave older pages on screen. A full refresh, whether it
+  // waits or is the fetch being replaced, says no.
+  const reloadKeepsRef = useRef(false);
   // Full reads the server has answered, so a refresh can tell an answer from a failure.
   const topReads = useRef(0);
   const changeLog = useRef(new ConversationChangeLog());
@@ -187,6 +192,7 @@ export function useConversations(
       currentOffset: number,
       append: boolean = false,
       backgroundRefresh: boolean = false,
+      keepOlder: boolean = false,
     ) => {
       if (!enabled || !isCurrentSession()) return;
 
@@ -208,6 +214,7 @@ export function useConversations(
         return;
       }
 
+      reloadKeepsRef.current = append || keepOlder;
       const id = ++requestId.current;
       const changesBefore = changeLog.current.size;
       try {
@@ -277,7 +284,7 @@ export function useConversations(
             ? [...read.filter((row) => !returned.has(row.id)), ...sorted]
             : sorted,
           kept:
-            hasMoreData && (append || cutShort)
+            hasMoreData && (append || cutShort || keepOlder)
               ? olderThan(append ? kept : [...read, ...kept], data)
               : [],
           nextOffset,
@@ -297,7 +304,8 @@ export function useConversations(
           fetchingRef.current = false;
           if (reloadQueuedRef.current) {
             reloadQueuedRef.current = false;
-            await runFetch(0);
+            const keeps = reloadKeepsRef.current;
+            await runFetch(0, false, keeps, keeps);
           } else {
             setLoading(false);
           }
@@ -327,19 +335,26 @@ export function useConversations(
     [runFetch],
   );
 
+  const reload = useCallback(
+    async (keepOlder: boolean) => {
+      // A callback from before the filters changed has nothing to say about this list
+      if (cacheKey !== activeKeyRef.current || !isCurrentSession()) return false;
+      const before = topReads.current;
+      if (fetchingRef.current) {
+        reloadQueuedRef.current = true;
+        reloadKeepsRef.current &&= keepOlder;
+        await runningRef.current;
+      } else {
+        await fetchConversations(0, false, keepOlder, keepOlder);
+      }
+      return topReads.current !== before;
+    },
+    [cacheKey, fetchConversations, isCurrentSession],
+  );
+
   // Read the list from the top, because something changed it
-  const refresh = useCallback(async () => {
-    // A callback from before the filters changed has nothing to say about this list
-    if (cacheKey !== activeKeyRef.current || !isCurrentSession()) return false;
-    const before = topReads.current;
-    if (fetchingRef.current) {
-      reloadQueuedRef.current = true;
-      await runningRef.current;
-    } else {
-      await fetchConversations(0);
-    }
-    return topReads.current !== before;
-  }, [cacheKey, fetchConversations, isCurrentSession]);
+  const refresh = useCallback(() => reload(false), [reload]);
+  const refreshNewest = useCallback(() => reload(true), [reload]);
 
   // Initial fetch and refetch when filter params change
   useEffect(() => {
@@ -429,7 +444,8 @@ export function useConversations(
     let timeoutId: NodeJS.Timeout;
 
     const poll = () => {
-      fetchConversations(0, false, true); // Background refresh, skip cache
+      // Background refresh, skip cache. A reader further down keeps the pages they loaded.
+      fetchConversations(0, false, true, true);
       pollCount++;
 
       // Exponential backoff: 5s, 10s, 20s, 30s (max)
@@ -499,6 +515,7 @@ export function useConversations(
     hasMore,
     loadMore,
     refresh,
+    refreshNewest,
     updateConversation,
     removeConversations,
   };

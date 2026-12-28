@@ -23,7 +23,7 @@ from models.candidate import (
 from utils.executors import postprocess_executor, submit_with_context
 from utils.notifications import sync_action_item_reminder
 from utils.observability.fallback import record_fallback
-from utils.task_sync import auto_sync_action_item_with_outcome
+from utils.task_sync import SOURCE_UNAVAILABLE, auto_sync_action_item_with_outcome
 from utils.task_intelligence import task_links
 from utils.task_intelligence.workstream_index import refresh_workstream_association_index
 
@@ -190,6 +190,7 @@ def _record_integration_result(
         'integration_not_found',
         'integration_not_connected',
         'client_handles_sync',
+        SOURCE_UNAVAILABLE,
     }
     succeeded = bool(result.get('synced')) or terminal_noop
     if external_task_id is None:

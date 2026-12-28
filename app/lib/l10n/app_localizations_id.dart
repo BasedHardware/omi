@@ -13689,13 +13689,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get connectChatGptTitle => 'Hubungkan ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Kami membuka Omi di ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Ketuk \"Hubungkan\", lalu masuk ke Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Kembali ke Omi';
+  String get connectChatGptStepSend => 'Kirim pesan yang sudah kami ketikkan untuk Anda';
 
   @override
   String get openChatGpt => 'Buka ChatGPT';
@@ -13745,11 +13742,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get copyPrompt => 'Salin Prompt';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name Terhubung';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Cabut Kunci $name?';
   }
@@ -13764,11 +13756,6 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Perlu akses tambahan. Hubungkan ulang untuk memperbaiki.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name Belum Terhubung';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Belum diringkas';
@@ -16300,9 +16287,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Menggunakan perangkat lain? Lihat semua perangkat yang didukung';
 
   @override
-  String get connectAgentChatApps => 'Aplikasi chat';
-
-  @override
   String get connectClaudeTitle => 'Hubungkan Claude';
 
   @override
@@ -16313,6 +16297,30 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Ketuk Tambahkan, lalu Hubungkan, dan masuk ke Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Beri nama Omi dan tempel yang sudah kami salin';
+
+  @override
+  String get connectClaudeStepApi => 'Ketuk API, lalu Buat';
+
+  @override
+  String get connectClaudeStepToken => 'Salin token, kembali ke sini, lalu tempel';
+
+  @override
+  String get connectClaudePasteEmpty => 'Tidak ada yang bisa ditempel. Salin dulu di Claude.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Itu bukan token. Salin di Claude, lalu tempel di sini.';
+
+  @override
+  String get connectClaudeRejected => 'Claude tidak menerima token itu. Buat yang baru di Claude, lalu tempel.';
+
+  @override
+  String get connectClaudeStepLink => 'Ketuk Selesai, salin tautan API, kembali ke sini, lalu tempel';
+
+  @override
+  String get connectClaudeLinkMissing => 'Itu bukan tautan API. Salin di Claude, lalu tempel di sini.';
 
   @override
   String get connectClaudeOpen => 'Salin Tautan dan Buka Claude';
@@ -16790,9 +16798,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get connectAgentKeyWhat => 'Kunci';
 
   @override
-  String get connectAgentYourAgents => 'Agen Lain';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Putuskan sambungan $name?';
   }
@@ -16820,6 +16825,12 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Lainnya';
+
+  @override
+  String get moreAgents => 'Agen Lainnya';
+
+  @override
+  String get moreApps => 'Aplikasi Lainnya';
 
   @override
   String get connectAgentAgents => 'Agen';
@@ -17992,18 +18003,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Salin prompt penyiapan suara';
 
   @override
-  String get leadAgentStatusListening => 'Utama · Mendengarkan';
-
-  @override
-  String get leadAgentStatusWebhook => 'Utama · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Utama · Mengantre saat offline';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Suara siap';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Terkirim ke $name';
   }
@@ -18385,32 +18384,56 @@ class AppLocalizationsId extends AppLocalizations {
   String get waitingForSound => 'Menunggu audio';
 
   @override
-  String get pendantButtonTitle => 'Tombol Liontin';
+  String get agentHandoffNotDelivered => 'Tidak terkirim';
 
   @override
-  String get pendantButtonOmi => 'Omi (Bawaan)';
+  String get agentHandoffUnconfirmedTitle => 'Belum terkonfirmasi';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name mungkin sudah menerima ini. Periksa $name sebelum meminta lagi.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name sudah mencapai batas';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name tidak terhubung';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Tidak dikirim. Omi tidak bisa melakukannya sendiri.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Pesan obrolan terbaru ikut dikirim.';
+
+  @override
+  String get agentHandoffIncluded => 'Disertakan dalam permintaan berikutnya.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Lain kali Omi langsung mengirim, dengan pesan terbaru jika perlu.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name juga akan menjawab tombol liontin Anda, menggantikan Omi. Anda dapat mengubahnya di Integrasi.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Tombol Liontin';
 
   @override
   String get pendantButtonOmiDetail => 'Menjawab tombol liontin Anda';
 
   @override
-  String get pendantButtonLiveWebhook => 'Live · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Live · Mendengarkan';
-
-  @override
-  String get pendantButtonQueuing => 'Siap · Mengantre offline';
+  String pendantButtonPressOnce(String name) {
+    return 'Tekan sekali untuk berbicara dengan $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Perlu penyiapan suara';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Siapkan agen untuk suara…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Ketuk agen di daftar ini untuk menghubungkannya atau menyalin prompt penyiapan suaranya.';
 
   @override
   String get pendantButtonSendTest => 'Kirim Uji';

@@ -13674,13 +13674,10 @@ class AppLocalizationsSk extends AppLocalizations {
   String get connectChatGptTitle => 'Pripojiť ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Otvoríme Omi v ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Ťuknite na „Pripojiť“ a prihláste sa do Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Vráťte sa do Omi';
+  String get connectChatGptStepSend => 'Odošlite správu, ktorú sme za vás napísali';
 
   @override
   String get openChatGpt => 'Otvoriť ChatGPT';
@@ -13729,11 +13726,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get copyPrompt => 'Kopírovať prompt';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name je pripojený';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Odvolať kľúč pre $name?';
   }
@@ -13748,11 +13740,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Potrebuje viac prístupu. Pripojte znova a opravte.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name sa zatiaľ nepripojil';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Zatiaľ nezhrnuté';
@@ -16274,9 +16261,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Používate iné zariadenie? Pozrite si všetky podporované zariadenia';
 
   @override
-  String get connectAgentChatApps => 'Chatovacie aplikácie';
-
-  @override
   String get connectClaudeTitle => 'Pripojiť Claude';
 
   @override
@@ -16287,6 +16271,30 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Ťuknite na Pridať, potom na Pripojiť a prihláste sa do Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Zadajte názov Omi a vložte, čo sme skopírovali';
+
+  @override
+  String get connectClaudeStepApi => 'Ťuknite na API, potom na Vytvoriť';
+
+  @override
+  String get connectClaudeStepToken => 'Skopírujte token, vráťte sa a vložte ho';
+
+  @override
+  String get connectClaudePasteEmpty => 'Nie je čo vložiť. Najprv to skopírujte v Claude.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Toto nie je token. Skopírujte ho v Claude a vložte sem.';
+
+  @override
+  String get connectClaudeRejected => 'Claude tento token neprijal. Vytvorte v Claude nový a vložte ho.';
+
+  @override
+  String get connectClaudeStepLink => 'Ťuknite na Hotovo, skopírujte odkaz API, vráťte sa a vložte ho';
+
+  @override
+  String get connectClaudeLinkMissing => 'Toto nie je odkaz API. Skopírujte ho v Claude a vložte sem.';
 
   @override
   String get connectClaudeOpen => 'Kopírovať odkaz a otvoriť Claude';
@@ -16764,9 +16772,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get connectAgentKeyWhat => 'Kľúč';
 
   @override
-  String get connectAgentYourAgents => 'Iní agenti';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Odpojiť $name?';
   }
@@ -16794,6 +16799,12 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Iné';
+
+  @override
+  String get moreAgents => 'Ďalší agenti';
+
+  @override
+  String get moreApps => 'Ďalšie aplikácie';
 
   @override
   String get connectAgentAgents => 'Agenti';
@@ -17958,18 +17969,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Kopírovať výzvu na nastavenie hlasu';
 
   @override
-  String get leadAgentStatusListening => 'Hlavný agent · Počúva';
-
-  @override
-  String get leadAgentStatusWebhook => 'Hlavný agent · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Hlavný agent · Vo fronte (offline)';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Pripravený na prijímanie hlasu';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Odoslané agentovi $name';
   }
@@ -18351,32 +18350,56 @@ class AppLocalizationsSk extends AppLocalizations {
   String get waitingForSound => 'Čakanie na zvuk';
 
   @override
-  String get pendantButtonTitle => 'Tlačidlo pendantu';
+  String get agentHandoffNotDelivered => 'Nedoručené';
 
   @override
-  String get pendantButtonOmi => 'Omi (predvolené)';
+  String get agentHandoffUnconfirmedTitle => 'Nepotvrdené';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name to už možno má. Skôr než požiadate znova, pozrite sa do $name.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name dosiahol limit';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nie je pripojený';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Neodoslané. Omi to sám urobiť nemôže.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Odošlú sa aj nedávne správy z chatu.';
+
+  @override
+  String get agentHandoffIncluded => 'Zahrnuté do neskoršej požiadavky.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Nabudúce Omi odošle rovno, v prípade potreby aj s nedávnymi správami.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name bude namiesto Omi odpovedať aj na tlačidlo pendantu. Zmeniť to môžete v časti Integrácie.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Tlačidlo pendantu';
 
   @override
   String get pendantButtonOmiDetail => 'Odpovedá na tlačidlo pendantu';
 
   @override
-  String get pendantButtonLiveWebhook => 'Naživo · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Naživo · Počúva';
-
-  @override
-  String get pendantButtonQueuing => 'Pripravený · Radí do fronty offline';
+  String pendantButtonPressOnce(String name) {
+    return 'Stlačte raz a hovorte s $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Vyžaduje nastavenie hlasu';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Nastaviť agenta pre hlas…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Klepnite na agenta v tomto zozname, aby ste ho pripojili, alebo skopírujte jeho prompt na nastavenie hlasu.';
 
   @override
   String get pendantButtonSendTest => 'Poslať test';

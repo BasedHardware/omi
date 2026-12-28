@@ -22,6 +22,7 @@ from database.vector_db import (
     delete_action_item_vector,
     search_action_items_by_vector,
 )
+from utils.action_item_visibility import visible_action_items
 from utils.mcp_data import clean_action_item
 from utils.retrieval.action_item_lexical_search import lexical_search_action_item_ids
 from utils.notifications import sync_action_item_reminder
@@ -275,4 +276,8 @@ def search_action_items(uid: str, query: Optional[str], limit: int = 10) -> List
     # does not guarantee ordering.
     order = {aid: i for i, aid in enumerate(ids)}
     items.sort(key=lambda it: order.get(it.get("id", ""), len(ids)))
-    return [clean_action_item(it) for it in items if not it.get("deleted", False)]
+    items = [it for it in items if not it.get("deleted", False)]
+    # The cleaned row keeps only conversation_id, which the caller checks; check other sources here.
+    unlinked = [it for it in items if it.get("conversation_id") is None]
+    shown = {it["id"] for it in visible_action_items(uid, unlinked)}
+    return [clean_action_item(it) for it in items if it.get("conversation_id") is not None or it["id"] in shown]

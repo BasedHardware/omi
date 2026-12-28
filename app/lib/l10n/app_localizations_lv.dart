@@ -13710,13 +13710,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get connectChatGptTitle => 'Savienot ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Mēs atveram Omi ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Pieskarieties “Savienot” un pēc tam pierakstieties Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Atgriezieties Omi';
+  String get connectChatGptStepSend => 'Nosūtiet ziņu, ko uzrakstījām jūsu vietā';
 
   @override
   String get openChatGpt => 'Atvērt ChatGPT';
@@ -13765,11 +13762,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get copyPrompt => 'Kopēt uzvedni';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name ir savienots';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Atsaukt $name atslēgu?';
   }
@@ -13784,11 +13776,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Nepieciešama plašāka piekļuve. Savienojiet vēlreiz, lai labotu.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name vēl nav savienots';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Vēl nav apkopots';
@@ -16311,9 +16298,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Izmantojat citu ierīci? Skatiet visas atbalstītās ierīces';
 
   @override
-  String get connectAgentChatApps => 'Tērzēšanas lietotnes';
-
-  @override
   String get connectClaudeTitle => 'Savienot Claude';
 
   @override
@@ -16324,6 +16308,31 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Pieskarieties pie “Pievienot”, tad “Savienot” un pierakstieties Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Nosauciet to par Omi un ielīmējiet to, ko nokopējām';
+
+  @override
+  String get connectClaudeStepApi => 'Pieskarieties pie “API”, tad “Izveidot”';
+
+  @override
+  String get connectClaudeStepToken => 'Nokopējiet tokenu, atgriezieties un ielīmējiet to';
+
+  @override
+  String get connectClaudePasteEmpty => 'Nav ko ielīmēt. Vispirms nokopējiet to lietotnē Claude.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Tas nav tokens. Nokopējiet to lietotnē Claude un ielīmējiet šeit.';
+
+  @override
+  String get connectClaudeRejected => 'Claude nepieņēma šo tokenu. Izveidojiet jaunu lietotnē Claude un ielīmējiet to.';
+
+  @override
+  String get connectClaudeStepLink =>
+      'Pieskarieties pie “Gatavs”, nokopējiet API saiti, atgriezieties un ielīmējiet to';
+
+  @override
+  String get connectClaudeLinkMissing => 'Tā nav API saite. Nokopējiet to lietotnē Claude un ielīmējiet šeit.';
 
   @override
   String get connectClaudeOpen => 'Kopēt saiti un atvērt Claude';
@@ -16802,9 +16811,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get connectAgentKeyWhat => 'Atslēga';
 
   @override
-  String get connectAgentYourAgents => 'Citi aģenti';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Atvienot $name?';
   }
@@ -16832,6 +16838,12 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Citi';
+
+  @override
+  String get moreAgents => 'Vairāk aģentu';
+
+  @override
+  String get moreApps => 'Vairāk lietotņu';
 
   @override
   String get connectAgentAgents => 'Aģenti';
@@ -18000,18 +18012,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Kopēt balss iestatīšanas uzvedni';
 
   @override
-  String get leadAgentStatusListening => 'Vadošais · Klausās';
-
-  @override
-  String get leadAgentStatusWebhook => 'Vadošais · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Vadošais · Rindā bezsaistē';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Balss gatava';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Nosūtīts: $name';
   }
@@ -18393,32 +18393,56 @@ class AppLocalizationsLv extends AppLocalizations {
   String get waitingForSound => 'Gaida skaņu';
 
   @override
-  String get pendantButtonTitle => 'Piekariņa poga';
+  String get agentHandoffNotDelivered => 'Nav piegādāts';
 
   @override
-  String get pendantButtonOmi => 'Omi (noklusējums)';
+  String get agentHandoffUnconfirmedTitle => 'Nav apstiprināts';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name, iespējams, to jau ir saņēmis. Pirms lūdzat vēlreiz, pārbaudiet $name.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ir sasniedzis limitu';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nav pievienots';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Nav nosūtīts. Omi pats to nevar izdarīt.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Līdzi tiek nosūtītas arī nesenās tērzēšanas ziņas.';
+
+  @override
+  String get agentHandoffIncluded => 'Iekļauts vēlākā pieprasījumā.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Nākamreiz Omi nosūtīs uzreiz, vajadzības gadījumā ar nesenajām ziņām.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name Omi vietā atbildēs arī uz jūsu piekariņa pogu. To var mainīt sadaļā Integrācijas.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Piekariņa poga';
 
   @override
   String get pendantButtonOmiDetail => 'Atbild uz jūsu piekariņa pogu';
 
   @override
-  String get pendantButtonLiveWebhook => 'Tiešsaistē · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Tiešsaistē · Klausās';
-
-  @override
-  String get pendantButtonQueuing => 'Gatavs · Rinda bezsaistē';
+  String pendantButtonPressOnce(String name) {
+    return 'Nospiediet vienreiz, lai runātu ar $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Nepieciešama balss iestatīšana';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Iestatīt aģentu balss izmantošanai…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Pieskarieties aģentam šajā sarakstā, lai to savienotu vai nokopētu tā balss iestatīšanas uzvedni.';
 
   @override
   String get pendantButtonSendTest => 'Sūtīt testu';

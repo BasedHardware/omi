@@ -22,6 +22,9 @@ from database import redis_db
 from testing.import_isolation import load_module_fresh, stub_modules
 from tests.support.lost_reply import lose_reply
 
+# Loaded once here: a fresh recap_window would otherwise load the Firestore SDK a second time.
+import utils.action_item_visibility  # noqa: F401
+
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
