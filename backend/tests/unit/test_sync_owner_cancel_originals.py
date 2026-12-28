@@ -8,10 +8,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from database.batch_pipeline_purge import trimmed_intake
 from tests.unit import test_sync_owner_cancel_legacy as legacy
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
-from tests.unit.test_sync_owner_cancel import CONTENT, JOB, OWNER, FakeEraser, admit, cancel, publish
-from utils.batch_pipeline.owner_cancel import Outcome, cancelled_status
+from tests.unit.test_sync_owner_cancel import CONTENT, JOB, OWNER, FakeEraser, admit, cancel, poll, publish
+from utils.batch_pipeline.owner_cancel import CancelResult, Outcome
 from utils.batch_pipeline.owner_cancel_erase import FirestoreEraser
 from utils.batch_pipeline.scheduler import requeue_due_retry
 from utils.other import storage
@@ -54,8 +55,8 @@ class LegacyStoredOriginals(legacy.FakeLegacyEraser):
         FirestoreEraser('synthetic').erase_archives(uid, job_id, paths)
 
 
-def upload_of_two(bucket, *, listed):
-    paths = [bucket.write(name, JOB) for name in 'ab']
+def upload_of_two(bucket, *, listed, names='ab'):
+    paths = [bucket.write(name, JOB) for name in names]
     store = MemoryStore()
     admit(store, ['a', 'b'])
     store.rows['intakes', JOB].update(total_files=2, **({'raw_capture_paths': paths} if listed else {}))
@@ -70,18 +71,18 @@ def test_an_upload_without_a_list_is_released_once_nothing_names_it(bucket):
     first = cancel(store, eraser)
     assert (first.outcome, first.erasure) == (Outcome.CANCELLED, 'pending')
     assert list(bucket.tags) == [other]
-    assert cancelled_status(store.rows['intakes', JOB], JOB)['status'] == 'failed'  # the phone sends b again
+    assert poll(store)['status'] == 'failed'  # the phone sends b again
 
     assert bucket.write('b', 'sent-again') == b
     for day in range(1, 4):
         again = cancel(store, eraser, now=day * 24 * HOUR)
         assert (again.outcome, again.erasure) == (Outcome.CANCELLED, 'pending')
         assert set(bucket.tags) == {other, b}
-        assert cancelled_status(store.rows['intakes', JOB], JOB)['status'] == 'failed'
+        assert poll(store)['status'] == 'failed'
     for later in (dict(erase=False), dict(eraser=StoredOriginals(store, fail_archives=1))):  # A hold, a failure.
         again = cancel(store, **{'eraser': eraser, 'now': 98 * HOUR, **later})
         assert (again.outcome, again.erasure) == (Outcome.CANCELLED, 'pending')
-        assert cancelled_status(store.rows['intakes', JOB], JOB)['status'] == 'failed'
+        assert poll(store)['status'] == 'failed'
 
     for path in (other, b):  # both have their conversation now
         bucket.tags[path]['conversation_id'] = 'conversation'
@@ -104,7 +105,7 @@ def test_an_upload_without_a_list_waits_while_an_original_of_its_own_cannot_be_r
     for hour in range(3):
         assert cancel(store, eraser, now=100 + hour * HOUR).outcome is Outcome.IN_PROGRESS
         assert a not in bucket.tags and b in bucket.tags
-        assert cancelled_status(store.rows['intakes', JOB], JOB)['status'] == 'processing'
+        assert poll(store)['status'] == 'processing'
     unreadable['on'] = False
     assert cancel(store, eraser, now=9 * HOUR).outcome is Outcome.CANCELLED
     assert b not in bucket.tags
@@ -142,7 +143,7 @@ def test_nothing_is_sent_again_before_the_erasure_whatever_the_list_says(bucket,
     eraser = StoredOriginals(store, fail_units=1 if why == 'erasure failed' else 0)
     for _ in range(1 if why == 'erasure failed' else 3):
         assert cancel(store, eraser, erase=why != 'legal hold').outcome is Outcome.IN_PROGRESS
-        assert cancelled_status(store.rows['intakes', JOB], JOB)['status'] == 'processing'
+        assert poll(store)['status'] == 'processing'
     assert set(bucket.tags) == set(paths)
 
 
@@ -206,7 +207,7 @@ def test_a_completed_mark_after_the_request_proves_nothing_about_the_other_recor
 
     assert cancel(store, eraser, now=200.0).outcome is Outcome.IN_PROGRESS
     assert set(bucket.tags) == {a, b}  # b's piece still runs
-    assert cancelled_status(store.rows['intakes', JOB], JOB)['status'] == 'processing'  # the phone keeps b's file
+    assert poll(store)['status'] == 'processing'  # the phone keeps b's file
 
 
 def test_a_finished_erasure_with_text_never_calls_the_other_recording_synced(bucket):
@@ -218,7 +219,7 @@ def test_a_finished_erasure_with_text_never_calls_the_other_recording_synced(buc
     store.rows['conversations', f'{OWNER}/conversation'] = {'deleted': True}
     result = cancel(store, eraser, now=200.0)
     assert (result.outcome, result.conversation_ids) == (Outcome.ALREADY_PROCESSED, ())
-    status = cancelled_status(store.rows['intakes', JOB], JOB)
+    status = poll(store)
     assert status['status'] == 'processing' and status['successful_segments'] == 0
 
 
@@ -304,12 +305,13 @@ def test_text_the_upload_once_had_is_remembered_while_the_request_waits(bucket, 
         last = cancel(store, StoredOriginals(store), now=9e6)
         assert last.outcome is Outcome.ALREADY_PROCESSED
         assert last.conversation_ids == (() if how == 'conversation deleted' else ('conversation',))
-        assert cancelled_status(store.rows['intakes', JOB], JOB)['status'] == 'processing'
+        assert poll(store)['status'] == 'processing'
 
 
-def test_two_requests_at_once_get_the_same_answer(bucket):
+@pytest.mark.parametrize('reuse_key', [None, 'file-a'])
+def test_two_requests_at_once_get_the_same_answer(bucket, reuse_key):
     store, _ = upload_of_two(bucket, listed=True)
-    publish(store, 'a', 'conversation')
+    publish(store, 'a', 'conversation', reuse_key=reuse_key)
     answers = []
 
     class Overtaken(StoredOriginals):
@@ -318,5 +320,90 @@ def test_two_requests_at_once_get_the_same_answer(bucket):
             super().settle_siblings(uid, stopped, published)
 
     answers.append(cancel(store, Overtaken(store)))
-    assert [answer.outcome for answer in answers] == [Outcome.ALREADY_PROCESSED] * 2
-    assert cancelled_status(store.rows['intakes', JOB], JOB)['status'] == 'processing'
+    assert answers == [CancelResult(Outcome.ALREADY_PROCESSED, ('conversation',))] * 2
+    assert poll(store)['status'] == ('failed' if reuse_key else 'processing')
+
+
+def purge(store, segment, conversation_id):
+    """What the deletion of a conversation leaves of one unit (``database/batch_pipeline_purge.py``)."""
+    del store.rows['jobs', segment]
+    store.rows['results', segment] = {'segment_id': segment, 'projection_state': 'erased'}
+    store.rows['conversations', f'{OWNER}/{conversation_id}'] = {'deleted': True}
+    store.rows['intakes', JOB] = trimmed_intake(store.rows['intakes', JOB], {segment}, {})
+
+
+@pytest.mark.parametrize('conversation', ['deleted', 'merged into another', 'its second one stays'])
+def test_originals_without_a_list_go_with_the_text_only_when_all_of_it_was_deleted(bucket, conversation):
+    store, paths = upload_of_two(bucket, listed=False)
+    other = bucket.write('other', 'another-upload')
+    publish(store, 'a', 'conversation')
+    if conversation == 'its second one stays':
+        parts = {part: {'conversation_id': cid} for part, cid in enumerate(('conversation', 'second'))}
+        store.rows['results', 'a']['projection_parts'] = parts
+    assert cancel(store, StoredOriginals(store), erase=False).outcome is Outcome.IN_PROGRESS
+    purge(store, 'a', 'conversation')
+    if conversation == 'merged into another':
+        store.rows['conversations', f'{OWNER}/conversation']['sync_merged_into'] = 'survivor'
+    assert cancel(store, StoredOriginals(store), now=400.0).outcome is Outcome.ALREADY_PROCESSED
+    assert set(bucket.tags) == ({other} if conversation == 'deleted' else {other, *paths})
+    assert poll(store)['status'] == 'processing'
+
+
+@pytest.mark.parametrize('reuse_key', [None, 'file-a'])
+@pytest.mark.parametrize('when', ['request open', 'request settled', 'rows ended'])
+def test_a_deleted_conversation_is_not_sent_again(bucket, when, reuse_key):
+    store, (a, _) = upload_of_two(bucket, listed=True, names=[f'omi_opus_16000_1_{at}.bin' for at in (10, 60)])
+    store.rows['jobs', 'b']['capture_at'] = 60
+    publish(store, 'a', 'conversation', reuse_key=reuse_key)
+    if when == 'request open':
+        assert cancel(store, StoredOriginals(store), erase=False).outcome is Outcome.IN_PROGRESS
+    else:
+        assert cancel(store, StoredOriginals(store)).outcome is Outcome.ALREADY_PROCESSED
+        assert poll(store)['status'] == ('failed' if reuse_key else 'processing')
+    if when == 'rows ended':  # The unit's own end date: its conversation stays.
+        del store.rows['jobs', 'a'], store.rows['results', 'a']
+    else:
+        purge(store, 'a', 'conversation')
+    assert poll(store)['status'] == 'processing'
+    last = cancel(store, StoredOriginals(store), now=400.0)
+    assert last.outcome is Outcome.ALREADY_PROCESSED
+    assert last.conversation_ids == (('conversation',) if when == 'rows ended' else ())
+    assert poll(store)['status'] == 'processing'
+    # An original kept by an earlier erasure is filed under the conversation and goes with it.
+    assert list(bucket.tags) == ([] if when == 'request open' else [a])
+
+
+def test_a_unit_with_some_text_in_a_deleted_conversation_is_remembered(bucket):
+    """The unit still ran at the request, so the deletion of its conversation is all that ends it."""
+    store, _ = upload_of_two(bucket, listed=True)
+    publish(store, 'a', 'conversation', state='projection_pending')
+    store.rows['results', 'a']['projection_state'] = 'pending'
+    assert cancel(store, StoredOriginals(store)).outcome is Outcome.IN_PROGRESS
+    purge(store, 'a', 'conversation')
+    last = cancel(store, StoredOriginals(store), now=400.0)
+    assert (last.outcome, last.conversation_ids) == (Outcome.ALREADY_PROCESSED, ())
+    assert poll(store)['status'] == 'processing'
+
+
+def test_an_upload_whose_first_unit_reached_its_end_date_before_the_request(bucket):
+    """Nothing says where the text of that unit is, so nothing would recognise the file sent again."""
+    store, _ = upload_of_two(bucket, listed=True)
+    publish(store, 'a', 'conversation', reuse_key='file-a')
+    del store.rows['jobs', 'a'], store.rows['results', 'a']
+    result = cancel(store, StoredOriginals(store))
+    assert (result.outcome, result.conversation_ids) == (Outcome.ALREADY_PROCESSED, ())
+    assert poll(store)['status'] == 'processing'
+
+
+def test_the_receipt_of_an_open_request_keeps_no_end_date(bucket):
+    store, _ = upload_of_two(bucket, listed=True)
+    publish(store, 'a', 'conversation')
+    ledger = f'{OWNER}/{CONTENT}'
+    failing = StoredOriginals(store, fail_units=2)
+    for now in (100.0, 400.0):
+        assert cancel(store, failing, now=now).outcome is Outcome.IN_PROGRESS
+        assert 'expires_at' not in store.rows['content', ledger]
+        store.rows['content', ledger].update(status='completed', expires_at='in 45 days')
+    assert cancel(store, failing, now=500.0).outcome is Outcome.ALREADY_PROCESSED
+    assert 'expires_at' not in store.rows['content', ledger]  # nor does the intake: the phone keeps asking
+    assert 'expires_at' not in store.rows['intakes', JOB]

@@ -19,6 +19,8 @@ from database.batch_pipeline_purge import delete_job, erase_artifact, row_refere
 from database.batch_pipeline_shadow_hook import mirror_refresh
 from database.batch_pipeline_source_reuse import TABLE as SOURCE_REUSE_TABLE, receipt_id
 from database.batch_pipeline_staging import artifact_id
+from database.conversation_markers import MERGE_FIELDS
+from database.conversation_tombstones import COLLECTION as DELETED_CONVERSATIONS, ERASES_VOICE_SAMPLES
 from database.sync_ledger import LEDGER_RETENTION_DAYS
 from utils.batch_pipeline.owner_cancel import JOB_PREFIX, OriginalsUnproven, is_owner_cancelled
 from utils.batch_pipeline.retention import delete_batch_object
@@ -92,6 +94,15 @@ class FirestoreEraser:
                 transaction.delete(reference)
 
         release(self.client.transaction())
+
+    def text_deleted(self, uid: str, conversation_ids: list[str]) -> bool:
+        markers = self.client.collection('users').document(uid).collection(DELETED_CONVERSATIONS)
+        rows = [markers.document(conversation_id).get().to_dict() or {} for conversation_id in conversation_ids]
+        # Every delete writes this field and no merge does: a merge keeps the words, so it keeps their originals.
+        return bool(rows) and all(
+            row.get(ERASES_VOICE_SAMPLES) is not None and not any(row.get(name) for name in MERGE_FIELDS)
+            for row in rows
+        )
 
     def settle_siblings(self, uid: str, stopped: tuple[str, ...], published: tuple[str, ...]) -> None:
         now = datetime.now(timezone.utc)

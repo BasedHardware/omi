@@ -71,8 +71,17 @@ def world(monkeypatch):
         ({'dispatch_protocol': 'batch_v1', 'record_content_id': RECORD}, None),
         ({'engine': 'go', 'record_content_id': RECORD}, 'receipt'),
         ({'status': 'owner_cancelled'}, 'receipt'),
+        ({'status': 'committed', 'owner_cancel_requested_at': 1.0, 'record_content_id': RECORD}, 'receipt'),
     ],
-    ids=['no_rows', 'ordinary_file', 'another_recording', 'python_alias', 'go_receipt', 'owner_cancelled'],
+    ids=[
+        'no_rows',
+        'ordinary_file',
+        'another_recording',
+        'python_alias',
+        'go_receipt',
+        'owner_cancelled',
+        'owner_cancel_requested',
+    ],
 )
 def test_the_snapshot_finds_only_receipts_that_change_the_answer(world, row, reason):
     user, verdict = world

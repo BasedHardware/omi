@@ -338,7 +338,7 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             raise HTTPException(status_code=403, detail='Not authorized to view this sync job')
         if intake.get('owner_cancelled_at') is not None:
             # The owner deleted this recording: never redrive or ACK it as processed.
-            return cancelled_status(intake, job_id)
+            return cancelled_status(tx, intake, job_id)
         if intake.get('coalesce_group'):
             return {'_coalescing_intake': intake}
         ledger = tx.get('content', f"{uid}/{intake['content_id']}")

@@ -42,6 +42,10 @@ class FakeEraser:
                 )
         self.settled.append((stopped, published))
 
+    def text_deleted(self, uid, conversation_ids):
+        rows = [self.store.rows.get(('conversations', f'{uid}/{cid}')) or {} for cid in conversation_ids]
+        return bool(rows) and all(row.get('deleted') and not row.get('sync_merged_into') for row in rows)
+
     def erase_unit(self, uid, segment_id):
         job = self.store.rows.get(('jobs', segment_id))
         if job is None:
@@ -104,6 +108,11 @@ def chain(store, owner=OWNER):
         cursor = job['next']
     assert (order[-1] if order else '') == queues[0]['tail']
     return order
+
+
+def poll(store):
+    """What the phone reads when it asks for the status of a cancelled upload."""
+    return store.run(lambda tx: owner_cancel.cancelled_status(tx, tx.get('intakes', JOB), JOB))
 
 
 def cancel(store, eraser=None, *, uid=OWNER, job_id=JOB, now=100.0, **kwargs):
@@ -660,7 +669,7 @@ def test_status_after_cancel_returns_custody_to_surviving_siblings():
     store = MemoryStore()
     admit(store, ['a'])
     cancel(store)
-    status = owner_cancel.cancelled_status(store.rows['intakes', JOB], JOB)
+    status = poll(store)
     assert status['status'] == 'failed'
     assert status['reason_code'] == owner_cancel.REASON_CODE
     assert status['result'] is None and status['poll_after_ms'] == 0

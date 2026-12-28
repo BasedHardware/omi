@@ -11,6 +11,8 @@ from google.api_core.exceptions import ServiceUnavailable
 from google.cloud import firestore
 
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
+from database.batch_pipeline_purge import purge_batch_owner
+from database.conversation_tombstones import ERASES_VOICE_SAMPLES
 from database.sync_ledger import batch_ledger_owes_held_units, claim_sync_content
 from tests.integration.test_batch_pipeline_projection_firestore import active_rows, lane
 from utils.batch_pipeline import intake as batch_intake
@@ -349,8 +351,8 @@ def test_the_source_file_row_of_another_piece_stays(lane, upload):
     assert upload.row('projections', f'source-{key}')['segment_id'] == 'another-piece'
 
 
-def test_a_unit_with_some_parts_in_conversations_reports_them_and_adds_no_more(lane, upload, monkeypatch):
-    batch = upload.seed(('long',), duration_seconds=310)
+def stop_between_two_parts(lane, batch, monkeypatch):
+    """One unit has three parts; the projector stops after the first one is in a conversation."""
     lane.payload.update(
         audio_seconds=310,
         speech_seconds=3.0,
@@ -373,12 +375,67 @@ def test_a_unit_with_some_parts_in_conversations_reports_them_and_adds_no_more(l
     monkeypatch.setattr(projection, 'build_incoming', original)
     assert len(active_rows(lane)) == 1
 
+
+def test_a_unit_with_some_parts_in_conversations_reports_them_and_adds_no_more(lane, upload, monkeypatch):
+    batch = upload.seed(('long',), duration_seconds=310)
+    stop_between_two_parts(lane, batch, monkeypatch)
+
     assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS
     lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
     rows = active_rows(lane)
     assert len(rows) == 1
     result = upload.cancel(batch)
     assert result.outcome is Outcome.ALREADY_PROCESSED and result.conversation_ids == (rows[0]['id'],)
+
+
+def delete_conversation(lane, **marker):
+    """The only conversation goes, and the real purge removes its units. By default its owner deleted it."""
+    (row,) = active_rows(lane)
+    lane.user.collection('conversations').document(row['id']).set({'deleted': True}, merge=True)
+    lane.user.collection('deleted_conversations').document(row['id']).set(marker or {ERASES_VOICE_SAMPLES: False})
+    namespaces = [lane.store.namespace]
+    options = dict(firestore_client=lane.client, namespaces=namespaces, conversation_id=row['id'])
+    purge_batch_owner(lane.uid, delete_uri=lambda uid, uri: None, **options)
+    assert text_of(lane) == []
+
+
+@pytest.mark.parametrize('reuse_keys', [True, False])
+@pytest.mark.parametrize('when', ['request open', 'request settled'])
+def test_the_speech_of_a_deleted_conversation_is_not_sent_again(lane, upload, when, reuse_keys):
+    batch = upload.seed(('sibling', 'deleted'), files=2, reuse_keys=reuse_keys)
+    lane.finish(batch, 0)
+    lane.projector.project(batch.ids[0])
+    if when == 'request settled':
+        upload.requeue(batch, 1)
+        assert upload.cancel(batch).outcome is Outcome.ALREADY_PROCESSED
+        assert upload.poll(batch)['status'] == ('failed' if reuse_keys else 'processing')
+        delete_conversation(lane)
+    else:
+        assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS  # its recording is still being transcribed
+        delete_conversation(lane)
+        assert upload.row('intakes', batch.binding.job_id)['segment_ids'] == [batch.ids[1]]
+        lane.finish(batch, 1)
+        lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
+    last = upload.cancel(batch)
+    assert (last.outcome, last.conversation_ids) == (Outcome.ALREADY_PROCESSED, ())
+    assert upload.poll(batch)['status'] == 'processing' and text_of(lane) == []
+
+
+@pytest.mark.parametrize('merged', [False, True])
+def test_a_request_outlives_the_last_unit_of_its_upload(lane, upload, monkeypatch, merged):
+    """The request then erases the original of the deleted text. A merge keeps the text, so its original stays."""
+    batch = upload.seed(('long',), duration_seconds=310, files=2)
+    handle, original = batch.binding.job_id, f'raw-mobile-batch/{lane.uid}/omi_opus_16000_1_1000.bin/digest.bin'
+    upload.projections.ref('intakes', handle).update({'raw_capture_paths': [original]})
+    stop_between_two_parts(lane, batch, monkeypatch)
+    assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS and not upload.objects.archives
+    delete_conversation(lane, **({'kept_by_merge': True} if merged else {}))
+    assert upload.row('intakes', handle)['segment_ids'] == [] and upload.row('jobs', batch.ids[0]) is None
+
+    last = upload.cancel(batch)
+    assert (last.outcome, last.conversation_ids) == (Outcome.ALREADY_PROCESSED, ())
+    assert upload.objects.archives == [((original,), (original,) if merged else ())]
+    assert upload.poll(batch)['status'] == 'processing'
 
 
 @pytest.mark.parametrize('hold', [False, True])

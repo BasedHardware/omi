@@ -4,6 +4,7 @@ from typing import Any
 
 from google.cloud.firestore_v1.base_query import FieldFilter, Or
 
+from config.sync_owner_cancel import OWNER_CANCEL_REQUESTED_FIELD, owner_cancelled
 from database.sync_content_documents import sync_content_document
 
 _ROW_LIMIT = 4
@@ -14,6 +15,7 @@ def has_deciding_receipt(client: Any, uid: str, record_content_id: str, *, trans
 
     The rows that matter, whichever bytes were sent: a file the owner cancelled, a Go receipt bound to this
     recording, or Go's own fence on it. Python's aliases for the recording match the query but change nothing.
+    A file whose deletion keeps text in a conversation has another status: it is seen when bound to this recording.
     Bills two reads when nothing matches. A full page may hide a row, so it counts as deciding.
     """
     fence = sync_content_document(client, uid, record_content_id)
@@ -30,8 +32,9 @@ def has_deciding_receipt(client: Any, uid: str, record_content_id: str, *, trans
         )
     )
     rows = [
-        row.to_dict() for row in query.select(('status', 'engine')).limit(_ROW_LIMIT).stream(transaction=transaction)
+        row.to_dict()
+        for row in query.select(('status', 'engine', OWNER_CANCEL_REQUESTED_FIELD))
+        .limit(_ROW_LIMIT)
+        .stream(transaction=transaction)
     ]
-    return len(rows) == _ROW_LIMIT or any(
-        row.get('status') == 'owner_cancelled' or row.get('engine') == 'go' for row in rows
-    )
+    return len(rows) == _ROW_LIMIT or any(owner_cancelled(row) or row.get('engine') == 'go' for row in rows)
