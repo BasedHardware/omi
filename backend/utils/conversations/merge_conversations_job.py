@@ -276,18 +276,25 @@ def _delete_sources(job: dict, *, sealed: bool = False) -> None:
             raise MergeLeaseLost('merge source binding changed; retain it')
         redirected = source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source
         if bound and not redirected:
-            _accept_owner_delete(owner, cid)
+            _accept_owner_delete(owner, cid, target)
 
 
-def _accept_owner_delete(owner: str, cid: str) -> None:
-    """The delete a user's request makes, also under a legal hold: hidden now, erased by the runner."""
+def _accept_owner_delete(owner: str, cid: str, target: str) -> None:
+    """The delete a user's request makes, also under a legal hold: hidden now, erased by the runner.
+
+    It covers what the delete of the merged card covers. Where that is not known, only the conversation goes.
+    """
     from database import conversation_tombstones
     from database.legal_holds import LegalHoldActive
 
+    owes = conversation_tombstones.owner_scope(owner, target)
+    if owes is None:
+        logger.info('event=conversation_merge outcome=source_delete_scope_unknown')
+        owes = conversation_tombstones.DeleteScope.CONVERSATION
     try:
-        conversation_tombstones.accept_deletion(owner, cid)
+        conversation_tombstones.accept_deletion(owner, cid, owes=owes)
     except LegalHoldActive:
-        conversation_tombstones.accept_deletion(owner, cid, legal_hold_deferred=True)
+        conversation_tombstones.accept_deletion(owner, cid, legal_hold_deferred=True, owes=owes)
 
 
 def resume_source_cleanup(job: dict) -> bool:

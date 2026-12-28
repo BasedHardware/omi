@@ -360,6 +360,7 @@ def accept_deletion(
     seen_open: bool = False,
     voice_samples_too: Optional[bool] = False,
     condition: DeleteCondition | None = None,
+    owes: Optional['DeleteScope'] = None,
 ) -> None:
     """Accept a delete without the account gate: hide it now, owe its erasure durably.
 
@@ -382,6 +383,7 @@ def accept_deletion(
     ``seen_open``: the request read the row while it was in progress, so the app showed it.
     ``voice_samples_too``: a person started this delete (``ERASES_VOICE_SAMPLES``). A later delete can add it. None if
     a merge removed the row, whose words and voices live on. The same goes for a row that a merge has taken over.
+    ``owes``: what the armed erasure takes. Everything if not given. The runner of a smaller one has its own jobs.
     """
     from database._client import get_firestore_client
     from database.conversation_batch_purge_jobs import accept_fields, erasure_job_ref
@@ -394,7 +396,8 @@ def accept_deletion(
     user = client.collection('users').document(uid)
     conversation_ref = user.collection('conversations').document(conversation_id)
     tombstone_ref = user.collection(COLLECTION).document(conversation_id)
-    obligation_ref = erasure_job_ref(client, uid, conversation_id)
+    owes = owes or DeleteScope.EVERYTHING
+    obligation_ref = erasure_job_ref(client, uid, conversation_id, collection=owes.collection)
 
     def body(transaction, write_recordings):
         row_snapshot = conversation_ref.get(
@@ -456,7 +459,7 @@ def accept_deletion(
             # Only a new request can opt into tracing recordings. Retries have no stable tap identifier.
             if voices_too and expected_exists and not row.get('deleted'):
                 payload['voice_sources'] = True
-                scope = DeleteScope.EVERYTHING if arm_erasure else DeleteScope.CONVERSATION
+                scope = owes if arm_erasure else DeleteScope.CONVERSATION
                 payload['voice_scope'] = scope.value
             if condition is not None:
                 payload['owner_delete'] = condition.receipt()
@@ -483,6 +486,8 @@ def accept_deletion(
             return
         arm(transaction, client, uid, conversation_id, row, owner_deleted=True)
         owed_fields = accept_fields(uid, conversation_id, audio_source_ids=sources)
+        if owes is DeleteScope.WITH_MEMORIES:
+            owed_fields['retract_memories'] = True
         if owed.exists:
             # The acceptance owes a full cascade. An earlier response-time audio purge cannot settle it.
             owed_fields['audio_purge_revision'] = None
@@ -635,6 +640,28 @@ class DeleteScope(Enum):
         from database.conversation_batch_purge_jobs import ERASURE_COLLECTION, PARTIAL_ERASURE_COLLECTION
 
         return ERASURE_COLLECTION if self is DeleteScope.EVERYTHING else PARTIAL_ERASURE_COLLECTION
+
+
+def owner_scope(uid: str, conversation_id: str, *, firestore_client: Any = None) -> Optional[DeleteScope]:
+    """What the owner's delete of this conversation covers, by the erasure it still owes.
+
+    Once a full one is done, the record can still show it: only the app's cascade takes the voice samples.
+    None if neither tells.
+    """
+    from database.conversation_batch_purge_jobs import erasure_job_ref
+
+    client = firestore_client if firestore_client is not None else _client.get_firestore_client()
+    if erasure_job_ref(client, uid, conversation_id).get().exists:
+        return DeleteScope.EVERYTHING
+    ref = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
+    mark = ref.get().to_dict() or {}
+    if mark.get(ERASES_VOICE_SAMPLES) is True or (mark.get('owner_delete') or {}).get('cascade') is True:
+        return DeleteScope.EVERYTHING
+    partial = erasure_job_ref(client, uid, conversation_id, collection=DeleteScope.CONVERSATION.collection).get()
+    if not partial.exists:
+        return None
+    retracts = (partial.to_dict() or {}).get('retract_memories') is True
+    return DeleteScope.WITH_MEMORIES if retracts else DeleteScope.CONVERSATION
 
 
 def check_delete_replay(
