@@ -37,12 +37,9 @@ func (ffmpeg) Encode(ctx context.Context, pcm []byte) ([]byte, error) {
 	}
 	// The MP3 muxer must seek back to write the encoder delay and end
 	// padding. Unlink the private descriptor before sending any audio.
-	out, err := os.CreateTemp("", "playback-*")
+	out, err := privateAudioFile()
 	if err != nil {
 		return nil, err
-	}
-	if err = os.Remove(out.Name()); err != nil {
-		return nil, errors.Join(err, out.Close())
 	}
 	data, err := encodeFile(ctx, pcm, out)
 	return data, errors.Join(err, out.Close())
@@ -64,4 +61,15 @@ func encodeFile(ctx context.Context, pcm []byte, out *os.File) ([]byte, error) {
 		return nil, pb.ErrInvalid
 	}
 	return data, nil
+}
+
+func privateAudioFile() (*os.File, error) {
+	out, err := os.CreateTemp("", "playback-*")
+	if err != nil {
+		return nil, err
+	}
+	if err = os.Remove(out.Name()); err != nil {
+		return nil, errors.Join(err, out.Close())
+	}
+	return out, nil
 }

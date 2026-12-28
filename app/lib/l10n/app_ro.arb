@@ -4792,6 +4792,7 @@
     "homeTakingLonger": "Durează mai mult decât de obicei",
     "homeFinishingOpensWhenReady": "Se deschide imediat ce este gata",
     "activityOnThisPhone": "Pe acest telefon",
+    "activityUnlinkedRecordings": "{count, plural, one{Nu am putut stabili din ce cont s-a făcut {count} înregistrare pe acest telefon. Rămâne pe telefon.} few{Nu am putut stabili din ce cont s-au făcut {count} înregistrări pe acest telefon. Rămân pe telefon.} many{Nu am putut stabili din ce cont s-au făcut {count} de înregistrări pe acest telefon. Rămân pe telefon.} other{Nu am putut stabili din ce cont s-au făcut {count} de înregistrări pe acest telefon. Rămân pe telefon.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 înregistrare, păstrată doar pe acest telefon} other{{count} înregistrări, păstrate doar pe acest telefon}}",
     "activityTranscribeAll": "Transcrie tot",
     "homeRowCouldNotFinish": "Nu s-a putut finaliza „{title}”",

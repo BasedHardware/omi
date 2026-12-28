@@ -103,7 +103,7 @@ func TestPinnedSources(t *testing.T) {
 func TestRawFragment(t *testing.T) {
 	o := &gcs.Object{Name: "raw-live/u/r/a.bin", Generation: 2, Metadata: map[string]string{"capture_start": "10", "capture_end": "14", "gap_count": "0", "channels": "1", "codec": "pcm16", "sample_rate": "16000"}}
 	encoded := chunk{stamp: 11, span: doc{"start": 11.0, "samples": int64(16000), "sample_rate": int64(16000)}}
-	parts, e := uncovered([]chunk{{obj: o, bucket: "b", raw: true, stamp: 10, legacy: 10, until: 14, count: 64000}}, []chunk{encoded})
+	parts, e := (Chunks{}).uncovered([]chunk{{obj: o, bucket: "b", raw: true, stamp: 10, legacy: 10, until: 14, count: 64000}}, []chunk{encoded})
 	if e != nil || len(parts) != 3 || parts[1].count != 16000 || parts[2].offset != 32000 || parts[2].count != 32000 {
 		t.Fatal(parts, e)
 	}

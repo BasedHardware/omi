@@ -1,5 +1,7 @@
 # A delete erases its audio again an hour and a day later (2026-12-23)
 
+Update — [source listings](2026-12-27-source-listings.md) supersedes the retry and final-pass rules below. Undecided sources stay owed separately and later passes continue for pending ids.
+
 An upload or a merge copy that was allowed before a delete can land after the delete erased its prefix. No
 check on the writer closes that gap, so the delete does. In the commit that authorizes the first erase it
 writes one row to `session_audio_purge_jobs` with every conversation it erases, merged sources first and the

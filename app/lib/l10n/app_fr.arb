@@ -4827,6 +4827,7 @@
     "homeTakingLonger": "Prend plus de temps que d'habitude",
     "homeFinishingOpensWhenReady": "S'ouvre dès qu'elle est prête",
     "activityOnThisPhone": "Sur ce téléphone",
+    "activityUnlinkedRecordings": "{count, plural, one{Nous n’avons pas pu associer {count} enregistrement de ce téléphone à un compte. Il reste sur ce téléphone.} few{Nous n’avons pas pu associer {count} enregistrements de ce téléphone à un compte. Ils restent sur ce téléphone.} many{Nous n’avons pas pu associer {count} enregistrements de ce téléphone à un compte. Ils restent sur ce téléphone.} other{Nous n’avons pas pu associer {count} enregistrements de ce téléphone à un compte. Ils restent sur ce téléphone.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 enregistrement, conservé uniquement sur ce téléphone} other{{count} enregistrements, conservés uniquement sur ce téléphone}}",
     "activityTranscribeAll": "Tout transcrire",
     "homeRowCouldNotFinish": "Impossible de terminer « {title} »",

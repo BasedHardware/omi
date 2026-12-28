@@ -118,6 +118,12 @@ def _seed(path: str, data: dict):
     return apply
 
 
+def _seed_folder_move(client, combo, trial):
+    for cid in ('conv-1', 'conv-2'):
+        client.documents[f'users/{UID}/conversations/{cid}'] = {'id': cid, 'discarded': False, 'folder_id': None}
+    client.documents[f'users/{UID}/folders/folder-1'] = {'id': 'folder-1', 'name': 'Folder'}
+
+
 def _queue_conversation_scan_pages(client, combo, trial):
     """One full batch page then an empty one, forcing a ``start_after`` cursor."""
     snapshot = client.snapshot(
@@ -223,7 +229,9 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.merged_sources.claim': 'caa63bd2badd9782a9d1ca16eea70592611a005f1f64542cc2ab25eebc54e9bf',
+    'database.merged_sources._claim_one': '67d85bd10d0f74d4d1b421d82913597e0d6c51219ae318f2956551b0924e52d2',
+    'database.merged_sources.recheck': '60b2d16683b758836fa5b50c3f2f4047a5cdf8fc293bd242c3f9459d79959c66',
+    'database.merged_sources.claim': 'ed2e9b18aac894f7aa73d6b28b95677e779c372d5f6fbac40b174a1eed1c58f8',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
     'database.conversations_v3.commit_projection': 'e91485839d6d401b0935adb136096e349cabec79d2d2e5b605f05f65e07b6cfd',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
@@ -1869,9 +1877,21 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.conversation_markers.list_visibility',
+        base={'uid': UID, 'ids': ['card-1', 'card-2']},
+    )
+)
+_add(
+    DriverEntry(
         'database.conversation_markers.deleted_ids',
         base={'uid': UID, 'ids': [f'card-{i}' for i in range(12)]},
+        domains={'compact': [False, True]},
+        setup=lambda client, combo, trial: client.queue_results(
+            [client.snapshot(f'users/{UID}/deleted_conversations/card-1', {'id': 'card-1'})]
+        ),
         neutrals={
+            'merged': (None, 'only projects extra fields on the same document IDs'),
+            'reserve': (None, 'composer read allowance and timeout only'),
             'timeout_limit': (2.0, 'per-attempt timeout only; same query'),
             'read_deadline': (None, 'bounds transcript RPCs only'),
             'batch_get': (False, 'point reads need no query index'),
@@ -2482,6 +2502,7 @@ _add(
     DriverEntry(
         'database.folders.bulk_move_conversations_to_folder',
         base={'uid': UID, 'conversation_ids': ['conv-1', 'conv-2'], 'folder_id': 'folder-1'},
+        setup=_seed_folder_move,
     )
 )
 _add(
@@ -2518,7 +2539,7 @@ _add(
     DriverEntry(
         'database.folders.move_conversation_to_folder',
         base={'uid': UID, 'conversation_id': 'conv-1', 'folder_id': 'folder-1'},
-        setup=_seed(f'users/{UID}/conversations/conv-1', {'folder_id': None}),
+        setup=_seed_folder_move,
     )
 )
 _add(DriverEntry('database.folders.update_folder_conversation_count', base={'uid': UID, 'folder_id': 'folder-1'}))
@@ -4764,9 +4785,24 @@ _add(
 
 _add(
     SkipEntry(
+        'database.merged_sources._claim_one',
+        reason='Source decisions read documents by id. The listing and open merge queries have their own drivers.',
+        body_digest=BODY_DIGEST['database.merged_sources._claim_one'],
+    )
+)
+
+_add(
+    SkipEntry(
+        'database.merged_sources.recheck',
+        reason='Source decisions read documents by id. The listing and open merge queries have their own drivers.',
+        body_digest=BODY_DIGEST['database.merged_sources.recheck'],
+    )
+)
+
+_add(
+    SkipEntry(
         'database.merged_sources.claim',
-        reason='AST doc-get false positive: point reads and writes by id. Its queries are in listed_by_a_living and '
-        '_open_merge, which have their own drivers.',
+        reason='Source decisions read documents by id. The listing and open merge queries have their own drivers.',
         body_digest=BODY_DIGEST['database.merged_sources.claim'],
     )
 )
@@ -5927,7 +5963,11 @@ for _entry in (
         'database.merged_sources.listed_by_a_living',
         base={'uid': UID, 'source': 'conv-1', 'besides': 'conv-2'},
         neutrals={'charge': _BUDGET},
-        domains={'tx': [None, ref_transaction()], 'lists': [merged_sources.LISTS, merged_sources.NAMES]},
+        domains={
+            'tx': [None, ref_transaction()],
+            'lists': [merged_sources.LISTS, merged_sources.NAMES],
+            'into': [None, 'conv-3'],
+        },
     ),
     DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',

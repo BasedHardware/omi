@@ -27,6 +27,7 @@ import 'package:omi/services/capture/stt_mode_resolver.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
+import 'package:omi/services/wals/native_recording_directory.dart' show nativeRecordingDirectoryIdle;
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
@@ -621,9 +622,15 @@ class CaptureReplayWorld {
       await scheduler.waitForCallbackIo();
       await coordinator.waitUntilIdle();
       await pumpEventQueue();
+      // Opening a pendant stream first reads its recording directory from disk, which the scheduler does not see.
+      final directory = nativeRecordingDirectoryIdle;
+      await directory;
+      await pumpEventQueue();
       await scheduler.waitForCallbackIo();
       await coordinator.waitUntilIdle();
-      if (!coordinator.hasInFlight && !scheduler.hasInFlightIo) return;
+      if (!coordinator.hasInFlight && !scheduler.hasInFlightIo && identical(directory, nativeRecordingDirectoryIdle)) {
+        return;
+      }
     }
     throw StateError('CaptureReplayWorld.settle: coordinator/timer IO did not go idle after $maxTurns turns');
   }

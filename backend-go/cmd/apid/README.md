@@ -173,6 +173,13 @@ allowlist before any client opens.
 | staged-promote | 1 | 0 | 0 | 0 | 0 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
 | staged-writes | 4 | 0 | 0 | 0 | 0 |
+| synchttp-audio-file | 1 | 0 | 0 | 0 | 0 |
+| synchttp-audio-precache | 1 | 0 | 0 | 0 | 0 |
+| synchttp-audio-urls | 1 | 0 | 0 | 0 | 0 |
+| synchttp-capture-end | 1 | 0 | 0 | 0 | 0 |
+| synchttp-capture-manifest | 1 | 0 | 0 | 0 | 0 |
+| synchttp-capture-receipts | 1 | 0 | 0 | 0 | 0 |
+| synchttp-capture-upload | 1 | 0 | 0 | 0 | 0 |
 | synchttp-held-manifest | 1 | 1 | 1 | 1 | 1 |
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
 | synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |

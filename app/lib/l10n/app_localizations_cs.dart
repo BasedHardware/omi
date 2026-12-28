@@ -16150,6 +16150,19 @@ class AppLocalizationsCs extends AppLocalizations {
   String get activityOnThisPhone => 'V tomto telefonu';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Neznáme účet, ze kterého bylo na tomto telefonu pořízeno $count nahrávek. Zůstávají v telefonu.',
+      many: 'Neznáme účet, ze kterého bylo na tomto telefonu pořízeno $count nahrávek. Zůstávají v telefonu.',
+      few: 'Neznáme účet, ze kterého byly na tomto telefonu pořízeny $count nahrávky. Zůstávají v telefonu.',
+      one: 'Neznáme účet, ze kterého byla na tomto telefonu pořízena $count nahrávka. Zůstává v telefonu.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

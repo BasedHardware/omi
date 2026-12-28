@@ -4792,6 +4792,7 @@
     "homeTakingLonger": "Tar lenger tid enn vanlig",
     "homeFinishingOpensWhenReady": "Åpnes så snart den er klar",
     "activityOnThisPhone": "På denne telefonen",
+    "activityUnlinkedRecordings": "{count, plural, one{Vi kunne ikke avgjøre hvilken konto som gjorde {count} opptak på denne telefonen. Det blir på telefonen.} few{Vi kunne ikke avgjøre hvilken konto som gjorde {count} opptak på denne telefonen. De blir på telefonen.} many{Vi kunne ikke avgjøre hvilken konto som gjorde {count} opptak på denne telefonen. De blir på telefonen.} other{Vi kunne ikke avgjøre hvilken konto som gjorde {count} opptak på denne telefonen. De blir på telefonen.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 opptak, finnes bare på denne telefonen} other{{count} opptak, finnes bare på denne telefonen}}",
     "activityTranscribeAll": "Transkriber alle",
     "homeRowCouldNotFinish": "Kunne ikke fullføre «{title}»",

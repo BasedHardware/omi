@@ -129,12 +129,16 @@ func TestFolderPartBudgetSpansRows(t *testing.T) {
 		manifest["conversation_id"] = id
 		seedDetail(t, f.bench, id, fields)
 	}
-	// Two parents, one tombstone probe, then one part for each parent.
+	// Two parents and two marker reads leave no room for either part.
 	page := folders.Page{Limit: 2}
+	if rows, err := f.store.InFolder(t.Context(), call, "folder", page); !errors.Is(err, readmodel.ErrBudgetExhausted) || rows != nil || p.reads.Load() != 0 {
+		t.Fatalf("no part budget: rows=%d parts=%d err=%v", len(rows), p.reads.Load(), err)
+	}
+	f.store.list.cfg.MaxDocuments = 5
 	if rows, err := f.store.InFolder(t.Context(), call, "folder", page); !errors.Is(err, readmodel.ErrBudgetExhausted) || rows != nil || p.reads.Load() != 1 {
 		t.Fatalf("partial page: rows=%d parts=%d err=%v", len(rows), p.reads.Load(), err)
 	}
-	f.store.list.cfg.MaxDocuments = 5
+	f.store.list.cfg.MaxDocuments = 6
 	if rows, err := f.store.InFolder(t.Context(), call, "folder", page); err != nil || len(rows) != 2 || p.reads.Load() != 3 {
 		t.Fatalf("exact budget: rows=%d parts=%d err=%v", len(rows), p.reads.Load(), err)
 	}
