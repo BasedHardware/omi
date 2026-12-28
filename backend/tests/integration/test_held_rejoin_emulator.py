@@ -947,15 +947,15 @@ def test_an_older_phone_after_the_delete_of_the_whole_recording(deleted_whole):
     with pytest.raises(replay.HeldUnitConflict, match='replay_not_persisted'):
         send((5, 6), session='held-live-old')  # From before the delete or not: nobody knows, so nothing is closed.
     assert job.get().get('state') == 'allowance_held' and not _apart(target)
+    with pytest.raises(replay.HeldUnitConflict, match='replay_not_persisted'):
+        send((5, 6), (30, 31), session='held-live-old')  # The first line is still in doubt, and would be lost.
+    job.update({'capture_at': PIECE.timestamp() - 5})
     mark = _mark_of(target)
     marks = target.parent.parent.collection('deleted_conversations')
     marks.document(target.id).set({'conversation_id': target.id, 'deleted_at': PIECE + timedelta(seconds=30)})
     with pytest.raises(replay.HeldUnitConflict, match='replay_not_persisted'):
-        send((5, 6), (40, 41), session='held-live-old')  # The second line can be from before that mark as well.
+        send((40, 41), session='held-live-old')  # From before that mark or not, and it does not say who wrote it.
     marks.document(target.id).set(mark)
-    with pytest.raises(replay.HeldUnitConflict, match='replay_not_persisted'):
-        send((5, 6), (30, 31), session='held-live-old')  # The first line is still in doubt, and would be lost.
-    job.update({'capture_at': PIECE.timestamp() - 5})
     assert send((5, 6), (30, 31), session='held-live-old').outcome == 'committed'
     assert [_lines(new) for new in _apart(target)] == [['5 to 6', '30 to 31']]
 
