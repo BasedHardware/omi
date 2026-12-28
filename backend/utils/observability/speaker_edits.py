@@ -23,6 +23,8 @@ def _client(headers):
     kind = resolve_client_kind_from_headers(headers)
     if kind in ('mobile_android', 'mobile_ios', 'dart_mobile_unknown_os'):
         return 'phone'
+    if kind in ('desktop_windows', 'desktop_linux', 'desktop_unknown_os'):
+        return 'other_desktop'
     if kind == 'desktop_macos':
         return 'mac'
     if kind == 'web' or (not headers.get('x-app-platform') and agent.startswith('mozilla/')):
@@ -38,9 +40,9 @@ async def observe_edit(request: Request):
     try:
         yield
     finally:
-        _current.reset(token)
-        if changes:
-            try:
+        try:
+            _current.reset(token)
+            if changes:
                 # One request can commit several cards. Never hide owner removal
                 # behind additions to previously unnamed lines in the same edit.
                 removals = {row for row in changes if row[0] == 'owner'}
@@ -49,11 +51,9 @@ async def observe_edit(request: Request):
                     for values in map(set, zip(*(removals or changes)))
                 )
                 EDITS.labels(previous, replacement, source, client, cohort).inc()
-            except Exception:
-                # Observations cannot change the result of a committed edit.
-                record_fallback(
-                    component='other', from_mode='other', to_mode='none', reason='other', outcome='degraded'
-                )
+        except Exception:
+            # Observations cannot change the result of a committed edit.
+            record_fallback(component='other', from_mode='other', to_mode='none', reason='other', outcome='degraded')
 
 
 def _identity(segment):

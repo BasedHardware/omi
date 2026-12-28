@@ -109,3 +109,18 @@ def test_flag_absence_and_unproven_source_stay_unknown(monkeypatch):
         edits._source({'speaker_match_source': 'conversation_voice', 'speaker_id_scope': 'final:batch:conversation:c'})
         == 'upload'
     )
+
+
+@pytest.mark.parametrize('platform', ['windows', 'linux', 'desktop'])
+def test_other_desktops(counter, platform):
+    request_for(lambda: change({}, dict(is_user=True)), {'x-app-platform': platform})
+    counter.assert_called_once_with('unknown', 'owner', 'unknown', 'other_desktop', 'on')
+
+
+def test_sync_request_survives_observer_reset_failure(counter, monkeypatch):
+    context = Mock(wraps=edits._current)
+    context.reset.side_effect = ValueError('wrong context')
+    monkeypatch.setattr(edits, '_current', context)
+    request_for(lambda: change({}, dict(is_user=True)), {'x-app-platform': 'web'})
+    context.reset.assert_called_once()
+    counter.assert_not_called()
