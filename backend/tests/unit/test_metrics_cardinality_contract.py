@@ -11,9 +11,25 @@ import os
 import subprocess
 import sys
 
-from utils.metrics import CONVERSATION_DURATION_BUCKETS, JOURNEY_LATENCY_BUCKETS
+from utils.metrics import (
+    CONVERSATION_DURATION_BUCKETS,
+    JOURNEY_LATENCY_BUCKETS,
+    OMI_APP_DELIVERY_ATTEMPTS_TOTAL,
+    record_app_delivery_attempt,
+)
 from utils.observability import fallback
 from utils.observability.sync_phases import CALLS, DURATION
+
+
+def test_app_delivery_has_a_final_outcome_baseline_and_bounded_labels():
+    record_app_delivery_attempt('developer-app', 'unknown-outcome')
+    samples = [s for f in OMI_APP_DELIVERY_ATTEMPTS_TOTAL.collect() for s in f.samples if s.name.endswith('_total')]
+    final = {'delivered', 'rejected_auth', 'rejected_other', 'dropped'}
+    apps = {'google_drive', 'other'}
+    labels = {(s.labels['app'], s.labels['outcome']) for s in samples}
+    assert all(set(s.labels) == {'app', 'outcome'} for s in samples)
+    assert {(app, outcome) for app in apps for outcome in final} <= labels
+    assert labels <= {(app, outcome) for app in apps for outcome in final | {'retry', 'refused', 'unsettled'}}
 
 
 def test_journey_latency_bucket_budget():

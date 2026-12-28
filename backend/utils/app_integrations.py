@@ -84,6 +84,7 @@ from database.pushd_app_integration_claims import (
 )
 from utils.conversations.render import conversation_to_dict, redact_conversation_for_integration, serialize_datetimes
 from utils.log_sanitizer import sanitize
+from utils.metrics import record_app_delivery_attempt
 from utils.journey_metrics_contract import ClientKind, bounded_client_kind, resolve_client_kind
 from utils.observability.fallback import record_fallback
 from utils.observability.journeys import ClientJourneyAttempt
@@ -332,8 +333,11 @@ async def trigger_external_integrations(
             logger.warning('Rejected non-public webhook URL for app %s: %s', app.id, e)
             return
 
+        # Best-effort callers have no subsequent attempt.
+        transient_outcome = 'retry' if require_delivery and not last_delivery_attempt else 'dropped'
         cb = get_webhook_circuit_breaker(url)
         if not cb.allow_request():
+            record_app_delivery_attempt(app.id, transient_outcome)
             journey_attempt.fail('dependency_unavailable')
             logger.info(f'trigger_external_integrations: circuit breaker open for {app.id}')
             if require_delivery:
@@ -343,6 +347,7 @@ async def trigger_external_integrations(
                     failed_deliveries.append(app.id)
             return
 
+        outcome = None
         try:
             headers = dict(pin_kwargs['headers'])
             if idempotency_key:
@@ -351,6 +356,7 @@ async def trigger_external_integrations(
                 # Delivery may have waited in the queue after the original claim.
                 sent = await run_blocking(db_executor, partial(as_sent, uid, conversation, still_owed=still_owed))
                 if sent is None:
+                    outcome = 'refused'
                     cb.release_unused_probe()
                     if on_refused is not None:
                         on_refused()
@@ -365,6 +371,8 @@ async def trigger_external_integrations(
                         transport.delivery_headers(uid, url, payload, idempotency_key=idempotency_key or None)
                     )
                 client = get_pinned_delivery_client() if transport else get_webhook_client()
+                # A reply can still fail to persist. Only count delivery once the app is settled.
+                outcome = 'unsettled'
                 try:
                     response = await client.post(
                         pinned_url,
@@ -374,6 +382,7 @@ async def trigger_external_integrations(
                         follow_redirects=False,
                     )
                 except (httpx.RequestError, TimeoutError) as e:
+                    outcome = transient_outcome
                     is_timeout = isinstance(e, (httpx.TimeoutException, TimeoutError))
                     journey_attempt.fail('upstream_timeout' if is_timeout else 'provider_error')
                     cb.record_failure()
@@ -398,8 +407,9 @@ async def trigger_external_integrations(
                 logger.info(
                     f'App integration failed {app.id} status: {response.status_code} result: {sanitize(response.text[:100])}'
                 )
+                retryable = _delivery_failure_is_retryable(response.status_code)
                 if require_delivery:
-                    if _delivery_failure_is_retryable(response.status_code):
+                    if retryable:
                         if last_delivery_attempt:
                             _drop_exhausted_delivery(
                                 app.id,
@@ -422,6 +432,10 @@ async def trigger_external_integrations(
                         )
                         if idempotency_key:
                             await run_blocking(db_executor, redis_db.mark_app_delivery_settled, idempotency_key, app.id)
+                if retryable:
+                    outcome = transient_outcome
+                else:
+                    outcome = 'rejected_auth' if response.status_code in (401, 403) else 'rejected_other'
                 return
 
             journey_attempt.succeed()
@@ -450,6 +464,7 @@ async def trigger_external_integrations(
                 messages.append(stored)
             if idempotency_key:
                 await run_blocking(db_executor, redis_db.mark_app_delivery_settled, idempotency_key, app.id)
+            outcome = 'delivered'
             await run_blocking(db_executor, record_app_webhook_success, app.id)
 
             if app.uid is not None:
@@ -502,6 +517,9 @@ async def trigger_external_integrations(
                 else:
                     failed_deliveries.append(app.id)
             return
+        finally:
+            if outcome is not None:
+                record_app_delivery_attempt(app.id, outcome)
 
     await gather_safe(*[_single(app) for app in filtered_apps], label="trigger_integrations", max_concurrency=10)
 

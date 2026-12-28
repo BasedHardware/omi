@@ -139,6 +139,16 @@ The wired client-segmented boundaries are:
   target, circuit-open dependency, or transport/provider error. Enqueueing or
   scheduling a send is not success.
 
+For conversation-created app webhooks, `omi_app_delivery_attempts_total{app,outcome}`
+counts each attempt once. `app` is `google_drive` for `omi-google-drive-integration`
+and `other` for every other app. A replay skips apps already settled for that key.
+Divide `rejected_auth` (401/403), `rejected_other` (other permanent responses) and
+`dropped` (no retries left, including best-effort sends) by those losses plus
+`delivered`. Exclude `retry`, `refused` (the conversation may no longer be sent)
+and `unsettled` (local processing interrupted the attempt, such as a reply that
+could not be saved). The unit is a delivery to one app. A conversation sent to
+multiple apps contributes once per app.
+
 ## Boundary semantics
 
 - `chat_response` is accepted after `/v2/messages` has persisted the human
