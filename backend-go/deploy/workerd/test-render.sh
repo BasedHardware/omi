@@ -77,10 +77,10 @@ done
 for key in MODULATE_API_KEY SONIOX_API_KEY; do
   [[ "$intake_render" == *"key: $key"* ]] || { echo "intake render missing $key" >&2; exit 1; }
 done
-# The multipart cohort is the one optional key: without it the pod starts and nobody is listed.
+# The multipart cohort is the one optional key: without its ConfigMap the pod starts and nobody is listed.
 [[ "$(grep -c 'optional: true' <<<"$intake_render")" == 1 && "$(grep -B5 'optional: true' <<<"$intake_render")" == \
    *'name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT'* ]] ||
-  { echo 'intake render mounts another optional secret key' >&2; exit 1; }
+  { echo 'intake render mounts another optional key' >&2; exit 1; }
 if render "${intake[@]}" --set-string intake.edgeSecret= >/dev/null 2>&1 ||
    render "${intake[@]}" --set-string intake.privacySubject=123456 >/dev/null 2>&1 ||
    render --set-string intake.enabled=false >/dev/null 2>&1 ||
@@ -143,14 +143,14 @@ pull=$(render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.au
   { echo 'pull configuration missing' >&2; exit 1; }
 
 # SCA-10726: workerd reads the multipart transcript switch and cohort the Python backend reads. Prod declares the
-# switch with the cohort in the runtime secret (SCA-2520), so an ordinary install keeps it and names no account.
+# switch with the cohort in its own ConfigMap (SCA-2520), so an ordinary install keeps it and names no account.
 [[ "$disabled" != *CONVERSATIONS_V3_MULTIPART_WRITE* ]] ||
   { echo 'a render without intake has the multipart transcript switch' >&2; exit 1; }
 [[ "$intake_render" == *'{name: CONVERSATIONS_V3_MULTIPART_WRITES, value: "on"}'* &&
    "$(grep -A5 'name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT' <<<"$intake_render" | tr -s ' \n' ' ')" == \
-   *'secretKeyRef: name: prod-omi-workerd-runtime key: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT optional: true'* ]] ||
-  { echo 'prod does not declare the multipart switch with its secret cohort' >&2; exit 1; }
-unset_parts=(--set-string intake.multipartWrites= --set intake.multipartWriteCohortSecret=false)
+   *'configMapKeyRef: name: "prod-omi-workerd-parts-list" key: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT optional: true'* ]] ||
+  { echo 'prod does not declare the multipart switch with its cohort ConfigMap' >&2; exit 1; }
+unset_parts=(--set-string intake.multipartWrites= --set-string intake.multipartWriteCohortConfigMap=)
 [[ "$(render "${intake[@]}" "${unset_parts[@]}")" != *CONVERSATIONS_V3_MULTIPART_WRITE* ]] ||
   { echo 'an empty multipart switch still rendered' >&2; exit 1; }
 declared=("${intake[@]}")
@@ -164,7 +164,7 @@ done
 # reaches the pod; without one neither variable renders.
 multipart_values="$(mktemp)"
 printf 'intake:\n  multipartWrites: "on"\n  multipartWriteCohort: "uid:fixture"\n' > "$multipart_values"
-multipart_release="$(render "${declared[@]}" --set intake.multipartWriteCohortSecret=false -f "$multipart_values")"
+multipart_release="$(render "${declared[@]}" --set-string intake.multipartWriteCohortConfigMap= -f "$multipart_values")"
 rm -f "$multipart_values"
 [[ "$multipart_release" == *'{name: CONVERSATIONS_V3_MULTIPART_WRITES, value: "on"}'* &&
    "$multipart_release" == *'{name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, value: "uid:fixture"}'* ]] ||
@@ -174,12 +174,13 @@ if render "${intake[@]}" --set-string intake.multipartWrites=on >/dev/null 2>&1 
   echo 'intake accepted a multipart switch without a cohort or a value the chart does not allow' >&2; exit 1
 fi
 
-# A cohort of user IDs comes from the runtime secret. The pod starts without the key and then admits nobody.
-cohort_secret="$(render "${intake[@]}" --set-string intake.multipartWrites=on --set intake.multipartWriteCohortSecret=true)"
-[[ "$(grep -A5 'name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT' <<<"$cohort_secret" | tr -s ' \n' ' ')" == \
-   *'secretKeyRef: name: prod-omi-workerd-runtime key: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT optional: true'* ]] ||
-  { echo 'the multipart cohort did not come from the runtime secret' >&2; exit 1; }
-if render "${intake[@]}" --set intake.multipartWriteCohortSecret=true --set-string intake.multipartWriteCohort=all >/dev/null 2>&1; then
+# A cohort of user IDs comes from a ConfigMap that no install writes. The pod starts without it and then admits nobody.
+[[ "$intake_render" != *'kind: ConfigMap'* ]] || { echo 'an install would write the cohort ConfigMap' >&2; exit 1; }
+cohort_map="$(render "${intake[@]}" --set-string intake.multipartWrites=on --set-string intake.multipartWriteCohortConfigMap=prod-omi-workerd-parts-list)"
+[[ "$(grep -A5 'name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT' <<<"$cohort_map" | tr -s ' \n' ' ')" == \
+   *'configMapKeyRef: name: "prod-omi-workerd-parts-list" key: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT optional: true'* ]] ||
+  { echo 'the multipart cohort did not come from its ConfigMap' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.multipartWriteCohortConfigMap=fixture --set-string intake.multipartWriteCohort=all >/dev/null 2>&1; then
   echo 'intake accepted two multipart cohorts' >&2; exit 1
 fi
 
@@ -257,9 +258,9 @@ claims_ok '[]' "$saver_env" && claims_ok "$saver_env" '[]' ||
 multipart_env='[{"name":"CONVERSATIONS_V3_MULTIPART_WRITES","value":"on"},{"name":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","value":"uid:fixture"}]'
 claims_ok '[]' "$multipart_env" && claims_ok "$multipart_env" '[]' ||
   { echo 'claims preflight refused the multipart transcript switch' >&2; exit 1; }
-multipart_secret="${multipart_env/'"value":"uid:fixture"'/'"valueFrom":{"secretKeyRef":{"name":"prod-omi-workerd-runtime","key":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","optional":true}}'}"
-[[ "$multipart_secret" == *secretKeyRef* ]] && claims_ok '[]' "$multipart_secret" && claims_ok "$multipart_secret" '[]' ||
-  { echo 'claims preflight refused the multipart cohort secret' >&2; exit 1; }
+multipart_map="${multipart_env/'"value":"uid:fixture"'/'"valueFrom":{"configMapKeyRef":{"name":"prod-omi-workerd-parts-list","key":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","optional":true}}'}"
+[[ "$multipart_map" == *configMapKeyRef* ]] && claims_ok '[]' "$multipart_map" && claims_ok "$multipart_map" '[]' ||
+  { echo 'claims preflight refused the multipart cohort ConfigMap' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"GO_BATCH_UNLISTED","value":"3"}]' ||
   { echo 'claims preflight admitted an unlisted env change' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"SHUTDOWN_SECONDS","value":"9"}]' ||
