@@ -1,3 +1,5 @@
+// Owns the free-space check for phone recording: before it starts, and while it runs.
+// A recording never starts without room to save it, and one under way stops before the phone is full.
 part of 'capture_controller.dart';
 
 /// The microphone has not opened. Unknown space is reported separately.
