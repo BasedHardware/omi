@@ -50,7 +50,7 @@ from utils.batch_pipeline.backlog_release_checks import (
     same_device,
 )
 from utils.batch_pipeline.contracts import MAX_CAPTURE_DURATION_SECONDS
-from utils.batch_pipeline.provider_stt import ProviderSttStore
+from utils.batch_pipeline.provider_stt import ABANDON_SECONDS, ProviderSttStore
 from utils.batch_pipeline.provider_stt_admission import (
     ELIGIBILITY_SOURCE_FIELD,
     ELIGIBILITY_SOURCE_REDRIVE,
@@ -74,6 +74,8 @@ RETRY_SECONDS = 900.0
 HOLD_SECONDS = 3600.0
 # A day of whole walks, RETRY_SECONDS apart. Only a finished walk counts: a failed pass or a stopped reconciler doesn't.
 WALKS = 96
+# Until the clamp was live, a file whose time the phone had only guessed was not marked as such. 1 Dec 2026, 00:00 UTC.
+GUESSES_MARKED_SINCE = 1796083200.0
 # Other units of this owner in the time of one unit. A full page cannot show that its sound is not in one of them.
 NEIGHBOURS = 1_000
 # Units in these states give their sound no words.
@@ -111,6 +113,8 @@ def _undated(job: dict) -> bool:
         return False
     # A row from before that field. Intake names a unit's anchor after the time in the file, so the name of the stored
     # time is the same only if that is the time in the file.
+    if (job.get('enqueued_at') or 0.0) < GUESSES_MARKED_SINCE:
+        return True
     source, device = binding.get('source', 'omi'), binding.get('client_device_id')
     named = chunk_identity(job['owner_id'], source, device, binding.get('is_locked', False), job['capture_at'])
     return job.get('conversation_id') != named
@@ -119,6 +123,12 @@ def _undated(job: dict) -> bool:
 def _call_under_way(job: dict) -> bool:
     intent = job.get('provider_intent') or {}
     return bool(intent.get('token')) and intent.get('settled_at') is None
+
+
+def _call_awaited(job: dict, now: float) -> bool:
+    """Whether the vendor stage still waits for the call. Later it gives the call up and sends the sound again."""
+    intent = job.get('provider_intent') or {}
+    return _call_under_way(job) and now - (intent.get('sent_at') or intent['started_at']) <= ABANDON_SECONDS
 
 
 def _merges_here(owner: dict, job: dict) -> bool:
@@ -315,7 +325,7 @@ class OwnerRestart:
         if restarts.legal_hold(self.client, mark.uid, tx):
             raise LegalHold
         self.fence.checked(tx, segment_id)
-        if refusal == 'undated' and job['state'] != CLOSED and _call_under_way(job):
+        if refusal == 'undated' and job['state'] != CLOSED and _call_awaited(job, now):
             refusal = None  # The call is paid for and brings its words with or without this pass.
         if tx.get('results', segment_id):
             refusal = refusal or 'recorded'
@@ -344,7 +354,7 @@ class OwnerRestart:
 
     def _to_vendor(self, tx: Any, job: dict, now: float, wake: list[str]) -> None:
         if job['state'] == CLOSED:
-            # A call that was under way is settled by its own token first, so it is never paid twice.
+            # A call without an outcome is settled by its own token first, or given up as after any other interruption.
             job.update(state='provider_running' if _call_under_way(job) else PENDING, merge_pending=True)
         if job['state'] == PENDING:
             job[ELIGIBLE_AT_FIELD], job[ELIGIBILITY_SOURCE_FIELD] = now, ELIGIBILITY_SOURCE_REDRIVE

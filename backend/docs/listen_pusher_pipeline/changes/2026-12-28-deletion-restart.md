@@ -12,7 +12,7 @@ the vendor units whose wake rows it had closed. The rules are in the
   now. A vendor call that was under way when the fence ended a unit is settled by its own token first.
 - A unit stays closed when nothing says when it was recorded: neither a deletion by hand nor a second text can be
   ruled out for it. A row from before `capture_clock_reset` can prove its time by its anchor. Only a vendor call that
-  is still under way goes on without that.
+  its stage still waits for goes on without that.
 
 There is no flag, new index or migration. Rolling back stops new restarts and leaves the marks, which only this code
 reads. Tests: `tests/integration/test_deletion_restart_emulator.py`, `tests/unit/test_batch_pipeline_recovery_fence.py`

@@ -355,16 +355,19 @@ def test_a_unit_that_does_not_say_when_it_was_recorded_stays_closed(account):
 
 
 def test_a_row_from_before_the_clock_field_proves_its_time_by_its_anchor(account):
-    recorded, reset, named = units = [account.admit(600.0 * index) for index in range(1, 4)]
+    recorded, reset, named, guessed = units = [account.admit(600.0 * index) for index in range(1, 5)]
     account.stop(*units)
     anchor = lambda at: chunk_identity(account.uid, 'omi', 'pendant', False, at)
     old = {'capture_clock_reset': DELETE_FIELD}
     account.change(recorded, conversation_id=anchor(account.job(recorded)['capture_at']), **old)
     account.change(reset, conversation_id=anchor(788918400.0), **old)
     account.change(named, conversation_id='talk', **old)
+    # The phone's own guess of the time stood in the file name, and intake did not say so yet.
+    before = deletion_restart.GUESSES_MARKED_SINCE - 1
+    account.change(guessed, conversation_id=anchor(account.job(guessed)['capture_at']), enqueued_at=before, **old)
     account.take_back()
-    assert account.run() == {'restarted': 1, 'undated': 2}
-    assert [account.job(unit)['state'] for unit in units] == ['retry', 'privacy_blocked', 'privacy_blocked']
+    assert account.run() == {'restarted': 1, 'undated': 3}
+    assert [account.job(unit)['state'] for unit in units] == ['retry', *['privacy_blocked'] * 3]
     # A recording's own pieces never got their time from the server.
     assert not deletion_restart._undated({'projection_binding': {'native_record': True}})
 
@@ -546,6 +549,20 @@ def test_a_call_under_way_during_a_short_deletion_still_brings_its_words(account
     assert account.run() == {'restarted': 1}
     assert account.row(unit)['state'] == 'open'
     assert vendor.settle(unit, 'call', time.time(), 'gs://synthetic/result', audio_seconds=30.0) == 'settled'
+
+
+@pytest.mark.parametrize('sent, outcome', [(None, 'undated'), (60.0, 'restarted')], ids=['given-up', 'just-sent'])
+def test_an_undated_unit_goes_on_only_while_its_call_is_awaited(account, sent, outcome):
+    unit = account.admit(3600.0, vendor=True, trust='untrusted')
+    assert ProviderSttStore(account.store).start(unit, 'call', time.time() - 1000, 'modulate')
+    if sent is not None:
+        account.change(unit, **{'provider_intent.sent_at': time.time() - sent})
+    account.request()
+    account.outbox.sweep(now=time.time())
+    account.take_back()
+    assert account.run() == {outcome: 1}
+    assert account.row(unit)['state'] == ('closed' if outcome == 'undated' else 'open')
+    assert account.job(unit)['merge_pending'] is (outcome == 'restarted')
 
 
 def test_a_call_under_way_does_not_bring_back_what_may_not_go_on(account):
