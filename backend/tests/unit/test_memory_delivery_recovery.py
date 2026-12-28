@@ -187,3 +187,37 @@ def test_a_lost_acknowledgement_keeps_the_entry(db, calls, monkeypatch):
     row = db.document(_event_path("evt-1")).get().to_dict()
     assert lost and row["status"] == "delivered" and not row["repair_required"]
     assert calls == ["delete", "upsert"]
+
+
+@pytest.mark.parametrize("row_deleted, reason", [(True, "release_failed"), (False, "slow_rpc")])
+@pytest.mark.parametrize("removed", [True, False])
+def test_a_slow_call_after_the_send_still_cleans_up(db, monkeypatch, row_deleted, reason, removed):
+    begin, clock, calls = db._firestore_api.begin_transaction, [0], []
+
+    def upsert(doc):
+        calls.append("upsert")
+        db.document(_item_path("mem-1")).delete()
+        if row_deleted:
+            db.document(_event_path("evt-1")).delete()
+
+    def delete(where):
+        if "upsert" in calls and not removed:
+            raise ServiceUnavailable("busy")
+        calls.append("delete")
+
+    def slow_once(*args, **kwargs):
+        if calls == ["delete", "upsert"] and not clock[0]:
+            clock[0] = 3
+        return begin(*args, **kwargs)
+
+    docs = SimpleNamespace(delete=delete, upsert=upsert)
+    collections = {keyword.memories_collection_name(): SimpleNamespace(documents=docs)}
+    monkeypatch.setattr(keyword, "_typesense_search_client", lambda: SimpleNamespace(collections=collections))
+    monkeypatch.setattr(db._firestore_api, "begin_transaction", slow_once)
+    monkeypatch.setattr(job, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda _: None))
+    with pytest.raises(job.Stop) as error:
+        job.Run(db).page(True)
+    assert clock == [3]
+    assert calls == ["delete", "upsert"] + ["delete"] * removed
+    counts = {} if removed else {"unconfirmed_cleanup": 1}
+    assert job.stopped(error.value) == dict(stopped=reason, page_counts=counts)

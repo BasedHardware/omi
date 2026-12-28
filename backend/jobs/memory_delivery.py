@@ -644,6 +644,9 @@ class Run:
         except Exception:
             # A timeout may also have applied. Never clear the repair bit
             # based on the response to a compensating delete alone.
+            # A slow call still stops the run, but never blocks the clean-up.
+            slow = self.meter.slow
+            self.meter.slow = False
             if sent:
                 pending = None
                 try:
@@ -653,7 +656,7 @@ class Run:
                     self.counts["unconfirmed_cleanup"] += 1
             # Keep a read and a write in reserve for releasing a clipped row.
             self.meter.remaining.update(reads=1, writes=1)
-            slow = self.meter.slow
+            slow |= self.meter.slow
             self.meter.slow = False
             try:
                 self.atomic(check, "retry")
@@ -779,8 +782,21 @@ class Run:
             result = self.atomic(self.checkpoint, size, page)
             self.starting = False
             return result, (len(page) < size and not self.ranges) or bool(self.counts["failed"])
+        except BaseException as exc:
+            # The checkpoint did not run, so these totals are saved nowhere else.
+            setattr(exc, "page_counts", dict(self.counts))
+            raise
         finally:
             self.client._firestore_api_internal = self.meter.api
+
+
+def stopped(exc):
+    reason = (
+        str(exc)
+        if isinstance(exc, Stop)
+        else "interrupted" if isinstance(exc, KeyboardInterrupt) else "database_or_configuration"
+    )
+    return dict(stopped=reason, page_counts=getattr(exc, "page_counts", {}))
 
 
 def main():
@@ -821,10 +837,5 @@ if __name__ == "__main__":
     try:
         main()
     except (Exception, KeyboardInterrupt) as exc:
-        reason = (
-            str(exc)
-            if isinstance(exc, Stop)
-            else "interrupted" if isinstance(exc, KeyboardInterrupt) else "database_or_configuration"
-        )
-        print(json.dumps(dict(stopped=reason)))
+        print(json.dumps(stopped(exc)))
         raise SystemExit(1) from None
