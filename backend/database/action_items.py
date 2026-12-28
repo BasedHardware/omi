@@ -663,7 +663,15 @@ def _probe_legacy_completion_rows(
 
 
 def _harvest_legacy_docs(
-    base_query_fn, budget, need, seen, active, can_probe_legacy, probe_query_fn=None, preserve_missing_owner=False
+    base_query_fn,
+    budget,
+    need,
+    seen,
+    active,
+    can_probe_legacy,
+    probe_query_fn=None,
+    preserve_missing_owner=False,
+    extra_fields=(),
 ):
     should_scan_legacy = True
     total_docs = 0
@@ -708,7 +716,11 @@ def _harvest_legacy_docs(
         legacy_scan = min(_ACTION_ITEMS_LIST_HARD_MAX, max(need * 8, 128))
         with read_component(ReadComponent.LEGACY):
             raw_legacy, docs = _stream_action_items_bounded(
-                base_query_fn(), max_docs=legacy_scan, budget=budget, preserve_missing_owner=preserve_missing_owner
+                base_query_fn(),
+                max_docs=legacy_scan,
+                budget=budget,
+                extra_fields=extra_fields,
+                preserve_missing_owner=preserve_missing_owner,
             )
         total_docs += docs
         for item in raw_legacy:
@@ -849,6 +861,7 @@ def get_action_items(
                 # >32 deleted rows saturate the first prefix. Keep that path.
                 unfiltered or (probe_filtered_legacy and active_bucket_exhausted),
                 preserve_missing_owner=preserve_missing_owner,
+                extra_fields=extra_fields,
                 probe_query_fn=_owner_query if probe_filtered_legacy and not unfiltered else None,
             )
             total_docs += docs_billed

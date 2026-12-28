@@ -1,5 +1,6 @@
 """Task lists check the same sources as the single read, over real Firestore projections; loopback only."""
 
+from datetime import date, datetime, timedelta, timezone
 import os
 from unittest.mock import Mock
 from urllib.parse import urlparse
@@ -16,12 +17,14 @@ from database import _client
 from routers import action_items, candidates, developer
 from testing.hermetic_network import block_local_redis, block_outbound_network
 from utils.mcp_server.handlers import action_items as mcp
+from utils.open_loops import daily
 from utils.retrieval.tool_services import action_items as service
 from utils.retrieval.tools import action_item_tools as tools
 from utils.task_intelligence import candidate_service
 
 HEADERS = {'X-Account-Generation': '3'}
 TEXT = 'Pay the plumber'
+NOW = datetime(2026, 12, 1, tzinfo=timezone.utc)
 
 
 @pytest.fixture
@@ -88,6 +91,7 @@ def shown(client, uid, task_id):
         'mcp changes': task_id in tool({'updated_since': '2020-01-01T00:00:00Z'}),
         'mcp search': bool(mcp.search_action_items(uid, {'query': 'plumber'})['action_items']),
         'service': TEXT in service.get_action_items_text(uid),
+        'daily': task_id in [row['task_id'] for row in daily.open_tasks_view(uid, date.today(), None)],
         'chat': TEXT in tools.get_action_items_tool.invoke({}, config=config),
     }
 
@@ -111,6 +115,31 @@ def test_lists_and_single_read_agree(person, sources, removed, merge, visible):
     assert client.get(f'/v1/action-items/{task_id}').status_code == (200 if visible else 404)
     seen = shown(client, uid, task_id)
     assert seen == dict.fromkeys(seen, visible)
+
+
+SOURCED = {'description': TEXT, 'created_at': NOW, 'provenance': [{'kind': 'conversation', 'id': 'a'}]}
+
+
+def test_rows_without_a_completed_field_are_checked_too(person):
+    client, user, _ = person
+    user.collection('action_items').document('legacy').set(SOURCED)
+    assert [row['id'] for row in client.get('/v1/action-items').json()['action_items']] == ['legacy']
+    remove(user, 'a')
+    assert client.get('/v1/action-items').json()['action_items'] == []
+
+
+def test_rows_behind_many_removed_ones_are_checked_too(person):
+    client, user, _ = person
+    rows = user.collection('action_items')
+    for index in range(40):
+        rows.document(f'gone-{index}').set(
+            {'description': TEXT, 'completed': False, 'deleted': True, 'due_at': NOW + timedelta(minutes=index)}
+        )
+    rows.document('last').set({**SOURCED, 'completed': False, 'due_at': NOW + timedelta(days=1)})
+    path = '/v1/action-items?limit=1&due_start_date=2026-11-01T00:00:00Z'
+    assert [row['id'] for row in client.get(path).json()['action_items']] == ['last']
+    remove(user, 'a')
+    assert client.get(path).json()['action_items'] == []
 
 
 def test_list_response_stays_lean(person):
