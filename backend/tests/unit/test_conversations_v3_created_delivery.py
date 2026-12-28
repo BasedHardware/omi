@@ -56,7 +56,7 @@ def delivery(strict, monkeypatch):
         'pending_created',
         lambda uid: [
             key[-1] for key, row in strict.rows.items() if key[2] == 'conversations' and row.get('v3_created_pending')
-        ],
+        ][: writers.CREATED_PAGE],
     )
     monkeypatch.setattr(created, 'stored_row', lambda uid, cid: dict(strict.rows[C]))
     monkeypatch.setattr(created, 'visible_cards', lambda _uid, rows, budget: rows)
@@ -821,7 +821,7 @@ async def test_sweep_continues_after_a_page_it_withheld(strict, delivery):
         strict.rows[(*C[:-1], str(i))] = derived(
             v3_created_pending=True, v3_notes_written=True, finished_at=datetime.now(timezone.utc) - timedelta(days=2)
         )
-    strict.rows[(*C[:-1], 'z-recent')] = derived(
+    strict.rows[C] = derived(
         v3_created_pending=True, v3_notes_written=True, finished_at=datetime.now(timezone.utc) - timedelta(minutes=5)
     )
     with delivery_origin('sweep'):
