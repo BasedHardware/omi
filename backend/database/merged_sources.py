@@ -73,6 +73,27 @@ def named_by(row: Mapping[str, Any]) -> list[Any]:
     return [cid for field in NAMES for cid in tombstones.source_list(row.get(field))]
 
 
+def erased_with(uid: str, conversation_id: str) -> list[str]:
+    """The sources that a delete of this conversation has marked. Their list outlives the conversation's row."""
+    marks = _client.db.collection('users').document(uid).collection(TOMBSTONES)
+    query = marks.where(filter=firestore.FieldFilter(ERASED_WITH, '==', conversation_id)).select(['kept_by_merge'])
+    return [mark.id for mark in query.stream() if not (mark.to_dict() or {}).get('kept_by_merge')]
+
+
+def merged_from(uid: str, conversation_id: str) -> list[str]:
+    """What a deleted conversation was merged from, by its deletion record. Empty once the merge's job has expired."""
+    from database.conversation_merge_jobs import COLLECTION
+    from database.conversation_merge_policy import TARGET_JOB
+
+    client = _client.get_firestore_client()
+    job_id = (tombstones.deletion_of(client, uid, conversation_id) or {}).get(TARGET_JOB)
+    if not job_id:
+        return []
+    job = client.collection(COLLECTION).document(job_id).get().to_dict() or {}
+    ours = job.get('uid') == uid and job.get('merge_target_id') == conversation_id
+    return list(job.get('conversation_ids') or []) if ours else []
+
+
 def _open_merge(client: Any, uid: str, source: str, tx: Any) -> bool:
     """Whether a merge of this source can still move it. A finished merge and one that gave up cannot."""
     from database.conversation_merge_jobs import COLLECTION, KIND
