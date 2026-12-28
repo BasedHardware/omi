@@ -2,6 +2,8 @@ import 'package:flutter/widgets.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
 
+export 'package:omi/utils/l10n_agent_screens.g.dart';
+
 /// Extension on BuildContext for convenient access to localized strings.
 ///
 /// Usage:

@@ -16,6 +16,7 @@ import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/providers/messaging_channels_provider.dart';
 import 'package:omi/ui/ui.dart';
 
+import '../../pages/settings/connect_agent/connect_agent_fixture.dart' show FakeAgentBackend;
 import '../../support/surface_render.dart';
 import '../../support/test_browser.dart';
 
@@ -56,7 +57,7 @@ void main() {
         theme: buildOmiTheme(brightness: Brightness.light),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: const [Locale('en')],
-        home: const IntegrationsPage(),
+        home: IntegrationsPage(service: FakeAgentBackend().service()),
       ),
     ));
     for (var i = 0; i < 20; i++) {
@@ -93,7 +94,7 @@ void main() {
       ),
     );
     await writeSurfaceRender(tester, 'integrations-${defaultTargetPlatform.name}');
-    expect(find.text('Task Integrations'), findsOneWidget);
+    expect(find.byKey(const ValueKey('more_apps')), findsOneWidget);
     expect(find.text('Apple Health'), defaultTargetPlatform == TargetPlatform.iOS ? findsOneWidget : findsNothing);
   }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
 

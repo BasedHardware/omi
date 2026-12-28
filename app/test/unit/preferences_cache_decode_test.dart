@@ -79,6 +79,15 @@ void main() {
       expect(prefs.getPersonById('p1')?.name, 'Alex');
     });
 
+    test('signing out forgets who had the pendant button, for that account alone', () async {
+      final prefs = await _prefs({'uid': 'u1', 'leadAgent/v1/keyId/u1': 'k1', 'leadAgent/v1/keyId/u2': 'k2'});
+      prefs.clearUserDisplayCache();
+      expect(prefs.getString('leadAgent/v1/keyId/u1'), isEmpty);
+      expect(prefs.getString('leadAgent/v1/keyId/u2'), 'k2');
+      prefs.clearAccountDisplayData('u2');
+      expect(prefs.getString('leadAgent/v1/keyId/u2'), isEmpty);
+    });
+
     test('cachedConversations', () async {
       final prefs = await _prefs({'uid': 'fixture-owner'});
       prefs.cachedConversations = [_conversation('c1')];

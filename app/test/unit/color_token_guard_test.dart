@@ -51,7 +51,7 @@ const Map<String, int> _ceiling = {
   'lib/pages/settings/apple_health_detail_page.dart': 1,
   'lib/pages/settings/chat_apps/imessage_connect_sheet.dart': 4,
   'lib/pages/settings/daily_summary_detail_page.dart': 3,
-  'lib/pages/settings/integrations_page.dart': 3,
+  'lib/pages/settings/integrations_page.dart': 1,
   'lib/pages/settings/task_integrations_page.dart': 7,
   'lib/pages/settings/usage_page.dart': 7,
   'lib/pages/settings/widgets/plans/plans_hero.dart': 3,
