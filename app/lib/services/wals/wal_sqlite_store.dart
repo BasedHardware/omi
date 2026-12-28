@@ -612,7 +612,7 @@ class WalSqliteStore {
     final (notExcluded, excludeArgs) = _notExcluded(exclude);
     final columns = keys ? 'row_key, payload_json' : 'payload_json';
     final statement = _db.prepare(coldBefore == null
-        ? 'SELECT payload_json FROM wals ORDER BY seq'
+        ? 'SELECT $columns FROM wals ORDER BY seq'
         : 'SELECT $columns FROM wals WHERE resident=0 AND timer_start < ?$notExcluded'
             "${where.isEmpty ? '' : ' AND ($where)'} ORDER BY timer_start DESC, row_key DESC");
     try {
@@ -779,11 +779,14 @@ class WalSqliteStore {
   /// Every row in insertion order, as the JSON index held them.
   List<Map<String, dynamic>> allRows() => _payloads(_db.select('SELECT payload_json FROM wals ORDER BY seq'));
 
-  /// Every row with its key, in [allRows] order.
-  List<(String, Map<String, dynamic>)> allKeyedRows() => [
-        for (final row in _db.select('SELECT row_key, payload_json FROM wals ORDER BY seq'))
-          (row['row_key'] as String, jsonDecode(row['payload_json'] as String) as Map<String, dynamic>),
-      ];
+  /// Visit in [allRows] order. A bad payload aborts the entire projection.
+  void visitKeyedRows(void Function(String, Map<String, dynamic>) visit) {
+    withPayloads((rows) {
+      for (final (key, row) in rows) {
+        visit(key, row);
+      }
+    }, keys: true);
+  }
 
   List<Map<String, dynamic>> byWalId(String walId) =>
       _payloads(_db.select('SELECT payload_json FROM wals WHERE wal_id=?', [walId]));

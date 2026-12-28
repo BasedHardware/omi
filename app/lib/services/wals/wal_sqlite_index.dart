@@ -427,12 +427,13 @@ typedef WalSqliteProjections = ({int generation, List<String> keys, List<WalRowP
 /// Every row's projection, read in one snapshot with the generation it reflects.
 WalSqliteProjections walSqliteProjectionsSync(String path) => withWalSqliteStore(path, (store) {
       return store.snapshot(() {
-        final keyed = store.allKeyedRows();
-        return (
-          generation: store.generation,
-          keys: [for (final (key, _) in keyed) key],
-          rows: [for (final (_, row) in keyed) projectWalSqliteRow(row)],
-        );
+        final keys = <String>[];
+        final rows = <WalRowProjection>[];
+        store.visitKeyedRows((key, row) {
+          keys.add(key);
+          rows.add(projectWalSqliteRow(row));
+        });
+        return (generation: store.generation, keys: keys, rows: rows);
       });
     });
 
