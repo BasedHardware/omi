@@ -1534,7 +1534,7 @@
     "enterLiveSttWebsocket": "Enter your live STT WebSocket endpoint",
     "apiKey": "API key",
     "enterApiKey": "Enter your API key",
-    "storedLocallyNeverShared": "Saved on this phone. Only sent to your transcription provider.",
+    "storedLocallyNeverShared": "Your API key is stored on this phone and sent to your transcription provider.",
     "host": "Host",
     "port": "Port",
     "advanced": "Advanced",
@@ -17103,9 +17103,9 @@
     "@onDeviceWhySummaryOnPhone": {
         "description": "Explanation: summary made on the iPhone"
     },
-    "onDeviceWhyNoSummary": "You keep everything on this phone, so there's no summary.",
+    "onDeviceWhyNoSummary": "Summaries are off for on-device transcripts, so there’s no summary.",
     "@onDeviceWhyNoSummary": {
-        "description": "Explanation: no summary because the user keeps everything local"
+        "description": "Why an on-device transcript has no summary."
     },
     "onDeviceWhyCloudTitle": "Why Omi Cloud wrote this summary",
     "@onDeviceWhyCloudTitle": {
@@ -17127,13 +17127,13 @@
     "@onDeviceRedoHint": {
         "description": "Hint under the Redo with Omi Cloud button"
     },
-    "onDeviceKeepEverything": "Keep everything on this phone",
+    "onDeviceKeepEverything": "Skip summaries for on-device transcripts",
     "@onDeviceKeepEverything": {
-        "description": "Setting: never send anything to the cloud"
+        "description": "Switch to skip summaries for transcripts made on this device."
     },
-    "onDeviceKeepEverythingSubtitle": "Transcripts only, no summaries",
+    "onDeviceKeepEverythingSubtitle": "On-device transcripts get no automatic summary. Omi can still get audio from live transcription and cloud sync, and text when you chat, edit or turn this off.",
     "@onDeviceKeepEverythingSubtitle": {
-        "description": "Subtitle of the keep-everything setting"
+        "description": "What the setting does and when audio or text can still reach Omi. Turning the setting off can send text."
     },
     "onDeviceAfterLiveHours": "When you reach your limit",
     "@onDeviceAfterLiveHours": {
@@ -23035,5 +23035,8 @@
     "syncInvalidFile": "Omi couldn’t upload a file in this format. Contact support for help.",
     "@syncInvalidFile": {
         "description": "Offline recording sync encountered an invalid local file. Trying again cannot change the format."
+    },
+    "@storedLocallyNeverShared": {
+        "description": "Where the transcription API key is stored and sent."
     }
 }

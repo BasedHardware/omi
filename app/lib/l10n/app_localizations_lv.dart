@@ -1543,7 +1543,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Saglabāts šajā tālrunī. Tiek nosūtīts tikai jūsu transkribēšanas pakalpojumu sniedzējam.';
+      'API atslēga tiek glabāta šajā tālrunī un nosūtīta jūsu transkripcijas pakalpojuma sniedzējam.';
 
   @override
   String get host => 'Resursdators';
@@ -14075,7 +14075,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Arī kopsavilkums tika uzrakstīts šajā iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Jūs visu glabājat šajā tālrunī, tāpēc kopsavilkuma nav.';
+  String get onDeviceWhyNoSummary => 'Ierīcē izveidoto atšifrējumu kopsavilkumi ir izslēgti, tāpēc kopsavilkuma nav.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Kāpēc šo kopsavilkumu uzrakstīja Omi Cloud';
@@ -14095,10 +14095,11 @@ class AppLocalizationsLv extends AppLocalizations {
   String get onDeviceRedoHint => 'Pārejiet uz Omi Pro runātāju nošķiršanai un augstākai precizitātei';
 
   @override
-  String get onDeviceKeepEverything => 'Glabāt visu šajā tālrunī';
+  String get onDeviceKeepEverything => 'Izlaist ierīcē izveidoto atšifrējumu kopsavilkumus';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Tikai transkripcijas, bez kopsavilkumiem';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Ierīcē izveidotajiem atšifrējumiem automātiski netiek veidoti kopsavilkumi. Omi joprojām var saņemt audio reāllaika atšifrēšanas un mākoņa sinhronizācijas laikā, bet tekstu var saņemt tērzējot, rediģējot vai pēc šī iestatījuma izslēgšanas.';
 
   @override
   String get onDeviceAfterLiveHours => 'Kad sasniedzat limitu';
