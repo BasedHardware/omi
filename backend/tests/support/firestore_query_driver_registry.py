@@ -229,7 +229,7 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.merged_sources._claim_one': 'f8af3d1628f0d8bf4093a7133742312e8cef7d6b747e83749c338869d181f566',
+    'database.merged_sources._claim_one': '48e460936404f42ac6c091be223adc9c4751f753fb062e40ab31e6ab9ff04530',
     'database.merged_sources.recheck': '60b2d16683b758836fa5b50c3f2f4047a5cdf8fc293bd242c3f9459d79959c66',
     'database.merged_sources.claim': 'f06d37186368b34b923ce20a9b2ae8b682e22121d934f4742eef4293e4dbca31',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
@@ -660,6 +660,8 @@ _add(
         base={'collection': ref_collection('session_audio_purge_jobs'), 'now': T0},
     )
 )
+_add(DriverEntry('database.session_audio_purge_jobs.shared_originals', base={'uid': UID}))
+_add(DriverEntry('database.session_audio_purge_jobs.shared_page', base={'now': T0}))
 # Deletes that still owe their erasure: one single-field ``accepted_at`` range in their queue.
 _add(
     DriverEntry(
@@ -5974,12 +5976,16 @@ for _entry in (
     DriverEntry(
         'database.archive_links.resolve',
         base={'uid': UID, 'cid': 'conv-1'},
-        domains={'tx': [None, ref_transaction()]},
-        neutrals={'edges': (None, 'remembered destinations affect resolution only after the same lookup')},
+        domains={'tx': [None, ref_transaction()], 'manual': [True, False]},
+        neutrals={
+            'charge': _BUDGET,
+            'edges': (None, 'remembered destinations affect resolution only after the same lookup'),
+        },
     ),
     DriverEntry(
         'database.archive_links.manual_target',
         base={'uid': UID, 'cid': 'conv-1', 'tx': ref_transaction()},
+        neutrals={'sure': (True, 'what an unclear answer means, after the same lookup')},
     ),
     DriverEntry(
         'database.conversation_merge_jobs.merged_away',
@@ -5996,6 +6002,7 @@ for _entry in (
     DriverEntry(
         'database.merged_sources.listed_by_a_living',
         base={'uid': UID, 'source': 'conv-1', 'besides': 'conv-2'},
+        neutrals={'charge': _BUDGET},
         domains={
             'tx': [None, ref_transaction()],
             'lists': [merged_sources.LISTS, merged_sources.NAMES],
