@@ -17,8 +17,8 @@ from utils.app_integrations import ExternalIntegrationFanoutError, trigger_exter
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.media_disclosure import visible_cards
 from utils.conversations.outgoing import read_budget, stored_row
-from utils.conversations.v3 import metrics, pass_budget, policy
-from utils.conversations.v3.triggers import enqueue
+from utils.conversations.v3 import metrics, pass_budget
+from utils.conversations.v3.triggers import created_after_id, enqueue
 from utils.executors import db_executor, run_blocking
 
 logger = logging.getLogger(__name__)
@@ -33,7 +33,7 @@ def idempotency_key(cid):
 async def deliver(uid):
     """Deliver every owed conversation-created fanout for one owner; returns the count delivered."""
     pass_budget.checkpoint()
-    ids = await run_blocking(db_executor, writers.pending_created, uid)
+    ids, cursor = await run_blocking(db_executor, writers.pending_created, uid, after=created_after_id.get())
     delivered, retry = 0, False
     for cid in ids:
         pass_budget.checkpoint()
@@ -52,7 +52,7 @@ async def deliver(uid):
                 continue
             # An app is sent what it can read with its key. A failed check is retried like a failed send.
             check = functools.partial(visible_cards, uid, [data], budget=read_budget())
-            cards = await run_blocking(db_executor, check) if policy.created_eligible(data) else []
+            cards = await run_blocking(db_executor, check) if writers.created_state(data) == 'send' else []
             if not cards:
                 # Re-checked on the payload actually sent: a row that turned private, hidden, locked or
                 # deleted after the claim must never reach an external integration.
@@ -68,11 +68,11 @@ async def deliver(uid):
                 idempotency_key=idempotency_key(cid),
                 require_delivery=True,
                 last_delivery_attempt=attempt >= writers.CREATED_MAX_ATTEMPTS,
-                still_owed=lambda row: python_owns_finalization(row) and policy.created_eligible(row),
+                still_owed=lambda row: python_owns_finalization(row) and writers.created_state(row) == 'send',
                 on_refused=lambda: refused.append(cid),
             )
             if refused:
-                # It changed while a send waited. Dropped, not delivered: it may qualify again later.
+                # Settlement rechecks whether the refusal was a temporary pause.
                 await run_blocking(
                     db_executor, writers.finish_created, uid, cid, attempt, delivered=False, dropped=True
                 )
@@ -94,10 +94,17 @@ async def deliver(uid):
         final = attempt >= writers.CREATED_MAX_ATTEMPTS
         metrics.CREATED_DELIVERIES.labels('final_attempt' if final else 'delivered').inc()
         delivered += 1
-    if len(ids) >= writers.CREATED_PAGE:
-        # A full page may hide more owed rows; continue them on a later owner wake.
-        retry = True
-    if retry:
+    if cursor:
+        # Resume beyond this page. A failed delivery on it still needs its own retry from the front.
+        await run_blocking(
+            db_executor,
+            enqueue,
+            uid,
+            source='created_retry',
+            at=datetime.now(timezone.utc) + RETRY,
+            created_after=cursor,
+        )
+    if retry or (not cursor and len(ids) == writers.CREATED_PAGE):
         # No cross-owner sweep owns this marker, so a wake that cannot be scheduled fails the current
         # task: Cloud Tasks retries it instead of the obligation waiting for the owner's next capture.
         await run_blocking(db_executor, enqueue, uid, source='created_retry', at=datetime.now(timezone.utc) + RETRY)

@@ -381,7 +381,7 @@ async def test_reconcile_route_uses_real_processing_persistence_outcome(processi
         monkeypatch.setattr(db.pipeline_ledger, 'record_summary', lambda *a, **kw: None)
         monkeypatch.setattr(db, 'invalidate_people_stats_cache', lambda *_: None)
     monkeypatch.setattr(v3, 'backoff_state', lambda *_: (None, None))
-    monkeypatch.setattr(v3, 'load', lambda _uid, *, lease_token: ({}, {}, []))
+    monkeypatch.setattr(v3, 'load', lambda _uid, *, lease_token, settle_now=None: ({}, {}, []))
     monkeypatch.setattr(service.context, 'outline_sources', lambda *_: ({}, [], []))
     monkeypatch.setattr(service, '_commit', lambda *a, **kw: set())
     original_pending_processing = service.pending_processing
@@ -437,9 +437,9 @@ async def test_reconcile_route_uses_real_processing_persistence_outcome(processi
         if outcome == 'transient':
             assert after_row['v3_process_retry_after'] > datetime.now(timezone.utc)
         enqueued = []
-        monkeypatch.setattr(service, 'enqueue', enqueued.append)
+        monkeypatch.setattr(service, 'enqueue', lambda uid, *, source: enqueued.append((uid, source)))
         await service.sweep()
-        assert user.id not in enqueued
+        assert all(uid != user.id for uid, _ in enqueued)
         if outcome == 'transient':
             token = leases.acquire(user.id, 'summary-capture')
             assert token is not None
@@ -447,7 +447,7 @@ async def test_reconcile_route_uses_real_processing_persistence_outcome(processi
             leases.release(user.id, 'summary-capture', token)
             coll.document(row['id']).update({'v3_process_retry_after': now - timedelta(seconds=1)})
             await service.sweep()
-            assert enqueued == [user.id]
+            assert enqueued == [(user.id, 'sweep')]
     assert counter._value.get() == before + (outcome == 'stale_revision')
     assert skipped._value.get() == skipped_before + (outcome in {'deleted', 'capture_group'})
     assert not leases.held(user.id, 'summary-capture')
@@ -508,3 +508,106 @@ def test_pending_processing_pages_past_cooldown_within_read_budget(processing_st
         assert due == []
         assert len(reads) == service.PROCESSING_SCAN_MAX_PAGES * v3.LIMIT
     assert len(reads) == len(set(reads))
+
+
+def test_created_pause_discovery_skips_a_full_page_and_finds_the_next_card(owner):
+    client, user, coll = owner
+    owed = {
+        'v3_derived': True,
+        'status': 'completed',
+        'v3_notes_written': True,
+        'v3_created_pending': True,
+        'finished_at': datetime.now(timezone.utc),
+    }
+    pauses = [{'home_hidden': True}, {'hidden': True}, {'status': 'processing'}]
+    for i in range(writers.CREATED_PAGE):
+        coll.document(f'a{i:03}').set({**owed, **pauses[i % len(pauses)]})
+    coll.document('z').set(owed)
+
+    assert writers.pending_created(user.id, firestore_client=client) == (['z'], None)
+    coll.document('z').update({'v3_created_pending': False})
+    assert writers.pending_created(user.id, firestore_client=client) == ([], None)
+    coll.document('a001').update({'hidden': False})
+    assert writers.pending_created(user.id, firestore_client=client) == (['a001'], None)
+
+
+@pytest.mark.asyncio
+async def test_created_scan_continues_after_four_pages_then_stops(owner, monkeypatch):
+    client, user, coll = owner
+    now = datetime.now(timezone.utc)
+    owed = dict(v3_derived=True, v3_notes_written=True, status='completed', v3_created_pending=True, finished_at=now)
+    bound = 4 * writers.CREATED_PAGE
+    batch = client.batch()
+    for i in range(bound + 1):
+        batch.set(coll.document(f'a{i:03}'), {**owed, 'home_hidden': True})
+    batch.set(coll.document('z'), owed)
+    batch.commit()
+    reads, tasks = [], []
+    query_type = type(coll.limit(1))
+    stream = query_type.stream
+
+    def track(query, *args, **kwargs):
+        for snapshot in stream(query, *args, **kwargs):
+            reads.append(snapshot.id)
+            yield snapshot
+
+    monkeypatch.setattr(query_type, 'stream', track)
+    monkeypatch.setattr(v3, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(route.triggers, 'task_base', lambda: 'https://tasks.example')
+    monkeypatch.setattr(
+        route.triggers, 'enqueue_named_task', lambda q, url, name, body, **kw: tasks.append((name, body))
+    )
+    monkeypatch.setattr(created, 'stored_row', lambda uid, cid: coll.document(cid).get().to_dict())
+    monkeypatch.setattr(created, 'visible_cards', lambda uid, cards, **kw: cards)
+    monkeypatch.setattr(created, 'deserialize_conversation', lambda data: data['id'])
+    send = AsyncMock()
+    monkeypatch.setattr(created, 'trigger_external_integrations', send)
+
+    assert await created.deliver(user.id) == 0
+    assert len(reads) == bound and len(set(reads)) == bound
+    [(name, body)] = tasks
+    assert body['created_after'] == reads[-1] and reads[-1] not in name
+    tasks.clear()
+
+    async def reconcile(uid, **kw):
+        assert await created.deliver(uid) == 1
+        return 'committed'
+
+    monkeypatch.setattr(service, 'reconcile', reconcile)
+    await route._builder_task(route.ReconcileRequest(**body))
+    assert reads[bound:] == [f'a{bound:03}', 'z']
+    assert not tasks
+    send.assert_awaited_once()
+    assert send.await_args.args == (user.id, 'z')
+    assert not coll.document('z').get().get('v3_created_pending')
+    # An unrelated wake must start over, even in the same worker.
+    coll.document('a000').update({'home_hidden': False})
+    assert await created.deliver(user.id) == 1
+    assert send.await_args.args == (user.id, 'a000')
+
+
+@pytest.mark.asyncio
+async def test_created_expired_pause_is_discovered_and_retired(owner, monkeypatch):
+    client, user, coll = owner
+    monkeypatch.setattr(v3, 'get_firestore_client', lambda: client)
+    fetch = AsyncMock()
+    send = AsyncMock()
+    monkeypatch.setattr(created, 'stored_row', fetch)
+    monkeypatch.setattr(created, 'trigger_external_integrations', send)
+    ref = coll.document('expired')
+    ref.set(
+        dict(
+            v3_derived=True,
+            v3_notes_written=True,
+            status='completed',
+            v3_created_pending=True,
+            home_hidden=True,
+            finished_at=datetime.now(timezone.utc) - timedelta(days=8),
+        )
+    )
+    assert await created.deliver(user.id) == 0
+    assert not ref.get().get('v3_created_pending')
+    ref.update({'home_hidden': False})
+    assert await created.deliver(user.id) == 0
+    fetch.assert_not_called()
+    send.assert_not_called()

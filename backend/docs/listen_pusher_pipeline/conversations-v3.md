@@ -354,6 +354,8 @@ contention, expiry, or retry deadlines; confirmed processing fences use `persist
 defaults to on; `off` on backend-sync restores the prior HTTP error mapping. See the [reconcile retry change
 note](./changes/2026-11-25-v3-reconcile-retry-contract.md).
 
+Reconcile resumes after [`created_after`](./changes/2026-12-28-created-scan.md) when supplied.
+
 An explicit detail open that finds the builder lease busy can queue a scoped outline recovery with `stage: outline_open` and the target
 conversation's `cid`. It answers 409 `locked` while the lease is held. See the [outline recovery
 follow-up](./changes/2026-12-10-v3-outline-recovery-retry.md). Its deliveries use `name_class="outline_open"` in the [delivery

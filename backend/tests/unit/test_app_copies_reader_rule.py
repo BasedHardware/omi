@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import nullcontext
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -12,7 +13,7 @@ from database import conversations as conversations_db
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.transcript_pointer import MultipartPointerReadExpired
 from models.finalization_owner import ENGINE_FIELD
-from tests.unit.test_recording_reader_visibility import UID, store  # noqa: F401
+from tests.unit.test_recording_reader_visibility import AT, UID, store  # noqa: F401
 from tests.unit.test_share_email_reader_rule import CUT, UNCUT, _said, cards, unreadable  # noqa: F401
 from utils import apps
 from utils.conversations import outgoing
@@ -24,6 +25,12 @@ from utils.conversations.v3 import created
 
 @pytest.fixture
 def deliver(cards, store, monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return AT
+
+    monkeypatch.setattr(created.writers, 'datetime', Clock)
     state = SimpleNamespace(sent=[], finished=[], wakes=[], meanwhile=lambda: None)
 
     async def trigger(uid, conversation, *, still_owed, on_refused, **_):
@@ -36,7 +43,7 @@ def deliver(cards, store, monkeypatch):
     def run(cid, meanwhile=lambda: None):
         state.meanwhile = meanwhile
         store._rows[cid].update(v3_notes_written=True)
-        monkeypatch.setattr(created.writers, 'pending_created', lambda uid: [cid])
+        monkeypatch.setattr(created.writers, 'pending_created', lambda uid, after: ([cid], None))
         asyncio.run(created.deliver(UID))
         return state
 
@@ -64,6 +71,11 @@ def test_a_deleted_conversation_is_not_sent_and_no_longer_owed(deliver):
     'change',
     [
         {'home_hidden': True},
+        {'hidden': True},
+        {'finished_at': AT - timedelta(days=8)},
+        {'data_protection_level': 'private'},
+        {'is_locked': True},
+        {'deleted': True},
         {'v3_process_failed': True},
         {ENGINE_FIELD: 'go'},
         {'v3_recording_ids': ['whole-source', 'lost']},

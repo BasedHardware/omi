@@ -26,6 +26,7 @@ C = ('users', 'synthetic', 'conversations', 'c')
 def derived(**updates):
     return {
         'id': 'c',
+        'finished_at': datetime.now(timezone.utc),
         'v3_derived': True,
         'status': 'completed',
         'home_hidden': False,
@@ -54,9 +55,14 @@ def delivery(strict, monkeypatch):
     monkeypatch.setattr(
         writers,
         'pending_created',
-        lambda uid: [
-            key[-1] for key, row in strict.rows.items() if key[2] == 'conversations' and row.get('v3_created_pending')
-        ],
+        lambda uid, after: (
+            [
+                key[-1]
+                for key, row in strict.rows.items()
+                if key[2] == 'conversations' and row.get('v3_created_pending')
+            ],
+            None,
+        ),
     )
     monkeypatch.setattr(created, 'stored_row', lambda uid, cid: dict(strict.rows[C]))
     monkeypatch.setattr(created, 'visible_cards', lambda _uid, rows, budget: rows)
@@ -329,12 +335,12 @@ def test_discovery_skips_parked_deliveries_without_hiding_python_work(monkeypatc
     query.start_after.return_value.limit.return_value.stream.return_value = [python]
     monkeypatch.setattr(store, 'user_conversations', lambda *_: collection)
 
-    assert writers.pending_created('synthetic', firestore_client=object()) == ['c']
+    assert writers.pending_created('synthetic', firestore_client=object()) == (['c'], None)
     query.start_after.assert_called_once_with(go)
 
     query.reset_mock()
     query.limit.return_value.stream.return_value = [python]
-    assert writers.pending_created('synthetic', firestore_client=object()) == ['c']
+    assert writers.pending_created('synthetic', firestore_client=object()) == (['c'], None)
     query.limit.return_value.stream.assert_called_once()
     query.start_after.assert_not_called()
 
@@ -578,7 +584,7 @@ def test_unavailable_row_still_raises(monkeypatch):
 async def test_a_full_page_schedules_a_continuation_for_the_rest(strict, delivery, monkeypatch):
     strict.rows[C] = derived()
     settle(strict)
-    monkeypatch.setattr(writers, 'pending_created', lambda uid: ['c'] + [f'gone-{n}' for n in range(7)])
+    monkeypatch.setattr(writers, 'pending_created', lambda uid, after: (['c'] + [f'gone-{n}' for n in range(7)], None))
     assert await created.deliver('synthetic') == 1
     assert len(delivery.wakes) == 1
 
@@ -813,3 +819,82 @@ def test_worker_that_read_before_repair_cannot_begin_even_on_retry(strict):
     strict.rows[C] = dict(row, v3_quiet_repair=True)
     token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
     assert not writers.begin_processing('synthetic', row, token, force=True, firestore_client=strict)
+
+
+@pytest.mark.parametrize('pause', [{'home_hidden': True}, {'hidden': True}, {'status': 'processing'}])
+@pytest.mark.asyncio
+async def test_created_pause_between_discovery_and_claim_keeps_the_same_obligation(strict, delivery, pause):
+    original = derived(v3_notes_written=True, v3_created_pending=True, v3_created_attempts=2, **pause)
+    strict.rows[C] = dict(original)
+    # The delivery fixture bypasses discovery, as if the pause arrived after the query.
+    assert await created.deliver('synthetic') == 0
+    assert strict.rows[C] == original
+    assert not delivery.sent and not delivery.wakes
+
+    strict.rows[C].update(home_hidden=False, hidden=False, status='completed')
+    assert await created.deliver('synthetic') == 1
+    assert await created.deliver('synthetic') == 0
+    assert len(delivery.sent) == 1 and not delivery.wakes
+    assert strict.rows[C]['v3_created_attempts'] == 3
+
+
+def test_created_pause_does_not_keep_a_retired_obligation(strict):
+    strict.rows[C] = derived(v3_notes_written=True, v3_created_pending=True, deleted=True, home_hidden=True)
+    assert writers.claim_created('synthetic', 'c', firestore_client=strict) is None
+    assert strict.rows[C]['v3_created_pending'] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change', [{'deleted': True}, {'is_locked': True}, {'data_protection_level': 'private'}])
+async def test_created_permanent_refusal_during_pause_retires_delivery(strict, delivery, change):
+    row = strict.rows[C] = derived(
+        v3_notes_written=True, v3_created_pending=True, home_hidden=True, finished_at=datetime.now(timezone.utc)
+    )
+    assert await created.deliver('synthetic') == 0
+    assert strict.rows[C]['v3_created_pending']
+    row.update(change)
+    assert await created.deliver('synthetic') == 0
+    assert not strict.rows[C]['v3_created_pending']
+    strict.rows[C].update(home_hidden=False, deleted=False, is_locked=False, data_protection_level='standard')
+    assert await created.deliver('synthetic') == 0
+    assert not delivery.sent and not delivery.wakes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('still_hidden', [True, False])
+async def test_created_pause_expires_from_finish_even_when_visible_again(strict, delivery, still_hidden):
+    now = datetime.now(timezone.utc)
+    strict.rows[C] = derived(
+        v3_notes_written=True, v3_created_pending=True, home_hidden=True, finished_at=now - timedelta(days=6)
+    )
+    assert await created.deliver('synthetic') == 0
+    assert strict.rows[C]['v3_created_pending']
+    strict.rows[C].update(home_hidden=still_hidden, finished_at=now - timedelta(days=7, seconds=1), updated_at=now)
+    assert await created.deliver('synthetic') == 0
+    assert not strict.rows[C]['v3_created_pending']
+    assert 'v3_created_delivered_at' not in strict.rows[C]
+    assert not delivery.sent and not delivery.wakes
+
+
+@pytest.mark.asyncio
+async def test_pause_at_payload_read_keeps_work_for_a_later_wake(strict, delivery, monkeypatch):
+    strict.rows[C] = derived(v3_notes_written=True, v3_created_pending=True)
+
+    def read(*_):
+        strict.rows[C]['hidden'] = True
+        return dict(strict.rows[C])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(created, 'stored_row', read)
+        assert await created.deliver('synthetic') == 0
+    assert not delivery.sent and not delivery.wakes
+    assert strict.rows[C]['v3_created_pending'] and strict.rows[C]['v3_created_claim_until'] is None
+    strict.rows[C]['hidden'] = False
+    assert await created.deliver('synthetic') == 1
+
+
+@pytest.mark.parametrize('end', [None, 'unknown', datetime(2026, 1, 1)])
+def test_uncertain_finish_is_never_sent(strict, end):
+    strict.rows[C] = derived(v3_notes_written=True, v3_created_pending=True, finished_at=end)
+    assert writers.claim_created('synthetic', 'c', firestore_client=strict) is None
+    assert strict.rows[C]['v3_created_pending']

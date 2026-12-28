@@ -219,13 +219,14 @@ def speech_notes_probe(client, user):
 
 
 def notes_probe(client, user, speech=False):
+    now = datetime.now(timezone.utc)
     ref = user.collection('conversations').document('notes')
     row = {
         'status': 'completed',
         'v3_derived': True,
-        'created_at': AT,
-        'started_at': AT,
-        'finished_at': AT,
+        'created_at': now,
+        'started_at': now,
+        'finished_at': now,
         'data_protection_level': 'enhanced',
         **encode_fixture(user.id, []),
     }
@@ -249,7 +250,7 @@ def notes_probe(client, user, speech=False):
         token,
         before.update_time,
         {'title': 'Synthetic', 'overview': overview},
-        AT,
+        now,
         firestore_client=client,
     )
     if speech:
