@@ -3132,9 +3132,9 @@ def link_archive_captures(uid: str, paths: List[str], conversation_ids: List[str
                     raise
 
 
-def _archive_linked(metadata: Dict[str, Any]) -> bool | None:
+def _archive_linked(metadata: Dict[str, Any], skip: Callable[[str], bool] | None = None) -> bool | None:
     try:
-        if archive_links.final_ids(metadata):
+        if any(not (skip and skip(conversation_id)) for conversation_id in archive_links.final_ids(metadata)):
             return True
     except (ValueError, TypeError):
         return None
@@ -3156,14 +3156,19 @@ class ArchiveOwnershipUnresolved(ArchiveReceiptIncomplete):
 
 
 def delete_unlinked_upload_archives(
-    uid: str, sync_job_id: str, archive_paths: tuple[str, ...] = (), keep: tuple[str, ...] = ()
+    uid: str,
+    sync_job_id: str,
+    archive_paths: tuple[str, ...] = (),
+    keep: tuple[str, ...] = (),
+    skip: Callable[[str], bool] | None = None,
 ) -> int:
     """Erase the private-cloud originals archived for one owner-cancelled upload.
 
     Delete unlinked generations named by the durable receipt or tagged with this
     job id. A create-only retry can reuse a path tagged by an earlier attempt.
-    An original that a conversation already
-    references stays with it and is erased when that conversation is deleted.
+    An original that a conversation references stays.
+    The follow-up of an upload files all its originals under all its conversations, also those of a recording
+    without text there. ``skip`` says which conversations therefore keep no original of the exact list.
     Without exact archive paths, an unlinked object tagged to another attempt
     could belong to this upload. Preserve it and keep erasure pending.
     ``keep`` names originals of this upload whose text is already in a conversation.
@@ -3183,7 +3188,7 @@ def delete_unlinked_upload_archives(
         for prefix in owner_prefixes:
             for blob in bucket.list_blobs(prefix=prefix, versions=True):
                 metadata = blob.metadata or {}
-                linked = _archive_linked(metadata)
+                linked = _archive_linked(metadata, skip if blob.name in paths else None)
                 if linked is True or blob.name in keep:
                     continue
                 belongs_to_upload = blob.name in paths or metadata.get('sync_job_id') == sync_job_id

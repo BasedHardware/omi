@@ -56,6 +56,7 @@ from config.sync_owner_cancel import OWNER_CANCEL_REQUESTED_FIELD
 from config import sync_owner_cancel
 from config.batch_pipeline_source_reuse import enabled as source_reuse_enabled
 from database.batch_pipeline_privacy import BatchPrivacyReason
+from database.batch_pipeline_source_reuse import TABLE as SOURCE_REUSE_TABLE, receipt_id as source_receipt_id
 from database.record_wal_handoff import JOB_PREFIX as WAL_HANDOFF_PREFIX
 from database.sync_ledger import LEDGER_RETENTION_DAYS, is_valid_completed_sync_content_result
 from utils.sync.files import get_timestamp_from_path
@@ -89,7 +90,9 @@ _RECOVERABLE = frozenset({'quarantined', 'quarantine_parked', 'committed'})
 _OPERATOR_INTENTS = ('speech_redrive', 'terminal_disposition', 'silence_disposition')
 # A committed unit whose place in the owner's order is settled; only its output ids say whether it has text.
 _SETTLED_PROJECTION = frozenset({'ready', 'completed', 'quarantine_held'})
-_MERGE_HOPS = 8
+MERGE_HOPS = 8
+# Between the answer ``failed`` and the last moment the phone may send the file again.
+_RESEND_TIME = timedelta(days=1)
 
 
 class Outcome(str, Enum):
@@ -118,6 +121,9 @@ class _Fenced:
     published: tuple[str, ...] = ()
     running: bool = False
     texts: dict[str, list[str]] = field(default_factory=dict)  # each published unit's conversations
+    # Published units that the purge of their conversation took before the request, and when each one starts.
+    taken: dict[str, float | None] = field(default_factory=dict)
+    own: tuple[str, ...] = ()  # every conversation the originals of this upload may be filed under
     spans: dict[str, tuple[float, float]] = field(default_factory=dict)
     maybe_app: bool = False  # the request may be the app's own, so nothing may be erased
 
@@ -139,10 +145,14 @@ class Eraser(Protocol):
     def erase_unit(self, uid: str, segment_id: str) -> None:
         """Erase one fenced unit's objects and rows; a no-op for an absent row. Raises on failure."""
 
-    def erase_archives(self, uid: str, job_id: str, paths: tuple[str, ...], keep: tuple[str, ...] = ()) -> None:
+    def erase_archives(
+        self, uid: str, job_id: str, paths: tuple[str, ...], keep: tuple[str, ...] = (), own: tuple[str, ...] = ()
+    ) -> None:
         """Erase the upload's unlinked private-cloud originals except ``keep``. Raises on failure.
 
-        ``OriginalsUnproven`` when only originals are left that may belong to another upload.
+        ``own`` are the conversations with text of the upload. Every original of an upload is filed under all of
+        them, so that alone does not keep one. Nor does a conversation that the owner deleted. ``OriginalsUnproven``
+        when only originals are left that may belong to another upload.
         """
 
     def text_deleted(self, uid: str, conversation_ids: list[str]) -> bool:
@@ -229,10 +239,10 @@ def _live_conversations(tx, uid: str, ids: tuple[str, ...]) -> tuple[str, ...]:
     live: list[str] = []
     for conversation_id in ids:
         target: str | None = conversation_id
-        for _ in range(_MERGE_HOPS):
+        for _ in range(MERGE_HOPS):
             row = tx.get('conversations', f'{uid}/{target}')
             if not row.get('sync_merged_into'):
-                target = None if row.get('deleted') else target
+                target = None if not row or row.get('deleted') else target
                 break
             target = row['sync_merged_into']
         if target is not None and target not in live:
@@ -248,10 +258,18 @@ def _final_answer(tx, uid: str, intake: dict) -> CancelResult:
     return CancelResult(Outcome.ALREADY_PROCESSED, _live_conversations(tx, uid, tuple(ids)))
 
 
-def _reupload_is_recognised(job: dict, entry: dict) -> bool:
+def _reupload_is_recognised(tx, segment_id: str, job: dict, entry: dict) -> bool:
     """The same file sent again joins this unit's text instead of adding it a second time."""
     whole = not any(receipt.get('disposition') not in (None, 'source_alias') for receipt in _receipts(entry))
-    return bool(job.get('source_reuse_key')) and whole and source_reuse_enabled()
+    key = job.get('source_reuse_key')
+    if not (key and whole and source_reuse_enabled()):
+        return False
+    # The row that recognises the file has its own end date, counted from the day the text was written.
+    owner = tx.get(SOURCE_REUSE_TABLE, source_receipt_id(key))
+    ends = owner.get('expires_at')
+    if not isinstance(ends, datetime) or ends <= datetime.now(timezone.utc) + _RESEND_TIME:
+        return False
+    return owner.get('segment_id') in (segment_id, (job.get('source_alias') or {}).get('segment_id'))
 
 
 def _span(job: dict) -> tuple[float, float] | None:
@@ -263,14 +281,15 @@ def _span(job: dict) -> tuple[float, float] | None:
 
 
 def _archives_to_keep(
-    paths: tuple[str, ...], spans: dict[str, tuple[float, float]], published: Iterable[str]
+    paths: tuple[str, ...], spans: dict[str, tuple[float, float | None]], published: Iterable[str]
 ) -> tuple[str, ...] | None:
     """The originals that a published unit came from, or may have come from.
 
     The decoder joins neighbouring files into one unit and cuts long audio into several. A file whose own unit
     starts with it belongs to that unit. Any other file belongs to the unit it starts in, and a unit that does
-    not start with a file may continue any earlier one. ``spans`` holds every unit of the upload whose clock and
-    length are known. None when a published unit is not among them or matches no file: nothing may be erased then.
+    not start with a file may continue any earlier one. ``spans`` holds every unit of the upload whose clock is
+    known; one without an end may go on to the last file. None when a published unit is not among them or matches
+    no file: nothing may be erased then.
     """
     try:
         # raw-sync|raw-mobile-batch/<uid>/<original file name>/<digest>.bin
@@ -281,7 +300,9 @@ def _archives_to_keep(
 
     def starts_own_unit(at: float) -> bool:
         # File names have whole seconds, so a unit may end up to a second after the next file starts.
-        return units_at[at] == files_at[at] and not any(start < at and at + 1 < end for start, end in spans.values())
+        return units_at[at] == files_at[at] and not any(
+            end is not None and start < at and at + 1 < end for start, end in spans.values()
+        )
 
     keep: set[str] = set()
     for segment_id in published:
@@ -292,7 +313,9 @@ def _archives_to_keep(
         first = {path for at, path in files if at == start or (at < start and not own)}
         if not first:
             return None
-        keep |= first | {path for at, path in files if start < at < end and not starts_own_unit(at)}
+        keep |= first | {
+            path for at, path in files if start < at and (end is None or at < end) and not starts_own_unit(at)
+        }
     return tuple(path for path in paths if path in keep)
 
 
@@ -380,13 +403,21 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
     textless: set[str] = set()
     maybe_app, assigned = intake.get('owner_cancel_kept') is True, False
     known = intake.get(PUBLISHED_FIELD) or {}
-    for segment_id in dict.fromkeys((*segments, *known)):  # a deleted conversation takes its units off the intake
+    ours = ledger if ledger.get('job_id') == job_id else {}
+    # A deleted conversation takes its units off the intake. The ledger still names them, and later ``known``.
+    admitted = () if requested else (ours.get('batch_pipeline') or {}).get('segment_ids') or ()
+    taken: dict[str, float | None] = {}
+    for segment_id in dict.fromkeys((*segments, *known, *admitted)):
         job, entry = tx.get('jobs', segment_id), tx.get('results', segment_id)
         if job and job.get('owner_id') != uid:
             return _Fenced(CancelResult(Outcome.NOT_CANCELLABLE))
         maybe_app = maybe_app or (not requested and job.get('allowance_held_at') is not None)
         if span := _span(job):
             spans[segment_id] = span
+        if segment_id not in segments and not job and not known.get(segment_id):
+            published[segment_id] = (job, entry)  # Nothing says which conversation it was, deleted or merged.
+            taken[segment_id] = entry.get('capture_at')
+            continue
         if segment_id in known and not output_ids(entry):
             published[segment_id] = (job, entry)  # Its rows are gone, or its conversation was deleted.
             continue
@@ -488,6 +519,10 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
         published=tuple(published),
         running=bool(running),
         texts={segment_id: texts[segment_id] for segment_id in published},
+        taken=taken,
+        own=tuple(
+            dict.fromkeys((*(cid for ids in texts.values() for cid in ids), *conversation_ids(ours.get('result'))))
+        ),
         spans=recorded,
         maybe_app=maybe_app,
     )
@@ -518,9 +553,9 @@ def _published_answer(tx, intake: dict) -> tuple[tuple[str, ...], bool]:
     texts = intake.get(PUBLISHED_FIELD) or {}
     order = dict.fromkeys((*(intake.get('segment_ids') or ()), *sorted(texts)))
     ids = tuple(dict.fromkeys(cid for segment_id in order for cid in texts.get(segment_id, ())))
-    units = [(tx.get('jobs', segment_id), tx.get('results', segment_id)) for segment_id in texts]
+    units = [(segment_id, tx.get('jobs', segment_id), tx.get('results', segment_id)) for segment_id in texts]
     siblings = intake.get('total_files', 0) > 1
-    return ids, siblings and all(output_ids(entry) and _reupload_is_recognised(job, entry) for job, entry in units)
+    return ids, siblings and all(output_ids(unit[2]) and _reupload_is_recognised(tx, *unit) for unit in units)
 
 
 def _mark_erased(tx, uid: str, job_id: str, now: float, kept: tuple[str, ...] | None = ()) -> CancelResult:
@@ -593,12 +628,25 @@ def cancel_owner_upload(
         if fenced.shared:
             eraser.settle_siblings(uid, fenced.stopped, () if fenced.running else fenced.published)
         if not fenced.running:
-            with_text = [sid for sid in fenced.published if not eraser.text_deleted(uid, fenced.texts[sid])]
-            kept = _archives_to_keep(result.archive_paths, fenced.spans, with_text) if with_text else ()
+            with_text = [
+                sid
+                for sid in fenced.published
+                if sid not in fenced.taken and not eraser.text_deleted(uid, fenced.texts[sid])
+            ]
+            paths = result.archive_paths
+            spans: dict[str, tuple[float, float | None]] = {**fenced.spans}
+            spans.update((sid, (at, None)) for sid, at in fenced.taken.items() if at is not None)
+            kept = _archives_to_keep(paths, spans, with_text) if with_text else ()
             # Without recorded paths nothing says which originals the published units came from.
-            if not with_text or (result.archive_paths and kept is not None):
+            if not with_text or (paths and kept is not None):
+                kept = kept or ()
+                unsure = _archives_to_keep(paths, spans, fenced.taken) if fenced.taken else ()
+                unsure = paths if unsure is None else unsure
                 try:
-                    eraser.erase_archives(uid, job_id, result.archive_paths, kept or ())
+                    eraser.erase_archives(uid, job_id, paths, (*kept, *unsure), fenced.own)
+                    if unsure:  # Their text may have been merged: one that is filed under a living conversation stays.
+                        eraser.erase_archives(uid, job_id, paths, kept)
+                        kept = tuple(path for path in paths if path in {*kept, *unsure})
                 except OriginalsUnproven:
                     if not fenced.published:
                         result = store.run(lambda tx: _mark_unproven(tx, uid, job_id))

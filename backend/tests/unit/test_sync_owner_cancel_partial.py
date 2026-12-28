@@ -5,6 +5,7 @@ stopped and erased before it.
 """
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import json
 import struct
 from types import SimpleNamespace
@@ -31,6 +32,7 @@ from tests.unit.test_sync_owner_cancel import (
     park,
     publish,
     queue_of,
+    recognise,
 )
 from utils.batch_pipeline import go_session, live_upload, owner_cancel, owner_cancel_erase
 from utils.batch_pipeline import intake as batch_intake
@@ -192,7 +194,8 @@ def test_one_piece_that_waited_for_the_allowance_is_enough_to_erase_nothing():
 def test_a_sibling_of_an_upload_the_app_may_have_dropped_goes_back_only_when_recognised(recognised):
     store = partly_published()
     allowance_held(store)
-    store.rows['jobs', 'a']['source_reuse_key'] = 'file-a' if recognised else None
+    if recognised:
+        recognise(store, 'a', 'file-a')
     store.rows['intakes', JOB]['total_files'] = 2
     assert cancel(store).outcome is Outcome.ALREADY_PROCESSED
     answer = ('failed', owner_cancel.REASON_CODE) if recognised else ('processing', 'batch_unit_held')
@@ -340,7 +343,14 @@ def test_the_answer_offers_every_conversation_a_long_piece_was_split_into():
     store = partly_published()
     parts = [{'conversation_id': 'conv-1'}, {'conversation_id': 'conv-2'}]
     store.rows['results', 'a']['projection']['size_rollover_outputs'] = parts
+    store.rows['conversations', f'{OWNER}/conv-2'] = {'title': 'the rest'}
     assert cancel(store).conversation_ids == ('conv-1', 'conv-2')
+
+
+def test_a_conversation_without_a_row_is_not_offered():
+    store = partly_published()
+    del store.rows['conversations', f'{OWNER}/conv-1']
+    assert cancel(store).conversation_ids == ()
 
 
 def test_a_piece_whose_rows_are_half_gone_is_not_waited_for():
@@ -366,6 +376,7 @@ def test_nothing_is_erased_while_a_later_piece_of_a_native_recording_still_runs(
 def test_the_answer_offers_the_conversation_the_text_was_merged_into():
     store = partly_published()
     store.rows['conversations', f'{OWNER}/conv-1'] = {'sync_merged_into': 'conv-2', 'deleted': True}
+    store.rows['conversations', f'{OWNER}/conv-2'] = {'title': 'both'}
     assert cancel(store).conversation_ids == ('conv-2',)
     store.rows['conversations', f'{OWNER}/conv-2'] = {'deleted': True}
     assert cancel(store, now=500.0).conversation_ids == ()
@@ -457,7 +468,9 @@ def test_originals_are_still_told_apart_when_erasure_finishes_on_a_later_request
 def test_the_production_eraser_hands_the_kept_originals_to_storage(keep):
     calls = []
     eraser = owner_cancel_erase.FirestoreEraser(
-        'batch_pipeline_prod', client=object(), delete_archives=lambda *args, keep=(): calls.append((*args, keep))
+        'batch_pipeline_prod',
+        client=object(),
+        delete_archives=lambda *args, keep, skip: calls.append((*args, keep)),
     )
     eraser.erase_archives(OWNER, 'bp_upload-1', ('raw/kept', 'raw/gone'), keep)
     assert calls == [(OWNER, 'upload-1', ('raw/kept', 'raw/gone'), keep)]
@@ -497,7 +510,7 @@ def poll(store):
 def test_a_sibling_recording_keeps_its_file_until_everything_is_settled_then_uploads_again():
     """The route names only the upload; another recording in it was not deleted."""
     store = partly_published()
-    store.rows['jobs', 'a']['source_reuse_key'] = 'file-a'
+    recognise(store, 'a', 'file-a')
     store.rows['intakes', JOB]['total_files'] = 2
     eraser = FakeEraser(store, fail_units=1)
     assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
@@ -508,6 +521,31 @@ def test_a_sibling_recording_keeps_its_file_until_everything_is_settled_then_upl
     assert cancel(store, eraser, now=400.0).outcome is Outcome.ALREADY_PROCESSED
     returned = poll(store)
     assert (returned['status'], returned['reason_code']) == ('failed', owner_cancel.REASON_CODE)
+
+
+@pytest.mark.parametrize(
+    'change, answer',
+    [
+        ({}, 'failed'),
+        ({'segment_id': 'the-same-file-earlier'}, 'failed'),  # a's text joined that piece
+        ({'segment_id': 'somebody-else'}, 'processing'),
+        ({'expires_at': datetime.now(timezone.utc) + timedelta(hours=20)}, 'processing'),
+        ({'expires_at': None}, 'processing'),
+        (None, 'processing'),
+    ],
+)
+def test_a_sibling_goes_back_only_while_the_row_that_recognises_its_file_stands(change, answer):
+    """That row ends 45 days after the text was written, which a piece that waits longer outlives."""
+    store = partly_published()
+    recognise(store, 'a', 'file-a')
+    store.rows['jobs', 'a']['source_alias'] = {'segment_id': 'the-same-file-earlier'}
+    store.rows['intakes', JOB]['total_files'] = 2
+    if change is None:
+        del store.rows['projections', 'source-file-a']
+    else:
+        store.rows['projections', 'source-file-a'].update(change)
+    assert cancel(store).outcome is Outcome.ALREADY_PROCESSED
+    assert poll(store)['status'] == answer
 
 
 @pytest.mark.parametrize('reuse_key,disposition', [(None, None), ('file-a', 'superseded')])
@@ -523,7 +561,7 @@ def test_a_sibling_is_never_asked_to_send_text_the_server_would_add_twice(reuse_
 
 def test_the_deleted_recording_itself_is_never_asked_for_again():
     store = partly_published()
-    store.rows['jobs', 'a']['source_reuse_key'] = 'file-a'  # the upload had one file, and that one was deleted
+    recognise(store, 'a', 'file-a')  # the upload had one file, and that one was deleted
     assert cancel(store).outcome is Outcome.ALREADY_PROCESSED
     assert (poll(store)['status'], poll(store)['reason_code']) == ('processing', 'batch_unit_held')
 

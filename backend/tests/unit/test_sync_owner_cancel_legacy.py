@@ -378,7 +378,9 @@ def test_production_eraser_erases_a_fenced_hold_and_skips_gone_ones(monkeypatch)
     monkeypatch.setattr(cap_hold_erasure, 'erase', lambda uid, snapshot, row: erased.append((uid, row['audio_path'])))
     archives = []
     eraser = owner_cancel_erase.FirestoreEraser(
-        'batch_pipeline_prod', client=object(), delete_archives=lambda uid, raw, paths: archives.append((uid, raw)) or 0
+        'batch_pipeline_prod',
+        client=object(),
+        delete_archives=lambda uid, raw, paths, **_: archives.append((uid, raw)) or 0,
     )
     for hold_id in ('h1', 'h2', 'missing'):
         eraser.erase_hold(OWNER, hold_id)

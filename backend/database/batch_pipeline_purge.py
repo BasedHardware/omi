@@ -88,7 +88,8 @@ def intake_purge_scope(data: dict, segments: AbstractSet[str]) -> str | None:
     """``'all'`` when every unit of an intake is being purged, ``'some'`` for a strict subset, else None.
 
     An intake whose upload the owner deleted is never ``'all'``: the phone still asks about it, and its request
-    may not be finished. Only the purge of the whole account takes that row.
+    may not be finished. Only the purge of the whole account, or of a conversation the intake itself names, takes
+    that row.
     """
     ids = set(data.get('segment_ids') or [])
     if not ids & segments:

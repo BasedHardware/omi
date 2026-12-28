@@ -7,10 +7,12 @@ partial failure leaves the rows reachable for the next call.
 """
 
 from datetime import datetime, timedelta, timezone
+from functools import cache
 from typing import Any, Callable
 
 from google.cloud import firestore
 
+from database import archive_links
 from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.batch_pipeline_projection_finish import PROJECTION_FINISH_STATES, projection_finish_state_fields
@@ -22,7 +24,7 @@ from database.batch_pipeline_staging import artifact_id
 from database.conversation_markers import MERGE_FIELDS
 from database.conversation_tombstones import COLLECTION as DELETED_CONVERSATIONS, ERASES_VOICE_SAMPLES
 from database.sync_ledger import LEDGER_RETENTION_DAYS
-from utils.batch_pipeline.owner_cancel import JOB_PREFIX, OriginalsUnproven, is_owner_cancelled
+from utils.batch_pipeline.owner_cancel import JOB_PREFIX, MERGE_HOPS, OriginalsUnproven, is_owner_cancelled
 from utils.batch_pipeline.retention import delete_batch_object
 from utils.other.storage import ArchiveOwnershipUnresolved, delete_unlinked_upload_archives
 
@@ -95,14 +97,24 @@ class FirestoreEraser:
 
         release(self.client.transaction())
 
+    def _trail(self, uid: str, conversation_id: str) -> tuple[list[str], bool]:
+        """The conversations the text went through by merges, and whether the owner deleted the last one."""
+        owner, trail = self.client.collection('users').document(uid), [conversation_id]
+        for _ in range(MERGE_HOPS):
+            marker = owner.collection(DELETED_CONVERSATIONS).document(trail[-1]).get().to_dict() or {}
+            row = owner.collection('conversations').document(trail[-1]).get(['sync_merged_into']).to_dict() or {}
+            target = marker.get('sync_merged_into') or row.get('sync_merged_into')
+            if not target and marker.get('kept_by_merge'):
+                target = archive_links.manual_target(self.client, uid, trail[-1], None)
+            if not target:
+                # Every delete writes this field and no merge does: a merge keeps the words, so it keeps their originals.
+                deleted = marker.get(ERASES_VOICE_SAMPLES) is not None
+                return trail, deleted and not any(marker.get(name) for name in MERGE_FIELDS)
+            trail.append(target)
+        return trail, False
+
     def text_deleted(self, uid: str, conversation_ids: list[str]) -> bool:
-        markers = self.client.collection('users').document(uid).collection(DELETED_CONVERSATIONS)
-        rows = [markers.document(conversation_id).get().to_dict() or {} for conversation_id in conversation_ids]
-        # Every delete writes this field and no merge does: a merge keeps the words, so it keeps their originals.
-        return bool(rows) and all(
-            row.get(ERASES_VOICE_SAMPLES) is not None and not any(row.get(name) for name in MERGE_FIELDS)
-            for row in rows
-        )
+        return bool(conversation_ids) and all(self._trail(uid, cid)[1] for cid in conversation_ids)
 
     def settle_siblings(self, uid: str, stopped: tuple[str, ...], published: tuple[str, ...]) -> None:
         now = datetime.now(timezone.utc)
@@ -160,10 +172,25 @@ class FirestoreEraser:
 
         FirestoreLegacyEraser().erase_hold(uid, hold_id)
 
-    def erase_archives(self, uid: str, job_id: str, paths: tuple[str, ...] = (), keep: tuple[str, ...] = ()) -> None:
+    def erase_archives(
+        self,
+        uid: str,
+        job_id: str,
+        paths: tuple[str, ...] = (),
+        keep: tuple[str, ...] = (),
+        own: tuple[str, ...] = (),
+    ) -> None:
         # Older receipts only have the router's job id. New receipts also record
         # the exact objects returned by create-only archive writes, including reused ones.
+        merged_into: set[str] = set()
+
+        @cache
+        def skip(conversation_id: str) -> bool:
+            if not merged_into:
+                merged_into.update(cid for first in own for cid in self._trail(uid, first)[0])
+            return conversation_id in merged_into or self._trail(uid, conversation_id)[1]
+
         try:
-            self.delete_archives(uid, job_id.removeprefix(JOB_PREFIX), paths, **({'keep': keep} if keep else {}))
+            self.delete_archives(uid, job_id.removeprefix(JOB_PREFIX), paths, keep=keep, skip=skip)
         except ArchiveOwnershipUnresolved as error:
             raise OriginalsUnproven('others of the owner may belong to the upload') from error

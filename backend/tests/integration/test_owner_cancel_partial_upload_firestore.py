@@ -1,26 +1,30 @@
 """The owner deletes a partly published upload: real store, projector and eraser on the loopback emulator."""
 
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from time import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import NotFound, ServiceUnavailable
 from google.cloud import firestore
 
+from database import archive_links
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_purge import purge_batch_owner
 from database.conversation_tombstones import ERASES_VOICE_SAMPLES
 from database.sync_ledger import batch_ledger_owes_held_units, claim_sync_content
 from tests.integration.test_batch_pipeline_projection_firestore import active_rows, lane
+from utils.batch_pipeline import archive_followup
 from utils.batch_pipeline import intake as batch_intake
 from utils.batch_pipeline import owner_cancel, projection
 from utils.batch_pipeline.owner_cancel import Outcome
 from utils.batch_pipeline.owner_cancel_erase import FirestoreEraser
 from utils.batch_pipeline.quarantine_recovery import QuarantineRecovery
 from utils.batch_pipeline.scheduler import owner_key
+from utils.other import storage
 
 pytestmark = pytest.mark.integration
 
@@ -36,7 +40,7 @@ def upload(lane):
             raise ServiceUnavailable('synthetic storage outage')
         objects.deleted.append(uri)
 
-    def delete_archives(uid, raw_id, paths, keep=()):
+    def delete_archives(uid, raw_id, paths, keep=(), skip=None):
         objects.archives.append((tuple(paths), tuple(keep)))
         return 0
 
@@ -80,6 +84,13 @@ def upload(lane):
 
     def poll(batch):
         return batch_intake.durable_status(lane.store, lane.uid, batch.binding.job_id)
+
+    def date_source_row(batch, index=0):
+        """The clock of the lane stands in 1970; the row that recognises a file ends 45 days after its text."""
+        if key := row('jobs', batch.ids[index]).get('source_reuse_key'):
+            source = projections.ref('projections', f'source-{key}')
+            assert source.get().to_dict()['segment_id'] == batch.ids[index]
+            source.update({'expires_at': datetime.now(timezone.utc) + timedelta(days=45)})
 
     def requeue(batch, index):
         """Put a leased unit back in the owner's queue: it is waiting, not running."""
@@ -316,6 +327,7 @@ def test_a_sibling_file_goes_back_to_the_phone_only_when_its_text_is_recognised(
     batch = upload.seed(('sibling', 'deleted'), files=2, reuse_keys=reuse_keys)
     lane.finish(batch, 0)
     lane.projector.project(batch.ids[0])
+    upload.date_source_row(batch)
     assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS  # the other piece is still being transcribed
     assert upload.poll(batch)['reason_code'] == 'batch_unit_held'
     lane.finish(batch, 1)
@@ -405,6 +417,7 @@ def test_the_speech_of_a_deleted_conversation_is_not_sent_again(lane, upload, wh
     batch = upload.seed(('sibling', 'deleted'), files=2, reuse_keys=reuse_keys)
     lane.finish(batch, 0)
     lane.projector.project(batch.ids[0])
+    upload.date_source_row(batch)
     if when == 'request settled':
         upload.requeue(batch, 1)
         assert upload.cancel(batch).outcome is Outcome.ALREADY_PROCESSED
@@ -506,3 +519,157 @@ def test_an_open_request_keeps_no_end_date_that_completion_set_after_it(lane, up
     last = upload.cancel(batch)
     assert (last.outcome, last.erasure) == (Outcome.CANCELLED, 'complete')
     assert upload.row('intakes', handle)['expires_at']
+
+
+class _Original:
+    """One stored original, as far as the follow-up and the erasure use it."""
+
+    def __init__(self, bucket, name, job):
+        self.bucket, self.name, self.generation, self.metageneration = bucket, name, 1, 1
+        self.metadata, self.time_created = {'sync_job_id': job}, datetime(2026, 12, 27, tzinfo=timezone.utc)
+
+    def reload(self, **_):
+        if self.name not in self.bucket:
+            raise NotFound('gone')
+
+    def patch(self, **_):
+        self.reload()
+        self.metageneration += 1
+
+    def delete(self, **_):
+        self.reload()
+        del self.bucket[self.name]
+
+
+@pytest.fixture
+def originals(lane, upload, monkeypatch):
+    """The real erasure and the real follow-up of originals, over a bucket in memory."""
+    blobs = {}
+    objects = SimpleNamespace(fail=0)
+
+    def list_blobs(prefix='', versions=False):
+        if objects.fail:
+            objects.fail -= 1
+            raise ServiceUnavailable('synthetic storage outage')
+        return [blob for name, blob in sorted(blobs.items()) if name.startswith(prefix)]
+
+    bucket = SimpleNamespace(
+        list_blobs=list_blobs, blob=lambda name, generation=None: blobs.get(name) or _Original(blobs, name, 'none')
+    )
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: SimpleNamespace(bucket=lambda _: bucket))
+    upload.eraser.delete_archives = storage.delete_unlinked_upload_archives
+
+    def add(batch):
+        handle, content = batch.binding.job_id, batch.binding.content_id
+        name = 'audio_omimobilebatch_opus_16000_1_fs320_'
+        paths = [f'raw-mobile-batch/{lane.uid}/{name}{int(item.capture_at)}.bin/digest.bin' for item in batch.items]
+        for path in paths:
+            blobs[path] = _Original(blobs, path, handle.removeprefix('bp_'))
+            archive_links.register(lane.uid, content, path, None, firestore_client=lane.client)
+        upload.projections.ref('intakes', handle).update({'raw_capture_paths': paths})
+        return paths
+
+    def follow_up(batch):
+        """The periodic job files every original of the upload under every conversation with text of it."""
+        row = archive_links.pending(lane.client, lane.uid, batch.binding.content_id)
+        for _ in range(12):
+            if (snapshot := row.get()).exists:
+                archive_followup.deliver(lane.client, bucket, snapshot)
+
+    return SimpleNamespace(blobs=blobs, objects=objects, add=add, follow_up=follow_up)
+
+
+def drain(lane, batch):
+    lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
+    lane.projector.project(batch.ids[0])
+
+
+@pytest.mark.parametrize('follow_up', [True, False])
+@pytest.mark.parametrize('why', ['the other piece ran', 'storage failed', 'the upload was filed before'])
+def test_the_original_of_the_deleted_recording_goes_although_the_whole_upload_is_filed(
+    lane, upload, originals, why, follow_up
+):
+    batch = upload.seed(('kept', 'deleted'), files=2, reuse_keys=True)
+    kept, deleted = originals.add(batch)
+    lane.finish(batch, 0)
+    lane.projector.project(batch.ids[0])
+    if why == 'the other piece ran':
+        assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS
+        lane.finish(batch, 1)
+    else:
+        upload.requeue(batch, 1)
+        if why == 'storage failed':
+            originals.objects.fail = 1
+            assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS
+    if why != 'the upload was filed before':
+        drain(lane, batch)
+    if follow_up:
+        originals.follow_up(batch)
+        filed = [archive_links.FINAL in originals.blobs[path].metadata for path in (kept, deleted)]
+        assert filed == [True, True] or why == 'the upload was filed before'
+    assert upload.cancel(batch).outcome is Outcome.ALREADY_PROCESSED
+    assert list(originals.blobs) == [kept]
+    assert upload.row('intakes', batch.binding.job_id)['raw_capture_paths'] == [kept]
+
+
+def send_again(lane, upload, key):
+    """The phone sends the other recording again: the same moment, length and source file as the first copy."""
+    again = upload.seed(('again',))
+    upload.projections.ref('jobs', again.ids[0]).update({'source_reuse_key': key})
+    lane.finish(again)
+    for _ in range(3):
+        lane.merge.commit_next(lane.uid, 3)
+    lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
+
+
+def test_words_deleted_before_the_request_do_not_come_back(lane, upload, originals):
+    """The recording had joined an earlier conversation, so nothing but the upload itself says that its text is gone."""
+    earlier = upload.seed(('earlier',), capture_at=950.0)
+    lane.finish(earlier)
+    lane.projector.project(earlier.ids[0])
+    batch = upload.seed(('kept', 'deleted'), files=2, reuse_keys=True, capture_at=1000.0)
+    originals.add(batch)
+    lane.finish(batch, 0)
+    lane.projector.project(batch.ids[0])
+    assert len(active_rows(lane)) == 1 and len(text_of(lane)) == 2
+    upload.requeue(batch, 1)
+    delete_conversation(lane)
+    assert upload.row('intakes', batch.binding.job_id)['segment_ids'] == [batch.ids[1]]
+    for _ in range(2):
+        last = upload.cancel(batch)
+        assert (last.outcome, last.conversation_ids) == (Outcome.ALREADY_PROCESSED, ())
+        assert upload.poll(batch)['status'] == 'processing'  # ``failed`` would send the deleted words again
+    assert not originals.blobs
+
+
+@pytest.mark.parametrize('ended', ['before the request', 'after the answer', None])
+def test_a_recording_goes_back_only_while_its_source_row_stands(lane, upload, ended):
+    batch = upload.seed(('kept', 'deleted'), files=2, reuse_keys=True)
+    lane.finish(batch, 0)
+    lane.projector.project(batch.ids[0])
+    upload.requeue(batch, 1)
+    key = upload.row('jobs', batch.ids[0])['source_reuse_key']
+    source = upload.projections.ref('projections', f'source-{key}')
+    upload.date_source_row(batch)
+    if ended == 'before the request':
+        source.delete()  # its end date: 45 days after the text was written
+    assert upload.cancel(batch).outcome is Outcome.ALREADY_PROCESSED
+    if ended == 'after the answer':
+        source.delete()
+    assert upload.poll(batch)['status'] == ('processing' if ended else 'failed')
+    if not ended:
+        send_again(lane, upload, key)
+    assert len(text_of(lane)) == 1
+
+
+@pytest.mark.parametrize('target_deleted', [True, False])
+def test_text_that_was_merged_is_gone_only_when_its_last_conversation_is(lane, upload, target_deleted):
+    markers = lane.user.collection('deleted_conversations')
+    markers.document('source').set({ERASES_VOICE_SAMPLES: False, 'kept_by_merge': True})
+    merge = {'uid': lane.uid, 'kind': 'conversation_merge', 'phase': 'source_cleanup', 'merge_target_id': 'target'}
+    lane.client.collection('conversation_finalization_jobs').document(f'merge-{lane.uid}').set(
+        {**merge, 'conversation_ids': ['source', 'target']}
+    )
+    if target_deleted:
+        markers.document('target').set({ERASES_VOICE_SAMPLES: False})
+    assert upload.eraser.text_deleted(lane.uid, ['source']) is target_deleted

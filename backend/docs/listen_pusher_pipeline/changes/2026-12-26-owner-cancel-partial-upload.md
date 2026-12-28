@@ -28,7 +28,9 @@ conversation are stopped and erased, and the owner is told that the request was 
   erasure sets it when it is done. The rows of a published piece keep their end date; the intake remembers its
   conversations (`owner_cancel_published`), so the answer and what the phone does with the other recordings stay the
   same after those rows are gone or the conversation is deleted. A piece whose rows ended before the first request
-  counts as published in an unknown place: its text would not be recognised, so the phone keeps its files.
+  counts as published in an unknown place: its text would not be recognised, so the phone keeps its files. So does a
+  piece whose conversation was deleted or merged by hand before the request: that takes it off the intake, but the
+  content ledger still names it.
 - **Stopped, not erased.** Under a legal hold the request is recorded and the pieces are stopped, and the first request
   after the hold erases them. The same goes for an upload with a piece that has ever waited for the monthly allowance
   (`allowance_held_at`): the app cancels such uploads by itself once the phone has transcribed them, and its request
@@ -41,11 +43,15 @@ conversation are stopped and erased, and the owner is told that the request was 
   the two copies the server takes first.
 - **Originals.** A private-cloud original stays if a published piece came from it or may have: the file the piece
   starts with and every file joined into it. A piece that starts in the middle of a file also keeps the earlier files.
-  If the clock or the length of a published piece is not known, no original is erased. The intake keeps the paths of
-  the originals that stay (`raw_capture_paths`), so they can be found from it. When an upload has been partly published
-  for a while, its originals are already filed under that conversation; they all stay with it and go when it is deleted.
-  If the owner has deleted every conversation of a published piece by the time of the erasure, its original goes with
-  the others. A conversation that was merged into another one is not a deletion, so there the original stays.
+  If the clock or the length of a published piece is not known, or its file has no stored original (only some kinds of
+  files get one), no original is erased. The intake keeps the paths of the originals that stay (`raw_capture_paths`),
+  so they can be found from it. The follow-up of an upload files all its originals under all its conversations
+  (`final_conversation_ids`), also those of a recording without text there. For an original on the upload's own list
+  that filing is no reason to stay; the filing under a living conversation of another upload is. If the owner has
+  deleted every conversation of a published piece by the time of the erasure, its original goes with the others. A
+  merge is not a deletion: there the original stays until the conversation that has the text now is deleted. For a
+  piece that was taken off the intake before the request, the filing decides, and an original that is not filed goes.
+  If that conversation was merged, its filing also keeps the upload's other originals.
 - **An upload without a list of originals** (older rows, and uploads whose files get none). The erasure takes every
   unlinked original that names the upload, if none of its text is in a conversation; otherwise all of them stay. A file
   that an earlier upload stored first names that one, so nothing proves that none is left while the owner has unlinked
@@ -55,8 +61,9 @@ conversation are stopped and erased, and the owner is told that the request was 
 - **Other recordings in the same upload.** After `cancelled` the status poll answers `failed` (`owner_cancelled`) and
   the phone uploads them again. While the answer is 409, the poll answers held `processing` (`batch_unit_held`), so the
   phone keeps their files; a legacy handle keeps its own status answer. After `already_processed` it answers `failed`,
-  but only if every published piece has a source-reuse key, so its text is recognised and not added twice. Every poll
-  checks that again. Otherwise the answer stays held and the phone keeps the file; its text is not added automatically.
+  but only if the row that recognises the source file of every published piece (`projections/source-<key>`) stands for
+  one more day, so its text is recognised and not added twice. That row ends 45 days after the text was written. Every
+  poll checks that again. Otherwise the answer stays held and the phone keeps the file; its text is not added automatically.
   The same goes after the owner deletes a conversation of the upload: its words would come back as a new one.
 - **Pieces stopped by hand.** `token: stopped-dec26` marks pieces that an operator script stopped for the same request.
   The owner's next request takes them over and erases them.

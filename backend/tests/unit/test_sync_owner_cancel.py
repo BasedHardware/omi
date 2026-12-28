@@ -61,7 +61,7 @@ class FakeEraser:
         if entry is not None:  # A unit in the owner's order leaves an empty marker behind.
             self.store.rows['results', segment_id] = {'segment_id': segment_id, 'projection_state': 'erased'}
 
-    def erase_archives(self, uid, job_id, paths=(), keep=()):
+    def erase_archives(self, uid, job_id, paths=(), keep=(), own=()):
         if self.fail_archives:
             self.fail_archives -= 1
             raise RuntimeError('archive listing unavailable')
@@ -333,12 +333,21 @@ def assert_request_recorded(store, *, at=100.0):
     assert ledger['status'] != owner_cancel.LEDGER_STATUS
 
 
+def recognise(store, segment, key, *, ends_in=timedelta(days=45)):
+    """The same file sent again joins this unit's text, as long as this row stands."""
+    store.rows['jobs', segment]['source_reuse_key'] = key
+    ends = datetime.now(timezone.utc) + ends_in
+    store.rows['projections', f'source-{key}'] = {'segment_id': segment, 'expires_at': ends}
+
+
 def publish(store, segment, conversation_id, *, disposition=None, state='completed', reuse_key=None):
     """Leave one unit the way the projector does once its text is in a conversation."""
     job = store.rows['jobs', segment]
     job.update(state='committed', merge_pending=False, token='last-worker', next='')  # as the merge leaves it
+    if conversation_id:
+        store.rows.setdefault(('conversations', f"{job['owner_id']}/{conversation_id}"), {'status': 'completed'})
     if reuse_key:
-        job['source_reuse_key'] = reuse_key
+        recognise(store, segment, reuse_key)
     store.rows['results', segment] = {
         'segment_id': segment,
         'owner_key': owner_key(job['owner_id']),
@@ -767,7 +776,7 @@ def test_production_eraser_erases_objects_then_rows_under_a_refencing_transactio
         'batch_pipeline_prod',
         client=_Client(rows),
         delete_uri=lambda uid, uri: deleted.append((uid, uri)),
-        delete_archives=lambda uid, raw, paths: calls.append(('archives', uid, raw)) or 0,
+        delete_archives=lambda uid, raw, paths, **_: calls.append(('archives', uid, raw)) or 0,
     )
     eraser.erase_unit(OWNER, 'a')
     eraser.erase_archives(OWNER, 'bp_upload-1')
