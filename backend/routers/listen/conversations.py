@@ -25,7 +25,7 @@ from config.server_batch import has_audio as server_batch_has_audio
 from routers.listen.edge import VAD_ROTATIONS
 from routers.listen.batch_close import close_batch_archive
 from config.server_batch import request_eligible as server_batch_request_eligible
-from config.server_batch import capture_language as server_batch_capture_language
+from config.server_batch import generation_request as server_batch_generation_request
 from config.server_batch import continuation_language as server_batch_continuation_language
 from config.sync_lineage import sync_lineage_resolve_enabled
 from database.firestore_read_metrics import FirestoreReadSite
@@ -90,6 +90,7 @@ _background_rollover = ContextVar('listen_background_rollover', default=False)
 STALE_IN_PROGRESS_RECOVERY_AGE_SECONDS = 3600
 # A failed rotation keeps the current recording and waits this long before trying again.
 ROTATION_RETRY_SECONDS = 60
+GENERATION_ATTEMPTS = 3
 # A refused rotation seal retries after 15, 30, 60, 120 s, then listen stale recovery owns it.
 ROTATION_SEAL_ATTEMPTS = 5
 ROTATION_SEAL_BACKOFF_SECONDS = 15
@@ -133,6 +134,10 @@ def resolve_onboarding_provenance_marker(host: Any) -> Optional[str]:
     return session_id if isinstance(session_id, str) and len(session_id) >= 16 else None
 
 
+class _RetryGeneration(Exception):
+    """The candidate cannot take audio. Try a new server-generated binding."""
+
+
 class LiveConversationController:
     """Own the recording-session to conversation mapping for one WebSocket."""
 
@@ -148,7 +153,8 @@ class LiveConversationController:
         self._rotation_pointer_uncertain = False
         self._rotation_pointer_attempted = False
         self._supersede_continues_v3 = True
-        self._supersede_lock = asyncio.Lock()  # the lifecycle loop and the persist loop can both move the capture
+        self._supersede_lock = asyncio.Lock()
+        self._rotation_task: asyncio.Task[Any] | None = None
         self._batch_producer_tokens: dict[str, str] = {}
         self._batch_renewed_at: datetime | None = None
         self._epoch: lifecycle_epoch.EpochState | None = None
@@ -852,17 +858,42 @@ class LiveConversationController:
     async def create_new_in_progress_conversation(
         self, *, rollover: bool = False, supersede: str | None = None
     ) -> bool | None:
-        """Open the next recording generation.
+        if not rollover:  # prepare runs before the socket tasks start.
+            return await self._create_generation(None, rollover=False, supersede=None)
+        # End, lifecycle and transcript rollover share the session binding as well as the recording ID.
+        previous_id = supersede or self.host.state.current_conversation_id
+        # Explicit rotations hold the lock through retargeting and failed-create cleanup.
+        if self._rotation_task is not None and self._rotation_task is asyncio.current_task():
+            return await self._create_generation(previous_id, rollover=rollover, supersede=supersede)
+        async with self._supersede_lock:
+            if self.host.state.current_conversation_id != previous_id:
+                return False
+            return await self._create_generation(previous_id, rollover=rollover, supersede=supersede)
 
-        ``supersede`` names a live recording a rollover retires: the create never resumes a
-        continuation (that would return the same row) and moves the origin's pointer to the successor.
-        """
+    async def _create_generation(
+        self, previous_id: str | None, *, rollover: bool, supersede: str | None
+    ) -> bool | None:
+        session = self.host.recording_session_id
+        capture = getattr(self.host, 'batch_record_capture', None)
+        for _ in range(GENERATION_ATTEMPTS):
+            try:
+                return await self._try_generation(previous_id, rollover=rollover, supersede=supersede)
+            except _RetryGeneration:
+                self.host.recording_session_id = session
+                self.host.batch_record_capture = capture
+                rollover = True
+        record_rotation('attempt_limit')
+        if previous_id is None:
+            raise WebSocketException(code=1013, reason='Recording unavailable; reconnect')
+        raise RuntimeError('Recording generation attempt limit reached')
+
+    async def _try_generation(self, previous_id: str | None, *, rollover: bool, supersede: str | None) -> bool | None:
+        """A superseding rollover moves the origin pointer instead of resuming its current row."""
         request = self.host.request
         previous_recording_session_id = self.host.recording_session_id
         previous_batch_record_capture = getattr(self.host, 'batch_record_capture', None)
         carry_from: Optional[tuple[str, str]] = None
         if rollover:
-            previous_id = self.host.state.current_conversation_id
             active_scope = self._active_speaker_scope()
             if previous_id and active_scope:
                 carry_from = (previous_id, active_scope)
@@ -890,8 +921,7 @@ class LiveConversationController:
             proposed_id,
         )
         if binding['requires_rollover']:
-            await self.create_new_in_progress_conversation(rollover=True, supersede=supersede)
-            return
+            raise _RetryGeneration
         conversation_id = binding['conversation_id']
         self.host.recording_session_ids_by_conversation[conversation_id] = self.host.recording_session_id
         if proposed_id_is_server_generated and conversation_id == proposed_id:
@@ -921,8 +951,7 @@ class LiveConversationController:
             )
             if action == RecordingSessionReconnectAction.resume_current and not existing.get('deleted'):
                 if not server_batch_capture_compatible(self.host, existing):
-                    await self.create_new_in_progress_conversation(rollover=True, supersede=supersede)
-                    return
+                    raise _RetryGeneration
                 if not self.host.is_multi_channel and not resumable_continuation(
                     existing,
                     source=normalize_listen_source(request.source),
@@ -940,16 +969,14 @@ class LiveConversationController:
                         await self._finalize_isolated(
                             self.process_conversation, conversation_id, stage='reconnect_rollover'
                         )
-                    await self.create_new_in_progress_conversation(rollover=True, supersede=supersede)
-                    return
+                    raise _RetryGeneration
                 self.host.batch_record_capture = capture_snapshot(existing)
                 if await self._close_if_unowned_batch_capture():
                     return
                 if not await self._resume_writer(conversation_id) or not await self._claim_batch_producer(
                     conversation_id, existing
                 ):
-                    await self.create_new_in_progress_conversation(rollover=True, supersede=supersede)
-                    return
+                    raise _RetryGeneration
                 await self._persist_policy_and_arm_quiet_check(conversation_id)
                 previous = self.host.state.current_conversation_id
                 self.host.state.current_conversation_id = conversation_id
@@ -972,26 +999,20 @@ class LiveConversationController:
                 self.send_conversation_session(binding, self.host.recording_session_id)
                 return
             if existing.get('deleted') or action == RecordingSessionReconnectAction.suppress_discarded_and_rollover:
-                await self.create_new_in_progress_conversation(rollover=True, supersede=supersede)
-                return
+                raise _RetryGeneration
             self.send_conversation_session(binding, self.host.recording_session_id, status=str(existing.get('status')))
             if existing.get('status') == ConversationStatus.completed.value:
                 self.on_conversation_processed(conversation_id)
-            await self.create_new_in_progress_conversation(rollover=True, supersede=supersede)
-            return
+            raise _RetryGeneration
 
-        server_batch_continuation = bool(
-            getattr(self.host, 'server_batch_only', False)
-            and server_batch_owned(getattr(self.host, 'batch_record_capture', None) or {})
-        )
-        server_batch_requested = server_batch_request_eligible(self.host, existing_capture=server_batch_continuation)
+        language, batch_options = server_batch_generation_request(self.host, previous_id)
         context = self.host.client_device_context
         external_data: dict[str, Any] = {
             'conversation_role': request.conversation_role,
             'recording_session_id': self.host.recording_session_id,
         }
         if self.host.client_conversation_id and (
-            sync_lineage_resolve_enabled() or (listen_reconnect.enabled() and server_batch_requested)
+            sync_lineage_resolve_enabled() or (listen_reconnect.enabled() and batch_options)
         ):
             # Every rollover generation names the client's recording, which the
             # phone also stamps on its WALs, so sync can find them all.
@@ -1020,7 +1041,7 @@ class LiveConversationController:
             started_at=self.clock(),
             finished_at=self.clock(),
             structured=Structured(),
-            language=server_batch_capture_language(self.host) if server_batch_requested else self.host.language,
+            language=language,
             transcript_segments=[],
             photos=[],
             status=ConversationStatus.in_progress,
@@ -1076,21 +1097,13 @@ class LiveConversationController:
             idempotent=idempotent_create,
             # The successor of a ``recording`` row continues that capture; any other row stays on its own intake.
             **({'v3_continuation': True} if supersede and self._supersede_continues_v3 else {}),
-            **(
-                {
-                    'server_batch_requested': True,
-                    'server_batch_continuation': server_batch_continuation,
-                }
-                if server_batch_requested
-                else {}
-            ),
+            **batch_options,
         )
         if created or not idempotent_create:
             self.host.batch_record_capture = capture_snapshot(payload)
         else:
             if not await self._resume_writer(conversation_id):
-                await self.create_new_in_progress_conversation(rollover=True, supersede=supersede)
-                return
+                raise _RetryGeneration
             # An idempotent hit: another writer created this client id between the
             # probe above and this create. Snapshot the stored row like the resume
             # paths do; pinning None would hold a batch-owned recording ineligible.
@@ -1104,8 +1117,7 @@ class LiveConversationController:
         if await self._close_if_unowned_batch_capture():
             return
         if not server_batch_capture_compatible(self.host, self.host.batch_record_capture or {}):
-            await self.create_new_in_progress_conversation(rollover=True, supersede=supersede)
-            return
+            raise _RetryGeneration
         if rollover and not supersede:
             proposed = {'conversation_id': conversation_id, 'recording_session_id': self.host.recording_session_id}
             adopted = await self._continuation(proposed)
@@ -1215,6 +1227,13 @@ class LiveConversationController:
             self._rotation_pointer_confirmed = True
 
         # Switch only after the continuation transaction or its readback confirms the successor.
+        if rollover and self.host.state.current_conversation_id != previous_id:
+            await self._clear_failed_successor(
+                self.host.state.current_conversation_id,
+                {conversation_id: self.host.recording_session_id},
+                RuntimeError('Recording changed during creation'),
+            )
+            return False
         await self._switch_recording(conversation_id, rotating=bool(supersede))
         if pointer_required:
             await self.host.persistence.call(redis_db.set_in_progress_conversation_id, request.uid, conversation_id)
@@ -1544,7 +1563,11 @@ class LiveConversationController:
         async with self._supersede_lock:
             if self.host.state.current_conversation_id != previous_id:
                 return False
-            return await self._supersede_recording_locked(previous_id, v3_continuation=v3_continuation)
+            self._rotation_task = asyncio.current_task()
+            try:
+                return await self._supersede_recording_locked(previous_id, v3_continuation=v3_continuation)
+            finally:
+                self._rotation_task = None
 
     async def _supersede_recording_locked(self, previous_id: str, *, v3_continuation: bool) -> bool:
         self._supersede_continues_v3 = v3_continuation
@@ -1634,7 +1657,7 @@ class LiveConversationController:
                 )
             self._batch_producer_tokens.pop(conversation_id, None)
             if not deleted:
-                # Kept rows are in_progress and not current: stale recovery seals or deletes them.
+                # A refused delete can also mean that the binding never got a conversation row.
                 record_rotation('successor_kept')
                 logger.warning('event=v3_recording_rotation outcome=successor_kept')
 
@@ -1830,7 +1853,8 @@ class LiveConversationController:
             logger.info('event=v3_recording_rotation conversation=%s', conversation_id)
             await self._rotate_recording(conversation_id)
         elif plan.action in {'rollover', ConversationLifecycleAction.create_new}:
-            await self.create_new_in_progress_conversation(rollover=True)
+            if self.host.state.current_conversation_id == conversation_id:
+                await self.create_new_in_progress_conversation(rollover=True)
         elif plan.action == ConversationLifecycleAction.process_and_create_new:
             if server_batch_owned(plan.row or {}) and getattr(self.host, 'server_batch_only', False) is True:
                 # A socket-wide close cannot fence receive_data during the dispatch awaits.
@@ -1840,7 +1864,8 @@ class LiveConversationController:
                 return True
             await self.host.transcripts.flush_speaker_assignments(conversation_id)
             await self._finalize_isolated(self.process_conversation, conversation_id, stage='lifecycle_rollover')
-            await self.create_new_in_progress_conversation(rollover=True)
+            if self.host.state.current_conversation_id == conversation_id:
+                await self.create_new_in_progress_conversation(rollover=True)
         return True
 
     async def send_last_conversation(self) -> None:

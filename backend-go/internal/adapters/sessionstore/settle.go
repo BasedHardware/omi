@@ -35,6 +35,7 @@ func (s *Store) RecordVendorReceipt(ctx context.Context, a queue.Admitting, key 
 
 const replayReceiptSQL = `SELECT uid,chunk_key,reservation,result,speech_seconds,paid FROM session_chunks
 			WHERE state='reserved' AND authorized_at IS NOT NULL AND result IS NOT NULL
+			  AND ready_at<=statement_timestamp()
 			  AND (route=$1 OR ($1='' AND lease_until<=statement_timestamp()))
 			ORDER BY lease_until LIMIT 1 FOR UPDATE SKIP LOCKED`
 
@@ -43,12 +44,11 @@ const replayReceiptSQL = `SELECT uid,chunk_key,reservation,result,speech_seconds
 func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (bool, error) {
 	var changed bool
 	var actual session.Route
-	var uid, charged string
+	var uid, charged, token string
 	var key session.IdempotencyKey
 	var audio settledAudio
 	var result session.Result
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var token string
 		err := tx.QueryRow(ctx, replayReceiptSQL, route).
 			Scan(&uid, &key, &token, &result.Payload, &result.SpeechSeconds, &result.Paid)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -68,6 +68,13 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND object_uri IS NOT NULL`, uid, key, token)
 		return err
 	})
+	if err != nil && token != "" && ctx.Err() == nil {
+		// The settlement rolled back. Give other saved replies a turn without
+		// changing the grant or delaying a worker still settling directly.
+		_, deferErr := s.pool.Exec(ctx, `UPDATE session_chunks SET ready_at=statement_timestamp()+interval '1 minute'
+			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND result IS NOT NULL`, uid, key, token)
+		return false, errors.Join(err, deferErr)
+	}
 	if changed && err == nil && charged != "" {
 		s.releaseReplayed(ctx, uid, charged)
 	}
@@ -236,7 +243,7 @@ func recordSpeech(ctx context.Context, tx pgx.Tx, uid, period string, seconds fl
 // settled for the owner, in all, in the fresh lane and under the monthly claim.
 // Erasing the owner removes it, so it can fall.
 func (s *Store) OwnerSpeech(ctx context.Context, uid string) (all, fresh, metered map[string]float64, err error) {
-	if resolveErr := s.resolveSpeech(ctx, uid); resolveErr != nil {
+	if resolveErr := s.resolveSpeech(ctx, uid, heldReleaseTime, &recordingLook{limit: recordedReads}); resolveErr != nil {
 		// A later publish retries. Always return the committed receipts.
 		if s.observeReleaseFailed != nil {
 			s.observeReleaseFailed()

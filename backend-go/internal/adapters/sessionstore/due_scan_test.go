@@ -50,7 +50,7 @@ func TestDueScanSharedAcrossReplicas(t *testing.T) {
 	settlePhone(t, f, freshPhone)
 	f.exec(twoHours)
 	f.exec("INSERT INTO queue_tenants(uid) VALUES ('neighbour') ON CONFLICT DO NOTHING")
-	if err := other.resolveSpeech(t.Context(), "neighbour"); err != nil || queries.scans.Load() != 0 {
+	if err := other.resolveSpeech(t.Context(), "neighbour", heldReleaseTime, &recordingLook{limit: recordedReads}); err != nil || queries.scans.Load() != 0 {
 		t.Fatalf("unmetered owner scanned: %v", err)
 	}
 	for _, s := range []*Store{other, f.Store, other} {

@@ -127,11 +127,21 @@ OPUS_FRAME_SIZE = audio_opus.OPUS_FRAME_SIZE
 
 storage_client = None
 _storage_client_lock = threading.Lock()
+_worker_storage = threading.local()
+
+
+def isolate_worker_storage():
+    """Dedicated saver threads must never share an AuthorizedSession."""
+    _worker_storage.isolated = True
 
 
 def _get_storage_client() -> Any:
     """Return the GCS client lazily so importing this module never probes ADC/GCE metadata."""
     global storage_client
+    if getattr(_worker_storage, 'isolated', False):
+        if not hasattr(_worker_storage, 'client'):
+            _worker_storage.client = create_storage_client()
+        return _worker_storage.client
     if storage_client is None:
         with _storage_client_lock:
             if storage_client is None:
@@ -3273,7 +3283,10 @@ def delete_privacy_conversation_audio(
     with audio_purge_gate(uid):
         if os.getenv('BUCKET_CANONICAL_AUDIO'):
             canonical = get_canonical_audio_bucket()
-            for cid in {conversation_id, *(source_ids or [])}:
+            from database import merged_sources
+
+            # The caller's list can be older than a source's move to another conversation.
+            for cid in {conversation_id, *merged_sources.claim(uid, conversation_id, source_ids or [])}:
                 audio_packs.delete_conversation(canonical, uid, cid)
         with delegated_audio_prefixes(uid) if not os.getenv('OMI_LOCAL_STORAGE_ROOT') else nullcontext():
             delete_conversation_audio_files(

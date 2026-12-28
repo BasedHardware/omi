@@ -27,7 +27,7 @@ func (w RecordWriter) RepairFinish(ctx context.Context, a queue.Admitting, row s
 	done := false
 	writeErr := w.tx(ctx, a, "record", func(tx *docstore.Tx) error {
 		done = false
-		read := w.newRecordReader(tx, "record", row.UID, map[string]map[string]any{}, nil, RecordBinding{Native: true, TargetID: target})
+		read := w.newRecordReader(tx, "record", row.UID, nil, RecordBinding{Native: true, TargetID: target})
 		deleted, err := read.document("deleted_conversations/" + target)
 		if err != nil || deleted != nil {
 			return err
@@ -36,7 +36,7 @@ func (w RecordWriter) RepairFinish(ctx context.Context, a queue.Admitting, row s
 		if err != nil || m == nil {
 			return err
 		}
-		fields, ok, err := w.finishFields(row, parts, m, read)
+		fields, ok, err := w.finishFields(row, parts, m, *read)
 		if err != nil || !ok {
 			return err
 		}

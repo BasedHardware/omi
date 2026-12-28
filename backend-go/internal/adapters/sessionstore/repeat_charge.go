@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -59,8 +60,8 @@ const takeScanSQL = `INSERT INTO session_audio_reservations(uid,request_key,peri
 
 // resolveSpeech is best effort. Leave time for the receipt read even if the
 // conversation query times out, and keep the owner erasure fence across both stores.
-func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
-	ctx, cancel := context.WithTimeout(ctx, heldReleaseTime)
+func (s *Store) resolveSpeech(ctx context.Context, uid string, limit time.Duration, look *recordingLook) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	// Reserve the erasure barrier first. A busy replica returns committed
 	// receipts without borrowing either the worker or the vendor pool for the scan.
@@ -85,7 +86,7 @@ func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 		// vendor pool as well. Only the erasure barrier spans Firestore.
 		scan := New(pool, s.queue)
 		scan.Plans, scan.observeRepeat = s.Plans, s.observeRepeat
-		recorded, err := scan.compareDue(ctx, sc.Admitting(), due)
+		recorded, err := scan.compareDue(ctx, sc.Admitting(), due, limit-time.Second, look)
 		if errors.Is(err, errReadTaken) {
 			return nil
 		}
@@ -157,11 +158,11 @@ func (s *Store) applyDue(ctx context.Context, uid string, due []dueFile, recorde
 
 // Give overdue files first turn, then alternate with newer files and
 // held audio when there is competing work. All share one read per minute.
-func (s *Store) compareDue(ctx context.Context, a queue.Admitting, due []dueFile) (map[session.IdempotencyKey]float64, error) {
+func (s *Store) compareDue(ctx context.Context, a queue.Admitting, due []dueFile, limit time.Duration, look *recordingLook) (map[session.IdempotencyKey]float64, error) {
 	if s.Plans == nil || s.Plans.Docs == nil {
 		return map[session.IdempotencyKey]float64{}, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	turn, err := s.takeRecordingRead(ctx, a.Tenant(), true)
 	if err != nil {
@@ -181,11 +182,11 @@ func (s *Store) compareDue(ctx context.Context, a queue.Admitting, due []dueFile
 	}
 	held = slices.DeleteFunc(held, func(c coveredChunk) bool { return c.expired })
 	if len(old) == 0 || (turn%2 == 0 && len(other)+len(held) > 0) {
-		return s.comparePending(ctx, a, append(other, held...), nil, turn/2)
+		return s.comparePending(ctx, a, append(other, held...), nil, turn/2, look)
 	}
 	// A refund can remove the owner's last overdue file. There may be no
 	// later pass to spend the returned minutes on a waiting upload.
-	return s.comparePending(ctx, a, old, held, (turn-1)/2)
+	return s.comparePending(ctx, a, old, held, (turn-1)/2, look)
 }
 
 // While due, edge allowance minus Go reservations is exactly as for a file
@@ -223,6 +224,9 @@ func (s *Store) decideSpeech(ctx context.Context, uid string, d dueFile, repeat 
 	return seconds, txErr
 }
 
+// overdueTime bounds one owner in ResolveOverdueSpeech, which nothing waits for.
+const overdueTime = 10 * time.Second
+
 const overdueOwnersSQL = `SELECT DISTINCT uid FROM session_chunks
  WHERE state='complete' AND metadata ? 'speech_due' AND uid>$1
  AND settled_at<=statement_timestamp()-interval '2 hours'
@@ -238,11 +242,29 @@ func (s *Store) ResolveOverdueSpeech(ctx context.Context) error {
 	}
 	var passErr error
 	for _, uid := range owners {
-		if err := s.resolveSpeech(ctx, uid); err != nil {
+		// A crowded owner costs thousands of reads, so one full look an hour.
+		if last, ok := s.crowded[uid]; ok && s.Plans.Clock.Now().Sub(last) < time.Hour {
+			continue
+		}
+		look := &recordingLook{limit: crowdedReads}
+		if err := s.resolveSpeech(ctx, uid, overdueTime, look); err != nil {
 			passErr = errors.Join(passErr, err)
+		}
+		if look.reads > recordedReads {
+			s.noteCrowded(uid)
 		}
 	}
 	return passErr
+}
+
+// noteCrowded keeps an hour of owners, all from this replica's own passes.
+func (s *Store) noteCrowded(uid string) {
+	now := s.Plans.Clock.Now()
+	if s.crowded == nil {
+		s.crowded = map[string]time.Time{}
+	}
+	maps.DeleteFunc(s.crowded, func(_ string, at time.Time) bool { return now.Sub(at) > time.Hour })
+	s.crowded[uid] = now
 }
 
 func (s *Store) overdueOwners(ctx context.Context) ([]string, error) {

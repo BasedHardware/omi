@@ -10282,6 +10282,7 @@
     "syncCardPausedOnPhone": "صدای شما در این گوشی ذخیره شده است.",
     "unableToDetermineFirmwareVersion": "تعیین نسخه فعلی سفت‌افزار امکان‌پذیر نیست",
     "applyCodeToCurrentPlan": "اعمال روی طرح فعلی",
+    "monthlyProCodeOnly": "این کد برای اشتراک ماهانهٔ Omi Pro است.",
     "subscriptionCodeResult": "{result, select, applied{کد روی طرح فعلی شما اعمال شد.} refused{این کد قابل اعمال نیست. کد و طرح مورد نیاز را بررسی کنید.} conflict{کد قبلاً استفاده شده یا طرح شما از قبل تخفیف دارد.} rateLimited{تلاش‌های بیش از حد. صبر کنید و بعداً دوباره امتحان کنید.} other{کد اعمال نشد. دوباره امتحان کنید.}}",
     "promoCode": "کد تخفیف",
     "enterPromoCode": "کد تخفیف را وارد کنید",
@@ -12092,6 +12093,7 @@
     "monthlyMoveTitle": "اکنون در طرح ماهانه هستید",
     "monthlyMoveMessage": "در {date} مبلغ {price} کسر شد و اشتراک هر ماه تمدید می‌شود. از {settings} لغو کنید. برای بازپرداخت به {email} پیام بدهید.",
     "trialChargeDeclinedMessage": "طرح Omi شما شروع نشد. برای فعال کردن آن، کارت خود را به‌روز کنید.",
+    "paymentDeclinedKeepPlanMessage": "برای حفظ {plan} کارت را به‌روزرسانی کنید",
     "paymentDeclinedMessage": "برای بازگرداندن {plan} کارت را به‌روزرسانی کنید",
     "hasLinkedTasksLabel": "دارای کارهای مرتبط",
     "hasTasksFilter": "دارای کار",
@@ -12958,5 +12960,9 @@
     "pendantButtonTestStatus": "Webhook کد {code} را برگرداند",
     "pendantButtonTestRateLimited": "تست‌های زیادی ارسال شده است. یک دقیقه صبر کنید و دوباره تلاش کنید.",
     "pendantButtonTestFailed": "ارسال تست انجام نشد. دوباره تلاش کنید.",
-    "updatePaymentMethod": "به‌روزرسانی روش پرداخت"
+    "updatePaymentMethod": "به‌روزرسانی روش پرداخت",
+    "storageDeleteAllUnconfirmedNote": "صدای بدون نسخه پشتیبان تأییدشده ({duration}) ممکن است برای همیشه از دست برود.",
+    "exportIncomplete": "Omi نتوانست همه داده‌های شما را بگنجاند. هیچ فایلی به اشتراک گذاشته نشد.",
+    "exportSaveFailed": "ذخیره خروجی در این دستگاه انجام نشد. فضای موجود را بررسی کنید و دوباره تلاش کنید.",
+    "syncInvalidFile": "Omi نتوانست فایلی با این قالب را بارگذاری کند. برای راهنمایی با پشتیبانی تماس بگیرید."
 }

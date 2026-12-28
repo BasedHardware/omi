@@ -9223,6 +9223,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Застосувати до поточного плану';
 
   @override
+  String get monthlyProCodeOnly => 'Цей код призначений для щомісячної підписки Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -15309,6 +15312,11 @@ class AppLocalizationsUk extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Ваш план Omi не розпочався. Оновіть картку, щоб увімкнути його.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Оновіть картку, щоб зберегти $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Оновіть картку, щоб повернути $plan';
   }
@@ -18442,4 +18450,20 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Оновити спосіб оплати';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Аудіо без підтвердженої резервної копії ($duration) може бути втрачено назавжди.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi не вдалося включити всі ваші дані. Файл не було надіслано.';
+
+  @override
+  String get exportSaveFailed =>
+      'Не вдалося зберегти експорт на цьому пристрої. Перевірте доступне сховище та спробуйте ще раз.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi не вдалося надіслати файл у цьому форматі. Зверніться по допомогу до служби підтримки.';
 }

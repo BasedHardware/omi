@@ -5,7 +5,7 @@ without violating the utils → routers import hierarchy.
 """
 
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Callable, Optional, Tuple
 from zoneinfo import ZoneInfo
 
@@ -15,6 +15,7 @@ from fastapi import HTTPException
 import database.notifications as notifications_db
 import database.users as users_db
 from utils.executors import db_executor, run_blocking
+from utils.http_client import get_webhook_circuit_breaker, get_webhook_semaphore
 from utils.log_sanitizer import sanitize
 import logging
 
@@ -257,6 +258,37 @@ async def _due_date_in_user_zone(uid: str, due_date: datetime) -> datetime:
     return due_date.astimezone(ZoneInfo(tz_name))
 
 
+async def _clickup_all_day_ms(uid: str, integration: dict[str, Any], client: httpx.AsyncClient, day: date) -> int:
+    """ClickUp interprets date-only timestamps in the linked user's zone, which can differ from Omi's."""
+    url = 'https://api.clickup.com/api/v2/user'
+
+    async def _profile(c: httpx.AsyncClient, token: str) -> httpx.Response:
+        breaker = get_webhook_circuit_breaker(url)
+        if not breaker.allow_request():
+            raise RuntimeError('ClickUp profile unavailable')
+        try:
+            async with get_webhook_semaphore():
+                response = await c.get(url, headers={'Authorization': token})
+        except httpx.HTTPError:
+            breaker.record_failure()
+            raise
+        if response.status_code >= 500:
+            breaker.record_failure()
+        else:
+            # A refusal or rate limit on this token must not block other users.
+            breaker.record_success()
+        return response
+
+    response = (await perform_request_with_token_retry(uid, 'clickup', integration, _profile, client=client))[0]
+    if response.status_code != 200:
+        raise ValueError('ClickUp profile lookup failed')
+    user = response.json()['user']
+    # ClickUp v2 examples use timezone, but its schema also spells it timezeone.
+    zone = ZoneInfo(user.get('timezone', user.get('timezeone')))
+    # Noon keeps the calendar day away from daylight saving changes at midnight.
+    return int(datetime.combine(day, time(12), tzinfo=zone).timestamp() * 1000)
+
+
 async def create_task_internal(
     uid: str,
     app_key: str,
@@ -265,9 +297,15 @@ async def create_task_internal(
     description: Optional[str] = None,
     due_date: Optional[datetime] = None,
     client: Optional[httpx.AsyncClient] = None,
-) -> dict:
+    due_day: Optional[date] = None,
+    *,
+    before_create: Optional[Callable[[str], bool]] = None,
+) -> dict[str, Any]:
     """
     Create task in external service. Used by API endpoint and auto-sync.
+
+    ``due_date`` is an instant. ``due_day`` is an all-day date without an hour, sent
+    as that same day whatever the user's time zone; an instant wins over it.
 
     Returns:
         dict: {"success": bool, "external_task_id": str, "error": str, "error_code": str}
@@ -294,17 +332,28 @@ async def create_task_internal(
     # still pre-accept (token refresh, timezone). After it, a timeout or reset
     # may mean the provider already created the task.
     request_sent = False
+
+    def begin_create() -> bool:
+        # Keep the durable outbox marker and the local outcome at the same boundary.
+        # A worker interrupted during a read (e.g. ClickUp's profile) can safely retry.
+        nonlocal request_sent
+        if before_create is not None and not before_create(app_key):
+            return False
+        request_sent = True
+        return True
+
     try:
         client = client or get_http_client()
         if due_date and app_key != 'clickup':
             due_date = await _due_date_in_user_zone(uid, due_date)
+        calendar_day = due_date.date() if due_date else due_day
 
         if app_key == 'todoist':
             body = {'content': title, 'priority': 2}
             if description:
                 body['description'] = description
-            if due_date:
-                body['due_string'] = due_date.strftime('%Y-%m-%d')
+            if calendar_day:
+                body['due_string'] = calendar_day.strftime('%Y-%m-%d')
 
             async def _todoist_post(c: httpx.AsyncClient, token: str) -> httpx.Response:
                 return await c.post(
@@ -313,7 +362,8 @@ async def create_task_internal(
                     json=body,
                 )
 
-            request_sent = True
+            if not begin_create():
+                return {"success": False, "error_code": "lease_lost"}
             response, _, _ = await perform_request_with_token_retry(
                 uid, app_key, integration, _todoist_post, client=client
             )
@@ -340,8 +390,8 @@ async def create_task_internal(
             task_data = {'name': title, 'workspace': workspace_gid}
             if description:
                 task_data['notes'] = description
-            if due_date:
-                task_data['due_on'] = due_date.strftime('%Y-%m-%d')
+            if calendar_day:
+                task_data['due_on'] = calendar_day.strftime('%Y-%m-%d')
             if user_gid:
                 task_data['assignee'] = user_gid
             if project_gid:
@@ -354,7 +404,8 @@ async def create_task_internal(
                     json={'data': task_data},
                 )
 
-            request_sent = True
+            if not begin_create():
+                return {"success": False, "error_code": "lease_lost"}
             response, integration, retry_err = await perform_request_with_token_retry(
                 uid, app_key, integration, _asana_post, client=client, raise_resend_errors=True
             )
@@ -380,8 +431,8 @@ async def create_task_internal(
             task_data = {'title': title}
             if description:
                 task_data['notes'] = description
-            if due_date:
-                task_data['due'] = due_date.strftime('%Y-%m-%dT00:00:00.000Z')
+            if calendar_day:
+                task_data['due'] = calendar_day.strftime('%Y-%m-%dT00:00:00.000Z')
 
             async def _google_tasks_post(c: httpx.AsyncClient, token: str) -> httpx.Response:
                 return await c.post(
@@ -390,7 +441,8 @@ async def create_task_internal(
                     json=task_data,
                 )
 
-            request_sent = True
+            if not begin_create():
+                return {"success": False, "error_code": "lease_lost"}
             response, integration, retry_err = await perform_request_with_token_retry(
                 uid, app_key, integration, _google_tasks_post, client=client, raise_resend_errors=True
             )
@@ -422,6 +474,9 @@ async def create_task_internal(
                 task_data['description'] = description
             if due_date:
                 task_data['due_date'] = int(due_date.timestamp() * 1000)
+            elif due_day:
+                # A failed read is safe to retry. Never guess the day or send a partial create.
+                task_data['due_date'] = await _clickup_all_day_ms(uid, integration, client, due_day)
 
             async def _clickup_post(c: httpx.AsyncClient, token: str) -> httpx.Response:
                 return await c.post(
@@ -430,7 +485,8 @@ async def create_task_internal(
                     json=task_data,
                 )
 
-            request_sent = True
+            if not begin_create():
+                return {"success": False, "error_code": "lease_lost"}
             response, _, _ = await perform_request_with_token_retry(
                 uid, app_key, integration, _clickup_post, client=client
             )

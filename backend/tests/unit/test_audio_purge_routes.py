@@ -55,6 +55,7 @@ def endpoint(request, db, monkeypatch):
 
     monkeypatch.setattr(storage if dev else conversations, 'delete_owner_prompt_embedding_cache', untracked)
     monkeypatch.setattr(storage, 'get_canonical_audio_bucket', Mock())
+    monkeypatch.setattr('database.merged_sources.claim', lambda uid, cid, listed, **_: list(dict.fromkeys(listed)))
     monkeypatch.setattr(storage.audio_packs, 'delete_conversation', untracked)
     frames = Mock(side_effect=untracked)
     monkeypatch.setattr(screen_frames if dev else conversations, 'delete_conversation_screen_frames', frames)

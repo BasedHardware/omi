@@ -2957,6 +2957,7 @@
     "syncCardPausedOnPhone": "你的音频已保存在此手机上。",
     "unableToDetermineFirmwareVersion": "无法确定当前固件版本",
     "applyCodeToCurrentPlan": "应用于当前套餐",
+    "monthlyProCodeOnly": "此代码适用于 Omi Pro 月付方案。",
     "subscriptionCodeResult": "{result, select, applied{代码已应用于您当前的套餐。} refused{无法应用此代码。请检查代码及其适用套餐。} conflict{代码已使用，或您的套餐已有折扣。} rateLimited{尝试次数过多。请稍后重试。} other{无法应用此代码。请重试。}}",
     "promoCode": "促销代码",
     "enterPromoCode": "输入促销代码",
@@ -4618,6 +4619,7 @@
     "monthlyMoveTitle": "您现已转为月付套餐",
     "monthlyMoveMessage": "已于 {date} 扣款 {price}，套餐按月续订。可在 {settings} 中取消。如需退款，请发邮件至 {email}。",
     "trialChargeDeclinedMessage": "您的 Omi 方案未能开始。更新银行卡即可开启。",
+    "paymentDeclinedKeepPlanMessage": "更新银行卡以继续使用 {plan}",
     "paymentDeclinedMessage": "更新银行卡以恢复使用 {plan}",
     "hasLinkedTasksLabel": "包含关联任务",
     "hasTasksFilter": "有任务",
@@ -5484,5 +5486,9 @@
     "pendantButtonTestStatus": "Webhook 返回了 {code}",
     "pendantButtonTestRateLimited": "测试过于频繁。请等待一分钟后再试。",
     "pendantButtonTestFailed": "无法发送测试。请重试。",
-    "updatePaymentMethod": "更新支付方式"
+    "updatePaymentMethod": "更新支付方式",
+    "storageDeleteAllUnconfirmedNote": "尚未确认备份的音频（{duration}）可能会永久丢失。",
+    "exportIncomplete": "Omi 无法包含您的所有数据。未分享任何文件。",
+    "exportSaveFailed": "无法在此设备上保存导出的文件。请检查可用存储空间，然后重试。",
+    "syncInvalidFile": "Omi 无法上传此格式的文件。如需帮助，请联系客服。"
 }

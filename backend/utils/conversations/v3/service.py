@@ -12,7 +12,7 @@ from config.llm_spend import (
     v3_summary_first_open_gating_enabled,
     v3_unopened_delay_enabled,
 )
-from database import transcript_multipart, transcript_part_retirement
+from database import transcript_multipart
 from database import conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
 
@@ -39,7 +39,6 @@ from utils.conversations.historical_batch import stamp_batch
 from utils.conversations.summary_delivery import present
 from config.conversations_v3 import (
     multipart_backfill_bound,
-    multipart_transcript_reclamation_enabled,
     multipart_transcript_write_enabled,
     bounded_pending_enabled,
     outline_tail_bleed_guard_enabled,
@@ -933,7 +932,12 @@ async def _outlines_by_lines(
             if matched_key is not None:
                 preview = unmatched_previews.pop(matched_key)
                 consumed_previews.add(matched_key)
+        # Growth reuse saves the longer transcript's key but keeps the original paid line count.
         asked = group['outline_ready'] or on_open
+        refresh_hit = None
+        if asked and reuse and hit and group.get('finished') and outline_tail_bleed_guard_enabled():
+            if 0 < (hit.get('c_lines') or 0) < len(group['lines']):
+                refresh_hit, hit, preview = hit, None, None
         preview_fields = {}
         if pre_pairing_quarantine.group_quarantined(group, recordings, quarantine_anchor):
             entries = [dict(PLACEHOLDER_OUTLINE)]
@@ -986,6 +990,18 @@ async def _outlines_by_lines(
             evidence.visited(False)
             continue
         evidence.visited(not hit and preview is None and asked)
+        if refresh_hit and any(entry.get('_outline_failed') for entry in entries):
+            # Keep the paid baseline and its preview until a refresh succeeds under the same attempt cap.
+            record_fallback(
+                component='conversations_v3',
+                from_mode='outline_refresh',
+                to_mode='stored_outline',
+                reason='unavailable',
+                outcome='degraded',
+            )
+            outlines.append(refresh_hit['entries'])
+            cache.append(refresh_hit)
+            continue
         outlines.append(entries)
         if hit and hit.get('settled'):
             # Keep synthetic card text out of exact-key and preview hits on later passes.
@@ -3079,8 +3095,7 @@ def _sweep_summary_task(uid, cid, row):
     return True
 
 
-class SweepIncomplete(RuntimeError):
-    """Every phase had its turn, but some of the sweep's work failed. It stays owed for the next sweep."""
+SweepIncomplete = recovery_sweep.SweepIncomplete
 
 
 async def _sweep_stale_owners(client, now, users):
@@ -3259,14 +3274,6 @@ async def _sweep_audio_purges(client, now):
     return 0
 
 
-async def _sweep_transcript_parts(now):
-    if multipart_transcript_reclamation_enabled():
-        try:
-            await run_blocking(db_executor, transcript_part_retirement.sweep_due_parts, now)
-        except Exception as error:
-            logger.warning('event=v3_transcript_retirement outcome=retry exception_type=%s', type(error).__name__)
-
-
 async def sweep():
     """Recover owed work, one phase after another. A failure never keeps a later owner or phase from running.
 
@@ -3274,12 +3281,7 @@ async def sweep():
     """
     from utils.conversations.v3 import memory
 
-    try:
-        async with asyncio.timeout(recovery_sweep.CLIENT_SECONDS):
-            client = await run_blocking(db_executor, store.get_firestore_client)
-    except Exception as error:
-        recovery_sweep.failure('client', error)
-        raise SweepIncomplete('v3 sweep could not open the store') from error
+    client = await recovery_sweep.open_client(store.get_firestore_client)
     now = datetime.now(timezone.utc)
     users = set()
     failures = 0
@@ -3287,7 +3289,7 @@ async def sweep():
         ('stale_owners', partial(_sweep_stale_owners, client, now, users)),
         ('processing', partial(_sweep_processing, client, now, users)),
         ('audio_purges', partial(_sweep_audio_purges, client, now)),
-        ('transcript_parts', partial(_sweep_transcript_parts, now)),
+        ('transcript_parts', partial(recovery_sweep.retire_parts, now)),
         ('memory', partial(memory.redrive_pending, client, now)),
     ):
         if phase == 'audio_purges' and released_audio_purge_paused():
@@ -3352,8 +3354,9 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
                 return
             failed = False
             try:
-                if await _process_leased(uid, row, token) == DELETION_WAIT:
-                    counts[DELETION_WAIT] = counts.get(DELETION_WAIT, 0) + 1
+                result = await _process_leased(uid, row, token)
+                if result == DELETION_WAIT or (result == NOT_BEGUN and not policy.awaiting_end_transcript(row)):
+                    counts[result] = counts.get(result, 0) + 1
                     return
             except models.BackfillNotesDeletionBlocked:
                 counts['account_deletion'] = 1
@@ -3366,12 +3369,14 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
                 writers.settle_backfill_processing,
                 uid,
                 row['id'],
+                token=token,
+                revision=row.get('sync_content_revision'),
                 failed=failed,
                 max_attempts=BACKFILL_NOTES_ATTEMPTS,
             )
         finally:
             await run_blocking(db_executor, leases.release, uid, 'summary-' + row['id'], token)
-        counts[{'settled': 'processed', 'absent': 'processed', 'failed': 'failed', 'retry': 'retry'}[outcome]] += 1
+        counts['processed' if outcome in ('settled', 'absent') else outcome] += 1
 
     for start in range(0, len(rows), concurrency):
         if (
@@ -3429,16 +3434,23 @@ def purge_audio(uid, rid):
     idempotent and the pending bit clears last.
     """
     _assert_erasure_permitted(uid)
-    go_sources = store.go_purge_sources(uid, rid)
-    if not all([batch_go_privacy.close_conversation(uid, source) for source in sorted(go_sources)]):
-        metrics.AUDIO_PURGES.labels('go_waiting').inc()
-        raise AudioPurgeGoWaiting('Go Batch has unfinished speech for the recording')
-    claim = store.claim_audio_purge(
-        uid,
-        rid,
-        defer_intake_purge=cloud_tasks.is_conversation_batch_purge_dispatch_configured(),
-        go_closed=go_sources,
-    )
+    from database.conversation_tombstones import MergeDepthExceeded
+
+    try:
+        go_sources = store.go_purge_sources(uid, rid)
+        if not all([batch_go_privacy.close_conversation(uid, source) for source in sorted(go_sources)]):
+            metrics.AUDIO_PURGES.labels('go_waiting').inc()
+            raise AudioPurgeGoWaiting('Go Batch has unfinished speech for the recording')
+        claim = store.claim_audio_purge(
+            uid,
+            rid,
+            defer_intake_purge=cloud_tasks.is_conversation_batch_purge_dispatch_configured(),
+            go_closed=go_sources,
+        )
+    except MergeDepthExceeded:
+        # Both the preflight and the transaction follow redirects. Leave the pending bit set.
+        metrics.AUDIO_PURGES.labels('hop_limit').inc()
+        return
     if not claim:
         return
     if claim.custody_invalidated:

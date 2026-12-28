@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Äänesi on tallennettu tähän puhelimeen.",
     "unableToDetermineFirmwareVersion": "Nykyistä laiteohjelmistoversiota ei voida määrittää",
     "applyCodeToCurrentPlan": "Käytä nykyiseen tilaukseen",
+    "monthlyProCodeOnly": "Tämä koodi on tarkoitettu Omi Pron kuukausitilaukseen.",
     "subscriptionCodeResult": "{result, select, applied{Koodi käytettiin nykyiseen tilaukseesi.} refused{Koodia ei voi käyttää. Tarkista koodi ja vaadittu tilaus.} conflict{Koodi on jo käytetty tai tilauksessasi on jo alennus.} rateLimited{Liian monta yritystä. Odota ja yritä myöhemmin uudelleen.} other{Koodia ei voitu käyttää. Yritä uudelleen.}}",
     "promoCode": "Tarjouskoodi",
     "enterPromoCode": "Syötä tarjouskoodi",
@@ -4618,6 +4619,7 @@
     "monthlyMoveTitle": "Sinulla on nyt kuukausitilaus",
     "monthlyMoveMessage": "{date} veloitettiin {price}, ja tilaus uusiutuu kuukausittain. Peruuta kohdassa {settings}. Hyvitystä varten kirjoita osoitteeseen {email}.",
     "trialChargeDeclinedMessage": "Omi-tilauksesi ei alkanut. Päivitä korttisi ottaaksesi sen käyttöön.",
+    "paymentDeclinedKeepPlanMessage": "Päivitä kortti pitääksesi {plan}-tilauksesi voimassa",
     "paymentDeclinedMessage": "Päivitä kortti saadaksesi {plan} takaisin",
     "hasLinkedTasksLabel": "Sisältää liitettyjä tehtäviä",
     "hasTasksFilter": "Tehtäviä sisältävät",
@@ -5484,5 +5486,9 @@
     "pendantButtonTestStatus": "Webhook palautti {code}",
     "pendantButtonTestRateLimited": "Liian monta testausta. Odota minuutti ja yritä uudelleen.",
     "pendantButtonTestFailed": "Testin lähettäminen epäonnistui. Yritä uudelleen.",
-    "updatePaymentMethod": "Päivitä maksutapa"
+    "updatePaymentMethod": "Päivitä maksutapa",
+    "storageDeleteAllUnconfirmedNote": "Ääni ilman vahvistettua varmuuskopiota ({duration}) voi kadota pysyvästi.",
+    "exportIncomplete": "Omi ei voinut sisällyttää kaikkia tietojasi. Tiedostoa ei jaettu.",
+    "exportSaveFailed": "Vientiä ei voitu tallentaa tälle laitteelle. Tarkista käytettävissä oleva tallennustila ja yritä uudelleen.",
+    "syncInvalidFile": "Omi ei voinut ladata tiedostoa tällaisessa muodossa. Ota yhteyttä tukeen."
 }

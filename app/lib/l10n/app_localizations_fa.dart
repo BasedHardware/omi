@@ -9205,6 +9205,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'اعمال روی طرح فعلی';
 
   @override
+  String get monthlyProCodeOnly => 'این کد برای اشتراک ماهانهٔ Omi Pro است.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -15274,6 +15277,11 @@ class AppLocalizationsFa extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'طرح Omi شما شروع نشد. برای فعال کردن آن، کارت خود را به‌روز کنید.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'برای حفظ $plan کارت را به‌روزرسانی کنید';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'برای بازگرداندن $plan کارت را به‌روزرسانی کنید';
   }
@@ -18392,4 +18400,18 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'به‌روزرسانی روش پرداخت';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'صدای بدون نسخه پشتیبان تأییدشده ($duration) ممکن است برای همیشه از دست برود.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi نتوانست همه داده‌های شما را بگنجاند. هیچ فایلی به اشتراک گذاشته نشد.';
+
+  @override
+  String get exportSaveFailed => 'ذخیره خروجی در این دستگاه انجام نشد. فضای موجود را بررسی کنید و دوباره تلاش کنید.';
+
+  @override
+  String get syncInvalidFile => 'Omi نتوانست فایلی با این قالب را بارگذاری کند. برای راهنمایی با پشتیبانی تماس بگیرید.';
 }

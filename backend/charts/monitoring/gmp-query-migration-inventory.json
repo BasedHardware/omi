@@ -184,6 +184,32 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum by (reason) (increase(omi_sync_conversation_erasure_passes_total{result=~\"overdue|error\"}[30m])) or vector(0)",
+      "file": "alerts/backend-sync.json",
+      "issues": [],
+      "metrics": [
+        "omi_sync_conversation_erasure_passes_total"
+      ],
+      "owner_title": "A deleted conversation still owes its erasure after three hours",
+      "owner_uid": "omi-conversation-erasure-overdue",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_sync_conversation_erasure_passes_total{result=~\"overdue|error\",reason!=\"held_merge\"}[30m])) or vector(0)",
+      "file": "alerts/backend-sync.json",
+      "issues": [],
+      "metrics": [
+        "omi_sync_conversation_erasure_passes_total"
+      ],
+      "owner_title": "A deleted conversation still owes its erasure after three hours",
+      "owner_uid": "omi-conversation-erasure-overdue",
+      "panel": null,
+      "pointer": "/data/1/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "(sum(max_over_time(omi_sync_second_audio_disagreements_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[10m])) or vector(0)) + (sum(max_over_time(omi_sync_second_audio_stop_failed_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[10m])) or vector(0))",
       "file": "alerts/backend-sync.json",
       "issues": [],
@@ -879,6 +905,20 @@
       ],
       "owner_title": "Delayed erasure of a deleted conversation is over 24 hours late",
       "owner_uid": "omi-bpp-delayed-erasure-overdue",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(omi_batch_pipeline_privacy_post_window_future_starts{project_id=\"based-hardware\"} and topk by (project_id) (1, (omi_batch_pipeline_privacy_post_window_future_starts_observed_at_seconds{project_id=\"based-hardware\"} > 0) and (time() - omi_batch_pipeline_privacy_post_window_future_starts_observed_at_seconds{project_id=\"based-hardware\"} < 1500) and omi_batch_pipeline_privacy_post_window_future_starts{project_id=\"based-hardware\"})) or ((max(max_over_time(omi_batch_pipeline_privacy_post_window_future_starts_observed_at_seconds{project_id=\"based-hardware\"}[1d])) or vector(0)) < bool (time() - 84600))",
+      "file": "alerts/batch-privacy-late-sweep.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_privacy_post_window_future_starts",
+        "omi_batch_pipeline_privacy_post_window_future_starts_observed_at_seconds"
+      ],
+      "owner_title": "Delayed erasure start time is in the future or its count is stale",
+      "owner_uid": "omi-bpp-delayed-erasure-future-start",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -3312,6 +3352,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum by (site, reason) ((increase(omi_journey_transcript_omissions_total{cluster=\"__run__\"}[15m]) > 0) or ((omi_journey_transcript_omissions_total{cluster=\"__run__\"} > 0) unless omi_journey_transcript_omissions_total{cluster=\"__run__\"} offset 15m)) or vector(0)",
+      "file": "alerts/resilience.json",
+      "issues": [],
+      "metrics": [
+        "omi_journey_transcript_omissions_total"
+      ],
+      "owner_title": "Conversation missing from a read",
+      "owner_uid": "omi-transcript-omissions",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "max(absent(up{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}) or (min(up{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}) < bool 1)) + ((min(min_over_time(scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}[15m])) or vector(0)) < bool 1)",
       "file": "alerts/scrape-health.json",
       "issues": [],
@@ -4527,6 +4580,96 @@
         "title": "Depth over time (log scale)"
       },
       "pointer": "/panels/21/panels/1/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.5, sum by (le) (increase(omi_go_batch_capture_to_text_seconds_bucket{arrival=\"on_time\"}[$__interval])))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_go_batch_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 112,
+        "title": "End of sound \u2192 its words in the conversation (7 days)"
+      },
+      "pointer": "/panels/21/panels/2/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (le) (increase(omi_go_batch_capture_to_text_seconds_bucket{arrival=\"on_time\"}[$__interval])))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_go_batch_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 112,
+        "title": "End of sound \u2192 its words in the conversation (7 days)"
+      },
+      "pointer": "/panels/21/panels/2/targets/1/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (le) (increase(omi_go_batch_capture_to_text_seconds_bucket{arrival=~\"late|backlog\"}[$__interval])))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_go_batch_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 112,
+        "title": "End of sound \u2192 its words in the conversation (7 days)"
+      },
+      "pointer": "/panels/21/panels/2/targets/2/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.5, sum by (le) (increase(omi_batch_pipeline_capture_to_text_seconds_bucket[$__interval])))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_batch_pipeline_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 112,
+        "title": "End of sound \u2192 its words in the conversation (7 days)"
+      },
+      "pointer": "/panels/21/panels/2/targets/3/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (le) (increase(omi_batch_pipeline_capture_to_text_seconds_bucket[$__interval])))",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_batch_pipeline_capture_to_text_seconds_bucket"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 112,
+        "title": "End of sound \u2192 its words in the conversation (7 days)"
+      },
+      "pointer": "/panels/21/panels/2/targets/4/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -7800,7 +7943,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 507
+    "query_consumers": 516
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

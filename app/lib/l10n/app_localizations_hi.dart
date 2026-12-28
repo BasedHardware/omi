@@ -9185,6 +9185,9 @@ class AppLocalizationsHi extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'मौजूदा प्लान पर लागू करें';
 
   @override
+  String get monthlyProCodeOnly => 'यह कोड Omi Pro के मासिक प्लान के लिए है।';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -15260,6 +15263,11 @@ class AppLocalizationsHi extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'आपका Omi प्लान शुरू नहीं हुआ। इसे चालू करने के लिए अपना कार्ड अपडेट करें।';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return '$plan जारी रखने के लिए कार्ड अपडेट करें';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan वापस पाने के लिए कार्ड अपडेट करें';
   }
@@ -18384,4 +18392,18 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'भुगतान विधि अपडेट करें';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'बिना पुष्ट किए गए बैकअप ($duration) वाला ऑडियो स्थायी रूप से खो सकता है।';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi आपका सारा डेटा शामिल नहीं कर सका। कोई फ़ाइल साझा नहीं की गई।';
+
+  @override
+  String get exportSaveFailed => 'इस डिवाइस पर निर्यात सहेजा नहीं जा सका। उपलब्ध स्टोरेज जांचें और पुनः प्रयास करें।';
+
+  @override
+  String get syncInvalidFile => 'Omi इस फ़ॉर्मैट की फ़ाइल अपलोड नहीं कर सका। मदद के लिए सपोर्ट से संपर्क करें।';
 }

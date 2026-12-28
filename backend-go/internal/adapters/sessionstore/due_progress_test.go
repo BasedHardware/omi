@@ -257,17 +257,18 @@ func TestDueScanLegacySyncTail(t *testing.T) {
 func TestDueScanDefersOpenOrOverlappingFailures(t *testing.T) {
 	earlier := endedWithGap(with(recording(100, span{100, 200}), "finished_at", moment(200)), true)
 	for name, card := range map[string]map[string]any{
-		"live lane awaiting seal": with(with(with(savedUploadCard(100, 200), "record_lane_owner", session.RecordLaneOwner), "recording", true), "record_audio_closed", false),
-		"legacy overlap":          with(with(savedUploadCard(1000, 1040), "sync_batch_session_id", nil), "recording", true),
-		"sync with open session":  with(with(earlier, "record_lane_owner", "batch_sync_v1"), "record_upload_sessions", map[string]any{"s": 1}),
-		"overlapping final pass":  with(with(with(savedUploadCard(1000, 1040), "sync_batch_session_id", nil), "recording", true), "record_lane_owner", "legacy_final_pass_v1"),
-		"active upload":           with(earlier, "record_upload_sessions", map[string]any{"s": 1}),
-		"active v3":               with(with(earlier, "recording", true), "status", "in_progress"),
-		"open status":             with(earlier, "status", "in_progress"),
-		"unknown status":          with(earlier, "status", nil),
-		"no reliable end":         with(earlier, "finished_at", nil),
-		"overlap":                 with(earlier, "finished_at", moment(1040)),
-		"merged":                  with(savedUploadCard(1000, 1040), "sync_merged_from", []any{"donor"}),
+		"live lane awaiting seal":                with(with(with(savedUploadCard(100, 200), "record_lane_owner", session.RecordLaneOwner), "recording", true), "record_audio_closed", false),
+		"offline audio despite an empty archive": with(with(with(savedUploadCard(1000, 1040), "sync_batch_session_id", nil), "recording", true), "server_batch_audio_received", false),
+		"legacy overlap":                         with(with(savedUploadCard(1000, 1040), "sync_batch_session_id", nil), "recording", true),
+		"sync with open session":                 with(with(earlier, "record_lane_owner", "batch_sync_v1"), "record_upload_sessions", map[string]any{"s": 1}),
+		"overlapping final pass":                 with(with(with(savedUploadCard(1000, 1040), "sync_batch_session_id", nil), "recording", true), "record_lane_owner", "legacy_final_pass_v1"),
+		"active upload":                          with(earlier, "record_upload_sessions", map[string]any{"s": 1}),
+		"active v3":                              with(with(earlier, "recording", true), "status", "in_progress"),
+		"open status":                            with(earlier, "status", "in_progress"),
+		"unknown status":                         with(earlier, "status", nil),
+		"no reliable end":                        with(earlier, "finished_at", nil),
+		"overlap":                                with(earlier, "finished_at", moment(1040)),
+		"merged":                                 with(savedUploadCard(1000, 1040), "sync_merged_from", []any{"donor"}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCoverFixture(t)
@@ -316,5 +317,31 @@ func TestDueScanWaitsThroughLastAudio(t *testing.T) {
 				t.Fatalf("got %d refunds for 30 seconds, want one", refunds)
 			}
 		})
+	}
+}
+
+// An overdue pass can read past failed splits, but the file behind them
+// still needs proof. On its next turn a different replica can find its words.
+func TestDueScanCrowdedArchiveWaitsForProof(t *testing.T) {
+	f := newCoverFixture(t)
+	settlePhone(t, f, freshPhone)
+	f.leftovers(recordedReads + 5)
+	f.exec(age24)
+	full := with(recording(900, span{900, 1100}), "record_lane_owner", session.RecordLaneOwner)
+	open := with(with(full, "record_units_landed_seal_at", nil), "server_batch_audio_end", 950.0)
+	f.conversation("live", open)
+	if err := f.ResolveOverdueSpeech(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.wantDeferred()
+	f.conversation("live", full)
+	f.exec(nextMinute)
+	other := New(f.pool, f.queue)
+	other.Plans = f.Plans
+	if err := other.ResolveOverdueSpeech(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.one(dueCount) != 0 || f.one(countedSpeech) != 0 || f.one(monthlyReserved) != 0 {
+		t.Fatal("late proof did not release the reservation without charging")
 	}
 }

@@ -2945,6 +2945,7 @@
     "syncCardPausedOnPhone": "El teu àudio està desat en aquest telèfon.",
     "unableToDetermineFirmwareVersion": "No s'ha pogut determinar la versió actual del firmware",
     "applyCodeToCurrentPlan": "Aplica al pla actual",
+    "monthlyProCodeOnly": "Aquest codi és per al pla mensual d’Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Codi aplicat al teu pla actual.} refused{No es pot aplicar aquest codi. Comprova el codi i el pla necessari.} conflict{El codi ja s'ha utilitzat o el pla ja té un descompte.} rateLimited{Massa intents. Espera i torna-ho a provar més tard.} other{No s'ha pogut aplicar el codi. Torna-ho a provar.}}",
     "promoCode": "Codi promocional",
     "enterPromoCode": "Introduïu el codi promocional",
@@ -4618,6 +4619,7 @@
     "monthlyMoveTitle": "Ara tens el pla mensual",
     "monthlyMoveMessage": "El {date} es van cobrar {price} i el pla es renova cada mes. Cancel·la a {settings}. Per demanar un reemborsament, escriu a {email}.",
     "trialChargeDeclinedMessage": "El teu pla d'Omi no ha començat. Actualitza la targeta per activar-lo.",
+    "paymentDeclinedKeepPlanMessage": "Actualitza-la per conservar {plan}",
     "paymentDeclinedMessage": "Actualitza-la per recuperar {plan}",
     "hasLinkedTasksLabel": "Té tasques vinculades",
     "hasTasksFilter": "Amb tasques",
@@ -5484,5 +5486,9 @@
     "pendantButtonTestStatus": "El webhook ha retornat {code}",
     "pendantButtonTestRateLimited": "Massa proves. Espereu un minut i torneu-ho a provar.",
     "pendantButtonTestFailed": "No s'ha pogut enviar la prova. Torneu-ho a provar.",
-    "updatePaymentMethod": "Actualitzar el mètode de pagament"
+    "updatePaymentMethod": "Actualitzar el mètode de pagament",
+    "storageDeleteAllUnconfirmedNote": "L'àudio sense una còpia de seguretat confirmada ({duration}) es pot perdre permanentment.",
+    "exportIncomplete": "Omi no ha pogut incloure totes les vostres dades. No s'ha compartit cap fitxer.",
+    "exportSaveFailed": "No s'ha pogut desar l'exportació en aquest dispositiu. Comproveu l'emmagatzematge disponible i torneu-ho a provar.",
+    "syncInvalidFile": "Omi no ha pogut pujar un fitxer en aquest format. Contacteu amb el suport per obtenir ajuda."
 }

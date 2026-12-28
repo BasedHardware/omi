@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Jūsų garso įrašai išsaugoti šiame telefone.",
     "unableToDetermineFirmwareVersion": "Nepavyko nustatyti dabartinės programinės aparatinės įrangos versijos",
     "applyCodeToCurrentPlan": "Taikyti dabartiniam planui",
+    "monthlyProCodeOnly": "Šis kodas skirtas mėnesiniam „Omi Pro“ planui.",
     "subscriptionCodeResult": "{result, select, applied{Kodas pritaikytas dabartiniam planui.} refused{Šio kodo pritaikyti negalima. Patikrinkite kodą ir reikiamą planą.} conflict{Kodas jau panaudotas arba jūsų planui jau taikoma nuolaida.} rateLimited{Per daug bandymų. Palaukite ir bandykite vėliau.} other{Kodo pritaikyti nepavyko. Bandykite dar kartą.}}",
     "promoCode": "Reklamos kodas",
     "enterPromoCode": "Įveskite reklamos kodą",
@@ -4618,6 +4619,7 @@
     "monthlyMoveTitle": "Dabar naudojate mėnesinį planą",
     "monthlyMoveMessage": "{date} nuskaičiuota {price}, planas atnaujinamas kas mėnesį. Atšaukite čia: {settings}. Dėl pinigų grąžinimo rašykite {email}.",
     "trialChargeDeclinedMessage": "Jūsų Omi planas neprasidėjo. Atnaujinkite kortelę, kad jį įjungtumėte.",
+    "paymentDeclinedKeepPlanMessage": "Atnaujinkite kortelę, kad ir toliau naudotumėte {plan}",
     "paymentDeclinedMessage": "Atnaujinkite kortelę, kad vėl naudotumėte {plan}",
     "hasLinkedTasksLabel": "Yra susietų užduočių",
     "hasTasksFilter": "Su užduotimis",
@@ -5484,5 +5486,9 @@
     "pendantButtonTestStatus": "Webhook grąžino {code}",
     "pendantButtonTestRateLimited": "Per daug testų. Palaukite minutę ir bandykite dar kartą.",
     "pendantButtonTestFailed": "Nepavyko išsiųsti testo. Bandykite dar kartą.",
-    "updatePaymentMethod": "Atnaujinti mokėjimo būdą"
+    "updatePaymentMethod": "Atnaujinti mokėjimo būdą",
+    "storageDeleteAllUnconfirmedNote": "Garso įrašas be patvirtintos atsarginės kopijos ({duration}) gali būti prarastas visam laikui.",
+    "exportIncomplete": "Omi nepavyko įtraukti visų jūsų duomenų. Joks failas nebuvo bendrintas.",
+    "exportSaveFailed": "Nepavyko išsaugoti eksporto šiame įrenginyje. Patikrinkite laisvą saugyklos vietą ir bandykite dar kartą.",
+    "syncInvalidFile": "Omi nepavyko įkelti šio formato failo. Jei reikia pagalbos, susisiekite su pagalbos centru."
 }

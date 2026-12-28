@@ -167,7 +167,7 @@ func TestGetAndGetManyReturnRowsAsStoredAndTreatAnUnnameableIDAsAbsent(t *testin
 	t.Parallel()
 	b := open(t)
 	b.seed(t, "a", map[string]any{"description": "A", "completed": nil})
-	fields, found, err := b.store.Get(t.Context(), b.call, "a")
+	fields, found, err := b.store.Get(t.Context(), b.call, "a", false)
 	if err != nil || !found || fields["description"] != "A" {
 		t.Fatalf("Get = %#v %v %v", fields, found, err)
 	}
@@ -175,7 +175,7 @@ func TestGetAndGetManyReturnRowsAsStoredAndTreatAnUnnameableIDAsAbsent(t *testin
 		t.Error("Get must return the row as stored, null fields included: normalizing is the rule's job")
 	}
 	for _, id := range []string{"missing", "", "has/slash"} {
-		if _, present, getErr := b.store.Get(t.Context(), b.call, id); getErr != nil || present {
+		if _, present, getErr := b.store.Get(t.Context(), b.call, id, false); getErr != nil || present {
 			t.Errorf("Get(%q) = found %v err %v, want absent", id, present, getErr)
 		}
 	}
@@ -190,7 +190,7 @@ func TestAReadOrWriteForAnotherTenantIsRefused(t *testing.T) {
 	b := open(t)
 	b.seed(t, "a", map[string]any{"description": "A"})
 	stranger := apitest.CallForTest(t, "uid-test-stranger")
-	if _, found, err := b.store.Get(t.Context(), stranger, "a"); err != nil || found {
+	if _, found, err := b.store.Get(t.Context(), stranger, "a", false); err != nil || found {
 		t.Errorf("another tenant read the row: found %v err %v", found, err)
 	}
 }
@@ -275,7 +275,7 @@ func TestAWriteForADeletingOwnerIsRefusedByTheStoreAndWritesNothing(t *testing.T
 		"delete": func() error {
 			return b.store.Delete(t.Context(), b.call, rules.MutationDelete, []string{"a", "b"}, nil)
 		},
-		"read": func() error { _, _, err := b.store.Get(t.Context(), b.call, "a"); return err },
+		"read": func() error { _, _, err := b.store.Get(t.Context(), b.call, "a", false); return err },
 	}
 	for name, attempt := range attempts {
 		if err := attempt(); !errors.Is(err, docstore.ErrOwnerDeleting) {

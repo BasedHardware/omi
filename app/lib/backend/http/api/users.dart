@@ -471,6 +471,8 @@ Future<PeopleListResponse?> getAllPeople({bool includeSpeechSamples = true, bool
         '${Env.apiBaseUrl}v1/users/people?include_speech_samples=$includeSpeechSamples${includeStats ? '&include_stats=true' : ''}',
     headers: {},
     method: 'GET',
+    // People reloads after a pin or sample edit must not join a pre-edit read.
+    shareGet: !includeStats,
     body: '',
   );
   if (response == null) return null;
@@ -1177,6 +1179,7 @@ Future<bool> setMentorNotificationSettings(int frequency) async {
 Future<String?> exportUserDataToFile(
   String filePath, {
   void Function(int bytesReceived)? onProgress,
+  void Function(export_user_data.ExportDownloadFailure)? onFailure,
   Future<void>? abortTrigger,
   AuthSessionSnapshot? authorizationSnapshot,
   AuthService? authService,
@@ -1184,6 +1187,7 @@ Future<String?> exportUserDataToFile(
     export_user_data.exportUserDataToFile(
       filePath,
       onProgress: onProgress,
+      onFailure: onFailure,
       abortTrigger: abortTrigger,
       authorizationSnapshot: authorizationSnapshot,
       authService: authService,

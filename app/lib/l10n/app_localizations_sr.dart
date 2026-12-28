@@ -9210,6 +9210,9 @@ class AppLocalizationsSr extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Примени на тренутни план';
 
   @override
+  String get monthlyProCodeOnly => 'Овај код је за месечну претплату на Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -15284,6 +15287,11 @@ class AppLocalizationsSr extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Ваш Omi план није почео. Ажурирајте картицу да бисте га укључили.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Ажурирајте картицу да бисте задржали $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Ажурирајте картицу да бисте вратили $plan';
   }
@@ -18410,4 +18418,19 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Ажурирај начин плаћања';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Аудио без потврђене резервне копије ($duration) може бити трајно изгубљен.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi није успело да обухвати све ваше податке. Ниједна датотека није дељена.';
+
+  @override
+  String get exportSaveFailed =>
+      'Није било могуће сачувати извоз на овом уређају. Проверите расположиви простор за складиштење и покушајте поново.';
+
+  @override
+  String get syncInvalidFile => 'Omi није успело да отпреми датотеку у овом формату. Контактирајте подршку за помоћ.';
 }

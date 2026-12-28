@@ -168,6 +168,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     chat_db.add_message = MagicMock(side_effect=lambda uid, message_data, *, voice_upload=False: message_data)
     chat_db.add_message_to_chat_session = MagicMock()
     install('database.conversations')
+    install('database.live_language_profile').get_live_language_sessions = MagicMock(return_value=[])
     apps_db = install('database.apps')
     apps_db.record_app_usage = MagicMock()
     llm_usage_db = install('database.llm_usage')
@@ -189,7 +190,8 @@ def wire_common_stubs(install) -> SimpleNamespace:
     product_metrics.record_product_event = MagicMock()
     install('database.voice_chat_wake').publish_voice_message = AsyncMock()
     # utils.voice_inbox (the Lead Agent hand-off) reads and writes Firestore through these.
-    install('database.lead_agent').get_lead_agent_key = MagicMock(return_value=None)
+    install('database.lead_agent').stored_lead_agent_id = MagicMock(return_value=None)
+    install('database.button_agents')
     install('database.voice_inbox')
     redis_db = install('database.redis_db')
     redis_db.try_acquire_goal_extraction_lock = MagicMock(return_value=False)

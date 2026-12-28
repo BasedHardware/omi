@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/idtoken"
@@ -56,24 +55,6 @@ type sessionRuntime struct {
 	close             func()
 }
 
-var errPrivacyMigrationLock = errors.New("privacy_migration_lock_timeout")
-
-func migrateSession(ctx context.Context, databaseURL string) error {
-	pool, err := openPostgresPool(ctx, databaseURL)
-	if err != nil {
-		return err
-	}
-	defer pool.Close()
-	if err := sessionstore.New(pool, nil).Migrate(ctx); err != nil {
-		return err
-	}
-	privacyErr := sessionprivacy.New(pool).Migrate(ctx)
-	if pg, ok := errors.AsType[*pgconn.PgError](privacyErr); ok && pg.Code == "55P03" {
-		return errPrivacyMigrationLock
-	}
-	return privacyErr
-}
-
 func newCustodyFailures() *prometheus.CounterVec {
 	custodyFailures := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_go_batch_custody_failures_total",
@@ -113,9 +94,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		return nil, err
 	}
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
-	ambientText := newAmbientText(registry)
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
-		ObserveAmbientText: ambientText.Observe,
+		ObserveAmbientText: newAmbientText(registry).Observe,
+		ObserveCaptureText: newCaptureText(registry),
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 		PartsEnabled:       s.parts.admits,
 	}

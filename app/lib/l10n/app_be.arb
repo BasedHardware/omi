@@ -10282,6 +10282,7 @@
     "syncCardPausedOnPhone": "Ваша аўдыя захоўваецца на гэтым тэлефоне.",
     "unableToDetermineFirmwareVersion": "Не ўдалося вызначыць бягучую версію прашыўкі",
     "applyCodeToCurrentPlan": "Ужыць да бягучага плана",
+    "monthlyProCodeOnly": "Гэты код прызначаны для штомесячнай падпіскі Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Код ужыты да вашага бягучага плана.} refused{Немагчыма ўжыць код. Праверце код і патрэбны план.} conflict{Код ужо выкарыстаны або план ужо мае зніжку.} rateLimited{Зашмат спроб. Пачакайце і паспрабуйце пазней.} other{Не ўдалося ўжыць код. Паспрабуйце яшчэ раз.}}",
     "promoCode": "Промакод",
     "enterPromoCode": "Увядзіце промакод",
@@ -12092,6 +12093,7 @@
     "monthlyMoveTitle": "Цяпер у вас месячны тарыф",
     "monthlyMoveMessage": "{date} спісана {price}, падпіска працягваецца штомесяц. Скасаваць можна ў {settings}. Каб вярнуць грошы, напішыце на {email}.",
     "trialChargeDeclinedMessage": "Ваш план Omi не пачаўся. Абнавіце картку, каб уключыць яго.",
+    "paymentDeclinedKeepPlanMessage": "Абнавіце картку, каб захаваць {plan}",
     "paymentDeclinedMessage": "Абнавіце картку, каб вярнуць {plan}",
     "hasLinkedTasksLabel": "Ёсць звязаныя задачы",
     "hasTasksFilter": "З задачамі",
@@ -12958,5 +12960,9 @@
     "pendantButtonTestStatus": "Webhook вярнуў код {code}",
     "pendantButtonTestRateLimited": "Занадта шмат тэстаў. Пачакайце хвіліну і паспрабуйце яшчэ раз.",
     "pendantButtonTestFailed": "Не ўдалося даслаць тэст. Паспрабуйце яшчэ раз.",
-    "updatePaymentMethod": "Абнавіць спосаб аплаты"
+    "updatePaymentMethod": "Абнавіць спосаб аплаты",
+    "storageDeleteAllUnconfirmedNote": "Аўдыя без пацверджанай рэзервовай копіі ({duration}) можа быць страчана назаўсёды.",
+    "exportIncomplete": "Omi не змог уключыць усе вашы даныя. Ніводзін файл не быў абагулены.",
+    "exportSaveFailed": "Не атрымалася захаваць экспарт на гэтай прыладзе. Праверце даступную памяць і паспрабуйце яшчэ раз.",
+    "syncInvalidFile": "Omi не змог загрузіць файл у гэтым фармаце. Звярніцеся ў службу падтрымкі за дапамогай."
 }

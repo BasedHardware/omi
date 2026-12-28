@@ -240,8 +240,9 @@ func DecodeReorder(raw []byte) ([]string, []Violation) {
 
 // Page is the paging of a folder's conversations.
 type Page struct {
-	Limit, Offset    int
-	IncludeDiscarded bool
+	Platform, AppVersion string
+	Limit, Offset        int
+	IncludeDiscarded     bool
 }
 
 // DecodePage validates the paging query of a folder's conversations: limit 1 to 1000

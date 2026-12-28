@@ -9250,6 +9250,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Aplică planului actual';
 
   @override
+  String get monthlyProCodeOnly => 'Acest cod este pentru abonamentul lunar Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -15342,6 +15345,11 @@ class AppLocalizationsRo extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Planul dvs. Omi nu a început. Actualizați cardul pentru a-l activa.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Actualizați cardul pentru a păstra $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Actualizați cardul pentru a recupera $plan';
   }
@@ -18481,4 +18489,20 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Actualizați metoda de plată';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Audio fără o copie de rezervă confirmată ($duration) se poate pierde definitiv.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi nu a putut include toate datele tale. Nu a fost partajat niciun fișier.';
+
+  @override
+  String get exportSaveFailed =>
+      'Nu s-a putut salva exportul pe acest dispozitiv. Verifică spațiul de stocare disponibil și încearcă din nou.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi nu a putut încărca un fișier în acest format. Contactează echipa de suport pentru ajutor.';
 }

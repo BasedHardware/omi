@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Ваші записи збережено на цьому телефоні.",
     "unableToDetermineFirmwareVersion": "Не вдається визначити поточну версію мікропрограми",
     "applyCodeToCurrentPlan": "Застосувати до поточного плану",
+    "monthlyProCodeOnly": "Цей код призначений для щомісячної підписки Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Код застосовано до вашого поточного плану.} refused{Неможливо застосувати цей код. Перевірте код і потрібний план.} conflict{Код уже використано або ваш план уже має знижку.} rateLimited{Забагато спроб. Зачекайте й повторіть пізніше.} other{Не вдалося застосувати код. Спробуйте ще раз.}}",
     "promoCode": "Промокод",
     "enterPromoCode": "Введіть промокод",
@@ -4618,6 +4619,7 @@
     "monthlyMoveTitle": "Тепер у вас місячний тариф",
     "monthlyMoveMessage": "{date} списано {price}, підписка продовжується щомісяця. Скасувати можна в розділі {settings}. Щоб повернути гроші, напишіть на {email}.",
     "trialChargeDeclinedMessage": "Ваш план Omi не розпочався. Оновіть картку, щоб увімкнути його.",
+    "paymentDeclinedKeepPlanMessage": "Оновіть картку, щоб зберегти {plan}",
     "paymentDeclinedMessage": "Оновіть картку, щоб повернути {plan}",
     "hasLinkedTasksLabel": "Є пов’язані завдання",
     "hasTasksFilter": "Із завданнями",
@@ -5484,5 +5486,9 @@
     "pendantButtonTestStatus": "Webhook повернув {code}",
     "pendantButtonTestRateLimited": "Занадто багато тестів. Зачекайте хвилину та спробуйте ще раз.",
     "pendantButtonTestFailed": "Не вдалося надіслати тест. Спробуйте ще раз.",
-    "updatePaymentMethod": "Оновити спосіб оплати"
+    "updatePaymentMethod": "Оновити спосіб оплати",
+    "storageDeleteAllUnconfirmedNote": "Аудіо без підтвердженої резервної копії ({duration}) може бути втрачено назавжди.",
+    "exportIncomplete": "Omi не вдалося включити всі ваші дані. Файл не було надіслано.",
+    "exportSaveFailed": "Не вдалося зберегти експорт на цьому пристрої. Перевірте доступне сховище та спробуйте ще раз.",
+    "syncInvalidFile": "Omi не вдалося надіслати файл у цьому форматі. Зверніться по допомогу до служби підтримки."
 }

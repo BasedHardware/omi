@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Váš zvuk je uložený v tomto telefóne.",
     "unableToDetermineFirmwareVersion": "Nedá sa určiť aktuálna verzia firmvéru",
     "applyCodeToCurrentPlan": "Použiť na aktuálny program",
+    "monthlyProCodeOnly": "Tento kód je určený pre mesačný plán Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Kód bol použitý na váš aktuálny program.} refused{Tento kód sa nedá použiť. Skontrolujte kód a požadovaný program.} conflict{Kód už bol použitý alebo váš program už má zľavu.} rateLimited{Priveľa pokusov. Počkajte a skúste to neskôr.} other{Kód sa nepodarilo použiť. Skúste to znova.}}",
     "promoCode": "Promo kód",
     "enterPromoCode": "Zadajte promo kód",
@@ -4618,6 +4619,7 @@
     "monthlyMoveTitle": "Teraz máte mesačný plán",
     "monthlyMoveMessage": "{date} bolo stiahnutých {price} a plán sa obnovuje mesačne. Zrušiť ho môžete v {settings}. O vrátenie peňazí napíšte na {email}.",
     "trialChargeDeclinedMessage": "Váš plán Omi sa nezačal. Aktualizujte kartu a zapnite ho.",
+    "paymentDeclinedKeepPlanMessage": "Aktualizujte kartu, aby ste si ponechali {plan}",
     "paymentDeclinedMessage": "Aktualizujte kartu a obnovte {plan}",
     "hasLinkedTasksLabel": "Má prepojené úlohy",
     "hasTasksFilter": "S úlohami",
@@ -5484,5 +5486,9 @@
     "pendantButtonTestStatus": "Webhook vrátil {code}",
     "pendantButtonTestRateLimited": "Priveľa testov. Počkajte minútu a skúste to znova.",
     "pendantButtonTestFailed": "Test sa nepodarilo odoslať. Skúste to znova.",
-    "updatePaymentMethod": "Aktualizovať platobnú metódu"
+    "updatePaymentMethod": "Aktualizovať platobnú metódu",
+    "storageDeleteAllUnconfirmedNote": "Audio bez potvrdenej zálohy ({duration}) môže byť natrvalo stratené.",
+    "exportIncomplete": "Omi sa nepodarilo zahrnúť všetky vaše údaje. Nebol zdieľaný žiadny súbor.",
+    "exportSaveFailed": "Nepodarilo sa uložiť export na tomto zariadení. Skontrolujte dostupné úložisko a skúste to znova.",
+    "syncInvalidFile": "Omi sa nepodarilo nahrať súbor v tomto formáte. Pre pomoc kontaktujte podporu."
 }

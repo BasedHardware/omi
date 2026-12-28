@@ -12,8 +12,32 @@ from pathlib import Path
 
 from testing.pipeline_lab.scenario.metrics import register_metric, scenario_results
 
-RATES = ('attribution', 'owner_precision', 'owner_recall', 'named_accuracy', 'named_coverage', 'wrong_name_rate')
-COUNTS = ('voices', 'owner_words', 'words')
+RATES = (
+    'attribution',
+    'owner_precision',
+    'owner_recall',
+    'taught_precision',
+    'taught_recall',
+    'stranger_false_name_rate',
+    'named_accuracy',
+    'named_coverage',
+    'wrong_name_rate',
+)
+COUNTS = (
+    'voices',
+    'owner_words',
+    'words',
+    'owner_claimed_correct',
+    'owner_truth',
+    'taught_correct',
+    'taught_claimed',
+    'taught_truth',
+    'stranger_named',
+    'stranger_truth',
+    'abstentions',
+    'unknown_words',
+    'excluded_words',
+)
 
 
 @register_metric('speakers', description='speaker scorecard and final-pass outcome per speaker scenario')

@@ -157,9 +157,6 @@ ApiResult<ActionItemsResponse> decodeActionItemsEnvelope(String body, {void Func
   if (rows is! List) {
     return const ApiFailure(ApiProblem(ApiProblemKind.decode));
   }
-  if (rows.isEmpty) {
-    return ApiSuccess(ActionItemsResponse(actionItems: const [], hasMore: decoded['has_more'] == true));
-  }
   final kept = <ActionItemWithMetadata>[];
   var rejected = 0;
   for (final item in rows) {
@@ -173,7 +170,7 @@ ApiResult<ActionItemsResponse> decodeActionItemsEnvelope(String body, {void Func
       rejected++;
     }
   }
-  if (kept.isEmpty) {
+  if (rows.isNotEmpty && kept.isEmpty) {
     return const ApiFailure(ApiProblem(ApiProblemKind.decode));
   }
   if (rejected > 0) {
