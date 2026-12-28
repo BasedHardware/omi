@@ -2834,6 +2834,21 @@ def create_conversation_from_segments(
     )
 
 
+def _widen_delete(uid: str, conversation_id: str) -> bool:
+    """Owe the memories of a conversation that a delete without them removed. False if there is nothing to add."""
+    from utils.conversations import wider_delete
+
+    scope = conversation_tombstones.DeleteScope.WITH_MEMORIES
+    try:
+        if not wider_delete.adds(uid, conversation_id, scope):
+            return False
+        wider_delete.accept(uid, conversation_id, scope)
+        wider_delete.accept_sources(uid, conversation_id, scope)
+    except Exception as error:
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
+    return True
+
+
 @router.delete(
     "/v1/dev/user/conversations/{conversation_id}",
     tags=["Conversations"],
@@ -2887,6 +2902,8 @@ def delete_conversation_endpoint(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
             ) from error
     gone = is_pre_pairing_quarantined(conversation) or not conversation or (hidden and not repeated)
+    if conversation is None and repeated and cascade and _widen_delete(uid, conversation_id):
+        return {"success": True}
     if gone or conversation.get('sync_merged_into'):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
@@ -3033,6 +3050,8 @@ def delete_conversation_endpoint(
     vector_db.delete_vector(uid, conversation_id)
     vector_db.delete_transcript_chunk_vectors(uid, conversation_id)
     settle_interrupted_delete(uid, conversation_id, scope)
+    if repeated and cascade:
+        _widen_delete(uid, conversation_id)
     return {"success": True}
 
 

@@ -63,7 +63,7 @@ from config import historical_tier
 from config.firestore_read_levers import lever_enabled
 from config import reliability_experiments
 from config import play_billing as play_billing_config
-from utils.conversations import historical_projection, home_step, transcribing_hold
+from utils.conversations import historical_projection, home_step, transcribing_hold, wider_delete
 from utils.conversations.list_filters import aware_datetime, reject_oversized_filter
 from database.vector_db import (
     delete_action_item_vector,
@@ -2717,7 +2717,8 @@ def delete_conversation(
     values = headers.getlist('X-Omi-Expected-Updated-At')
     condition = None
     voice_samples_too = cascade and delete_was_tapped(http_request)
-    asked_again = False
+    everything = conversation_tombstones.DeleteScope.EVERYTHING
+    asked_again = wider = False
     if values:
         condition = conversation_tombstones.DeleteCondition(_parse_delete_revision(values), cascade, voice_samples_too)
     else:
@@ -2731,6 +2732,9 @@ def delete_conversation(
             # An app removed it by itself and left the voice samples. Now a person asks.
             if deleted and observed_row is None and voice_samples_too:
                 asked_again = conversation_tombstones.left_voice_samples(uid, conversation_id)
+            # The delete on record covered less than this one does.
+            wider = deleted and cascade and wider_delete.adds(uid, conversation_id, everything)
+            asked_again = asked_again or (wider and observed_row is None)
         except Exception as error:
             raise HTTPException(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
@@ -2743,7 +2747,7 @@ def delete_conversation(
     try:
         if deleted and condition is not None:
             conversation_tombstones.check_delete_replay(uid, conversation_id, condition)
-        return _delete_observed_conversation(
+        response = _delete_observed_conversation(
             uid,
             conversation_id,
             background_tasks,
@@ -2755,6 +2759,9 @@ def delete_conversation(
             asked_again=asked_again,
             condition=condition,
         )
+        if wider:
+            wider_delete.accept_sources(uid, conversation_id, everything)
+        return response
     except conversation_tombstones.DeleteAlreadyAccepted:
         return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
     except conversation_tombstones.RecordingInUse:
@@ -2769,8 +2776,12 @@ def delete_conversation(
         raise HTTPException(
             status_code=409, detail='Conversation changed during deletion; refresh and retry'
         ) from error
+    except (LegalHoldActive, LegalHoldAuthorityUnavailable) as error:
+        if not wider:
+            raise
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
     except (GoogleAPICallError, RetryError, conversation_tombstones.ConversationRevisionUnavailable) as error:
-        if condition is None or is_transaction_retry_failure(error):
+        if (condition is None and not wider) or is_transaction_retry_failure(error):
             raise
         raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
 
@@ -3065,7 +3076,15 @@ def erase_accepted_conversation(uid: str, conversation_id: str, audio_source_ids
     )
     with gate, deferred_batch_purges(uid):
         _delete_conversation_under_gate(
-            conversation_id, cleanup, True, None, uid, memory_service, db_client, record_event=False
+            conversation_id,
+            cleanup,
+            True,
+            None,
+            uid,
+            memory_service,
+            db_client,
+            record_event=False,
+            repeated=True,
         )
     for func, args, kwargs in cleanup.calls:
         if func is delete_privacy_conversation_audio:
@@ -3077,6 +3096,13 @@ def erase_accepted_conversation(uid: str, conversation_id: str, audio_source_ids
                 'keep_shared_originals': released_audio_purge_paused(),
             }
         func(*args, **kwargs)
+
+
+def _sources_of_an_earlier_delete(uid: str, conversation_id: str) -> List[str]:
+    """What went with the conversation when an earlier delete covered less. Its row no longer names them."""
+    from database import merged_sources
+
+    return merged_sources.claim(uid, conversation_id, merged_sources.erased_with(uid, conversation_id))
 
 
 def _delete_privacy_audio_after_response(
@@ -3148,6 +3174,7 @@ def _delete_conversation_under_gate(
     condition=None,
     voice_samples_too=False,
     audio_source_ids=(),
+    repeated=False,
     finish_inactive=False,
 ):
     logger.info('event=conversation_delete cascade=%s', cascade)
@@ -3163,6 +3190,8 @@ def _delete_conversation_under_gate(
             condition=condition,
             owes=conversation_tombstones.DeleteScope.EVERYTHING,
         )
+        if repeated:
+            cascade_sources = cascade_sources.union(_sources_of_an_earlier_delete(uid, conversation_id))
         # Prompt vectors are derived evidence; purge immediately after intent.
         delete_owner_prompt_embedding_cache(uid, conversation_id)
 
@@ -3264,6 +3293,8 @@ def _delete_conversation_under_gate(
                 condition=condition,
                 owes=conversation_tombstones.DeleteScope('with_memories' if finish_inactive else 'conversation'),
             )
+            if repeated:
+                cascade_sources = cascade_sources.union(_sources_of_an_earlier_delete(uid, conversation_id))
             delete_owner_prompt_embedding_cache(uid, conversation_id)
             source_ids = []
             if os.getenv('BUCKET_CANONICAL_AUDIO'):
@@ -3360,6 +3391,7 @@ def erase_interrupted_delete(
             db_client,
             record_event=False,
             audio_source_ids=audio_source_ids,
+            repeated=retract_memories,
             finish_inactive=retract_memories,
         )
 
