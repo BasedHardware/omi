@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 )
 
 const privacyCollection = "batch_pipeline_privacy"
@@ -210,10 +212,15 @@ func (s Store) PublicationTargets(ctx context.Context, now time.Time, limit int)
 // PublicationRefused rechecks a candidate after it enters its publication scope.
 func (s Store) PublicationRefused(ctx context.Context, uid, id string) (bool, error) {
 	var refused bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND refused)
+	timing, err := pg.MeasureQuery(ctx, s.pool, func(conn *pgxpool.Conn) error {
+		return conn.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND refused)
 		OR EXISTS (SELECT FROM sessions s JOIN session_privacy_purges p ON p.uid=s.uid
 		  AND (p.conversation_id=s.conversation_id OR (s.conversation_id IS NULL AND
 		    (p.conversation_id=s.session_id OR p.conversation_id=NULLIF(s.target_conversation_id,''))))
 		  WHERE s.uid=$1 AND s.session_id=$2)`, uid, id).Scan(&refused)
+	})
+	if s.ObservePublication != nil {
+		s.ObservePublication(timing)
+	}
 	return refused, err
 }

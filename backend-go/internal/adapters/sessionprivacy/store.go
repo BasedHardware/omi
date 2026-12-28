@@ -42,6 +42,8 @@ var purgeWaitSchema string
 type Store struct {
 	pool   *pgxpool.Pool
 	locked session.LockedUploads
+	// ObservePublication measures the privacy query before publication.
+	ObservePublication func(pg.QueryTiming)
 	// DiscardProvisional retires a device witness or an unacknowledged named placeholder.
 	DiscardProvisional func(ctx context.Context, uid, id string, device bool) error
 }

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -256,7 +257,7 @@ func TestReservedSonioxPollBackoff(t *testing.T) {
 }
 
 func TestReservedSonioxRetriesRateLimitOnCreateAndPoll(t *testing.T) {
-	var creates, polls, reads, limited atomic.Int32
+	var creates, polls, reads, limited, uploads atomic.Int32
 	writeBody := func(w http.ResponseWriter, body string) {
 		if _, err := w.Write([]byte(body)); err != nil {
 			t.Error(err)
@@ -299,7 +300,11 @@ func TestReservedSonioxRetriesRateLimitOnCreateAndPoll(t *testing.T) {
 	transport := &ReservedSoniox{origin: server.URL, key: "synthetic", http: server.Client(), clock: clk, staging: &memoryStaging{}}
 	transport.observe429 = func() { limited.Add(1) }
 	a := queuetest.Admitting(t, "owner")
-	got, err := transport.SendReserved(t.Context(), a, Request{Audio: []byte("fixture"), Language: "en"})
+	got, err := transport.SendReserved(t.Context(), a, Request{Audio: []byte("fixture"), Language: "en",
+		ObserveUpload: func() { uploads.Add(1) }})
+	if uploads.Load() != 1 {
+		t.Fatalf("audio writes after retries: %d", uploads.Load())
+	}
 	if limited.Load() != 3 {
 		t.Fatalf("HTTP 429 count = %d, want 3", limited.Load())
 	}
@@ -401,7 +406,8 @@ func TestReservedSonioxResumesASavedJob(t *testing.T) {
 	if !errors.Is(err, ErrJobPending) || job != "/transcriptions/"+id || removed.Load() != 0 {
 		t.Fatalf("job %q, %d removed, %v", job, removed.Load(), err)
 	}
-	out, err := client.SendReserved(t.Context(), a, Request{Audio: []byte("fixture"), Job: job})
+	out, err := client.SendReserved(t.Context(), a, Request{Audio: []byte("fixture"), Job: job,
+		ObserveUpload: func() { t.Error("resume counted as upload") }})
 	if err != nil || paid.Load() != 1 {
 		t.Fatalf("%d paid jobs, %v", paid.Load(), err)
 	}
@@ -413,7 +419,7 @@ func TestReservedSonioxResumesASavedJob(t *testing.T) {
 
 func TestSonioxChecksEveryPostAndStillDeletes(t *testing.T) {
 	for stop := 1; stop <= 3; stop++ {
-		var files, creates, deletes atomic.Int32
+		var files, creates, deletes, uploads atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.Method + " " + r.URL.Path {
 			case "POST /files":
@@ -444,10 +450,29 @@ func TestSonioxChecksEveryPostAndStillDeletes(t *testing.T) {
 			}
 			return nil
 		}}
-		_, err := transport.SendReserved(t.Context(), queuetest.Admitting(t, "owner"), Request{Audio: []byte("fixture")})
+		_, err := transport.SendReserved(t.Context(), queuetest.Admitting(t, "owner"), Request{Audio: []byte("fixture"),
+			ObserveUpload: func() { uploads.Add(1) }})
 		server.Close()
+		if uploads.Load() != files.Load() {
+			t.Fatalf("writes=%d files=%d", uploads.Load(), files.Load())
+		}
 		if !errors.Is(err, blocked) || ReservedSendMayBePaid(err) || checks != stop || int(files.Load()) != min(stop-1, 1) || int(creates.Load()) != max(stop-2, 0) || deletes.Load() != files.Load() {
 			t.Fatalf("stop=%d checks=%d files=%d creates=%d deletes=%d err=%v", stop, checks, files.Load(), creates.Load(), deletes.Load(), err)
 		}
+	}
+}
+
+func TestUploadTraceCountsOnlyTheFirstCompletedWrite(t *testing.T) {
+	writes := 0
+	in := Request{ObserveUpload: func() { writes++ }}
+	trace := httptrace.ContextClientTrace(in.traceUpload(t.Context()))
+	trace.WroteRequest(httptrace.WroteRequestInfo{Err: context.Canceled})
+	if writes != 0 {
+		t.Fatal("counted an interrupted upload")
+	}
+	trace.WroteRequest(httptrace.WroteRequestInfo{})
+	trace.WroteRequest(httptrace.WroteRequestInfo{})
+	if writes != 1 {
+		t.Fatalf("completed writes counted %d times", writes)
 	}
 }

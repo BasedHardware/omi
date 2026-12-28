@@ -185,7 +185,7 @@ func (s *ReservedSoniox) stageFile(ctx, call context.Context, a queue.Admitting,
 		return uuid.Nil, unbilledSendError{err}
 	}
 	var file sonioxState
-	if err := s.call(call, http.MethodPost, "/files", form.FormDataContentType(), body, &file); err != nil {
+	if err := s.call(in.traceUpload(call), http.MethodPost, "/files", form.FormDataContentType(), body, &file); err != nil {
 		return uuid.Nil, unbilledSendError{err}
 	}
 	fileID, err := uuid.Parse(file.ID)

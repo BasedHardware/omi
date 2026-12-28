@@ -11,7 +11,28 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
+
+// QueryTiming separates acquiring a connection from using it. Acquired is
+// zero if the pool returned an error before the query could start.
+type QueryTiming struct {
+	Started, Acquired, Finished time.Time
+	Failed                      bool
+}
+
+// MeasureQuery includes scanning and closing rows in the SQL interval.
+func MeasureQuery(ctx context.Context, pool *pgxpool.Pool, query func(*pgxpool.Conn) error) (QueryTiming, error) {
+	clk := clock.System{}
+	timing := QueryTiming{Started: clk.Now()}
+	err := pool.AcquireFunc(ctx, func(conn *pgxpool.Conn) error {
+		timing.Acquired = clk.Now()
+		return query(conn)
+	})
+	timing.Finished, timing.Failed = clk.Now(), err != nil
+	return timing, err
+}
 
 // DetectDisconnects is a BeforeConnect hook for workerd's queue and session pools.
 // Session advisory locks may span long vendor calls outside a transaction.

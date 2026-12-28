@@ -84,7 +84,7 @@ func TestVendorDeletion(t *testing.T) {
 			if err := f.gpu.store.RegisterAudioEvents(reg); err != nil {
 				t.Fatal(err)
 			}
-			f.gpu.store.ObserveDeletion = newDeletionMetrics(reg)
+			registerDeletionMetrics(reg, &f.gpu, &f.privacy)
 			route := session.Modulate
 			if when == "post_timeout" {
 				route = session.Soniox

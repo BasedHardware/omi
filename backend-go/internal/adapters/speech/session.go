@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptrace"
+	"sync"
 	"syscall"
 	"time"
 
@@ -22,6 +24,20 @@ func NewReservedModulate(key string, observe429 func()) *Modulate {
 	}
 }
 
+// Only the audio request carries this trace. A completed write says nothing
+// about the status of the reply or whether the provider charged for it.
+func (in Request) traceUpload(ctx context.Context) context.Context {
+	if in.ObserveUpload == nil {
+		return ctx
+	}
+	written := sync.OnceFunc(in.ObserveUpload)
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
+		if info.Err == nil {
+			written()
+		}
+	}})
+}
+
 // SendReserved issues one request. It never retries or uses the Firestore
 // operation store. The caller must already have consumed its SQL grant.
 func (m *Modulate) SendReserved(ctx context.Context, a queue.Admitting, in Request) (Transcript, error) {
@@ -38,7 +54,7 @@ func (m *Modulate) SendReserved(ctx context.Context, a queue.Admitting, in Reque
 	if !validKey(m.key) || in.UseOwnerKey || len(in.Audio) == 0 || len(in.Audio) > maxAudioBytes {
 		return Transcript{}, unbilledSendError{failure(CauseInput)}
 	}
-	req, err := newUpload(ctx, m.endpoint, key, in)
+	req, err := newUpload(in.traceUpload(ctx), m.endpoint, key, in)
 	if err != nil {
 		return Transcript{}, unbilledSendError{failure(CauseInput)}
 	}

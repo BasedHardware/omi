@@ -154,7 +154,8 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 			return err
 		}
 		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language, LanguageHint: hint,
-			FinalTry: m.VendorResend == session.ResendFinal, Job: m.VendorJob, ChunkKey: string(c.Key), Reservation: token})
+			FinalTry: m.VendorResend == session.ResendFinal, Job: m.VendorJob, ChunkKey: string(c.Key), Reservation: token,
+			ObserveUpload: s.resendObserver(c.Paid)})
 		if err != nil {
 			return s.failSend(ctx, a, held, err)
 		}
@@ -164,6 +165,14 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 		s.language.reply(c.Route, m.Language, transcript.Utterances)
 		return s.finishVendor(ctx, a, held, transcript, speechSeconds, spans)
 	})
+}
+
+// A refused reply leaves a paid mark even when the attempt is refunded.
+func (s sessionGPU) resendObserver(paid bool) func() {
+	if paid {
+		return s.countResend
+	}
+	return nil
 }
 
 func (s sessionGPU) replyAllowed(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript) (bool, error) {
@@ -199,8 +208,11 @@ func (s sessionGPU) vendorAllowed(ctx, check context.Context, a queue.Admitting,
 		}
 	}
 	delay := 2 * time.Second
-	for {
+	for read := 0; ; read++ {
 		err := s.store.CheckVendorSend(check, a, held.Chunk.Key, stage)
+		if read > 0 && s.countReread != nil {
+			s.countReread()
+		}
 		deleted := errors.Is(err, session.ErrDeleted)
 		if err == nil {
 			return true, nil
