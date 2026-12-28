@@ -14,6 +14,9 @@ struct ConversationStatusBadge: View {
     switch state {
     case .processing:
       ProcessingPill(phase: phase)
+    case .awaitingTranscription(let wait):
+      // Grey also when the server gave up: there is nothing for the reader to do.
+      Pill(icon: "waveform", text: wait.label, color: Ink.secondary, help: wait.explanation)
     case .awaitingFirstOpen:
       Pill(
         icon: "sparkles",
@@ -42,7 +45,7 @@ struct ConversationStatusBadge: View {
         color: Ink.accent,
         help: ConversationProcessingProgress.untitledRecoverableBadgeHelp
       )
-    case .titled, .untitledEmpty, .nameWithheld:
+    case .titled, .untitledEmpty, .unknown, .nameWithheld:
       // Titled state — no badge needed. A withheld name is not a failure.
       // Empty-state untitled also stays
       // quiet (probably ambient capture, no value in surfacing a pill).

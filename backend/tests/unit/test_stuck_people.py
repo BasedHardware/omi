@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import fakeredis
@@ -292,3 +293,14 @@ def test_owner_slices_cover_every_owner_key():
     for first in '0123456789abcdef':
         for key in (first + '0' * 63, first + 'f' * 63):
             assert sum(after < key < before for after, before in store.OWNER_SLICES) == 1
+
+
+def test_alert_reads_the_published_metric(request):
+    path = request.config.rootpath
+    root = path if (path / 'charts').exists() else path / 'backend'
+    (rule,) = json.loads((root / 'charts/monitoring/alerts/stuck-people.json').read_text())
+    expr = rule['data'][0]['model']['expr']
+    assert 'omi_stuck_people{' in expr and 'omi_stuck_people_observed_at_seconds{' in expr
+    assert f'symptom="{stuck_people.HELD}"' in expr
+    # A failed measurement keeps exporting the old stamp, so the missing arm must judge its age.
+    assert 'absent(max(last_over_time(omi_stuck_people_observed_at_seconds{' in expr and '> time() - 10800)' in expr

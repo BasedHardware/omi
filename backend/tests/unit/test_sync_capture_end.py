@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import Mock
 
 import pytest
+from prometheus_client import CollectorRegistry, Counter
 
 from database import capture_end as store
 from database import pipeline_ledger as ledger
@@ -15,6 +16,7 @@ from utils.conversations.processing_trigger import ProcessingTrigger
 from utils import product_metrics
 from utils.sync import capture_end
 from utils.sync import processing_hold as hold
+from utils.sync.input_limits import MAX_BACKFILL_FILES
 
 
 def marker(**changes):
@@ -150,6 +152,61 @@ def test_upload_trace_counts_one_attempt_in_a_bounded_build_and_age_band(age, he
     monkeypatch.setenv('SYNC_UPLOAD_WATERMARK_ENABLED', 'false')
     capture_end.observe_trace('sealed=100;gate=none', received_at=100 + age, client_headers=headers)
     assert child._value.get() == before + 1
+
+
+@pytest.mark.parametrize(
+    ('header', 'status_code', 'counted'),
+    [
+        ('sealed=100;first=110;gate=none;attempts=1;returned=3', 202, 3),
+        ('sealed=100;returned=20', 200, 20),
+        ('sealed=100;returned=3', 429, 0),
+        ('sealed=100;returned=21', 202, 0),  # More than one upload can carry.
+        ('sealed=100;returned=-1', 202, 0),
+        ('sealed=100;returned=\u0663', 202, 0),
+        ('sealed=100;returned=', 202, 0),
+        ('sealed=100;returned=0', 202, 0),
+        ('sealed=100;gate=none', 202, 0),
+        ('returned=3;' + 'x' * 200, 202, 0),
+        (None, 202, 0),
+    ],
+)
+@pytest.mark.parametrize(('admitted', 'outcome'), [(True, 'new'), (False, 'repeat')])
+def test_returned_recordings_are_counted_once_the_upload_is_accepted(
+    header, status_code, counted, admitted, outcome, monkeypatch
+):
+    assert capture_end.RETURNED_FILES_MAX == MAX_BACKFILL_FILES
+    monkeypatch.setattr(capture_end, '_returned_builds', set())
+    child = capture_end._returned_recordings().labels(outcome, 'ios', '1942')
+    before = child._value.get()
+    client = {'x-app-platform': 'ios', 'x-app-build': '1942'}
+    capture_end.observe_returned(header, admitted=admitted, status_code=status_code, client_headers=client)
+    assert child._value.get() == before + counted
+    monkeypatch.setenv('SYNC_UPLOAD_WATERMARK_ENABLED', 'false')
+    capture_end.observe_returned(header, admitted=admitted, status_code=status_code, client_headers=client)
+    assert child._value.get() == before + counted
+
+
+def test_a_build_that_counts_has_its_own_series_from_zero(monkeypatch):
+    monkeypatch.setattr(product_metrics, '_release_builds', set())
+    monkeypatch.setattr(capture_end, '_returned_builds', set())
+    counter = Counter('returned_test', 'x', ['outcome', 'platform', 'build_band'], registry=CollectorRegistry())
+    monkeypatch.setattr(capture_end, '_returned_recordings', lambda: counter)
+
+    def upload(build, header):
+        client = {'x-app-platform': 'ios', 'x-app-build': str(build)}
+        capture_end.observe_trace(header, received_at=160, client_headers=client)
+
+    for build in range(1900, 1930):
+        upload(build, 'sealed=100;first=110;gate=none;attempts=1')
+    assert not list(counter.collect()[0].samples)
+    for build in range(1950, 1953 + capture_end.RETURNED_MAX_EXACT_BUILDS):
+        upload(build, 'sealed=100;first=110;gate=none;attempts=1;returned=0')
+    samples = [s for s in counter.collect()[0].samples if s.name.endswith('_total')]
+    assert {s.value for s in samples} == {0}
+    exact = {str(build) for build in range(1950, 1950 + capture_end.RETURNED_MAX_EXACT_BUILDS)}
+    assert {(s.labels['outcome'], s.labels['build_band']) for s in samples} == {
+        (outcome, band) for outcome in ('new', 'repeat') for band in exact | {'other'}
+    }
 
 
 class _UpdatingTransaction(_FakeTransaction):

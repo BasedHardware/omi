@@ -11,6 +11,9 @@ import (
 const (
 	Rate  = 16000
 	Limit = 256 << 20
+	// Join drops a gap of up to 1 ms between two chunks, so a file can come out this much shorter per join
+	// than the length its windows were cut from.
+	joinSamples = 16
 )
 
 // Span maps a dense artifact interval to the released clients' wall clock.
@@ -77,15 +80,21 @@ func (t *Timeline) Append(p Part, data []byte) error {
 	if p.Windows == nil {
 		return t.add(p, 0, data)
 	}
+	stamps, err := Timestamps(p.File)
+	if err != nil {
+		return err
+	}
+	slack := joinSamples * 2 * max(0, len(stamps)-1)
 	for _, w := range p.Windows {
 		if w.Left < 0 || w.Right <= w.Left || w.Right > float64(Limit)/32000 {
 			return ErrInvalid
 		}
 		a, b := int(w.Left*Rate)*2, int(w.Right*Rate)*2
-		if b > len(data) {
+		if b > len(data)+slack {
 			return ErrPending
 		}
-		if err := t.add(p, w.Left, data[a:b]); err != nil {
+		b = min(b, len(data))
+		if err := t.add(p, w.Left, data[min(a, b):b]); err != nil {
 			return err
 		}
 	}
@@ -110,25 +119,32 @@ func (t *Timeline) add(p Part, left float64, b []byte) error {
 
 // Join fills intra-part gaps and trims overlaps only for authoritative span clocks.
 func Join(dst, data []byte, cursor, start float64, spans bool) ([]byte, float64, error) {
-	gap := start - cursor
-	if math.IsNaN(gap) || math.Abs(gap) > float64(Limit)/32000 || len(data)%2 != 0 {
+	if math.Abs(start-cursor) > float64(Limit)/32000 {
 		return nil, 0, ErrInvalid
+	}
+	pad, trim, next, err := JoinOffsets(int64(len(data)), cursor, start, spans)
+	if err != nil || int64(len(dst))+pad+int64(len(data))-trim > Limit {
+		return nil, 0, ErrInvalid
+	}
+	dst = append(dst, make([]byte, pad)...)
+	return append(dst, data[trim:]...), next, nil
+}
+
+// JoinOffsets returns silence and overlap in bytes, keeping the inline
+// stream and bounded artifact encoder on exactly the same sample clock.
+func JoinOffsets(size int64, cursor, start float64, spans bool) (pad, trim int64, next float64, err error) {
+	gap := start - cursor
+	if math.IsNaN(gap) || math.Abs(gap) >= float64(math.MaxInt64)/32000 || size < 0 || size%2 != 0 {
+		return 0, 0, 0, ErrInvalid
 	}
 	if spans && start+0.001 <= cursor {
-		trim := int(-gap*Rate) * 2
-		if trim >= len(data) {
-			return dst, cursor, nil
+		trim = int64(-gap*Rate) * 2
+		if trim >= size {
+			return 0, size, cursor, nil
 		}
-		data, start = data[trim:], cursor
+		start = cursor
 	} else if gap > 0 && (!spans || start > cursor+0.001) {
-		n := int(gap*Rate) * 2
-		if len(dst)+n+len(data) > Limit {
-			return nil, 0, ErrInvalid
-		}
-		dst = append(dst, make([]byte, n)...)
+		pad = int64(gap*Rate) * 2
 	}
-	if len(dst)+len(data) > Limit {
-		return nil, 0, ErrInvalid
-	}
-	return append(dst, data...), start + float64(len(data))/32000, nil
+	return pad, trim, start + float64(size-trim)/32000, nil
 }

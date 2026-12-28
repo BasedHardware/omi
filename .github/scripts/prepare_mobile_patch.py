@@ -23,12 +23,28 @@ def git(*args: str, index: str | None = None, data: bytes | None = None) -> byte
     return subprocess.check_output(["git", "--no-replace-objects", *args], env=env, input=data, stderr=subprocess.PIPE)
 
 
+def common_ancestor(first: str, second: str) -> str:
+    """Return the commit both histories share, or "" when they do not meet, as in a shallow clone."""
+    try:
+        return git("merge-base", first, second).decode().strip()
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != 1:
+            raise
+        return ""
+
+
+MAIN = "refs/remotes/origin/main"
 CUSTODY_DOC = "app/lib/services/wals/CUSTODY.md"
-# Repository records that CI makes a flagged Dart fix change in the same PR. None is an
-# app build input, so the candidate keeps the store source's copy of each.
+CAPTURE_DOC = "app/lib/services/capture/CAPTURE_POLICY.md"
+# Repository records that CI makes a Dart fix change in the same PR: a flagged one, or one
+# that removes a battery lint exception. None is an app build input, so the candidate keeps
+# the store source's copy of each.
 RECORDS = (
     CUSTODY_DOC,
+    CAPTURE_DOC,
+    "app/contracts/battery/lint-allowlist.json",
     "backend/docs/feature-flag-registry.md",
+    "config/feature-flag-settlements.json",
     "config/feature-flags.yaml",
     "web/admin/docs/posthog-events.md",
 )
@@ -58,16 +74,29 @@ RELEASE_TOOLING = (
 
 
 def prepare(base: str, fixes: list[str], *, create_branch: bool = False) -> dict:
-    """Apply reviewed changes in main order. The caller supplies every cumulative fix."""
+    """Apply reviewed changes in main order. The caller supplies every cumulative fix.
+
+    The store source can sit on a release branch that main has merged. A fix can then
+    have reached main before that merge without being in the store build, so its place
+    on main says nothing about that: only the store source's own history does.
+    """
     chain = [base, *fixes]
     if not fixes or any(not re.fullmatch("[0-9a-f]{40}", rev) for rev in chain):
         raise ValueError("Supply full commit SHAs for the store source and at least one fix")
-    history = git("rev-list", "--first-parent", "refs/remotes/origin/main").decode().splitlines()
+    if common_ancestor(base, MAIN) != base:
+        raise ValueError(f"The store source {base} is not in origin/main")
+    history = git("rev-list", "--first-parent", MAIN).decode().splitlines()
     positions = {sha: i for i, sha in enumerate(history)}
-    if not all(sha in positions for sha in chain):
-        raise ValueError("Every SHA must be on the first-parent history of origin/main")
-    if any(positions[a] <= positions[b] for a, b in zip(chain, fixes)):
-        raise ValueError("Expected distinct fixes in merge order after the store source")
+    if not all(sha in positions for sha in fixes):
+        raise ValueError("Every fix must be on the first-parent history of origin/main")
+    if any(positions[a] <= positions[b] for a, b in zip(fixes, fixes[1:])):
+        raise ValueError("Expected distinct fixes in merge order")
+    for fix in fixes:
+        shared = common_ancestor(fix, base)
+        if shared == fix:
+            raise ValueError(f"The store source already contains {fix}")
+        if not shared:
+            raise ValueError(f"This clone is too shallow to tell whether the store source contains {fix}")
 
     with tempfile.TemporaryDirectory() as tmp:
         index = str(Path(tmp) / "index")
@@ -75,8 +104,11 @@ def prepare(base: str, fixes: list[str], *, create_branch: bool = False) -> dict
         for fix in fixes:
             pair = (fix + "^1", fix)
             changes = git("diff", "--raw", "-z", "--no-renames", *pair).split(b"\0")
+            files = list(zip(changes[::2], changes[1::2]))
+            # Flutter regenerates each locale from its ARB. Carry both from this fix.
+            written = {path for header, path in files if header.split()[1] == b"100644"}
             has_code = False
-            for header, path in zip(changes[::2], changes[1::2]):
+            for header, path in files:
                 before, after = header.lstrip(b":").split()[:2]
                 if {before, after} - {b"100644", b"000000"}:
                     raise ValueError(f"Unexpected file mode for {path!r}")
@@ -84,6 +116,10 @@ def prepare(base: str, fixes: list[str], *, create_branch: bool = False) -> dict
                     continue
                 if path.startswith(b"app/lib/") and path.endswith(b".dart"):
                     has_code = True
+                elif locale := re.fullmatch(rb"app/lib/l10n/app_([a-z]{2,3})\.arb", path):
+                    generated = b"app/lib/l10n/app_localizations_" + locale[1] + b".dart"
+                    if path not in written or generated not in written:
+                        raise ValueError(f"Cannot isolate {fix}: expected {path!r} and {generated!r} together")
                 elif path.startswith((b"app/test/", b"app/integration_test/")) and path.endswith(b".dart"):
                     continue
                 elif path.startswith((b"app/changelog/unreleased/", b".github/failure-classes/")) and path.endswith(
@@ -111,9 +147,10 @@ def prepare(base: str, fixes: list[str], *, create_branch: bool = False) -> dict
                 "app/integration_test",
                 "app/changelog/unreleased",
                 f":(exclude,literal){CUSTODY_DOC}",
+                f":(exclude,literal){CAPTURE_DOC}",
             )
             git("apply", "--cached", "--whitespace=nowarn", index=index, data=diff)
-        tooling = git("ls-tree", "-z", "refs/remotes/origin/main", "--", *RELEASE_TOOLING)
+        tooling = git("ls-tree", "-z", MAIN, "--", *RELEASE_TOOLING)
         git("update-index", "-z", "--index-info", index=index, data=tooling)
         tree = git("write-tree", index=index).decode().strip()
     if not git("diff", "--name-only", base, tree, "--", "app/lib"):
@@ -218,7 +255,7 @@ def _started(branch: str, known: set[int]) -> dict:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("base", nargs="?", help="Store build's pinned main SHA")
+    parser.add_argument("base", nargs="?", help="Store build's pinned source SHA, which main must contain")
     parser.add_argument("fixes", nargs="*", help="All required main merge SHAs, oldest first")
     parser.add_argument("--create-branch", action="store_true", help="Create a local release/ota-* ref for testing")
     parser.add_argument("--dispatch", metavar="BRANCH", help="Run Mobile App Checks on a pushed release/ota-* branch")

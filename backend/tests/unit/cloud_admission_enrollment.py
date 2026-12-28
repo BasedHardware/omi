@@ -27,3 +27,8 @@ def enroll_everyone_named(monkeypatch):
 
 def enroll_percent(monkeypatch, percent):
     set_rule(monkeypatch, omi_flags.FlagRule(key=KEY, active=True, rollout_percentage=percent))
+
+
+def enroll_full(monkeypatch, percent=100, **kwargs):
+    payload = '{"full_rollout_percentage": %s}' % percent
+    set_rule(monkeypatch, omi_flags.FlagRule(key=KEY, active=True, payload=payload, **kwargs))

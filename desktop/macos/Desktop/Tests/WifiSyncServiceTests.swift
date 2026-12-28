@@ -20,7 +20,7 @@ final class WifiSyncServiceTests: XCTestCase {
 
     walService = WALService(
       apiClient: APIClient(session: makeMockSession()),
-      walDirectoryForTesting: walDir
+      walDirectory: walDir
     )
     walService.setWalsForTesting([])
     walService.uploadLocalFilesHandler = nil

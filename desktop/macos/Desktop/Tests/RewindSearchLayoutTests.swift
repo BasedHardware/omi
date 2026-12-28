@@ -162,6 +162,20 @@ final class RewindSearchLayoutTests: XCTestCase {
     XCTAssertEqual(RewindSearchResultsPanel.countLabel(groups: 41, screenshots: 48), "41 results")
   }
 
+  /// The page opens results by their position in the whole answer, so a filtered grid must hand
+  /// back those positions and not its own.
+  @MainActor
+  func testAFilteredGridKeepsThePositionsThePageOpensBy() {
+    let apps = ["Slack", "Chrome", "Slack", "Chrome"]
+    let chrome = RewindSearchResultsPanel.visibleIndices(apps: apps, selectedApp: "Chrome")
+    XCTAssertEqual(chrome, [1, 3])
+    XCTAssertEqual(RewindSearchResultsPanel.visibleIndices(apps: apps, selectedApp: nil), [0, 1, 2, 3])
+
+    XCTAssertEqual(RewindSearchResultsPanel.visibleSelection(from: 1, to: 2, visible: chrome), 3)
+    XCTAssertEqual(RewindSearchResultsPanel.visibleSelection(from: 3, to: 2, visible: chrome), 1)
+    XCTAssertEqual(RewindSearchResultsPanel.visibleSelection(from: 1, to: 0, visible: chrome), 1)
+  }
+
   @MainActor
   func testTheFilterDisclosureNamesTheNarrowingItHolds() {
     XCTAssertEqual(RewindSearchResultsPanel.filterDisclosureLabel(app: nil), "Filter")

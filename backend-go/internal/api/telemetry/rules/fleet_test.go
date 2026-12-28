@@ -67,6 +67,14 @@ func expectedFleetSummary(summary map[string]any) map[string]any {
 	}
 }
 
+func countsAsAny(counts map[string]float64) map[string]any {
+	out := map[string]any{}
+	for state, count := range counts {
+		out[state] = int64(count)
+	}
+	return out
+}
+
 // TestValidateFleetSummaryMatchesThePythonContract replays testdata/fleet.json, produced by
 // config.fleet_telemetry.validate_summary with the real schema and registry: every accepted
 // beacon yields the same clamped counts and every refused beacon the same single reason.
@@ -109,6 +117,16 @@ func TestValidateFleetSummaryMatchesThePythonContract(t *testing.T) {
 			_, wantBacklog := tc.Expect.Summary["sync_backlog"]
 			if (summary.Backlog != nil) != wantBacklog {
 				t.Fatalf("backlog present %v, want %v", summary.Backlog != nil, wantBacklog)
+			}
+			if !wantBacklog {
+				return
+			}
+			wantFiles, reported := as[map[string]any](tc.Expect.Summary["sync_backlog"])["upload_files"]
+			if (summary.Backlog.UploadFiles != nil) != reported {
+				t.Fatalf("upload files present %v, want %v", summary.Backlog.UploadFiles != nil, reported)
+			}
+			if reported && CanonicalJSON(countsAsAny(summary.Backlog.UploadFiles)) != CanonicalJSON(wantFiles) {
+				t.Fatalf("upload files %v, want %v", summary.Backlog.UploadFiles, wantFiles)
 			}
 		})
 	}

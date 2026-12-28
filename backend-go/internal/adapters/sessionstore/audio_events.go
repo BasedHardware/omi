@@ -90,6 +90,28 @@ func (s *Store) RegisterAudioEvents(reg *prometheus.Registry) error {
 			vendor.WithLabelValues(e.Vendor, e.VendorOutcome).Add(e.Seconds)
 		}
 	}
+	return s.registerRepeatChecks(reg)
+}
+
+func (s *Store) registerRepeatChecks(reg *prometheus.Registry) error {
+	decisions, err := registerOnce(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_go_batch_repeat_checks_total", Help: "Pending file speech checks at usage publication.",
+	}, []string{"outcome"}))
+	if err != nil {
+		return err
+	}
+	dropped, err := registerOnce(reg, prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "omi_go_batch_repeat_seconds_total", Help: "Speech seconds excluded because a live recording already has the audio.",
+	}))
+	if err != nil {
+		return err
+	}
+	s.observeRepeat = func(outcome string, seconds float64) {
+		decisions.WithLabelValues(outcome).Inc()
+		if outcome == "repeat" {
+			dropped.Add(seconds)
+		}
+	}
 	return nil
 }
 
@@ -113,6 +135,7 @@ func vendorAttempt(route session.Route, paid, failed, hasPayload bool) (vendor, 
 type settledAudio struct {
 	route   session.Route
 	seconds float64
+	extra   bool
 }
 
 // observeResent counts a paid send that failed while its chunk moves on to the other vendor.
@@ -123,6 +146,16 @@ func (s *Store) observeResent(a settledAudio, paid bool) {
 }
 
 func (s *Store) observeSettled(a settledAudio, r session.Result) {
+	if a.extra {
+		outcome := "words"
+		if r.Failed {
+			outcome = "failed_again"
+		}
+		if r.FailureReason == string(VendorNoWords) {
+			outcome = "no_words"
+		}
+		s.finalOutcome(outcome, 1)
+	}
 	if s.observeAudioEvent == nil {
 		return
 	}

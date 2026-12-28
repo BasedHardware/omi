@@ -14,7 +14,13 @@ actor GoalsAIService {
     let unit: String?
   }
 
-  private init() {
+  private let api: APIClient
+  /// Test seam: answers the goal prompt instead of the model.
+  private let goalAnswerForTesting: (@Sendable () async throws -> String)?
+
+  init(api: APIClient = .shared, goalAnswerForTesting: (@Sendable () async throws -> String)? = nil) {
+    self.api = api
+    self.goalAnswerForTesting = goalAnswerForTesting
     // Don't eagerly initialize GeminiClient here — the API key may not
     // be available yet (fetched async by APIKeyService after app launch).
     // Instead, lazy-initialize on first use via getGeminiClient().
@@ -148,33 +154,33 @@ actor GoalsAIService {
   ) {
     // Fetch all context in parallel — no truncation, full items
     async let memoriesFetch = { () async -> [ServerMemory] in
-      do { return try await APIClient.shared.getMemories(limit: 500) } catch {
+      do { return try await api.getMemories(limit: 500) } catch {
         log("GoalsAI: Failed to fetch memories: \(error.localizedDescription)")
         return []
       }
     }()
     async let conversationsFetch = { () async -> [ServerConversation] in
       do {
-        return try await APIClient.shared.getConversations(limit: 100, statuses: [.completed])
+        return try await api.getConversations(limit: 100, statuses: [.completed])
       } catch {
         log("GoalsAI: Failed to fetch conversations: \(error.localizedDescription)")
         return []
       }
     }()
     async let actionItemsFetch = { () async -> ActionItemsListResponse? in
-      do { return try await APIClient.shared.getActionItems(limit: 100, completed: false) } catch {
+      do { return try await api.getActionItems(limit: 100, completed: false) } catch {
         log("GoalsAI: Failed to fetch action items: \(error.localizedDescription)")
         return nil
       }
     }()
     async let personaFetch = { () async -> Persona? in
-      do { return try await APIClient.shared.getPersona() } catch {
+      do { return try await api.getPersona() } catch {
         log("GoalsAI: Failed to fetch persona: \(error.localizedDescription)")
         return nil
       }
     }()
     async let goalsFetch = { () async -> [OmiAPI.GoalResponse] in
-      do { return try await APIClient.shared.getGoalsIncludingEnded() } catch {
+      do { return try await api.getGoalsIncludingEnded() } catch {
         log("GoalsAI: Failed to fetch goals: \(error.localizedDescription)")
         return []
       }
@@ -232,8 +238,13 @@ actor GoalsAIService {
 
   // MARK: - Generate Goal (automatic)
 
-  /// Automatically generate and create a goal based on rich user context
+  /// Automatically generate and create a goal based on rich user context, for the account it was read from
   func generateGoal() async throws -> Goal {
+    guard let session = RecordingOwnerScope.session else { throw CancellationError() }
+    return try await RecordingOwnerScope.$authorization.withValue(session) { try await createSuggestedGoal() }
+  }
+
+  private func createSuggestedGoal() async throws -> Goal {
     guard let client = getGeminiClient() else {
       throw GoalsAIError.clientNotInitialized
     }
@@ -270,12 +281,17 @@ actor GoalsAIService {
     )
 
     // Call Gemini
-    let responseText = try await client.sendRequest(
-      prompt: prompt,
-      systemPrompt:
-        "You are a goal coach. Generate one meaningful, achievable goal based on the user's full context.",
-      responseSchema: goalSuggestionSchema
-    )
+    let responseText: String
+    if let goalAnswerForTesting {
+      responseText = try await goalAnswerForTesting()
+    } else {
+      responseText = try await client.sendRequest(
+        prompt: prompt,
+        systemPrompt:
+          "You are a goal coach. Generate one meaningful, achievable goal based on the user's full context.",
+        responseSchema: goalSuggestionSchema
+      )
+    }
 
     guard let data = responseText.data(using: .utf8) else {
       throw GoalsAIError.invalidResponse
@@ -287,7 +303,7 @@ actor GoalsAIService {
     )
 
     // Auto-create the goal via API
-    let goal = try await APIClient.shared.createGoal(
+    let goal = try await api.createGoal(
       title: suggestion.suggestedTitle,
       description: suggestion.suggestedDescription,
       goalType: suggestion.goalType,
@@ -299,6 +315,7 @@ actor GoalsAIService {
     )
 
     // Sync to local storage
+    try RecordingOwnerScope.requireAuthorization()
     _ = try? await GoalStorage.shared.syncServerGoal(goal)
 
     log("GoalsAI: Auto-created goal (id: \(goal.id))")
@@ -312,7 +329,7 @@ actor GoalsAIService {
 
       for taskId in confirmedIds {
         do {
-          _ = try await APIClient.shared.updateActionItem(id: taskId, goalId: goal.id)
+          _ = try await api.updateActionItem(id: taskId, goalId: goal.id)
           log("GoalsAI: Linked task \(taskId) to goal \(goal.id)")
         } catch {
           log("GoalsAI: Failed to link task \(taskId): \(error.localizedDescription)")
@@ -384,7 +401,10 @@ actor GoalsAIService {
   /// Extract progress for all active goals from text (e.g., after chat or conversation)
   func extractProgressFromAllGoals(text: String) async {
     guard text.count >= 10 else { return }
+    await RecordingOwnerScope.forCurrentSession { await extractProgressOfEachGoal(text: text) }
+  }
 
+  private func extractProgressOfEachGoal(text: String) async {
     do {
       let goals = try await APIClient.shared.getGoals()
       guard !goals.isEmpty else { return }

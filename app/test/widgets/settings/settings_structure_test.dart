@@ -92,6 +92,8 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   @override
   bool get isPaused => false;
   @override
+  bool get pausePending => false;
+  @override
   String? get liveCaptureSource => null;
   @override
   DateTime? get liveCaptureStartedAt => null;
@@ -265,7 +267,7 @@ void main() {
   });
 
   testWidgets(
-      'the sheet is Account, Plan, Referral, the groups, Connect an Agent, Memories, Goals, People, Activity log and Feedback, in order, keyed',
+      'the sheet is Account, Plan, Referral, the groups, Memories, Goals, People, Activity log and Feedback, in order, keyed',
       (
     tester,
   ) async {
@@ -281,7 +283,6 @@ void main() {
       'settings_group_voice',
       'settings_group_notifications',
       'settings_group_integrations',
-      'settings_row_connect_agent',
       'settings_row_get_omi_for_mac',
       'settings_group_privacy',
       'settings_row_memories',
@@ -304,7 +305,6 @@ void main() {
       en.assistantVoiceSettingsTitle,
       en.notificationsAndDisplay,
       en.integrations,
-      en.connectAnAgent,
       en.getOmiForMac,
       en.dataAndPrivacy,
       en.memories,
@@ -358,8 +358,6 @@ void main() {
       SettingsDestination.profile: 'settings_account',
       SettingsDestination.integrations: 'settings_group_integrations',
       SettingsDestination.developer: 'settings_group_developer',
-      // Connect an Agent joined the sheet (2026-10-14) so agent setup is not buried in Developer.
-      SettingsDestination.connectAgent: 'settings_row_connect_agent',
       SettingsDestination.getOmiForMac: 'settings_row_get_omi_for_mac',
       SettingsDestination.planAndUsage: 'settings_row_planAndUsage',
       SettingsDestination.referral: 'settings_row_referral',

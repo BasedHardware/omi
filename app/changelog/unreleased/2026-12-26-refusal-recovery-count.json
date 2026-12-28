@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Sends one daily count of recording files that the server refused with a 503: how many a later upload brought in, after how long, and how many still wait. No screen, upload, retry or deletion changes."
+}

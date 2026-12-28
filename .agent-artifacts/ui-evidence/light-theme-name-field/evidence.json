@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-speaker-name-field.png",
+      "platform": "mobile-ios",
+      "description": "Name and people search fields of the speaker sheet, before and after, light and dark (rendered by a test, not a phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-android-integrations.png",
+      "platform": "mobile-android",
+      "description": "Integrations, before and after: Apple Health is gone on Android and stays on iPhone (rendered by a test, not a phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

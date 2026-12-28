@@ -80,11 +80,11 @@ func fingerprint(codec crypt.Codec, owner string, batch []any, now time.Time) (s
 	if err != nil {
 		return "", err
 	}
-	var b strings.Builder
-	if err = pyJSON(&b, []any{BodyCodec, verified}); err != nil {
+	encoded, err := EncodeJSON([]any{BodyCodec, verified})
+	if err != nil {
 		return "", err
 	}
-	mac, err := codec.OwnerMAC(owner, []byte(b.String()))
+	mac, err := codec.OwnerMAC(owner, encoded)
 	return hex.EncodeToString(mac), err
 }
 
@@ -186,6 +186,16 @@ func number(v any) (float64, bool) {
 		return float64(n), true
 	}
 	return 0, false
+}
+
+// EncodeJSON preserves integer and floating-point types in transcript and
+// assignment data. Python includes that distinction in evidence hashes.
+func EncodeJSON(value any) ([]byte, error) {
+	var b strings.Builder
+	if err := pyJSON(&b, value); err != nil {
+		return nil, err
+	}
+	return []byte(b.String()), nil
 }
 
 // pyJSON writes value as Python's json.dumps(value, sort_keys=True, separators=(',', ':'))

@@ -32,7 +32,7 @@ func (p Ports) upload(ctx context.Context, c apix.Call, in apix.Input, shared bo
 }
 
 func (p Ports) receive(ctx context.Context, c apix.Call, in apix.Input, shared bool, intake UploadIntake) output {
-	b := Batch{Received: p.Clock.Now(), Device: device(in), Conversation: query(in, "conversation_id"),
+	b := Batch{Received: p.Clock.Now(), Device: device(in), Platform: platform(in), Conversation: query(in, "conversation_id"),
 		Session: strings.TrimSpace(query(in, "recording_session_id")), Repair: query(in, "repair_job_id"),
 		EndID: query(in, "end_id"), Headers: map[string][]string{}}
 	for _, key := range uploadHeaders() {
@@ -48,7 +48,7 @@ func (p Ports) receive(ctx context.Context, c apix.Call, in apix.Input, shared b
 		return o
 	}
 	if shared {
-		if o = p.expand(ctx, c, in, files); o.Status != 0 {
+		if o = p.expand(ctx, c, in, files, p.Blobs.Recover); o.Status != 0 {
 			return o
 		}
 	}

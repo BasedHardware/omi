@@ -216,13 +216,8 @@ extension _CaptureUplinkPolicy on CaptureController {
 
   Future<void> _pauseDeviceTailBody() async {
     var revision = _preferences.capturePolicy.revision;
-    await BatteryWidgetService().updateMuteState(true);
-    if (_preferences.capturePolicy.revision != revision) {
-      updateRecordingState(RecordingState.pause);
-      _publishCaptureChange();
-      return;
-    }
     await _cancelUplinkAudio().timeout(const Duration(milliseconds: 500), onTimeout: () => null);
+    await _showMuteOnWidget();
     if (_preferences.capturePolicy.revision != revision) {
       updateRecordingState(RecordingState.pause);
       _publishCaptureChange();
@@ -232,7 +227,8 @@ extension _CaptureUplinkPolicy on CaptureController {
     await _preferences.saveBool('nativeBleStreamingEnabled', false);
     _keepAliveTimer?.cancel();
     _keepAliveTimer = null;
-    await _abandonTranscriptionSocket(reason: 'device capture paused').timeout(
+    await _abandonTranscriptionSocket(reason: silencePaused ? 'automatic capture pause' : 'device capture paused')
+        .timeout(
       const Duration(milliseconds: 500),
       onTimeout: () => null,
     );
@@ -257,6 +253,8 @@ extension _CaptureUplinkPolicy on CaptureController {
   }
 
   Future<void> _abandonTranscriptionSocket({required String reason, bool userStop = false}) async {
+    _liveRecovery.listenWatch?.cancel();
+    liveWordsRoute.begin();
     final previousSocket = _socket;
     _releaseEndBarrier();
     _socket = null;
@@ -407,6 +405,7 @@ extension _CaptureUplinkPolicy on CaptureController {
       if (!custody.canHandLiveToNativePark(device.id, provedThrough: cut)) return refusedForNow('proof');
       final codec = _localPreview.pendantCodec;
       final config = buildNativeBleStreamConfig(
+        uid: uid,
         deviceId: device.id,
         codec: codec.toString(),
         sampleRate: mapCodecToSampleRate(codec),

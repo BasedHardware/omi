@@ -1,7 +1,7 @@
-"""The checked-in prod route table ja-modulate-1218 (SCA-3656, from cjk-soniox-1214).
+"""The checked-in prod route table he-soniox-1225 (from ja-modulate-1218).
 
 GPU first everywhere Parakeet serves; fresh English overflows to Modulate past the GPU SLO; other
-GPU-capable languages stay on GPU. CJK and code-switched audio (und, zh, ko, yue, vi, th) starts on
+GPU-capable languages stay on GPU. CJK, code-switched and Hebrew audio (und, zh, ko, yue, vi, th, he) starts on
 Soniox; Japanese and every other language Parakeet cannot serve start on Modulate (~$0.05/h with
 diarization against Soniox ~$0.10/h, plus free custom terms), each with the other vendor as failover.
 BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED=false serves the previous table (every such language on Soniox).
@@ -19,10 +19,15 @@ import yaml
 
 from config import batch_pipeline_vendor_health as health_config
 from config import batch_pipeline_vendor_overflow as overflow_config
+from config.policy import BatchUnitPolicy
+from utils.batch_pipeline import intake_support, record_provider
 from utils.batch_pipeline import route_selection as rs
 from utils.batch_pipeline import vendor_route_contracts as c
+from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
+from utils.batch_pipeline.provider_stt import _default_failover_routes
 from utils.batch_pipeline.provider_stt_admission import resolve_route
 from utils.observability.reasons import VendorHealthReason, VendorRouteReason as Reason
+from utils.sync.legacy_dark import LegacySyncMode
 
 BACKEND = Path(__file__).resolve().parents[2]
 TABLE_PATH = BACKEND / 'deploy' / 'batch-pipeline' / 'vendor_route_table.prod.json'
@@ -50,10 +55,10 @@ SUPPORTED = 'en'  # deployed Parakeet serves it, and it is the one overflow lang
 OTHER_SUPPORTED = 'de'  # Parakeet serves it; English-only overflow keeps it on GPU
 UNSUPPORTED = 'ar'  # deployed Parakeet cannot; starts on Modulate
 CJK = 'zh'  # deployed Parakeet cannot; starts on Soniox
-# Soniox for CJK and code-switched audio; Japanese starts on Modulate (SCA-3656, 2026-12-18).
+# Soniox for CJK, code-switched and Hebrew audio; Japanese starts on Modulate (SCA-3656, 2026-12-18).
 # ``multi``/unknown reaches vendor selection as ``und``.
-SONIOX_FIRST = ('und', 'zh', 'ko', 'yue', 'vi', 'th')
-MODULATE_FIRST = ('ja', 'ar', 'hi', 'he', 'tr', 'id', 'ca', 'gl', 'eu', 'cy', 'af', 'sq', 'bs', 'sw', 'xx')
+SONIOX_FIRST = ('und', 'zh', 'ko', 'yue', 'vi', 'th', 'he')
+MODULATE_FIRST = ('ja', 'ar', 'hi', 'tr', 'id', 'ca', 'gl', 'eu', 'cy', 'af', 'sq', 'bs', 'sw', 'xx')
 LANGUAGES = ('en', 'de', 'ja', 'zh-TW', 'yue', 'xx', 'multi', 'und', '', None, 'pt-BR', 'EN', 'ar')
 UID = 'synthetic-owner-1'
 
@@ -93,7 +98,7 @@ def _serve(monkeypatch, *, down=()):
 
 
 def test_the_file_is_the_standing_english_overflow_table(table):
-    assert table.table_version == 'ja-modulate-1218'
+    assert table.table_version == 'he-soniox-1225'
     assert table.selection == 'ordered'
     assert table.gpu_floor_percent == 0.0
     assert not table.routes['soniox'].failover_only and not table.routes['modulate'].failover_only
@@ -178,7 +183,7 @@ def test_overflow_takes_soniox_when_modulate_is_down(table, monkeypatch):
     assert rs.overflow_vendors(SUPPORTED) == ('soniox',)
 
 
-@pytest.mark.parametrize('language', [*SONIOX_FIRST, 'zh-TW', 'ko_KR'])
+@pytest.mark.parametrize('language', [*SONIOX_FIRST, 'zh-TW', 'ko_KR', 'he-IL'])
 def test_cjk_and_code_switched_languages_start_on_soniox(table, language):
     decision = _decide(table, language)
     assert decision.selected == 'soniox' and decision.failover == ('modulate',)
@@ -240,7 +245,7 @@ def test_the_kill_switch_serves_the_previous_table(monkeypatch, table, switch):
     if switch is not None:
         monkeypatch.setenv('BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED', switch)
     served, _outcome = rs.current_table()
-    expected = 'soniox-unsupported-1127' if switch == 'false' else 'ja-modulate-1218'
+    expected = 'soniox-unsupported-1127' if switch == 'false' else 'he-soniox-1225'
     assert served.table_version == expected
     # Off restores today's routing: every language Parakeet cannot serve starts on Soniox again.
     decision = _decide(served, UNSUPPORTED)
@@ -322,3 +327,104 @@ def test_every_reader_serves_the_same_overflow_values_and_no_other_service_carri
         if isinstance(spec, dict) and set(OVERFLOW_SETTINGS) & set(spec.get('env') or {})
     }
     assert carriers == {f'cloud_run/{service}' for service in SYNC_SERVICES}
+
+
+# --- the vendor each admission path really picks from the served file --------------------------------
+
+
+def _policy(provider_reason='none', batch_percent=100.0):
+    return BatchUnitPolicy(batch_enabled=True, batch_percent=batch_percent, provider_reason=provider_reason)
+
+
+def _upload_service(language):
+    route, provider, _ = intake_support.select_intake_route(
+        language,
+        uid=UID,
+        byok=False,
+        policy=_policy(),
+        mode=LegacySyncMode.DARK,
+        vendor_table=True,
+        store=None,
+        priority=int(Priority.FRESH),
+        sync_predecessor=False,
+    )
+    assert provider
+    return route.provider_service
+
+
+def _record_route(monkeypatch, language, *, policy=None, partial=False):
+    """Admit one native recording unit; the route its job row and its policy are stamped with."""
+    stamped = {}
+
+    def admit(*args, policy, enqueue, **kwargs):
+        stamped['policy'] = policy
+        return {'outcome': 'batch'}
+
+    def provider_enqueue(route, outbox, wakes, *, native_record):
+        assert native_record
+        stamped['route'] = route
+
+    monkeypatch.setattr(record_provider, 'admit', admit)
+    monkeypatch.setattr(record_provider, 'provider_enqueue', provider_enqueue)
+    binding = ProjectionBinding(
+        UID,
+        'job',
+        'content',
+        ('unit',),
+        native_record=True,
+        record_origin=True,
+        partial_record=partial,
+        language=language,
+        target_conversation_id='recording',
+    )
+    item = WorkItem('unit', UID, 1000, 'gs://synthetic/audio', 180, Priority.FRESH)
+    record_provider.admit_record_units(
+        object(), [item], binding, 1200, policy=policy or _policy(), provider_outbox_factory=object
+    )
+    route = stamped['route']
+    assert stamped['policy'].provider_service == route.provider_service
+    assert stamped['policy'].provider_reason == route.provider_reason
+    return route
+
+
+@pytest.fixture
+def full_ramp(monkeypatch):
+    monkeypatch.setenv('BATCH_VENDOR_ROUTING_PERCENT', '100')
+
+
+@pytest.mark.parametrize('language', ['he', 'he-IL'])
+def test_hebrew_uploads_and_native_recordings_start_on_soniox_with_modulate_behind(monkeypatch, full_ramp, language):
+    _serve(monkeypatch)
+    assert _upload_service(language) == 'soniox'
+    for partial in (False, True):
+        route = _record_route(monkeypatch, language, partial=partial)
+        assert (route.stt_route, route.provider_service, route.language) == ('provider', 'soniox', 'he')
+    # The stage reads the same row when a sent unit fails.
+    assert _default_failover_routes('he') == ('soniox', 'modulate')
+
+
+def test_hebrew_native_recordings_start_on_modulate_when_soniox_is_down(monkeypatch, full_ramp):
+    _serve(monkeypatch, down={'soniox'})
+    assert _upload_service('he') == 'modulate'
+    assert _record_route(monkeypatch, 'he').provider_service == 'modulate'
+
+
+def test_hebrew_native_recordings_follow_the_table_and_its_kill_switch(monkeypatch, full_ramp):
+    # Unset table, routing switched off, or an owner outside the cohort: Modulate, as before.
+    assert _record_route(monkeypatch, 'he').provider_service == 'modulate'
+    _serve(monkeypatch)
+    assert _record_route(monkeypatch, 'he', policy=_policy(batch_percent=0.0)).provider_service == 'modulate'
+    monkeypatch.setenv('BATCH_VENDOR_ROUTING_ENABLED', 'false')
+    assert _record_route(monkeypatch, 'he').provider_service == 'modulate'
+
+
+def test_hebrew_native_recordings_keep_the_byok_funding_decision(monkeypatch, full_ramp):
+    _serve(monkeypatch)
+    route = _record_route(monkeypatch, 'he', policy=_policy('byok'))
+    assert (route.provider_service, route.provider_reason) == ('soniox', 'byok')
+
+
+@pytest.mark.parametrize('language', ['ja', 'ar', 'no', 'id', 'tr', 'hi', 'zh', 'ko', 'vi', 'th'])
+def test_other_native_recordings_keep_starting_on_modulate(monkeypatch, full_ramp, language):
+    _serve(monkeypatch)
+    assert _record_route(monkeypatch, language) == resolve_route(language, byok=False)

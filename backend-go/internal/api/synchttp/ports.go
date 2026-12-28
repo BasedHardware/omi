@@ -20,6 +20,7 @@ type Metadata interface {
 
 // Cache reserves a poll or claims a manifest fingerprint.
 type Cache interface {
+	WaitHint(context.Context, apix.Call, string) (bool, error)
 	Poll(context.Context, apix.Call) (bool, error)
 	Coverage(context.Context, apix.Call) (int, error)
 	Manifest(context.Context, apix.Call, string, string) (bool, error)
@@ -64,9 +65,11 @@ type Batch struct {
 	Files                                                                []File
 	JobID, ContentID, Conversation, Session, Repair, EndID, Device, Lane string
 	Start, End                                                           *float64
-	Received                                                             time.Time
-	Objects                                                              []Object
-	Headers                                                              map[string][]string
+	// Platform is the normalized X-App-Platform, which the new conversation stores.
+	Platform string
+	Received time.Time
+	Objects  []Object
+	Headers  map[string][]string
 }
 
 // Status describes a durable worker receipt.
@@ -121,6 +124,7 @@ type Experiments interface {
 
 // PlaybackRequest includes only owner-checked files.
 type PlaybackRequest struct {
+	Platform, Version                           string
 	Action, Conversation, FileID, Format, Range string
 	Files                                       []map[string]any
 	Epoch                                       any
@@ -140,11 +144,11 @@ type Playback struct {
 
 // AudioURL preserves null fields for uncached files.
 type AudioURL struct {
-	ID          string  `json:"id"`
-	Status      string  `json:"status"`
-	URL         *string `json:"signed_url"`
-	ContentType *string `json:"content_type"`
-	Duration    float64 `json:"duration"`
+	ID          string     `json:"id"`
+	Status      string     `json:"status"`
+	URL         *string    `json:"signed_url"`
+	ContentType *string    `json:"content_type"`
+	Duration    apix.Float `json:"duration"`
 }
 
 // Task contains parsed Cloud Tasks arguments.
@@ -171,6 +175,7 @@ type Auxiliary interface {
 
 // Ports holds dependencies and feature switches. Construction has no effects.
 type Ports struct {
+	LeaseServing func(string) bool
 	OrdinaryOnly bool
 	RecordLog    func(string)
 	Store        Metadata

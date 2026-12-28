@@ -38,7 +38,8 @@ class AppLocalizationsAr extends AppLocalizations {
       'تُحذف النسخ السحابية من حسابك وجميع أجهزتك المتزامنة. يصبح الحذف نهائيًا عند انتهاء مهلة التراجع.';
 
   @override
-  String get deleteConversationMessage => 'سيؤدي هذا أيضًا إلى حذف الذكريات والمهام وملفات الصوت المرتبطة.';
+  String get deleteConversationMessage =>
+      'تُحذف أيضًا المهام والتسجيلات الصوتية والذكريات المرتبطة. تبقى الذكريات التي كتبتها أو عدّلتها.';
 
   @override
   String get confirm => 'تأكيد';
@@ -3207,6 +3208,9 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get public => 'عام';
+
+  @override
+  String get transcriptEditLimitReached => 'وصل هذا النسخ إلى الحد الأقصى للتعديلات. لم يتم حفظ تغييرك.';
 
   @override
   String get failedToSaveCheckConnection => 'فشل الحفظ. يرجى التحقق من الاتصال.';
@@ -9144,6 +9148,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'تطبيق على الخطة الحالية';
 
   @override
+  String get monthlyProCodeOnly => 'هذا الرمز مخصص لاشتراك Omi Pro الشهري.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -9737,7 +9744,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'أوقف هذا الخيار لمنع إرسال الصوت الخام إلى Omi. قد يستمر إرسال النصوص والبيانات اللازمة للميزات السحابية إلى Omi.';
+      'عند إيقاف هذا الخيار، يتوقف إرسال نسخة مباشرة من الصوت مع النص الذي يقدمه مزوّد الخدمة. قد تظل الأسئلة الصوتية والميزات الأخرى ترسل الصوت إلى Omi.';
 
   @override
   String get findDevice => 'العثور';
@@ -9964,7 +9971,8 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'سيؤدي هذا أيضًا إلى حذف الذكريات والمهام وملفات الصوت الخاصة بها.';
+  String get deleteConversationsMessage =>
+      'تُحذف أيضًا المهام والتسجيلات الصوتية والذكريات المرتبطة. تبقى الذكريات التي كتبتها أو عدّلتها.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -13041,7 +13049,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'لديّ جهاز Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13198,10 +13206,13 @@ class AppLocalizationsAr extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'سجّل مكالماتك الهاتفية مع Omi';
+
+  @override
   String get paywallTrialHeadline => 'إليك كيفية عمل تجربتك المجانية.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'ملخصات Unlimited، محفوظة للأبد';
+  String get paywallTrialSlideSummariesTitle => 'ملخصات Unlimited، متاحة دائمًا على Pro';
 
   @override
   String get paywallTrialSlideSummariesBody => 'تتحول كل محادثة إلى ملخص واضح مع الخطوات التالية، حتى لا يفوتك شيء.';
@@ -13228,7 +13239,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'أسماء المتحدثين، تُكتشف تلقائيًا';
 
   @override
-  String get paywallTrialSlideAskTitle => 'أسئلة Unlimited، عبر كل محادثة';
+  String get paywallTrialSlideAskTitle => '1,000 سؤال شهريًا، عبر كل محادثاتك';
 
   @override
   String get paywallTrialBubbleFollowUp => 'صِغ بريدًا إلكترونيًا للمتابعة من هذا الاجتماع.';
@@ -13273,7 +13284,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get paywallTrialProofLabel => 'ماذا يقول الناس';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1,000 سؤال لـ Omi شهريًا';
 
   @override
   String get paywallTrialBilledMonthly => 'يتم الفوترة شهريًا';
@@ -13473,6 +13484,30 @@ class AppLocalizationsAr extends AppLocalizations {
   String get onboardingConnectTapToConnect => 'اضغط على Omi للاتصال.';
 
   @override
+  String get waitingRoomTitle => 'ستحتاج إلى Omi للبدء';
+
+  @override
+  String get waitingRoomBody => 'إنه قلادة صغيرة ترتديها. تحوّل محادثاتك إلى ملخصات ومهام.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'جهاز Omi في الطريق إليك';
+
+  @override
+  String get waitingRoomOrderedBody => 'عندما يصل، عد إلى هنا واربطه. يستغرق ذلك نحو دقيقة.';
+
+  @override
+  String get waitingRoomArrived => 'وصل جهاز Omi';
+
+  @override
+  String get waitingRoomStepOrdered => 'تم الطلب';
+
+  @override
+  String get waitingRoomTrackOrder => 'تتبّع الطلب';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'سجّل الدخول بالبريد الإلكتروني الذي استخدمته للطلب';
+
+  @override
   String get onboardingNoOmiYet => 'ليس لديك Omi بعد؟';
 
   @override
@@ -13566,13 +13601,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get connectChatGptTitle => 'ربط ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'نفتح Omi في ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'انقر على «اتصال»، ثم سجّل الدخول إلى Omi';
 
   @override
-  String get connectChatGptStepReturn => 'عُد إلى Omi';
+  String get connectChatGptStepSend => 'أرسل الرسالة التي كتبناها لك';
 
   @override
   String get openChatGpt => 'فتح ChatGPT';
@@ -13621,11 +13653,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get copyPrompt => 'نسخ الموجّه';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name متصل';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'إلغاء مفتاح $name؟';
   }
@@ -13640,11 +13667,6 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'يحتاج إلى صلاحيات أكثر. أعد الاتصال للإصلاح.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name لم يتصل بعد';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'لم يتم التلخيص بعد';
@@ -14090,23 +14112,15 @@ class AppLocalizationsAr extends AppLocalizations {
   String get processingPaused => 'المعالجة متوقفة مؤقتًا. لقد بلغت حد هذا الشهر.';
 
   @override
-  String get processingStored => 'تم حفظ تسجيلاتك ونصوصك. ستبقى التسجيلات قيد الانتظار حتى تختار معالجتها.';
+  String get processingStored => 'تسجيلاتك محفوظة للمعالجة لاحقًا.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration قيد الانتظار · المعالجة الآن تستخدم نحو $percent% من حصة هذا الشهر';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'نحو $hours ساعات من المعالجة · $percent% من حصة هذا الشهر.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration، $percent% من وقت هذا الشهر.';
   }
 
   @override
   String get processingNewestFirst => 'سنعالج أحدث التسجيلات أولًا ضمن الحصة المتاحة. وسيبقى الباقي قيد الانتظار.';
-
-  @override
-  String get processingAction => 'معالجة التسجيلات المنتظرة';
 
   @override
   String get processingProgress => 'جارٍ معالجة تسجيلاتك المنتظرة…';
@@ -15164,6 +15178,11 @@ class AppLocalizationsAr extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'لم تبدأ خطة Omi الخاصة بك. حدّث بطاقتك لتفعيلها.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'حدّث بطاقتك للاحتفاظ بـ $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'حدّث بطاقتك لاستعادة $plan';
   }
@@ -15983,6 +16002,39 @@ class AppLocalizationsAr extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'محفوظة بأمان · المعالجة متوقفة مؤقتًا';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ملاحظات أقدم',
+      one: 'ملاحظة أقدم واحدة',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'عمرها أكثر من 30 يومًا · لم تُحذف';
+
+  @override
+  String get olderNotesTitle => 'أقدم من 30 يومًا';
+
+  @override
+  String get olderNotesPlan => 'تعرض الخطة المجانية ملاحظات آخر 30 يومًا. تعيد Pro عرض الملاحظات الأقدم.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'الملاحظات الأقدم ستحتاج إلى Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'بدءًا من $date، تعرض الخطة المجانية ملاحظات آخر $days يومًا. تُخفى الملاحظات الأقدم ولا تُحذف. تعيد Pro عرضها كلها. يمكنك تصدير كل شيء في أي وقت من الإعدادات، ضمن $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'لم يُحذف أي شيء. يمكنك تصدير كل شيء من الإعدادات، ضمن $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'يستغرق وقتًا أطول من المعتاد';
 
   @override
@@ -15990,6 +16042,19 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get activityOnThisPhone => 'على هذا الهاتف';
+
+  @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'تعذّر تحديد الحساب الذي أنشأ هذه التسجيلات على الهاتف وعددها $count. ستبقى على هذا الهاتف.',
+      many: 'تعذّر تحديد الحساب الذي أنشأ هذه التسجيلات على الهاتف وعددها $count. ستبقى على هذا الهاتف.',
+      few: 'تعذّر تحديد الحساب الذي أنشأ هذه التسجيلات على الهاتف وعددها $count. ستبقى على هذا الهاتف.',
+      one: 'تعذّر تحديد الحساب الذي أنشأ هذا التسجيل على الهاتف ($count). سيبقى على هذا الهاتف.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String activityOnThisPhoneSummary(int count) {
@@ -16103,9 +16168,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get pairingHelpOtherDevices => 'تستخدم جهازًا آخر؟ اطّلع على جميع الأجهزة المدعومة';
 
   @override
-  String get connectAgentChatApps => 'تطبيقات الدردشة';
-
-  @override
   String get connectClaudeTitle => 'ربط Claude';
 
   @override
@@ -16116,6 +16178,30 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'اضغط على «إضافة»، ثم «اتصال»، وسجّل الدخول إلى Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'سمِّه Omi والصق ما نسخناه';
+
+  @override
+  String get connectClaudeStepApi => 'اضغط على API، ثم على «إنشاء»';
+
+  @override
+  String get connectClaudeStepToken => 'انسخ الرمز المميز، ثم عُد والصقه';
+
+  @override
+  String get connectClaudePasteEmpty => 'لا يوجد ما يمكن لصقه. انسخه من Claude أولاً.';
+
+  @override
+  String get connectClaudeTokenMissing => 'هذا ليس الرمز المميز. انسخه من Claude ثم الصقه هنا.';
+
+  @override
+  String get connectClaudeRejected => 'لم يقبل Claude هذا الرمز المميز. أنشئ رمزًا جديدًا في Claude والصقه.';
+
+  @override
+  String get connectClaudeStepLink => 'اضغط على «تم»، وانسخ رابط API، ثم عُد والصقه';
+
+  @override
+  String get connectClaudeLinkMissing => 'هذا ليس رابط API. انسخه من Claude ثم الصقه هنا.';
 
   @override
   String get connectClaudeOpen => 'انسخ الرابط وافتح Claude';
@@ -16586,9 +16672,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get connectAgentKeyWhat => 'المفتاح';
 
   @override
-  String get connectAgentYourAgents => 'وكلاء آخرون';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'قطع الاتصال بـ$name؟';
   }
@@ -16616,6 +16699,12 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'أخرى';
+
+  @override
+  String get moreAgents => 'المزيد من الوكلاء';
+
+  @override
+  String get moreApps => 'المزيد من التطبيقات';
 
   @override
   String get connectAgentAgents => 'الوكلاء';
@@ -17666,6 +17755,21 @@ class AppLocalizationsAr extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'لم تكتمل عملية الاستعادة';
 
   @override
+  String get summaryReadingTranscript => 'جاري قراءة النص المكتوب…';
+
+  @override
+  String get summaryGeneratingTitle => 'إنشاء العنوان…';
+
+  @override
+  String get summarySafeToLeave => 'يعمل في الخلفية · من الآمن المغادرة';
+
+  @override
+  String get summaryStageTranscriptReady => 'النص المكتوب جاهز';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'العنوان ونقاط العمل';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'خطتك المجانية تُجري التفريغ النصي على هاتفك. قم بالترقية للتفريغ النصي في السحابة.';
 
@@ -17751,32 +17855,12 @@ class AppLocalizationsAr extends AppLocalizations {
       'قم بالترقية للحصول على نصوص سحابية في الوقت الفعلي وتسميات للمتحدثين دون انتظار الشاحن.';
 
   @override
-  String get leadAgentTitle => 'الوكيل الرئيسي';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'انقر على قلادتك وتحدث. يتلقى $name ما تقوله ويرد في محادثته الخاصة.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name لم يقم بإعداد الصوت بعد. انسخ هذا الأمر والصقه إلى $name. أي شيء تقوله قبل ذلك سيبقى في الانتظار.';
+    return '$name لم يُعد إعداد الصوت بعد. انسخ هذا الأمر والصقه إلى $name ليتمكن من الرد على زر قلادتك.';
   }
 
   @override
   String get leadAgentCopySetupPrompt => 'نسخ أمر إعداد الصوت';
-
-  @override
-  String get leadAgentStatusListening => 'رئيسي · يستمع';
-
-  @override
-  String get leadAgentStatusWebhook => 'رئيسي · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'رئيسي · قيد الانتظار دون اتصال';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'الصوت جاهز';
 
   @override
   String leadAgentSentTo(String name) {
@@ -17794,63 +17878,470 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'هل تسمح لشخصيتك باستخدام البيانات الخاصة؟';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'هل تريد جعل شخصيتك عامة؟';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '«$name» عامة. من يحادثها يمكنه التعلم من أي شيء تستخدمه.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'قد يشمل ذلك الآن ذكرياتك الخاصة ومحادثاتك الأخيرة.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'بمجرد أن تصبح «$name» عامة، يمكن لمن يحادثها التعلم من أي شيء تستخدمه. حدّد ما سيكون ذلك.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'استخدام البيانات العامة فقط';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'فقط الذكريات المعيّنة كعامة ومنشورات X المرتبطة بك. يعيد Omi صياغة شخصيتك ووصفها ليتطابقا مع ذلك.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'السماح بالبيانات الخاصة';
 
   @override
-  String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+  String get personaSourcesAllowDetail => 'أيضًا ذكرياتك الخاصة ومحادثاتك الأخيرة. قد يطّلع أشخاص آخرون على محتواها.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'لا يتغيّر شيء حتى تختار. يمكنك الإجابة عن هذا أو تغييره في الإعدادات، ضمن البيانات والخصوصية.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'يمكنك تغيير هذا لاحقًا في الإعدادات، ضمن البيانات والخصوصية.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'تم الحفظ. يعيد Omi صياغة شخصيتك.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'تم الحفظ. يمكن لشخصيتك استخدام البيانات الخاصة.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'الشخصية العامة';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'ما يمكن للناس تعلّمه من شخصيتك';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'يستخدم الذكريات العامة ومنشورات X فقط';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'يمكنه استخدام الذكريات الخاصة والمحادثات';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'لم يتم الاختيار بعد. يمكنه استخدام المحادثات الأخيرة';
+
+  @override
+  String get freshNoOmiGetOne => 'ليس لديك Omi؟ احصل على واحد';
+
+  @override
+  String get freshKickerPrivacy => 'الخصوصية';
+
+  @override
+  String get freshDataEncrypted => 'مشفّرة';
+
+  @override
+  String get freshDataEncryptedDetail => 'أثناء النقل والتخزين';
+
+  @override
+  String get freshDataOpenSource => 'مفتوح المصدر';
+
+  @override
+  String get freshDataOpenSourceDetail => 'يمكن لأي شخص التحقق مما يفعله';
+
+  @override
+  String get freshDataDelete => 'احذف في أي وقت';
+
+  @override
+  String get freshDataDeleteDetail => 'أي محادثة، أو كل بياناتك';
+
+  @override
+  String get freshKickerImportant => 'مهم';
+
+  @override
+  String get freshPermissionsTitle => 'فعّل الإشعارات والموقع';
+
+  @override
+  String get freshPermissionsNoteIphone => 'سيطلب iPhone موافقتك على كل منهما.';
+
+  @override
+  String get freshPermissionsNotePhone => 'سيطلب هاتفك موافقتك على كل منهما.';
+
+  @override
+  String get freshSampleNotification => 'محادثة مع Sam: 3 مهام للمتابعة';
+
+  @override
+  String get freshSamplePlace => 'قهوة مع Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'وسط المدينة · 10:30 ص';
+
+  @override
+  String get freshNotificationsOffTitle => 'الإشعارات متوقفة';
+
+  @override
+  String get freshNotificationsOffBody => 'لن تعرف متى يصبح الملخص أو المهمة جاهزًا.';
+
+  @override
+  String get freshLocationOffTitle => 'الموقع متوقف';
+
+  @override
+  String get freshLocationOffBody => 'لن يظهر في محادثاتك مكان حدوثها.';
+
+  @override
+  String get freshTurnOnInSettings => 'التفعيل من الإعدادات';
+
+  @override
+  String get freshContinueWithout => 'المتابعة بدون ذلك';
+
+  @override
+  String get freshMoreLanguages => 'المزيد من اللغات';
+
+  @override
+  String get freshRedLightReady => 'الضوء الأحمر يعني أنه جاهز للاتصال.';
+
+  @override
+  String get freshKickerTour => 'جولة';
+
+  @override
+  String get freshTourBody => 'جولة عملية سريعة. حوالي دقيقتين.';
+
+  @override
+  String get freshKickerAsk => 'اسأل';
+
+  @override
+  String get freshAskTitle => 'يمكن لـ Omi الإجابة عن أسئلتك';
+
+  @override
+  String get freshOneShortPress => 'ضغطة قصيرة واحدة';
+
+  @override
+  String get freshAskOutLoud => 'اسأل أي شيء بصوتك';
+
+  @override
+  String get freshPressAgain => 'اضغط على الزر مرة أخرى عند الانتهاء';
+
+  @override
+  String get freshVoiceOffDetail => 'تبقى الإجابات على الشاشة';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'بخصوصية، في أذنيك فقط';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'مكبر صوت الهاتف عند عدم وجود سماعات';
+
+  @override
+  String get freshKickerPower => 'التشغيل والإيقاف';
+
+  @override
+  String get freshTurnOffTitle => 'لنتعلم كيفية إيقاف تشغيل Omi';
+
+  @override
+  String get freshTurnOffDetail => 'ينطفئ الضوء ويتوقف Omi عن العمل';
+
+  @override
+  String get freshTurnOnTitle => 'لنتعلم كيفية تشغيل Omi';
+
+  @override
+  String get freshTurnOnPress => 'اضغط على الزر مرة واحدة';
+
+  @override
+  String get freshTurnOnDetail => 'يهتز Omi ويبدأ التسجيل من جديد';
+
+  @override
+  String get freshLightBlue => 'أزرق';
+
+  @override
+  String get freshLightRed => 'أحمر';
+
+  @override
+  String get freshLightNone => 'بلا ضوء';
+
+  @override
+  String get freshLightReady => 'جاهز للاتصال';
+
+  @override
+  String get freshDoubleTapTitle => 'اختر وظيفة النقر المزدوج';
+
+  @override
+  String get freshMuteDetail => 'أوقف التسجيل مؤقتًا عندما تريد الخصوصية';
+
+  @override
+  String get freshEndDetail => 'احفظها وابدأ محادثة جديدة';
+
+  @override
+  String get freshStarDetail => 'ميّزها كمهمة';
+
+  @override
+  String get freshAskSummary => 'اضغط، تحدث، ثم اضغط مجددًا';
+
+  @override
+  String get freshVoiceAnswers => 'الإجابات الصوتية';
+
+  @override
+  String get freshHoldButton => 'اضغط مع الاستمرار على الزر';
+
+  @override
+  String get freshReplay => 'يمكنك إعادة هذه الجولة في أي وقت من الإعدادات.';
+
+  @override
+  String get freshKickerFirstRecording => 'التسجيل الأول';
+
+  @override
+  String get freshWorkTitle => 'ما هو عملك؟';
+
+  @override
+  String get freshWorkFounder => 'مؤسس';
+
+  @override
+  String get freshWorkManager => 'مدير';
+
+  @override
+  String get freshWorkEngineer => 'مهندس';
+
+  @override
+  String get freshWhyTitle => 'لماذا Omi؟';
+
+  @override
+  String get freshChooseAny => 'اختر ما يناسبك';
+
+  @override
+  String get freshWhyMeetings => 'الاجتماعات';
+
+  @override
+  String get freshWhyStudying => 'الدراسة';
+
+  @override
+  String get freshKickerOneQuestion => 'سؤال واحد';
+
+  @override
+  String get freshKickerAiTools => 'أدوات الذكاء الاصطناعي';
+
+  @override
+  String get freshAiToolsTitle => 'امنح مساعدك الذكي القدرة على السمع';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'ربط $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'أوشكنا على الانتهاء';
+
+  @override
+  String get freshUseOnMac => 'استخدم Omi على جهاز Mac';
+
+  @override
+  String get freshWhileYouWait => 'أثناء انتظارك';
+
+  @override
+  String get freshTrialReminder => 'سنذكّرك قبل انتهاء فترتك التجريبية.';
+
+  @override
+  String get doubleTapAskOmi => 'اسأل Omi (النقرة الواحدة معطلة)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged => 'تغيّر الملخص، لذلك لم يُحفظ تعديلك. انقر نقرًا مزدوجًا على الملخص لرؤية نصك.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'تم حفظ اختيارك، لكن $appName لا يستقبل مهامك بعد.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'لم يؤكد $deviceName اكتمال التحديث. انتظر قليلًا، ثم حاول مرة أخرى للتحقق من إصداره.';
+  }
+
+  @override
+  String get omiStillPaused => 'لا يزال Omi متوقفاً مؤقتاً';
+
+  @override
+  String get phoneCallNumberInvalid => 'يبدو رقم الهاتف هذا غير صحيح. تحقق منه، أو أضف رمز الدولة.';
+
+  @override
+  String get planChangedNowMessage => 'خطتك الجديدة مفعّلة الآن.';
+
+  @override
+  String get planChangedAfterTrialMessage => 'فترتك التجريبية المجانية مستمرة. تبدأ خطتك الجديدة عند انتهائها.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'تمت جدولة التغيير! تستمر خطتك السنوية حتى نهاية فترة الفوترة، ثم تتحول تلقائيًا إلى الخطة الشهرية.';
+
+  @override
+  String get transcriptLineChanged => 'تغيّر هذا السطر أثناء تحريرك له. افتحه مجددًا لتصحيحه.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'تطبيقك جاهز، لكن تعذّر إنشاء أيقونته. أرسل أمرك مجددًا لإعادة إنشاء الأيقونة فقط.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'تعذّر التفريغ النصي';
+
+  @override
+  String get tasksLoadFailed => 'تعذّر تحميل مهامك.';
+
+  @override
+  String get couldNotLoadTask => 'تعذّر تحميل هذه المهمة';
+
+  @override
+  String get homeLockedProcess => 'انقر للمعالجة';
+
+  @override
+  String get processingLimitReached => 'تم الوصول إلى الحد الشهري';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'معالجة $count تسجيلات؟',
+      one: 'معالجة $count تسجيل؟',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'حوالي $count دقائق',
+      one: 'حوالي $count دقيقة',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'حوالي $hours ساعات',
+      one: 'حوالي $hours ساعة',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'في انتظار الصوت';
+
+  @override
+  String get agentHandoffNotDelivered => 'لم يتم التسليم';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'غير مؤكد';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'ربما وصل هذا إلى $name بالفعل. تحقق من $name قبل أن تطلب مرة أخرى.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return 'بلغ $name حدّه';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name غير متصل';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'لم يُرسل. لا يستطيع Omi القيام بذلك بنفسه.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'تُرسل معه رسائل الدردشة الأخيرة.';
+
+  @override
+  String get agentHandoffIncluded => 'أُدرج هذا في طلب لاحق.';
+
+  @override
+  String get agentHandoffAsksOnce => 'في المرة القادمة يرسل Omi مباشرةً، مع الرسائل الأخيرة عند الحاجة.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'سيجيب $name أيضًا عند الضغط على زر قلادتك بدلًا من Omi. يمكنك تغيير ذلك في التكاملات.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'زر القلادة';
+
+  @override
+  String get pendantButtonOmiDetail => 'يجيب عند الضغط على زر قلادتك';
+
+  @override
+  String pendantButtonPressOnce(String name) {
+    return 'اضغط مرة واحدة للتحدث إلى $name';
+  }
+
+  @override
+  String get pendantButtonNeedsSetup => 'يحتاج إلى إعداد الصوت';
+
+  @override
+  String get pendantButtonSendTest => 'إرسال اختبار';
+
+  @override
+  String get pendantButtonTestDelivered => 'تم التسليم';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'تم التسليم خلال $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'لم يتم إعداد صندوق الصوت الوارد بعد';
+
+  @override
+  String get pendantButtonTestNotListening => 'الوكيل لا يصغي حاليًا';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'خدمة الاستيقاظ غير متاحة — حاول مرة أخرى';
+
+  @override
+  String get pendantButtonTestTimeout => 'انتهت المهلة أثناء انتظار Webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'تم رفض Webhook URL';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'أعاد Webhook الرمز $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'عدد الاختبارات كبير جدًا. انتظر دقيقة وحاول مرة أخرى.';
+
+  @override
+  String get pendantButtonTestFailed => 'تعذّر إرسال الاختبار. حاول مرة أخرى.';
+
+  @override
+  String get updatePaymentMethod => 'تحديث طريقة الدفع';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'قد يتم فقدان الصوت بدون نسخة احتياطية مؤكدة ($duration) نهائياً.';
+  }
+
+  @override
+  String get exportIncomplete => 'لم يتمكن Omi من تضمين جميع بياناتك. لم تتم مشاركة أي ملف.';
+
+  @override
+  String get exportSaveFailed => 'تعذر حفظ ملف التصدير على هذا الجهاز. تحقق من مساحة التخزين المتوفرة وحاول مرة أخرى.';
+
+  @override
+  String get syncInvalidFile => 'لم يتمكن Omi من رفع ملف بهذه الصيغة. تواصل مع الدعم للحصول على مساعدة.';
 }

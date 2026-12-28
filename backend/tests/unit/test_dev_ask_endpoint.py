@@ -27,6 +27,8 @@ from utils.conversations.search import ConversationSearchUnavailableError
 from utils.llm import chat
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, REQUEST_STARTED_MONOTONIC_STATE_KEY
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 
 def _conv(cid="c1", title="Pricing sync", overview="We discussed pricing.", text="Raise prices 10%."):
     return SimpleNamespace(

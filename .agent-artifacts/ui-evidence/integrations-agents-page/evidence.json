@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-integrations.png",
+      "platform": "mobile-ios",
+      "description": "Integrations before any agent takes the button: agents first, then apps.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-chatgpt-step-1.png",
+      "platform": "mobile-ios",
+      "description": "Connect ChatGPT, step 1: sign in.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-chatgpt-step-2.png",
+      "platform": "mobile-ios",
+      "description": "Connect ChatGPT, step 2: send the ready message in the chat that should answer the button.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-integrations-chatgpt-answers.png",
+      "platform": "mobile-ios",
+      "description": "Integrations after ChatGPT took the button.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-more-agents.png",
+      "platform": "mobile-ios",
+      "description": "All agents.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-chatgpt-page.png",
+      "platform": "mobile-ios",
+      "description": "The page of a connected agent: who answers one press, test, disconnect.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-claude-step-1.png",
+      "platform": "mobile-ios",
+      "description": "Connect Claude, step 1.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-claude-step-2.png",
+      "platform": "mobile-ios",
+      "description": "Connect Claude, step 2: paste what Claude shows for the routine.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-muse.png",
+      "platform": "mobile-ios",
+      "description": "Connect Muse with a copied message.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-add-an-agent.png",
+      "platform": "mobile-ios",
+      "description": "Add your own agent by name.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-mobile-ios-own-agent-prompt.png",
+      "platform": "mobile-ios",
+      "description": "The prompt to paste into your own agent.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-mobile-ios-own-agent-page.png",
+      "platform": "mobile-ios",
+      "description": "The page of your own agent.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "013-mobile-ios-own-agent-button-setup.png",
+      "platform": "mobile-ios",
+      "description": "Button setup for an agent that was connected earlier.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "014-mobile-ios-integrations-reconnect.png",
+      "platform": "mobile-ios",
+      "description": "ChatGPT stopped taking the button and has to be connected again.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "015-mobile-ios-chat-label.png",
+      "platform": "mobile-ios",
+      "description": "The label under a prompt that went to an agent.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "016-mobile-android-integrations.png",
+      "platform": "mobile-android",
+      "description": "Integrations on Android.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "017-mobile-ios-onboarding-ai-tools.png",
+      "platform": "mobile-ios",
+      "description": "The agents step in onboarding opens the same screens.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "018-mobile-ios-all-screens-dark.png",
+      "platform": "mobile-ios",
+      "description": "The same screens in dark mode.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "019-mobile-ios-all-screens-large-text.png",
+      "platform": "mobile-ios",
+      "description": "The same screens at 200% text on a 320 by 568 phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

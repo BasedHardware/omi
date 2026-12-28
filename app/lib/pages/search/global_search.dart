@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -17,7 +18,6 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/pages/action_items/widgets/action_item_form_sheet.dart';
 import 'package:omi/pages/action_items/widgets/task_row_parts.dart';
-import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
 import 'package:omi/pages/conversations/conversation_map_page.dart';
@@ -53,7 +53,8 @@ const Curve kSearchDropCurve = Cubic(0.2, 0.9, 0.25, 1.08);
 /// anything is typed it shows tiles to browse by folder, recap, memory, person and place;
 /// typing searches conversations, recaps, tasks and memories at once.
 Future<void> showGlobalSearch(BuildContext context, {String? initialQuery, GlobalSearchSource? source}) {
-  return Navigator.of(context).push<void>(
+  return OmiPanes.push<void>(
+    context,
     SearchDropRoute<void>(
       builder: (_) => GlobalSearchPage(initialQuery: initialQuery, source: source ?? const ApiGlobalSearchSource()),
     ),
@@ -61,13 +62,13 @@ Future<void> showGlobalSearch(BuildContext context, {String? initialQuery, Globa
 }
 
 /// The search panel's route: not opaque, so the dimmed shell stays painted underneath.
-class SearchDropRoute<T> extends PageRoute<T> with OmiEdgeSwipeRoute<T> {
+class SearchDropRoute<T> extends PageRoute<T> with OmiEdgeSwipeRoute<T>, OmiPaneRoute<T> {
   SearchDropRoute({required this.builder, super.settings}) : super(fullscreenDialog: true);
 
   final WidgetBuilder builder;
 
   @override
-  bool get opaque => false;
+  bool get floats => true;
 
   @override
   bool get barrierDismissible => false;
@@ -93,9 +94,19 @@ class SearchDropRoute<T> extends PageRoute<T> with OmiEdgeSwipeRoute<T> {
 
   @override
   Widget buildTransitions(
-      BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) {
-    return SearchDropTransition(animation: animation, horizontalMotion: edgeSwipeInProgress, child: child);
-  }
+          BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) =>
+      buildPaneTransitions(
+        context,
+        animation,
+        secondaryAnimation,
+        child,
+        (context, animation, _, child) => SearchDropTransition(
+          animation: animation,
+          horizontalMotion: edgeSwipeInProgress || docked,
+          dims: !docked,
+          child: child,
+        ),
+      );
 
   @override
   void dispose() {
@@ -106,12 +117,21 @@ class SearchDropRoute<T> extends PageRoute<T> with OmiEdgeSwipeRoute<T> {
 
 /// The drop itself, separate from the route so tests and the visual audit can pump one frame of it.
 class SearchDropTransition extends StatelessWidget {
-  const SearchDropTransition({super.key, required this.animation, required this.child, this.horizontalMotion = false});
+  const SearchDropTransition({
+    super.key,
+    required this.animation,
+    required this.child,
+    this.horizontalMotion = false,
+    this.dims = true,
+  });
 
   final Animation<double> animation;
   final Widget child;
 
   final bool horizontalMotion;
+
+  /// False beside a page, which stays in use.
+  final bool dims;
 
   @override
   Widget build(BuildContext context) {
@@ -122,9 +142,10 @@ class SearchDropTransition extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        IgnorePointer(
-          child: FadeTransition(opacity: dim, child: ColoredBox(color: Colors.black.withValues(alpha: 0.18))),
-        ),
+        if (dims)
+          IgnorePointer(
+            child: FadeTransition(opacity: dim, child: ColoredBox(color: Colors.black.withValues(alpha: 0.18))),
+          ),
         SlideTransition(
           position: Tween<Offset>(begin: horizontalMotion ? const Offset(1, 0) : const Offset(0, -1), end: Offset.zero)
               .animate(drop),
@@ -655,8 +676,6 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
 
   Future<void> _openConversation(ServerConversation conversation) async {
     _remember(_query.text);
-    final timestamp = conversation.startedAt ?? conversation.createdAt;
-    context.read<ConversationDetailProvider>().updateConversation(conversation.id, conversationLocalDayKey(timestamp));
     final seek = searchMomentSeekFromSnippets(snippets: conversation.matchSnippets, searchQuery: _query.text.trim());
     await routeToPage(
       context,
@@ -703,7 +722,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
                     key: const ValueKey('global_search_cancel'),
                     label: l10n.cancel,
                     size: OmiButtonSize.compact,
-                    onPressed: () => Navigator.of(context).maybePop(),
+                    onPressed: () => omiMaybePop(context),
                   ),
                 ],
               ),
@@ -842,14 +861,16 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       padding: EdgeInsets.only(top: OmiSpacing.xs, bottom: MediaQuery.paddingOf(context).bottom + 24),
       children: [
         GridView.count(
-          crossAxisCount: 2,
+          // Half a small phone leaves large text one letter of the label.
+          crossAxisCount: isLargeText(context) ? 1 : 2,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           // Explicit, so the nested grid does not also add the bottom safe-area inset above Recent.
           padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
           mainAxisSpacing: OmiSpacing.xs,
           crossAxisSpacing: OmiSpacing.xs,
-          mainAxisExtent: 56 + MediaQuery.textScalerOf(context).scale(8),
+          // Two footnote lines and some air.
+          mainAxisExtent: math.max(64, 12 + MediaQuery.textScalerOf(context).scale(40)),
           children: tiles,
         ),
         if (_recent.isNotEmpty) ...[
@@ -1103,7 +1124,7 @@ class _Emoji extends StatelessWidget {
       height: 30,
       alignment: Alignment.center,
       decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.smAll),
-      child: Text(emoji.isEmpty ? '·' : emoji, style: OmiType.subhead),
+      child: Text(emoji.isEmpty ? '·' : emoji, style: OmiType.subhead, textScaler: TextScaler.noScaling),
     );
   }
 }

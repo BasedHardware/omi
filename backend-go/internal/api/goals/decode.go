@@ -95,13 +95,13 @@ func parseLimit(in apix.Input, key string, fallback, maximum int) (int, *apix.Er
 	if !ok {
 		return fallback, nil
 	}
-	value := strings.TrimSpace(v)
-	if whole, fraction, ok := strings.Cut(value, "."); ok && fraction != "" && strings.Trim(fraction, "0") == "" {
-		value = whole
-	}
-	n, err := strconv.Atoi(value)
-	if err != nil && !errors.Is(err, strconv.ErrRange) {
-		return 0, apix.Invalid(apix.Issue{Type: "int_parsing", Loc: []any{"query", key}, Msg: "Input should be a valid integer, unable to parse string as an integer", Input: v})
+	n, issues := apix.QueryInt(in, key)
+	if len(issues) > 0 {
+		parsed, err := strconv.Atoi(strings.TrimSpace(v))
+		if !errors.Is(err, strconv.ErrRange) {
+			return 0, apix.Invalid(issues...)
+		}
+		n = parsed
 	}
 	if n < 1 || n > maximum {
 		kind, bound, msg, limit := "less_than_equal", "le", "Input should be less than or equal to ", maximum

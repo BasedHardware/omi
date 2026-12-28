@@ -151,16 +151,21 @@ enum ConversationReconciliationPolicy {
 
   /// Detail endpoints on older servers omit the list-only Home projection.
   /// Keep that failure while the pipeline is still active; terminal status or
-  /// an explicit projection can acknowledge recovery.
+  /// an explicit projection can acknowledge recovery. A transcription step is
+  /// kept until the detail brings a transcript, or the row would read as a
+  /// summary that is stuck.
   static func retainingHomeFailure(
     server: ServerConversation,
     current: ServerConversation?
   ) -> ServerConversation {
-    guard server.homeStep == nil, current?.id == server.id, current?.homeStep == "failed",
-      [.inProgress, .processing, .merging].contains(server.status)
+    guard server.homeStep == nil, let current, current.id == server.id,
+      [.inProgress, .processing, .merging].contains(server.status),
+      current.homeStep == "failed"
+        || (current.homeStep == "transcribing" && server.transcriptSegmentsIncluded
+          && server.transcriptSegments.isEmpty)
     else { return server }
     var retained = server
-    retained.homeStep = "failed"
+    retained.homeStep = current.homeStep
     return retained
   }
 
@@ -208,6 +213,8 @@ enum ConversationReconciliationPolicy {
       updatedAt: serverConversation.updatedAt,
       startedAt: serverConversation.startedAt,
       finishedAt: serverConversation.finishedAt,
+      arrivalAt: serverConversation.arrivalAt,
+      isFromCache: serverConversation.isFromCache,
       structured: structured,
       transcriptSegments: serverConversation.transcriptSegments,
       transcriptSegmentsIncluded: serverConversation.transcriptSegmentsIncluded,
@@ -218,6 +225,9 @@ enum ConversationReconciliationPolicy {
       language: serverConversation.language,
       status: serverConversation.status,
       homeStep: serverConversation.homeStep,
+      tileState: serverConversation.tileState,
+      transcriptionWaitState: serverConversation.transcriptionWaitState,
+      transcriptionAdmission: serverConversation.transcriptionAdmission,
       discarded: serverConversation.discarded,
       deleted: serverConversation.deleted,
       isLocked: serverConversation.isLocked,

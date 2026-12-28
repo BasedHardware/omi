@@ -3,7 +3,9 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:omi/services/wals/native_withheld_counts.dart';
 
 import 'package:provider/provider.dart';
 
@@ -131,6 +133,9 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
     WidgetsBinding.instance.addObserver(this);
     _captureMonitor.addListener(_onAttentionChanged);
     _pendingWork.addListener(_onAttentionChanged);
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      NativeWithheldCounts.unlinked.addListener(_onAttentionChanged);
+    }
     _scheduleDayRollover();
     _refresh();
     // Refresh after the first frame so provider updates can notify listeners.
@@ -153,6 +158,9 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
     WidgetsBinding.instance.removeObserver(this);
     _captureMonitor.removeListener(_onAttentionChanged);
     _pendingWork.removeListener(_onAttentionChanged);
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      NativeWithheldCounts.unlinked.removeListener(_onAttentionChanged);
+    }
     _dayRollover?.cancel();
     super.dispose();
   }
@@ -276,7 +284,9 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
       attentionIds: _pendingWork.attentionConversationIds,
     );
     final hasWaitingRecordings = context.select<UsageProvider?, bool>(ProcessingBacklogChoiceCard.hasContent);
-    final hasHistory = hasWaitingRecordings ||
+    final unlinked = defaultTargetPlatform == TargetPlatform.android ? NativeWithheldCounts.unlinked.value : 0;
+    final hasHistory = unlinked > 0 ||
+        hasWaitingRecordings ||
         processing.isNotEmpty ||
         NeedsAttentionSection.hasContent(_pendingWork, context.watch<SyncProvider?>(), _captureMonitor, failures) ||
         OnThisPhoneSection.hasContent(context.watch<LocalRecordingsProvider?>());
@@ -343,7 +353,7 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
               reprocess: widget.reprocessConversation,
             ),
             if (hasWaitingRecordings) const ProcessingBacklogChoiceCard(),
-            const OnThisPhoneSection(),
+            OnThisPhoneSection(unlinked: unlinked),
             PastProcessingSection(conversations: processing),
             const SizedBox(height: OmiSpacing.md),
             Center(child: DreamReportLink(probe: widget.probeDreamReport)),
@@ -469,16 +479,9 @@ class _BatchRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
             ),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    subtitle,
-                    style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
+            OmiActionRow(
+              gap: 0,
+              action: Wrap(children: [
                 OmiButton.tertiary(
                   key: ValueKey('activity_log_review_${batch.key}'),
                   label: l10n.reviewAction,
@@ -493,7 +496,13 @@ class _BatchRow extends StatelessWidget {
                     isLoading: busy,
                     onPressed: busy ? null : onUndo,
                   ),
-              ],
+              ]),
+              child: Text(
+                subtitle,
+                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
           ],
         ),

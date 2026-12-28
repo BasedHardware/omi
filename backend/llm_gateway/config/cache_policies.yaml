@@ -24,6 +24,7 @@ lanes:
   omi:auto:conv-discard: implicit
   omi:auto:conv-folder: implicit
   omi:auto:conv-structure: explicit
+  omi:auto:conversation-v3-early-name: 'off'
   omi:auto:conversation-v3-live-title: implicit
   omi:auto:conversation-v3-outline: explicit
   omi:auto:conversation-v3-summary: explicit
@@ -98,6 +99,7 @@ service_tiers:
   omi:auto:conv-discard: standard
   omi:auto:conv-folder: standard
   omi:auto:conv-structure: flex_first
+  omi:auto:conversation-v3-early-name: standard
   omi:auto:conversation-v3-live-title: standard
   omi:auto:conversation-v3-outline: flex_first
   omi:auto:conversation-v3-summary: flex

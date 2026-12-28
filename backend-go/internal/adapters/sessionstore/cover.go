@@ -23,31 +23,40 @@ const CoverReleaseSeconds = 8 * 3600.0
 // bounds a release to a few rounds of small reads, inside the route's five seconds.
 const copyChecks = 512
 
-// expiredFence keeps an expired chunk closed when its stored copy is about to be
+const copyWritten = `CASE WHEN c.object_generation>1000000000000000
+  THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END`
+
+// copyKept holds while the bucket's age rule isn't about to delete the chunk's stored copy.
+const copyKept = copyWritten + `>statement_timestamp()-
+  CASE WHEN statement_timestamp()<'2027-01-11 14:00:00+00'::timestamptz THEN interval '13 days 20 hours' ELSE interval '6 days 20 hours' END`
+
+// The expired fence keeps an expired chunk closed when its stored copy is about to be
 // deleted by age, when an owner privacy purge began after its upload, or once a
 // handback to Python could have finished. A sealed epoch is still Go's while one
 // of its chunks is unsettled. The bucket deletes a copy by its own age, and a GCS
 // generation is the time the copy was written: earlier than admission when a copy
 // is reused, later when a new upload replaced it. The bucket's 14-day rule returns
-// to 7 days by January 5, 14:00 UTC (deploy/workerd/README.md), and so does this.
-const expiredFence = `(c.kind='external_upload' AND CASE WHEN c.object_generation>1000000000000000
-  THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END>statement_timestamp()-
-  CASE WHEN statement_timestamp()<'2027-01-05 14:00:00+00'::timestamptz THEN interval '13 days 20 hours' ELSE interval '6 days 20 hours' END
+// to 7 days on January 11 at 18:00 UTC (deploy/workerd/README.md). copyKept returns four
+// hours earlier, so nothing reopened is still waiting when the copies go.
+const expiredCopy = `(c.kind='external_upload' AND ` + copyKept + `
  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid
-  AND p.generation<>COALESCE((c.metadata->>'privacy_generation')::bigint,0))
- AND NOT EXISTS (SELECT FROM session_engine_seals e WHERE e.uid=c.uid
-  AND e.sealed_through>=COALESCE((c.metadata->>'engine_epoch')::bigint,1)
-  AND NOT EXISTS (SELECT FROM session_chunks o WHERE o.uid=e.uid AND o.state IN ('pending','reserved')
-   AND COALESCE((o.metadata->>'engine_epoch')::bigint,1)<=e.sealed_through)))`
+  AND p.generation<>COALESCE((c.metadata->>'privacy_generation')::bigint,0)))`
 
-// coverable is a held or expired chunk a covered owner may have transcribed. A
-// deleted, refused or retained recording is never one.
-const coverable = `NOT ` + byokChunk + ` AND ((c.state='pending' AND ` + parkedChunk + `) OR (` + expiredHold + ` AND ` + expiredFence + `))
- AND ` + visibleSession + ` AND NOT EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
+const drainedSeal = `NOT EXISTS (SELECT FROM session_chunks u WHERE u.uid=e.uid AND u.state IN ('pending','reserved')
+ AND COALESCE((u.metadata->>'engine_epoch')::bigint,1)<=e.sealed_through)`
+
+const chunkEpoch = `COALESCE((c.metadata->>'engine_epoch')::bigint,1)`
+const expiredFence = `(` + expiredCopy + ` AND NOT EXISTS (SELECT FROM session_engine_seals e WHERE e.uid=c.uid
+ AND e.sealed_through>=` + chunkEpoch + ` AND ` + drainedSeal + `))`
+
+const coverAccess = `NOT ` + byokChunk + ` AND ` + visibleSession + `
+ AND NOT EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
   AND r.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')))`
 
+const pendingCover = `(c.state='pending' AND ` + parkedChunk + `)`
 const ownerCoverable = ` FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
- WHERE c.uid=$1 AND t.entitlement_check_at IS NULL AND ` + coverable
+ WHERE c.uid=$1 AND t.entitlement_check_at IS NULL AND ` + coverAccess + `
+ AND (` + pendingCover + ` OR (` + expiredHold + ` AND ` + expiredFence + `))`
 
 // Oldest first, so a finite allowance pays for the audio closest to deletion.
 const oldestFirst = ` ORDER BY c.capture_start_s,c.chunk_key`
@@ -73,7 +82,7 @@ const releaseCoveredSQL = `WITH picked AS (
  WHERE uid=$1 AND session_id IN (SELECT session_id FROM picked WHERE expired))
  UPDATE session_chunks c SET state='pending',settled_at=NULL,allowance_deadline=NULL,
  ready_at=statement_timestamp()+p.after*interval '1 second',
- metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh')
+ metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh'-'free_settled'-'free_reserved'-'free_period')
   ||CASE WHEN $4::bigint>0 THEN jsonb_build_object('paid_until',$4::bigint) ELSE '{}'::jsonb END
   ||CASE WHEN $5::text<>'' THEN jsonb_build_object('free_period',$5::text,'free_reserved',c.capture_end_s-c.capture_start_s) ELSE '{}'::jsonb END
  FROM picked p WHERE c.uid=$1 AND c.chunk_key=p.chunk_key AND c.state IN ('pending','failed')`
@@ -179,7 +188,7 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 	if err != nil {
 		return out, err
 	}
-	recorded, err := s.recordedSeconds(ctx, a, copies)
+	recorded, err := s.recordedSeconds(ctx, a, copies, &recordingLook{limit: recordedReads})
 	if err != nil {
 		return out, err
 	}
@@ -255,12 +264,30 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 	return out, reserve(ctx, tx, uid, digest, plan.period(), out.State, 0)
 }
 
-// No index covers failed chunks, and the table holds millions of rows, so one call
-// reads the chunks of a few owners and the caller walks on from the last one.
-const coverDueSQL = `WITH o AS MATERIALIZED (SELECT DISTINCT uid FROM sessions WHERE uid>$1 ORDER BY uid LIMIT $2)
- SELECT o.uid,(SELECT extract(epoch FROM min(c.received_at))::float8 FROM session_chunks c JOIN sessions s USING(uid,session_id)
-  WHERE c.uid=o.uid AND (c.state='failed' OR c.allowance_deadline<=statement_timestamp()+interval '24 hours') AND ` + coverable + `)
- FROM o ORDER BY o.uid`
+// Keep the cursor over all owners, including empty pages. Scan each partial
+// index once within the page bounds, then check drained seals once per expired
+// owner and probe privacy and retention by their full keys.
+const coverDueSQL = `WITH page AS MATERIALIZED (SELECT DISTINCT uid FROM sessions WHERE uid>$1 ORDER BY uid LIMIT $2),
+ risk AS MATERIALIZED (
+  SELECT c.uid,c.session_id,c.received_at,NULL::bigint AS epoch FROM session_chunks c
+  WHERE c.uid>$1 AND c.uid<=(SELECT max(uid) FROM page) AND NOT ` + byokChunk + `
+   AND ` + pendingCover + ` AND c.allowance_deadline<=statement_timestamp()+interval '24 hours'
+  UNION ALL
+  SELECT c.uid,c.session_id,c.received_at,` + chunkEpoch + ` FROM session_chunks c
+  WHERE c.uid>$1 AND c.uid<=(SELECT max(uid) FROM page) AND NOT ` + byokChunk + `
+   AND ` + expiredHold + ` AND ` + expiredCopy + `),
+ drained AS MATERIALIZED (SELECT owners.uid,(SELECT e.sealed_through FROM session_engine_seals e
+  WHERE e.uid=owners.uid AND ` + drainedSeal + `) AS sealed_through
+  FROM (SELECT DISTINCT uid FROM risk WHERE epoch IS NOT NULL) owners),
+ due AS (SELECT c.uid,min(c.received_at) AS oldest FROM risk c JOIN sessions s USING(uid,session_id)
+  LEFT JOIN drained d ON d.uid=c.uid
+  WHERE (c.epoch IS NULL OR d.sealed_through IS NULL OR c.epoch>d.sealed_through) AND ` + accessibleSession + `
+  AND NOT EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.uid AND p.conversation_id='' AND p.finished_at IS NULL)
+  AND NOT EXISTS (SELECT FROM unnest(ARRAY[s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')]) AS k(id)
+   WHERE (SELECT true FROM session_privacy_purges p WHERE p.uid=c.uid AND p.conversation_id=k.id)
+      OR (SELECT true FROM session_record_retention r WHERE r.uid=c.uid AND r.conversation_id=k.id AND r.blocked))
+  GROUP BY c.uid)
+ SELECT page.uid,extract(epoch FROM due.oldest)::float8 FROM page LEFT JOIN due USING(uid) ORDER BY page.uid`
 
 // CoverDueOwner is an owner whose held audio expires within a day, or already
 // expired and is still stored. Oldest is when the first of it arrived.

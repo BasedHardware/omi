@@ -356,7 +356,7 @@ The service chart includes a `ServiceMonitor` CRD that Prometheus auto-discovers
 
 **2. Pod annotations + additionalScrapeConfigs**
 
-Used by: backend-listen, pusher, llm-gateway, deepgram engine, GPU metrics, Stackdriver.
+Used by: backend-listen, pusher, llm-gateway, GPU metrics, Stackdriver.
 
 Pods set annotations (`prometheus.io/scrape: "true"`, `prometheus.io/port`, `prometheus.io/path`) and a matching `additionalScrapeConfigs` entry in `kube-prometheus-stack` values defines the scrape job.
 
@@ -375,7 +375,6 @@ These are the `additionalScrapeConfigs` and ServiceMonitor targets. Built-in kub
 | `backend-listen-metrics` | backend-listen pods `/metrics:8080` | 15s | Bearer token |
 | `pusher-metrics` | pusher pods `/metrics:8080` | 15s | Bearer token |
 | `llm-gateway-metrics` | llm-gateway pods `/metrics:8080` | 15s | Bearer token |
-| `dg_engine_metrics` | DG engine pods in `prod-omi-dg-self-hosted` | 2s | None |
 | `gpu-metrics` | all pods in `gke-managed-system` (includes DCGM exporter) | 1s | None |
 | `prometheus-stackdriver-metrics` | Load-balancer/Firestore Stackdriver exporter in `prod-omi-monitoring` | 60s | None |
 | `cloud-run-application-metrics` | `prometheus.googleapis.com/omi_*` for Cloud Run `backend`, `desktop-backend`, sync services, and `notifications-job` via isolated exporter | 60s | None |
@@ -396,7 +395,7 @@ Pod stdout/stderr → Alloy (kubernetesApi method) → Loki gateway (basic auth)
                                                                     Grafana Explore (LogQL)
 ```
 
-Collector values stay enabled pending the valid teardown review in [LOG_CONSOLIDATION.md](LOG_CONSOLIDATION.md). Held route/error and storm preparations live in [route-errors/](route-errors/README.md). Alloy collects from `{env}-omi-backend` namespace only. Labels kept: `app_kubernetes_io_name`, `container`, `instance`, `job`, `level`, `namespace`, `service_name`, `pod` (structured metadata).
+Collector values stay enabled pending the valid teardown review in [LOG_CONSOLIDATION.md](LOG_CONSOLIDATION.md). Alloy collects from `{env}-omi-backend` namespace only. Labels kept: `app_kubernetes_io_name`, `container`, `instance`, `job`, `level`, `namespace`, `service_name`, `pod` (structured metadata).
 
 Loki runs in distributed mode: 2x ingester, 2x querier, 2x query-frontend, 2x query-scheduler, 2x distributor, 1x compactor, 2x index-gateway, 1x ruler. Storage on GCS (`prod-omi-loki-chunks`). Retention: 15 days (360h).
 
@@ -1358,19 +1357,20 @@ replica available during voluntary evictions. The existing 100Gi `standard-rwo`
 PVC is zonal to `us-central1-a`; replica 1 gets its own retained claim. Existing
 80GB retention-size and 10-day retention are preserved.
 
-Stage 1 pins the existing Service to replica 0 while the new TSDB warms.
-A separate unpinned self-monitor Service exposes both replicas and both ports.
-When restoring the native query Service, remove both temporary Service entries
-(`prometheusWarmupService` and `prometheusSelfMonitorService`) while preserving
-all other extra manifests. The workflow waits for operator reconciliation and
-checks both Ready pods, node separation and independent Bound PVCs; Helm wait
-alone cannot establish these conditions. Start the warm-up clock only after
-both replicas are ready and their self-scrape targets are healthy.
-Current alert sources include seven-day lookbacks; readiness alone is not
-query parity. After at least seven days and accepted per-replica alert-query
-comparisons, a separate change restores the native Service selector. Full
-10-day dashboard history requires ten days. Only after unpinning does this
-tolerate one pod/node loss. It does not survive loss of zone a. Required zone separation needs an eligible monitoring
+Stage 2 keeps the existing query Service (`prometheusWarmupService`) and
+the separate self-monitor Service in `extraManifests`. Both select ready
+replicas. Only the self-monitor Service has `self-monitor: "true"`, so each
+replica is scraped through one Service. The workflow checks both Ready pods,
+node separation and independent Bound PVCs after operator reconciliation.
+
+On 2026-12-27 Release accepted scrape and rule self-metrics for Stage 2
+(SCA-11346). Direct query comparisons against replica 1 were unavailable.
+Replica 0 held 5.73 days and replica 1 held 8.73 days. The size cap can
+truncate seven-day alert lookbacks and ten-day dashboard ranges differently
+on each replica. To roll back, restore the pod-0 selector on the query Service.
+
+The Service tolerates one pod or node loss. It does not survive loss of zone a.
+Required zone separation needs an eligible monitoring
 node in another zone before changing the preference to a requirement. No PVC
 migration/deletion or pool expansion is included. Recheck node capacity and
 placement before apply; these are dated measurements, not deployment receipts.

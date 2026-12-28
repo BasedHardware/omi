@@ -1,0 +1,7 @@
+{
+  "version": "0.12.610",
+  "date": "2026-12-27",
+  "changes": [
+    "Fixed live transcription taking too long to reconnect after the Mac clock moves backward"
+  ]
+}

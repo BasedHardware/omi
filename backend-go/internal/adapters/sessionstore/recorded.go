@@ -5,6 +5,7 @@ import (
 	"context"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -43,6 +44,13 @@ const (
 	// recordedReads and recordedWindows bound the conversations and the queries of one
 	// release. The heaviest accounts have hundreds a day, and the route has five seconds.
 	recordedReads, recordedWindows = 800, 40
+	// crowdedReads bounds the full look that only the overdue pass takes, for an account whose
+	// thousands of empty rows fill recordedReads before the lookup reaches its file.
+	crowdedReads = 5000
+	// lateSound is how far past its stored sound an open recording may already reach. Counting a file
+	// whose original is still being stored would charge it twice, and waiting only delays the count,
+	// so this is generous. Many quiet recordings never close, and must not hold files for longer.
+	lateSound = 3600.0
 	// longestRecording is how long before a chunk a conversation that reaches it may start.
 	longestRecording = 12 * 3600.0
 	// A chunk is a repeat when more than a tenth of it, or two seconds, is there already.
@@ -53,6 +61,14 @@ const (
 )
 
 type span struct{ start, end float64 }
+
+// recordingLook is one read of an owner's conversations: how many it may read, and what it found.
+type recordingLook struct {
+	limit, reads int
+	audio        map[capture][]span // has its words
+	waiting      map[capture][]span // still waits for its words
+	through      float64            // complete up to here
+}
 
 // capture is what recorded the audio. Two phones of one account can record the same minutes in
 // different rooms, so only audio of the same device can be a repeat, as assignSamePartition has it.
@@ -68,6 +84,7 @@ type coveredChunk struct {
 	// dated is false for a chunk whose capture time is a guess or whose device ID does not name one
 	// phone, which cannot show a repeat, for one that is no phone upload and for one an operator cleared.
 	dated bool
+	due   bool // A truncated lookup must not make a pending charge final.
 }
 
 func (c coveredChunk) seconds() float64 { return c.at.end - c.at.start }
@@ -79,7 +96,7 @@ func scanCovered(row pgx.CollectableRow) (c coveredChunk, err error) {
 // recordedSeconds looks up how many seconds of each chunk a release may return are
 // already in the owner's conversations: zero when too few to matter, absent when not
 // looked up. It runs before the release takes a lock.
-func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies map[stagedCopy]bool) (map[session.IdempotencyKey]float64, error) {
+func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies map[stagedCopy]bool, look *recordingLook, due ...dueFile) (map[session.IdempotencyKey]float64, error) {
 	rows, err := s.pool.Query(ctx, coveredSQL, a.Tenant())
 	if err != nil {
 		return nil, err
@@ -88,6 +105,15 @@ func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies m
 	if err != nil {
 		return nil, err
 	}
+	// A repeat can free enough seconds for held audio. Include both sets
+	// in one read so the release need not wait another minute.
+	for _, d := range due {
+		chunks = append(chunks, d.coveredChunk)
+	}
+	return s.compareRecordings(ctx, a, chunks, copies, look)
+}
+
+func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks []coveredChunk, copies map[stagedCopy]bool, look *recordingLook) (map[session.IdempotencyKey]float64, error) {
 	// Recordings can be months apart, so read only around the chunks, oldest first.
 	var around []span
 	for _, c := range chunks {
@@ -95,8 +121,7 @@ func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies m
 			around = append(around, span{c.at.start - longestRecording, c.at.end})
 		}
 	}
-	audio, through, err := s.Plans.recordedAudio(ctx, a, disjoint(around))
-	if err != nil {
+	if err := s.readRecordings(ctx, a, around, copies == nil, look); err != nil {
 		return nil, err
 	}
 	out := make(map[session.IdempotencyKey]float64, len(chunks))
@@ -107,52 +132,120 @@ func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies m
 		case !c.dated:
 			out[c.key] = 0
 		// The oldest goes by what was read, or one crowded half day would block the rest.
-		case c.at.end <= through || !compared:
-			out[c.key], compared = repeated(c.at, audio[c.by]), true
+		case c.at.end <= look.through || (!compared && !c.due):
+			repeat := repeated(c.at, look.audio[c.by])
+			if c.due && repeat == 0 && overlaps(c.at, look.waiting[c.by]) {
+				continue // The recording may yet turn out to have this audio.
+			}
+			out[c.key], compared = repeat, true
 		}
 	}
 	return out, nil
 }
 
+// Only automatic releases and usage share the limit. An explicit covered
+// release supplies its own checked copies, even when empty.
+func (s *Store) readRecordings(ctx context.Context, a queue.Admitting, around []span, automatic bool, look *recordingLook) error {
+	if len(around) == 0 {
+		return nil
+	}
+	if automatic {
+		if err := s.takeRecordingRead(ctx, a.Tenant()); err != nil {
+			return err
+		}
+	}
+	return s.Plans.recordedAudio(ctx, a, disjoint(around), look)
+}
+
 // recordedAudio reads the audio in the owner's conversations over the windows, by
 // what recorded it. It is complete up to through; what is later waits for the next call.
-func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windows []span) (map[capture][]span, float64, error) {
-	var audio map[capture][]span
-	var through float64
+func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windows []span, look *recordingLook) error {
 	err := p.Docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) error {
-		audio, through = map[capture][]span{}, math.Inf(1)
+		look.audio, look.waiting, look.through, look.reads = map[capture][]span{}, map[capture][]span{}, math.Inf(1), 0
 		if len(windows) > recordedWindows {
-			through = windows[recordedWindows].start
+			look.through = windows[recordedWindows].start
 			windows = windows[:recordedWindows]
 		}
-		reads := 0
 		for _, w := range windows {
 			if err := tx.StreamChildren(docstore.Stream{
 				Collection: "conversations",
 				Fields: []string{"started_at", "source", "client_device_id", "has_content", "record_sealed_at", "record_units_landed_seal_at",
 					"sync_merged_from", "smart_merge", "external_data.merge_metadata", "audio_files", "record_audio_closed",
 					"record_upload_sessions", "record_upload_failed", "record_audio_partial", "record_transcription_empty",
-					"retained_without_transcription_at"},
+					"retained_without_transcription_at", "status", "deleted", "discarded", "record_lane_owner", "finished_at",
+					"server_batch_audio_received", "server_batch_audio_closed", "server_batch_audio_end"},
 				Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
 				Orders:  []docstore.ScanOrder{{Field: "started_at"}},
 			}, func(row docstore.ScanRow) (bool, error) {
-				if reads++; reads > recordedReads {
-					through = as[time.Time](row.Fields["started_at"]).Sub(time.Unix(0, 0)).Seconds()
+				if look.reads++; look.reads > look.limit {
+					look.through = as[time.Time](row.Fields["started_at"]).Sub(time.Unix(0, 0)).Seconds()
 					return true, nil
 				}
 				by, spans := conversationAudio(row)
-				audio[by] = append(audio[by], spans...)
+				look.audio[by] = append(look.audio[by], spans...)
+				if open, ok := waitingAudio(row); ok {
+					look.waiting[recordedBy(row)] = append(look.waiting[recordedBy(row)], open)
+				}
 				return false, nil
-			}); err != nil || reads > recordedReads {
+			}); err != nil || look.reads > look.limit {
 				return err
 			}
 		}
 		return nil
 	})
-	for by, spans := range audio {
-		audio[by] = disjoint(spans)
+	for by, spans := range look.audio {
+		look.audio[by] = disjoint(spans)
 	}
-	return audio, through, err
+	return err
+}
+
+func recordedBy(row docstore.ScanRow) capture {
+	return capture{cmp.Or(as[string](row.Fields["source"]), "omi"), as[string](row.Fields["client_device_id"])}
+}
+
+// waitingAudio is where a recording that received sound can still get words. A row that never
+// received any, as a failed split leaves, waits for nothing. An open recording may have sound that
+// is not stored yet, so it reaches lateSound past what is.
+func waitingAudio(row docstore.ScanRow) (span, bool) {
+	f := row.Fields
+	_, retained := f["retained_without_transcription_at"]
+	if f["deleted"] == true || f["discarded"] == true || f["record_upload_failed"] == true || f["record_transcription_empty"] != nil || retained || !hasSound(f) {
+		return span{}, false
+	}
+	sealed, _ := epoch(f["record_sealed_at"])
+	landed, _ := epoch(f["record_units_landed_seal_at"])
+	batch := strings.HasPrefix(as[string](f["record_lane_owner"]), "batch_")
+	// Late sound reopens a sealed recording and leaves its seals as they were.
+	open := f["record_audio_closed"] == false || (f["record_audio_closed"] != true && f["status"] != "completed")
+	switch {
+	case !batch && f["status"] == "completed":
+		return span{}, false // Live words are in the row by the time it completes.
+	case !open && sealed > 0 && landed == sealed && len(as[map[string]any](f["record_upload_sessions"])) == 0:
+		return span{}, false
+	}
+	start, ok := epoch(f["started_at"])
+	if !ok {
+		return span{}, false
+	}
+	finished, _ := epoch(f["finished_at"])
+	last, _ := epoch(f["server_batch_audio_end"])
+	at := span{start, max(start, finished, last)}
+	if open {
+		at.end += lateSound
+	}
+	return at, true
+}
+
+// hasSound reports any sign of stored sound. A recording made from uploads has no live flag, so a
+// seal counts too, unless the live archive closed without receiving any.
+func hasSound(f map[string]any) bool {
+	sealed, _ := epoch(f["record_sealed_at"])
+	empty := f["server_batch_audio_closed"] == true && f["server_batch_audio_received"] == false
+	return f["server_batch_audio_received"] == true || (sealed > 0 && !empty) || len(as[[]any](f["audio_files"])) > 0 || len(as[map[string]any](f["record_upload_sessions"])) > 0
+}
+
+func overlaps(at span, spans []span) bool {
+	return slices.ContainsFunc(spans, func(s span) bool { return s.start < at.end && at.start < s.end })
 }
 
 // conversationAudio is the exact audio whose words a live recording has, also once it is
@@ -188,7 +281,7 @@ func conversationAudio(row docstore.ScanRow) (by capture, spans []span) {
 			}
 		}
 	}
-	return capture{cmp.Or(as[string](f["source"]), "omi"), as[string](f["client_device_id"])}, spans
+	return recordedBy(row), spans
 }
 
 // as reads a stored field. One of another type reads as missing.

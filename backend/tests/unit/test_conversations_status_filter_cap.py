@@ -438,13 +438,26 @@ _WIN_SWEEP = "limit=200&offset=0"
 _WIN_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.1 omi-windows/1.0.0 Electron/33.2.0"
 
 
-@pytest.mark.parametrize("version", ["1.0.0", "1.0.1", "1.0.33", "1.0.35"])
+@pytest.mark.parametrize(
+    "version",
+    [
+        "1.0.0",
+        "1.0.1",
+        "1.0.33",
+        "1.0.35",
+        "1.0.0-dev",
+        "1.0.35-custom.1",
+        "1.0.35+custom.1",
+        "1.0.9-",
+        "1.0.35-(%$)/*[~];é",
+    ],
+)
 @pytest.mark.parametrize("query", [_WIN_SWEEP, "offset=0&limit=200"])
 def test_windows_cleanup_cannot_receive_cloud_delete_candidates(client, db, version, query):
     from utils.home_feed.windows_retention import OMI_WINDOWS_RETENTION_GUARD_TOTAL
 
     before = OMI_WINDOWS_RETENTION_GUARD_TOTAL._value.get()
-    headers = {"User-Agent": _WIN_UA.replace("1.0.0 ", version + " "), "X-App-Platform": "windows"}
+    headers = {"User-Agent": _WIN_UA.replace("1.0.0 ", version + " ").encode(), "X-App-Platform": "windows"}
     if version == "1.0.0":
         headers.pop("X-App-Platform")
     response = client.get("/v1/conversations?" + query, headers=headers)
@@ -470,7 +483,17 @@ def test_windows_cleanup_cannot_receive_cloud_delete_candidates(client, db, vers
         (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.37 "), "windows"),
         (_WIN_SWEEP, _WIN_UA.replace("Windows NT", "Linux"), "windows"),
         (_WIN_SWEEP, _WIN_UA.replace("Electron/33.2.0", "Electron/"), "windows"),
-        (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.0-dev "), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.36 "), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.36-custom.1 "), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.350 "), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.350-custom.1 "), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.035 "), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.35.1 "), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.35custom "), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.35_custom "), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.1.35-custom.1 "), "windows"),
+        ("limit=100&offset=0", _WIN_UA.replace("1.0.0 ", "1.0.35-custom.1 "), "windows"),
+        (_WIN_SWEEP + "&statuses=completed", _WIN_UA.replace("1.0.0 ", "1.0.35-custom.1 "), "windows"),
         (_WIN_SWEEP, _WIN_UA.replace("omi-windows", "other-omi-windows"), "windows"),
         (_WIN_SWEEP, _WIN_UA.split(" Electron")[0], "windows"),
         (_WIN_SWEEP, "Electron/33.2.0", "windows"),

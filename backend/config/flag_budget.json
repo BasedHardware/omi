@@ -1463,8 +1463,8 @@
     },
     "RECORD_REFUSED_SPEECH_MEASURE_ENABLED": {
       "owner": "Goal: Pipeline",
-      "review_by": "2026-12-31",
-      "reason": "SCA-9435 ship-on kill switch for the temporary count of speech in refused late uploads; delete after one full weekday"
+      "review_by": "2027-01-08",
+      "reason": "SCA-9435 ship-on kill switch for the temporary count of speech in refused late uploads; delete once accounts pinned to Go also have a full weekday"
     },
     "RECORD_WAL_HANDOFF_SETTLE_ENABLED": {
       "owner": "quality WAL custody",
@@ -1509,14 +1509,6 @@
       "owner": "batch-pipeline",
       "review_by": "2027-02-01",
       "registry": "config/feature-flags.yaml"
-    },
-    "PENDANT_JOURNAL_ENROLL_PERCENT": {
-      "owner": "Goal: Pipeline / SCA-6380",
-      "review_by": "2026-12-31"
-    },
-    "PENDANT_JOURNAL_SHADOW": {
-      "owner": "Goal: Pipeline / SCA-6380",
-      "review_by": "2026-12-31"
     },
     "SYNC_UPLOAD_RETRY_MARK_ENABLED": {
       "owner": "Goal: Pipeline",

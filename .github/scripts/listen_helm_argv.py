@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 TARGET = 'prod-omi-backend-listen'
@@ -42,10 +43,13 @@ def helm_args(chart, values, image, project, runtime_project, overrides, environ
             'overlay_target')
     pin = f'image.digest={image}' if image.startswith('sha256:') else f'image.tag={image}'
     slot_args = slot_values(Path(chart).parents[2], target) if target == SLOT_B else []
+    source = subprocess.check_output(['git', '-C', str(Path(chart).parents[2]), 'rev-parse', '--verify', 'HEAD'],
+                                     text=True).strip()
+    require(re.fullmatch('[0-9a-f]{40}', source), 'chart_source_invalid')
     return ['helm', '-n', namespace, 'upgrade', '--install', target, str(chart), '-f', str(values),
             '--set', f'image.repository=gcr.io/{project}/backend', '--set', f'gcpProjectId={project}',
             '--set', f'runtimeGcpProjectId={runtime_project}', '--set-string', pin,
-            *slot_args, *overrides]
+            *slot_args, *overrides, '--set-string', f'chartSourceCommit={source}']
 
 
 def image_pin(reference, project):
@@ -84,7 +88,7 @@ def main():
         with os.fdopen(fd, 'w') as f:
             f.write(data)
         return 0
-    except (OSError, ValueError, Refused):
+    except (OSError, ValueError, subprocess.CalledProcessError, Refused):
         # Never stringify an exception from YAML/Helm/subprocess/private data.
         print('LISTEN_HELM_ARGV_REFUSED', file=sys.stderr)
         return 3

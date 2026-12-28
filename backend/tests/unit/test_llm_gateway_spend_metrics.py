@@ -17,6 +17,8 @@ def registry(monkeypatch):
         'ACCOUNTED_ATTEMPTS_TOTAL',
         'ACCOUNTED_TOKENS_TOTAL',
         'ESTIMATED_COST_MICRO_USD_TOTAL',
+        'SPOKEN_DATE_ATTEMPTS',
+        'SPOKEN_DATE_COST',
         'MARGIN_ATTEMPTS_TOTAL',
         'MARGIN_COST_MICRO_USD_TOTAL',
     ):
@@ -71,6 +73,60 @@ def samples(registry, name):
 
 def tokens(registry):
     return {s.labels['token_type']: s.value for s in samples(registry, 'llm_gateway_accounted_tokens_total')}
+
+
+def test_spoken_dates_count_only_their_own_written_omi_attempts(registry, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from llm_gateway.gateway.executor import ProviderRegistry
+    from llm_gateway.gateway.providers import FakeChatCompletionProvider, fake_success_response
+    from llm_gateway.gateway.schemas import ProviderRef
+    from llm_gateway.main import app
+    from llm_gateway.routers import dependencies, openai_compatible
+    from utils.llm.gateway_client import GatewayContextChatOpenAI
+    from utils.llm.usage_tracker import track_usage
+
+    monkeypatch.setenv('LLM_GATEWAY_SERVICE_TOKEN', 'synthetic-token')
+    response = fake_success_response(ProviderRef(provider='openai', model=LUNA_MODEL))
+    response['usage'] = {'prompt_tokens': 100, 'completion_tokens': 20}
+    provider = FakeChatCompletionProvider([response])
+    monkeypatch.setitem(
+        app.dependency_overrides, dependencies.get_provider_registry, lambda: ProviderRegistry({'openai': provider})
+    )
+    traces = []
+    monkeypatch.setattr(
+        openai_compatible, 'schedule_attempt_trace', lambda context, trace: traces.append((context, trace))
+    )
+    with TestClient(app) as client:
+        headers = []
+        client.event_hooks['request'].append(lambda request: headers.append(request.headers['X-Omi-LLM-Feature']))
+        model = GatewayContextChatOpenAI(
+            api_key='synthetic-token',
+            base_url='http://testserver/v1',
+            default_headers={'X-Omi-Service-Caller': 'backend'},
+            model='omi:auto:conv-action-items',
+            omi_gateway_feature='conv_action_items',
+            http_client=client,
+            max_retries=0,
+        )
+        with track_usage('invented-owner', 'spoken_task_dates'):
+            model.invoke('Schedule the meeting tomorrow')
+    assert headers == ['spoken_task_dates']
+    [(context, trace)] = traces
+    [attempt] = trace.attempts
+    value = a.build_accounting_event(context, attempt)
+    assert value.feature == 'spoken_task_dates' and value.lane_id == 'omi:auto:conv-action-items'
+    metrics.observe_accounting_event(value, delivery='written')
+    metrics.observe_accounting_event(value, delivery='duplicate')
+    metrics.observe_accounting_event(replace(value, feature='conv_action_items'), delivery='written')
+    metrics.observe_accounting_event(replace(value, payer='byok'), delivery='written')
+    unknown = a.build_accounting_event(context, replace(attempt, resolved_model='unpriced-synthetic-model'))
+    assert unknown.cost_status == a.CostStatus.UNPRICED
+    metrics.observe_accounting_event(unknown, delivery='written')
+    attempts = samples(registry, 'llm_gateway_spoken_task_dates_attempts_total')
+    assert {s.labels['pricing']: s.value for s in attempts} == {'priced': 1, 'unpriced': 1}
+    [cost] = samples(registry, 'llm_gateway_spoken_task_dates_cost_micro_usd_total')
+    assert cost.value == value.estimated_cost_micro_usd and cost.value > 0
 
 
 def test_written_receipt_counts_full_usage_even_below_cache_minimum(registry):

@@ -101,6 +101,13 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
   /// The conversation the finish row stands for, once the End named one; Home opens it from that row.
   String? get finishConversationId => finishRow == null ? null : (_finishLiveId ?? _finishRecordingId);
 
+  /// Whether the finish row already stands for [row], which left the live slot at [at].
+  bool finishStandsFor(ServerConversation row, DateTime at) =>
+      finishRow != null &&
+      (row.id == _finishLiveId ||
+          row.v3?.recordingIds.contains(_finishRecordingId) == true ||
+          _finishStartedAt?.isAfter(at) != true);
+
   bool suppressListeningAfterFinish(String? captureId) =>
       finishFeedbackEnabled &&
       _suppressListening &&
@@ -348,11 +355,15 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
   Stream<SummaryWaitAnswer> get summaryAnswers => _summaryAnswers.stream;
 
   /// The account's open conversation as of the last live read, whatever the finish bookkeeping shows.
-  String? get openConversationId => _live?.id;
+  String? get openConversationId => liveOrEnding?.id;
+
+  /// When the last answered live read was sent. A failed read keeps the older conversation and this time.
+  DateTime? get liveReadAt => _liveReadAt;
+  DateTime? _liveReadAt;
 
   /// The open conversation made from [recordingId], when the last live read knows it.
   String? liveWindowIdFor(String recordingId) {
-    final live = _live;
+    final live = liveOrEnding;
     if (live == null) return null;
     return live.id == recordingId || live.v3?.recordingIds.contains(recordingId) == true ? live.id : null;
   }
@@ -383,6 +394,35 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     unawaited(refresh().catchError((Object _) {}));
     final rows = _refreshRows ?? _summaryRowsFallback;
     if (rows != null) unawaited(rows().catchError((Object _) {}));
+  }
+
+  // --- The first recording, ended before Home could see it ---
+
+  /// Reads Home may spend on finding it: ten minutes of its 15 s tick, on screen.
+  static const firstRecordingReads = 40;
+
+  DateTime? _endedAt;
+  int _firstRecordingReadsLeft = 0;
+
+  /// When this phone last ended a recording that Home, with no row of its own yet, still looks for.
+  DateTime? get firstRecordingEndedAt => _owner == _uid() ? _endedAt : null;
+
+  /// This phone sent an End, on any screen.
+  void noteEnd() {
+    _ensureOwner();
+    _endedAt = clock.now();
+    _firstRecordingReadsLeft = firstRecordingReads;
+  }
+
+  /// Home has a row: there is nothing to look for.
+  void firstRecordingFound() => _endedAt = null;
+
+  /// Takes one of the reads left for the first recording; false when there is none to look for.
+  bool takeFirstRecordingRead() {
+    if (firstRecordingEndedAt == null) return false;
+    if (_firstRecordingReadsLeft-- > 0) return true;
+    _endedAt = null;
+    return false;
   }
 
   Timer? _poll;
@@ -469,8 +509,12 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     _clearManualFinish();
     _owner = uid;
     _endTitles.clear();
+    _endedAt = null;
+    final hadLive = _live != null;
     _live = null;
+    _liveReadAt = null;
     _reading = null;
+    if (hadLive) notifyListeners();
   }
 
   /// One read of the switch and the live conversation; concurrent callers share it.
@@ -479,6 +523,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
   /// the in-flight one may finish, and the next visible frame refreshes once.
   Future<void> refresh() {
     _ensureOwner();
+    if (!v3) return Future.value();
     if (!_inForeground) {
       _ensureLifecycle();
       _refreshOnResume = true;
@@ -488,7 +533,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     }
     final pending = _reading;
     if (pending != null) return pending;
-    final read = _read();
+    final read = _read(_owner);
     _reading = read;
     // Only this read clears its slot: an account switch may already have started the next one.
     return read.whenComplete(() {
@@ -496,14 +541,23 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     });
   }
 
-  Future<void> _read() async {
-    final owner = _owner;
+  Future<void> _read(String owner) async {
+    final sentAt = clock.now();
     final result = await _fetchLive();
-    if (_disposed || owner != _uid()) return;
+    if (_disposed || owner != _owner || owner != _uid()) return;
     final wasLive = _live;
     switch (result) {
       case ApiSuccess(:final data):
-        _live = data.conversation;
+        final row = data.conversation;
+        _liveReadAt = sentAt;
+        _live = row != null &&
+                !row.isMergedDonor &&
+                !row.deleted &&
+                !row.discarded &&
+                (row.v3?.tileState == ConversationTileState.live ||
+                    (row.v3?.tileState == null && row.status == ConversationStatus.in_progress))
+            ? row
+            : null;
         if (_finishRow != null) _bindFinishToLive();
         if (_live != null &&
             _live!.id != _finishLiveId &&
@@ -525,6 +579,8 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     if (a == null || b == null) return a == b;
     return a.id == b.id &&
         a.structured.title == b.structured.title &&
+        a.structured.overview == b.structured.overview &&
+        a.isLocked == b.isLocked &&
         a.v3?.tileState == b.v3?.tileState &&
         a.v3?.homeHidden == b.v3?.homeHidden &&
         listEquals(a.v3?.recordingIds, b.v3?.recordingIds) &&

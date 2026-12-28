@@ -1,5 +1,6 @@
 """Authenticated internal builder/sweep routes; no public or client control plane."""
 
+import asyncio
 import logging
 import os
 from typing import Literal
@@ -7,6 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AwareDatetime, BaseModel, Field, ValidationInfo, ValidatorFunctionWrapHandler, field_validator
 
+from database import conversations_v3 as store, early_name_budget
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.firestore_write_probe import count_delivery_writes
 from utils.cloud_tasks import verify_cloud_tasks_oidc
@@ -18,12 +20,15 @@ from utils.conversations.v3 import (
     handoff,
     memory,
     metrics,
+    models,
     pass_budget,
+    recovery_sweep,
     service,
     triggers,
     wake_attribution,
 )
-from utils.executors import db_executor, run_blocking
+from utils.executors import db_executor, llm_executor, run_blocking
+from utils.llm.gateway_client import is_gateway_model_not_found
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import exhausted_transaction_retry_class, retry_response
@@ -31,7 +36,7 @@ from utils.llm.gateway_error_contract import (
     is_retryable_processing_http_exception,
     retryable_provider_failure_http_exception,
 )
-from config.conversations_v3 import backfill_enabled, settle_older_enabled
+from config.conversations_v3 import backfill_enabled, live_title_enabled, settle_older_enabled
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -62,6 +67,36 @@ class ReconcileRequest(BaseModel):
         if trigger == SETTLEMENT_DEADLINE and settle_older_enabled(info.data.get('uid')):
             return trigger
         return handler(trigger)
+
+
+# Cloud Tasks maxAttempts includes the initial delivery. Keep in sync with the queues
+# (no maxRetryDuration). Unknown queues have no proven last attempt.
+_RECONCILE_ATTEMPTS = {
+    'conversations-v3': 10,
+    'conversations-v3-summary': 10,
+    'conversations-v3-memory': 10,
+    'conversations-v3-user': 25,
+}
+
+
+def _observe_final_refusal(request: Request, retry: int, body: ReconcileRequest, reason: str) -> None:
+    def record():
+        queue = request.headers.get('x-cloudtasks-queuename')
+        if queue is None or retry + 1 != _RECONCILE_ATTEMPTS.get(queue):
+            return
+        task_type = (
+            'outline_open'
+            if body.stage == 'outline_open'
+            else wake_attribution.name_class(request.headers.get('x-cloudtasks-taskname'))
+        )
+        metrics.FINAL_REFUSALS.labels(task_type, reason).inc()
+
+    metrics.safe_metric(record)
+
+
+def _refuse(seen: dict, reason: RetryReason):
+    seen['refusal'] = reason.value
+    return retry_response(reason)
 
 
 async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
@@ -95,8 +130,55 @@ async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
     seen['outcome'] = outcome
     if outcome in ('busy', 'deferred'):
         # Contract (d): a task target answers an expected retry with 409, never 503.
-        return retry_response(RetryReason.LOCKED)
+        return _refuse(seen, RetryReason.LOCKED)
     return {'outcome': outcome}
+
+
+class EarlyNameRequest(BaseModel):
+    uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+    cid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+    revision: int = Field(gt=0)
+    due: int = Field(gt=0)
+
+
+@router.post('/v1/conversations-v3/early-name', include_in_schema=False)
+async def early_name(body: EarlyNameRequest, _retry: int = Depends(verify_cloud_tasks_oidc)):
+    if not live_title_enabled():
+        return {}
+    metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('delivered').inc())
+    retried = _retry > 0
+    if retried and not await run_blocking(db_executor, early_name_budget.reserve, early_name_budget.TASK_USD):
+        metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('budget').inc())
+        return {}
+    args = body.uid, body.cid, [body.revision, body.due]
+    try:
+        claim = await run_blocking(db_executor, store.update_early_name, *args, retry=retried)
+        if 'wake' in claim:
+            await run_blocking(db_executor, triggers.enqueue_early_name, body.uid, body.cid, claim['wake'])
+        elif 'attempt' in claim and live_title_enabled():
+            try:
+                result = await run_blocking(llm_executor, models.early_name, body.uid, claim['transcript'])
+            except Exception as error:
+                if is_gateway_model_not_found(error):
+                    await run_blocking(
+                        db_executor, store.update_early_name, *args, attempt=claim['attempt'], refund=True
+                    )
+                    return retry_response(RetryReason.DEPENDENCY_WARMING)
+                # An ambiguous transport failure may already have been charged.
+                metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('model_error').inc())
+                return {}
+            if result and live_title_enabled():
+                saved = await run_blocking(
+                    db_executor, store.update_early_name, *args, attempt=claim['attempt'], result=result
+                )
+                if 'delay' in saved:
+                    metrics.safe_metric(lambda: metrics.EARLY_NAME_DELAY.observe(saved['delay']))
+                    outcome = 'first' if saved['first'] else 'rewrite'
+                    metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels(outcome).inc())
+    except Exception:
+        metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('retry').inc())
+        raise HTTPException(status_code=500, detail='early_name_unavailable') from None
+    return {}
 
 
 @router.post('/v1/conversations-v3/reconcile', include_in_schema=False)
@@ -107,7 +189,15 @@ async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depe
     task_name = request.headers.get('x-cloudtasks-taskname')
     with count_delivery_writes() as writes, wake_attribution.delivery(task_name, body.c1_cohort, body.c1_wake_ms):
         try:
-            return await _reconcile(body, request, _retry, seen)
+            result = await _reconcile(body, request, _retry, seen)
+        except Exception as error:
+            reason = 'http_error' if isinstance(error, HTTPException) else 'unexpected'
+            _observe_final_refusal(request, _retry, body, reason)
+            raise
+        else:
+            if 'refusal' in seen:
+                _observe_final_refusal(request, _retry, body, seen['refusal'])
+            return result
         finally:
             wake_attribution.delivered(
                 task_name,
@@ -175,14 +265,14 @@ async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen
         ):
             seen['outcome'] = 'continued'
             return {'outcome': 'continued'}
-        return retry_response(RetryReason.POLICY_DEFER)
+        return _refuse(seen, RetryReason.POLICY_DEFER)
     except Exception as error:
         # Keep the shared boundary's metric, but adapt its mobile 503 contract
         # to the task-target 409 contract; Cloud Tasks ignores Retry-After.
         if isinstance(error, HTTPException):
             if is_retryable_processing_http_exception(error):
                 seen['outcome'] = 'retry'
-                return retry_response(RetryReason.DEPENDENCY_WARMING)
+                return _refuse(seen, RetryReason.DEPENDENCY_WARMING)
             raise
         if os.getenv('CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE', 'on').strip().lower() != 'off':
             retry_class = exhausted_transaction_retry_class(error)
@@ -196,14 +286,14 @@ async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen
             if retry_class is not None:
                 metrics.RACES.labels(retry_class).inc()
                 seen['outcome'] = 'retry'
-                return retry_response(reason)
+                return _refuse(seen, reason)
         # Classify and record provider faults with the shared adapter, then use
         # the contract-(d) response shape for this Cloud Tasks target.
         retryable = retryable_provider_failure_http_exception(error, route='conversations_v3_reconcile')
         if retryable is None:
             raise
         seen['outcome'] = 'retry'
-        return retry_response(RetryReason.DEPENDENCY_WARMING)
+        return _refuse(seen, RetryReason.DEPENDENCY_WARMING)
 
 
 class MemoryRequest(BaseModel):
@@ -242,15 +332,30 @@ async def extract_memory(body: MemoryRequest, request: Request, _retry: int = De
     return {'outcome': outcome}
 
 
+async def _start_planned():
+    try:
+        async with asyncio.timeout(recovery_sweep.BACKFILL_SECONDS):
+            return await backfill.start_planned()
+    except TimeoutError as error:
+        recovery_sweep.failure('backfill', error)
+        raise service.SweepIncomplete('v3 planned backfills timed out') from error
+
+
 @router.post('/v1/conversations-v3/sweep', include_in_schema=False)
 async def sweep(_retry: int = Depends(verify_cloud_tasks_oidc)):
     try:
         enqueued = await service.sweep()
     except service.SweepIncomplete:
         # Planned backfills still get their turn; the scheduler still sees the failure.
-        await backfill.start_planned()
+        await _start_planned()
         raise
-    return {'enqueued': enqueued, 'backfill_started': await backfill.start_planned()}
+    return {'enqueued': enqueued, 'backfill_started': await _start_planned()}
+
+
+@router.post('/v1/conversations-v3/sweep-transcript-parts', include_in_schema=False)
+async def sweep_transcript_parts(_retry: int = Depends(verify_cloud_tasks_oidc)):
+    await recovery_sweep.sweep_transcript_parts()
+    return {'outcome': 'finished'}
 
 
 class BackfillRequest(BaseModel):

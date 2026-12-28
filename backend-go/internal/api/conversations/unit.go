@@ -16,6 +16,9 @@ var (
 	ErrMissing = errors.New("conversation not found")
 	// ErrLocked reports a row behind the stored entitlement.
 	ErrLocked = errors.New("conversation locked")
+	// ErrHistory reports a row a free account can no longer open because of its age. Clients
+	// read it as ErrLocked; the header says which of the two it is.
+	ErrHistory = errors.New("conversation outside the free history")
 	// ErrUnsupported reports a projection unavailable in the draft.
 	ErrUnsupported = errors.New("conversation projection unavailable")
 	// ErrPendingAudio marks a failed lookup of the synthetic processing row.
@@ -92,6 +95,10 @@ type Detail struct {
 	Recording, HomeHidden, Derived         *bool
 	Language, Emoji, Category              *string
 	Photos                                 []Photo
+	SharedPeople                           []SharedPerson
+	MeetingType                            *string
+	HasMeetingType                         bool
+	Participants                           []any
 	AppResults                             []AppResult
 	StoredTiming                           *Timing
 	ID, Title, Overview                    string
@@ -115,7 +122,7 @@ type Reader interface {
 	DetailBody(context.Context, apix.Call, DetailRead) (json.RawMessage, error)
 }
 
-// DetailRead is a detail request on a shape the unit serves (see detailShape).
+// DetailRead is a detail request on a shape the unit serves (see decodeDetail).
 type DetailRead struct {
 	CanForwardDetail bool
 	ID               string
@@ -123,6 +130,7 @@ type DetailRead struct {
 	IncludeDiscarded *bool // nil = omitted
 	StatusPoll       bool
 	Platform         string
+	AppVersion       string
 }
 
 const (
@@ -149,7 +157,7 @@ func Unit(reader Reader, clk clock.Clock) apix.Unit {
 	// (ErrUnsupported), so the route is a pure read.
 	detail := policy
 	detail.Effect = apix.EffectPureRead
-	detail.Headers = []string{explicitOpenHeader, platformHeader, DetailFallbackHeader}
+	detail.Headers = []string{explicitOpenHeader, platformHeader, versionHeader, DetailFallbackHeader}
 	routes := append(collectionRoutes(reader, policy, clk), apix.Route{
 		Method: "GET", Pattern: "/v1/conversations/{conversation_id}", Policy: detail,
 		Handle: apix.Typed(decodeDetail, func(ctx context.Context, call apix.Call, query DetailRead) (json.RawMessage, error) {
@@ -169,41 +177,24 @@ const DetailFallbackHeader = "X-Omi-Apid-Fallback"
 // explicitOpenHeader is the phone app's explicit open of a conversation (X-Omi-Recording-Detail: 1).
 const explicitOpenHeader = "X-Omi-Recording-Detail"
 
-// detailShape admits the status poll (status_poll=1, once) and the plain read (no status_poll),
-// both without on-open translation, and the plain read only without X-Omi-Recording-Detail: 1.
-// That header is the phone app's explicit open, which writes a first-open receipt and starts
-// outline recovery (routers/conversations.py get_conversation_by_id), so it stays on Python by
-// route rule; translation runs an LLM pass and writes. A plain read of a row Python would
-// enrich is the store's refusal (enrichment_owed), decided from the row.
-func detailShape(in apix.Input) (poll, ok bool) {
-	if len(in.Query("include_translations")) != 0 || len(in.Query("translation_cursor")) != 0 {
-		return false, false
-	}
-	switch values := in.Query("status_poll"); {
-	case len(values) == 1 && values[0] == "1":
-		return true, true
-	case len(values) == 0:
-		// Fail closed if a missing or stale LB guard sends our handoff back to Go.
-		return false, in.Header(explicitOpenHeader) != "1" && in.Header(DetailFallbackHeader) == ""
-	}
-	return false, false
-}
-
 func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
-	query := DetailRead{ID: in.Path("conversation_id"), Platform: in.Header(platformHeader)}
+	query := DetailRead{ID: in.Path("conversation_id"), Platform: in.Header(platformHeader), AppVersion: in.Header(versionHeader)}
 	if value, ok := queryValue(in, "source"); ok {
 		query.Source = &value
 	}
-	discarded, issue := queryBool(in, "include_discarded")
-	if issue != nil {
-		return DetailRead{}, issue
+	var issues []apix.Issue
+	query.IncludeDiscarded = collectBool(in, "include_discarded", &issues)
+	translate := collectBool(in, "include_translations", &issues)
+	if len(issues) > 0 {
+		return DetailRead{}, apix.Invalid(issues...)
 	}
-	poll, ok := detailShape(in)
-	if !ok {
+	poll, _ := queryValue(in, "status_poll")
+	query.StatusPoll = poll == "1"
+	// Translation and explicit opens can write. A returned handoff must never loop.
+	if (translate != nil && *translate) || (!query.StatusPoll && in.Header(explicitOpenHeader) == "1") || in.Header(DetailFallbackHeader) != "" {
 		return DetailRead{}, &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation projection unavailable"}
 	}
-	query.IncludeDiscarded, query.StatusPoll = discarded, poll
-	query.CanForwardDetail = in.CanForwardDetail && !poll
+	query.CanForwardDetail = in.CanForwardDetail
 	return query, nil
 }
 
@@ -222,6 +213,11 @@ func responseError(err error) error {
 		return &apix.Error{Status: 404, Reason: missing, Detail: "Conversation not found"}
 	case errors.Is(err, ErrLocked):
 		return &apix.Error{Status: 402, Reason: locked, Detail: "A paid plan is required to access this conversation."}
+	case errors.Is(err, ErrHistory):
+		return &apix.Error{
+			Status: 402, Reason: locked, Detail: "A paid plan is required to access this conversation.",
+			Header: map[string]string{"X-Omi-Lock-Reason": "history"},
+		}
 	case errors.Is(err, ErrScanBudget):
 		return &apix.Error{Status: 503, Reason: scanBudget, Detail: "Filtered conversation count exceeds scan budget"}
 	case errors.Is(err, ErrPendingAudio):
@@ -231,10 +227,14 @@ func responseError(err error) error {
 	case errors.Is(err, ErrRefused):
 		return &apix.Error{Status: 503, Reason: refused, Detail: "Conversation projection unavailable", Header: map[string]string{"Retry-After": "2"}}
 	case errors.Is(err, ErrPythonRaises):
-		// Starlette's ServerErrorMiddleware answer to an unhandled exception.
-		return &apix.Error{Status: 500, Reason: raises, Raw: []byte("Internal Server Error"),
-			Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+		return pythonServerError()
 	default:
 		return err
 	}
+}
+
+func pythonServerError() *apix.Error {
+	// Starlette's ServerErrorMiddleware answer to an unhandled exception.
+	return &apix.Error{Status: 500, Reason: raises, Raw: []byte("Internal Server Error"),
+		Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
 }

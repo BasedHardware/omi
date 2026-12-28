@@ -27,7 +27,7 @@ from database import (
     speaker_profile_authority,
     transcript_pointer,
 )
-from database.legal_holds import external_write_fence
+from database.legal_holds import DestructiveOperationInProgress, external_write_fence, wait_out_running_erase
 from utils.observability.fallback import record_fallback
 from utils.speakers import auto_enroll as policy
 from utils.stt.voiceprints import usable_person_voiceprint
@@ -36,7 +36,13 @@ OWNER_INDEX = 'speaker_auto_enroll_people'
 PRIVACY_VERSION = SPEAKER_PRIVACY_VERSION
 MAX_PEOPLE = policy.MAX_PEOPLE
 MAX_SOURCE_PEOPLE = 32
+# Kept back from the wait for a running erase, for the commit.
+PRIVACY_COMMIT_RESERVE_SECONDS = 5
 logger = logging.getLogger(__name__)
+
+
+class NewerPrivacyChoiceSaved(RuntimeError):
+    """A later privacy choice was saved while this one waited for an erase. The later one stands."""
 
 
 def audio_guard(uid: str, *, firestore_client: Any = None) -> dict:
@@ -237,6 +243,7 @@ def update_privacy(
     stable_id = operation_id or uuid4().hex
     user = client.collection('users').document(uid)
     changes_cloud_sync = 'private_cloud_sync_enabled' in updates
+    refused_at: int | None = None  # the privacy version when an erase first refused this choice
 
     @firestore.transactional
     def commit(transaction):
@@ -255,6 +262,8 @@ def update_privacy(
             version = owner.get(PRIVACY_VERSION, 0)
             if type(version) is not int:
                 raise ValueError('Invalid speaker enrollment privacy version')
+            if refused_at not in (None, version):
+                raise NewerPrivacyChoiceSaved
             patch = {
                 **updates,
                 PRIVACY_VERSION: version + 1,
@@ -306,7 +315,17 @@ def update_privacy(
     else:
         with rpc_deadline.rpc_deadline(request_deadline):
             rpc_deadline.bind_firestore_client(client)
-            needs_scrub, pending = _client.run_transactional(client, commit)
+            while True:
+                try:
+                    needs_scrub, pending = _client.run_transactional(client, commit)
+                    break
+                except DestructiveOperationInProgress:
+                    # Nothing was saved. A short erase on the account ends in seconds; the choice must not be lost.
+                    if refused_at is None:
+                        refused_at = (user.get(field_paths=[PRIVACY_VERSION]).to_dict() or {}).get(PRIVACY_VERSION, 0)
+                    until = request_deadline - PRIVACY_COMMIT_RESERVE_SECONDS
+                    if not wait_out_running_erase(uid, until=until, firestore_client=client):
+                        raise
     recurring_voice_privacy.log_phase('committed', started, trace_id)
     if changes_cloud_sync:
         push_owner_privacy(client, uid)

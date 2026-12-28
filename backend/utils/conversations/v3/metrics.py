@@ -47,15 +47,60 @@ def safe_metric(fn: Callable[[], None]) -> None:
 
 
 RECONCILES = Counter('omi_conversations_v3_reconciles_total', 'Builder and processing outcomes', ['outcome'])
-BLOCKED = Counter(
-    'omi_conversations_v3_blocked_total', 'Deterministic reconcile conflicts parked behind owner backoff', ['reason']
+FINAL_REFUSALS = Counter(
+    'omi_conversations_v3_reconcile_final_refusals_total',
+    'Reconcile refusals observed on the configured last delivery, not confirmed Cloud Tasks deletions',
+    ['task_type', 'reason'],
 )
+PARK_DECISIONS = Counter(
+    'omi_conversations_v3_park_decisions_total',
+    'Background park events by set-aside decision and rejected document kind',
+    ['decision', 'rejected_kind'],
+)
+BACKOFF_OWNERS = Counter(
+    'omi_conversations_v3_backoff_owners_total',
+    'Owners parked over two hours with loaded pending speech, sampled at most once per owner per 75 minutes',
+    ['reason'],
+)
+RECENT_SPEECH_BLOCKED = Counter(
+    'omi_conversations_v3_recent_speech_blocked_total',
+    'Confirmed background park events with recent unplaced speech in the loaded recordings',
+    ['reason'],
+)
+BLOCKED = Counter(
+    'omi_conversations_v3_blocked_total',
+    'Deterministic reconcile conflicts parked behind owner backoff. An owner whose builder has committed nothing for '
+    'a day parks about once an hour, so one hour of over_a_day parks is about how many owners stand still',
+    ['reason', 'stopped'],
+)
+RECENT_SPEECH_BLOCKED.labels('account_deletion')
+for _reason in (
+    'document_too_large',
+    'multiple_open_conversations',
+    'recording_decode_unavailable',
+    'request_too_large',
+    'target_deleted',
+    'target_exists',
+    'v3_derived_budget',
+    'v3_multipart_budget',
+    'v3_multipart_writer_disabled',
+    'v3_source_closure_budget',
+):
+    BACKOFF_OWNERS.labels(_reason)
+    RECENT_SPEECH_BLOCKED.labels(_reason)
+    BLOCKED.labels(_reason, 'over_a_day')  # From zero: increase() misses the first count of a new series.
 SET_ASIDE = Counter(
     'omi_conversations_v3_set_aside_total',
     'Pending recordings a park set aside from seeding so the rest of the backlog is placed, by blocked reason; '
-    'outcome full is a park whose list had no room',
+    'outcome full is a park whose list had no room. source_deleted counts recordings their owner deleted, and is no park',
     ['reason', 'outcome'],
 )
+# Export a baseline before the first deletion or unreadable backfill source.
+for _outcome in ('set_aside', 'left'):
+    SET_ASIDE.labels('source_deleted', _outcome)
+for _stopped in ('under_a_day', 'over_a_day'):
+    BLOCKED.labels('backfill_source_unreadable', _stopped)
+
 END_LOCK_WAIT_SECONDS = Histogram(
     'omi_conversations_v3_end_lock_wait_seconds',
     'Seconds the builder pass of a user End spent getting the account builder lock, by how it ended: free '
@@ -110,7 +155,7 @@ QUARANTINED_PENDING = Counter(
 SWEEP_STEPS = Counter(
     'omi_conversations_v3_sweep_steps_total',
     'Recovery sweep phases: finished when a phase returned, failed per owner, row or phase that raised, '
-    'stopped when consecutive failed wakes ended a phase early',
+    'stopped when consecutive failed wakes ended a phase early, paused when a switch kept the phase from running',
     ['phase', 'outcome'],
 )
 PENDING_AGE = Histogram(
@@ -475,6 +520,14 @@ def observe_summary_wait(until, result):
 # below are written for every account and read by nothing but these series and offline comparisons.
 END_REQUESTED_FIELD = 'v3_end_requested_at'
 FIRST_TITLE_FIELD = 'v3_first_title_at'
+EARLY_NAME_CALLS = Counter('omi_conversations_v3_early_name_calls_total', 'Early name gateway attempts')
+EARLY_NAME_USD = Counter('omi_conversations_v3_early_name_usd_total', 'Luna cost from usage or the request ceiling')
+EARLY_NAME_DELAY = Histogram(
+    'omi_conversations_v3_early_name_delay_seconds',
+    'Seconds after the quiet deadline',
+    buckets=(1, 2, 5, 10, 20, 30, 60, 120, 300),
+)
+EARLY_NAME_TASKS = Counter('omi_conversations_v3_early_name_tasks_total', 'Early name tasks', ['outcome'])
 END_REQUEST_RESULTS = ('matched', 'missing')
 END_REQUEST_TO_SUMMARY = Histogram(
     'omi_conversations_v3_end_request_to_summary_seconds',
@@ -570,9 +623,9 @@ def _stored_title(row):
 def first_title_stamp(prior, write, now):
     """``{FIRST_TITLE_FIELD: now}`` for the write that gives a derived row its first valid title, else ``{}``.
 
-    ``prior`` is the stored row (empty for a new one) and ``write`` what is about to be stored over it. The
-    stamp is set once: a row that already holds the stamp, or already had a valid title, gets nothing, so a
-    row titled before this stamp existed stays without one. Backfilled rows are left alone. Pure.
+    ``prior`` is the stored row (empty for a new one) and ``write`` what is about to be stored over it. An
+    early name counts only when the finished card or an outline title replaces it. Never replace a stamp or backdate
+    an existing finished title. Backfilled rows are left alone.
     """
     if (
         write.get('v3_derived', prior.get('v3_derived')) is not True
@@ -582,7 +635,11 @@ def first_title_stamp(prior, write, now):
         return {}
     if write.get(FIRST_TITLE_FIELD) or prior.get(FIRST_TITLE_FIELD):
         return {}
-    if valid_title(_stored_title(prior)) or not valid_title(_stored_title(write)):
+    early = prior.get(policy.LIVE_TITLE_STATE) == 'published'
+    still_early = write.get(policy.LIVE_TITLE_STATE, 'published') == 'published'
+    if early and still_early and write.get('status', prior.get('status')) == 'in_progress':
+        return {}
+    if (not early and valid_title(_stored_title(prior))) or not valid_title(_stored_title(write)):
         return {}
     return {FIRST_TITLE_FIELD: now}
 

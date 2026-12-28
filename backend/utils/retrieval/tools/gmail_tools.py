@@ -20,6 +20,7 @@ from utils.model_text import (
     UNTRUSTED_LEGEND,
     count_header,
     format_instant,
+    sign_in_failed,
     truncation_note,
     untrusted_block,
 )
@@ -27,6 +28,7 @@ from utils.user_clock import clock_for_config
 
 # Import shared Google utilities
 from utils.integrations_registry import scope_consent_pending
+from utils.retrieval.turn_refs import register_record_ref
 from utils.retrieval.tools.google_utils import (
     GMAIL_READONLY_SCOPE,
     GOOGLE_INTEGRATION_KEY,
@@ -37,6 +39,8 @@ from utils.retrieval.tools.google_utils import (
 import logging
 
 logger = logging.getLogger(__name__)
+
+SIGN_IN_EXPIRED = "Google authentication expired. Please reconnect your Google account from settings."
 
 
 async def get_gmail_messages(
@@ -331,7 +335,7 @@ async def get_gmail_messages_tool(
             refresh_google_token,
             uid,
             integration,
-            unavailable or "Google authentication expired. Please reconnect your Google account from settings.",
+            unavailable or SIGN_IN_EXPIRED,
             (
                 "Authentication failed",
                 "401",
@@ -340,6 +344,8 @@ async def get_gmail_messages_tool(
             ),
         )
         if err:
+            if err == SIGN_IN_EXPIRED and not unavailable:
+                return sign_in_failed(err, must_reconnect=bool(integration.get('reauth_required')))
             return err
 
         if not messages:
@@ -347,6 +353,8 @@ async def get_gmail_messages_tool(
             label_info = f" in {label}" if label else ""
             return f"No emails found{query_info}{label_info}."
 
+        for message in messages:
+            register_record_ref((config or {}).get('configurable'), 'gmail_messages', message.get('id'))
         return _format_gmail_messages(messages, clock, max_results=max_results, query=query, label=label)
     except Exception as e:
         logger.error(f"❌ Unexpected error in get_gmail_messages_tool: {e}", exc_info=True)

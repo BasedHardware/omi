@@ -46,6 +46,14 @@ class InvalidMultipartTranscript(ValueError):
     """The manifest or a referenced part cannot be verified."""
 
 
+class MissingTranscriptPart(InvalidMultipartTranscript):
+    """A referenced child was not returned."""
+
+
+class TranscriptPartMismatch(InvalidMultipartTranscript):
+    """A child does not match the digest in the manifest."""
+
+
 class MultipartReadExpired(InvalidMultipartTranscript):
     """The parent read attempt can no longer authorize multipart hydration."""
 
@@ -285,16 +293,16 @@ class Manifest:
         for snapshot in snapshots:
             deadline.remaining()
             if not snapshot.exists or snapshot.id not in keys:
-                raise InvalidMultipartTranscript('multipart transcript part unavailable')
+                raise MissingTranscriptPart('multipart transcript part unavailable')
             blob = _blob((snapshot.to_dict() or {}).get('blob'), atomic=self.uses_encrypted_codec())
             if self.uses_encrypted_codec() and (not isinstance(blob, bytes) or len(blob) < _MIN_ENCRYPTED_BODY_BYTES):
                 raise InvalidMultipartTranscript('multipart transcript part does not match its encrypted codec')
             if part_id(blob) != snapshot.id:
-                raise InvalidMultipartTranscript('multipart transcript part integrity failed')
+                raise TranscriptPartMismatch('multipart transcript part integrity failed')
             blobs[snapshot.id] = blob
         deadline.remaining()
         if len(blobs) != len(keys):
-            raise InvalidMultipartTranscript('multipart transcript part unavailable')
+            raise MissingTranscriptPart('multipart transcript part unavailable')
         return blobs
 
 

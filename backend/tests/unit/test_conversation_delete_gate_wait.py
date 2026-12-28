@@ -161,6 +161,9 @@ class _Client:
     def collection(self, name):
         return _Collection(self, name)
 
+    def get_all(self, references, field_paths=None, transaction=None):
+        return [reference.get(transaction=transaction, field_paths=field_paths) for reference in references]
+
     def transaction(self):
         return _Transaction(self)
 
@@ -619,6 +622,7 @@ def _real_route_app(monkeypatch):
     monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **k: {})
     monkeypatch.setattr(conversations, 'retraction_can_be_skipped', lambda *args, **kwargs: True)
     monkeypatch.setattr(conversations.action_items_db, 'get_action_items_by_conversation', lambda *a, **k: [])
+    monkeypatch.setattr(conversations.action_items_db, 'get_action_items', lambda *a, **k: [])
     monkeypatch.setattr(conversations.action_items_db, 'delete_action_items_for_conversation', MagicMock())
     monkeypatch.setattr(deletion_batch_purge, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
     app = FastAPI()

@@ -7,6 +7,7 @@ historical row materializes only that row and retires it after the canonical
 decision succeeds.
 """
 
+from utils.action_item_visibility import visible_action_items, visible_projection
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -141,7 +142,7 @@ def _staged_sort_key(item: dict) -> tuple:
     )
 
 
-def _merged_staged_projection(uid: str, *, account_generation: int) -> list[dict]:
+def _merged_staged_projection(uid: str, *, account_generation: int, status=None) -> list[dict]:
     """Pure read projection with canonical precedence and deterministic order."""
 
     candidates = load_compatibility_candidates(
@@ -150,15 +151,23 @@ def _merged_staged_projection(uid: str, *, account_generation: int) -> list[dict
         lambda: _all_staged_compatibility_candidates(uid, account_generation=account_generation),
     )
     represented_legacy_ids: set[str] = set()
-    candidate_items: list[dict] = []
+    pending = []
     for candidate in candidates:
         represented_legacy_ids.update(_candidate_legacy_row_ids(candidate))
         if candidate.status == CandidateStatus.pending:
-            candidate_items.append(_candidate_as_staged(candidate))
-
-    legacy_items = [
-        _legacy_as_staged(row) for row in _active_historical_rows(uid) if str(row['id']) not in represented_legacy_ids
+            pending.append(candidate)
+    legacy = [row for row in _active_historical_rows(uid) if str(row['id']) not in represented_legacy_ids]
+    records = [candidate.model_dump(mode='python') for candidate in pending]
+    shown, _, incomplete = visible_projection(uid, records + legacy, [])
+    if incomplete:
+        if status is None:
+            raise HTTPException(status_code=503, detail='Staged tasks temporarily unavailable')
+        status['incomplete'] = True
+    visible = {id(row) for row in shown}
+    candidate_items = [
+        _candidate_as_staged(candidate) for candidate, row in zip(pending, records) if id(row) in visible
     ]
+    legacy_items = [_legacy_as_staged(row) for row in legacy if id(row) in visible]
     by_id: dict[str, dict] = {}
     for item in [*legacy_items, *candidate_items]:
         # Candidate items are appended last and are authoritative on the
@@ -250,7 +259,7 @@ def _accept_candidate(uid: str, candidate: CandidateRecord, *, account_generatio
     if not task_id:
         raise HTTPException(status_code=409, detail='Accepted staged Candidate has no task')
     task = action_items_db.get_action_item(uid, task_id)
-    if task and task.get('deleted', False):
+    if task and (task.get('deleted', False) or not visible_action_items(uid, [task], include_evidence=True)):
         raise HTTPException(status_code=404, detail='Action item not found')
     if task and task.get('is_locked', False):
         raise HTTPException(status_code=402, detail='A paid plan is required to access this action item.')
@@ -326,8 +335,9 @@ def get_staged_tasks(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     control = _control(uid)
-    items = _merged_staged_projection(uid, account_generation=control.account_generation)
-    return {'items': items[offset : offset + limit], 'has_more': len(items) > offset + limit}
+    status = {}
+    items = _merged_staged_projection(uid, account_generation=control.account_generation, status=status)
+    return {**status, 'items': items[offset : offset + limit], 'has_more': len(items) > offset + limit}
 
 
 _CLEAR_PAGE_SIZE = 25

@@ -46,7 +46,18 @@ enum RetentionKnob {
   syncStallAlertCooldownHours('sync_stall_alert_cooldown_hours', 24, min: 6, max: 168),
 
   /// Days behind the store version before the update toast replaces the quiet marker.
-  updateToastAfterDays('update_toast_after_days', 2, min: 1, max: 30);
+  updateToastAfterDays('update_toast_after_days', 2, min: 1, max: 30),
+
+  /// Percent of accounts whose onboarding starts with connecting an Omi, and where nobody new goes past
+  /// that step without one (DeviceGateFlow). The rest get today's order, with "Not Now" on Connect. Ask
+  /// [RetentionTuning.picks]: the same accounts stay in as the number grows. A share here, not the rule's
+  /// rollout, because the rule also carries values meant for everyone. 0 switches it off; a run past
+  /// Connect ends in the order it began in.
+  onboardingConnectFirst('onboarding_connect_first', 0, min: 0, max: 100),
+
+  /// 1: the omi.me look outside onboarding, in light mode: its page colour, raised pill buttons and the
+  /// colour wash behind Home. 0: today's look. Followed while the app runs, like the appearance setting.
+  freshLook('fresh_look', 0, min: 0, max: 1);
 
   const RetentionKnob(this.wireName, this.fallback, {required this.min, required this.max});
 
@@ -72,7 +83,7 @@ enum RetentionList {
 
   /// Onboarding steps that are not shown. Sign-in, the data notice, the name, every permission,
   /// the language and pairing cannot be listed.
-  onboardingSkip('onboarding_skip', ['first_memory', 'device_tutorial', 'found_omi', 'ai_tools']);
+  onboardingSkip('onboarding_skip', ['first_memory', 'device_tutorial', 'about', 'found_omi', 'ai_tools']);
 
   const RetentionList(this.wireName, this.allowed);
 
@@ -126,6 +137,17 @@ abstract final class RetentionTuning {
   /// the first flag read lands. Holds a one-way account digest and the payload only.
   static const cacheKey = 'retention_tuning_payload';
   static const maxPayloadChars = 2048;
+
+  /// Whether the signed-in account is in the share that a percent [knob] names. A permanent place per
+  /// account and knob, so raising the number only adds accounts.
+  static bool picks(RetentionKnob knob) {
+    final share = knob.value;
+    if (share <= 0) return false;
+    final uid = SharedPreferencesUtil().uid;
+    if (uid.isEmpty) return false;
+    final digest = sha256.convert(utf8.encode('${knob.wireName}:$uid')).bytes;
+    return ((digest[0] << 16) + (digest[1] << 8) + digest[2]) % 100 < share;
+  }
 
   /// The accepted values in [payload]; knobs it leaves out, or sets wrongly, are absent.
   /// No payload at all is the normal case and is not a fault. Unknown keys are ignored: a newer
@@ -184,7 +206,13 @@ abstract final class RetentionTuning {
   static String? _owner;
   static bool _consent = true;
   static String? _raw;
+
+  /// The account [changes] last spoke for.
+  static String? _toldFor;
   static bool _started = false;
+
+  /// Moves when a fresh answer from the store changed something, for a screen that must follow it while open.
+  static final ValueNotifier<int> changes = ValueNotifier(0);
 
   static int value(RetentionKnob knob) {
     final uid = SharedPreferencesUtil().uid;
@@ -231,13 +259,19 @@ abstract final class RetentionTuning {
     if (_values == null || _owner != uid || _consent != AnalyticsManager.trackingEnabled) {
       _restore(uid, AnalyticsManager.trackingEnabled);
     }
+    // The app on screen may still be drawn with the previous account's answer.
+    final otherAccount = _toldFor != uid;
+    _toldFor = uid;
     String? raw;
     try {
       raw = payload == null ? null : jsonEncode(payload);
     } catch (_) {
       raw = '';
     }
-    if (raw == _raw) return;
+    if (raw == _raw) {
+      if (otherAccount) changes.value++;
+      return;
+    }
     final fits = raw == null || (raw.isNotEmpty && raw.length <= maxPayloadChars);
     final parsed = fits ? parse(payload) : _refused;
     _values = parsed.values;
@@ -251,6 +285,7 @@ abstract final class RetentionTuning {
             ? prefs.remove(cacheKey)
             : prefs.saveString(cacheKey, jsonEncode({'o': _digest(uid), 'p': payload})))
         .catchError((Object _) => false));
+    changes.value++;
   }
 
   /// Follows the flag store for the app's lifetime: one read when an account's analytics identity
@@ -265,10 +300,11 @@ abstract final class RetentionTuning {
   }
 
   static void _onIdentity() {
-    if (AnalyticsManager.settledIdentity.value == null) return;
-    // A successful reload notifies featureFlagRefreshes, which reads the payload.
-    unawaited(AnalyticsManager().reloadFeatureFlags().catchError((Object _) => false));
+    if (AnalyticsManager.settledIdentity.value != null) unawaited(refresh());
   }
+
+  /// Asks the store again. A successful reload notifies featureFlagRefreshes, which reads the payload.
+  static Future<void> refresh() => AnalyticsManager().reloadFeatureFlags().catchError((Object _) => false);
 
   // The key is spelled out, not read from [flag], so the flag registry check finds this read.
   static Future<Object?> _storePayload() => AnalyticsManager().getFeatureFlagPayload('mobile-retention-tuning');
@@ -297,6 +333,7 @@ abstract final class RetentionTuning {
     _lists = const {};
     _owner = null;
     _raw = null;
+    _toldFor = null;
     _consent = true;
   }
 }

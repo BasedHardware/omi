@@ -16,6 +16,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -28,6 +29,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_speakers.dart';
+import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/conversations_v3.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/episode.dart';
@@ -271,6 +273,9 @@ class _WalService implements IWalService {
 /// The phone's own recogniser with scripted lines.
 class _HeardOnPhone extends ChangeNotifier implements LivePreviewController {
   @override
+  bool get vendorFallbackActive => false;
+
+  @override
   final List<LivePreviewLine> lines = [];
 
   void say(String id, String text, DateTime startedAt) {
@@ -430,7 +435,8 @@ ServerConversation _conversation(String id, DateTime start, String title,
       createdAt: start,
       startedAt: start,
       finishedAt: v3?.tileState == ConversationTileState.live ? lastSpeech : start.add(length),
-      structured: Structured(title, 'Overview of $title.', emoji: '💬', category: 'work'),
+      structured: Structured(title, v3?.tileState == ConversationTileState.live ? '' : 'Overview of $title.',
+          emoji: '💬', category: 'work'),
       transcriptSegments: segments,
       v3: v3,
     );
@@ -501,6 +507,8 @@ class _Home {
 
   /// False once the conversation in progress has closed.
   bool liveOpen = true;
+  bool liveOffline = false;
+  String liveOverview = '';
   String liveId = 'live-1';
 
   /// The server's title for the conversation in progress; empty until the server names it.
@@ -564,11 +572,12 @@ class _Home {
     cached: remembered ? 'owner-1:${v3 ? 1 : 0}' : '',
     fetchLive: () async {
       liveReads++;
+      if (liveOffline) return const ApiFailure(ApiProblem(ApiProblemKind.transport));
       return ApiSuccess(
         ConversationsLiveRead(
           v3: v3,
           conversation: v3 && liveOpen
-              ? _conversation(
+              ? (_conversation(
                   liveId, liveStart, liveTitle,
                   // The server's finished_at for an open window is its last speech: 11 minutes in.
                   lastSpeech: _now.subtract(const Duration(minutes: 9)),
@@ -579,7 +588,7 @@ class _Home {
                     homeHidden: liveHidden,
                     recordingIds: liveRecordingIds,
                   ),
-                )
+                )..structured.overview = liveOverview)
               : null,
         ),
       );
@@ -624,6 +633,9 @@ class _Home {
 
 /// The first page of a cold-start Home: held until released, then answered with [answer].
 class _PageGate {
+  _PageGate({this.api});
+
+  final ConversationApi? api;
   Completer<void>? held;
   ({List<ServerConversation> items, bool ok}) answer = (items: <ServerConversation>[], ok: true);
   int reads = 0;
@@ -746,6 +758,7 @@ class _Conversations extends ConversationProvider {
         super(
           isSignedIn: () => gate != null,
           conversationListFetcher: gate?.read,
+          conversationApi: gate?.api,
           conversationCacheLoader: cache,
           dailySummariesChecker: () async => false,
         ) {
@@ -785,7 +798,18 @@ class _Conversations extends ConversationProvider {
   Future<void> refreshRecentConversations(DateTime since) async {
     listReads++;
     recentSince = since;
+    if (!listAnswers) return;
+    _answeredAt = clock.now();
+    notifyListeners();
   }
+
+  /// False while the list read is still under way, skipped or failing.
+  bool listAnswers = true;
+  DateTime? _answeredAt;
+
+  @override
+  bool listAnsweredFor(ServerConversation row, {required DateTime since}) =>
+      _answeredAt != null && !_answeredAt!.isBefore(since);
 }
 
 List<String> _rowIds(WidgetTester tester) =>
@@ -921,16 +945,55 @@ void main() {
     await _dispose(tester, home);
   });
 
-  testWidgets('v3: one flat list, the conversation in progress on top, tiles show the pipeline', (tester) async {
+  testWidgets('the phone microphone shows its own live title only when the server names its recording', (tester) async {
+    final home = await _pumpHome(tester, v3: true, prepare: (h) {
+      h.capture.source = 'phone';
+      h.liveRecordingIds = ['capture-1'];
+      h.liveTitle = '';
+    });
+    expect(_placeholder, findsOneWidget);
+    home.liveTitle = 'Party plans';
+    await home.conversationsV3.refresh();
+    await tester.pump();
+    expect(find.text('Party plans'), findsOneWidget);
+    expect(_placeholder, findsNothing);
+    home.liveTitle = 'My birthday list';
+    await home.conversationsV3.refresh();
+    await tester.pump();
+    expect(find.text('Party plans'), findsNothing);
+    expect(find.text('My birthday list'), findsOneWidget);
+    await _dispose(tester, home);
+  });
+
+  testWidgets('Today shows one heading, then the phone alert, live conversation and saved conversations',
+      (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true, size: const Size(390, 844), recordings: [
+        _saved('failed', _now.subtract(const Duration(hours: 2)), 62, LocalRecordingState.failed),
+      ]);
+      final today =
+          find.byWidgetPredicate((widget) => widget is DateListItem && widget.date == DateUtils.dateOnly(_now));
+      expect(today, findsOneWidget);
+      final alert = tester.getRect(find.byKey(const ValueKey('phone_only_alert_card')));
+      final live = tester.getRect(find.byKey(const ValueKey('live-1')));
+      final saved = tester.getRect(find.byKey(const ValueKey('c-call')));
+      expect(tester.getRect(today).bottom, lessThanOrEqualTo(alert.top));
+      expect(alert.bottom, lessThanOrEqualTo(live.top));
+      expect(live.bottom, lessThanOrEqualTo(saved.top));
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('v3: the live conversation leads an unprompted list, tiles show the pipeline', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final home = await _pumpHome(tester, v3: true);
       final heading = tester.getRect(find.byType(DateListItem).first);
       final live = tester.getRect(find.byKey(const ValueKey('live-1')));
       final prompt = tester.getRect(find.byKey(const ValueKey('today_prompt')));
       final firstSaved = tester.getRect(find.byKey(const ValueKey('c-call')));
-      expect(heading.bottom, lessThanOrEqualTo(live.top));
-      expect(live.bottom, lessThanOrEqualTo(prompt.top));
-      expect(prompt.bottom, lessThanOrEqualTo(firstSaved.top));
+      expect(heading.bottom, lessThanOrEqualTo(prompt.top));
+      expect(prompt.bottom, lessThanOrEqualTo(live.top));
+      expect(live.bottom, lessThanOrEqualTo(firstSaved.top));
       expect(home.conversationsV3.v3, isTrue);
       expect(home.liveReads, greaterThanOrEqualTo(1));
 
@@ -951,15 +1014,14 @@ void main() {
 
       expect(home.episodeCalls, 0, reason: 'a v3 account makes no episode calls');
 
-      // The current window keeps counting while the last line remains visible.
+      // A named window keeps counting until it has a current gist.
       final length = tester.widget<Text>(find.byKey(const Key('conversation_row_live_length')));
-      expect(length.data, startsWith('20m 0s · Priya'));
+      expect(length.data, 'Listening · 20m 0s');
       final previousClock = LiveRunningLength.now;
       addTearDown(() => LiveRunningLength.now = previousClock);
       LiveRunningLength.now = () => _now.add(const Duration(minutes: 3));
       await tester.pump(const Duration(minutes: 3));
-      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data,
-          startsWith('23m 0s · Priya'));
+      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data, 'Listening · 23m 0s');
 
       // Home stays uncluttered: End lives on the live conversation's detail page, not on its row.
       expect(find.byKey(const Key('live_conversation_end')), findsNothing);
@@ -1007,6 +1069,7 @@ void main() {
       await home.conversationsV3.refresh();
       await tester.pump();
       await tester.pump();
+      await tester.pump(); // The closed card stays until the list has answered.
       return home;
     }
 
@@ -1425,6 +1488,7 @@ void main() {
       await home.conversationsV3.refresh();
       await tester.pump();
       await tester.pump();
+      await tester.pump(); // The closed card stays until the list has answered.
       final sample = find.byKey(const ValueKey('home_sample_conversation_row'));
       expect(_placeholder, findsOneWidget);
       expect(sample, findsOneWidget);
@@ -1450,6 +1514,7 @@ void main() {
       await home.conversationsV3.refresh();
       await tester.pump();
       await tester.pump();
+      await tester.pump(); // The closed card stays until the list has answered.
       return home;
     }
 
@@ -1499,6 +1564,7 @@ void main() {
       await home.conversationsV3.refresh();
       await tester.pump();
       await tester.pump();
+      await tester.pump(); // The closed card stays until the list has answered.
       return home;
     }
 
@@ -2331,26 +2397,145 @@ void main() {
     });
   });
 
-  testWidgets('title_at_end: a live conversation the server named still reads Listening, on Home and on its page',
+  testWidgets('only fresh speech from the matching capture hides a live gist before the next poll', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final preview = _HeardOnPhone();
+      addTearDown(preview.dispose);
+      final home = await _pumpHome(tester, v3: true, prepare: (h) {
+        h.capture.heardOnPhone = preview;
+      });
+      final live = home.conversationsV3.live!;
+      live.structured.overview = 'Confirm the speaker list';
+      home.capture.ping();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Confirm the speaker list'), findsOneWidget);
+      preview.say('new', 'One more thing', _now);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Confirm the speaker list'), findsOneWidget, reason: 'another device');
+      home.capture.verifiedLiveServerRecordingId = 'rec-1';
+      home.capture.ping();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Launch checklist'), findsOneWidget);
+      expect(find.text('Listening · 20m 0s'), findsOneWidget);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('an old gist stays hidden while live reads fail after new speech', (tester) async {
+    var now = _now;
+    await withClock(Clock(() => now), () async {
+      final preview = _HeardOnPhone();
+      addTearDown(preview.dispose);
+      final home = await _pumpHome(tester, v3: true, prepare: (h) {
+        h.capture.heardOnPhone = preview;
+        h.capture.verifiedLiveServerRecordingId = 'rec-1';
+        h.liveOverview = 'Confirm the speaker list';
+      });
+      expect(find.text('Confirm the speaker list'), findsOneWidget);
+      home.liveOffline = true;
+      preview.say('new', 'One more thing', _now.add(const Duration(seconds: 5)));
+      now = _now.add(const Duration(minutes: 3));
+      await home.conversationsV3.refresh();
+      home.capture.ping();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Confirm the speaker list'), findsNothing);
+      expect(find.text('Listening · 23m 0s'), findsOneWidget);
+      home.liveOffline = false;
+      await home.conversationsV3.refresh();
+      home.capture.ping();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Confirm the speaker list'), findsOneWidget);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('a pendant that keeps listening gets a new row above the conversation that just closed', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true);
+      final closed = find.byKey(const ValueKey('live-1'));
+      home.liveOpen = false;
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      expect(_placeholder, findsOneWidget);
+      expect(find.descendant(of: closed, matching: find.text('Launch checklist')), findsOneWidget);
+      expect(find.descendant(of: closed, matching: find.text('Writing summary…')), findsOneWidget);
+      expect(tester.getTopLeft(closed).dy, greaterThanOrEqualTo(tester.getBottomLeft(_placeholder).dy));
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('a closed card stays until a list read has answered, also when a new recording has started',
       (tester) async {
-    ReliabilityExperiments.overrideForTesting({'title_at_end'});
-    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true);
+      home.conversations.listAnswers = false;
+      final closed = find.byKey(const ValueKey('live-1'));
+      final writing = find.descendant(of: closed, matching: find.text('Writing summary…'));
+      home
+        ..liveId = 'live-2'
+        ..liveTitle = 'Garden plans';
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Garden plans'), findsOneWidget);
+      expect(writing, findsOneWidget, reason: 'the list read was skipped');
+
+      final reads = home.conversations.listReads;
+      home.conversationsV3.tick();
+      await tester.pump();
+      expect(home.conversations.listReads, greaterThan(reads), reason: 'the tick asks again');
+      expect(writing, findsOneWidget);
+
+      home.conversations.listAnswers = true;
+      home.conversationsV3.tick();
+      await tester.pump();
+      await tester.pump();
+      expect(closed, findsNothing);
+      expect(find.text('Garden plans'), findsOneWidget);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('finishing the next recording does not take away a closed card', (tester) async {
+    var now = _now;
+    await withClock(Clock(() => now), () async {
+      final home = await _pumpHome(tester, v3: true);
+      home.conversations.listAnswers = false;
+      home
+        ..liveId = 'live-2'
+        ..liveTitle = 'Garden plans';
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump();
+      now = now.add(const Duration(minutes: 1));
+      home.conversationsV3
+          .startManualFinish(_conversation('ending', now, ''), 'rec-next', liveConversationId: 'live-2');
+      home.liveOpen = false;
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump();
+      expect(home.conversationsV3.finishRow, isNotNull);
+      expect(find.descendant(of: find.byKey(const ValueKey('live-1')), matching: find.text('Writing summary…')),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('live-2')), findsNothing, reason: 'the finish row stands for it');
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('a live title stays visible on Home and detail', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final home = await _pumpHome(tester, v3: true);
       expect(home.liveTitle, 'Launch checklist');
 
       final live = find.byKey(const ValueKey('live-1'));
-      expect(find.descendant(of: live, matching: find.text('Listening')), findsOneWidget);
-      expect(find.text('Launch checklist'), findsNothing);
-      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data,
-          startsWith('20m 0s · Priya'));
+      expect(find.descendant(of: live, matching: find.text('Launch checklist')), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data, 'Listening · 20m 0s');
 
       await tester.tap(live);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
-      // What the page draws as the title; the name stays in the (invisible) edit field for an edit.
-      expect(tester.widget<Text>(find.byKey(const Key('conversation_title_at_rest'))).data, 'Listening');
+      expect(tester.widget<Text>(find.byKey(const Key('conversation_title_at_rest'))).data, 'Launch checklist');
       await _dispose(tester, home);
     });
   });
@@ -2645,6 +2830,86 @@ void main() {
         await pumpWith(tester, (device) => device.paired = BtDevice.empty());
         expect(find.text(prompt), findsNothing);
       });
+    });
+  });
+
+  testWidgets('scrolling loads older conversations again after an empty date was opened and closed', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      List<ServerConversation> rows(int from, int to) => [
+            for (var i = from; i < to; i++)
+              _conversation('p$i', _now.subtract(Duration(hours: 2 + i)), 'Row $i', v3: _done),
+          ];
+      final page = _PageGate()..answer = (items: rows(0, 50), ok: true);
+      var older = 0;
+      final home = await _pumpHome(tester, v3: true, page: page, size: const Size(393, 852), prepare: (home) {
+        home.conversations.conversationPageFetcherOverride = () async {
+          older++;
+          return (items: rows(50, 100), ok: true, truncated: false);
+        };
+      });
+      Future<void> toTheEnd() async {
+        final position = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+        position.jumpTo(position.maxScrollExtent - 900);
+        await settleDetailTab(tester);
+      }
+
+      await toTheEnd();
+      expect(older, 1);
+
+      page.answer = (items: <ServerConversation>[], ok: true);
+      await home.conversations.filterConversationsByDateRange(DateTime(2020), null);
+      await settleDetailTab(tester);
+      page.answer = (items: rows(0, 50), ok: true);
+      await home.conversations.clearDateFilter();
+      await settleDetailTab(tester);
+      expect(home.conversations.conversationServerOffset, 50);
+
+      await toTheEnd();
+      expect(older, 2);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('scrolling loads older conversations after the server stops paging by index', (tester) async {
+    // Virtual time does not reach the isolate that parses a longer page.
+    final parseBytes = conversationListBackgroundParseBytes;
+    conversationListBackgroundParseBytes = 1 << 30;
+    addTearDown(() => conversationListBackgroundParseBytes = parseBytes);
+    await withClock(Clock.fixed(_now), () async {
+      final cursors = <String?>[];
+      var mode = 'indexed';
+      http.Response page(int from, String cursor) => http.Response(
+              jsonEncode([
+                for (var i = from; i < from + 50; i++)
+                  _conversation('p$i', _now.subtract(Duration(hours: 2 + i)), 'Row $i', v3: _done).toJson(),
+              ]),
+              200,
+              headers: {
+                'content-type': 'application/json; charset=utf-8',
+                'x-omi-conversation-page-size': '50',
+                'x-omi-has-more': '${cursor != 'legacy-100'}',
+                'x-omi-next-cursor': cursor,
+                'x-omi-home-page-mode': mode,
+              });
+      final gate = _PageGate(
+          api: ConversationApi(
+              baseUrl: 'http://127.0.0.1:1/',
+              send: (request) async {
+                final cursor = Uri.parse(request.url).queryParameters['cursor'];
+                cursors.add(cursor);
+                return cursor == null ? page(0, '$mode-50') : page(50, '$mode-100');
+              }));
+      final home = await _pumpHome(tester, v3: true, page: gate, size: const Size(393, 852));
+      expect(cursors, [null]);
+
+      mode = 'legacy';
+      final position = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+      position.jumpTo(position.maxScrollExtent - 900);
+      await settleDetailTab(tester);
+
+      expect(cursors, [null, 'indexed-50', null, 'legacy-50']);
+      expect(home.conversations.conversations.map((c) => c.id), contains('p99'));
+      await _dispose(tester, home);
     });
   });
 
@@ -3961,6 +4226,34 @@ void main() {
       });
     }
 
+    for (final brightness in Brightness.values) {
+      testWidgets('an End turns the Listening row into Finishing (${brightness.name})', (tester) async {
+        await withClock(Clock.fixed(_now), () async {
+          debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+          final palette = OmiColors.active;
+          addTearDown(() => OmiColors.active = palette);
+          OmiColors.active = OmiColors.forBrightness(brightness);
+          final home = await _pumpHome(tester,
+              v3: true,
+              boundary: boundary,
+              theme: theme(brightness),
+              size: const Size(393, 852),
+              prepare: (home) => home.liveTitle = '');
+          expect(find.byKey(const Key('home_finishing')), findsNothing);
+          expect(find.textContaining('Listening'), findsWidgets);
+          await shoot(tester, 'home-after-live-activity-end-before-${brightness.name}');
+          home.conversationsV3.startManualFinish(OptimisticProcessingPlaceholder.conversation(), 'live-1',
+              captureId: home.capture.activeRecordingId);
+          await tester.pump();
+          expect(find.byKey(const Key('home_finishing')), findsOneWidget);
+          expect(find.textContaining('Listening'), findsNothing);
+          await shoot(tester, 'home-after-live-activity-end-after-${brightness.name}');
+          await _dispose(tester, home);
+          debugDefaultTargetPlatformOverride = null;
+        });
+      });
+    }
+
     testWidgets('the Activity log holds the failed conversation and recordings on this phone', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         final home = await pumpGallery(tester, Brightness.dark, size: const Size(393, 852));
@@ -4305,6 +4598,8 @@ void main() {
                 locked('locked', lockedAt),
               ]
               ..groupConversationsByDate());
+        expect(find.byWidgetPredicate((widget) => widget is DateListItem && widget.date == DateUtils.dateOnly(_now)),
+            findsOneWidget);
         value = tester.widget<HomePromptSlot>(find.byType(HomePromptSlot)).lockedToday;
         await _dispose(tester, home);
       });

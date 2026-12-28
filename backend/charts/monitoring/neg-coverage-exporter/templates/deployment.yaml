@@ -4,6 +4,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: neg-coverage-exporter{{ $suffix }}
   labels:
     app.kubernetes.io/name: neg-coverage-exporter
@@ -16,6 +20,10 @@ spec:
       app.kubernetes.io/instance: prod-omi-neg-coverage-exporter{{ $suffix }}
   template:
     metadata:
+      {{- with $.Values.chartSourceCommit }}
+      annotations:
+        omi.ai/chart-source-commit: {{ . | quote }}
+      {{- end }}
       labels:
         app.kubernetes.io/name: neg-coverage-exporter
         app.kubernetes.io/instance: prod-omi-neg-coverage-exporter{{ $suffix }}

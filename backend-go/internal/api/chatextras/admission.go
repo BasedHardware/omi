@@ -13,7 +13,8 @@ import (
 // Budget is an authoritative billing snapshot for one surface and platform.
 // Nil Limit is unlimited. A configured shared budget takes precedence over BYOK.
 type Budget struct {
-	Plan, Name, Unit                   string
+	WebEnabled                         bool
+	UsagePlan, Plan, Name, Unit        string
 	ResetAt                            int64
 	ChatAtCap                          map[string]any
 	FundedExhausted, RealtimeExhausted bool
@@ -31,6 +32,9 @@ type Billing interface {
 func (p Ports) budget(ctx context.Context, c apix.Call, surface, platform string) (Budget, apix.Output) {
 	b, err := p.Billing.Snapshot(ctx, c, surface, platform)
 	if err != nil {
+		if surface == "desktop_realtime_turn" {
+			return b, apix.Output{Status: 500, Reason: reasonDependency, Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+		}
 		b.Denial = "authorization_unavailable"
 	}
 	if b.Denial != "" {
@@ -50,7 +54,7 @@ func (p Ports) budget(ctx context.Context, c apix.Call, surface, platform string
 			return b, p.exhausted("chat_agent")
 		}
 		if atLimit && !b.Overage {
-			return b, detail(402, object{"error": "quota_exceeded", "plan": b.Name, "plan_type": b.Plan, "unit": b.Unit, "used": math.RoundToEven(b.Used*10000) / 10000, "limit": *b.Limit, "reset_at": b.ResetAt})
+			return b, detail(402, object{"error": "quota_exceeded", "plan": b.Name, "plan_type": b.Plan, "unit": b.Unit, "used": apix.Float(math.RoundToEven(b.Used*10000) / 10000), "limit": apix.Float(*b.Limit), "reset_at": b.ResetAt})
 		}
 	}
 	if surface == "desktop_chat_realtime" && b.RealtimeExhausted {

@@ -21,7 +21,7 @@ class Disclosure:
     incomplete: bool = False
 
 
-def _instant(value):
+def instant(value):
     if isinstance(value, str):
         value = datetime.fromisoformat(value.replace('Z', '+00:00'))
     if not isinstance(value, datetime):
@@ -72,8 +72,11 @@ def recorded_no_speech(row: Mapping[str, Any]) -> bool:
     )
 
 
-def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False) -> Disclosure:
-    """Only for output. Never feed a reduced recording back into a writer or projection."""
+def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, strict: bool = False) -> Disclosure:
+    """Only for output. Never feed a reduced recording back into a writer or projection.
+
+    ``strict`` raises a failed read instead of hiding the row.
+    """
     if not row or row.get('deleted') or row.get('v3_audio_erased') or is_pre_pairing_quarantined(row):
         return Disclosure(None)
     spans = row.get('deleted_spans', [])
@@ -95,6 +98,8 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False) -> 
             try:
                 deleted = conversation_tombstones.is_deleted(uid, cid)
             except (GoogleAPICallError, RetryError, TimeoutError):
+                if strict:
+                    raise
                 return Disclosure(None, True)
             if deleted:
                 return Disclosure(None, True)
@@ -112,10 +117,10 @@ def project_intervals(row: dict[str, Any], spans: object, *, claims: list[dict[s
     if not isinstance(spans, list) or not isinstance(row.get('transcript_segments'), list):
         return Disclosure(None, True)
     try:
-        origin = _instant(row.get('started_at') or row.get('recorded_start'))
+        origin = instant(row.get('started_at') or row.get('recorded_start'))
 
         def bounds(interval):
-            return tuple((_instant(interval[key]) - origin).total_seconds() for key in ('start', 'end'))
+            return tuple((instant(interval[key]) - origin).total_seconds() for key in ('start', 'end'))
 
         active = [bounds(c) for c in claims] if claims is not None else []
         removed = [bounds(s) for s in spans]
