@@ -5937,7 +5937,11 @@ for _entry in (
     DriverEntry(
         'database.merged_sources.listed_by_a_living',
         base={'uid': UID, 'source': 'conv-1', 'besides': 'conv-2'},
-        domains={'tx': [None, ref_transaction()], 'lists': [merged_sources.LISTS, merged_sources.NAMES]},
+        domains={
+            'tx': [None, ref_transaction()],
+            'lists': [merged_sources.LISTS, merged_sources.NAMES],
+            'into': [None, 'conv-3'],
+        },
     ),
     DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',
