@@ -68,12 +68,11 @@ void main() {
       expect(opened, 1);
     });
 
-    testWidgets('with an Omi pendant it teaches the press and starts ChatGPT; the X closes it for good',
-        (tester) async {
+    testWidgets('when a press asks, it says so and starts ChatGPT; the X closes it for good', (tester) async {
       final gate = AgentCardGate(hasAnyConnection: () async => false);
       await tester.pumpWidget(ChangeNotifierProvider<IntegrationProvider>.value(
         value: unconnectedApps(),
-        child: _host(HomeAgentCard(fallback: fallback, gate: gate, hasConversation: true, ownsPendant: true)),
+        child: _host(HomeAgentCard(fallback: fallback, gate: gate, hasConversation: true, pressAsks: true)),
       ));
       await tester.pumpAndSettle();
       expect(find.text('Connect once, then press and talk'), findsOneWidget);
@@ -97,7 +96,7 @@ void main() {
         fallback: fallback,
         gate: AgentCardGate(hasAnyConnection: () async => false),
         hasConversation: true,
-        ownsPendant: true,
+        pressAsks: true,
         title: 'From the rule',
       )));
       await tester.pumpAndSettle();

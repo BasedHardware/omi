@@ -29,9 +29,9 @@ moving the other cards. A failed or late read shows the fallback until the next 
 Without a remembered pendant the rules are not read and the agent row keeps its ordinary schedule.
 That includes an account an earlier build held in the agent control arm.
 
-**Agent card text (December 2026).** For an account with an Omi pendant the agent card says "Press your Omi, ask ChatGPT",
-shows ChatGPT's logo and opens Integrations with ChatGPT's setup started. Its X closes it for good. An account without
-a pendant, or a rule with its own title, keeps the plain card that opens Integrations.
+**Agent card text (December 2026).** For an account whose pendant asks on one press (a consumer Omi, button actions on, the question not moved to the double press) the agent card says "Press your Omi, ask ChatGPT",
+shows ChatGPT's logo and opens Integrations with ChatGPT's setup started. Its X closes it for good. Any other
+account, or a rule with its own title, keeps the plain card that opens Integrations.
 
 ## Changing a card from the server
 

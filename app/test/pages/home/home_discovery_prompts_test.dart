@@ -412,6 +412,29 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  _testHome('the press is offered only where one press asks', (tester) async {
+    Future<void> expectPress(bool shown) async {
+      await mount(tester);
+      expect(find.text('Press your Omi, ask ChatGPT'), shown ? findsOneWidget : findsNothing);
+      expect(find.text('Connect Omi to your AI agents'), shown ? findsNothing : findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+
+    await seed(elapsed: 1, agentEligible: true);
+    AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
+    addTearDown(AgentCardGate.resetInstance);
+    final prefs = SharedPreferencesUtil();
+    await expectPress(true);
+    await prefs.saveBool('omiButtonActionsEnabled', false);
+    await expectPress(false);
+    await prefs.saveBool('omiButtonActionsEnabled', true);
+    await prefs.saveDoubleTapAction(3);
+    await expectPress(false);
+    await prefs.saveDoubleTapAction(0);
+    await prefs.btDeviceSet(sampleRenderPendant.copyWith(modelNumber: 'Omi DevKit 2'));
+    await expectPress(false);
+  });
+
   _testHome('the rules are kill switches: unread shows the fallback, off restores the previous Home', (tester) async {
     await seed(elapsed: 2, agentEligible: true);
     AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));

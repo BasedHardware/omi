@@ -1,7 +1,7 @@
 // Home's card that offers Connect an Agent. It replaces the full-screen page that opened once a day
 // after onboarding: it waits in Home's prompt slot, after every more urgent prompt, until the person
 // connects something or closes it. Dismissing points at the Settings gear, where Connect an Agent
-// stays. A person with an Omi pendant is told what one press can do, and the card starts ChatGPT.
+// stays. A person whose pendant asks on one press is told so, and the card starts ChatGPT.
 
 import 'dart:async';
 
@@ -34,7 +34,7 @@ class HomeAgentCard extends StatefulWidget {
     this.choose,
     this.title,
     this.subtitle,
-    this.ownsPendant = false,
+    this.pressAsks = false,
   });
 
   /// What the slot shows when the card does not.
@@ -45,8 +45,8 @@ class HomeAgentCard extends StatefulWidget {
   final String? title;
   final String? subtitle;
 
-  /// Whether the account has an Omi pendant, whose button can reach a connected agent.
-  final bool ownsPendant;
+  /// Whether one press of the person's pendant asks a question, which a connected agent then gets.
+  final bool pressAsks;
 
   /// Test seam; defaults to [AgentCardGate.instance].
   final AgentCardGate? gate;
@@ -73,7 +73,7 @@ class _HomeAgentCardState extends State<HomeAgentCard> {
   AgentCardGate get _gate => widget.gate ?? AgentCardGate.instance;
 
   /// A rule's own title may be about anything, so it keeps the plain card.
-  bool get _teachesPress => widget.ownsPendant && widget.title == null;
+  bool get _teachesPress => widget.pressAsks && widget.title == null;
 
   Future<void> _open() async {
     const TypedEvents().emit(const HomeAgentCardTapped());
