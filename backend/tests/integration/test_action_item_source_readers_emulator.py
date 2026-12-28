@@ -42,11 +42,12 @@ def test_pending_sync(person, monkeypatch, bucket, sources, visible):
     client, user, _ = person
     add(user, sources, **SYNC[bucket])
     assert [row['id'] for row in client.get('/v1/action-items/pending-sync').json()[bucket]] == ['task']
+    if sources:
+        with monkeypatch.context() as broken:
+            unavailable(broken)
+            assert client.get('/v1/action-items/pending-sync').status_code == 503
     remove(user, 'a')
     assert len(client.get('/v1/action-items/pending-sync').json()[bucket]) == visible
-    if sources:
-        unavailable(monkeypatch)
-        assert client.get('/v1/action-items/pending-sync').status_code == 503
 
 
 @CASES
