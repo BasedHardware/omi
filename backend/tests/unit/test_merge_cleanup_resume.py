@@ -18,7 +18,7 @@ JOB = {
     'conversation_ids': ['a', 'b'],
 }
 # What the delete of the merged card covers, and so the delete of its sources.
-COVERS = {'owes': conversation_tombstones.DeleteScope.WITH_MEMORIES}
+COVERS = {'owes': conversation_tombstones.DeleteScope.WITH_MEMORIES, 'follows': ()}
 
 
 @pytest.fixture(autouse=True)
@@ -129,7 +129,7 @@ def test_the_sources_of_a_deleted_merged_card_are_deleted_with_it(merged_card_de
 def test_under_a_legal_hold_the_sources_are_hidden_and_kept(merged_card_deleted):
     _rows, accept = merged_card_deleted
 
-    def held(_owner, _cid, legal_hold_deferred=False, owes=None):
+    def held(_owner, _cid, legal_hold_deferred=False, **_covers):
         if not legal_hold_deferred:
             raise LegalHoldActive('held')
 

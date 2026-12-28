@@ -360,7 +360,7 @@ def test_a_tap_takes_the_voice_samples_of_a_conversation_that_an_app_had_removed
     _delete_from(cascade, 'ios')
     # The row is gone, so a failed attempt would look finished to the next tap. The runner owes it instead.
     assert cascade.erased == erased and _erasure(plane, 'c1')
-    assert _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True}
+    assert _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True, 'delete_scope': 'everything'}
     _delete_from(cascade, 'ios')
     _drain_erasures(plane, cascade)
     assert cascade.erased == [*erased, 'c1'] and not _erasure(plane, 'c1')

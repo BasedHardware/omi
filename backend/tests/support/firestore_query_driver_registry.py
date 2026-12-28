@@ -231,9 +231,9 @@ BODY_DIGEST = {
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.card_list_review.stage': '2cff4da938bd323080eaa0360b4c11d65e53e5bf38ceffda9cd2cfdf3b35c776',
     'database.card_list_review.resume': '54e0689ce4b81a408d6fa6fe85ec32ebedf3a10c7f09dbd9d1dac78f8406c242',
-    'database.merged_sources._claim_one': '5d7b83e996fd84ef51f24b0e36757d26fdc9d1971dd55d6dcdaf361758763aab',
+    'database.merged_sources._claim_one': 'c63ec0e7e36b4cdea26d9da0939991b1c2d095732d71eccd0626f62cf6a6dd96',
     'database.merged_sources.recheck': '60b2d16683b758836fa5b50c3f2f4047a5cdf8fc293bd242c3f9459d79959c66',
-    'database.merged_sources.claim': 'ed2e9b18aac894f7aa73d6b28b95677e779c372d5f6fbac40b174a1eed1c58f8',
+    'database.merged_sources.claim': 'f06d37186368b34b923ce20a9b2ae8b682e22121d934f4742eef4293e4dbca31',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
     'database.conversations_v3.commit_projection': '5701f56f3b34bc5948ea576236485bd391dfd39a51312d7e97c2e0aadf70e03d',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
@@ -5583,6 +5583,15 @@ def _seed_canonical_status_pairs(client, combo, trial):
     client.queue_results([])
     client.queue_results([])
     client.queue_results([client.snapshot(f'{overrides}/{ids[30]}', {'id': ids[30], 'suppression': 'hidden'})])
+
+
+_add(
+    DriverEntry(
+        'utils.memory.compatibility_reads.developer_status_snapshots',
+        base={'uid': UID, 'memory_ids': _WQ7_IDS},
+        neutrals={'budget': _BUDGET},
+    )
+)
 
 
 _add(

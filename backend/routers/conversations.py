@@ -3266,7 +3266,7 @@ def _delete_conversation_under_gate(
                 seen_open=seen_open,
                 voice_samples_too=voice_samples_too,
                 condition=condition,
-                owes=conversation_tombstones.DeleteScope.CONVERSATION,
+                owes=conversation_tombstones.DeleteScope('with_memories' if finish_inactive else 'conversation'),
             )
             delete_owner_prompt_embedding_cache(uid, conversation_id)
             source_ids = []
