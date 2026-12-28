@@ -1041,7 +1041,7 @@ def test_the_true_reason_is_written_only_on_a_unit_the_deletion_stopped(account,
     assert account.job(unit)['privacy_blocked_reason'] == 'conversation_deleted' and len(mirrored) == 1
 
 
-def test_a_vendor_unit_is_woken_only_when_the_deletion_closed_its_wake(account):
+def test_a_vendor_unit_is_woken_only_when_its_wake_is_gone_or_closed_for_privacy(account):
     done, gone, passed = (account.admit(at, vendor=True) for at in (3600.0, 7200.0, 10800.0))
     account.request()
     account.outbox.sweep(now=time.time())

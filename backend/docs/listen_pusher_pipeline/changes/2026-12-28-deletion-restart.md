@@ -10,6 +10,8 @@ the vendor units whose wake rows it had closed. The rules are in the
   already runs every five minutes, finishes a restart that a crash interrupted.
 - Restarted units keep their recorded time, join the age class of that time and are judged by the allowance as it is
   now. A vendor call that was under way when the fence ended a unit is settled by its own token first.
+- A vendor unit goes on whatever closed its wake row at the privacy fence, if every check passes now: the row does not
+  say what it was.
 - A unit stays closed when nothing says when it was recorded: neither a deletion by hand nor a second text can be
   ruled out for it. A row from before `capture_clock_reset` can prove its time by its anchor. Only a vendor call that
   its stage still waits for goes on without that.

@@ -5,7 +5,9 @@ While a deletion is pending, the privacy fence ends the owner's waiting units (`
 moves it again. Both kinds go on here. The sound and every other field of the unit are untouched: its words land at
 the time it was recorded.
 
-What goes on is only what the deletion itself stopped. A unit stays closed when
+What goes on is a unit that the deletion ended, and a vendor unit that nothing wakes any more: its row was closed at
+the privacy fence, or is gone. A closed row does not say which privacy check closed it, so such a unit goes on whatever
+did, if every check passes now. A unit stays closed when
 
 - the owner deleted its conversation or some of its time by hand, before or after, or that cannot be ruled out,
 - it has a result, or its sound is already in another recording or another unit of the same source and device,
@@ -214,7 +216,7 @@ class OwnerRestart:
         return None
 
     def _unit(self, mark: restarts.Mark, job: dict) -> str | None:
-        """Restart one unit, or say why not. None: the deletion did not stop it."""
+        """Restart one unit, or say why not. None: it is not one of the stopped ones."""
         try:
             return self._judge(mark, job)
         except (LegalHold, DeletedAgain):
@@ -264,7 +266,7 @@ class OwnerRestart:
         return self.owner or {}
 
     def _stopped(self, mark: restarts.Mark, job: dict, tx: Any = None) -> bool:
-        """Whether the taken-back deletion is what stopped this unit."""
+        """Whether the taken-back deletion ended this unit. A vendor unit: whether nothing wakes it any more."""
         if job.get('result') or job.get('audio_erased_at') or job.get('owner_cancelled_at'):
             return False
         if job.get('state') == CLOSED:

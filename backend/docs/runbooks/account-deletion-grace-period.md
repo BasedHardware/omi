@@ -78,6 +78,9 @@ its original's text (`database/record_recovery_gate.py`) names no reason and is 
   first pass. The reconciler finishes it and removes its stage's entry after a full pass that began two minutes or
   more after the restore. A pass is bounded to 45 seconds and saves its place in the entry. An account that used up a
   pass is due again behind the others, and one whose pass failed is due 15 minutes later.
+- A closed wake row does not say which privacy check closed it, and it is removed after 14 days. So the restart takes
+  every vendor unit of the account whose wake row is gone or was closed for privacy, also when something else closed it.
+  All checks below hold for it as they are now.
 - Each unit is read again and written in its own transaction behind the ordinary privacy fence, so its generation,
   its conversation and the account's state are checked at that moment. Fields other than its state, clocks, service
   class and allowance decision stay. Its words land at the time it was recorded.
