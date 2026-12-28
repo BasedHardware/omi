@@ -45,7 +45,14 @@ def rw(store):
     summaries.get_daily_summaries = lambda uid, limit, start_date: [
         r for r in sorted(store.recaps, key=lambda r: r['date'], reverse=True) if r['date'] >= start_date
     ][:limit]
-    with stub_modules({'database.conversations': conversations, 'database.daily_summaries': summaries}):
+    cards = ModuleType('utils.conversations.recap_cards')
+    cards.app_cards, cards.whole_ids = lambda _uid, rows: rows, None
+    fakes = {
+        'database.conversations': conversations,
+        'database.daily_summaries': summaries,
+        'utils.conversations.recap_cards': cards,
+    }
+    with stub_modules(fakes):
         yield load_module_fresh('utils.other.recap_window', 'utils/other/recap_window.py')
 
 

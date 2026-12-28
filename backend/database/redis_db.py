@@ -185,6 +185,12 @@ def delete_generic_cache(path: str) -> None:
     r.delete(_generic_cache_key(path))
 
 
+@try_catch_decorator
+def release_generic_cache(path: str, data: object) -> None:
+    """Delete the entry only while it still holds what the caller wrote."""
+    release_token_lock(_generic_cache_key(path), json.dumps(data, default=str))
+
+
 _PUBLISH_BETA_POINTER_CACHE = r.register_script("""
 local generation, pending = tonumber(ARGV[1]), cjson.decode(ARGV[2]).pending
 local newer = nil
@@ -1536,8 +1542,10 @@ def try_acquire_user_platform_write_lock(uid: str, platform: str, ttl: int = 600
         return True
 
 
-def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> None:
-    """Mark that user has updated personas (expires at the user's next midnight).
+def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> Optional[str]:
+    """Mark that user has updated personas (expires at the user's next midnight). Returns the mark.
+
+    None: there is one already, for example of a refresh that started at the same moment.
 
     A UTC expiry frees the gate mid-afternoon west of UTC, which hands the user a
     second persona regeneration inside one of their days.
@@ -1548,12 +1556,16 @@ def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> None:
     now = datetime.now(zone)
     tomorrow = datetime.combine(now.date() + timedelta(days=1), _time.min, tzinfo=zone)
     ttl = max(1, int((tomorrow - now).total_seconds()))
-    r.set(f'users:{uid}:persona_updated', '1', ex=ttl)
+    mark = uuid4().hex
+    return mark if r.set(f'users:{uid}:persona_updated', mark, ex=ttl, nx=True) else None
 
 
-def clear_persona_update_timestamp(uid: str) -> None:
-    """Let the next persona refresh run today."""
-    r.delete(f'users:{uid}:persona_updated')
+def clear_persona_update_timestamp(uid: str, mark: Optional[str] = None) -> None:
+    """Let the next persona refresh run today. With ``mark``, only while no other refresh has set its own."""
+    if mark is None:
+        r.delete(f'users:{uid}:persona_updated')
+    else:
+        release_token_lock(f'users:{uid}:persona_updated', mark)
 
 
 def can_update_persona(uid: str) -> bool:

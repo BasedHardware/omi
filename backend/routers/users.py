@@ -50,6 +50,7 @@ from routers.account_deletion import router as account_deletion_router
 from database.app_review_config import should_hide_subscription_ui
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.webhook_health import record_dev_webhook_success
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_scan import conversation_scan_budget, people_stats_scan
 from database.conversations import get_in_progress_conversation, get_conversation
 from database.redis_db import (
@@ -64,8 +65,8 @@ from database.redis_db import (
     set_user_preferred_app,
     clear_user_preferred_app,
     set_user_data_protection_level,
-    delete_generic_cache,
     get_generic_cache,
+    release_generic_cache,
     set_generic_cache,
     get_daily_summary_uid,
     store_daily_summary_to_uid,
@@ -104,6 +105,7 @@ from database.users import *
 from models.conversation import Conversation
 from models.geolocation import Geolocation, GeolocationInput, validated_geolocation_or_none
 from utils.conversations.factory import deserialize_conversation, deserialize_conversations
+from utils.conversations.outgoing import ask_again_if_unread
 from models.other import Person, CreatePerson
 from typing import Optional
 from datetime import datetime, time, timedelta
@@ -2076,10 +2078,9 @@ def test_daily_summary(
     conversations_data = conversations_db.get_conversations(
         uid, limit=recap_window.MAX_ROWS, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
     )
-    if conversations_data:
-        conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
+    conversations_data = [c for c in recap_window.as_shown(uid, conversations_data or []) if recap_window.may_read(c)]
 
-    if not conversations_data or len(conversations_data) == 0:
+    if not conversations_data:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
 
     conversations = deserialize_conversations(conversations_data)
@@ -2443,7 +2444,8 @@ def regenerate_daily_summary(
     # window was wide enough that two concurrent requests could both pass
     # the guard and double-bill the LLM. This isn't atomic SETNX, but the
     # eager set closes the practical race for accidental double-taps.
-    set_generic_cache(cooldown_key, {'at': datetime.utcnow().isoformat()}, ttl=_REGENERATE_COOLDOWN_SECONDS)
+    attempt = {'at': datetime.utcnow().isoformat(), 'attempt': uuid.uuid4().hex}
+    set_generic_cache(cooldown_key, attempt, ttl=_REGENERATE_COOLDOWN_SECONDS)
 
     # Resolve the user's local day boundaries the same way the scheduled job
     # does, so the regenerated payload uses the identical conversation set.
@@ -2465,35 +2467,45 @@ def regenerate_daily_summary(
         end_date_utc = datetime.combine(target_date, time.max).replace(tzinfo=pytz.utc)
 
     kept = recap_window.stored_fields(summary)
-    conversations_data = recap_window.recorded_rows(uid, summary)
-    if conversations_data is None:
-        conversations_data = conversations_db.get_conversations(
-            uid,
-            limit=recap_window.MAX_ROWS,
-            start_date=start_date_utc,
-            end_date=end_date_utc,
-            date_field='started_at',
-            complete=True,
-        )
-    else:
-        start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
+    try:
+        with ask_again_if_unread():
+            conversations_data = recap_window.recorded_rows(uid, summary)
+            if conversations_data is None:
+                conversations_data = conversations_db.get_conversations(
+                    uid,
+                    limit=recap_window.MAX_ROWS,
+                    start_date=start_date_utc,
+                    end_date=end_date_utc,
+                    date_field='started_at',
+                    complete=True,
+                )
+                conversations_data = recap_window.as_shown(uid, conversations_data or [])
+            else:
+                start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
+    except ConversationMarkersUnavailable:
+        release_generic_cache(cooldown_key, attempt)  # nothing was generated, so a retry need not wait
+        raise
     if conversations_data:
         conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
     if not conversations_data:
-        delete_generic_cache(cooldown_key)  # nothing was generated, so a retry need not wait
+        release_generic_cache(cooldown_key, attempt)  # nothing was generated, so a retry need not wait
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
 
     conversations = deserialize_conversations(conversations_data)
     conversations = bound_daily_summary_conversations(uid, date_str, conversations)
 
-    summary_data = generate_comprehensive_daily_summary(
-        uid,
-        conversations,
-        date_str,
-        start_date_utc,
-        end_date_utc,
-        memories_learned=_memories_learned_payload(uid, conversations, start_date_utc, end_date_utc),
-    )
+    try:
+        summary_data = generate_comprehensive_daily_summary(
+            uid,
+            conversations,
+            date_str,
+            start_date_utc,
+            end_date_utc,
+            memories_learned=_memories_learned_payload(uid, conversations, start_date_utc, end_date_utc),
+        )
+    except ConversationMarkersUnavailable:
+        release_generic_cache(cooldown_key, attempt)  # its tasks could not be read, and nothing was generated yet
+        raise
     # Preserve fields readers care about that the generator silently resets:
     # - visibility: sharing state shouldn't toggle off on regenerate
     # - created_at: generator stamps a fresh utcnow(), but UI sorts/displays

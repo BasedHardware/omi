@@ -286,7 +286,7 @@ from utils.conversations.task_export_age import conversation_ended_at, skip_old_
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import count_left_alone, drop_known
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
-from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
+from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items, keep_only
 from utils.conversations.action_item_identity import (
     cancel_replaced_reminders,
     follow_notes,
@@ -2558,7 +2558,7 @@ def _save_action_items(
 def _propose_action_items(uid: str, conversation: Conversation, people: Sequence[Person], *, retryable: bool) -> None:
     if known_deleted(uid, conversation.id):  # Before the model call; each proposal's write looks again after it.
         return
-    conversation.structured.action_items = filter_extracted_items(uid, conversation.structured.action_items)
+    keep_only(conversation, filter_extracted_items(uid, conversation.structured.action_items))
 
     try:
         wake_word_gate = conversation_capture.prepare_wake_word_capture_gate(uid, conversation, people)

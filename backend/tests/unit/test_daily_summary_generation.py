@@ -71,6 +71,7 @@ def _install_generation_fakes(monkeypatch, *, existing_by_date=None, tokens_unus
         lambda uid, date_str: existing_by_date.get(date_str),
     )
     monkeypatch.setattr(notif.conversations_db, 'get_conversations', lambda *a, **k: [{'is_locked': False, 'id': 'c1'}])
+    monkeypatch.setattr(notif.recap_window, 'app_cards', lambda _uid, rows: rows)
     monkeypatch.setattr(notif, 'deserialize_conversations', lambda items: [_FakeConvo() for _ in items])
 
     def _generate(uid, conversations, date_str, *a, **k):
