@@ -264,7 +264,21 @@ class OnDeviceRunner with WidgetsBindingObserver {
         if (generation != sync.sessionGeneration || _cancelled) return;
         if (wal.filePath != null) controller.completedRecordingNames.add(wal.filePath!);
         final saved = wal.onDeviceConversation!;
-        if (_published.contains(saved['id'])) continue;
+        final id = saved['id'];
+        if (id is String && _published.contains(id)) {
+          // A later member can change the summary origin. Incomplete legacy
+          // metadata needs the normal parser to infer it from the transcript.
+          final origin = saved['on_device_provenance'];
+          final known = controller.provenanceFor(id);
+          if (known != null &&
+              origin is Map &&
+              origin['engine'] is String &&
+              origin['engine'] == known.engine &&
+              origin['summary'] == known.summary.name &&
+              origin['reason'] == known.reason.name) {
+            continue;
+          }
+        }
         final row = ServerConversation.fromJson(saved);
         controller.recordProvenance(row.id, OnDeviceProvenance.fromConversation(row)!);
         if (_published.add(row.id)) publish(row);

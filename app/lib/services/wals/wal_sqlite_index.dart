@@ -303,7 +303,9 @@ WalSqliteRead walSqliteReadSync(String path, {required bool custody, int? warmTe
             final value = row[field];
             if (value is String) row[field] = strings[value] ??= value;
           }
-          if (text != null) {
+          // SQLite extracts and removes the first occurrence. If the key
+          // remains, Dart already decoded its last value (including null).
+          if (text != null && !row.containsKey('on_device_conversation')) {
             final owner = row['owner_uid'];
             Map<String, dynamic> decode() => _immutableJson(jsonDecode(text)) as Map<String, dynamic>;
             row['on_device_conversation'] = owner is String && owner.trim().isNotEmpty && owner != 'legacy'

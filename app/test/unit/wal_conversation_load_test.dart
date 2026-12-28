@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -72,6 +73,33 @@ void main() {
       expect(snapshot(), original);
     }
   });
+  test('retry-only save keeps the last conversation value like Dart JSON decoding', () {
+    final payload = snapshot().first;
+    final newer = {
+      'id': 'new',
+      'transcript_segments': [
+        {'text': 'later'}
+      ]
+    };
+    final raw = '${payload.substring(0, payload.length - 1)},"on_device_conversation":${jsonEncode(newer)}}';
+    final db = sqlite3.open(path);
+    db.execute('UPDATE wals SET payload_json=? WHERE timer_start=1', [raw]);
+    db.dispose();
+    final wal = load().first;
+    final before = wal.toJson();
+    wal.retryCount++;
+    final store = WalSqliteStore.open(path);
+    try {
+      store.applyDelta(
+          changed: [(row: wal.toJson(), original: before)], expectedGeneration: store.generation, rebased: false);
+    } finally {
+      store.dispose();
+    }
+    expect(jsonDecode(snapshot().first)['on_device_conversation'], newer);
+    expect(load().first.onDeviceConversation, newer);
+    expect(load().first.retryCount, wal.retryCount);
+  });
+
   test('both passes bound pages by decoded text even below the row cap', () {
     final store = WalSqliteStore.openReader(path);
     addTearDown(store.dispose);
