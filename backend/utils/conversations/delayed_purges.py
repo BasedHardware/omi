@@ -7,6 +7,8 @@ their reasons: docs/runbooks/conversation-purge-coalescing.md, "Delayed pass".
 import logging
 import random
 import statistics
+import threading
+import time
 from datetime import datetime, timedelta
 from typing import Any, Iterator
 
@@ -14,7 +16,7 @@ from config.conversation_purge_switches import delayed_max_running, delayed_star
 from database import conversation_batch_purge_jobs as jobs
 from database import delayed_purge_queue as queue
 from database.legal_holds import LegalHoldActive, LegalHoldAuthorityUnavailable, assert_account_deletion_permitted
-from database.privacy_check_metrics import observe_post_window_overdue
+from database.privacy_check_metrics import observe_post_window_future_starts, observe_post_window_overdue
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +31,24 @@ SLOW_READ_SECONDS = 0.5
 SLOW_STEP = timedelta(minutes=2)
 # Owners of whom nothing can start (a saved cursor waits for its retry) that one pass looks at.
 BLOCKED_OWNERS = 20
+
+
+_future_start_lock = threading.Lock()
+_next_future_start_check = 0.0
+
+
+def _measure_future_starts(now: datetime) -> None:
+    """At most 144 aggregate queries per day per replica, including failed attempts."""
+    global _next_future_start_check
+    with _future_start_lock:
+        tick = time.monotonic()
+        if tick < _next_future_start_check:
+            return
+        _next_future_start_check = tick + 600
+    try:
+        observe_post_window_future_starts(queue.future_start_count(now + timedelta(minutes=10)))
+    except Exception as error:  # noqa: BLE001 - a missing observation must never prevent dispatch
+        logger.warning('delayed erasure future start count unavailable error_type=%s', type(error).__name__)
 
 
 def deletes_are_waiting(first_pass: list[Any], erasures: list[Any], *, page: int, now: datetime) -> bool:
@@ -144,4 +164,5 @@ def choose(now: datetime, *, braked: bool) -> tuple[list[Any], dict[str, int]]:
             break
     if not unchecked:  # Otherwise the oldest may be one that nobody could check. The alert knows an age that got old.
         observe_post_window_overdue(overdue or 0.0)
+    _measure_future_starts(now)
     return chosen, {'delayed_running': running, 'delayed_braked': int(braked)}

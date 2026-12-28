@@ -57,46 +57,55 @@ type UnitDescriptor struct {
 
 type registry []UnitDescriptor
 
-// Cache approvals are scoped to a single unit and exact GET pattern.
-func registeredUnits() registry {
+func catalogDeclaration() apix.Unit {
 	catalog := appscatalog.Unit(appscatalog.Ports{})
 	catalog.Name = "appscatalog"
+	return catalog
+}
+
+// Cache approvals are scoped to a single unit and exact GET pattern.
+func registeredUnits() registry {
 	return registry{
-		// Sorted by unit name (TestRegistrySorted): a unit added on another branch lands on another line.
+		// Keep batch methods in this literal for the deletion gate test, sorted by unit name.
 		readUnit(userstail.AccountReadsDeclaration(), (*batch).accountReads),
 		mixed((*batch).actionItems),
-		readUnit(catalog, (*batch).catalog,
-			"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
-			"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}"),
+		full((*batch).appInstalls), full((*batch).appKeys),
+		full((*batch).appNotification),
+		readUnit(appscatalog.AuthorizeUnit(nil, appscatalog.FirebaseWeb{}, nil), (*batch).appOAuth),
+		full((*batch).appPersonas), full((*batch).appReauthorize),
+		full((*batch).appRemoval),
+		mixed((*batch).appSummary),
+		readUnit(appscatalog.TaskUnit(nil), (*batch).appTasks),
+		readUnit(catalogDeclaration(), (*batch).catalog, catalogCachePaths()...),
 		full((*batch).sessions),
-		full((*batch).createCandidate),
+		full((*batch).acceptCandidate), full((*batch).createCandidate),
 		mixed((*batch).chatData, "/v2/messages"),
 		mixed((*batch).chats, "/v2/desktop/messages", "/v2/desktop/messages/reconcile"),
+		reads((*batch).conversationEntities),
 		mixed((*batch).conversations),
-		full((*batch).convwrite),
+		mixed((*batch).convwrite),
 		readUnit(desktop.Declaration(), (*batch).desktop),
-		full((*batch).desktopChat),
-		full((*batch).desktopPublishers),
+		full((*batch).desktopChat), full((*batch).desktopPublishers),
 		readUnit(adminopstail.PromptsDeclaration(), (*batch).desktopPrompts),
 		full((*batch).desktopRealtime),
-		full((*batch).developerCards),
+		full((*batch).developerCards), full((*batch).developerGoals),
+		reads((*batch).developerKeys),
 		full((*batch).deviceDiagnostics),
 		full((*batch).dreamCohort),
 		readUnit(edge.Unit(edge.Ports{}), (*batch).edge, "/v1/static-map", "/v1/flags"),
 		reads((*batch).entitlements),
+		full((*batch).entityPages),
 		mixed((*batch).fairUse),
 		mixed((*batch).folders),
 		mixed((*batch).goals),
+		full((*batch).importJobs),
 		mixed((*batch).insights),
-		full((*batch).integrationCallback),
-		full((*batch).integrationURL),
-		full((*batch).integrationWrites),
-		full((*batch).integrations),
+		full((*batch).integrationCallback), full((*batch).integrationURL),
+		full((*batch).integrationWrites), full((*batch).integrations),
 		readUnit(mcpoauth.HostedReads(nil, nil, "", false), (*batch).mcpHosted, mcpoauth.WaitPath),
 		readUnit(mcpoauth.MetadataDeclaration(), (*batch).mcpMetadata),
 		reads((*batch).memories),
-		full((*batch).memoryHistory),
-		full((*batch).memoryList),
+		full((*batch).memoryHistory), full((*batch).memoryList),
 		full((*batch).memorySearch),
 		full((*batch).messagingProofs),
 		full((*batch).pendingWork),
@@ -104,29 +113,26 @@ func registeredUnits() registry {
 		reads((*batch).review),
 		full((*batch).screenAdmission),
 		mixed((*batch).frames, "/v1/conversations/{conversation_id}/shared/screenshots"),
-		mixed((*batch).speakers, "/v3/speech-profile/status"),
+		reads((*batch).searchtools),
+		mixed((*batch).speakers, "/v3/speech-profile/status", "/v4/speech-profile"),
+		full((*batch).speakerTail),
 		readUnit(transcribehttp.AvailabilityDeclaration(), (*batch).sttAvailability),
+		full((*batch).promoteStaged),
 		mixed((*batch).tasks, "/v1/staged-tasks"),
 		full((*batch).staging),
 		reads((*batch).heldManifest),
 		receiptsWait(),
 		statusPoll(),
 		full((*batch).syncUpload),
-		full((*batch).taskAsana),
-		full((*batch).taskAttribution),
-		full((*batch).taskCallback),
-		full((*batch).taskClickUp),
+		full((*batch).taskAsana), full((*batch).taskAttribution),
+		full((*batch).taskCallback), full((*batch).taskClickUp),
 		full((*batch).taskContext),
 		readUnit(taskintegrations.ReadsDeclaration(), (*batch).taskIntegrationReads),
 		full((*batch).taskOAuth),
 		taskPresence(),
-		full((*batch).taskProvider),
-		full((*batch).taskSettings),
+		full((*batch).taskProvider), full((*batch).taskSettings),
 		mixed((*batch).telemetry),
-		readUnit(updates.Declaration(), (*batch).updates,
-			"/v2/firmware/latest", "/v2/firmware/stable", "/v2/firmware/version",
-			"/v2/desktop/appcast.xml", "/v2/desktop/download/latest", "/v2/desktop/download/beta",
-			"/v2/desktop/update-feed/windows", "/v2/desktop/download/windows"),
+		readUnit(updates.Declaration(), (*batch).updates, updatesCachePaths()...),
 		readUnit(userstail.UsageQuotaDeclaration(), (*batch).usageQuota),
 		mixed((*batch).content),
 		full((*batch).userMigration),
@@ -136,9 +142,23 @@ func registeredUnits() registry {
 		reads((*batch).voiceInbox),
 		mixed((*batch).voiceProxy),
 		full((*batch).workIntents),
-		full((*batch).workstreamDetail),
-		full((*batch).workstreams),
+		full((*batch).workstreamDetail), full((*batch).workstreams),
 		full((*batch).xAccount),
+	}
+}
+
+func catalogCachePaths() []string {
+	return []string{
+		"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
+		"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}",
+	}
+}
+
+func updatesCachePaths() []string {
+	return []string{
+		"/v2/firmware/latest", "/v2/firmware/stable", "/v2/firmware/version",
+		"/v2/desktop/appcast.xml", "/v2/desktop/download/latest", "/v2/desktop/download/beta",
+		"/v2/desktop/update-feed/windows", "/v2/desktop/download/windows",
 	}
 }
 

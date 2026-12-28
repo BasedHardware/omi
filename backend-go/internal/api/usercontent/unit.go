@@ -23,6 +23,8 @@ var (
 	ErrRecapSources = errors.New("recap sources unavailable")
 	// ErrRecap denotes an unavailable recap projection.
 	ErrRecap = errors.New("daily recap unavailable")
+	// ErrInvalidPerson indicates a failed response model validation.
+	ErrInvalidPerson = errors.New("invalid person")
 	// ErrUnavailable denotes an unavailable dependency.
 	ErrUnavailable = errors.New("user content dependency unavailable")
 )
@@ -100,6 +102,9 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile,
 	}
+	editPolicy := query
+	editPolicy.AuthActivity = apix.AuthWithActivityHooks
+	editPolicy.BYOK = apix.BYOKValidate
 	read := query
 	read.Effect, read.AuthActivity = apix.EffectPureRead, apix.AuthWithActivityHooks
 	people := read
@@ -107,6 +112,9 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 	body := query
 	body.MaxBodyBytes = 512 << 10
 	body.JSONBody = true
+	create := body
+	create.AuthActivity = apix.AuthWithActivityHooks
+	create.BYOK = apix.BYOKValidate
 	usage := body
 	usage.RateLimit = apix.RateLimit{Name: "users:desktop_usage_daily", Subject: apix.SubjectUID, Max: 600, Window: time.Hour, Outage: apix.OutageAllow}
 	// Background desktop clients have no other activity path (SCA-9189). The hook runs
@@ -139,7 +147,7 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 		{Method: "GET", Pattern: root + "/daily-summaries", Policy: read, Handle: route(page(false), recap, listRecaps(s.Recaps))},
 		{Method: "GET", Pattern: root + "/daily-summaries/search", Policy: read, Handle: route(page(true), recap, listRecaps(s.Recaps))},
 		{Method: "GET", Pattern: root + "/daily-summaries/{summary_id}", Policy: read, Handle: route(path("summary_id"), recap, record(s.Recaps.Recap))},
-		{Method: "PATCH", Pattern: root + "/daily-summaries/{summary_id}/visibility", Policy: query, Handle: route(change("summary_id"), recap, func(ctx context.Context, c apix.Call, r edit) (any, error) {
+		{Method: "PATCH", Pattern: root + "/daily-summaries/{summary_id}/visibility", Policy: editPolicy, Handle: route(change("summary_id"), recap, func(ctx context.Context, c apix.Call, r edit) (any, error) {
 			if r.value != "shared" && r.value != "private" {
 				return nil, &apix.Error{Status: 400, Reason: "invalid_visibility", Detail: "Invalid visibility value. Must be 'shared' or 'private'"}
 			}
@@ -158,8 +166,8 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 		{Method: "GET", Pattern: root + "/people/{person_id}", Policy: people, Handle: route(peopleOptions(false), person, func(ctx context.Context, c apix.Call, r personRequest) (any, error) {
 			return s.People.Person(ctx, c, r.id, r.options)
 		})},
-		{Method: "POST", Pattern: root + "/people", Policy: body, Handle: route(personName, person, record(s.People.CreatePerson))},
-		{Method: "PATCH", Pattern: root + "/people/{person_id}/name", Policy: query, Handle: route(change("person_id"), person, func(ctx context.Context, c apix.Call, r edit) (any, error) {
+		{Method: "POST", Pattern: root + "/people", Policy: create, Handle: route(personName, person, record(s.People.CreatePerson))},
+		{Method: "PATCH", Pattern: root + "/people/{person_id}/name", Policy: editPolicy, Handle: route(change("person_id"), person, func(ctx context.Context, c apix.Call, r edit) (any, error) {
 			return statusResponse("ok"), s.People.RenamePerson(ctx, c, r.id, r.value)
 		})},
 		{Method: "GET", Pattern: "/v1/daily-summaries/{summary_id}/shared", Policy: public, Handle: route(path("summary_id"), recap, record(s.Recaps.Shared))},
@@ -179,6 +187,8 @@ func route[T any](decode func(apix.Input) (T, *apix.Error), missing string, run 
 			return nil, &apix.Error{Status: 404, Reason: "content_missing", Detail: missing}
 		case errors.Is(err, ErrRecapSources):
 			return nil, &apix.Error{Status: 503, Reason: "content_unavailable", Detail: "Conversation temporarily unavailable", Header: map[string]string{"Retry-After": "2"}}
+		case errors.Is(err, ErrInvalidPerson):
+			return nil, &apix.Error{Status: 500, Reason: "content_unavailable", Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
 		case errors.Is(err, ErrRecap):
 			return nil, &apix.Error{Status: 503, Reason: "content_unavailable", Detail: "Daily recap data is temporarily unavailable"}
 		case errors.Is(err, ErrUnavailable):
@@ -371,24 +381,6 @@ func readField[T any](body map[string]json.RawMessage, name, kind string) (T, *a
 		return *new(T), invalidBody(name, kind, input)
 	}
 	return *v, nil
-}
-func personName(in apix.Input) (string, *apix.Error) {
-	body, e := bodyObject(in)
-	if e != nil {
-		return "", e
-	}
-	name, e := readField[string](body, "name", "string_type")
-	if e != nil {
-		return "", e
-	}
-	n := utf8.RuneCountInString(name)
-	if n < 2 {
-		return "", invalidBody("name", "string_too_short", name)
-	}
-	if n > 40 {
-		return "", invalidBody("name", "string_too_long", name)
-	}
-	return name, nil
 }
 func profilePatch(in apix.Input) (Record, *apix.Error) {
 	body, e := bodyObject(in)

@@ -5521,5 +5521,9 @@
     "pendantButtonTestStatus": "Webhook mengembalikan {code}",
     "pendantButtonTestRateLimited": "Terlalu banyak uji. Tunggu satu menit lalu coba lagi.",
     "pendantButtonTestFailed": "Tidak dapat mengirim uji. Coba lagi.",
-    "updatePaymentMethod": "Perbarui metode pembayaran"
+    "updatePaymentMethod": "Perbarui metode pembayaran",
+    "storageDeleteAllUnconfirmedNote": "Audio tanpa cadangan yang dikonfirmasi ({duration}) dapat hilang secara permanen.",
+    "exportIncomplete": "Omi tidak dapat menyertakan semua data Anda. Tidak ada file yang dibagikan.",
+    "exportSaveFailed": "Tidak dapat menyimpan ekspor di perangkat ini. Periksa ruang penyimpanan yang tersedia dan coba lagi.",
+    "syncInvalidFile": "Omi tidak dapat mengunggah file dalam format ini. Hubungi dukungan untuk bantuan."
 }

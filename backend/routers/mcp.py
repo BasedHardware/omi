@@ -26,6 +26,8 @@ from google.api_core.exceptions import DeadlineExceeded
 from pydantic import BaseModel, Field, ValidationError
 
 import database.users as users_db
+import dependencies
+from database import voice_chat_wake
 from database._client import db
 from database.conversation_markers import ConversationMarkersUnavailable
 import database.phone_calls as phone_calls_db
@@ -55,6 +57,7 @@ from dependencies import (
 from database.person_aliases import normalized_person_alias
 from utils.other.endpoints import with_rate_limit, with_rate_limit_context
 from utils.log_sanitizer import sanitize_pii
+from utils.scopes import has_scope
 from utils.memory.product_authorization import (
     ProductAuthorizationContext,
     authorize_memory_external_default_memory_read,
@@ -1313,18 +1316,15 @@ async def wait_for_voice_chat_messages(
     uid: str = Depends(get_uid_with_mcp_chat_read),
 ):
     """Wait for recent voice uploads on this account. Read message bodies through GET /v1/mcp/chat."""
-    from database.voice_chat_wake import WaitUnavailable, wait_for_voice
-    from dependencies import get_mcp_api_key_auth
-    from utils.scopes import has_scope
-
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        cursor, ids = await wait_for_voice(uid, after, wait_seconds)
-    except WaitUnavailable:
-        raise HTTPException(status_code=503, detail="Voice wake temporarily unavailable", headers={"Retry-After": "5"})
+        cursor, ids = await voice_chat_wake.wait_for_voice(uid, after, wait_seconds)
+    except voice_chat_wake.WaitUnavailable as exc:
+        exc.log_refusal('chat')
+        raise HTTPException(503, "Voice wake temporarily unavailable", headers={"Retry-After": "5"}) from None
     if ids:
         # Scope, key revocation, and deletion may change during the wait.
-        auth = await get_mcp_api_key_auth(request.headers.get("Authorization", ""), request, response)
+        auth = await dependencies.get_mcp_api_key_auth(request.headers.get("Authorization", ""), request, response)
         if auth.uid != uid or not has_scope(auth.scopes, TOOL_REQUIRED_SCOPE["get_chat_messages"]):
             raise HTTPException(status_code=403, detail="Chat access is no longer available")
     return VoiceChatWake(cursor=cursor, message_ids=ids)

@@ -10,11 +10,13 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
-// Objects reads only metadata and issues signed GET URLs for one speech-profiles bucket.
+// Objects provides access to the configured speech-profiles bucket.
 type Objects interface {
+	Delete(context.Context, string) error
 	Exists(context.Context, string) (bool, error)
 	List(context.Context, string) ([]string, error)
 	SignGET(context.Context, string, time.Duration) (string, error)
@@ -22,8 +24,9 @@ type Objects interface {
 
 // Profile reads the profile metadata with the shared Python Redis keys.
 type Profile struct {
-	objects Objects
-	cache   *redisx.Client
+	objects       Objects
+	SampleSkipped func()
+	cache         *redisx.Client
 }
 
 // NewProfile creates the S4 adapter. Nil objects denotes an unconfigured bucket.
@@ -161,13 +164,16 @@ func cacheWriteFailOpen(err error) bool {
 }
 
 // SampleURLs signs stored samples in their original order without listing objects.
-func (p *Profile) SampleURLs(ctx context.Context, call apix.Call, paths []string) ([]string, error) {
+func (p *Profile) SampleURLs(ctx context.Context, call apix.Call, id string, paths []string) ([]string, error) {
 	urls := []string{}
 	if p.objects == nil {
 		return urls, nil
 	}
 	for _, path := range paths {
-		if !strings.HasPrefix(path, call.Tenant()+"/people_profiles/") {
+		if !docstore.StorableID(id) || !ownSample(call.Tenant(), id, path) {
+			if p.SampleSkipped != nil {
+				p.SampleSkipped()
+			}
 			continue
 		}
 		url, err := p.signed(ctx, call, path)

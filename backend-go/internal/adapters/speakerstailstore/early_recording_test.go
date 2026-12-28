@@ -31,7 +31,7 @@ func TestSpeakerViewLeavesOutAnEarlyRecording(t *testing.T) {
 	put := func(id string, mark row) {
 		data := row{
 			"id": id, "recording_speaker_scopes": []string{"scope"}, "recording_speaker_scopes_at_creation": true,
-			"transcript_segments": []row{{"id": "l", "speaker_id_scope": "scope", "speaker": "SPEAKER_3", "text": "line of " + id}},
+			"transcript_segments": []row{{"id": "l", "speaker_id_scope": "scope", "speaker": "SPEAKER_3", "is_user": false, "start": 0, "end": 1, "text": "line of " + id}},
 		}
 		maps.Copy(data, mark)
 		b.put(t, root+id, data)

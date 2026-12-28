@@ -73,6 +73,8 @@ type Store struct {
 	observeFinal  func(string, int)
 	observeRepeat func(outcome string, seconds float64)
 	speechAfter   string // where the next ResolveOverdueSpeech pass starts
+	// crowded is when ResolveOverdueSpeech last read an owner past recordedReads.
+	crowded map[string]time.Time
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
 	// each of which may still have outstanding work in other sessions.
 	ReceiptCandidates func(context.Context, string, []string)

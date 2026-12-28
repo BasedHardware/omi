@@ -1,8 +1,8 @@
 # Speakers Slice 1
 
 The original Unit declaration remains the draft fixture target. Mounted selects
-the ignored voices and preference reads, speech profile existence and status,
-and dismiss. Dismiss increments on each request, including retries. Status
+the ignored voices and preference reads, speech profile status and samples,
+person pinning and removal, and the shown and dismiss actions. Dismiss increments on each request, including retries. Status
 uses a cached signed URL only with at least 900 seconds remaining.
 
 | Contract | Test |
@@ -14,7 +14,9 @@ uses a cached signed URL only with at least 900 seconds remaining.
 
 ## Python replay
 
-TestSpeakers mounts the five routes registered in apid. GCS metadata goes
+TestSpeakers exercises the original five routes. See the
+[write and sample replays](../../adapters/speakerstore/README.md#owner-writes-and-sample-access)
+for the other seven. GCS metadata goes
 to a loopback server and the signer returns the same fixture URLs as
 Python. The archive includes inputs and Python results, including the
 second dismissal seeded from the first response's stored state.

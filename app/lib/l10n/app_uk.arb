@@ -5486,5 +5486,9 @@
     "pendantButtonTestStatus": "Webhook повернув {code}",
     "pendantButtonTestRateLimited": "Занадто багато тестів. Зачекайте хвилину та спробуйте ще раз.",
     "pendantButtonTestFailed": "Не вдалося надіслати тест. Спробуйте ще раз.",
-    "updatePaymentMethod": "Оновити спосіб оплати"
+    "updatePaymentMethod": "Оновити спосіб оплати",
+    "storageDeleteAllUnconfirmedNote": "Аудіо без підтвердженої резервної копії ({duration}) може бути втрачено назавжди.",
+    "exportIncomplete": "Omi не вдалося включити всі ваші дані. Файл не було надіслано.",
+    "exportSaveFailed": "Не вдалося зберегти експорт на цьому пристрої. Перевірте доступне сховище та спробуйте ще раз.",
+    "syncInvalidFile": "Omi не вдалося надіслати файл у цьому форматі. Зверніться по допомогу до служби підтримки."
 }

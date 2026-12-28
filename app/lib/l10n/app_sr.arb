@@ -12960,5 +12960,9 @@
     "pendantButtonTestStatus": "Webhook је вратио {code}",
     "pendantButtonTestRateLimited": "Превише тестова. Сачекајте минут и покушајте поново.",
     "pendantButtonTestFailed": "Није успело слање теста. Покушајте поново.",
-    "updatePaymentMethod": "Ажурирај начин плаћања"
+    "updatePaymentMethod": "Ажурирај начин плаћања",
+    "storageDeleteAllUnconfirmedNote": "Аудио без потврђене резервне копије ({duration}) може бити трајно изгубљен.",
+    "exportIncomplete": "Omi није успело да обухвати све ваше податке. Ниједна датотека није дељена.",
+    "exportSaveFailed": "Није било могуће сачувати извоз на овом уређају. Проверите расположиви простор за складиштење и покушајте поново.",
+    "syncInvalidFile": "Omi није успело да отпреми датотеку у овом формату. Контактирајте подршку за помоћ."
 }

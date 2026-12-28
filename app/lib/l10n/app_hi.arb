@@ -5486,5 +5486,9 @@
     "pendantButtonTestStatus": "Webhook ने {code} लौटाया",
     "pendantButtonTestRateLimited": "बहुत ज़्यादा टेस्ट। एक मिनट प्रतीक्षा करें और फिर से प्रयास करें।",
     "pendantButtonTestFailed": "टेस्ट नहीं भेजा जा सका। फिर से प्रयास करें।",
-    "updatePaymentMethod": "भुगतान विधि अपडेट करें"
+    "updatePaymentMethod": "भुगतान विधि अपडेट करें",
+    "storageDeleteAllUnconfirmedNote": "बिना पुष्ट किए गए बैकअप ({duration}) वाला ऑडियो स्थायी रूप से खो सकता है।",
+    "exportIncomplete": "Omi आपका सारा डेटा शामिल नहीं कर सका। कोई फ़ाइल साझा नहीं की गई।",
+    "exportSaveFailed": "इस डिवाइस पर निर्यात सहेजा नहीं जा सका। उपलब्ध स्टोरेज जांचें और पुनः प्रयास करें।",
+    "syncInvalidFile": "Omi इस फ़ॉर्मैट की फ़ाइल अपलोड नहीं कर सका। मदद के लिए सपोर्ट से संपर्क करें।"
 }
