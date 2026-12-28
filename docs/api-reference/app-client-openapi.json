@@ -63541,7 +63541,7 @@
         ]
       },
       "get": {
-        "description": "Fetch a single developer-readable memory by ID.\n\nUses the same read authorization/policy as the memories list endpoint.\nRegistered after /memories/vector/search so that route keeps matching first.",
+        "description": "Fetch a single developer-readable memory by ID.\n\nUses the same read authorization and default-list visibility rules as the\nmemories list endpoint. Returns 404 when the memory does not exist, is\narchived, hidden, user-rejected, or restricted, or cannot be represented\nin the current response shape.",
         "operationId": "getMemory",
         "parameters": [
           {

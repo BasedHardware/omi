@@ -301,19 +301,23 @@ def test_get_by_id_denied_grant_fails_closed_before_read(monkeypatch):
     fetch_mock.assert_not_called()
 
 
-def test_vector_search_route_still_matches_before_get_by_id():  # FastAPI matches routes in registration order: /memories/vector/search
-    # must stay ahead of the GET /memories/{memory_id} route or the literal
-    # "vector/search" path would be swallowed by the id parameter.
+def test_vector_search_route_still_matches_before_get_by_id():  # FastAPI matches routes in registration order: literal
+    # /memories/vector/search and /memories/search (searchMemories) must stay
+    # ahead of GET /memories/{memory_id} or they would be swallowed by the id parameter.
     routes = list(developer_router.routes)
 
     def _is_get(route, path):
         return getattr(route, 'path', None) == path and 'GET' in getattr(route, 'methods', set())
 
-    search = [r for r in routes if _is_get(r, '/v1/dev/user/memories/vector/search')]
+    vector_search = [r for r in routes if _is_get(r, '/v1/dev/user/memories/vector/search')]
+    text_search = [r for r in routes if _is_get(r, '/v1/dev/user/memories/search')]
     get_by_id = [r for r in routes if _is_get(r, '/v1/dev/user/memories/{memory_id}')]
-    assert len(search) == 1, 'expected exactly one GET /memories/vector/search route'
+    assert len(vector_search) == 1, 'expected exactly one GET /memories/vector/search route'
+    assert len(text_search) == 1, 'expected exactly one GET /memories/search route'
+    assert getattr(text_search[0], 'operation_id', None) == 'searchMemories'
     assert len(get_by_id) == 1, 'expected exactly one GET /memories/{memory_id} route'
-    assert routes.index(search[0]) < routes.index(get_by_id[0])
+    assert routes.index(vector_search[0]) < routes.index(get_by_id[0])
+    assert routes.index(text_search[0]) < routes.index(get_by_id[0])
 
 
 def test_get_memory_operation_id_is_unique():
@@ -388,3 +392,63 @@ def test_get_by_id_hides_non_default_visible_memories_as_404(monkeypatch, case, 
     )
     resp = client.get(f'/v1/dev/user/memories/m-{case}')
     assert resp.status_code == 404
+
+@pytest.mark.parametrize(
+    'case,overrides,expect_404',
+    [
+        ('visible_default', {}, False),
+        ('archived', {'tier': 'archive'}, True),
+        ('rejected_by_user', {'promotion': {'user_review': False}}, True),
+        ('hidden_status', {'status': 'hidden'}, True),
+        ('hidden_promotion', {'promotion': {'hidden': True}}, True),
+        ('restricted_sensitivity', {'sensitivity_labels': ['credential']}, True),
+    ],
+)
+def test_memory_service_fetch_enforce_default_list_visibility_real_item(monkeypatch, case, overrides, expect_404):
+    """Exercise MemoryService.fetch(enforce_default_list_visibility=True) on real canonical MemoryItem rows."""
+    from fastapi import HTTPException  # noqa: E402
+    from models.product_memory import (  # noqa: E402
+        MemoryItem,
+        MemoryItemStatus,
+        MemoryLayer,
+        ProcessingState,
+        SourceState,
+    )
+    import utils.memory.memory_service as memory_service_module  # noqa: E402
+
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    item_kwargs = dict(
+        memory_id=f'm-fetch-{case}',
+        uid='uid1',
+        content='test memory content',
+        category='core',
+        tier=MemoryLayer.long_term,
+        status=MemoryItemStatus.active,
+        processing_state=ProcessingState.processed,
+        source_state=SourceState.active,
+        visibility='private',
+        captured_at=now,
+        created_at=now,
+        updated_at=now,
+        promotion={},
+        sensitivity_labels=[],
+        version=1,
+        user_asserted=True,
+        ledger_commit_id='commit-1',
+        ledger_sequence=1,
+    )
+    item_kwargs.update(overrides)
+    item = MemoryItem(**item_kwargs)
+
+    monkeypatch.setattr(memory_service_module, 'read_canonical_memory_item', lambda *a, **kw: item)
+    monkeypatch.setattr(memory_service_module, 'visible_records', lambda uid, rows, **kw: rows)
+
+    service = memory_service_module.MemoryService(db_client=MagicMock())
+    if expect_404:
+        with pytest.raises(HTTPException) as exc_info:
+            service.fetch('uid1', item.memory_id, enforce_default_list_visibility=True)
+        assert exc_info.value.status_code == 404
+    else:
+        result = service.fetch('uid1', item.memory_id, enforce_default_list_visibility=True)
+        assert result.id == item.memory_id
+        assert result.content == 'test memory content'

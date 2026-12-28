@@ -140,8 +140,11 @@ must not be treated as a key or scope error.
   Retrieve a single memory by ID
 </Card>
 
-Returns the same memory shape as the list endpoint. Returns `404` when the
-memory does not exist (or cannot be represented in the current shape).
+Returns the same memory shape as the list endpoint.
+
+Uses the same authorization and default-list visibility rules as `GET /v1/dev/user/memories`:
+- Returns `403` with the same denied-grant payload as the list endpoint when the account/key is not granted Developer Memory API read access.
+- Returns `404` when the memory does not exist, is archived, hidden, user-rejected, or restricted, or cannot be represented in the current shape.
 
 <Tabs>
   <Tab title="cURL">
