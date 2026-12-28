@@ -1,5 +1,6 @@
 """Submit decoded batches to the Go session log while preserving the Go ownership fence."""
 
+import asyncio
 from dataclasses import replace
 from datetime import timezone
 from functools import partial
@@ -54,6 +55,7 @@ from utils.capture.batch_coverage import covered_response
 from utils.rollout.runtime_percent import warm_go_intake
 from utils.executors import db_executor, run_blocking, sync_executor
 from utils.observability import batch_rollout
+from utils.observability.sync_upload import log_ingest_failure
 from utils.sync import designed_refusal
 from utils.sync.admission_responses import privacy_blocked_response, sync_content_in_progress_response
 from utils.sync.legacy_dark import LegacySyncMode
@@ -197,14 +199,16 @@ async def admission_pin(uid, store=None, *, record_owner=None):
         await warm_go_intake()
     if not step0 and not (production_session_cohort() and valid_uid(uid) and external_intake_open()):
         return PYTHON_PIN
+    started = asyncio.get_running_loop().time()
     try:
         pin = await run_blocking(db_executor, _limited_owner_pin, uid, store)
     except GoAdmissionUnavailable:
         raise
-    except Exception:
+    except Exception as error:
         # Outside the bucket a failed read only loses routing. The Python owner fence still refuses a Go owner.
         if step0 or external_bucket_contains(uid):
-            raise
+            log_ingest_failure(logger, error, started)
+            raise GoAdmissionUnavailable('Go Batch owner pin unreadable') from None
         logger.warning('event=go_pin_read outcome=error served=python_fence')
         return PYTHON_PIN
     if go_decision(uid, pin.engine) is not Decision.FINISH_HANDBACK:

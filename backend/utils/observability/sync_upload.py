@@ -114,17 +114,23 @@ class SyncUploadMetricsMiddleware:
 def log_ingest_failure(logger, error: Exception, intake_started: float) -> None:
     """Identify the deepest backend call site without rendering arguments, source or exception text."""
     operation = 'sync_local_files_v2'
+    rpc = ''
     started = intake_started
     for frame, line in traceback.walk_tb(error.__traceback__):
         module = frame.f_globals.get('__name__', '')
         if module == 'utils.executors' and frame.f_code.co_name == 'run_blocking':
             # Includes executor queue time. Outside an offload, report elapsed intake time.
             started = frame.f_locals.get('blocking_started', started)
+        elif module == 'database.rpc_deadline':
+            # Only the GAPIC wrapper closes over a method from the fixed Firestore method list.
+            if frame.f_code.co_qualname == '_bounded_gapic.<locals>.bounded':
+                rpc = f" rpc={frame.f_locals['name']}"
         elif module.startswith(('database.', 'utils.', 'routers.')):
             operation = f'{module}.{frame.f_code.co_name}:{line}'
     logger.error(
-        'event=sync_ingest outcome=failed exception_type=%s operation=%s elapsed_ms=%d',
+        'event=sync_ingest outcome=failed exception_type=%s operation=%s%s elapsed_ms=%d',
         type(error).__name__,
         operation,
+        rpc,
         int((asyncio.get_running_loop().time() - started) * 1000),
     )

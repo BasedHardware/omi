@@ -848,7 +848,7 @@ def test_failed_pin_read_outside_the_bucket_falls_to_the_python_fence_but_inside
     monkeypatch.setattr(go_batch, 'cohort_bucket', lambda uid, salt: {'inside': 1, 'outside': 10}[uid])
     monkeypatch.setattr(go_session_intake, 'owner_pin', MagicMock(side_effect=RuntimeError('firestore')))
     assert asyncio.run(go_session_intake.admission_pin('outside')) == EnginePin()
-    with pytest.raises(RuntimeError):
+    with pytest.raises(go_session_intake.GoAdmissionUnavailable, match='owner pin unreadable'):
         asyncio.run(go_session_intake.admission_pin('inside'))
 
 
