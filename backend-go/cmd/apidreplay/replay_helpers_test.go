@@ -3,7 +3,9 @@ package apidreplay
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"strconv"
 	"strings"
@@ -18,13 +20,22 @@ func replayOwner(t *testing.T, route, id string, raw []byte) (string, []byte, bo
 	uid := redistest.Unique(t, caseUID+"-")
 	// Chat IDs, signed continuations, sealed transcripts and the synthetic Firebase identity bind the recorded owner.
 	firebaseRead := strings.HasPrefix(route, "/v1/conversations/") && (strings.HasSuffix(route, "/analytics") || strings.HasSuffix(route, "/share-recipients"))
-	if strings.HasPrefix(id, "chat-data-") || firebaseRead || route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
-		id == "owner-people-people-encrypted-assignment" {
+	if strings.HasPrefix(id, "app-notification-") || strings.HasPrefix(id, "chat-data-") || firebaseRead || route == "/v2/chat/completions" || route == "/v2/realtime/usage" ||
+		strings.HasPrefix(route, "/v1/entities/") && strings.HasSuffix(route, "/page") || route == "/v2/sync-capture-manifest" || route == "/v1/conversations/c/shared" || route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
+		id == "owner-people-people-encrypted-assignment" || strings.HasPrefix(id, "speakers-settings-") ||
+		strings.HasPrefix(id, "speakers-matches-") || strings.HasPrefix(id, "speakers-picker-") || strings.Contains(id, "-job-sealed-") {
 		uid = caseUID
 	}
 	// Task receipt IDs are derived from the exact synthetic owner.
 	if taskCase(id) {
 		uid = "uid-test-tasks"
+	}
+	// Storage object names and checksums are bound to the recorded owner.
+	if route == "/v2/capture-receipts" || route == "/v2/capture-receipts/upload" {
+		uid = "uid-test-receipt"
+	}
+	if strings.HasPrefix(route, "/v1/sync/audio/") {
+		uid = "uid-test-playback"
 	}
 	raw = renameOwner(raw, uid)
 	if strings.HasPrefix(route, "/v1/conversations/") && strings.HasSuffix(route, "/title") {
@@ -63,6 +74,11 @@ func seedReplayRedis(t *testing.T, rdb *redisx.Client, uid, project string, c pa
 	for key, value := range c.Given.Redis {
 		if _, setErr := rdb.Do(ctx, "SET", strings.ReplaceAll(key, projectMark, project), value); setErr != nil {
 			t.Fatal(setErr)
+		}
+	}
+	for key, seconds := range c.Given.RedisTTL {
+		if _, err := rdb.Do(ctx, "EXPIRE", strings.ReplaceAll(key, projectMark, project), strconv.Itoa(seconds)); err != nil {
+			t.Fatal(err)
 		}
 	}
 	if strings.HasPrefix(c.ID, "convwrite-") {
@@ -122,7 +138,7 @@ func seedPublicMemories(t *testing.T, rdb *redisx.Client, uid string, c parityCa
 	}
 }
 
-func checkReplayResponse(t *testing.T, got *httptest.ResponseRecorder, want *outcome, in window) {
+func checkReplayResponse(t *testing.T, got *httptest.ResponseRecorder, want *outcome, in window, id string) {
 	t.Helper()
 	if got.Code != want.Status {
 		t.Errorf("status %d, Python %d", got.Code, want.Status)
@@ -132,7 +148,61 @@ func checkReplayResponse(t *testing.T, got *httptest.ResponseRecorder, want *out
 			t.Errorf("header %s: %q, Python %q", name, g, value)
 		}
 	}
-	if body := normal(t, in.mask(responseBody(got))); !same(t, body, normal(t, want.Body)) {
+	if body := normal(t, in.mask(responseBody(got, id))); !same(t, body, normal(t, want.Body)) {
 		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
 	}
+}
+
+func seedAppKeys(t *testing.T, rdb *redisx.Client, uid string, c parityCase) []string {
+	t.Helper()
+	ctx := t.Context()
+	var globalKeys []string
+	switch {
+	case strings.HasPrefix(c.ID, "app-summary-"):
+		globalKeys = []string{seedAppSummary(t, rdb, c)}
+	case strings.HasPrefix(c.ID, "app-removal-"):
+		globalKeys = reserveCatalogKeys(t, rdb)
+	case strings.HasPrefix(c.ID, "app-notification-") || strings.HasPrefix(c.ID, "app-tasks-"):
+		globalKeys = reserveAppKeys(t, rdb, []string{"apps:projection:v2:consumer"})
+	case strings.HasPrefix(c.ID, "app-reauthorize-"):
+		globalKeys = reserveAppKeys(t, rdb, []string{"mcp_oauth_state:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"})
+	}
+	for key, members := range c.Given.RedisSets {
+		if namesOwner(key, uid) && len(members) > 0 {
+			if _, setErr := rdb.Do(ctx, append([]string{"SADD", key}, members...)...); setErr != nil {
+				t.Fatal(setErr)
+			}
+		}
+	}
+	return globalKeys
+}
+
+func mergeIntakeEffects(t *testing.T, route string, raw []byte, changes map[string]any) {
+	t.Helper()
+	if route == "/v2/capture-receipts/upload" {
+		if control := intakeControl(t, raw); control != nil {
+			for k, v := range control.Then.RedisChanged {
+				if _, exists := changes[k]; exists {
+					t.Fatal("duplicate intake effect")
+				}
+				changes[k] = v
+			}
+		}
+	}
+}
+
+func responseBody(got *httptest.ResponseRecorder, id string) any {
+	if got.Body.Len() == 0 {
+		return nil
+	}
+	if strings.Contains(got.Header().Get("Content-Type"), "json") {
+		var v any
+		if json.Unmarshal(got.Body.Bytes(), &v) == nil {
+			return v
+		}
+	}
+	if strings.HasPrefix(id, "synchttp-audio-file-") && (got.Code == 200 || got.Code == 206) {
+		return map[string]any{"$sha256": fmt.Sprintf("%x", sha256.Sum256(got.Body.Bytes()))}
+	}
+	return map[string]any{"$text": got.Body.String()}
 }

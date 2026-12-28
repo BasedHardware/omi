@@ -188,6 +188,8 @@ class ListReadBudget:
         self._list_scan: tuple[int, int | None] = (0, None)
         self._list_markers: tuple[int, int | None] = (0, None)
         self.visibility_pending = False
+        self.visibility_incomplete = False
+        self.visibility_checked_rows = 0
         self.large_conversation_page = False
         self.standard_conversation_page = False
         self.used_deadline_queries = False

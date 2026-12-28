@@ -271,6 +271,44 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
 
         configured = typesense_index.typesense_configured
     app = hermetic._create_backend_app(db_client.db, fake_redis, None)
+    if unit.startswith('synchttp-audio-'):
+        from google.auth.credentials import AnonymousCredentials, Signing
+        from google.cloud.storage import _signing
+        from google.cloud import tasks_v2
+        from google.cloud.storage.client import Client
+        from utils import cloud_tasks
+        from utils.other import storage
+
+        cloud_tasks._tasks_client = tasks_v2.CloudTasksClient(
+            transport='rest', credentials=AnonymousCredentials(), client_options={'api_endpoint': stub.url}
+        )
+
+        class PlaybackSigner(AnonymousCredentials, Signing):
+            signer_email = 'audio@example.test'
+            signer = None
+
+            def sign_bytes(self, message):
+                stub.calls.append(
+                    dict(
+                        lane='audio.sign',
+                        method='POST',
+                        path='/v1/projects/-/serviceAccounts/audio@example.test:signBlob',
+                        body_sha256=hashlib.sha256(message).hexdigest(),
+                    )
+                )
+                return b'test'
+
+        _signing._NOW = lambda tz: _dt.datetime.now(tz)
+        storage.storage_client = Client(project=project, credentials=PlaybackSigner())
+        # Sign for the ordinary URL host while routing the actual reads to loopback.
+        storage.iam_signing_kwargs = lambda client: {"api_access_endpoint": "https://storage.googleapis.com"}
+        storage.storage_client._connection.API_BASE_URL = stub.url
+    if unit in {'synchttp-capture-receipts', 'synchttp-capture-upload'}:
+        from google.cloud.storage.client import Client
+        from utils.other import storage
+
+        storage.storage_client = Client.create_anonymous_client()
+        storage.storage_client._connection.API_BASE_URL = stub.url
     if unit == 'convwrite' and (env or {}).get('FIREBASE_AUTH_EMULATOR_HOST') == '127.0.0.1':
         from firebase_admin import _http_client, _user_mgt
 

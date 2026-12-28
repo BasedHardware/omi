@@ -9194,6 +9194,9 @@ class AppLocalizationsDa extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Anvend på nuværende abonnement';
 
   @override
+  String get monthlyProCodeOnly => 'Denne kode er til det månedlige Omi Pro-abonnement.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -13661,13 +13664,10 @@ class AppLocalizationsDa extends AppLocalizations {
   String get connectChatGptTitle => 'Forbind ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Vi åbner Omi i ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Tryk på »Forbind«, og log derefter ind på Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Vend tilbage til Omi';
+  String get connectChatGptStepSend => 'Send den besked, vi har skrevet for dig';
 
   @override
   String get openChatGpt => 'Åbn ChatGPT';
@@ -13717,11 +13717,6 @@ class AppLocalizationsDa extends AppLocalizations {
   String get copyPrompt => 'Kopiér prompt';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name er forbundet';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Tilbagekald nøglen til $name?';
   }
@@ -13736,11 +13731,6 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Kræver mere adgang. Forbind igen for at rette det.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name er endnu ikke forbundet';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Ikke opsummeret endnu';
@@ -16140,6 +16130,21 @@ class AppLocalizationsDa extends AppLocalizations {
   String get activityOnThisPhone => 'På denne telefon';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Vi kunne ikke afgøre, hvilken konto der lavede $count optagelser på denne telefon. De bliver på telefonen.',
+      many:
+          'Vi kunne ikke afgøre, hvilken konto der lavede $count optagelser på denne telefon. De bliver på telefonen.',
+      few: 'Vi kunne ikke afgøre, hvilken konto der lavede $count optagelser på denne telefon. De bliver på telefonen.',
+      one: 'Vi kunne ikke afgøre, hvilken konto der lavede $count optagelse på denne telefon. Den bliver på telefonen.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16252,9 +16257,6 @@ class AppLocalizationsDa extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Bruger du en anden enhed? Se alle understøttede enheder';
 
   @override
-  String get connectAgentChatApps => 'Chatapps';
-
-  @override
   String get connectClaudeTitle => 'Tilslut Claude';
 
   @override
@@ -16265,6 +16267,30 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Tryk på „Tilføj“ og derefter „Tilslut“, og log ind på Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Kald den Omi, og indsæt det, vi har kopieret';
+
+  @override
+  String get connectClaudeStepApi => 'Tryk på API og derefter „Opret“';
+
+  @override
+  String get connectClaudeStepToken => 'Kopiér tokenet, kom tilbage, og indsæt det';
+
+  @override
+  String get connectClaudePasteEmpty => 'Der er ikke noget at indsætte. Kopiér det først i Claude.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Det er ikke tokenet. Kopiér det i Claude, og indsæt det her.';
+
+  @override
+  String get connectClaudeRejected => 'Claude accepterede ikke det token. Opret et nyt i Claude, og indsæt det.';
+
+  @override
+  String get connectClaudeStepLink => 'Tryk på „Færdig“, kopiér API-linket, kom tilbage, og indsæt det';
+
+  @override
+  String get connectClaudeLinkMissing => 'Det er ikke API-linket. Kopiér det i Claude, og indsæt det her.';
 
   @override
   String get connectClaudeOpen => 'Kopiér link, og åbn Claude';
@@ -16742,9 +16768,6 @@ class AppLocalizationsDa extends AppLocalizations {
   String get connectAgentKeyWhat => 'Nøgle';
 
   @override
-  String get connectAgentYourAgents => 'Andre agenter';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Afbryd forbindelsen til $name?';
   }
@@ -16772,6 +16795,12 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Andet';
+
+  @override
+  String get moreAgents => 'Flere agenter';
+
+  @override
+  String get moreApps => 'Flere apps';
 
   @override
   String get connectAgentAgents => 'Agenter';
@@ -17942,18 +17971,6 @@ class AppLocalizationsDa extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Kopier prompt til stemmeopsætning';
 
   @override
-  String get leadAgentStatusListening => 'Primær · Lytter';
-
-  @override
-  String get leadAgentStatusWebhook => 'Primær · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Primær · Sætter i kø offline';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Stemme klar';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Sendt til $name';
   }
@@ -18334,32 +18351,56 @@ class AppLocalizationsDa extends AppLocalizations {
   String get waitingForSound => 'Venter på lyd';
 
   @override
-  String get pendantButtonTitle => 'Vedhængsknap';
+  String get agentHandoffNotDelivered => 'Ikke leveret';
 
   @override
-  String get pendantButtonOmi => 'Omi (standard)';
+  String get agentHandoffUnconfirmedTitle => 'Ikke bekræftet';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name har måske allerede fået dette. Tjek $name, før du spørger igen.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name har nået sin grænse';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name er ikke tilsluttet';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Ikke sendt. Omi kan ikke gøre det selv.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Seneste chatbeskeder sendes med.';
+
+  @override
+  String get agentHandoffIncluded => 'Sendt med i en senere anmodning.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Næste gang sender Omi med det samme, om nødvendigt med seneste beskeder.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name svarer også på vedhængsknappen i stedet for Omi. Du kan ændre det under Integrationer.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Vedhængsknap';
 
   @override
   String get pendantButtonOmiDetail => 'Svarer, når du trykker på vedhængsknappen';
 
   @override
-  String get pendantButtonLiveWebhook => 'Live · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Live · Lytter';
-
-  @override
-  String get pendantButtonQueuing => 'Klar · I kø offline';
+  String pendantButtonPressOnce(String name) {
+    return 'Tryk én gang for at tale med $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Kræver stemmeopsætning';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Opsæt en agent til stemme…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Tryk på en agent på denne liste for at tilslutte den eller kopiere dens prompt til stemmeopsætning.';
 
   @override
   String get pendantButtonSendTest => 'Send test';
@@ -18400,4 +18441,19 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Opdater betalingsmetode';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Lyd uden en bekræftet sikkerhedskopi ($duration) kan gå permanent tabt.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi kunne ikke medtage alle dine data. Ingen fil blev delt.';
+
+  @override
+  String get exportSaveFailed =>
+      'Kunne ikke gemme eksporten på denne enhed. Tjek den tilgængelige lagerplads, og prøv venligst igen.';
+
+  @override
+  String get syncInvalidFile => 'Omi kunne ikke uploade en fil i dette format. Kontakt supporten for at få hjælp.';
 }

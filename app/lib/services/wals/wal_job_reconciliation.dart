@@ -305,6 +305,7 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                       unawaited(_uploadGate.deferFailedHold(w.filePath));
                     } else {
                       w.retryCount += 1;
+                      if (w.retryCount >= walMaxAutoRetries) w.deferAutomaticJobRetry(nowSecs);
                     }
                     w.lastRetryAt = nowSecs;
                   }

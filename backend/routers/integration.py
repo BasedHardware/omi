@@ -16,7 +16,7 @@ from database.conversation_markers import ConversationMarkersUnavailable
 from utils.memory.memory_service import MemoryService, truncate_locked_memory_preview
 from database.redis_db import get_enabled_apps
 import database.action_items as action_items_db
-from utils.action_item_visibility import visible_action_items
+from utils.action_item_visibility import TASK_SOURCE_FIELDS, visible_action_items
 import models.integrations as integration_models
 import models.conversation as conversation_models
 from models.shared import EmptyResponse
@@ -740,6 +740,7 @@ def get_tasks_via_integration(
         due_end_date=cast(Optional[datetime], due_end_date),
         limit=limit,
         offset=offset,
+        extra_fields=TASK_SOURCE_FIELDS,
     )
 
     task_items: List[integration_models.TaskItem] = []

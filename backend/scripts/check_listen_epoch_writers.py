@@ -145,6 +145,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Updates users/{uid}/recording_sessions/{id}.capture_end only (capture_end.py:37-42, 82)',
     ),
+    'backend/database/cloud_admission_grace.py::stamp': _writer(
+        NOT_LIVE,
+        'Writes only the user grace field and a Go paid release job via go_paid_release.owe.',
+    ),
     'backend/database/conversation_finalization_jobs.py::_abandon_byok_finalization_job_txn': _writer(
         NOT_LIVE,
         "The row write needs status=='processing' and not deferred (conversation_finalization_jobs.py:3590) before update at 3649",
@@ -480,6 +484,26 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/redis_db.py::set_migration_status': _writer(
         NOT_LIVE,
         '(1) Redis migration_status:{uid} (redis_db.py:915)',
+    ),
+    'backend/database/review_queue.py::_advance_legacy_scan_cursor': _writer(
+        NOT_LIVE,
+        'Sets or removes only the legacy review pagination cursor.',
+    ),
+    'backend/database/review_queue.py::expire_review_conflicts': _writer(
+        NOT_LIVE,
+        'Expires memory review queue entries only.',
+    ),
+    'backend/database/review_queue.py::resolve_review_conflict': _writer(
+        NOT_LIVE,
+        'Updates the resolution on the memory review queue document.',
+    ),
+    'backend/database/review_store.py::enqueue_review_proposal': _writer(
+        NOT_LIVE,
+        'Stores the proposal under the review_proposals collection.',
+    ),
+    'backend/database/review_store.py::finish_answer': _writer(
+        NOT_LIVE,
+        'Updates review answers, attention budget and proposal status only.',
     ),
     'backend/database/review_memory_hygiene.py::record_change': _writer(
         NOT_LIVE,

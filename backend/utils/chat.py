@@ -60,8 +60,9 @@ from utils.stt.vad import (
     strict_speech_seconds,
     vad_is_empty_strict,
 )
+from utils.agent_handoff import finished_press, hand_off_press
 from utils.user_language import normalize_user_language
-from utils.voice_inbox import LeadAgent, hand_off_voice_prompt
+from utils.voice_inbox import LeadAgent
 from utils.llm.usage_tracker import set_usage_context, reset_usage_context, Features
 import logging
 
@@ -546,6 +547,7 @@ async def process_voice_message_segment_stream(
     register_answer: Callable[[str, Callable[[], Awaitable[int]]], None],
     lead_agent: Optional[LeadAgent] = None,
     recognized: Callable[[], None] = lambda: None,
+    can_ask_agent: bool = False,
 ) -> AsyncGenerator[str, None]:
     if not language:
         language = await run_blocking(db_executor, resolve_voice_message_language, uid, None)
@@ -613,21 +615,34 @@ async def process_voice_message_segment_stream(
     from database.voice_chat_wake import publish_voice_message
 
     await publish_voice_message(uid, message.id)
-    if lead_agent:
-        # Before the first yield: a client that hangs up must not cancel the hand-off.
-        await hand_off_voice_prompt(uid, lead_agent, message.id, message.text, message.created_at)
+    # Before the first yield: a client that hangs up must not cancel the hand-off.
+    press = await hand_off_press(uid, lead_agent, message) if lead_agent else None
 
     # stream
     mdata = base64.b64encode(bytes(message.model_dump_json(), 'utf-8')).decode('utf-8')
     yield f"message: {mdata}\n\n"
 
     if lead_agent:
-        routed = {
+        routed: dict[str, Any] = {
             'agent_key_id': lead_agent.key_id,
             'agent_name': lead_agent.name,
             'message_id': message.id,
             'delivery_status': 'pending',
         }
+        handoff = await finished_press(press) if press else None
+        if handoff:
+            line = handoff.line
+            routed.update(
+                delivery_status=handoff.state.status,
+                delivery_error=handoff.state.error,
+                reply=ResponseMessage(**line.model_dump()).model_dump(mode='json'),
+            )
+            if not handoff.state.error:  # A failure has its own push.
+
+                async def notify_sent():
+                    return await send_chat_message_notification_async(uid, "omi", "omi", line.text, line.id)
+
+                register_answer(line.id, notify_sent)
         yield f"routed: {base64.b64encode(json.dumps(routed).encode()).decode()}\n\n"
         return
 
@@ -654,6 +669,7 @@ async def process_voice_message_segment_stream(
             langsmith_run_id=langsmith_run_id,  # Store run_id for feedback tracking
             prompt_name=prompt_name,  # LangSmith prompt name for versioning
             prompt_commit=prompt_commit,  # LangSmith prompt commit for traceability
+            content_blocks=list(callback_data.get('agent_handoffs', ())),
         )
 
         chat_session = await run_blocking(db_executor, chat_db.get_chat_session, uid)
@@ -758,6 +774,7 @@ async def process_voice_message_segment_stream(
             callback_data=callback_data,
             platform=platform,
             voice_message_id=message.id,
+            can_ask_agent=can_ask_agent,
         ):
             if chunk:
                 if chunk.startswith('error: '):

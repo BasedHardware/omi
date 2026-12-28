@@ -4262,17 +4262,31 @@ def create_audio_files_from_chunks(
     return audio_files
 
 
+def _edit_visible_conversation(uid, conversation_id, patch):
+    owner = db.collection('users').document(uid)
+    ref = owner.collection(conversations_collection).document(conversation_id)
+
+    @firestore.transactional
+    def apply(transaction):
+        snapshot = ref.get(transaction=transaction)
+        if not snapshot.exists or conversation_markers.deleted_in(
+            transaction, owner, conversation_id, (snapshot.to_dict() or {}).get('id')
+        ):
+            return False
+        transaction.update(ref, patch)
+        return True
+
+    return run_transactional(db, apply)
+
+
 @after_write('conversations')
 def update_conversation_title(uid: str, conversation_id: str, title: str):
-    user_ref = db.collection('users').document(uid)
-    conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
-
-    doc_snapshot = conversation_ref.get()
-    if not doc_snapshot.exists:
-        return
-
-    conversation_ref.update({'structured.title': title, 'user_title': title, 'summary_due_at': None})
+    if not _edit_visible_conversation(
+        uid, conversation_id, {'structured.title': title, 'user_title': title, 'summary_due_at': None}
+    ):
+        return False
     _sync_conversation_search_index(uid, conversation_id)
+    return True
 
 
 @after_write('conversations')
@@ -4590,6 +4604,7 @@ def get_conversations_by_id_without_photos(
     read_site: FirestoreReadSite = FirestoreReadSite.UNATTRIBUTED,
     include_recordings: bool = False,
     read_budget: Optional[ListReadBudget] = None,
+    markers_asked_later: bool = False,
 ):
     return _get_conversations_by_id(
         uid,
@@ -4598,6 +4613,7 @@ def get_conversations_by_id_without_photos(
         include_recordings=include_recordings,
         read_site=read_site,
         read_budget=read_budget,
+        markers_asked_later=markers_asked_later,
     )
 
 
@@ -4609,7 +4625,9 @@ def _get_conversations_by_id(
     read_site: FirestoreReadSite = FirestoreReadSite.UNATTRIBUTED,
     include_recordings: bool = False,
     read_budget: Optional[ListReadBudget] = None,
+    markers_asked_later: bool = False,
 ):
+    """``markers_asked_later``: the caller drops deleted conversations itself, so their markers are not read twice."""
     user_ref = db.collection('users').document(uid)
     conversations_ref = user_ref.collection(conversations_collection)
 
@@ -4637,7 +4655,8 @@ def _get_conversations_by_id(
     if misses:
         record_document_read(read_site, FirestoreReadOutcome.MISS, count=misses)
 
-    removed = conversation_markers.deleted_ids(uid, list(conversations_by_id), client=db, budget=read_budget)
+    asked = [] if markers_asked_later else list(conversations_by_id)
+    removed = conversation_markers.deleted_ids(uid, asked, client=db, budget=read_budget)
     return [
         conversations_by_id[str(conversation_id)]
         for conversation_id in conversation_ids
@@ -6517,9 +6536,7 @@ def set_conversation_visibility_if_unchanged(uid: str, conversation_id: str, vis
 
 
 def set_conversation_starred(uid: str, conversation_id: str, starred: bool):
-    user_ref = db.collection('users').document(uid)
-    conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
-    conversation_ref.update({'starred': starred})
+    return _edit_visible_conversation(uid, conversation_id, {'starred': starred})
 
 
 def unlock_all_conversations(uid: str, *, limit: Optional[int] = None) -> int:

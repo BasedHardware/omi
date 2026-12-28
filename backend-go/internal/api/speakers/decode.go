@@ -71,7 +71,9 @@ func promptIDs(input any) ([]string, []apix.Issue) {
 		return nil, []apix.Issue{issue("list_type", "Input should be a valid list", input, "body", "prompt_ids")}
 	}
 	if len(values) > maxIDs {
-		return nil, []apix.Issue{issue("too_long", "List should have at most 10 items after validation, not "+strconv.Itoa(len(values)), input, "body", "prompt_ids")}
+		e := issue("too_long", "List should have at most 10 items after validation, not "+strconv.Itoa(len(values)), input, "body", "prompt_ids")
+		e.Context = map[string]any{"field_type": "List", "max_length": maxIDs, "actual_length": len(values)}
+		return nil, []apix.Issue{e}
 	}
 	ids := make([]string, len(values))
 	var issues []apix.Issue

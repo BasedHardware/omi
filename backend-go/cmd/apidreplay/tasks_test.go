@@ -106,7 +106,7 @@ func TestStagedPromotePython(t *testing.T) {
 }
 
 func TestCandidateCreatePython(t *testing.T) {
-	for _, name := range []string{"candidate-create", "candidate-summary", "candidate-accept", "candidate-retry", "candidate-validation"} {
+	for _, name := range []string{"candidate-create", "candidate-summary", "candidate-accept", "candidate-retry", "candidate-validation", "candidate-fields", "candidate-wire", "candidate-due"} {
 		t.Run(name, func(t *testing.T) {
 			replay(t, unpackCases(t, name), func(t *testing.T, e env) apix.Unit {
 				t.Helper()

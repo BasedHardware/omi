@@ -9157,6 +9157,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'ใช้กับแผนปัจจุบัน';
 
   @override
+  String get monthlyProCodeOnly => 'รหัสนี้ใช้สำหรับแพ็กเกจ Omi Pro รายเดือน';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -13611,13 +13614,10 @@ class AppLocalizationsTh extends AppLocalizations {
   String get connectChatGptTitle => 'เชื่อมต่อ ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'เราจะเปิด Omi ใน ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'แตะ \"เชื่อมต่อ\" แล้วลงชื่อเข้าใช้ Omi';
 
   @override
-  String get connectChatGptStepReturn => 'กลับมาที่ Omi';
+  String get connectChatGptStepSend => 'ส่งข้อความที่เราพิมพ์ไว้ให้คุณ';
 
   @override
   String get openChatGpt => 'เปิด ChatGPT';
@@ -13666,11 +13666,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get copyPrompt => 'คัดลอกพรอมต์';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name เชื่อมต่อแล้ว';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'เพิกถอนคีย์ของ $name ไหม';
   }
@@ -13685,11 +13680,6 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'ต้องการสิทธิ์เข้าถึงเพิ่มเติม เชื่อมต่อใหม่เพื่อแก้ไข';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name ยังไม่ได้เชื่อมต่อ';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'ยังไม่ได้สรุป';
@@ -16074,6 +16064,19 @@ class AppLocalizationsTh extends AppLocalizations {
   String get activityOnThisPhone => 'ในเครื่องนี้';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ระบุไม่ได้ว่าบัญชีใดบันทึกเสียง $count รายการในโทรศัพท์เครื่องนี้ ไฟล์ยังอยู่ในโทรศัพท์เครื่องนี้',
+      many: 'ระบุไม่ได้ว่าบัญชีใดบันทึกเสียง $count รายการในโทรศัพท์เครื่องนี้ ไฟล์ยังอยู่ในโทรศัพท์เครื่องนี้',
+      few: 'ระบุไม่ได้ว่าบัญชีใดบันทึกเสียง $count รายการในโทรศัพท์เครื่องนี้ ไฟล์ยังอยู่ในโทรศัพท์เครื่องนี้',
+      one: 'ระบุไม่ได้ว่าบัญชีใดบันทึกเสียง $count รายการในโทรศัพท์เครื่องนี้ ไฟล์ยังอยู่ในโทรศัพท์เครื่องนี้',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16185,9 +16188,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get pairingHelpOtherDevices => 'ใช้อุปกรณ์อื่นอยู่ใช่ไหม? ดูอุปกรณ์ที่รองรับทั้งหมด';
 
   @override
-  String get connectAgentChatApps => 'แอปแชต';
-
-  @override
   String get connectClaudeTitle => 'เชื่อมต่อ Claude';
 
   @override
@@ -16198,6 +16198,30 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'แตะ Add แล้วแตะ Connect จากนั้นลงชื่อเข้าใช้ Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'ตั้งชื่อว่า Omi แล้ววางสิ่งที่เราคัดลอกไว้';
+
+  @override
+  String get connectClaudeStepApi => 'แตะ API แล้วแตะ Create';
+
+  @override
+  String get connectClaudeStepToken => 'คัดลอกโทเค็น กลับมาที่นี่ แล้ววาง';
+
+  @override
+  String get connectClaudePasteEmpty => 'ไม่มีอะไรให้วาง คัดลอกใน Claude ก่อน';
+
+  @override
+  String get connectClaudeTokenMissing => 'นี่ไม่ใช่โทเค็น คัดลอกโทเค็นใน Claude แล้ววางที่นี่';
+
+  @override
+  String get connectClaudeRejected => 'Claude ไม่ยอมรับโทเค็นนี้ สร้างใหม่ใน Claude แล้ววาง';
+
+  @override
+  String get connectClaudeStepLink => 'แตะ Done คัดลอกลิงก์ API กลับมาที่นี่ แล้ววาง';
+
+  @override
+  String get connectClaudeLinkMissing => 'นี่ไม่ใช่ลิงก์ API คัดลอกลิงก์ใน Claude แล้ววางที่นี่';
 
   @override
   String get connectClaudeOpen => 'คัดลอกลิงก์และเปิด Claude';
@@ -16670,9 +16694,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get connectAgentKeyWhat => 'คีย์';
 
   @override
-  String get connectAgentYourAgents => 'เอเจนต์อื่น ๆ';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'ยกเลิกการเชื่อมต่อ $name?';
   }
@@ -16700,6 +16721,12 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'อื่นๆ';
+
+  @override
+  String get moreAgents => 'เอเจนต์เพิ่มเติม';
+
+  @override
+  String get moreApps => 'แอปเพิ่มเติม';
 
   @override
   String get connectAgentAgents => 'เอเจนต์';
@@ -17859,18 +17886,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'คัดลอกคำสั่งตั้งค่าเสียง';
 
   @override
-  String get leadAgentStatusListening => 'หลัก · กำลังฟัง';
-
-  @override
-  String get leadAgentStatusWebhook => 'หลัก · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'หลัก · จัดคิวขณะออฟไลน์';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'เสียงพร้อมแล้ว';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'ส่งถึง $name แล้ว';
   }
@@ -18251,31 +18266,56 @@ class AppLocalizationsTh extends AppLocalizations {
   String get waitingForSound => 'กำลังรอเสียง';
 
   @override
-  String get pendantButtonTitle => 'ปุ่มเพนดันต์';
+  String get agentHandoffNotDelivered => 'ส่งไม่ถึง';
 
   @override
-  String get pendantButtonOmi => 'Omi (ค่าเริ่มต้น)';
+  String get agentHandoffUnconfirmedTitle => 'ยังไม่ยืนยัน';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name อาจได้รับคำขอนี้แล้ว ตรวจดู $name ก่อนขออีกครั้ง';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ถึงขีดจำกัดแล้ว';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name ไม่ได้เชื่อมต่อ';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'ไม่ได้ส่ง Omi ทำสิ่งนี้เองไม่ได้';
+
+  @override
+  String get agentHandoffEarlierMessages => 'ข้อความแชทล่าสุดจะถูกส่งไปด้วย';
+
+  @override
+  String get agentHandoffIncluded => 'รวมอยู่ในคำขอภายหลังแล้ว';
+
+  @override
+  String get agentHandoffAsksOnce => 'ครั้งต่อไป Omi จะส่งทันที พร้อมข้อความล่าสุดหากจำเป็น';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name จะตอบเมื่อคุณกดปุ่มบนเพนดันต์แทน Omi ด้วย คุณเปลี่ยนได้ในการเชื่อมต่อ';
+  }
+
+  @override
+  String get pendantButtonTitle => 'ปุ่มเพนดันต์';
 
   @override
   String get pendantButtonOmiDetail => 'ตอบเมื่อคุณกดปุ่มบนเพนดันต์';
 
   @override
-  String get pendantButtonLiveWebhook => 'สด · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'สด · กำลังฟัง';
-
-  @override
-  String get pendantButtonQueuing => 'พร้อม · จัดคิวออฟไลน์';
+  String pendantButtonPressOnce(String name) {
+    return 'กดหนึ่งครั้งเพื่อคุยกับ $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'ต้องตั้งค่าเสียง';
-
-  @override
-  String get pendantButtonSetUpAgent => 'ตั้งค่าเอเจนต์สำหรับเสียง…';
-
-  @override
-  String get pendantButtonSetUpHint => 'แตะเอเจนต์ในรายการนี้เพื่อเชื่อมต่อหรือคัดลอกพรอมป์ต์ตั้งค่าเสียงของเอเจนต์';
 
   @override
   String get pendantButtonSendTest => 'ส่งการทดสอบ';
@@ -18316,4 +18356,19 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'อัปเดตวิธีการชำระเงิน';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'เสียงที่ไม่มีการสำรองข้อมูลที่ยืนยันแล้ว ($duration) อาจสูญหายอย่างถาวร';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi ไม่สามารถรวมข้อมูลทั้งหมดของคุณได้ ไม่มีไฟล์ใดถูกแชร์';
+
+  @override
+  String get exportSaveFailed =>
+      'ไม่สามารถบันทึกไฟล์ที่ส่งออกลงในอุปกรณ์นี้ได้ ตรวจสอบพื้นที่จัดเก็บที่ว่างแล้วลองใหม่อีกครั้ง';
+
+  @override
+  String get syncInvalidFile => 'Omi ไม่สามารถอัปโหลดไฟล์ในรูปแบบนี้ได้ กรุณาติดต่อฝ่ายสนับสนุนเพื่อขอความช่วยเหลือ';
 }

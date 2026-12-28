@@ -9224,6 +9224,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Gunakan pada Pelan Semasa';
 
   @override
+  String get monthlyProCodeOnly => 'Kod ini untuk pelan bulanan Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -13707,13 +13710,10 @@ class AppLocalizationsMs extends AppLocalizations {
   String get connectChatGptTitle => 'Sambungkan ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Kami buka Omi dalam ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Ketik \"Sambung\", kemudian log masuk ke Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Kembali ke Omi';
+  String get connectChatGptStepSend => 'Hantar mesej yang telah kami taip untuk anda';
 
   @override
   String get openChatGpt => 'Buka ChatGPT';
@@ -13762,11 +13762,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get copyPrompt => 'Salin Gesaan';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name Disambungkan';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Batalkan Kunci $name?';
   }
@@ -13781,11 +13776,6 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Perlukan akses tambahan. Sambung semula untuk membetulkan.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name Belum Disambungkan';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Belum diringkaskan';
@@ -16191,6 +16181,23 @@ class AppLocalizationsMs extends AppLocalizations {
   String get activityOnThisPhone => 'Pada telefon ini';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Kami tidak dapat menentukan akaun yang membuat $count rakaman pada telefon ini. Rakaman kekal pada telefon ini.',
+      many:
+          'Kami tidak dapat menentukan akaun yang membuat $count rakaman pada telefon ini. Rakaman kekal pada telefon ini.',
+      few:
+          'Kami tidak dapat menentukan akaun yang membuat $count rakaman pada telefon ini. Rakaman kekal pada telefon ini.',
+      one:
+          'Kami tidak dapat menentukan akaun yang membuat $count rakaman pada telefon ini. Rakaman kekal pada telefon ini.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16304,9 +16311,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Menggunakan peranti lain? Lihat semua peranti yang disokong';
 
   @override
-  String get connectAgentChatApps => 'Aplikasi sembang';
-
-  @override
   String get connectClaudeTitle => 'Sambungkan Claude';
 
   @override
@@ -16317,6 +16321,30 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Ketik Tambah, kemudian Sambungkan dan log masuk ke Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Namakannya Omi dan tampal apa yang kami salin';
+
+  @override
+  String get connectClaudeStepApi => 'Ketik API, kemudian Cipta';
+
+  @override
+  String get connectClaudeStepToken => 'Salin token, kembali ke sini dan tampal';
+
+  @override
+  String get connectClaudePasteEmpty => 'Tiada apa-apa untuk ditampal. Salin dahulu dalam Claude.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Itu bukan token. Salin dalam Claude dan tampal di sini.';
+
+  @override
+  String get connectClaudeRejected => 'Claude tidak menerima token itu. Cipta yang baharu dalam Claude dan tampal.';
+
+  @override
+  String get connectClaudeStepLink => 'Ketik Selesai, salin pautan API, kembali ke sini dan tampal';
+
+  @override
+  String get connectClaudeLinkMissing => 'Itu bukan pautan API. Salin dalam Claude dan tampal di sini.';
 
   @override
   String get connectClaudeOpen => 'Salin Pautan dan Buka Claude';
@@ -16793,9 +16821,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get connectAgentKeyWhat => 'Kunci';
 
   @override
-  String get connectAgentYourAgents => 'Ejen Lain';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Putuskan $name?';
   }
@@ -16823,6 +16848,12 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Lain-lain';
+
+  @override
+  String get moreAgents => 'Lagi Ejen';
+
+  @override
+  String get moreApps => 'Lagi Aplikasi';
 
   @override
   String get connectAgentAgents => 'Ejen';
@@ -17994,18 +18025,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Salin gesaan persediaan suara';
 
   @override
-  String get leadAgentStatusListening => 'Utama · Mendengar';
-
-  @override
-  String get leadAgentStatusWebhook => 'Utama · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Utama · Baris gilir luar talian';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Suara sedia';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Dihantar kepada $name';
   }
@@ -18386,32 +18405,56 @@ class AppLocalizationsMs extends AppLocalizations {
   String get waitingForSound => 'Menunggu bunyi';
 
   @override
-  String get pendantButtonTitle => 'Butang Pendant';
+  String get agentHandoffNotDelivered => 'Tidak dihantar';
 
   @override
-  String get pendantButtonOmi => 'Omi (Lalai)';
+  String get agentHandoffUnconfirmedTitle => 'Belum disahkan';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name mungkin sudah menerima ini. Semak $name sebelum meminta lagi.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name telah mencapai had';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name tidak disambungkan';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Tidak dihantar. Omi tidak boleh melakukannya sendiri.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Mesej sembang terkini turut dihantar.';
+
+  @override
+  String get agentHandoffIncluded => 'Disertakan dalam permintaan kemudian.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Lain kali Omi terus menghantar, dengan mesej terkini jika perlu.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name juga akan menjawab butang pendant anda menggantikan Omi. Anda boleh mengubahnya di Integrasi.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Butang Pendant';
 
   @override
   String get pendantButtonOmiDetail => 'Menjawab butang pendant anda';
 
   @override
-  String get pendantButtonLiveWebhook => 'Langsung · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Langsung · Mendengar';
-
-  @override
-  String get pendantButtonQueuing => 'Sedia · Beratur luar talian';
+  String pendantButtonPressOnce(String name) {
+    return 'Tekan sekali untuk bercakap dengan $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Perlu persediaan suara';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Sediakan ejen untuk suara…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Ketik ejen dalam senarai ini untuk sambungkannya atau salin gesaan persediaan suaranya.';
 
   @override
   String get pendantButtonSendTest => 'Hantar Ujian';
@@ -18452,4 +18495,20 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Kemas kini kaedah pembayaran';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Audio tanpa sandaran yang disahkan ($duration) mungkin hilang secara kekal.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi tidak dapat memasukkan semua data anda. Tiada fail dikongsi.';
+
+  @override
+  String get exportSaveFailed =>
+      'Eksport tidak dapat disimpan pada peranti ini. Semak ruang storan yang tersedia dan cuba lagi.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi tidak dapat memuat naik fail dalam format ini. Sila hubungi sokongan untuk bantuan.';
 }

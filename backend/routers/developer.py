@@ -29,13 +29,14 @@ from enum import Enum
 from typing import Any, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
+from google.api_core.exceptions import DeadlineExceeded
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_serializer
 
 import database.folders as folders_db
 import database.conversations as conversations_db
 from database.conversation_markers import ConversationMarkersUnavailable, has_markers
 import database.action_items as action_items_db
-from utils.action_item_visibility import MARKER_RESERVE_SECONDS, visible_action_items
+from utils.action_item_visibility import MARKER_RESERVE_SECONDS, TASK_SOURCE_FIELDS, source_refs, visible_action_items
 import database.goals as goals_db
 import database.users as users_db
 import database.daily_summaries as daily_summaries_db
@@ -73,6 +74,7 @@ from models.conversation_enums import (
 from models.geolocation import Geolocation, GeolocationInput, validated_geolocation_or_none
 from models.structured import Structured
 from utils.conversations.render import populate_speaker_names, populate_folder_names
+from utils.conversations.list_rows import readable_list_transcript
 from models.transcript_segment import TranscriptSegment
 from dependencies import (
     ApiKeyAuth,
@@ -935,7 +937,9 @@ def get_action_items(
         if cached is not None:
             rows = json.loads(bytes(cached.body))
             # Older cached projections without a source field require an origin read.
+            sources = getattr(request.state, 'external_list_sources', None) or {}
             if all(isinstance(row, dict) and 'conversation_id' in row for row in rows):
+                rows = [{**row, 'provenance': sources.get(row['id'])} for row in rows]
                 visible = visible_action_items(uid, rows, budget=budget)
                 if not budget.truncated and len(visible) == len(rows):
                     return cached
@@ -954,8 +958,12 @@ def get_action_items(
                 probe_filtered_legacy=external_lists.lever_enabled(
                     'OMI_DEV_ACTION_ITEMS_FILTERED_LEGACY_PROBE_ENABLED'
                 ),
+                extra_fields=TASK_SOURCE_FIELDS,
             )
         action_items = visible_action_items(uid, action_items, budget=budget)
+        entry = getattr(request.state, 'external_list_cache_entry', None) if request is not None else None
+        if entry is not None:
+            entry.sources = {row.get('id'): refs for row in action_items if (refs := source_refs(row))}
 
     valid_action_items = external_lists.validate_developer_action_items(action_items, ActionItemResponse, uid, logger)
     observe_action_items_rows('returned', len(valid_action_items))
@@ -1625,7 +1633,7 @@ def get_conversations(
             logger.error(f"Invalid category in developer conversations: {type(e).__name__}")
             raise HTTPException(status_code=400, detail="Invalid category. Please provide a valid category.")
 
-        budget = external_lists.developer_conversation_offset_budget(request, response, offset, auth)
+        budget = external_lists.developer_conversation_list_budget(request, response, auth)
         history = history_gate.HistoryGate(uid)
         cached = (
             external_lists.cached_external_list(request, response, auth, locals())
@@ -1662,6 +1670,7 @@ def get_conversations(
                         "folder_id",
                         *transcribing_hold.READ_FIELDS,
                     ],
+                    marker_timeout_limit=budget.remaining_seconds if budget is not None else None,
                     **budget_kwargs,
                 )
             except ToolExecutionError as exc:
@@ -1705,20 +1714,21 @@ def get_conversations(
                 uid, conversations[:limit], owner=True, budget=verification_budget
             )
             conversations = history.rows(conversations)
+        if budget is not None and budget.truncated and not conversations and offset == 0:
+            # An incomplete first window has no verified position to resume from.
+            raise ListReadBudgetExhausted(budget.exhaustion_reason or 'deadline')
         if budget is not None:
             finish_list_budget(response, budget)
             has_more = has_more or budget.truncated
         advance = len(conversations) if offset_advance is None else offset_advance
-        pagination_headers(
-            response,
-            limit=limit,
-            has_more=has_more,
-            next_offset=offset + advance if next_cursor is None and advance > 0 else None,
-            next_cursor=next_cursor,
-        )
 
         # Filter out locked conversations completely
-        unlocked_conversations = [conv for conv in conversations if not conv.get('is_locked', False)]
+        unlocked_conversations = [
+            conv
+            for conv in conversations
+            if not conv.get('is_locked', False)
+            and (not include_transcript or readable_list_transcript(conv, 'developer'))
+        ]
 
         unlocked_conversations = [transcribing_hold.project(row) for row in unlocked_conversations]
         for conv in unlocked_conversations:
@@ -1730,9 +1740,10 @@ def get_conversations(
             for conv in unlocked_conversations:
                 conv.pop('transcript_segments', None)
         else:
-            populate_speaker_names(uid, unlocked_conversations, preserve_api_values=True)
+            enrichment_budget = {'budget': budget} if budget is not None else {}
+            populate_speaker_names(uid, unlocked_conversations, preserve_api_values=True, **enrichment_budget)
 
-        populate_folder_names(uid, unlocked_conversations)
+        populate_folder_names(uid, unlocked_conversations, **({'budget': budget} if budget is not None else {}))
 
         # Validate each record individually so a single malformed/legacy doc doesn't fail the whole page
         # with a 500. Mirrors the hardening already applied to GET /v1/dev/user/memories.
@@ -1744,18 +1755,33 @@ def get_conversations(
             try:
                 valid_conversations.append(Conversation.model_validate(project_structured_defaults(conv)))
             except ValidationError as e:
+                transcript_omissions.record_invalid_row('developer', e)
                 invalid_fields = [err['loc'][0] for err in e.errors() if err.get('loc')]
                 logger.warning(
                     f"Skipping invalid conversation doc {conv.get('id', 'unknown')} for uid {uid}: "
                     f"missing/invalid fields {invalid_fields}"
                 )
                 continue
+        if budget is not None:
+            finish_list_budget(response, budget)
+            has_more = has_more or budget.truncated
+        pagination_headers(
+            response,
+            limit=limit,
+            has_more=has_more,
+            next_offset=offset + advance if next_cursor is None and advance > 0 else None,
+            next_cursor=next_cursor,
+        )
         status = 200
         returned_count = len(valid_conversations)
         return valid_conversations
-    except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as exc:
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
         status = 503
-        raise HTTPException(status, detail='Conversations temporarily unavailable') from exc
+        raise HTTPException(
+            status,
+            detail='Conversation list temporarily unavailable. Retry shortly.',
+            headers={'Retry-After': '60'},
+        ) from exc
     except HTTPException as e:
         status = e.status_code
         returned_count = 0 if returned_count is None else returned_count

@@ -132,9 +132,13 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 		_, cancel, budget := store.viewContext(t.Context())
 		defer cancel()
 		opts := pageOptions{archive: true, budget: budget}
+		markers := pageMarkers{}
+		if checkErr := markers.check(rows, budget, tx.DeletedConversations); checkErr != nil {
+			return checkErr
+		}
 		for _, row := range rows {
 			var detail Detail
-			listErr := visibleCandidate(tx, row, opts, true)
+			listErr := visibleCandidate(row, opts, markers)
 			if listErr == nil {
 				detail, listErr = store.listCandidate(tx, ownerID, row, opts)
 			}

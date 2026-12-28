@@ -18,6 +18,8 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 
 from routers import users as users_routes
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 @pytest.fixture
 def followup_endpoint():

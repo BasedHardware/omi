@@ -9205,6 +9205,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Áp dụng cho gói hiện tại';
 
   @override
+  String get monthlyProCodeOnly => 'Mã này dành cho gói Omi Pro theo tháng.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -13672,13 +13675,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get connectChatGptTitle => 'Kết nối ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Chúng tôi mở Omi trong ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Nhấn \"Kết nối\", sau đó đăng nhập vào Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Quay lại Omi';
+  String get connectChatGptStepSend => 'Gửi tin nhắn chúng tôi đã soạn sẵn cho bạn';
 
   @override
   String get openChatGpt => 'Mở ChatGPT';
@@ -13728,11 +13728,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get copyPrompt => 'Sao chép câu lệnh';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name đã kết nối';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Thu hồi khóa của $name?';
   }
@@ -13747,11 +13742,6 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Cần thêm quyền truy cập. Kết nối lại để khắc phục.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name chưa kết nối';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Chưa được tóm tắt';
@@ -16149,6 +16139,23 @@ class AppLocalizationsVi extends AppLocalizations {
   String get activityOnThisPhone => 'Trên điện thoại này';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Không xác định được tài khoản đã tạo $count bản ghi âm trên điện thoại này. Các bản ghi âm vẫn còn trên điện thoại.',
+      many:
+          'Không xác định được tài khoản đã tạo $count bản ghi âm trên điện thoại này. Các bản ghi âm vẫn còn trên điện thoại.',
+      few:
+          'Không xác định được tài khoản đã tạo $count bản ghi âm trên điện thoại này. Các bản ghi âm vẫn còn trên điện thoại.',
+      one:
+          'Không xác định được tài khoản đã tạo $count bản ghi âm trên điện thoại này. Bản ghi âm vẫn còn trên điện thoại.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16261,9 +16268,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Bạn đang dùng thiết bị khác? Xem tất cả thiết bị được hỗ trợ';
 
   @override
-  String get connectAgentChatApps => 'Ứng dụng trò chuyện';
-
-  @override
   String get connectClaudeTitle => 'Kết nối Claude';
 
   @override
@@ -16274,6 +16278,32 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Nhấn Add, rồi Connect và đăng nhập vào Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Đặt tên là Omi và dán nội dung chúng tôi đã sao chép';
+
+  @override
+  String get connectClaudeStepApi => 'Nhấn API, rồi nhấn Create';
+
+  @override
+  String get connectClaudeStepToken => 'Sao chép token, quay lại và dán';
+
+  @override
+  String get connectClaudePasteEmpty => 'Không có gì để dán. Hãy sao chép trong Claude trước.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Đó không phải là token. Hãy sao chép token trong Claude rồi dán vào đây.';
+
+  @override
+  String get connectClaudeRejected =>
+      'Claude không chấp nhận token này. Hãy tạo token mới trong Claude rồi dán vào đây.';
+
+  @override
+  String get connectClaudeStepLink => 'Nhấn Done, sao chép liên kết API, quay lại và dán';
+
+  @override
+  String get connectClaudeLinkMissing =>
+      'Đó không phải là liên kết API. Hãy sao chép liên kết trong Claude rồi dán vào đây.';
 
   @override
   String get connectClaudeOpen => 'Sao chép liên kết và mở Claude';
@@ -16751,9 +16781,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get connectAgentKeyWhat => 'Khóa';
 
   @override
-  String get connectAgentYourAgents => 'Agent khác';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Ngắt kết nối $name?';
   }
@@ -16781,6 +16808,12 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Khác';
+
+  @override
+  String get moreAgents => 'Agent khác';
+
+  @override
+  String get moreApps => 'Ứng dụng khác';
 
   @override
   String get connectAgentAgents => 'Các agent';
@@ -17945,18 +17978,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Sao chép prompt thiết lập giọng nói';
 
   @override
-  String get leadAgentStatusListening => 'Chính · Đang nghe';
-
-  @override
-  String get leadAgentStatusWebhook => 'Chính · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Chính · Đang xếp hàng khi ngoại tuyến';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Giọng nói đã sẵn sàng';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Đã gửi tới $name';
   }
@@ -18339,32 +18360,56 @@ class AppLocalizationsVi extends AppLocalizations {
   String get waitingForSound => 'Đang chờ âm thanh';
 
   @override
-  String get pendantButtonTitle => 'Nút trên mặt dây';
+  String get agentHandoffNotDelivered => 'Chưa gửi được';
 
   @override
-  String get pendantButtonOmi => 'Omi (Mặc định)';
+  String get agentHandoffUnconfirmedTitle => 'Chưa xác nhận';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name có thể đã nhận được yêu cầu này. Hãy kiểm tra $name trước khi yêu cầu lại.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name đã đạt giới hạn';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name chưa được kết nối';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Chưa gửi. Omi không thể tự làm việc này.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Các tin nhắn trò chuyện gần đây cũng được gửi kèm.';
+
+  @override
+  String get agentHandoffIncluded => 'Đã gộp vào một yêu cầu sau đó.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Lần sau Omi sẽ gửi ngay, kèm tin nhắn gần đây nếu cần.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name cũng sẽ trả lời thay Omi khi bạn nhấn nút trên mặt dây. Bạn có thể thay đổi điều này trong Tích hợp.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Nút trên mặt dây';
 
   @override
   String get pendantButtonOmiDetail => 'Trả lời khi bạn nhấn nút trên mặt dây';
 
   @override
-  String get pendantButtonLiveWebhook => 'Trực tiếp · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Trực tiếp · Đang lắng nghe';
-
-  @override
-  String get pendantButtonQueuing => 'Sẵn sàng · Đang xếp hàng ngoại tuyến';
+  String pendantButtonPressOnce(String name) {
+    return 'Nhấn một lần để nói chuyện với $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Cần thiết lập giọng nói';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Thiết lập agent cho giọng nói…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Chạm vào một agent trong danh sách này để kết nối hoặc sao chép lời nhắc thiết lập giọng nói của nó.';
 
   @override
   String get pendantButtonSendTest => 'Gửi thử';
@@ -18405,4 +18450,20 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Cập nhật phương thức thanh toán';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Bản ghi âm chưa có bản sao lưu đã xác nhận ($duration) có thể bị mất vĩnh viễn.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi không thể bao gồm tất cả dữ liệu của bạn. Không có tệp nào được chia sẻ.';
+
+  @override
+  String get exportSaveFailed =>
+      'Không thể lưu tệp đã xuất trên thiết bị này. Kiểm tra dung lượng khả dụng và thử lại.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi không thể tải lên tệp ở định dạng này. Hãy liên hệ bộ phận hỗ trợ để được trợ giúp.';
 }

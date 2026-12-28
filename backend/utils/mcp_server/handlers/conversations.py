@@ -28,6 +28,7 @@ from utils.conversations.search import keyword_search_conversation_ids, conversa
 from utils.observability import transcript_omissions
 from utils.observability.fallback import record_fallback
 from utils.conversations.render import redact_conversation_for_list
+from utils.conversations.list_rows import has_transcript_list, readable_list_transcript
 from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.external_read_contract import utc_window
 from utils.memory.product_authorization import ProductAuthorizationContext
@@ -178,6 +179,7 @@ def conversation_cards_page_core(
     verification: Optional[_ListVerification] = None,
     extra_field_paths: Optional[List[str]] = None,
     budget: Optional[ListReadBudget] = None,
+    marker_timeout_limit: Optional[float] = None,
     hide_home: bool = False,
     kind: Optional[str] = None,
 ) -> tuple[List[Dict[str, Any]], Optional[str]]:
@@ -201,12 +203,14 @@ def conversation_cards_page_core(
         else:
             after = conversation_keyset_position(position)
 
+    marker_timeout_options = {'marker_timeout_limit': marker_timeout_limit} if marker_timeout_limit is not None else {}
     options: Dict[str, Any] = {
         'start_date': start_dt,
         'end_date': end_dt,
         'categories': valid_categories,
         'extra_field_paths': extra_field_paths,
         **({'budget': budget} if budget is not None else {}),
+        **marker_timeout_options,
         **_listing_options(hide_home, kind),
     }
 
@@ -241,7 +245,10 @@ def conversation_cards_page_core(
 
     next_cursor = None
     if budget is not None and budget.truncated and resume == after:
-        next_cursor = cursor_token or rest_conversation_retry_cursor(uid, offset, start_dt, end_dt, valid_categories)
+        if cursor_token is not None:
+            next_cursor = cursor_token
+        elif cursor_kind == 'rest_get_conversations':
+            next_cursor = rest_conversation_retry_cursor(uid, offset, start_dt, end_dt, valid_categories)
     elif resume is not None:
         next_cursor = encode_cursor(
             kind=cursor_kind,
@@ -344,7 +351,9 @@ class CardTranscripts:
         budget: Optional[ListReadBudget] = None,
         extra_field_paths: Optional[List[str]] = None,
         verification: Optional[_ListVerification] = None,
+        site: transcript_omissions.Site = 'mcp_list',
     ):
+        self._site: transcript_omissions.Site = site
         self._verification = verification
         self._extra_field_paths = extra_field_paths
         self._uid = uid
@@ -381,7 +390,11 @@ class CardTranscripts:
 
             with transcript_multipart.use_document_budget(self._budget):
                 rows = self._verification.read(batch, hydrate) if self._verification else hydrate(batch)
-            found = {str(row.get("id")): transcribing_hold.project(row) for row in rows}
+            found = {
+                str(row.get("id")): transcribing_hold.project(row)
+                for row in rows
+                if readable_list_transcript(row, self._site)
+            }
             if self._on_batch is not None and found:
                 self._on_batch(list(found.values()))
             if self._budget is not None:
@@ -439,7 +452,11 @@ def fetch_conversation_for_detail(
 
 def require_available_transcript(conversation: Dict[str, Any]) -> None:
     deadline = conversation.get('_mcp_multipart_read_deadline')
-    if conversation.get('_mcp_transcript_unavailable') or (deadline is not None and deadline.expired()):
+    if (
+        conversation.get('_mcp_transcript_unavailable')
+        or (deadline is not None and deadline.expired())
+        or not has_transcript_list(conversation)
+    ):
         raise ToolExecutionError('Transcript revision is temporarily unavailable.', code=-32603, http_status=503)
 
 
@@ -1146,6 +1163,8 @@ def get_conversations_by_ids(
                     'message': 'A paid plan is required to access this conversation.',
                 },
             }
+        if not has_transcript_list(conversation):
+            return {'id': cid, 'error': {'code': 'transcript_unavailable', 'message': 'Transcript unavailable.'}}
         item: Dict[str, Any] = {
             'id': cid,
             **_conversation_detail_page(
@@ -1205,6 +1224,8 @@ def get_conversations_by_ids(
             break
         items.append(candidate)
     for item in items:
+        if item.get('error', {}).get('code') == 'transcript_unavailable':
+            transcript_omissions.record_undecodable('mcp_batch')
         if 'total_segments' in item and not detail_filters['summary_only']:
             detail_views.count_page(
                 'get_conversations_by_ids',
@@ -1354,7 +1375,8 @@ def search_conversation_hits(
         return [
             c
             for c in rows
-            if conversation_matches_date_range(
+            if readable_list_transcript(c)
+            and conversation_matches_date_range(
                 c, start_dt.timestamp() if start_dt else None, end_dt.timestamp() if end_dt else None
             )
         ]

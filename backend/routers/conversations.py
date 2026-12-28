@@ -128,12 +128,14 @@ from utils.conversations.mcp_transcript_search import (
 )
 from models.conversation_enums import ConversationStatus, ConversationVisibility
 from utils.conversations import media_disclosure
+from utils.conversations.outgoing import ask_again_if_unread
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.conversation_photo import ConversationPhoto
 from models.geolocation import Geolocation
 from models.app import App
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError, WrapValidator
+from pydantic_core import PydanticOmit
 from models.transcript_segment import TranscriptSegment
 from models.other import Person
 from models.shared import StatusResponse
@@ -270,7 +272,7 @@ from utils.conversations.v3 import service as v3_service
 from utils.conversations.v3 import sync_repeats as v3_sync_repeats
 from utils.conversations.v3 import triggers as v3_triggers
 from utils.conversations.v3.finish import finish_live_window
-from database import conversations_v3_live, conversations_v3_processing
+from database import conversations_v3_live, conversations_v3_processing, early_name_budget
 from utils.conversations import list_page_headers, list_telemetry
 
 router = APIRouter()
@@ -284,6 +286,19 @@ def get_live_conversation(
         beta_client_marker.note_client_seen(uid)
     # Only v3-capable builds call this route, on any channel: that call is what stage all admits.
     v3_client_capability.note_capable(uid)
+    return _live_response(uid)
+
+
+@router.get(
+    '/v1/conversations/live/preview', response_model=ConversationsLiveResponse, response_model_exclude_unset=True
+)
+def get_live_preview(uid: str = Depends(auth.get_current_user_uid_readonly)):
+    if not early_name_budget.allow_poll():
+        return {'v3': False, 'conversation': None}
+    return _live_response(uid)
+
+
+def _live_response(uid):
     enabled = conversations_v3_enabled(uid)
     if not enabled:
         return {'v3': False, 'conversation': None}
@@ -333,6 +348,8 @@ def get_live_conversation(
         compact['structured'] = {
             key: compact['structured'][key] for key in ('title', 'emoji') if key in compact['structured']
         }
+        if overview := conversations_v3_live.early_overview(uid, row):
+            compact['structured']['overview'] = overview
     return {'v3': True, 'conversation': compact}
 
 
@@ -730,6 +747,23 @@ def _bind_late_client_projection(uid: str, conversation: Conversation, raw: Any)
     return conversation
 
 
+def _omit_invalid_row(site: transcript_omissions.Site):
+    # Validate inside the existing response model after the storage window and cursor are fixed.
+    # PydanticOmit drops just this list item without a refill or a second validation pass.
+    def validate_row(row, validate):
+        try:
+            return validate(row)
+        except ValidationError as error:
+            transcript_omissions.record_invalid_row(site, error)
+            raise PydanticOmit from None
+
+    return WrapValidator(validate_row)
+
+
+_home_row = _omit_invalid_row('home')
+_compact_page = TypeAdapter(List[Annotated[ConversationListRow, _home_row]])
+
+
 class ConversationSearchItem(Conversation):
     """Search hit: base conversation fields plus optional transcript match evidence."""
 
@@ -737,7 +771,7 @@ class ConversationSearchItem(Conversation):
 
 
 class SearchConversationsResponse(BaseModel):
-    items: List[ConversationSearchItem]
+    items: List[Annotated[ConversationSearchItem, _omit_invalid_row('search')]]
     total_pages: int
     current_page: int
     per_page: int
@@ -1719,7 +1753,7 @@ def _within_list_page_deadline(fn, deadline, *, executor):
 
 @router.get(
     '/v1/conversations',
-    response_model=List[Conversation],
+    response_model=List[Annotated[Conversation, _home_row]],
     tags=['conversations'],
     description=(
         "Clients sending X-Omi-Home-List-Transcript: 1 may receive compact Home rows with "
@@ -2142,7 +2176,7 @@ def get_conversations(
         # The generated SDK's default list response remains Conversation.
         # The negotiated wire adds only optional Home fields and can omit speech.
         return JSONResponse(
-            [ConversationListRow(**row).model_dump(mode='json') for row in conversations],
+            [row.model_dump(mode='json') for row in _compact_page.validate_python(conversations)],
             headers=response.headers if response is not None else None,
         )
     return conversations
@@ -2370,6 +2404,7 @@ def get_conversation_by_id(
         redact_legacy_live_recap_sections(conversation)
     conversation.pop('live_summary', None)
     conversation.pop(v3_policy.LIVE_SUMMARY_FIELD, None)
+    conversation.pop(v3_policy.EARLY_NAME, None)
     if preview:
         conversation['live_summary'] = preview
     admission = transcribing_hold.read_admissions(uid, [conversation]).get(conversation.get('id'))
@@ -2385,7 +2420,9 @@ def get_conversation_by_id(
 )
 def patch_conversation_title(conversation_id: str, title: str, uid: str = Depends(auth.get_current_user_uid)):
     _get_valid_conversation_by_id(uid, conversation_id)
-    conversations_db.update_conversation_title(uid, conversation_id, title)
+    with retry_if_unreadable('conversation_visibility'):
+        if conversations_db.update_conversation_title(uid, conversation_id, title) is False:
+            raise HTTPException(status_code=404, detail='Conversation not found')
     return {
         'status': 'Ok',
         'conversation': v3_sync_repeats.as_served(_get_valid_conversation_by_id(uid, conversation_id)),
@@ -3736,6 +3773,21 @@ def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
             raise HTTPException(status_code=404, detail='Conversation not found')
 
 
+def _is_shared(conversation: dict) -> bool:
+    return conversation.get('visibility') in (ConversationVisibility.shared, ConversationVisibility.public)
+
+
+def _get_conversation_to_email(uid: str, conversation_id: str) -> dict:
+    """The conversation as its shared page shows it. 404 when that leaves nothing for the mail to say."""
+    with retry_if_unreadable('conversation'), ask_again_if_unread():
+        stored = _get_conversation_to_share(uid, conversation_id)
+        _require_shareable_conversation(uid, conversation_id)
+        shown = read_card(uid, conversation_id, stored, owner=False).view
+    if not shown or shown is not stored and not share_email.has_summary(shown):
+        raise HTTPException(status_code=404, detail='Conversation not found')
+    return shown
+
+
 @router.get(
     '/v1/conversations/{conversation_id}/share-recipients',
     tags=['conversations'],
@@ -3769,8 +3821,7 @@ def send_conversation_share_email(
     makes the conversation link-visible first (same contract as copying the
     share link) so the emailed link resolves.
     """
-    conversation = _get_conversation_to_share(uid, conversation_id)
-    _require_shareable_conversation(uid, conversation_id)
+    conversation = _get_conversation_to_email(uid, conversation_id)
     requested = share_email.normalized_recipient_emails(request.recipient_emails)
     if not requested:
         raise HTTPException(status_code=400, detail='A valid recipient email is required')
@@ -3800,12 +3851,7 @@ def send_conversation_share_email(
     # conversation), and roll the publish back if the send fails so a failed
     # send cannot leave a never-shared conversation link-visible. A
     # previously-shared conversation stays shared either way.
-    was_shared = conversation.get('visibility') in (
-        ConversationVisibility.shared,
-        ConversationVisibility.public,
-        'shared',
-        'public',
-    )
+    was_shared = _is_shared(conversation)
 
     publish_token: Dict[str, Any] = {}
 
@@ -3843,8 +3889,10 @@ def send_conversation_share_email(
         # repeat a no-op. Recording it is the last step, so no failure after a
         # successful dispatch can trigger the visibility rollback (a delivered
         # email keeps a live link).
-        _require_shareable_conversation(uid, conversation_id)
-        share_email.send_summary_email(uid=uid, conversation=conversation, recipient_emails=to_dispatch)
+        shown = _get_conversation_to_email(uid, conversation_id)
+        if not _is_shared(shown):
+            raise HTTPException(status_code=409, detail='This conversation is no longer shared')
+        share_email.send_summary_email(uid=uid, conversation=shown, recipient_emails=to_dispatch)
         # Viral-loop telemetry: summary shares feed the admin K-factor. Emitted
         # only after the provider accepted, so the count is delivered shares.
         emit_posthog_event(
@@ -3912,7 +3960,9 @@ def send_conversation_share_email(
 def set_conversation_starred(conversation_id: str, starred: bool, uid: str = Depends(auth.get_current_user_uid)):
     logger.info(f'update_conversation_starred {conversation_id} {starred} {uid}')
     _get_valid_conversation_by_id(uid, conversation_id)
-    conversations_db.set_conversation_starred(uid, conversation_id, starred)
+    with retry_if_unreadable('conversation_visibility'):
+        if conversations_db.set_conversation_starred(uid, conversation_id, starred) is False:
+            raise HTTPException(status_code=404, detail='Conversation not found')
     return {
         "status": "Ok",
         "conversation": transcribing_hold.project(
@@ -4133,8 +4183,6 @@ async def _browse_speaker_conversations(
         )
         if not browse_results['items'] and scan_error is not None:
             raise scan_error
-        if not browse_results['items'] and budget.exhaustion_reason == 'deadline':
-            raise ListReadBudgetExhausted('deadline')
         browse_results['items'] = await _recover_search_hits(browse_results['items'], budget, read, recovery.heal)
         if budget.truncated and not browse_results['items']:
             browse_results['total_pages'] = browse_page
@@ -4179,7 +4227,9 @@ async def search_conversations_endpoint(
         marker_error = isinstance(exc, ConversationMarkersUnavailable)
         if marker_error:
             read.stage = 'marker_verification'
-        if read.has_candidates and (not marker_error or exc.budget_or_timeout):
+        # A speaker scan can spend its whole budget before the first match.
+        # Its verified prefix is then empty, just like a cleanly truncated scan.
+        if read.stage == 'speaker_browse' or (read.has_candidates and (not marker_error or exc.budget_or_timeout)):
             # The worker may still be verifying markers. Neither index hits nor
             # raw snapshots from an interrupted batch are safe to return.
             current, per_page = clamp_conversation_search_pagination(search_request.page, search_request.per_page)

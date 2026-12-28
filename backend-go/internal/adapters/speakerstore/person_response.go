@@ -25,7 +25,7 @@ func projectPerson(row fields, id string) (fields, error) {
 		!personLearning(out, row) || !personConfidence(out, row) || !personScalars(out) {
 		return nil, speakers.ErrPersonMissing
 	}
-	return out, nil
+	return personDurations(out)
 }
 
 func copyFields(out, row fields, keys ...string) {
@@ -298,6 +298,10 @@ func ReadPerson(row map[string]any, id string) (map[string]any, error) {
 	if !truthy(row["voice_learning_job"]) && view["voice_learning_state"] == "pending" {
 		view["voice_learning_state"] = "unknown"
 	}
+	return view, nil
+}
+
+func personDurations(view fields) (fields, error) {
 	for _, k := range []string{"voice_speech_seconds", "voice_needed_seconds", "talk_seconds"} {
 		switch v := view[k].(type) {
 		case nil:

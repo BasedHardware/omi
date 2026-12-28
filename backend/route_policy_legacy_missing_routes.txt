@@ -42,15 +42,12 @@ backend-main:http:DELETE:/v1/summary-app-ids/{app_id}
 backend-main:http:DELETE:/v1/task-integrations/{app_key}
 backend-main:http:DELETE:/v1/users/daily-summaries/{summary_id}
 backend-main:http:DELETE:/v1/users/me/byok-active
-backend-main:http:DELETE:/v1/users/people/{person_id}
-backend-main:http:DELETE:/v1/users/people/{person_id}/speech-samples/{sample_index}
 backend-main:http:DELETE:/v1/users/store-recording-permission
 backend-main:http:DELETE:/v2/chat-sessions/{session_id}
 backend-main:http:DELETE:/v2/desktop/messages
 backend-main:http:DELETE:/v2/messages
 backend-main:http:DELETE:/v3/memories
 backend-main:http:DELETE:/v3/memories/{memory_id}
-backend-main:http:DELETE:/v3/speech-profile/expand
 backend-main:http:GET:/.well-known/oauth-authorization-server
 backend-main:http:GET:/.well-known/oauth-protected-resource
 backend-main:http:GET:/.well-known/oauth-protected-resource/v1/mcp/sse
@@ -221,8 +218,6 @@ backend-main:http:GET:/v2/messages/shared/{token}
 backend-main:http:GET:/v3/memories
 backend-main:http:GET:/v3/memories/review-queue
 backend-main:http:GET:/v3/speech-profile
-backend-main:http:GET:/v3/speech-profile/expand
-backend-main:http:GET:/v4/speech-profile
 backend-main:http:HEAD:/.well-known/oauth-authorization-server
 backend-main:http:HEAD:/.well-known/oauth-protected-resource
 backend-main:http:HEAD:/.well-known/oauth-protected-resource/v1/mcp/sse

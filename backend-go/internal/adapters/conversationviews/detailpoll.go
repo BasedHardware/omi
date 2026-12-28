@@ -167,26 +167,18 @@ func parseHistory(payload, platform, version string) *historyRule {
 
 // hiddenHistory reads the account only for an old conversation. A failed read shows it, as Python does.
 func hiddenHistory(tx docstore.TenantReadTx, history *historyRule, row map[string]any, now time.Time) bool {
-	if history == nil || !historygate.Old(history.Settings, row, now) {
+	return history != nil && historygate.Old(history.Settings, row, now) && historyApplies(tx, history, now)
+}
+
+func historyApplies(tx docstore.TenantReadTx, history *historyRule, now time.Time) bool {
+	if history == nil {
 		return false
 	}
 	var user map[string]any
 	if _, err := tx.Get(nil, &user); err != nil || !historygate.Applies(history.Settings, user, now) {
 		return false
 	}
-	return history.client == historygate.ClientReady || ownerHasApp(tx, history.Settings)
-}
-
-// ownerHasApp reports, for a reader that is not one of the apps, whether one of the owner's
-// devices has run an app version that can word a hidden note.
-func ownerHasApp(tx docstore.TenantReadTx, settings historygate.Settings) bool {
-	ready := false
-	devices := docstore.Stream{Collection: "client_devices", Fields: []string{"platform", "app_version"}, Limit: 200}
-	err := tx.StreamChildren(devices, func(row docstore.ScanRow) (bool, error) {
-		ready = historygate.ClientOf(settings, row.Fields["platform"], row.Fields["app_version"]) == historygate.ClientReady
-		return !ready, nil
-	})
-	return err == nil && ready
+	return history.client == historygate.ClientReady || historygate.OwnerHasApp(tx, history.Settings)
 }
 
 // detailRow is the read and projection inside one snapshot. Python's detail path has no read

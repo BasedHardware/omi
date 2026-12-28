@@ -144,7 +144,10 @@ async def execute_chat_completion(
     if single_dispatch_flex:
         max_provider_attempts = 1
     # The builder durably claims only one paid attempt for a live title.
-    if current_attempt() is not None or resolved_route.active_route.lane_id == 'omi:auto:conversation-v3-live-title':
+    if current_attempt() is not None or resolved_route.active_route.lane_id in {
+        'omi:auto:conversation-v3-live-title',
+        'omi:auto:conversation-v3-early-name',
+    }:
         max_provider_attempts = 1
     serving_route = _select_serving_route(resolved_route)
     if serving_route.lane_id in DREAM_LANES:

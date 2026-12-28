@@ -29,3 +29,19 @@ export function conversationDisplayTitle(conversation: TitledConversation): stri
     noteTranscriptIDs(conversation.transcript_segments),
   );
 }
+
+/** Only a named, visible Omi recording can take a place in the gallery before processing. */
+export function isTitledDeviceRecording(row: Conversation): boolean {
+  return (
+    row.status === 'in_progress' &&
+    (row.source == null || row.source === 'omi') &&
+    !('deleted' in row && row.deleted) &&
+    !row.home_hidden &&
+    !row.discarded &&
+    !row.is_locked &&
+    !row.transcription_wait &&
+    row.home_step !== 'failed' &&
+    row.home_step !== 'noise' &&
+    conversationDisplayTitle(row).trim() !== ''
+  );
+}
