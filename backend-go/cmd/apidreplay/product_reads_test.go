@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/goalstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/screenframestore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
+	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
 	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
@@ -34,14 +35,20 @@ func TestProductReadsPython(t *testing.T) {
 		s := screenframestore.Store{Docs: e.Docs, Clock: e.Clock, Codec: crypt.New(corpusKey)}
 		return screenframes.Unit(screenframes.Ports{Activity: s, Requests: s, Promotions: s, Screenshots: s, NewID: rand.Text})
 	})
-	replay(t, unpackCases(t, "folder-reads"), func(_ *testing.T, e env) apix.Unit {
+	replay(t, unpackCases(t, "shared-reads"), func(_ *testing.T, e env) apix.Unit {
+		views := conversationviews.New(e.Docs, crypt.New(corpusKey)).WithMedia(e.Redis, nil)
+		return conversations.Unit(views, e.Clock)
+	})
+	folderReads := func(_ *testing.T, e env) apix.Unit {
 		s := folderstore.New(e.Docs, func() (string, error) { return rand.Text(), nil })
 		views := conversationviews.New(e.Docs, crypt.New(corpusKey)).WithList(conversationviews.ListConfig{FreeHistory: func(context.Context, apix.Call) (string, bool) {
 			v, ok := e.Variables["TEST_HISTORY_RULE"]
 			return v, ok
 		}, MaxDocuments: 25000, ReadBudget: 24 * time.Second}, e.Clock, nil)
 		return folders.Unit(folders.Ports{Folders: s, Membership: s, Views: views, Clock: e.Clock})
-	})
+	}
+	replay(t, unpackCases(t, "folder-reads"), folderReads)
+	replay(t, unpackCases(t, "folder-reads-enhanced"), folderReads)
 	replay(t, unpackCases(t, "item-reads"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		s := actionitemstore.New(e.Docs, e.Redis, nil, e.Clock, actionitemstore.Config{})

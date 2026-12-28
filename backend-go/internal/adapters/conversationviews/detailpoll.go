@@ -167,7 +167,11 @@ func parseHistory(payload, platform, version string) *historyRule {
 
 // hiddenHistory reads the account only for an old conversation. A failed read shows it, as Python does.
 func hiddenHistory(tx docstore.TenantReadTx, history *historyRule, row map[string]any, now time.Time) bool {
-	if history == nil || !historygate.Old(history.Settings, row, now) {
+	return history != nil && historygate.Old(history.Settings, row, now) && historyApplies(tx, history, now)
+}
+
+func historyApplies(tx docstore.TenantReadTx, history *historyRule, now time.Time) bool {
+	if history == nil {
 		return false
 	}
 	var user map[string]any
