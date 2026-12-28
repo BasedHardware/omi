@@ -17,6 +17,29 @@ class PlaybackSourceChanged(RuntimeError):
     """No immutable source manifest can justify bytes under this artifact key."""
 
 
+# A stamped manifest pins object generations and decoded content. These
+# failures will reproduce on every retry and re-enqueue of the same key; they
+# are permanent until the source manifest itself changes (a new fingerprint).
+PERMANENT_SOURCE_FAILURES = frozenset(
+    {
+        'missing_blob',
+        'decrypt_error',
+        'decode_error',
+        'fragment_incomplete',
+        'raw_pack_unreadable',
+    }
+)
+
+
+class PlaybackSourceUnreadable(RuntimeError):
+    """A stamped source object exists in the manifest but could not be read."""
+
+    def __init__(self, reasons: list[str] | tuple[str, ...] | set[str]):
+        self.reasons = tuple(sorted({str(reason) for reason in reasons})) or ('unknown',)
+        self.permanent = all(reason.split(':', 1)[0] in PERMANENT_SOURCE_FAILURES for reason in self.reasons)
+        super().__init__('stamped playback source could not be read: ' + ','.join(self.reasons))
+
+
 def source_fingerprint(chunks: list[dict[str, Any]]) -> str | None:
     # GCS list supplies generation + checksums without another object read.
     # Legacy/packed entries without immutable evidence keep their random IDs.

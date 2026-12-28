@@ -688,8 +688,12 @@ def uncovered_raw_packs(packs: list[dict], chunks: list[dict]) -> list[dict]:
                     raw_source_start=pack['timestamp'],
                     span={'start': start / 16000, 'samples': end - start, 'sample_rate': 16000},
                 )
-                if 'raw_offset_samples' in pack:
-                    item['raw_offset_samples'] = pack['raw_offset_samples'] + start - original_start
+                # Always carry an integer sample offset for a cut fragment.
+                # Without it select_raw_pcm reconstructs the offset from the
+                # huge epoch timestamp and can round one sample past the end.
+                had_raw_offset = 'raw_offset_samples' in pack
+                item['raw_offset_samples'] = pack.get('raw_offset_samples', 0) + start - original_start
+                if had_raw_offset:
                     if 'raw_capture_rate' in pack:
                         rate = pack['raw_capture_rate']
                         capture_start = pack['raw_capture_offset_samples']
