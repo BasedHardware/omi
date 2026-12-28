@@ -50,7 +50,7 @@ def spend_a_day(monkeypatch, clock, *, replicas=1, save_usd=0.004, restart_after
             return {'stored': 1, 'saved': 1}
 
         monkeypatch.setattr(worker.go_session_audio, 'save', save)
-        worker.run(Stop(clock, min(end, clock.now + (restart_after or DAY))), spending)
+        worker.run(Stop(clock, min(end, clock.now + (restart_after or DAY))), spending, trial=stop_usd is not None)
         total += spending.total
         if spending.exhausted():
             break  # A trial's Job is not replaced.

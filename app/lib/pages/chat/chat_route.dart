@@ -36,6 +36,9 @@ class ChatSheetRoute<T> extends PageRoute<T> with OmiEdgeSwipeRoute<T>, OmiPaneR
   @override
   bool get isChat => true;
 
+  @override
+  bool get sideRail => true;
+
   /// Chats share one transcript, so two never stand side by side.
   @override
   Object get paneGroup => 'chat';
