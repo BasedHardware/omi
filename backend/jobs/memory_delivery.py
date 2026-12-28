@@ -12,32 +12,40 @@ from uuid import uuid4
 
 if __name__ == "__main__":
     logging.disable(logging.CRITICAL)
-    if os.environ.get("OMI_PINECONE_ENABLED", "false").strip().lower() in ("true", "1", "yes", "on"):
-        raise SystemExit(1)
+    # Imported serving adapters may resolve an index host before main().
+    os.environ.pop("PINECONE_API_KEY", None)
 
 from google.cloud.firestore_v1 import FieldFilter, transactional
 
 from config.llm_spend import pinecone_enabled
+from database._client import get_data_plane_firestore_client
 from database.legal_holds import DestructiveOperationInProgress, external_write_fence
 from database.conversation_sources import memory_conversation_ids
 from database import knowledge_graph as kg_db
 from database.review_queue import purge_stale_review_conflicts_for_memories
 from database.memory_collections import MemoryCollections
 from database import memory_outbox_worker as worker
-from models.memory_apply import MemoryControlState, MemoryOutboxEvent, MemoryOutboxEventType
-from models.product_memory import MemoryItem
+from models.memory_apply import MemoryControlState, MemoryOutboxEvent, MemoryOutboxEventType, MemoryOutboxStatus
+from models.product_memory import MemoryAccessPolicy, MemoryItem, is_default_access_eligible
 from utils.memory import atom_keyword_index as keyword
 
 CONTROL = "memory_outbox_drain/backlog"
 PAGE = 32
 FIRST = 10000
 BACKLOG = 5_000_000  # Planning ceiling, not a measurement.
-DAY_READS = 10_000_000
+# Leave headroom for one read-only preflight (25 capped counts), refused
+# launches, recovery and operator readback outside metered pages.
+ADMIN_READS = 130_000
+DAY_READS = 10_000_000 - ADMIN_READS
 # Nanodollars. Pricing assumptions and sources in the runbook.
 READ, WRITE, REQUEST = 600, 1800, 1000
-TOTAL, DAILY = 60000000000, 15000000000
+TOTAL, DAILY = 60000000000 - ADMIN_READS * READ, 15000000000 - ADMIN_READS * READ
 ROW_READS, ROW_WRITES, CALLS = 128, 12, 3
 LEASE = timedelta(minutes=5)
+WAITING = ("pending", "retryable_failure", "processing")
+# Disjoint name ranges, rotated only for the sample.
+PIVOTS = ["", "8", "G", "O", "W", "e", "m", "u", ""]
+COUNT_READS = BACKLOG // 1000 + 1
 
 
 class Stop(Exception):
@@ -56,45 +64,94 @@ def cost(counts):
     return sum(counts.get(k, 0) * v for k, v in [('reads', READ), ('writes', WRITE), ('requests', REQUEST)])
 
 
-def projection(counts, rows):
-    amount = (cost(counts) * BACKLOG + rows - 1) // rows
-    receipt = dict(counts=counts, rows=rows, backlog=BACKLOG, nanodollars=amount)
+def projection(counts, rows, backlog=BACKLOG, elapsed_ms=0):
+    scale = max(rows, backlog)
+    amount = (cost(counts) * scale + rows - 1) // rows
+    receipt = dict(
+        counts=counts,
+        rows=rows,
+        backlog=backlog,
+        nanodollars=amount,
+        elapsed_ms=elapsed_ms,
+        projected_ms=elapsed_ms * scale // rows,
+    )
     return dict(receipt, digest=hashlib.sha256(json.dumps(receipt, sort_keys=True).encode()).hexdigest())
 
 
-def reserve(state, size, stamp):
+def seal(state):
+    counts = Counter(state.get('confirmed', {})) + Counter(state.get('unknown', {}))
+    state["sample_ms"] = state.get("elapsed_ms", 0)
+    state['projection'] = projection(counts, FIRST, state.get('target', BACKLOG), state.get('elapsed_ms', 0))
+
+
+def reserve(state, size, stamp, extra_reads=0):
     day = stamp.date().isoformat()
     if day < state.get('day', ''):
-        raise Stop
+        raise Stop('clock_reversed')
     if state.get('day') != day:
         state.update(day=day, daily_reads=0, daily_cost=0)
     if state.get('reserved'):
         state['unknown'] = dict(Counter(state.get('unknown', {})) + Counter(state['reserved']))
-    hold = dict(reads=size * (ROW_READS + 1) + 4, writes=size * ROW_WRITES + 2, requests=size * CALLS)
+    hold = dict(
+        reads=size * (ROW_READS + 1) + 4 + extra_reads,
+        writes=size * ROW_WRITES + 2 + (PAGE if extra_reads else 0),
+        requests=size * CALLS,
+    )
     state['daily_reads'] += hold['reads']
     state['daily_cost'] += cost(hold)
     state['total_cost'] = state.get('total_cost', 0) + cost(hold)
-    if state['daily_reads'] > DAY_READS or state['daily_cost'] > DAILY or state['total_cost'] > TOTAL:
-        raise Stop
+    if state['daily_reads'] > DAY_READS:
+        raise Stop("daily_reads")
+    if state['daily_cost'] > DAILY:
+        raise Stop("daily_cost")
+    if state['total_cost'] > TOTAL:
+        raise Stop("total_cost")
     state['reserved'] = hold
 
 
-def discover(client, *, after=None, limit=PAGE):
+def discover(client, *, status=WAITING, kind="projection_sync", count=False, after=None, before=None, limit=PAGE):
+    # Bound the group to the users namespace, including missing parent docs.
     query = (
         client.collection_group("memory_outbox")
-        .where(filter=FieldFilter("status", "in", ["pending", "retryable_failure", "processing"]))
-        .order_by("__name__")
-        .limit(limit)
+        .where(filter=FieldFilter("__name__", ">", client.document("user/_/memory_outbox/_")))
+        .where(filter=FieldFilter("__name__", "<", client.document("usert/_/memory_outbox/_")))
+        .where(filter=FieldFilter("status", "in", status))
     )
+    if kind:
+        query = query.where(filter=FieldFilter("event_type", "==", kind))
+    if count:
+        return query.limit(BACKLOG + 1).count().get(retry=None, timeout=60)[0][0].value
+    query = query.order_by("__name__").limit(limit)
     if after:
         query = query.start_after({"__name__": client.document(after)})
+    if before:
+        query = query.end_before({"__name__": client.document(before)})
     return list(query.stream(retry=None, timeout=5))
+
+
+def dry(client):
+    enabled(client.document(CONTROL).get(retry=None, timeout=5).to_dict() or {})
+    totals = {}
+    reads = 1
+    waiting = 0
+    for status in MemoryOutboxStatus:
+        by_type = {}
+        for kind in [None, *MemoryOutboxEventType]:
+            n = discover(client, status=[status.value], kind=kind and kind.value, count=True)
+            reads += max(1, (n + 999) // 1000)
+            by_type[kind.value if kind else "all"] = n
+        totals[status.value] = by_type
+        if status.value in WAITING:
+            waiting += by_type["all"]
+    return dict(rows=waiting, by_status=totals, reads=reads, count_limit=BACKLOG + 1)
 
 
 def siblings(client, *, uid, memory_id, transaction):
     # Never infer the newest event from a partial group.
     outbox = client.collection("users").document(uid).collection("memory_outbox")
-    query = outbox.where(filter=FieldFilter("memory_id", "==", memory_id))
+    query = outbox.where(filter=FieldFilter("memory_id", "==", memory_id)).where(
+        filter=FieldFilter("event_type", "==", "projection_sync")
+    )
     rows = list(query.limit(17).stream(transaction=transaction, retry=None, timeout=5))
     if len(rows) >= 17:
         raise Deferred
@@ -135,14 +192,14 @@ class Meter:
 
         def rpc(request, **kwargs):
             if name != "rollback" and (self.slow or now() >= self.deadline):
-                raise Stop
+                raise Stop("slow_rpc" if self.slow else "lease_expired")
             kwargs.update(retry=None, timeout=5)
             key = 'reads'
             bound = 0
             clipped = False
             if name == 'run_query':
                 query = request['structured_query']
-                maximum = min(PAGE, self.remaining[key])
+                maximum = self.remaining[key]
                 if maximum <= 0 or query.offset:
                     raise Deferred
                 if not query.limit or query.limit > maximum:
@@ -180,7 +237,7 @@ def read(ref, tx):
 
 def enabled(state):
     if os.environ.get("CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED") != "1" or state.get("enabled") is not True:
-        raise Stop
+        raise Stop("disabled")
 
 
 def delivered(stamp):
@@ -229,34 +286,45 @@ def event_for(snap):
     return event
 
 
+def batch(tx, refs):
+    found = {snap.reference.path: snap for snap in tx.get_all(refs, retry=None, timeout=5)}
+    return [found[ref.path] for ref in refs]
+
+
 def authority(client, tx, event):
     uid = event.uid
     with external_write_fence(uid, firestore_client=client, transaction=tx):
         pass
     paths = MemoryCollections(uid=uid)
-    control = MemoryControlState.model_validate(read(client.document(paths.memory_apply_control_state), tx).to_dict())
+    refs = [client.document(paths.memory_apply_control_state)]
+    if event.memory_id:
+        refs.extend([client.document(f"{paths.memory_items}/{event.memory_id}"), client.document(f"users/{uid}")])
+    control_snap, *rest = batch(tx, refs)
+    control = MemoryControlState.model_validate(control_snap.to_dict())
     if control.uid != uid:
         raise Deferred
     if not event.memory_id:
         return None
-    snap = read(client.document(f"{paths.memory_items}/{event.memory_id}"), tx)
+    snap, user = rest
     item = MemoryItem.model_validate(snap.to_dict()) if snap.exists else None
-    user = read(client.document(f"users/{uid}"), tx)
-    blocked = not user.exists or (user.to_dict() or {}).get("data_protection_level") == "e2ee"
+    blocked = (user.to_dict() or {}).get("data_protection_level") == "e2ee"
     versions = [snap.update_time]
     if item:
         if item.uid != uid or item.memory_id != event.memory_id:
             raise Deferred
-        blocked |= bool(item.superseded_by or (item.expires_at and item.expires_at <= now()))
+        blocked |= bool(item.superseded_by)
+        blocked |= not is_default_access_eligible(item, MemoryAccessPolicy.for_omi_chat()).allowed
         blocked |= item.account_generation != control.account_generation or not worker._is_search_projection_indexable(
             item
         )
     if item and not blocked:
         if len(item.evidence) > 4:
             raise Deferred
+        if item.evidence and not any(e.source_state == "active" for e in item.evidence):
+            blocked = True
         for evidence in item.evidence:
             blocked |= (
-                evidence.source_state != "active"
+                evidence.source_state not in ("active", "tombstoned")
                 or evidence.redaction_status != "active"
                 or evidence.encryption_or_redaction_status != "active"
             )
@@ -267,15 +335,50 @@ def authority(client, tx, event):
         sources = sorted({key for key in memory_conversation_ids(item) if key})
         if len(sources) > 4:
             raise Deferred
+        refs = []
         for source in sources:
             if '/' in source:
                 raise Deferred
-            marker = read(client.document(f"users/{uid}/deleted_conversations/{source}"), tx)
-            conversation = read(client.document(f"users/{uid}/conversations/{source}"), tx)
+            refs.extend(
+                [
+                    client.document(f"users/{uid}/deleted_conversations/{source}"),
+                    client.document(f"users/{uid}/conversations/{source}"),
+                ]
+            )
+        snapshots = iter(batch(tx, refs) if refs else [])
+        for marker, conversation in zip(snapshots, snapshots):
             versions.extend([marker.update_time, conversation.update_time])
             blocked |= marker.exists or bool((conversation.to_dict() or {}).get("deleted"))
     state = worker._AuthoritativeProjectionState(control.account_generation, item, blocked)
     return state, versions, control.source_generation
+
+
+def release(stamp, epoch):
+    return dict(
+        status="retryable_failure",
+        repair_required=True,
+        lease_epoch=epoch,
+        lease_owner=None,
+        lease_expires_at=None,
+        available_at=stamp,
+        updated_at=stamp,
+    )
+
+
+def report(state):
+    keys = (
+        "rows",
+        "accounts",
+        "elapsed_ms",
+        "confirmed",
+        "unknown",
+        "total_cost",
+        "daily_reads",
+        "counts",
+        "projection",
+        "vector_left",
+    )
+    return {k: state[k] for k in keys if k in state}
 
 
 class Run:
@@ -284,6 +387,7 @@ class Run:
         self.ref = client.document(CONTROL)
         self.owner = uuid4().hex
         self.counts = Counter()
+        self.starting = True
 
     def atomic(self, fn, *args):
         try:
@@ -294,56 +398,84 @@ class Run:
                 raise error.__context__ from None
             raise
 
-    def owned(self, tx):
-        state = read(self.ref, tx).to_dict() or {}
+    def recover(self, tx, state):
+        ref = self.client.document(state["leased"])
+        row = read(ref, tx).to_dict() or {}
+        if state.get("owner") and row.get("status") == "processing" and row.get("lease_owner") == state["owner"]:
+            stamp = now()
+            if row["lease_expires_at"] > stamp:
+                raise Stop("lease_active")
+            tx.update(ref, release(stamp, row["lease_epoch"] + 1))
+            tx.update(self.ref, dict(leased=None, owner=None))
+            return True
+        return False
+
+    def owned(self, tx, ref=None):
+        if ref:
+            control, row = batch(tx, [self.ref, ref])
+            state = control.to_dict() or {}
+        else:
+            state = read(self.ref, tx).to_dict() or {}
         enabled(state)
         stamp = now()
-        if (
-            state.get("owner") != self.owner
-            or stamp >= state["until"]
-            or stamp.date().isoformat() != state["day"]
-            or self.meter.slow
-        ):
-            raise Stop
-        return state
+        if state.get("owner") != self.owner:
+            raise Stop("lost_owner")
+        if stamp >= state["until"] or stamp.date().isoformat() != state["day"]:
+            raise Stop("lease_expired")
+        if self.meter.slow:
+            raise Stop("slow_rpc")
+        return (state, row) if ref else state
 
     def begin(self, tx, first):
         state = read(self.ref, tx).to_dict() or {}
+        if state.get("leased") and self.recover(tx, state):
+            # Commit recovery before any switch, approval or budget refusal.
+            return None
         enabled(state)
+        if pinecone_enabled():
+            raise Stop("pinecone_enabled")
+        if not keyword.typesense_configured():
+            raise Stop("index_unconfigured")
         stamp = now()
         if state.get("owner") and state["until"] > stamp:
-            raise Stop
+            raise Stop("busy")
         if (stamp + LEASE).date() != stamp.date():
-            raise Stop
+            raise Stop("midnight")
         rows = state.get("rows", 0)
         if not first and rows < FIRST:
-            raise Stop
+            raise Stop("sample_required")
         if rows == FIRST and not state.get("projection") and state.get("reserved"):
-            # A lost final sample page consumes its entire allocation.
             state['unknown'] = dict(Counter(state.get('unknown', {})) + Counter(state.pop('reserved')))
-            state['projection'] = projection(Counter(state.get('confirmed', {})) + Counter(state['unknown']), FIRST)
-            state['owner'] = None
+            seal(state)
+            state.update(owner=None, cursor=None, leased=None)
             tx.set(self.ref, state)
-            return 0, state["projection"]
+            return 0, report(state)
+        ceiling = FIRST
         if rows >= FIRST:
             proof = state.get("projection", {})
-            if (
-                first
-                or not proof
-                or proof != projection(proof["counts"], FIRST)
-                or proof["nanodollars"] > TOTAL
-                or state.get("approved") != proof["digest"]
+            if not proof or proof != projection(
+                proof["counts"], FIRST, state.get("target", BACKLOG), state.get("sample_ms", 0)
             ):
-                raise Stop
-        size = min(PAGE, FIRST - rows) if rows < FIRST else PAGE
-        reserve(state, size, stamp)
-        state.update(owner=self.owner, until=stamp + LEASE, rows=rows + size)
+                raise Stop("invalid_projection")
+            if proof["nanodollars"] >= TOTAL or state.get("total_cost", 0) * proof["backlog"] >= TOTAL * rows:
+                raise Stop("projected_cost")
+            if first or state.get("approved") != proof["digest"]:
+                raise Stop("approval_required")
+            ceiling = min(BACKLOG, proof["backlog"])
+        if rows >= ceiling:
+            raise Stop("row_limit")
+        size = min(PAGE, ceiling - rows)
+        reserve(state, size, stamp, 3 * COUNT_READS + PAGE * 5 if self.starting else 0)
+        state.update(owner=self.owner, until=stamp + LEASE, rows=rows + size, leased=None)
+        self.ranges = state.get("ranges")
+        self.target = state.get("target", 0)
+        self.vector_left = state.get("vector_left", 0)
+        self.rows = rows
         tx.set(self.ref, state)
         return size, state.get("cursor")
 
     def claim(self, tx, snap):
-        self.owned(tx)
-        current = read(snap.reference, tx)
+        state, current = self.owned(tx, snap.reference)
         # CollectionGroup returns a protobuf Timestamp while BatchGet
         # returns DatetimeWithNanoseconds. Compare the wire values.
         if not current.exists or current.update_time.timestamp_pb() != snap.update_time:
@@ -353,11 +485,7 @@ class Run:
         stamp = now()
         vector = event.event_type == MemoryOutboxEventType.vector_sync
         claimable = worker._is_claimable(row, now=stamp)
-        if vector and (row["status"] != "processing" or not claimable):
-            return "vector_left"
-        if not claimable:
-            raise Deferred
-        if row.get("lease_expires_at") and row["lease_expires_at"] > stamp:
+        if not claimable or (row.get("lease_expires_at") and row["lease_expires_at"] > stamp):
             raise Deferred
         epoch = row.get("lease_epoch", 0) + 1
         if row["status"] == "processing":
@@ -366,18 +494,7 @@ class Run:
                     pass
             except DestructiveOperationInProgress:
                 # Account purge waits for every processing lease to drain.
-                tx.update(
-                    snap.reference,
-                    dict(
-                        status="retryable_failure",
-                        repair_required=True,
-                        lease_epoch=epoch,
-                        lease_owner=None,
-                        lease_expires_at=None,
-                        available_at=stamp + timedelta(seconds=30),
-                        updated_at=stamp,
-                    ),
-                )
+                tx.update(snap.reference, release(stamp + timedelta(seconds=30), epoch))
                 return "vector_left" if vector else "released"
         if vector:
             return "vector_left"
@@ -391,8 +508,6 @@ class Run:
             superseded = False
             for other in siblings(self.client, uid=event.uid, memory_id=event.memory_id, transaction=tx):
                 raw = other.to_dict()
-                if raw.get('event_type') != event.event_type:
-                    continue
                 newer = event_for(other)
                 if newer.memory_id != event.memory_id:
                     raise Deferred
@@ -400,7 +515,10 @@ class Run:
                     raise Deferred
                 if (
                     newer.commit_sequence > event.commit_sequence
-                    and (worker._is_claimable(raw, now=stamp) or raw["status"] == "delivered")
+                    and (
+                        worker._is_claimable(raw, now=stamp)
+                        or (raw["status"] == "delivered" and not raw.get("settled_reason"))
+                    )
                     and not repair(raw)
                 ):
                     superseded = True
@@ -410,13 +528,14 @@ class Run:
                 tx.update(snap.reference, delivered(stamp))
                 return "superseded"
         initial = authority(self.client, tx, event)
+        tx.update(self.ref, dict(leased=snap.reference.path))
         tx.update(
             snap.reference,
             dict(
                 status="processing",
                 lease_epoch=epoch,
                 lease_owner=self.owner,
-                lease_expires_at=stamp + LEASE,
+                lease_expires_at=state["until"],
                 leased_at=stamp,
                 repair_required=True,
             ),
@@ -430,9 +549,11 @@ class Run:
         sent = False
 
         def check(tx, operation, cleanup=False):
-            if operation != "retry":
-                self.owned(tx)
-            row = read(ref, tx).to_dict() or {}
+            if operation == "retry":
+                row = read(ref, tx).to_dict() or {}
+            else:
+                _, current = self.owned(tx, ref)
+                row = current.to_dict() or {}
             if (
                 row.get("lease_owner") != self.owner
                 or row.get("lease_epoch") != epoch
@@ -441,16 +562,7 @@ class Run:
             ):
                 raise Deferred
             if operation == "retry":
-                tx.update(
-                    ref,
-                    dict(
-                        status="retryable_failure",
-                        repair_required=True,
-                        lease_owner=None,
-                        lease_expires_at=None,
-                        available_at=now() + timedelta(seconds=60),
-                    ),
-                )
+                tx.update(ref, release(now() + timedelta(seconds=60), epoch))
                 return
             if any(
                 row.get(k) != v
@@ -472,12 +584,9 @@ class Run:
             current = authority(self.client, tx, event)
             if current != initial and not cleanup:
                 raise Deferred
+            # The switch stays locked through commit. The page prepaid requests.
             if operation == "ack":
                 tx.update(ref, delivered(now()))
-            else:
-                # Allocate one of the page's prepaid calls in the same
-                # transaction as all authority reads.
-                tx.update(self.ref, dict(last_attempt=uuid4().hex))
 
         def complete():
             nonlocal pending
@@ -488,8 +597,6 @@ class Run:
         def admit(operation, cleanup=False):
             nonlocal pending, sent
             complete()
-            if operation not in ("upsert", "delete"):
-                raise Deferred
             if self.meter.remaining["requests"] <= 0:
                 raise Deferred
             self.atomic(check, operation, cleanup)
@@ -536,16 +643,61 @@ class Run:
                     complete()
                 except Exception:
                     self.counts["unconfirmed_cleanup"] += 1
-            self.atomic(check, "retry")
+            # Keep a read and a write in reserve for releasing a clipped row.
+            self.meter.remaining.update(reads=1, writes=1)
+            slow = self.meter.slow
+            self.meter.slow = False
+            try:
+                self.atomic(check, "retry")
+            except Exception:
+                raise Stop("release_failed") from None
+            if slow:
+                raise Stop("slow_rpc") from None
             if self.meter.clipped:
                 raise Deferred from None
             raise
 
+    def inventory(self):
+        def count(kind=None):
+            n = discover(self.client, kind=kind, count=True)
+            self.meter.confirmed["reads"] += max(1, (n + 999) // 1000)
+            return n
+
+        waiting = count()
+        if waiting > BACKLOG:
+            raise Stop("waiting_limit")
+        pending = count("projection_sync")
+        self.vector_left = count("vector_sync")
+        if self.rows >= FIRST:
+            if self.rows + pending > self.target:
+                raise Stop("projection_grew")
+        else:
+            # Scale the measured projection share to the approved ceiling.
+            share = (pending * BACKLOG + waiting - 1) // waiting if waiting else 0
+            self.target = min(BACKLOG, max(self.target, share, self.rows + pending))
+            if not self.rows and pending >= FIRST and FIRST >= len(PIVOTS):
+                bounds = [f"users/{key}/memory_outbox/!" if key else None for key in PIVOTS]
+                self.ranges = [dict(after=a, before=b) for a, b in zip(bounds, bounds[1:])]
+
     def checkpoint(self, tx, size, page):
         state = self.owned(tx)
+        if self.counts["failed"] and state.get("leased"):
+            # The claim commit may have succeeded despite a transport error.
+            row = read(self.client.document(state["leased"]), tx).to_dict() or {}
+            if row.get("status") == "processing" and row.get("lease_owner") == self.owner:
+                raise Stop("release_failed")
         state['rows'] -= size - len(page)
-        state['cursor'] = page[-1].reference.path if len(page) == size or self.counts["failed"] else None
-        state['owner'] = None
+        cursor = page[-1].reference.path if len(page) == size or self.counts["failed"] else None
+        if self.ranges:
+            self.ranges = self.ranges.copy()
+            current = self.ranges.pop(0)
+            if cursor:
+                self.ranges.append(dict(current, after=cursor))
+            state['ranges'] = self.ranges
+            cursor = None
+        state.update(owner=None, leased=None, cursor=cursor, target=self.target, vector_left=self.vector_left)
+        state["elapsed_ms"] = state.get("elapsed_ms", 0) + round(1000 * (time.monotonic() - self.started))
+        state["accounts"] = state.get("accounts", 0) + self.accounts
         confirmed = self.meter.confirmed + Counter(reads=1, writes=2)
         used = confirmed + self.meter.unknown
         hold = state.pop("reserved")
@@ -556,33 +708,50 @@ class Run:
         state['unknown'] = dict(Counter(state.get("unknown", {})) + self.meter.unknown)
         state['counts'] = dict(Counter(state.get("counts", {})) + self.counts)
         if state["rows"] == FIRST and not state.get("projection"):
-            state["projection"] = projection(Counter(state["confirmed"]) + Counter(state["unknown"]), FIRST)
+            seal(state)
+            state.update(cursor=None, ranges=None)
         tx.set(self.ref, state)
-        return {
-            k: state[k]
-            for k in ("rows", "confirmed", "unknown", "total_cost", "daily_reads", "counts", "projection")
-            if k in state
-        }
+        return report(state)
 
     def page(self, first):
-        if pinecone_enabled() or not keyword.typesense_configured():
-            raise Stop
+        self.started = time.monotonic()
         started = now()
-        size, after = self.atomic(self.begin, first)
+        admission = self.atomic(self.begin, first)
+        if admission is None:
+            admission = self.atomic(self.begin, first)
+        size, after = admission
         if now() - started > timedelta(seconds=2):
-            raise Stop
+            raise Stop("slow_rpc")
         if not size:
-            return dict(rows=FIRST, projection=after), True
+            return after, True
         self.counts.clear()
         self.meter = Meter(self.client._firestore_api)
         self.meter.deadline = started + LEASE
+        if self.starting:
+            self.inventory()
         self.client._firestore_api_internal = self.meter
         try:
+            if self.starting and self.vector_left:
+                # Only pre-existing processing leases can obstruct a wipe.
+                self.meter.remaining = Counter(reads=PAGE * 5, writes=PAGE)
+                for vector in discover(self.client, status=["processing"], kind="vector_sync", limit=PAGE):
+                    try:
+                        self.atomic(self.claim, vector)
+                    except (Deferred, ValueError):
+                        continue
+            bounds = self.ranges[0] if self.ranges else dict(after=after)
             self.meter.remaining = Counter(reads=size)
-            page = discover(self.client, after=after, limit=size)
+            page = discover(self.client, limit=size, **bounds)
+            previous = (bounds["after"] or "/").split("/")[1]
+            if bounds["after"] and bounds["after"].endswith("/!"):
+                previous = None
+            self.accounts = 0
             for position, snap in enumerate(page, 1):
+                uid = snap.reference.path.split("/")[1]
+                self.accounts += uid != previous
+                previous = uid
                 self.meter.clipped = False
-                self.meter.remaining = Counter(reads=ROW_READS, writes=ROW_WRITES, requests=CALLS)
+                self.meter.remaining = Counter(reads=ROW_READS - 1, writes=ROW_WRITES - 1, requests=CALLS)
                 try:
                     claim = self.atomic(self.claim, snap)
                     outcome = claim if isinstance(claim, str) else self.deliver(snap, claim)
@@ -599,54 +768,55 @@ class Run:
                     page = page[:position]
                     break
             self.meter.remaining = Counter(reads=2, writes=1)
-            return self.atomic(self.checkpoint, size, page), len(page) < size or bool(self.counts["failed"])
+            result = self.atomic(self.checkpoint, size, page)
+            self.starting = False
+            return result, (len(page) < size and not self.ranges) or bool(self.counts["failed"])
         finally:
             self.client._firestore_api_internal = self.meter.api
 
 
-def dry(client, limit):
-    reads = rows = 0
-    after = None
-    while limit - reads >= 2:
-        start = time.monotonic()
-        enabled(client.document(CONTROL).get(retry=None, timeout=5).to_dict() or {})
-        reads += 1
-        size = min(PAGE, limit - reads)
-        page = discover(client, after=after, limit=size)
-        reads += max(1, len(page))
-        rows += len(page)
-        if len(page) < size or time.monotonic() - start > 2:
-            break
-        after = page[-1].reference.path
-    return dict(reads=reads, rows=rows)
-
-
 def main():
     parser = argparse.ArgumentParser()
-    mode = parser.add_mutually_exclusive_group()
+    mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--first", type=int, choices=[FIRST])
     mode.add_argument("--continue", dest="resume", action="store_true")
-    parser.add_argument("--max-reads", type=int, default=1000)
+    mode.add_argument("--preflight", action="store_true")
     args = parser.parse_args()
-    if os.environ.get("CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED") != "1":
-        raise Stop
-    from database._client import get_data_plane_firestore_client
-
     client = get_data_plane_firestore_client()
-    if not (args.first or args.resume):
-        print(json.dumps(dry(client, args.max_reads)))
+    if args.preflight:
+        result = dry(client)
+        print(json.dumps(result))
+        if result["rows"] > BACKLOG:
+            raise Stop("waiting_limit")
         return
     run = Run(client)
     while True:
         result, done = run.page(bool(args.first))
-        print(json.dumps(result), flush=True)
         if done or result["rows"] == FIRST:
+            counts = {"skipped": 0, "delivered": 0, **result.pop("counts", {})}
+            totals = Counter(result.get("confirmed", {})) + Counter(result.get("unknown", {}))
+            result["operations"] = {key: totals[key] for key in ("reads", "writes", "requests")}
+            result["by_event"] = {"projection_sync": counts, "vector_sync": {"waiting": result.pop("vector_left", 0)}}
+            proof = result.get("projection", {})
+            proof.pop("digest", None)
+            print(json.dumps(result), flush=True)
+            if proof.get("nanodollars", 0) >= TOTAL:
+                raise Stop("projected_cost")
+            if run.counts["failed"]:
+                raise Stop("delivery_failed")
+            if result["rows"] < FIRST:
+                raise Stop("sample_incomplete")
             break
 
 
 if __name__ == "__main__":
     try:
         main()
-    except Exception:
-        print('{"stopped":1}')
+    except (Exception, KeyboardInterrupt) as exc:
+        reason = (
+            str(exc)
+            if isinstance(exc, Stop)
+            else "interrupted" if isinstance(exc, KeyboardInterrupt) else "database_or_configuration"
+        )
+        print(json.dumps(dict(stopped=reason)))
         raise SystemExit(1) from None

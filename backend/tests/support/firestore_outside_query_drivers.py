@@ -612,7 +612,13 @@ _driver(
 
 _driver(
     'jobs.memory_delivery.discover',
-    domains={'after': [None, f'users/{UID}/memory_outbox/row']},
+    domains={
+        'status': [['processing'], ['pending', 'retryable_failure', 'processing']],
+        'kind': [None, 'projection_sync'],
+        'count': [True, False],
+        'after': [None, f'users/{UID}/memory_outbox/row'],
+        'before': [None, 'users/z/memory_outbox/row'],
+    },
     neutrals={'limit': LIMIT},
     profile='operational-memory-delivery',
     serving=False,

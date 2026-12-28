@@ -65,15 +65,19 @@ def test_restart_and_contention(db):
     run = job.Run(db)
     size, _ = run.atomic(run.begin, True)
     assert size == job.PAGE
+    contender = job.Run(db)
+    with pytest.raises(job.Stop, match="busy"):
+        contender.atomic(contender.begin, True)
     hold = run.ref.get().to_dict()["reserved"]
     run.meter = SimpleNamespace(slow=False)
     snap = job.discover(db)[0]
     run.atomic(run.claim, snap)
     assert snap.reference.get().to_dict()["repair_required"]
-    contender = job.Run(db)
     with pytest.raises(job.Stop):
         contender.atomic(contender.begin, True)
     run.ref.update(dict(until=job.now() - timedelta(seconds=1)))
+    snap.reference.update(dict(lease_expires_at=job.now() - timedelta(seconds=1)))
+    assert contender.atomic(contender.begin, True) is None
     contender.atomic(contender.begin, True)
     assert run.ref.get().to_dict()["unknown"] == hold
 
@@ -92,7 +96,7 @@ def test_newer_after_discovery(db):
 def test_barrier_and_dry(db):
     ref = db.document(_event_path("evt-1"))
     ref.set(_event(action="barrier", memory_id=None))
-    assert job.dry(db, 2) == dict(reads=2, rows=1)
+    assert job.dry(db)["by_status"]["pending"]["projection_sync"] == 1
     result, _ = job.Run(db).page(True)
     assert result["counts"] == dict(barrier=1)
     assert result["confirmed"]["writes"] == 3
@@ -202,7 +206,7 @@ def test_live_lease_untouched(db):
 def test_correction_scan_cannot_ack_partial_result(db, monkeypatch):
     db.document(_item_path("mem-1")).delete()
     batch = db.batch()
-    for i in range(job.PAGE + 1):
+    for i in range(job.ROW_READS + 1):
         batch.set(db.document(f"users/{UID}/memory_corrections/{i}"), {"unrelated": True})
     batch.commit()
     docs = SimpleNamespace(delete=lambda where: None)

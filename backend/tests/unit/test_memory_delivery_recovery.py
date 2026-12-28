@@ -70,7 +70,7 @@ def test_privacy_writer_delete(db, calls):
         db.document(_event_path(event.event_id)).set(event.model_dump(mode="python"))
     result, _ = job.Run(db).page(True)
     assert calls == ["delete"]
-    assert result["counts"] == {"delivered": 1, "vector_left": 1}
+    assert result["counts"] == {"delivered": 1} and result["vector_left"] == 1
 
 
 @pytest.mark.parametrize("source", ["missing", "deleted", "marker"])
@@ -155,7 +155,7 @@ def test_vector_left(db, calls, action):
     ref.set(_event(event_type=MemoryOutboxEventType.vector_sync, action=action))
     before = ref.get()
     result, _ = job.Run(db).page(True)
-    assert result["counts"] == {"vector_left": 1}
+    assert result["rows"] == 0 and result["vector_left"] == 1
     assert not calls and ref.get().update_time == before.update_time
 
 

@@ -24,14 +24,13 @@ Verify expected revision or absence independently in Typesense and Pinecone with
 
 Keep disabled pending separate activation. Use one dedicated process from
 `backend/` with the pinned data-plane client, a verified `omi-uc1` target,
-the collection-group ascending status index, the existing Typesense write
-bindings and both schemas already provisioned. Verify the deployed SDK has
-zero retries for the keyword client. Require the existing Pinecone Exit
-setting to be off for Pinecone RPCs (`OMI_PINECONE_ENABLED=false`).
-Do not change a live deployment's setting to qualify. The operator leaves vector upserts
-and deletes waiting, including superseded entries. The cumulative
-`counts.vector_left` counts encounters, so another pass can count the
-same row again. Existing vectors remain until separately purged. Verify
+the collection-group status and event_type/status/name indexes, Typesense
+write bindings, both schemas provisioned and zero keyword SDK retries.
+Verify Pinecone is off across the fleet (`OMI_PINECONE_ENABLED=false`).
+Leave serving settings alone. The job counts waiting vectors at launch and
+excludes them from discovery and sibling reads. It checks up to 32 existing
+processing vector leases once per launch for blocked wipes.
+Existing vectors remain until separately purged. Verify
 purge or rebuild before reactivation. This job refuses an enabled index because the
 partition probes, filter deletes and transport retries have no verified
 fixed charge. Pause other drains. Record the read budget and obtain any
@@ -51,51 +50,54 @@ or storage charges, and no separately billable retries. Otherwise hold.
 | Typesense delete or upsert | 1 per million | [Typesense](https://cloud.typesense.org/pricing), UNVERIFIED allowance above zero marginal requests on fixed capacity |
 | Embedding and Pinecone | No calls allowed | [OpenAI](https://openai.com/api/pricing/) and [Pinecone](https://www.pinecone.io/pricing/), UNVERIFIED |
 
-Set only `enabled=true` on the document. Use a dedicated shell. The backlog
-command requires the shared drain switch to be exactly `1`, even though
-the canary permits an unset switch. Do not set it fleet-wide.
-The first command only counts waiting rows and its own reads. Each
-subsequent command is a separate operator action.
+From `backend/`, use a dedicated shell and set only the control document's
+boolean `enabled=true`. Each command requires separate authorization.
 
 ```sh
 export CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED=1
-python -m jobs.memory_delivery --max-reads 1000
+python -m jobs.memory_delivery --preflight
 python -m jobs.memory_delivery --first 10000
 ```
 
-Read aggregate `counts`, `confirmed`, `unknown`, `reserved`, `daily_reads`,
-`daily_cost`, `total_cost` and `projection` from the document. Costs use
-nanodollars. Keep the cursor private. Check failures, skips and unconfirmed
-cleanup, compare a fresh dry sample and independently verify search presence
-and deletion with authorized fixtures. The projection scales charged sample
-operations to a planning ceiling of five million rows. Hold if this
-ceiling does not cover the proposed pass. Compare confirmed operation
-counts and unknown charges against independent billing before continuation. A crash charges the full outstanding page and
-counts its slots against the sample. Resume with the same command after the
-five-minute lease. If the sample ends on a crash, the next invocation seals
-the projection. Require a representative sample before approving. At most
-$60 projected, copy that exact reviewed `projection.digest` into the
-document's string field `approved` before issuing
+Preflight is read-only. It counts each known status and event type including
+dead letters. Each count stops at 5,000,001 and that value means at least.
+Investigate any difference between status totals and known types. Stop at
+`waiting_limit` if pending, retryable and processing rows exceed five million.
+One preflight costs at most 125,026 assumed reads. The job leaves 130,000
+reads of headroom within the lifetime and daily budgets for that preflight,
+operator readback, recovery and refused launches. Track these separately.
+Do not loop on refusal or repeat preflight beyond this allowance.
+
+Every launch checks waiting counts before delivery. The first 10,000 slots
+rotate across eight disjoint document-name ranges. Check distinct accounts,
+results by event, skipped and failed work, confirmed and uncertain operations,
+elapsed milliseconds and nanodollars. These are totals across checkpoints.
+A skip leaves work outstanding. A crash charges the outstanding page and
+consumes its slots. Counts and time for those slots are incomplete. Keep
+cursors and lease paths private. Hold on any uncertain, incomplete or
+unrepresentative sample. Independently verify search presence and absence
+on authorized fixtures, operation counts and billing.
+
+Projection scales the observed mix and time to the projection share of
+five million waiting rows. Read `projection.digest` on the control document.
+Only after separate approval of this exact projection below budget copy
+the digest to the string field `approved` and run
 
 ```sh
 python -m jobs.memory_delivery --continue
 ```
 
-Each pass follows document names, across accounts, through pending, retryable
-and processing rows. A completed pass clears the cursor. Repeat for arrivals
-behind the cursor and recovered leases. Each page prepays 32 rows or fewer,
-129 reads, 12 writes and three requests per row plus four reads and two
-writes per page. The gate includes confirmed, unknown and open reservations.
-The $15 and 10,000,000-read UTC daily limits reset together. The $60 lifetime
-limit never resets. No new page starts in the last five minutes UTC.
-A denied launcher still needs a control read outside the page budget.
-Reserve headroom for manual readback, denied launches and dry runs
-within the shared daily allowance. Do not loop on refusal.
-Stop and investigate slow RPCs (over two seconds), high failure or skip
-counts, throttling, or an expired reservation. Failed deliveries back off
-before exit. More than 16 siblings, four evidence links, clipped graph,
-review or correction scans and exhausted row allowances require separate
-review. A skip leaves work outstanding.
+Continuation starts at the beginning and advances by name. A completed pass
+clears its cursor. A launch exceeding the projected allocation stops with
+`projection_grew`. Each page prepays up to 32 rows, each with 129 reads,
+12 writes and three requests, plus four reads and two writes per page.
+Startup reserves three capped counts and a bounded processing-lease scan.
+The gate includes confirmed, unknown and open reservations. The $15 and
+10,000,000-read UTC daily limits reset together. The $60 lifetime limit
+never resets. Projected cost at the limit refuses continuation even with
+approval. No page starts in the last five minutes UTC. Investigate slow
+RPCs, failed deliveries, more than 16 siblings, four evidence links,
+clipped cleanup scans and exhausted row allowances before resuming.
 
 **Stop and rollback.** Set `enabled=false` on the document immediately.
 Disable subsequent invocations in the shell with
@@ -104,7 +106,14 @@ Disable subsequent invocations in the shell with
 export CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED=0
 ```
 
-An environment change does not affect an existing process. One admitted
+An environment change does not affect an existing process. After an
+interruption, wait five minutes and invoke the same delivery command with
+both switches off. It releases its own expired lease before refusing work
+with `disabled`. A release error leaves the cursor unchanged. Resolve the
+error and repeat recovery. To resume after authorization, restore both
+switches and repeat the interrupted command. An interrupted final sample
+page seals on restart and still needs approval.
+One admitted
 request can land after a switch or authority change. The job rechecks after
 upsert and attempts deletion on changed authority while still authorized.
 An interrupted or uncertain delivery retains a repair obligation. Wait for
