@@ -57,7 +57,7 @@ A listing without any eligible copy comes last. See the [claim order](../../../.
 
 Each store remembers times only. It starts again at the first waiting copy, including a locked one, and
 rewinds for a retry as soon as it is due. A refresh starts after nine minutes. Concurrent claims can use
-the prior position until ten minutes. A cold walk that runs out of its 750 ms budget between pages saves
+the prior position until ten minutes. A cold walk that runs out of its 5 s budget between pages saves
 its progress and returns what it leased, possibly nothing. The next call continues the walk.
 
 `TestAudioClaimPlan` covers a 4,000-piece recording behind 40,000 settled or deleted sessions.

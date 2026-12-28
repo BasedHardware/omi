@@ -10,7 +10,7 @@ the newest 256 due retry marks. Other recent recordings keep their expiry order.
 Each workerd process remembers the first waiting copy’s age for at most ten minutes. It includes locked
 sessions and revisits earlier leases when due. A fresh walk starts after nine minutes or on restart,
 so an old recording marked behind the walk can rejoin the queue. A long walk can span several requests.
-Workerd checks its 750 ms budget between pages, returns any leases so far and resumes on the next request.
+Workerd checks its 5 s budget between pages, returns any leases so far and resumes on the next request.
 An empty batch during that walk does not establish that the queue drained. The Python saver waits 60–70
 seconds after a short batch.
 
@@ -20,7 +20,7 @@ staged copy but left its name on the row. Sessions with older copies only are of
 so the saver can settle them as missing. A copy written before that moment and settled after it still
 exists and also waits until the end, so save any that expire sooner by exact ID first.
 
-[Postgres tests(../../../../backend-go/internal/adapters/sessionstore/audio_claim_test.go)
+[Postgres tests](../../../../backend-go/internal/adapters/sessionstore/audio_claim_test.go)
 cover the plan, the page boundary and concurrent refresh. [Worker tests](../../../../backend-go/cmd/workerd/session_audio_claim_test.go)
 cover simultaneous claims, old marks, retries and the retention change.
 

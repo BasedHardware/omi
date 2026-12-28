@@ -107,7 +107,9 @@ func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int) ([]Aud
 	if limit == 0 {
 		return nil, nil
 	}
-	budget, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+	// The saver waits a minute after a short batch, so a cold walk should reach its first copies in
+	// one call. A warm one stops after a page or two.
+	budget, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	floor := s.audioFloor(now)
 	p, leader, err := s.audioWalk.start(budget, now, floor)
