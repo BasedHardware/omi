@@ -129,6 +129,7 @@ allowlist before any client opens.
 | candidate-create | 2 | 0 | 0 | 0 | 0 |
 | chat-data | 10 | 6 | 2 | 6 | 2 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
+| conversation-entities | 1 | 1 | 1 | 1 | 1 |
 | conversations | 8 | 4 | 4 | 4 | 4 |
 | convwrite | 7 | 0 | 0 | 0 | 0 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
@@ -137,13 +138,17 @@ allowlist before any client opens.
 | desktop-prompts | 1 | 1 | 1 | 1 | 1 |
 | desktop-realtime | 1 | 0 | 0 | 0 | 0 |
 | developer-cards | 1 | 0 | 0 | 0 | 0 |
+| developer-goals | 5 | 0 | 0 | 0 | 0 |
+| developer-keys | 3 | 3 | 3 | 3 | 3 |
 | device-diagnostics | 1 | 0 | 0 | 0 | 0 |
 | dream-cohort | 1 | 0 | 0 | 0 | 0 |
 | edge | 16 | 16 | 11 | 16 | 11 |
 | entitlements | 6 | 6 | 6 | 6 | 6 |
+| entity-pages | 1 | 0 | 0 | 0 | 0 |
 | fair-use | 3 | 2 | 2 | 2 | 2 |
 | folders | 9 | 2 | 2 | 2 | 2 |
 | goals | 18 | 9 | 9 | 9 | 9 |
+| import-jobs | 2 | 0 | 0 | 0 | 0 |
 | insights | 9 | 4 | 4 | 4 | 4 |
 | integration-callback | 1 | 0 | 0 | 0 | 0 |
 | integration-url | 1 | 0 | 0 | 0 | 0 |
@@ -161,6 +166,7 @@ allowlist before any client opens.
 | review | 4 | 4 | 4 | 4 | 4 |
 | screen-admission | 1 | 1 | 1 | 0 | 0 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
+| searchtools | 1 | 1 | 1 | 1 | 1 |
 | speakers | 12 | 5 | 5 | 5 | 5 |
 | speakerstail | 4 | 1 | 1 | 0 | 0 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |

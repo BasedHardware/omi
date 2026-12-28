@@ -218,7 +218,7 @@ func (b *batch) configure(opts options) error {
 			continue
 		}
 		switch name {
-		case synchttp.UploadName, userstail.MigrationName, "review", "chat-data", "chat-sessions", "conversations", "convwrite", "folders", "phone-calls", "screen-frames", "user-content", "speakers", "speakerstail":
+		case synchttp.UploadName, userstail.MigrationName, "conversation-entities", "entity-pages", "review", "chat-data", "chat-sessions", "conversations", "convwrite", "folders", "phone-calls", "screen-frames", "user-content", "speakers", "speakerstail":
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err
@@ -353,7 +353,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
 	b.docs, b.primary = docs, primary
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "speakers") || slices.Contains(names, "speakerstail") || slices.Contains(names, "convwrite") || slices.Contains(names, "chat-data") || receipts {
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "conversation-entities") || slices.Contains(names, "entity-pages") || slices.Contains(names, "speakers") || slices.Contains(names, "speakerstail") || slices.Contains(names, "convwrite") || slices.Contains(names, "chat-data") || receipts {
 		if err = b.openFlags(ctx, emulator, receipts); err != nil {
 			return err
 		}
@@ -401,26 +401,6 @@ type denyAdmin struct{}
 
 func (denyAdmin) Authenticate(context.Context, apix.AuthClass, apix.Input) (apix.Principal, *apix.Error) {
 	return apix.Principal{}, &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: "Unauthorized"}
-}
-
-type firebaseVerifier struct{ v *firebaseauth.Verifier }
-
-func (f firebaseVerifier) Authenticate(ctx context.Context, _ apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
-	authorization := in.Header("Authorization")
-	if authorization == "" {
-		return apix.Principal{}, &apix.Error{Status: http.StatusUnauthorized, Reason: apix.ReasonUnauthenticated, Detail: "Authorization header not found"}
-	}
-	scheme, token, ok := strings.Cut(authorization, " ")
-	if len(in.HeaderValues("Authorization")) == 1 && ok && strings.EqualFold(scheme, "Bearer") && token != "" {
-		uid, err := f.v.Verify(ctx, token)
-		if err == nil {
-			return apix.Principal{Tenant: uid}, nil
-		}
-		if errors.Is(err, firebaseauth.ErrKeysUnavailable) {
-			return apix.Principal{}, &apix.Error{Status: 503, Reason: apix.ReasonAuthUnavailable, Detail: "Authorization temporarily unavailable"}
-		}
-	}
-	return apix.Principal{}, &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: "Invalid authorization token"}
 }
 
 func (b *batch) Status(ctx context.Context, tenant string) (apix.Marker, error) {

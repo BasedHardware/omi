@@ -95,7 +95,7 @@ func (b *batch) fairUse() (apix.Unit, error) {
 }
 
 func (b *batch) configureRegistryAuth(ctx context.Context, auth apix.Authenticators, names []string, project string) error {
-	if slices.Contains(names, "developer-cards") {
+	if slices.Contains(names, "developer-cards") || slices.Contains(names, "developer-goals") {
 		if err := b.configureDeveloperAuth(auth); err != nil {
 			return err
 		}
