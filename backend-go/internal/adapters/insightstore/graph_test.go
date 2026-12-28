@@ -1,6 +1,7 @@
 package insightstore
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -105,4 +106,41 @@ func TestCatalogOnlyItemNeedsNoAssertionRead(t *testing.T) {
 	if err != nil || !visible || len(page.catalog) != 1 {
 		t.Fatalf("catalog=%v, visible=%v, err=%v", page.catalog, visible, err)
 	}
+}
+
+func TestLegacyGraphCitationsWithoutHead(t *testing.T) {
+	f := fixture(t)
+	f.put(t, "knowledge_nodes/n", record{"id": "n", "label": "Team", "memory_ids": []string{"a", "b"}})
+	graph := func() string {
+		return f.request(t, testOwner, http.MethodGet, "/v1/knowledge-graph", "", 200).Body.String()
+	}
+	if strings.Contains(graph(), "Team") {
+		t.Fatal("expected an empty graph")
+	}
+	f.put(t, "memories/a", record{"id": "a"})
+	f.put(t, "memories/b", record{"id": "b"})
+	f.put(t, "memory_historical_overrides/a", record{"status": "tombstoned"})
+	if !strings.Contains(graph(), `"memory_ids":["b"]`) {
+		t.Fatal("expected one citation")
+	}
+	f.put(t, "memory_items/b", record{"status": "tombstoned"})
+	if strings.Contains(graph(), "Team") {
+		t.Fatal("expected an empty graph")
+	}
+}
+
+func TestLegacyGraphChecksEachFirstCitation(t *testing.T) {
+	f := fixture(t)
+	ids := make([]string, graphLimit+1)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("a%04d", i)
+	}
+	f.put(t, "knowledge_nodes/all", record{"id": "all", "label": "All", "memory_ids": ids})
+	f.put(t, "knowledge_nodes/team", record{"id": "team", "label": "Team", "memory_ids": []string{"z"}})
+	f.put(t, "knowledge_nodes/removed", record{"id": "removed", "label": "Removed", "memory_ids": []string{"zz"}})
+	f.put(t, "memories/z", record{"id": "z"})
+	res := f.request(t, testOwner, http.MethodGet, "/v1/knowledge-graph", "", 200)
+	assertBody(t, res, `"label":"Team"`)
+	assertBody(t, res, `"node_count":2`)
+	assertBody(t, res, `"truncated":true`)
 }

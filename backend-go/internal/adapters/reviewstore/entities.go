@@ -67,9 +67,11 @@ func (p *associations) collect(row map[string]any, id string) (review.EntityList
 	if err != nil {
 		return review.EntityList{}, err
 	}
-	for _, candidate := range ids {
-		if err = p.consider(candidate); err != nil || p.overCandidateLimit() {
-			break
+	if err = p.prepareNodes(ids[:min(len(ids), 100)]); err == nil {
+		for _, candidate := range ids {
+			if err = p.consider(candidate); err != nil || p.overCandidateLimit() {
+				break
+			}
 		}
 	}
 	p.rankGroup()
@@ -83,6 +85,35 @@ func (p *associations) collect(row map[string]any, id string) (review.EntityList
 	}
 	orderEntities(p.selected)
 	return review.EntityList{Entities: p.selected, Truncated: p.partial || len(p.seen) >= 100 && len(p.selected) < 4}, err
+}
+
+// prepareNodes shares the same source batches for explicit chips and graph citations.
+func (p *projection) prepareNodes(ids []any) error {
+	var keys []string
+	seen := map[string]bool{}
+	for _, raw := range ids {
+		key := text(raw)
+		if _, ok := p.nodes[key]; !ok && !seen[key] && docstore.StorableID(key) {
+			keys = append(keys, key)
+			seen[key] = true
+		}
+	}
+	if len(keys) > 1 {
+		docs, err := p.many("knowledge_nodes", keys)
+		if err != nil {
+			return err
+		}
+		for i, key := range keys {
+			p.nodes[key] = docs[i].Fields
+		}
+	}
+	var rows []map[string]any
+	for _, raw := range ids {
+		if node := p.nodes[text(raw)]; node["node_type"] == "organization" {
+			rows = append(rows, node)
+		}
+	}
+	return p.citationsBatch().Prepare(rows)
 }
 
 func (p *projection) conversation(s *Store, owner, id string) (map[string]any, error) {
@@ -164,6 +195,9 @@ func (p *associations) consider(raw any) error {
 		return nil
 	}
 	ref, err := p.resolve(id)
+	if p.skipOversizedBatch(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -202,9 +236,12 @@ func (p *associations) citations(id string) error {
 			p.nodes[key] = n.Fields
 		}
 	}
-	// Python resolves one citation at a time. A later malformed node
-	// is never examined once resolution exhausts the document budget.
-	for _, n := range nodes[:min(len(nodes), 500)] {
+	return p.considerCitations(nodes[:min(len(nodes), 500)], id, referenced)
+}
+
+func (p *associations) considerCitations(nodes []docstore.ScanRow, id string, referenced map[string]bool) error {
+	var candidates []any
+	for _, n := range nodes {
 		matches, err := cited(n.Fields, id, referenced)
 		if err != nil {
 			return err
@@ -216,7 +253,16 @@ func (p *associations) citations(id string) error {
 		if !ok {
 			return review.MalformedProjection()
 		}
-		if err = p.consider(v); err != nil || p.overCandidateLimit() {
+		candidates = append(candidates, v)
+		if len(candidates) == 100 {
+			break
+		}
+	}
+	if err := p.prepareNodes(candidates); err != nil {
+		return err
+	}
+	for _, v := range candidates {
+		if err := p.consider(v); err != nil || p.overCandidateLimit() {
 			return err
 		}
 	}

@@ -191,7 +191,13 @@ def _legacy_graph_docs() -> dict[str, dict[str, Any]]:
 
 def test_get_knowledge_graph_merges_current_assertion_and_replaces_its_stale_legacy_records():
     assertion = _assertion()
-    db = _FakeDb({**_legacy_graph_docs(), **_docs_for(assertion, _active_item(assertion))})
+    db = _FakeDb(
+        {
+            **_legacy_graph_docs(),
+            **_docs_for(assertion, _active_item(assertion)),
+            f"users/{UID}/memories/mem-legacy": {"id": "mem-legacy"},
+        }
+    )
 
     graph = kg_db.get_knowledge_graph(UID, db_client=db)
 

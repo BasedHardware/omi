@@ -85,7 +85,11 @@ def harness(monkeypatch):
     monkeypatch.setattr(DocumentReference, 'get', budget_firestore_rpc(get))
     monkeypatch.setattr(firestore.Client, 'get_all', budget_firestore_rpc(get_all, stream=True, batch=True))
     monkeypatch.setattr(Query, 'stream', budget_firestore_rpc(stream, stream=True))
-    db.rows['knowledge_nodes', 'root'] = dict(id='root', node_type='organization', merged_entity_ids=['alias'])
+    db.rows['knowledge_nodes', 'root'] = dict(
+        id='root', node_type='organization', merged_entity_ids=['alias'], memory_ids=['support']
+    )
+    _fact(db, 'support', 'Reference', 'c', canonical=True)
+    db.rows['memory_items', 'support']['subject_entity_id'] = 'other'
     db.rows['conversations', 'c'] = dict(id='c', entity_ids=['person:s'], data_protection_level='standard')
     db.rows['people', 's'] = dict(name='Sam')
     app = FastAPI()
@@ -100,13 +104,13 @@ def harness(monkeypatch):
 def test_ordinary_projection(harness, url):
     http, db = harness
     db.rows['knowledge_edges', 'e'] = dict(source_id='alias', target_id='person:s')
-    db.rows['knowledge_nodes', 'root']['memory_ids'] = ['m']
     if url == CHIPS:
+        db.rows['knowledge_nodes', 'root']['memory_ids'] = ['m']
         db.rows['memories', 'm'] = dict(memory_id='c')
     result = http.get(url)
     assert result.status_code == 200, result.text
     assert HEADER not in result.headers
-    assert (db.docs, db.queries.total()) == ((14, 7) if url == PAGE else (7, 2))
+    assert (db.docs, db.queries.total()) == ((17, 7) if url == PAGE else (10, 2))
     if url == PAGE:
         assert result.json()['people'][0]['name'] == 'Sam'
     else:
@@ -168,11 +172,11 @@ def test_root_cut_and_legacy_resolution(harness, monkeypatch):
 def test_organization_survives_nested_query_cut(harness, monkeypatch):
     http, db = harness
     db.rows['knowledge_nodes', 'person:s'] = dict(organization_id='root')
-    monkeypatch.setenv('OMI_LIST_READ_MAX_DOCUMENTS', '6')
+    monkeypatch.setenv('OMI_LIST_READ_MAX_DOCUMENTS', '7')
     response = http.get('/v1/entities/person:s/page')
     assert response.headers[HEADER] == 'true'
     assert response.json()['organization']['entity_id'] == 'root'
-    assert db.docs == 5 and not db.queries
+    assert db.docs == 6 and not db.queries
 
 
 def test_shared_suffix_still_checks_depth(harness):
@@ -467,3 +471,50 @@ def test_the_agent_reader_of_an_entity_checks_every_source(harness):
     assert read() == {'One source', 'Two sources'}
     db.rows['deleted_conversations', 'd'] = dict(id='d')
     assert read() == {'One source'}
+
+
+@pytest.mark.parametrize('url', [PAGE, CHIPS])
+@pytest.mark.parametrize('source', ['memory_items', 'memory_historical_overrides', 'deleted', 'absent'])
+def test_organization_support(harness, url, source):
+    http, db = harness
+    db.rows['conversations', 'c']['entity_ids'] = ['root']
+    db.rows['knowledge_nodes', 'root'].update(memory_ids=['m'], label='Team')
+    if source != 'absent':
+        db.rows['memories', 'm'] = dict(id='m')
+        if source == 'deleted':
+            db.rows['memories', 'm']['deleted'] = True
+        elif source == 'memory_items':
+            _fact(db, 'm', 'Meeting', 'c', canonical=True)
+            db.rows[source, 'm'].update(status='tombstoned', content=None)
+        else:
+            db.rows[source, 'm'] = dict(status='tombstoned')
+    result = http.get(url)
+    assert result.status_code == (404 if url == PAGE else 200)
+    assert 'Team' not in result.text
+    db.rows['knowledge_nodes', 'root']['memory_ids'].append('support')
+    assert 'Team' in http.get(url).text
+
+
+def test_organization_from_a_conversation(harness):
+    http, db = harness
+    db.rows['knowledge_nodes', 'root'].update(memory_ids=[], conversation_ids=['c'])
+    db.rows['conversations', 'c']['id'] = 'stored'
+    assert http.get(PAGE).status_code == 200
+    db.rows['deleted_conversations', 'stored'] = dict(id='stored')
+    assert http.get(PAGE).status_code == 404
+
+
+def test_relation_requires_its_own_support(harness):
+    http, db = harness
+    db.rows['knowledge_edges', 'e'] = dict(source_id='root', target_id='person:s', memory_ids=['m'])
+    db.rows['memories', 'm'] = dict(id='m')
+    assert [p['name'] for p in http.get(PAGE).json()['people']] == ['Sam']
+    db.rows['memory_historical_overrides', 'm'] = dict(status='tombstoned')
+    assert http.get(PAGE).json()['people'] == []
+
+
+def test_locked_conversation_cannot_support_organization(harness):
+    http, db = harness
+    db.rows['knowledge_nodes', 'root'].update(memory_ids=[], conversation_ids=['c'])
+    db.rows['conversations', 'c']['is_locked'] = True
+    assert http.get(PAGE).status_code == 404

@@ -201,6 +201,7 @@ func TestLegacyGraphAndDelete(t *testing.T) {
 	t.Parallel()
 	f := fixture(t)
 	const path = "/v1/knowledge-graph"
+	f.put(t, "memories/m", record{"id": "m"})
 	f.put(t, "knowledge_nodes/a", record{"id": "a", "label": "Alpha", "memory_ids": []string{"m"}})
 	f.put(t, "knowledge_nodes/b", record{"id": "b", "label": "Beta"})
 	f.put(t, "knowledge_edges/link", record{"id": "link", "source_id": "a", "target_id": "b", "label": "related", "memory_ids": []string{"m"}})

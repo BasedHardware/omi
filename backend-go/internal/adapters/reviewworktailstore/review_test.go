@@ -1,6 +1,7 @@
 package reviewworktailstore
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -271,4 +272,55 @@ func TestEntitiesFromEncodedSpeech(t *testing.T) {
 	}
 	f.seed(t, "conversations/c", doc{"data_protection_level": "enhanced", "transcript_segments": "bad"})
 	f.call(t, route, "", "", 503)
+}
+
+func TestOrganizationSources(t *testing.T) {
+	f := live(t)
+	const page = "GET /v1/entities/org/page"
+	const chips = "GET /v1/conversations/c/entities"
+	f.seed(t, "knowledge_nodes/org", doc{"node_type": "organization", "label": "Team", "memory_ids": []any{"m"}})
+	f.seed(t, "conversations/c", doc{"entity_ids": []any{"org"}})
+	f.seed(t, "memories/m", doc{"id": "m"})
+	if f.call(t, page, "", "", 200)["name"] != "Team" || len(array(f.call(t, chips, "", "", 200)["entities"])) != 1 {
+		t.Fatal("expected team")
+	}
+	f.seed(t, "memory_items/m", doc{"status": "tombstoned"})
+	f.call(t, page, "", "", 404)
+	if len(array(f.call(t, chips, "", "", 200)["entities"])) != 0 {
+		t.Fatal("expected no entities")
+	}
+	f.seed(t, "knowledge_nodes/org", doc{"node_type": "organization", "label": "Team", "conversation_ids": []any{"c"}})
+	f.call(t, page, "", "", 200)
+	f.seed(t, "deleted_conversations/c", doc{"deleted": true})
+	f.call(t, page, "", "", 404)
+}
+
+func TestPageRelationRequiresSupport(t *testing.T) {
+	f := live(t)
+	const page = "GET /v1/entities/org/page"
+	f.seed(t, "knowledge_nodes/org", doc{"node_type": "organization", "label": "Team"})
+	f.seed(t, "people/p", doc{"name": "Anne"})
+	f.seed(t, "knowledge_edges/e", doc{"source_id": "org", "target_id": "person:p", "memory_ids": []any{"m"}})
+	f.seed(t, "memories/m", doc{"id": "m"})
+	if len(array(f.call(t, page, "", "", 200)["people"])) != 1 {
+		t.Fatal("missing supported relation")
+	}
+	f.seed(t, "memory_historical_overrides/m", doc{"status": "tombstoned"})
+	if len(array(f.call(t, page, "", "", 200)["people"])) != 0 {
+		t.Fatal("unsupported relation")
+	}
+}
+
+func TestPageReturnsSupportedPrefixAtCitationLimit(t *testing.T) {
+	f := live(t)
+	f.seed(t, "knowledge_nodes/org", doc{"node_type": "organization", "label": "Team"})
+	f.seed(t, "people/p", doc{"name": "Anne"})
+	f.seed(t, "knowledge_edges/a", doc{"source_id": "org", "target_id": "person:p"})
+	for i := range 100 {
+		key := fmt.Sprintf("e%03d", i)
+		f.seed(t, "knowledge_edges/"+key, doc{"source_id": "org", "target_id": "person:" + key, "memory_ids": []any{key + "a", key + "b", key + "c"}})
+	}
+	if len(array(f.call(t, "GET /v1/entities/org/page", "", "", 200)["people"])) != 1 {
+		t.Fatal("missing supported prefix")
+	}
 }

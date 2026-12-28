@@ -27,6 +27,7 @@ firestore_collections:
   chat_sessions: {"retention_class": "user_data", "notes": "User chat sessions"}
   action_items: {"retention_class": "user_data", "notes": "User action items"}
   memories: {"retention_class": "user_data", "notes": "Legacy user memories"}
+  memory_historical_overrides: {"retention_class": "user_data", "notes": "Per-owner historical memory suppression and ownership records"}
   memory_items: {"retention_class": "user_data", "notes": "Canonical user memory items"}
   folders: {"retention_class": "user_data", "notes": "User conversation folders"}
   photos: {"retention_class": "user_data", "notes": "User conversation photos"}

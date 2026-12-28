@@ -36,7 +36,7 @@ from utils.memory.canonical_memory_adapter import (
 from utils.memory.knowledge_ledger import LedgerProvenance, evidence_id_for_ledger_provenance, save_fact
 from utils.memory.memory_system import ensure_canonical_apply_control_state
 from utils.memory.required_promotion import required_processing_payload
-from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_document_get
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_document_get, budgeted_stream_list
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +78,78 @@ class _Projection:
     nodes: dict[str, dict] = field(default_factory=dict)
     terminals: dict[str, dict | None] = field(default_factory=dict)
 
+    optional: bool = False
+    memories: dict[str, bool] = field(default_factory=dict)
+    conversations: dict[str, bool] = field(default_factory=dict)
+
+    def batch(self, uid, collection, keys):
+        # An ID query charges for matches (one minimum), including on sparse
+        # collections such as historical overrides. Never infer absence from a cut.
+        ref = store.user(uid).collection(collection)
+        snapshots = {}
+        ordered = sorted(keys)
+        for start in range(0, len(ordered), 30):
+            chunk = ordered[start : start + 30]
+            refs = [ref.document(key) for key in chunk]
+            if len(refs) == 1:
+                docs = [budgeted_document_get(refs[0], self.budget)]
+            else:
+                if self.budget and self.budget.remaining_documents < len(refs):
+                    raise ListReadBudgetExhausted('documents')
+                query = ref.where(filter=FieldFilter('__name__', 'in', refs)).limit(len(refs))
+                docs = budgeted_stream_list(query, self.budget)
+            snapshots.update((doc.id, doc) for doc in docs if doc.exists and doc.id in chunk)
+        return snapshots
+
+    def prepare(self, uid: str, rows: list[dict[str, Any]], depth: int = 1) -> None:
+        # One citation per row settles most of a group. Reading every citation of
+        # every row at once can spend the whole request budget before any result.
+        memories: set[str] = set()
+        sources: set[str] = set()
+        for row in rows:
+            ids = _source_ids(row, 'memory_ids')
+            conversation_ids = _source_ids(row, 'conversation_ids')
+            if max(len(ids), len(conversation_ids)) <= MAX_CITATIONS:
+                memories.update(ids[:depth])
+                sources.update(conversation_ids[:depth])
+        memories.difference_update(self.memories)
+        if memories:
+            live = knowledge_graph.live_memory_ids(memories, lambda name, ids: self.batch(uid, name, ids))
+            self.memories.update((key, key in live) for key in memories)
+        sources.difference_update(self.conversations)
+        if sources:
+            visible = {}
+            for key, doc in self.batch(uid, 'conversations', sources).items():
+                conversation = doc.to_dict()
+                if conversations.is_visible_conversation(conversation) and not conversation.get('is_locked'):
+                    visible[key] = conversation_markers.marker_ids(key, conversation.get('id'))
+            deleted = self.batch(uid, 'deleted_conversations', {k for ids in visible.values() for k in ids})
+            for key in sources:
+                self.conversations[key] = key in visible and not any(k in deleted for k in visible[key])
+
+    def supported(self, uid: str, row: dict[str, Any]) -> bool:
+        memories = _source_ids(row, 'memory_ids')
+        sources = _source_ids(row, 'conversation_ids')
+        if (not memories and not sources) or max(len(memories), len(sources)) > MAX_CITATIONS:
+            return True
+        for depth in (1, MAX_CITATIONS):
+            try:
+                self.prepare(uid, [row], depth)
+            except ListReadBudgetExhausted as exc:
+                # A batch may not fit even though smaller sibling reads still can.
+                if (
+                    not self.optional
+                    or exc.reason != 'documents'
+                    or not self.budget
+                    or not self.budget.remaining_documents
+                ):
+                    raise
+                self.budget.mark_partial()
+                return False
+            if any(self.memories.get(key) for key in memories) or any(self.conversations.get(key) for key in sources):
+                return True
+        return False
+
     def node(self, uid, key):
         if self.budget is None or key not in self.nodes:
             kwargs: dict[str, Any] = {'budget': self.budget} if self.budget is not None else {}
@@ -101,7 +173,7 @@ def resolve_entity(
     # Cache terminal documents, never shortcut the hop check for a shared suffix.
     if entity_id not in reads.terminals:
         try:
-            reads.terminals[entity_id] = _terminal(uid, entity_id, node, reads.budget)
+            reads.terminals[entity_id] = _terminal(uid, entity_id, node, reads)
         except store.ReviewNotFound:
             reads.terminals[entity_id] = None
             raise
@@ -111,7 +183,21 @@ def resolve_entity(
     return result
 
 
-def _terminal(uid, entity_id, node, budget):
+MAX_CITATIONS = 100
+
+
+def _source_ids(row: dict[str, Any], name: str) -> list[str]:
+    ids: dict[str, None] = {}
+    for key in row.get(name) or []:
+        if knowledge_graph.valid_citation_id(key):
+            ids[key] = None
+            if len(ids) > MAX_CITATIONS:
+                break
+    return list(ids)
+
+
+def _terminal(uid, entity_id, node, reads):
+    budget = reads.budget
     budget_kwargs: dict[str, Any] = {'budget': budget} if budget is not None else {}
     if entity_id.startswith('person:'):
         person = users.get_person(uid, entity_id.removeprefix('person:'), **budget_kwargs)
@@ -142,7 +228,7 @@ def _terminal(uid, entity_id, node, budget):
             subtitle=workstream.get('objective'),
             organization_id=node.get('organization_id'),
         )
-    if node.get('node_type') == 'organization':
+    if node.get('node_type') == 'organization' and reads.supported(uid, node):
         return dict(node, entity_id=entity_id, type='organization', name=node.get('label', entity_id))
     raise store.ReviewNotFound('Entity not found')
 
@@ -379,7 +465,7 @@ def conversation_entities(uid: str, conversation_id: str, *, budget: ListReadBud
         ):
             raise store.ReviewNotFound('Conversation not found')
     history_gate.require_readable(uid, conversation)
-    reads = _Projection(budget)
+    reads = _Projection(budget, optional=True)
     refs = {}
     seen = set()
 
@@ -394,6 +480,26 @@ def conversation_entities(uid: str, conversation_id: str, *, budget: ListReadBud
     ):
         group = {}
         try:
+            candidates = list(candidates)
+            keys = {
+                key
+                for key in candidates[:100]
+                if isinstance(key, str)
+                and key not in reads.nodes
+                and len(key) <= 128
+                and knowledge_graph.valid_citation_id(key)
+            }
+            if len(keys) > 1:
+                nodes = reads.batch(uid, 'knowledge_nodes', keys)
+                reads.nodes.update((key, nodes[key].to_dict() if key in nodes else {}) for key in keys)
+            reads.prepare(
+                uid,
+                [
+                    reads.nodes[key]
+                    for key in candidates[:100]
+                    if reads.nodes.get(key, {}).get('node_type') == 'organization'
+                ],
+            )
             for entity_id in candidates:
                 if entity_id in seen:
                     continue
@@ -444,6 +550,7 @@ def _pending_identity_question(uid: str, identities: list[str]) -> ReviewItem | 
 def get_entity_page(uid: str, entity_id: str, *, budget: ListReadBudget | None = None) -> EntityPage:
     reads = _Projection(budget)
     node = resolve_entity(uid, entity_id, projection=reads)
+    reads.optional = True
     entity_id = node['entity_id']
     identities = [entity_id, *node.get('merged_entity_ids', [])][:10]
     related = {}
@@ -550,6 +657,7 @@ def get_entity_page(uid: str, entity_id: str, *, budget: ListReadBudget | None =
         edges = knowledge_graph.get_knowledge_edges(uid, budget=budget, limit=limit)
         if budget and len(edges) == limit:
             budget.mark_partial()
+        candidates = []
         for edge in edges[: knowledge_graph.MAX_KNOWLEDGE_GRAPH_EDGES]:
             if edge.get('source_id') in identities:
                 other = edge.get('target_id')
@@ -559,12 +667,40 @@ def get_entity_page(uid: str, entity_id: str, *, budget: ListReadBudget | None =
                 continue
             if not isinstance(other, str) or other in identities or other in related:
                 continue
-            try:
-                ref = entity_ref(uid, other, reads)
-            except store.ReviewNotFound:
-                continue
-            if ref.entity_id not in identities:
-                related[ref.entity_id] = ref
+            candidates.append((other, edge))
+        people = 0
+        for start in range(0, len(candidates), MAX_RELATED):
+            group = [
+                (key, edge)
+                for key, edge in candidates[start : start + MAX_RELATED]
+                if people < MAX_RELATED or not key.startswith('person:')
+            ]
+            keys = {
+                key
+                for key, edge in group
+                if edge.get('memory_ids')
+                and key not in reads.nodes
+                and len(key) <= 128
+                and knowledge_graph.valid_citation_id(key)
+            }
+            if len(keys) > 1:
+                nodes = reads.batch(uid, 'knowledge_nodes', keys)
+                reads.nodes.update((key, nodes[key].to_dict() if key in nodes else {}) for key in keys)
+            reads.prepare(
+                uid,
+                [edge for _, edge in group]
+                + [reads.nodes[key] for key in keys if reads.nodes.get(key, {}).get('node_type') == 'organization'],
+            )
+            for other, edge in group:
+                if other in related or not reads.supported(uid, edge):
+                    continue
+                try:
+                    ref = entity_ref(uid, other, reads)
+                except store.ReviewNotFound:
+                    continue
+                if ref.entity_id not in identities and ref.entity_id not in related:
+                    related[ref.entity_id] = ref
+                    people += int(ref.type == 'person')
     except ListReadBudgetExhausted as exc:
         if budget is None:
             raise

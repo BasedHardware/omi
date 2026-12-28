@@ -193,7 +193,10 @@ def test_deterministic_conflicts_retire_and_refund_attention(harness, failure):
             store.user(UID).collection('knowledge_nodes').document('person:a').set({'redirect_entity_id': 'person:b'})
     elif failure == 'types':
         store.user(UID).collection('knowledge_nodes').document('person:b').set({'redirect_entity_id': 'org'})
-        store.user(UID).collection('knowledge_nodes').document('org').set({'node_type': 'organization', 'label': 'Org'})
+        store.user(UID).collection('memories').document('source').set({'id': 'source'})
+        store.user(UID).collection('knowledge_nodes').document('org').set(
+            {'node_type': 'organization', 'label': 'Org', 'memory_ids': ['source']}
+        )
     elif failure == 'kind':
         # A legacy persisted shape bypassing today's enqueue prefix validator.
         offered = store.user(UID).collection('review_answers').document(store.safe_id(item_id))

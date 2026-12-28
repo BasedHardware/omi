@@ -17,6 +17,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/graphrefs"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
@@ -94,6 +95,8 @@ func New(db *docstore.Store, cache *redisx.Client, clk clock.Clock, secret strin
 // Buffer writes until every read has succeeded. Firestore may retry the whole
 // callback, so neither accumulated results nor notifications cross attempts.
 type transaction struct {
+	graphReads int
+	graph      graphrefs.Batch
 	tx         *docstore.Tx
 	owner      string
 	now        time.Time

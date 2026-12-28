@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Tuple, TypedDict, cast
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, TypeGuard, TypedDict, cast
 import uuid
 import logging
 
@@ -8,9 +8,11 @@ from google.cloud.firestore_v1 import transactional  # type: ignore[reportUnknow
 
 from models.memory_contracts import deterministic_contract_id
 from models.memory_promotion import PROMOTION_GRAPH_ASSERTION_V2_VERSION, MemoryGraphAssertion
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.product_memory import RESTRICTED_SENSITIVITY_LABELS
 
 from ._client import db, run_transactional
+from . import conversation_markers
 from .conversation_effect_fence import ConversationEffectFenced
 from .conversation_effect_fence import require_active_account  # type: ignore[reportUnknownVariableType]
 from .read_boundary import parse_snapshot_or_none
@@ -546,6 +548,57 @@ def get_active_memory_graph_assertions(
     return assertions
 
 
+def live_historical_citation(snapshot: Any) -> bool:
+    """Historical records can carry delete markers until physical removal."""
+    row = _typed_doc(snapshot)
+    return (
+        snapshot.exists
+        and not is_pre_pairing_quarantined(row)
+        and not any(row.get(k) for k in ('deleted', 'is_deleted', 'deleted_at', 'hidden', 'suppressed'))
+        and row.get('status') not in {'tombstoned', 'deleted', 'purged', 'superseded'}
+        and row.get('source_state') not in {'tombstoned', 'purged'}
+    )
+
+
+def valid_citation_id(key: object) -> TypeGuard[str]:
+    return (
+        conversation_markers.valid_marker_id(key)
+        and key not in ('.', '..')
+        and not (key.startswith('__') and key.endswith('__') and len(key) >= 4)
+        and len(key.encode('utf-8')) <= 1500
+    )
+
+
+def live_memory_ids(
+    keys: set[str], read: Callable[[str, set[str]], Dict[str, Any]], *, legacy_graph: bool = False
+) -> set[str]:
+    """Check canonical ownership first. One correction hop can prove a tombstone."""
+    items = {key: _typed_doc(doc) for key, doc in read(memory_items_collection, keys).items()}
+    successors = {key: item.get('superseded_by') for key, item in items.items() if item.get('status') == 'superseded'}
+    targets = {key for key in successors.values() if valid_citation_id(key)}
+    replacements = {key: _typed_doc(doc) for key, doc in read(memory_items_collection, targets - items.keys()).items()}
+    live = set()
+    for key, item in items.items():
+        status = item.get('status')
+        if status == 'superseded':
+            target = successors[key]
+            if valid_citation_id(target):
+                replacement = items.get(target) or replacements.get(target)
+                if replacement and replacement.get('status') == 'tombstoned':
+                    continue
+        elif status == 'active':
+            # Active canonical content on the graph comes from fenced assertions.
+            if legacy_graph or item.get('source_state') not in ('active', 'missing'):
+                continue
+        elif status == 'tombstoned':
+            continue
+        live.add(key)
+    historical = keys - items.keys()
+    historical -= read('memory_historical_overrides', historical).keys()
+    live.update(key for key, snap in read('memories', historical).items() if live_historical_citation(snap))
+    return live
+
+
 def _authoritative_legacy_citation_ids(
     uid: str,
     *,
@@ -553,43 +606,37 @@ def _authoritative_legacy_citation_ids(
     legacy_edges: Iterable[Dict[str, Any]],
     db_client: Any,
 ) -> Tuple[set[str], bool]:
-    """Fence legacy citations that already belong to canonical item state.
+    """Fence verified removals and omit unchecked IDs without discarding their names."""
 
-    Projection cleanup is asynchronous. A tombstoned canonical item therefore
-    has to suppress its old shared-graph citation at read time, before the
-    retryable prune succeeds. Legacy-only users avoid the citation probes
-    entirely because they have no canonical apply-control document.
-    """
-
-    cited_ids = sorted(
-        {
-            memory_id
-            for record in [*legacy_nodes, *legacy_edges]
-            for memory_id in _string_values(record.get('memory_ids'))
-        }
-    )
+    # Spend the bounded checks on every row's first citations before any row's later
+    # ones; one name cited by every memory must not use up the whole allowance.
+    first_seen: Dict[str, Tuple[int, int]] = {}
+    groups = (list(legacy_nodes), list(legacy_edges))
+    for kind, records in enumerate(groups):
+        for record in records:
+            for position, memory_id in enumerate(_string_values(record.get('memory_ids'))):
+                rank = (position, kind)
+                first_seen[memory_id] = min(rank, first_seen.get(memory_id, rank))
+    cited_ids = sorted(first_seen, key=lambda key: (first_seen[key], key))
     if not cited_ids:
         return set(), False
 
     user_ref = db_client.collection(users_collection).document(uid)
-    control_snapshot = user_ref.collection('memory_state').document('apply_control').get()
-    if not getattr(control_snapshot, 'exists', False):
-        return set(), False
+    ordered = [key for key in cited_ids if valid_citation_id(key)]
+    bounded = set(ordered[:MAX_KNOWLEDGE_GRAPH_CITATION_FENCES])
 
-    bounded_ids = cited_ids[:MAX_KNOWLEDGE_GRAPH_CITATION_FENCES]
-    # If a legacy record carries more citations than can be authoritatively
-    # checked in one request, suppress the unchecked tail and mark the graph
-    # truncated. This is the privacy-safe failure mode.
-    authoritative_ids = set(cited_ids[MAX_KNOWLEDGE_GRAPH_CITATION_FENCES:])
-    if not bounded_ids:
-        return authoritative_ids, bool(authoritative_ids)
-    item_refs = [user_ref.collection(memory_items_collection).document(memory_id) for memory_id in bounded_ids]
-    for snapshot in db_client.get_all(item_refs):
-        if getattr(snapshot, 'exists', False):
-            snapshot_id = getattr(snapshot, 'id', None)
-            if isinstance(snapshot_id, str) and snapshot_id:
-                authoritative_ids.add(snapshot_id)
-    return authoritative_ids, len(cited_ids) > len(bounded_ids)
+    def read(collection: str, keys: set[str]) -> Dict[str, Any]:
+        refs = [user_ref.collection(collection).document(key) for key in sorted(keys)]
+        return {snap.id: snap for snap in db_client.get_all(refs) if snap.exists} if refs else {}
+
+    live = live_memory_ids(bounded, read, legacy_graph=True)
+    if len(bounded) < len(cited_ids):
+        for records in groups:
+            for record in records:
+                ids = _string_values(record.get('memory_ids'))
+                if any(key not in bounded for key in ids):
+                    record['memory_ids'] = [key for key in ids if key in live]
+    return bounded - live, len(ordered) > len(bounded)
 
 
 def has_stored_memory_graph_assertions(uid: str, *, db_client: Any = None) -> bool:
@@ -915,6 +962,80 @@ def _citation_nodes(nodes_ref: Any, memory_ids: List[str]) -> List[Any]:
         return list(nodes_ref.stream())
 
 
+def _prune_historical_rows(transaction: Any, user: Any, refs: List[Any], retracted: set[str]) -> int:
+    """Read the group and its shared authority before staging any writes."""
+
+    def read(collection: str, keys: set[str]) -> Dict[str, Dict[str, Any]]:
+        sources = [user.collection(collection).document(key) for key in sorted(keys)]
+        return {
+            snap.id: _typed_doc(snap)
+            for snap in _chunked_get_all(transaction, sources, batch_size=MEMORY_GRAPH_ASSERTION_BATCH_SIZE)
+            if snap.exists
+        }
+
+    rows = []
+    removed: set[str] = set()
+    for snap in transaction.get_all(refs):
+        row = _typed_doc(snap)
+        keys = {key for key in row.get('memory_ids') or [] if valid_citation_id(key)}
+        if not keys.isdisjoint(retracted):
+            rows.append((snap.reference, keys, row))
+            removed.update(keys & retracted)
+    items = read(memory_items_collection, removed)
+    # A hidden, superseded or unrecognized item is not proof of removal.
+    absent = removed - items.keys()
+    suppressed = read('memory_historical_overrides', absent)
+    if any(suppressed.get(key, {}).get('status') != 'tombstoned' for key in absent):
+        raise ValueError("Historical suppression unavailable")
+    dead = absent | {key for key, item in items.items() if item.get('status') == 'tombstoned'}
+
+    unsupported: set[str] = set()
+
+    def supported(keys: set[str]) -> bool:
+        if keys & items.keys():
+            return True
+        # A shared name can cite hundreds of memories. Stop at the first supporter.
+        ordered = sorted(keys - unsupported)
+        for start in range(0, len(ordered), 30):
+            chunk = set(ordered[start : start + 30])
+            sources = read(memory_items_collection, chunk)
+            if any(item.get('status') != 'tombstoned' for item in sources.values()) or read(
+                'memories', chunk - sources.keys()
+            ):
+                return True
+            unsupported.update(chunk)
+        return False
+
+    edits = []
+    for ref, keys, row in rows:
+        remaining = keys - dead
+        if not supported(remaining):
+            remaining.clear()
+            for key in row.get('conversation_ids') or []:
+                if not valid_citation_id(key):
+                    continue
+                source = _typed_doc(user.collection("conversations").document(key).get(transaction=transaction))
+                if (
+                    source
+                    and not source.get('deleted')
+                    and not conversation_markers.deleted_in(transaction, user, key, source.get('id'))
+                ):
+                    break
+            else:
+                edits.append((ref, None))
+                continue
+        update: Dict[str, Any] = {"memory_ids": sorted(remaining)}
+        if ref.parent.id == knowledge_nodes_collection:
+            update["updated_at"] = datetime.now(timezone.utc)
+        edits.append((ref, update))
+    for ref, data in edits:
+        if data is None:
+            transaction.delete(ref)
+        else:
+            transaction.update(ref, data)
+    return len(edits)
+
+
 @transactional
 def _prune_citations_from_row(
     transaction: Any,
@@ -924,11 +1045,14 @@ def _prune_citations_from_row(
     retracted: set[str],
     *,
     nodes_ref: Any = None,
-) -> bool:
+    historical: bool = False,
+) -> int:
     """Use live write authority after discovering a node or edge candidate."""
     try:
         require_active_account(transaction, client, uid)
     except ConversationEffectFenced:
+        if historical:
+            raise
         return False
 
     from database import legal_holds
@@ -943,6 +1067,10 @@ def _prune_citations_from_row(
         )
     else:
         legal_holds.assert_legal_hold_inactive_transaction(transaction, client, uid=uid)
+    if historical:
+        return _prune_historical_rows(
+            transaction, client.collection(users_collection).document(uid), row_ref, retracted
+        )
     current = row_ref.get(transaction=transaction)
     if not current.exists:
         return False
@@ -972,7 +1100,9 @@ def _prune_citations_from_row(
 
 
 @read_origin('task:kg_citation_prune')
-def prune_memory_citations_from_kg(uid: str, memory_ids: List[str], *, db_client: Any = None) -> int:
+def prune_memory_citations_from_kg(
+    uid: str, memory_ids: List[str], *, db_client: Any = None, historical: bool = False
+) -> int:
     """Remove memory_ids from KG nodes/edges; delete entities with no remaining citations.
 
     ``OMI_KG_PRUNE_ENABLED=false`` (config.on_demand_gates) pauses it: the node and
@@ -989,6 +1119,21 @@ def prune_memory_citations_from_kg(uid: str, memory_ids: List[str], *, db_client
     nodes_ref = user_ref.collection(knowledge_nodes_collection)
     edges_ref = user_ref.collection(knowledge_edges_collection)
     pruned = 0
+
+    if historical:
+        # Removing an endpoint does not prove a shared edge has no other support.
+        for collection in (nodes_ref, edges_ref):
+            refs = [
+                doc.reference
+                for doc in _citation_nodes(collection, memory_ids)
+                if not retracted.isdisjoint(_typed_doc(doc).get('memory_ids') or [])
+            ]
+            # Eight 1 MiB documents leave room for write metadata under the 10 MiB limit.
+            for start in range(0, len(refs), 8):
+                pruned += run_transactional(
+                    client, _prune_citations_from_row, client, uid, refs[start : start + 8], retracted, historical=True
+                )
+        return pruned
 
     for doc in _citation_nodes(nodes_ref, memory_ids):
         node_doc: KnowledgeNodeDoc = cast(KnowledgeNodeDoc, _typed_doc(doc))

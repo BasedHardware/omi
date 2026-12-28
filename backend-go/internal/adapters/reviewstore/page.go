@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -197,29 +198,29 @@ func (a *page) finish(s *Store, p *projection) error {
 	return a.proposals(s, p)
 }
 
+func (p *projection) resolveEdge(target string, fields map[string]any) (review.Entity, error) {
+	if live, err := p.citationsBatch().Supported(fields); err != nil || !live {
+		return review.Entity{}, err
+	}
+	return p.resolve(target)
+}
+
 func (a *page) edges(p *projection) error {
 	limit := min(1001, max(1, p.remaining*3/4))
-	rows, err := p.scan(docstore.Stream{Collection: "knowledge_edges", Fields: []string{"source_id", "target_id"}, Limit: limit})
+	rows, err := p.scan(docstore.Stream{Collection: "knowledge_edges", Fields: []string{"source_id", "target_id", "memory_ids", "conversation_ids"}, Limit: limit})
 	if err != nil {
 		return err
 	}
 	seen := map[string]bool{}
 	people, projects := []review.Entity{}, []review.Entity{}
-	for _, row := range rows[:min(1000, len(rows))] {
-		source, target := text(row.Fields["source_id"]), text(row.Fields["target_id"])
-		if !slices.Contains(a.identities, source) {
-			source, target = target, source
+	include := func(key string) bool { return !seen[key] && (len(people) < 30 || !strings.HasPrefix(key, "person:")) }
+	err = p.citationsBatch().Related(rows[:min(1000, len(rows))], a.identities, include, func(target string, fields map[string]any) error {
+		ref, e := p.resolveEdge(target, fields)
+		if p.skipOversizedBatch(e) {
+			return nil
 		}
-		if !slices.Contains(a.identities, source) || target == "" || seen[target] || slices.Contains(a.identities, target) {
-			continue
-		}
-		ref, e := p.resolve(target)
-		if e != nil {
-			err = e
-			break
-		}
-		if ref.ID == "" || slices.Contains(a.identities, ref.ID) || seen[ref.ID] {
-			continue
+		if e != nil || ref.ID == "" || slices.Contains(a.identities, ref.ID) || seen[ref.ID] {
+			return e
 		}
 		seen[ref.ID] = true
 		switch ref.Type {
@@ -232,7 +233,8 @@ func (a *page) edges(p *projection) error {
 				a.body["organization"] = ref
 			}
 		}
-	}
+		return nil
+	})
 	a.body["people"], a.body["projects"] = people[:min(30, len(people))], projects[:min(30, len(projects))]
 	if err == nil && p.partial {
 		return ErrEntityBudget
