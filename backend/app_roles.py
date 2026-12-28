@@ -29,6 +29,7 @@ from typing import Any
 from routers import messaging
 from routers import (
     fleet_telemetry,
+    auth_storage_starts,
     pendant_journal,
     budget_choice,
     held_local_replay,
@@ -298,6 +299,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(metrics, roles=EVERY),
     Mount(client_telemetry),
     Mount(fleet_telemetry),
+    Mount(auth_storage_starts),
     Mount(fair_use_admin),
     Mount(staged_tasks),
     Mount(focus_sessions),

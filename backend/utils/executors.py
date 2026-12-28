@@ -31,6 +31,8 @@ Provides shared executors with strict separation (bulkhead pattern):
   provider calls and the event loop's default executor during termination.
 - batch_vocabulary_executor: phrase-boost vocabulary loads for /authorize-compute
   (SCA-9157), four workers, apart from db_executor so a slow load never queues spend admission.
+- auth_storage_starts_executor: one Redis step for a route without sign-in, so a
+  flood or a slow Redis cannot hold critical_executor.
 - cimd_executor: hosted-MCP OAuth client-metadata (CIMD) lookups — DNS,
   connect, and body reads to arbitrary unauthenticated-supplied hosts, all
   inside one hard monotonic deadline. Bulkheaded so hostile client_id floods
@@ -475,6 +477,11 @@ speaker_label_offer_executor = MonitoredThreadPoolExecutor(
     name="speaker_label_offer", max_workers=2, max_queue_size=64, thread_name_prefix="slr-offer"
 )
 
+# Anyone can call this route. Two workers and a short queue; when both are full the route answers 503.
+auth_storage_starts_executor = MonitoredThreadPoolExecutor(
+    name="auth_storage_starts", max_workers=2, max_queue_size=8, thread_name_prefix="auth-storage-starts"
+)
+
 _ALL_EXECUTORS = [
     quiet_replay_executor,
     critical_executor,
@@ -510,6 +517,7 @@ _ALL_EXECUTORS = [
     page_dns_executor,
     open_loops_executor,
     speaker_label_offer_executor,
+    auth_storage_starts_executor,
 ]
 
 # refactor: superseded by bounded lifecycle pools when LIFECYCLE_V2_MODE=serve
