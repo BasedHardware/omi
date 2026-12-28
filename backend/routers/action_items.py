@@ -276,6 +276,9 @@ def get_pending_sync_items(
     synced_items = [
         item for item in result["synced_items"] if not item.get('deleted', False) and not item.get('is_locked', False)
     ]
+    shown = {item['id'] for item in visible_action_items(uid, pending_export + synced_items, include_evidence=True)}
+    pending_export = [item for item in pending_export if item['id'] in shown]
+    synced_items = [item for item in synced_items if item['id'] in shown]
     return {
         "pending_export": _safe_action_item_responses(pending_export, uid=uid, context='pending_export'),
         "synced_items": _safe_action_item_responses(synced_items, uid=uid, context='synced_items'),

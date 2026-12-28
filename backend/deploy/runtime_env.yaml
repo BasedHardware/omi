@@ -5618,7 +5618,7 @@ environments:
               value: 'true'
               category: ops_kill
             SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'true', category: rollout}
-            SYNC_RECORD_COVERAGE_PRECHECK_PERCENT: {value: '25', category: rollout}
+            SYNC_RECORD_COVERAGE_PRECHECK_PERCENT: {value: '100', category: rollout}
             RECORD_SEAL_REPAIR_FRESH_ENABLED:
               value: 'true'
               category: ops_kill
@@ -7428,7 +7428,7 @@ environments:
             LANGCHAIN_PROJECT:
               value: production
               category: integrations
-            LANGCHAIN_TRACING_V2: {value: 'true', category: rollout}
+            LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
             REDIS_DB_HOST:
               value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
             REDIS_DB_PORT:
