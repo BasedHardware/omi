@@ -352,6 +352,8 @@ there is something new. Its end wakes you, and you answer here.
 6. If it was stopped by a time limit or a restart, start it again, with the ids it did not print `saved` for. It
    keeps the saved ones until Omi has them.
    Prompts from that time are still pending and come first. Omi looks for them in the last 100 messages of the chat.
+7. When the user gives you a new API key, give its first start the ids of the last prompts you answered, also the saved
+   ones. A new key does not know them, and you would get those prompts again.
 
 ```python
 '''

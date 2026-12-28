@@ -631,6 +631,20 @@ def test_two_agents_on_one_computer_keep_their_answered_prompts_apart(chat_liste
     assert not any('omi_mcp' in str(path) for path in pathlib.Path.home().rglob('*'))
 
 
+@pytest.mark.parametrize('ids, again', [(['m1'], []), ([], ['m1'])], ids=['as the guide says', 'without ids'])
+def test_a_new_key_needs_the_last_answered_ids_once(chat_listener, monkeypatch, ids, again):
+    chat_listener.say('m1')
+    chat_listener.faults = [_refusal(401, b'')]
+    with pytest.raises(SystemExit):
+        chat_listener.run('m1')
+    assert chat_listener.notes[0] == 'saved m1', 'saved for the old key, but Omi does not have it'
+    chat_listener.say('m2')
+
+    monkeypatch.setenv('OMI_API_KEY', 'omi_mcp_new')
+
+    assert chat_listener.run(*ids) == _said(*again, 'm2')
+
+
 def test_only_one_chat_listener_runs_for_a_key(chat_listener, monkeypatch, capsys):
     chat_listener.waits = [{'cursor': '2-0', 'message_ids': ['test_9']}]
     second = _ChatListener(monkeypatch, capsys)
@@ -730,6 +744,10 @@ def test_guide_says_how_to_run_the_chat_listener():
     assert 'Remember these ids until it prints `saved` with them.' in section
     assert 'with the ids it did not print `saved` for' in section
     assert 'already runs with this key, stop and remove it first' in section
+    assert (
+        'new API key, give its first start the ids of the last prompts you answered, also the saved\n   ones.'
+        in section
+    )
     assert 'When it first prints `waiting`, do sections 3 and 4.' in section
     assert '`ready` is `false` with `long_poll`: your key has never asked for prompts.' in VOICE_INBOX_GUIDE
 
