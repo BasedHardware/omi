@@ -193,10 +193,10 @@ ORIGINALS_OWED_AGE = Gauge('omi_sync_originals_owed_oldest_seconds', 'Oldest of 
 
 SESSION_AUDIO_PURGE_PASSES = Counter(
     'omi_go_session_audio_purge_passes_total',
-    'Dispatcher passes over the audio erasures owed by deletes and Go playable-audio saves, by whether one was overdue',
+    'Audio dispatcher passes by overdue work, scan failure, incomplete shared review or clear result',
     ['result'],
 )
-for _result in ('clear', 'overdue', 'error'):
+for _result in ('clear', 'overdue', 'error', 'incomplete'):
     SESSION_AUDIO_PURGE_PASSES.labels(_result)
 
 
@@ -248,8 +248,11 @@ def observe_session_audio_overdue(collection, now) -> None:
             max(0, (now - first.get('uncertain_oldest')).total_seconds()) if first else 0
         )
         failed = collection.order_by('review_failed').limit(1)
-        if overdue or next(iter(failed.stream(timeout=5, retry=None)), None) is None:
-            result = 'overdue' if overdue else 'clear'
+        if overdue:
+            result = 'overdue'
+        elif next(iter(failed.stream(timeout=5, retry=None)), None) is None:
+            incomplete = collection.order_by('review_incomplete').limit(1)
+            result = 'incomplete' if next(iter(incomplete.stream(timeout=5, retry=None)), None) else 'clear'
     except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch
         logger.warning('session audio purge check unavailable error_type=%s', type(error).__name__)
     SESSION_AUDIO_PURGE_PASSES.labels(result).inc()
