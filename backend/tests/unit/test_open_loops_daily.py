@@ -18,6 +18,7 @@ from openai import APITimeoutError
 
 import database.conversations as conversations_db
 import utils.open_loops.daily as daily
+from database import conversation_markers
 from database.open_loops import get_cards, get_cards_doc, get_loops
 from tests.support.open_loops_store_fake import FakeFirestore
 from utils.llm.usage_tracker import Features, LLMUsageCallback
@@ -774,3 +775,31 @@ def test_task_age_uses_the_same_local_calendar_as_the_review(pass_env, tz, creat
     assert _run(pass_env, llm, tz=tz) == daily.RAN
     payload = json.loads(llm.messages[1]['content'].split('INPUT (JSON):\n', 1)[1])
     assert payload['open_tasks'][0]['age_days'] == age
+
+
+def test_open_tasks_fill_the_prompt_with_visible_ones(monkeypatch):
+    cap = daily.store.OPEN_TASKS_PROMPT_CAP
+    tasks = [
+        {
+            'id': f't{index}',
+            'description': 'Pay the plumber',
+            'completed': False,
+            'provenance': [{'kind': 'conversation', 'id': f'c{index}'}],
+        }
+        for index in range(3 * cap)
+    ]
+    checks = []
+
+    def deleted_ids(uid, ids, **kwargs):
+        checks.append(len(ids))
+        return {'c0', 'c1'}.intersection(ids)
+
+    monkeypatch.setattr(daily.action_items_db, 'get_action_items', lambda uid, **kwargs: list(tasks))
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', deleted_ids)
+    view = daily.open_tasks_view(UID, NOW.date(), None)
+    assert [task['task_id'] for task in view] == [f't{index}' for index in range(2, cap + 2)]
+    assert checks == [cap, cap]
+    checks.clear()
+    del tasks[:2]
+    assert len(daily.open_tasks_view(UID, NOW.date(), None)) == cap
+    assert checks == [cap]

@@ -82,6 +82,12 @@ _BATCH_CONTROL_INDEXES = tuple(
 
 SYNC_PIPELINE_INDEX_REQUIREMENTS = (
     FirestoreIndexRequirement(
+        'shared_originals_by_owner',
+        'session_audio_purge_jobs',
+        'COLLECTION',
+        (_asc('last_outcome'), _asc('original_owner'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
         'sync_backfill_pending_uid_sort',
         'sync_backfill_pending',
         'COLLECTION',

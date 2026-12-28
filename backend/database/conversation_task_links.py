@@ -4,6 +4,7 @@ No new projection, counter, migration or task writer. Completed/manual tasks
 count; deleted tasks and rejected Candidates do not. Callers own presentation.
 """
 
+from database import conversation_markers
 from typing import Any, Dict, List, Optional
 
 from google.cloud.firestore_v1 import FieldFilter
@@ -108,7 +109,7 @@ def browse_candidate_page(
     budget: ListReadBudget,
     firestore_client: Any = None,
 ) -> tuple[List[tuple[str, Optional[dict]]], bool]:
-    """One bounded raw page. Every snapshot advances, including hidden rows."""
+    """One bounded raw page. Only checked snapshots advance, including hidden rows."""
     client = firestore_client or get_firestore_client()
     query = client.collection('users').document(uid).collection('conversations')
     # Use the existing chronological index for candidate discovery. Membership,
@@ -146,8 +147,16 @@ def browse_candidate_page(
         }
     )
     snapshots = list(budgeted_stream_iter(query.select(sorted(fields)).limit(50), budget))
+    sources = [conversation_markers.marker_ids(doc.id, (doc.to_dict() or {}).get('id')) for doc in snapshots]
+    removed, unchecked = conversation_markers.list_visibility(
+        uid, (key for group in sources for key in group), client=client, budget=budget
+    )
     rows = []
-    for snapshot in snapshots:
+    for snapshot, keys in zip(snapshots, sources):
+        if not unchecked.isdisjoint(keys):
+            budget.visibility_incomplete = True
+            budget.visibility_checked_rows = len(rows)
+            return rows, True
         budget.check()
         raw = document_data_with_revision(snapshot)
         if raw is None:
@@ -155,7 +164,9 @@ def browse_candidate_page(
         raw['id'] = snapshot.id
         position = encode_cursor(raw['created_at'], snapshot.id, scope)
         row = None
-        if is_visible_conversation(raw, include_discarded=filters.include_discarded, presentation=True):
+        if removed.isdisjoint(keys) and is_visible_conversation(
+            raw, include_discarded=filters.include_discarded, presentation=True
+        ):
             row = prepare_conversation_for_read(raw, uid, firestore_client=client, read_budget=budget)
         rows.append((position, row))
     return rows, len(snapshots) == 50

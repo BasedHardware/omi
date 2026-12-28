@@ -6,6 +6,7 @@ from typing import Any
 from database._client import get_firestore_client
 from database.action_item_codec import prepare_action_item_for_read
 from database.firestore_retry import FIRESTORE_NO_RETRY
+from utils.action_item_visibility import TASK_SOURCE_FIELDS
 
 _PAGE_SIZE = 8
 _ELIGIBILITY_FIELDS = ['completed', 'status', 'conversation_id', 'updated_at', 'created_at']
@@ -63,7 +64,7 @@ def read_dedup_probe_items(uid: str, ids: list[str], *, firestore_client: Any = 
     refs = [collection.document(item_id) for item_id in ids[:_PAGE_SIZE]]
     docs = client.get_all(
         refs,
-        field_paths=[*_ELIGIBILITY_FIELDS, 'description', 'deleted', 'is_locked'],
+        field_paths=[*_ELIGIBILITY_FIELDS, 'description', 'deleted', 'is_locked', *TASK_SOURCE_FIELDS],
         timeout=1,
         retry=FIRESTORE_NO_RETRY,
     )

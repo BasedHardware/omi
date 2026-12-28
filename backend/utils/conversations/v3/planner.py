@@ -5,6 +5,7 @@ from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     absorb_late_speech_enabled,
     home_lists_short,
+    live_title_enabled,
     outline_tail_bleed_guard_enabled,
     quality_guards_enabled,
     stale_overview_reset_enabled,
@@ -1256,6 +1257,10 @@ def build(
                     claims[rid] = [{'start': a, 'end': b} for a, b in sorted(held)]
     if window['finished']:
         row.pop(policy.LIVE_SUMMARY_FIELD, None)
+        if policy.EARLY_NAME in row:
+            row[policy.EARLY_NAME] = policy.closed_name(row[policy.EARLY_NAME])
+    elif live_title_enabled() and all(policy.name_allowed(recordings.get(rid, {})) for rid in row['v3_recording_ids']):
+        policy.plan_name(row, recordings)
     row.pop('updated_at', None)
     return row
 

@@ -188,7 +188,7 @@ func TestImports(t *testing.T) {
 	const path = "import_jobs/job"
 	f.seed(t, path, map[string]any{"uid": "someone", "status": "processing"})
 	f.send(t, "POST", "import/jobs/job/cancel", "", 403, "authorized")
-	f.seed(t, path, map[string]any{"uid": uid, "status": "processing", "processed_files": 5})
+	f.seed(t, path, map[string]any{"id": "job", "uid": uid, "status": "processing", "processed_files": 5})
 	f.send(t, "DELETE", "import/jobs/job", "", 409, "Cancel")
 	f.send(t, "POST", "import/jobs/job/cancel", "", 200, `"processed_files":5`)
 	if f.read(t, path)["status"] != "cancelled" {

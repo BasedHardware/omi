@@ -7,6 +7,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -17,10 +18,22 @@ import (
 
 // Store reads Review projections from Firestore.
 type Store struct {
-	docs         *docstore.Store
-	clock        clock.Clock
-	codec        crypt.Codec
-	completedDay func(string) bool
+	docs                *docstore.Store
+	clock               clock.Clock
+	codec               crypt.Codec
+	completedDay        func(string) bool
+	PageHistory         PageHistory
+	UnsupportedAudience bool
+	DecodeMemory        func(crypt.Codec, string, map[string]any) bool
+	CardVisible         func(map[string]any, bool) (bool, error)
+	HistoryPayload      func(context.Context, apix.Call) (string, bool)
+	prepare             PrepareConversation
+	pageLimit           int
+	audience            DreamAudience
+	hideUndecided       bool
+	stage               string
+	legacy              []string
+	readTime            time.Duration
 }
 
 // New binds the staged store to the deployment codec and producer's recap cohort.

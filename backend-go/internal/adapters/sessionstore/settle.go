@@ -243,7 +243,7 @@ func recordSpeech(ctx context.Context, tx pgx.Tx, uid, period string, seconds fl
 // settled for the owner, in all, in the fresh lane and under the monthly claim.
 // Erasing the owner removes it, so it can fall.
 func (s *Store) OwnerSpeech(ctx context.Context, uid string) (all, fresh, metered map[string]float64, err error) {
-	if resolveErr := s.resolveSpeech(ctx, uid); resolveErr != nil {
+	if resolveErr := s.resolveSpeech(ctx, uid, heldReleaseTime, &recordingLook{limit: recordedReads}); resolveErr != nil {
 		// A later publish retries. Always return the committed receipts.
 		if s.observeReleaseFailed != nil {
 			s.observeReleaseFailed()
@@ -278,7 +278,8 @@ func (s *Store) OwnerSpeech(ctx context.Context, uid string) (all, fresh, metere
 // yet, so they count in every month around now and in those of the decisions still current too:
 //   - a held one goes to the month of the decision that releases it, or to its own when the
 //     release is funded;
-//   - so does one whose hold ran out, while a covered release can still reopen it;
+//   - so does one whose hold ran out, while a covered release can still reopen it. Not once only a
+//     lock can keep its copy: the row does not know, and the release charges it then;
 //   - one that was over the cap is charged by Python, with its whole hold, to the latest month in it.
 const waitingSQL = `WITH files AS (
  SELECT COALESCE(c.metadata->>'hold_period',c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')) AS period,

@@ -12,6 +12,7 @@ import re
 import struct
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -87,7 +88,11 @@ def world(monkeypatch):
         return cid in merged
 
     monkeypatch.setattr(conversation_merge_jobs, 'merged_away', merged_away)
-    return SimpleNamespace(bucket=bucket, rows=store.rows, merged=merged, lookups=lookups)
+    # Expiry cancels the asyncio task, but a storage thread can still be between
+    # media and manifest writes. Join it before monkeypatch swaps out the bucket.
+    with ThreadPoolExecutor() as pool:
+        monkeypatch.setattr(live_audio_archive, 'storage_executor', pool)
+        yield SimpleNamespace(bucket=bucket, rows=store.rows, merged=merged, lookups=lookups)
 
 
 @pytest.fixture
@@ -801,8 +806,10 @@ async def test_sockets_that_close_while_the_process_is_full_are_not_held(world, 
 
 
 @pytest.mark.asyncio
-async def test_one_failing_object_does_not_cost_the_pack_that_was_never_tried(world, quick):
+async def test_one_failing_object_does_not_cost_the_pack_that_was_never_tried(world, quick, monkeypatch):
     """The short wait of a full process, with one object that always times out."""
+    now = 100.0
+    monkeypatch.setattr(live_audio_archive, 'time', SimpleNamespace(monotonic=lambda: now, time=time.time))
     minute = 60 * (2 * 2 * RATE + hold.FRAME_OVERHEAD_BYTES)
     # The open last second fits, and closing it passes the limit.
     quick(PROCESS_HELD_BYTES=hold._held_bytes + minute + 3 * RATE + hold.FRAME_OVERHEAD_BYTES, SETTLE_WAIT_SECONDS=0.3)
@@ -817,7 +824,10 @@ async def test_one_failing_object_does_not_cost_the_pack_that_was_never_tried(wo
     world.bucket.before_upload = refuse_the_first_object
     await speak(archive, 0, 61)
     await until(lambda: archive.failed)
-    await archive.leave()
+    # Give both packs their handover attempt before advancing the archive clock.
+    await asyncio.wait_for(archive.leave(), timeout=5)
+    assert archive._ends_at == now + hold.SETTLE_WAIT_SECONDS
+    now += hold.SETTLE_WAIT_SECONDS
     await settled(archive)
     assert len(attempts) > 1 and stored(world) == [60]
     assert account.delta() == {'received': 61, 'committed': 1, 'hold_expired': 60}

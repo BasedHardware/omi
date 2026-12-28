@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/messages.dart';
+import 'package:omi/backend/schema/agent_delivery.dart';
 import 'package:omi/backend/schema/message.dart';
 
 String _frame(String name, Map<String, dynamic> body) => '$name: ${base64Encode(utf8.encode(jsonEncode(body)))}';
@@ -43,6 +44,24 @@ void main() {
       expect(chunk.errorCode, isNull);
     });
 
+    test('the routed frame carries what became of it and the line about it', () {
+      Map<String, dynamic> frame(Object? reply) => {
+            'agent_key_id': 'agent:chatgpt',
+            'agent_name': 'ChatGPT',
+            'message_id': 'm1',
+            'delivery_status': 'pending',
+            'delivery_error': 'limit',
+            'reply': reply,
+          };
+      final line = {..._routedMessage, 'id': 'line', 'sender': 'ai', 'text': 'ChatGPT is at its limit'};
+      final chunk = parseVoiceMessageStreamChunk(_frame('routed', frame(line)), '1000')!;
+      expect(chunk.delivery?.agentId, 'agent:chatgpt');
+      expect(chunk.delivery?.state, AgentDeliveryState.atLimit);
+      expect((chunk.message?.id, chunk.message?.text), ('line', 'ChatGPT is at its limit'));
+      final odd = parseVoiceMessageStreamChunk(_frame('routed', frame({'id': 7})), '1000')!;
+      expect((odd.type, odd.message), (MessageChunkType.routedToAgent, null));
+    });
+
     test('unreadable details still end the question as sent', () {
       for (final line in ['routed: %%%', 'routed: ${base64Encode(utf8.encode('[]'))}']) {
         expect(parseVoiceMessageStreamChunk(line, '1000')!.type, MessageChunkType.routedToAgent, reason: line);
@@ -57,7 +76,11 @@ void main() {
         expect(message.routedToAgentName, 'OpenClaw');
         expect(message.deliveryStatus, 'delivered');
         expect(message.deliveredAt, DateTime.utc(2026, 12, 22, 10, 0, 5));
+        expect(message.delivery?.state, AgentDeliveryState.delivered);
       }
+      final failed =
+          ServerMessage.fromJson({..._routedMessage, 'delivery_status': 'pending', 'delivery_error': 'something new'});
+      expect(ServerMessage.fromJson(failed.toJson()).delivery?.state, AgentDeliveryState.failed);
     });
 
     test('a message without routing, or with malformed routing, still parses', () {

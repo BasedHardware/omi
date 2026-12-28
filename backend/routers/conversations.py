@@ -10,7 +10,6 @@ from utils.generated_compute import require_generated_compute, generated_compute
 import asyncio
 import base64
 import contextvars
-import hashlib
 import json
 import os
 import re
@@ -38,6 +37,7 @@ import database.redis_db as redis_db
 from database import processing_attention as attention_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
+from utils.unsourced_reminders import cancel_unsourced_reminders, unsourced
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index, speaker_assignment_access
 from database.conversation_markers import ConversationMarkersUnavailable
@@ -63,7 +63,7 @@ from config import historical_tier
 from config.firestore_read_levers import lever_enabled
 from config import reliability_experiments
 from config import play_billing as play_billing_config
-from utils.conversations import historical_projection, home_step, transcribing_hold
+from utils.conversations import historical_projection, home_step, transcribing_hold, wider_delete
 from utils.conversations.list_filters import aware_datetime, reject_oversized_filter
 from database.vector_db import (
     delete_action_item_vector,
@@ -128,6 +128,7 @@ from utils.conversations.mcp_transcript_search import (
 )
 from models.conversation_enums import ConversationStatus, ConversationVisibility
 from utils.conversations import media_disclosure
+from utils.conversations.outgoing import ask_again_if_unread
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.conversation_photo import ConversationPhoto
@@ -196,6 +197,8 @@ from utils.speaker_assignment_teaching import commit_manual_assignment
 from utils.ignored_voice_markers import record_exclusion_markers, retire_exclusion_markers
 from utils.speaker_learning_jobs import schedule_reprocessed_learning
 from utils.speech_profile_deletion import has_voice_samples_taught_from
+from utils.observability.speaker_edits import observe_edit
+from utils.observability.speaker_identification import speaker_assignment as _speaker_assignment
 from utils.other import endpoints as auth
 from utils.other.request_deadline import (
     REPROCESS_REQUEST_BUDGET_SECONDS,
@@ -271,7 +274,7 @@ from utils.conversations.v3 import service as v3_service
 from utils.conversations.v3 import sync_repeats as v3_sync_repeats
 from utils.conversations.v3 import triggers as v3_triggers
 from utils.conversations.v3.finish import finish_live_window
-from database import conversations_v3_live, conversations_v3_processing
+from database import conversations_v3_live, conversations_v3_processing, early_name_budget
 from utils.conversations import list_page_headers, list_telemetry
 
 router = APIRouter()
@@ -285,6 +288,19 @@ def get_live_conversation(
         beta_client_marker.note_client_seen(uid)
     # Only v3-capable builds call this route, on any channel: that call is what stage all admits.
     v3_client_capability.note_capable(uid)
+    return _live_response(uid)
+
+
+@router.get(
+    '/v1/conversations/live/preview', response_model=ConversationsLiveResponse, response_model_exclude_unset=True
+)
+def get_live_preview(uid: str = Depends(auth.get_current_user_uid_readonly)):
+    if not early_name_budget.allow_poll():
+        return {'v3': False, 'conversation': None}
+    return _live_response(uid)
+
+
+def _live_response(uid):
     enabled = conversations_v3_enabled(uid)
     if not enabled:
         return {'v3': False, 'conversation': None}
@@ -334,6 +350,8 @@ def get_live_conversation(
         compact['structured'] = {
             key: compact['structured'][key] for key in ('title', 'emoji') if key in compact['structured']
         }
+        if overview := conversations_v3_live.early_overview(uid, row):
+            compact['structured']['overview'] = overview
     return {'v3': True, 'conversation': compact}
 
 
@@ -419,14 +437,6 @@ def cut_view(uid: str, conversation_id: str, conversation: dict) -> dict | None:
     if card.view is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return card.view if card.cut else None
-
-
-def _speaker_assignment(segment: TranscriptSegment) -> str:
-    if segment.is_user:
-        return 'self'
-    if segment.person_id:
-        return f"person:{hashlib.sha256(str(segment.person_id).encode('utf-8')).hexdigest()[:16]}"
-    return 'unassigned'
 
 
 def _speaker_assignment_kind(assignment: str) -> str:
@@ -2388,6 +2398,7 @@ def get_conversation_by_id(
         redact_legacy_live_recap_sections(conversation)
     conversation.pop('live_summary', None)
     conversation.pop(v3_policy.LIVE_SUMMARY_FIELD, None)
+    conversation.pop(v3_policy.EARLY_NAME, None)
     if preview:
         conversation['live_summary'] = preview
     admission = transcribing_hold.read_admissions(uid, [conversation]).get(conversation.get('id'))
@@ -2403,7 +2414,9 @@ def get_conversation_by_id(
 )
 def patch_conversation_title(conversation_id: str, title: str, uid: str = Depends(auth.get_current_user_uid)):
     _get_valid_conversation_by_id(uid, conversation_id)
-    conversations_db.update_conversation_title(uid, conversation_id, title)
+    with retry_if_unreadable('conversation_visibility'):
+        if conversations_db.update_conversation_title(uid, conversation_id, title) is False:
+            raise HTTPException(status_code=404, detail='Conversation not found')
     return {
         'status': 'Ok',
         'conversation': v3_sync_repeats.as_served(_get_valid_conversation_by_id(uid, conversation_id)),
@@ -2698,7 +2711,8 @@ def delete_conversation(
     values = headers.getlist('X-Omi-Expected-Updated-At')
     condition = None
     voice_samples_too = cascade and delete_was_tapped(http_request)
-    asked_again = False
+    everything = conversation_tombstones.DeleteScope.EVERYTHING
+    asked_again = wider = False
     if values:
         condition = conversation_tombstones.DeleteCondition(_parse_delete_revision(values), cascade, voice_samples_too)
     else:
@@ -2712,6 +2726,9 @@ def delete_conversation(
             # An app removed it by itself and left the voice samples. Now a person asks.
             if deleted and observed_row is None and voice_samples_too:
                 asked_again = conversation_tombstones.left_voice_samples(uid, conversation_id)
+            # The delete on record covered less than this one does.
+            wider = deleted and cascade and wider_delete.adds(uid, conversation_id, everything)
+            asked_again = asked_again or (wider and observed_row is None)
         except Exception as error:
             raise HTTPException(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
@@ -2724,7 +2741,7 @@ def delete_conversation(
     try:
         if deleted and condition is not None:
             conversation_tombstones.check_delete_replay(uid, conversation_id, condition)
-        return _delete_observed_conversation(
+        response = _delete_observed_conversation(
             uid,
             conversation_id,
             background_tasks,
@@ -2736,6 +2753,9 @@ def delete_conversation(
             asked_again=asked_again,
             condition=condition,
         )
+        if wider:
+            wider_delete.accept_sources(uid, conversation_id, everything)
+        return response
     except conversation_tombstones.DeleteAlreadyAccepted:
         return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
     except conversation_tombstones.RecordingInUse:
@@ -2750,8 +2770,12 @@ def delete_conversation(
         raise HTTPException(
             status_code=409, detail='Conversation changed during deletion; refresh and retry'
         ) from error
+    except (LegalHoldActive, LegalHoldAuthorityUnavailable) as error:
+        if not wider:
+            raise
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
     except (GoogleAPICallError, RetryError, conversation_tombstones.ConversationRevisionUnavailable) as error:
-        if condition is None or is_transaction_retry_failure(error):
+        if (condition is None and not wider) or is_transaction_retry_failure(error):
             raise
         raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
 
@@ -3046,7 +3070,15 @@ def erase_accepted_conversation(uid: str, conversation_id: str, audio_source_ids
     )
     with gate, deferred_batch_purges(uid):
         _delete_conversation_under_gate(
-            conversation_id, cleanup, True, None, uid, memory_service, db_client, record_event=False
+            conversation_id,
+            cleanup,
+            True,
+            None,
+            uid,
+            memory_service,
+            db_client,
+            record_event=False,
+            repeated=True,
         )
     for func, args, kwargs in cleanup.calls:
         if func is delete_privacy_conversation_audio:
@@ -3058,6 +3090,13 @@ def erase_accepted_conversation(uid: str, conversation_id: str, audio_source_ids
                 'keep_shared_originals': released_audio_purge_paused(),
             }
         func(*args, **kwargs)
+
+
+def _sources_of_an_earlier_delete(uid: str, conversation_id: str) -> List[str]:
+    """What went with the conversation when an earlier delete covered less. Its row no longer names them."""
+    from database import merged_sources
+
+    return merged_sources.claim(uid, conversation_id, merged_sources.erased_with(uid, conversation_id))
 
 
 def _delete_privacy_audio_after_response(
@@ -3129,6 +3168,7 @@ def _delete_conversation_under_gate(
     condition=None,
     voice_samples_too=False,
     audio_source_ids=(),
+    repeated=False,
     finish_inactive=False,
 ):
     logger.info('event=conversation_delete cascade=%s', cascade)
@@ -3144,6 +3184,8 @@ def _delete_conversation_under_gate(
             condition=condition,
             owes=conversation_tombstones.DeleteScope.EVERYTHING,
         )
+        if repeated:
+            cascade_sources = cascade_sources.union(_sources_of_an_earlier_delete(uid, conversation_id))
         # Prompt vectors are derived evidence; purge immediately after intent.
         delete_owner_prompt_embedding_cache(uid, conversation_id)
 
@@ -3243,8 +3285,10 @@ def _delete_conversation_under_gate(
                 seen_open=seen_open,
                 voice_samples_too=voice_samples_too,
                 condition=condition,
-                owes=conversation_tombstones.DeleteScope.CONVERSATION,
+                owes=conversation_tombstones.DeleteScope('with_memories' if finish_inactive else 'conversation'),
             )
+            if repeated:
+                cascade_sources = cascade_sources.union(_sources_of_an_earlier_delete(uid, conversation_id))
             delete_owner_prompt_embedding_cache(uid, conversation_id)
             source_ids = []
             if os.getenv('BUCKET_CANONICAL_AUDIO'):
@@ -3281,6 +3325,7 @@ def _delete_conversation_under_gate(
                 raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
             delete_conversation_screen_frames(uid, conversation_id)
 
+    cancel_unsourced_reminders(uid, conversation_id)
     try:
         if finish_inactive:
             # As on the developer route, finish history under the memory gate after the audio gate.
@@ -3341,6 +3386,7 @@ def erase_interrupted_delete(
             db_client,
             record_event=False,
             audio_source_ids=audio_source_ids,
+            repeated=retract_memories,
             finish_inactive=retract_memories,
         )
 
@@ -3455,7 +3501,7 @@ def set_action_item_status(
                     completed=bool(updated_item.get('completed')),
                     due_at=updated_item.get('due_at'),
                     status=updated_item.get('status'),
-                    deleted=bool(updated_item.get('deleted')),
+                    deleted=bool(updated_item.get('deleted')) or unsourced(uid, updated_item),
                 )
     except Exception as e:
         # Don't break conversation route if mirrored update fails
@@ -3616,6 +3662,7 @@ def _assign_manual_speaker(
     '/v1/conversations/{conversation_id}/segments/{segment_idx}/assign',
     response_model=Conversation,
     tags=['conversations'],
+    dependencies=[Depends(observe_edit)],
 )
 def set_assignee_conversation_segment(
     conversation_id: str,
@@ -3642,6 +3689,7 @@ def set_assignee_conversation_segment(
     operation_id='set_assignee_conversation_segment_v1_conversations__conversation_id__assign_speaker__speaker_id__patch',
     response_model=Conversation,
     tags=['conversations'],
+    dependencies=[Depends(observe_edit)],
 )
 def set_assignee_conversation_speaker(
     conversation_id: str,
@@ -3674,7 +3722,10 @@ def set_assignee_conversation_speaker(
 
 
 @router.patch(
-    '/v1/conversations/{conversation_id}/segments/assign-bulk', response_model=Conversation, tags=['conversations']
+    '/v1/conversations/{conversation_id}/segments/assign-bulk',
+    response_model=Conversation,
+    tags=['conversations'],
+    dependencies=[Depends(observe_edit)],
 )
 def assign_segments_bulk(
     conversation_id: str,
@@ -3754,6 +3805,21 @@ def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
             raise HTTPException(status_code=404, detail='Conversation not found')
 
 
+def _is_shared(conversation: dict) -> bool:
+    return conversation.get('visibility') in (ConversationVisibility.shared, ConversationVisibility.public)
+
+
+def _get_conversation_to_email(uid: str, conversation_id: str) -> dict:
+    """The conversation as its shared page shows it. 404 when that leaves nothing for the mail to say."""
+    with retry_if_unreadable('conversation'), ask_again_if_unread():
+        stored = _get_conversation_to_share(uid, conversation_id)
+        _require_shareable_conversation(uid, conversation_id)
+        shown = read_card(uid, conversation_id, stored, owner=False).view
+    if not shown or shown is not stored and not share_email.has_summary(shown):
+        raise HTTPException(status_code=404, detail='Conversation not found')
+    return shown
+
+
 @router.get(
     '/v1/conversations/{conversation_id}/share-recipients',
     tags=['conversations'],
@@ -3787,8 +3853,7 @@ def send_conversation_share_email(
     makes the conversation link-visible first (same contract as copying the
     share link) so the emailed link resolves.
     """
-    conversation = _get_conversation_to_share(uid, conversation_id)
-    _require_shareable_conversation(uid, conversation_id)
+    conversation = _get_conversation_to_email(uid, conversation_id)
     requested = share_email.normalized_recipient_emails(request.recipient_emails)
     if not requested:
         raise HTTPException(status_code=400, detail='A valid recipient email is required')
@@ -3818,12 +3883,7 @@ def send_conversation_share_email(
     # conversation), and roll the publish back if the send fails so a failed
     # send cannot leave a never-shared conversation link-visible. A
     # previously-shared conversation stays shared either way.
-    was_shared = conversation.get('visibility') in (
-        ConversationVisibility.shared,
-        ConversationVisibility.public,
-        'shared',
-        'public',
-    )
+    was_shared = _is_shared(conversation)
 
     publish_token: Dict[str, Any] = {}
 
@@ -3861,8 +3921,10 @@ def send_conversation_share_email(
         # repeat a no-op. Recording it is the last step, so no failure after a
         # successful dispatch can trigger the visibility rollback (a delivered
         # email keeps a live link).
-        _require_shareable_conversation(uid, conversation_id)
-        share_email.send_summary_email(uid=uid, conversation=conversation, recipient_emails=to_dispatch)
+        shown = _get_conversation_to_email(uid, conversation_id)
+        if not _is_shared(shown):
+            raise HTTPException(status_code=409, detail='This conversation is no longer shared')
+        share_email.send_summary_email(uid=uid, conversation=shown, recipient_emails=to_dispatch)
         # Viral-loop telemetry: summary shares feed the admin K-factor. Emitted
         # only after the provider accepted, so the count is delivered shares.
         emit_posthog_event(
@@ -3930,7 +3992,9 @@ def send_conversation_share_email(
 def set_conversation_starred(conversation_id: str, starred: bool, uid: str = Depends(auth.get_current_user_uid)):
     logger.info(f'update_conversation_starred {conversation_id} {starred} {uid}')
     _get_valid_conversation_by_id(uid, conversation_id)
-    conversations_db.set_conversation_starred(uid, conversation_id, starred)
+    with retry_if_unreadable('conversation_visibility'):
+        if conversations_db.set_conversation_starred(uid, conversation_id, starred) is False:
+            raise HTTPException(status_code=404, detail='Conversation not found')
     return {
         "status": "Ok",
         "conversation": transcribing_hold.project(
@@ -4151,8 +4215,6 @@ async def _browse_speaker_conversations(
         )
         if not browse_results['items'] and scan_error is not None:
             raise scan_error
-        if not browse_results['items'] and budget.exhaustion_reason == 'deadline':
-            raise ListReadBudgetExhausted('deadline')
         browse_results['items'] = await _recover_search_hits(browse_results['items'], budget, read, recovery.heal)
         if budget.truncated and not browse_results['items']:
             browse_results['total_pages'] = browse_page
@@ -4197,7 +4259,9 @@ async def search_conversations_endpoint(
         marker_error = isinstance(exc, ConversationMarkersUnavailable)
         if marker_error:
             read.stage = 'marker_verification'
-        if read.has_candidates and (not marker_error or exc.budget_or_timeout):
+        # A speaker scan can spend its whole budget before the first match.
+        # Its verified prefix is then empty, just like a cleanly truncated scan.
+        if read.stage == 'speaker_browse' or (read.has_candidates and (not marker_error or exc.budget_or_timeout)):
             # The worker may still be verifying markers. Neither index hits nor
             # raw snapshots from an interrupted batch are safe to return.
             current, per_page = clamp_conversation_search_pagination(search_request.page, search_request.per_page)

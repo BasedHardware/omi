@@ -16,10 +16,12 @@ docs/listen_pusher_pipeline/changes/2026-12-23-go-session-audio-purge.md.
 """
 
 import hashlib
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable
 from uuid import uuid4
 
+from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 
 from config.record_wal_duplicate import MERGE_TARGET_FIELD
@@ -34,7 +36,6 @@ from database.conversation_batch_purge_jobs import (
 )
 from database.go_conversation_purge import (
     ERASED_WITH,
-    UNLISTED,
     UNRESOLVED_SOURCES,
     follow_merge,
     merge_end,
@@ -47,6 +48,9 @@ from database.privacy_check_metrics import ORIGINAL_DECISIONS, ORIGINAL_OPEN_LIM
 PASSES = (timedelta(hours=1), timedelta(hours=24))
 # A run answers each pass with a new schedule. One this late means nothing is running or every run fails.
 OVERDUE_AFTER = timedelta(hours=1)
+# Rows of one account that a delete looks at again. An account with more has only this many looked at.
+SHARED_LIMIT = 1000
+SHARED_PAGE = 16
 # Deleted cards whose rows one recording's row replaces. Each costs its delete a read. The rest keep their own.
 MAX_CARDS = 20
 
@@ -70,6 +74,16 @@ def _ref(client: Any, job: str) -> Any:
 
 def _delete_ref(client: Any, uid: str, conversation_id: str) -> Any:
     return _ref(client, hashlib.sha256(f'delete\x00{uid}\x00{conversation_id}'.encode()).hexdigest()[:40])
+
+
+def guard_source_passes(tx, client, uid, owner, sources):
+    """Move an existing parent pass onto the source clock in the same commit as its obligation."""
+    ref = _delete_ref(client, uid, owner)
+    row = ref.get(transaction=tx).to_dict() or {}
+    if 'due_at' in row and 'source_due' not in row and not set(sources).isdisjoint(row.get('conversation_ids', ())):
+        tx.update(
+            ref, {'source_due': row['due_at'], 'due_at': firestore.DELETE_FIELD, 'generation': firestore.DELETE_FIELD}
+        )
 
 
 def covered_by_delete(transaction: Any, client: Any, uid: str, conversation_id: str) -> list[str]:
@@ -138,6 +152,8 @@ def schedule(
     conversation_id: str,
     covered: list[str],
     cards: Iterable[str] = (),
+    *,
+    guarded: bool = False,
 ) -> None:
     """Owe the later erasures of a deleted conversation and its merged sources, in the delete's own commit.
 
@@ -151,7 +167,10 @@ def schedule(
     ids = [*(cid for cid in dict.fromkeys([*covered, *named]) if cid != conversation_id), conversation_id]
     ref = _delete_ref(client, uid, conversation_id)
     if not covered:
-        writer.set(ref, _row(uid, ids, PASSES[0]))
+        row = _row(uid, ids, PASSES[0])
+        if guarded:
+            row['source_due'] = row.pop('due_at')
+        writer.set(ref, row)
     elif ids != covered:
         writer.update(ref, {'conversation_ids': ids})
     for card in cards:
@@ -171,73 +190,240 @@ def retire(job: str) -> None:
     run_transactional(client, firestore.transactional(lambda transaction: transaction.delete(ref)), transient=True)
 
 
-def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> bool:
+def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> bool | None:
     """Whether nobody can own audio stored under this conversation any more. ``deleted_id``: what the row is for.
 
     A merge can remove a row without a tombstone, so an absent row counts. One with a card, a backfill, speech
     still to be placed or another recording's custody does not. Neither does a redirect, even with a tombstone:
     its survivor may still play the source's audio. It counts once the survivor's own purge has marked it,
-    unless it leads to a live conversation. A source that no living conversation listed when its erasure was decided
-    does not count once one does.
+    unless it leads to a live conversation. Return None while another living conversation lists the source,
+    so the job asks again even on its last pass.
     """
     user = client.collection('users').document(uid)
 
-    def read(cid: str) -> dict[str, Any]:
-        fields = ['deleted', 'sync_merged_into', 'v3_audio_erased', 'claims', 'v3_pending', 'v3_backfill_run']
-        snapshot = user.collection('conversations').document(cid).get(field_paths=[*fields, MERGE_TARGET_FIELD])
-        # A live row can lack them all, and must not read as a missing one.
-        return {'deleted': False, **(snapshot.to_dict() or {})} if snapshot.exists else {}
+    @firestore.transactional
+    def check(tx):
+        def read(cid: str) -> dict[str, Any]:
+            fields = ['deleted', 'sync_merged_into', 'v3_audio_erased', 'claims', 'v3_pending', 'v3_backfill_run']
+            snapshot = (
+                user.collection('conversations')
+                .document(cid)
+                .get(field_paths=[*fields, MERGE_TARGET_FIELD], transaction=tx)
+            )
+            # A live row can lack them all, and must not read as a missing one.
+            return {'deleted': False, **(snapshot.to_dict() or {})} if snapshot.exists else {}
 
-    row, mark = read(conversation_id), user.collection(TOMBSTONES).document(conversation_id).get()
-    if row.get('claims') or row.get('v3_pending') or row.get('v3_backfill_run'):
-        return False
-    if row.get(MERGE_TARGET_FIELD) not in (None, deleted_id):
-        return False
-    if row.get('sync_merged_into') and row.get('v3_audio_erased') is not True:
-        return False
-    redirect = row if row else moved_by_its_mark(mark)
-    if redirect.get('sync_merged_into'):
-        if merge_end(conversation_id, redirect, read) is not None:
+        row, mark = read(conversation_id), user.collection(TOMBSTONES).document(conversation_id).get(transaction=tx)
+        if row.get('claims') or row.get('v3_pending') or row.get('v3_backfill_run'):
             return False
-    elif row and not mark.exists:
-        return False
-    decided = mark.to_dict() or {}
-    if not decided.get(UNLISTED):
-        return True
-    from database.merged_sources import listed_by_a_living
+        if row.get(MERGE_TARGET_FIELD) not in (None, deleted_id):
+            return False
+        if row.get('sync_merged_into') and row.get('v3_audio_erased') is not True:
+            return False
+        redirect = row if row else moved_by_its_mark(mark)
+        if redirect.get('sync_merged_into'):
+            if merge_end(conversation_id, redirect, read) is not None:
+                return False
+        elif row and not mark.exists:
+            return False
+        owner = (mark.to_dict() or {}).get(ERASED_WITH) or deleted_id
+        if owner != conversation_id:
+            from database.merged_sources import listed_by_a_living
 
-    return not listed_by_a_living(client, uid, conversation_id, str(decided.get(ERASED_WITH)))
+            if listed_by_a_living(client, uid, conversation_id, owner, tx):
+                return None
+        return True
+
+    return run_transactional(client, check, transient=True)
 
 
 def _original_schedule(at):
     return {'original_due': at, 'original_overdue_at': at + OVERDUE_AFTER}
 
 
+def originals_ref(client, uid, cid):
+    return _ref(client, hashlib.sha256(f'originals\x00{uid}\x00{cid}'.encode()).hexdigest()[:40])
+
+
 def owe_originals(uid, cid, outcome):
     client = get_firestore_client()
-    job = hashlib.sha256(f'originals\x00{uid}\x00{cid}'.encode()).hexdigest()[:40]
-    ref = _ref(client, job)
-    now = _now()
+    ref = originals_ref(client, uid, cid)
 
     def arm(tx):
         previous = ref.get(transaction=tx, timeout=5).to_dict() or {}
-        if previous.get('original_due'):
-            # A runner may have released the gate and still be committing its decision.
-            tx.update(ref, {'rechecked_at': now})
-            return False
-        if previous and outcome == 'shared':
-            return False
-        # Distinct payload and clocks: chunk-only consumers cannot retire this row.
-        fields = dict(originals=True, original_owner=uid, original_id=cid, armed_at=now, last_outcome=outcome)
-        if outcome == 'open':
-            fields.update(_original_schedule(now + timedelta(minutes=10)), original_open=now)
-        tx.set(ref, fields)
-        return True
+        return arm_originals(tx, ref, uid, cid, outcome, previous)
 
     if run_in_transaction(client, arm):
         ORIGINAL_DECISIONS.labels('opened').inc()
         if outcome == 'shared':
             ORIGINAL_DECISIONS.labels('shared').inc()
+
+
+def arm_originals(tx, ref, uid, cid, outcome, previous):
+    now = _now()
+    if previous.get('original_due'):
+        # A runner may have released the gate and still be committing its decision.
+        tx.update(ref, {'rechecked_at': now})
+        return False
+    if previous and outcome == 'shared':
+        return False
+    # Distinct payload and clocks: chunk-only consumers cannot retire this row.
+    fields = dict(originals=True, original_owner=uid, original_id=cid, armed_at=now, last_outcome=outcome)
+    # From ``kept_originals``: only this row still says where the words went, and since when it is owed.
+    fields.update(
+        {
+            k: previous[k]
+            for k in ('original_merged_into', 'original_owed_at', 'original_steps', 'original_conflict')
+            if k in previous
+        }
+    )
+    if outcome == 'open':
+        fields.update(_original_schedule(now + timedelta(minutes=10)), original_open=now)
+    tx.set(ref, fields)
+    return True
+
+
+def shared_page(client, now):
+    """Reserve one account before work. The owner field includes the cursor in account wipe."""
+    queue = client.collection(SESSION_AUDIO_COLLECTION)
+    cursor = queue.document('shared_scan')
+
+    def claim(tx):
+        state = cursor.get(transaction=tx, timeout=2, retry=None).to_dict() or {}
+        if state.get('next', now) > now:
+            return None
+        query = queue.where(filter=firestore.FieldFilter('last_outcome', '==', 'shared')).order_by('original_owner')
+        after = state.get('original_owner')
+        page = query.start_after([after]) if after else query
+        first = next(iter(page.limit(1).stream(transaction=tx, timeout=2, retry=None)), None)
+        if first is None and after:
+            first = next(iter(query.limit(1).stream(transaction=tx, timeout=2, retry=None)), None)
+        owner = first.get('original_owner') if first else None
+        tx.set(cursor, {'next': now + timedelta(minutes=10), **({'original_owner': owner} if owner else {})})
+        return owner
+
+    uid = run_in_transaction(client, claim)
+    if not uid:
+        return None
+    shared = queue.where(filter=firestore.FieldFilter('original_owner', '==', uid))
+    shared = shared.where(filter=firestore.FieldFilter('last_outcome', '==', 'shared')).order_by('__name__')
+    leader = next(iter(shared.limit(1).stream(timeout=2, retry=None)), None)
+    if not leader:
+        return None
+    state = leader.to_dict()
+    if state.get('shared_next', now) > now:
+        return None
+    page = shared
+    if state.get('shared_after'):
+        page = shared.start_after({'__name__': queue.document(state['shared_after'])})
+    rows = list(page.limit(SHARED_PAGE).stream(timeout=2, retry=None))
+    if not rows:
+        rows = list(shared.limit(SHARED_PAGE).stream(timeout=2, retry=None))
+    if not rows:
+        return None
+    # Advance a compatible group together. The next distinct storage cursor leads the next page.
+    tokens = rows[0].to_dict().get('shared_tokens', {})
+    after = rows[0].id
+    for row in rows[1:]:
+        if row.to_dict().get('shared_tokens', {}) != tokens:
+            break
+        after = row.id
+    leader.reference.update(
+        {'shared_next': now + timedelta(days=1), 'shared_after': after},
+        option=client.write_option(last_update_time=leader.update_time),
+    )
+    return uid, [row.reference for row in rows]
+
+
+def shared_originals(uid):
+    """The shared records by conversation for this account."""
+    query = (
+        get_firestore_client()
+        .collection(SESSION_AUDIO_COLLECTION)
+        .where(filter=firestore.FieldFilter('original_owner', '==', uid))
+        .where(filter=firestore.FieldFilter('last_outcome', '==', 'shared'))
+        .limit(SHARED_LIMIT)
+    )
+    return {row.get('original_id'): row for row in query.stream(timeout=2, retry=None)}
+
+
+def advance_shared(
+    row, following, kept, uncertain=False, paged=True, observed=(), *, unresolved=False, limited=False, failed=False
+):
+    """Age only complete reviews with no living or indeterminate destination. Never authorize from a clock."""
+    data = row.to_dict()
+    more = any(following.values())
+    retained = kept or (paged and data.get('shared_kept', False))
+    failed = failed or (paged and data.get('partial_failed', False))
+    limited = limited or (paged and data.get('partial_limited', False))
+    incomplete = failed or limited
+    unknown = uncertain or incomplete or (paged and data.get('shared_uncertain', False))
+    if not more and not retained and not incomplete:
+        settle_shared(row)
+        return
+    changes = {}
+    if more or data.get('shared_tokens'):
+        changes = {
+            'shared_tokens': following if more else firestore.DELETE_FIELD,
+            'shared_kept': retained if more else firestore.DELETE_FIELD,
+            'shared_uncertain': unknown if more else firestore.DELETE_FIELD,
+        }
+    # During a scan report at least the previous total, without adding the same versions twice.
+    if paged:
+        # A limit and a read failure both keep the lower bound. Only a failure is an error.
+        if failed:
+            changes['review_failed'] = True
+            if more:
+                changes['partial_failed'] = True
+        elif not more and data.get('review_failed'):
+            changes['review_failed'] = firestore.DELETE_FIELD
+        if more or limited:
+            changes['review_incomplete'] = True
+            if more and limited:
+                changes['partial_limited'] = True
+        elif data.get('review_incomplete'):
+            changes['review_incomplete'] = firestore.DELETE_FIELD
+        count = data.get('partial_count', 0) + len(observed)
+        oldest = data.get('partial_oldest')
+        for created in observed:
+            at = created or data['armed_at']
+            oldest = min(oldest, at) if oldest else at
+        if more and count:
+            changes.update(partial_count=count, partial_oldest=oldest)
+        if (more or incomplete) and count:
+            count = max(count, data.get('uncertain_count', 0))
+            oldest = min(oldest, data.get('uncertain_oldest', oldest))
+        if count:
+            changes.update(uncertain_count=count, uncertain_oldest=oldest)
+        elif not more and not incomplete and data.get('uncertain_count'):
+            changes.update(uncertain_count=firestore.DELETE_FIELD, uncertain_oldest=firestore.DELETE_FIELD)
+    if not more or not paged:
+        for field in ('partial_failed', 'partial_limited'):
+            if data.get(field):
+                changes[field] = firestore.DELETE_FIELD
+    if (not more or not paged) and data.get('partial_count'):
+        changes.update(partial_count=firestore.DELETE_FIELD, partial_oldest=firestore.DELETE_FIELD)
+    since = data.get('original_owed_at')
+    if since and unresolved:
+        changes['original_unresolved_at'] = since
+    elif paged and not more and data.get('original_unresolved_at') and not data.get('partial_unresolved'):
+        changes['original_unresolved_at'] = firestore.DELETE_FIELD
+    if more and unresolved:
+        changes['partial_unresolved'] = True
+    elif not more and data.get('partial_unresolved'):
+        changes['partial_unresolved'] = firestore.DELETE_FIELD
+    if changes:
+        option = get_firestore_client().write_option(last_update_time=row.update_time)
+        with suppress(FailedPrecondition, NotFound):
+            row.reference.update(changes, option=option)
+
+
+def settle_shared(row):
+    """Retire only the version that was reviewed."""
+    option = get_firestore_client().write_option(last_update_time=row.update_time)
+    with suppress(FailedPrecondition, NotFound):
+        row.reference.delete(option=option)
+        ORIGINAL_DECISIONS.labels('erased').inc()
 
 
 def _run_originals(client, snapshot, row, sweep):
@@ -273,10 +459,11 @@ def _run_originals(client, snapshot, row, sweep):
             {
                 **schedule,
                 'original_open': firestore.DELETE_FIELD if outcome in ('held', 'shared') else row['armed_at'],
+                'original_held': row['armed_at'] if outcome == 'held' else firestore.DELETE_FIELD,
                 'dispatched_at': firestore.DELETE_FIELD,
                 'last_outcome': outcome,
                 'attempts': 0,
-                'round': row.get('round', 0) + int(outcome == 'open'),
+                'round': row.get('round', 0) + int(outcome in ('open', 'paused')),
             },
             option=option,
         )
@@ -317,27 +504,39 @@ def run(
         def commit(transaction):
             current = ref.get(transaction=transaction).to_dict() or {}
             # A repeated delete added ids that this pass did not erase. The redrive of its dispatch does.
-            if int(current.get('generation') or 0) != generation or current.get('conversation_ids') != conversation_ids:
+            if dispatch_generation(current) != generation or current.get('conversation_ids') != conversation_ids:
                 return 'superseded'
             if fields is None:
                 transaction.delete(ref)
             else:
-                transaction.update(ref, {**fields, 'attempts': 0, 'last_outcome': outcome})
+                patch = {**fields, 'attempts': 0, 'last_outcome': outcome}
+                if 'source_due' in current or 'waiting_ids' in fields:
+                    patch['source_due'] = patch.pop('due_at')
+                    patch.update(due_at=firestore.DELETE_FIELD, generation=firestore.DELETE_FIELD)
+                transaction.update(ref, patch)
             return outcome
 
         return run_transactional(client, commit, transient=True)
 
-    from database.conversation_tombstones import MergeDepthExceeded
+    from database.conversation_tombstones import MergeDepthExceeded, SourcesUndecided
 
     erasable = []
-    for cid in conversation_ids:
+    waiting = []
+    # After the last pass, only revisit the pending subset. A delete that extends the list gets a full pass.
+    remaining = row.get('waiting_ids') if row.get('checked_count') == len(conversation_ids) else None
+    for cid in remaining or conversation_ids:
         try:
-            if _erasable(client, uid, cid, conversation_ids[-1]):
+            decision = _erasable(client, uid, cid, conversation_ids[-1])
+            if decision is None:
+                waiting.append(cid)
+            elif decision:
                 erasable.append(cid)
-        except MergeDepthExceeded:
-            from database.merged_sources import SOURCES
+        except SourcesUndecided as error:
+            if isinstance(error, MergeDepthExceeded):
+                from database.merged_sources import SOURCES
 
-            SOURCES.labels('kept', 'hop_limit').inc()
+                SOURCES.labels('kept', 'hop_limit').inc()
+            waiting.append(cid)
     try:
         if erasable:
             erase(uid, erasable)
@@ -348,4 +547,8 @@ def run(
             raise
         return finish('busy', {'due_at': _now() + timedelta(seconds=BUSY_RETRY_SECONDS)})
     later = [armed_at + after for after in PASSES if armed_at + after > started]
+    if waiting and not later:
+        return finish(
+            'kept', {**_due(_now() + PASSES[-1]), 'waiting_ids': waiting, 'checked_count': len(conversation_ids)}
+        )
     return finish('erased' if erasable else 'kept', _due(later[0]) if later else None)

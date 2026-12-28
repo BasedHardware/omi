@@ -3,6 +3,7 @@ package speakerstailstore
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -120,7 +121,7 @@ func (s *Store) Prompts(ctx context.Context, c apix.Call, excerpt bool) (api.Pro
 		}
 		gone, e := removed(tx, uid, root, rows)
 		if e != nil {
-			return e
+			return errors.Join(docstore.ErrDeletionsUnread, e)
 		}
 		candidates = recent(rows, gone, since)
 		return nil

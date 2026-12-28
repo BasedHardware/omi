@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/mcpoauthstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
@@ -32,6 +34,18 @@ type mcpReads struct {
 func (b *batch) mcpProduct() (*mcpReads, error) {
 	secret := os.Getenv("ENCRYPTION_SECRET")
 	p := &mcpReads{batch: b, conversations: conversationviews.New(b.docs, crypt.New(secret)).WithMCPSearchCursor(secret, cursorTTL(os.Getenv("FSR_CONVERSATION_CURSOR_TTL_SECONDS"))), memories: memorystore.New(b.docs)}
+	p.conversations.WithMCPSearchHistory(b.listConfig().FreeHistory)
+	if b.metrics != nil && b.addMCPUnreadable == nil {
+		unreadable := prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "omi_apid_mcp_unreadable_cards_total",
+			Help: "MCP list and ingest cards returned without text because transcript bounds could not be checked.",
+		})
+		if err := b.metrics.Register(unreadable); err != nil {
+			return nil, err
+		}
+		b.addMCPUnreadable = unreadable.Add
+	}
+	p.conversations.CountUnreadableMCP = b.addMCPUnreadable
 	ttl, err := strconv.Atoi(strings.TrimSpace(os.Getenv("MEMORY_V3_CURSOR_TTL_SECONDS")))
 	if err != nil {
 		ttl = 86400

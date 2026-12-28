@@ -70,7 +70,8 @@ def test_first_marker_batch_fails_closed(monkeypatch, reads, arguments):
     get_all.side_effect = DeadlineExceeded('private marker failure')
     _assert_retry(monkeypatch, arguments)
     assert get_all.call_count == 2
-    assert all(call.kwargs['field_paths'] == ['id'] for call in get_all.call_args_list)
+    fields = ['id', 'kept_by_merge', 'sync_merged_into']
+    assert all(call.kwargs['field_paths'] == fields for call in get_all.call_args_list)
 
 
 @pytest.mark.parametrize('arguments', PAGES)
