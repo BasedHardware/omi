@@ -354,7 +354,7 @@ def run(
 
         return run_transactional(client, commit, transient=True)
 
-    from database.conversation_tombstones import MergeDepthExceeded
+    from database.conversation_tombstones import MergeDepthExceeded, SourcesUndecided
 
     erasable = []
     waiting = []
@@ -367,10 +367,11 @@ def run(
                 waiting.append(cid)
             elif decision:
                 erasable.append(cid)
-        except MergeDepthExceeded:
-            from database.merged_sources import SOURCES
+        except SourcesUndecided as error:
+            if isinstance(error, MergeDepthExceeded):
+                from database.merged_sources import SOURCES
 
-            SOURCES.labels('kept', 'hop_limit').inc()
+                SOURCES.labels('kept', 'hop_limit').inc()
             waiting.append(cid)
     try:
         if erasable:

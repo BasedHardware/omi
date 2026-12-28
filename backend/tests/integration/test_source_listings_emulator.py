@@ -87,7 +87,9 @@ def test_a_deleted_listing_has_no_separate_owner(plane, remove, bucket, target):
 
 
 @pytest.mark.parametrize('wait', ['merge', 'pages', 'read', 'hold'])
-def test_wait_then_repeat(plane, remove, bucket, monkeypatch, wait):
+def test_wait_then_repeat(plane, remove, bucket, sent, monkeypatch, wait):
+    from tests.integration.test_owed_sources_emulator import _check, _debts
+
     audio = _store(plane, bucket, 'source')
     source = _row(plane, 'source')
     before = source.get().to_dict()
@@ -103,13 +105,18 @@ def test_wait_then_repeat(plane, remove, bucket, monkeypatch, wait):
         else:
             legal_holds.place_legal_hold(plane.uid, issuer='legal_hold_service')
         response = remove('owner')
-        assert response.status_code in (204, 409, 503), response.text
+        assert response.status_code in (200, 204, 409, 503), response.text
         assert source.get().to_dict() == before and audio.exists() and _mark(plane) is None
         if wait == 'merge':
             job.delete()
         if wait == 'hold':
             legal_holds.place_legal_hold(plane.uid, issuer='legal_hold_service', active=False)
-    assert remove('owner').is_success
+    if wait in ('merge', 'pages'):
+        assert response.is_success and not _row(plane, 'owner').get().exists and _debts(plane)
+        _check(plane, sent)
+        assert not _debts(plane)
+    else:
+        assert remove('owner').is_success
     assert not audio.exists() and not source.get().exists
 
 
@@ -124,7 +131,9 @@ def test_overlapping_requests_keep_the_listing(plane, remove, bucket):
     assert not audio.exists()
 
 
-def test_an_interrupted_merge_finishes_before_the_delete(plane, remove, bucket, merge):
+def test_an_interrupted_merge_keeps_only_the_listed_source(plane, remove, bucket, sent):
+    from tests.integration.test_owed_sources_emulator import _check, _debts
+
     other = _row(plane, 'other')
     job = plane.client.collection(conversation_merge_jobs.COLLECTION).document()
     job.set(dict(uid=plane.uid, kind=conversation_merge_jobs.KIND, status='leased', conversation_ids=['other']))
@@ -138,11 +147,12 @@ def test_an_interrupted_merge_finishes_before_the_delete(plane, remove, bucket, 
         )
     )
     audio = _store(plane, bucket, 'source')
-    assert remove('owner').status_code == 503
-    assert audio.exists() and _mark(plane) is None
-    merge.delete_merged_source(plane.uid, 'other', 'owner')
+    assert remove('owner').is_success and not _row(plane, 'owner').get().exists
+    assert audio.exists() and _mark(plane) is None and _debts(plane)
     job.update({'status': 'completed'})
-    assert remove('owner').is_success
+    assert remove('other').is_success
+    _check(plane, sent)
+    assert not _debts(plane)
     assert not audio.exists() and not _row(plane, 'source').get().exists
 
 
@@ -152,6 +162,7 @@ def test_a_later_audio_pass_checks_the_stored_list(plane, remove, bucket, sent, 
     mark = plane.client.document(f'users/{plane.uid}/deleted_conversations/source')
     mark.set({jobs.ERASED_WITH: 'owner'})
     late = _store(plane, bucket, 'source')
+    own = _store(plane, bucket, 'owner')
     job = jobs._delete_ref(plane.client, plane.uid, 'owner')
     with monkeypatch.context() as patch:
         if blocked == 'listed':
@@ -164,6 +175,7 @@ def test_a_later_audio_pass_checks_the_stored_list(plane, remove, bucket, sent, 
         _due(plane, job.id, jobs.PASSES[-1])
         assert _pass(sent) and late.exists() and job.get().exists
         if blocked == 'held':
+            assert not own.exists() and job.get().to_dict()['waiting_ids'] == ['source']
             held.delete()
         _row(plane, 'other').delete()
     _due(plane, job.id, jobs.PASSES[-1])

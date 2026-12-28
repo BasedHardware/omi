@@ -288,3 +288,14 @@ def test_source_listing_requires_a_bounded_transactional_projection():
     tx.delete(rows.document('a'))
     with pytest.raises(ReadAfterWriteError):
         list(query.limit(2).stream(transaction=tx))
+
+
+def test_merge_guard_rejects_a_non_open_status():
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
+    jobs = StrictFirestore().collection('conversation_finalization_jobs')
+    query = jobs.where(filter=FieldFilter('conversation_ids', 'array_contains', 'donor'))
+    query = query.where(filter=FieldFilter('uid', '==', 'owner'))
+    query = query.where(filter=FieldFilter('kind', '==', 'conversation_merge'))
+    with pytest.raises(UnsupportedFirestoreOperationError, match='unsupported merge guard'):
+        query.where(filter=FieldFilter('status', '==', 'completed'))

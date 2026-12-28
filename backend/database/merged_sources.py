@@ -91,7 +91,9 @@ def _open_merge(client: Any, uid: str, source: str, tx: Any) -> bool:
     return False
 
 
-def listed_by_a_living(client: Any, uid: str, source: str, besides: str, tx: Any = None, lists: Any = LISTS) -> bool:
+def listed_by_a_living(
+    client: Any, uid: str, source: str, besides: str, tx: Any = None, lists: Any = LISTS, *, into: str | None = None
+) -> bool:
     """Whether a conversation that lives on names this source. Raises while a merge can still change the answer."""
     if _open_merge(client, uid, source, tx):
         raise tombstones.SourcesUndecided('a merge of the source is open')
@@ -108,12 +110,12 @@ def listed_by_a_living(client: Any, uid: str, source: str, besides: str, tx: Any
             page = list(query.stream(transaction=tx))
             for snapshot in page:
                 row = {'deleted': False, **(snapshot.to_dict() or {})}
-                if snapshot.id in (source, besides):
+                if snapshot.id in (source, besides, into):
                     continue
+                if merge_end(snapshot.id, row, read, stop=besides) not in (None, besides, into):
+                    return True
                 if row.get('merge_job_id') and _open_merge(client, uid, snapshot.id, tx):
                     raise tombstones.SourcesUndecided('a merge of a conversation that lists the source is open')
-                if merge_end(snapshot.id, row, read, stop=besides) not in (None, besides):
-                    return True
             if len(page) < _LISTING_PAGE:
                 break
             query = query.start_after(page[-1])
@@ -123,12 +125,12 @@ def listed_by_a_living(client: Any, uid: str, source: str, besides: str, tx: Any
     return False
 
 
-def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging: bool = False) -> list[str]:
+def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging: str | None = None) -> list[str]:
     """The sources to erase with this conversation. Each is marked deleted in the transaction that proves it.
 
     No merge moves a source that has the mark, so what is returned stays true. Every reader of the list must use
     this answer before it marks, fences or erases a source. A failed read raises: nothing is erased, and the delete
-    is repeated. ``SourcesUndecided`` asks for the same repeat. ``merging``: a merge removes the conversation, not
+    is repeated. Undecided sources stay owed. ``merging`` names the target when a merge removes the conversation, not
     its owner. A source that Go published to is then not marked, because the merge moves it on instead. One whose
     pointers break off stays, because ``review_overlay_merge.transfer`` passed it on to the merged conversation.
     Pass what ``named_by`` returns.
@@ -155,16 +157,45 @@ def recheck(debt: Any) -> str:
     return reason if outcome == 'kept' else outcome
 
 
-def _claim_one(client, uid, conversation_id, source, *, merging=False, debt=None):
+def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None):
     user = client.collection('users').document(uid)
     check_reason: Optional[str] = None
 
+    def retain(tx, reason):
+        if merging:
+            # Cleanup removes this list. The target must still ask even if only history protects the source.
+            target = user.collection('conversations').document(merging)
+            tx.update(target, {UNRESOLVED_SOURCES: firestore.ArrayUnion([source])})
+        elif debt is None:
+            from database.conversation_batch_purge_jobs import owe_source
+
+            owe_source(tx, client, uid, conversation_id, source)
+        return 'listed', reason
+
     @firestore.transactional
+    def claim_or_defer(tx, source):
+        try:
+            return decide(tx, source)
+        except tombstones.SourcesUndecided as error:
+            if debt is not None or merging:
+                raise
+            reason = 'held_merge' if isinstance(error, tombstones.HeldMerge) else check_reason or 'hop_limit'
+            retain(tx, reason)
+            return 'waiting', reason
+
     def decide(tx: Any, source: str) -> tuple[str, str] | None:
         nonlocal check_reason
         check_reason = None
         if debt is not None and debt.reference.get(transaction=tx).update_time != debt.update_time:
-            raise tombstones.SourcesUndecided('source obligation changed')
+            return 'superseded', 'changed'
+        if debt is not None:
+            from database.account_deletion_projection_fence import read_account_deletion_projection_fence
+
+            fence = read_account_deletion_projection_fence(uid, db_client=client, transaction=tx)
+            if fence.status == 'completed':
+                return 'wiped', 'completed'
+            if fence.blocks_projection_writes:
+                raise tombstones.SourcesUndecided('account deletion pending')
 
         def read(cid: str) -> dict[str, Any]:
             fields = list(FIELDS)
@@ -191,8 +222,10 @@ def _claim_one(client, uid, conversation_id, source, *, merging=False, debt=None
                     raise tombstones.SourcesUndecided('source merge pending')
                 if end == source:
                     return 'kept', 'living'
-                if source not in named_by(read(end)):
+            if end != source and source not in named_by(read(end)):
+                if debt is not None:
                     raise tombstones.SourcesUndecided('waiting for the new owner to name the source')
+                return retain(tx, 'moved')
             return 'kept', 'moved'
         if debt is not None and (row.get('claims') or row.get('v3_pending') or row.get('v3_backfill_run')):
             raise tombstones.SourcesUndecided('recording in use')
@@ -204,12 +237,9 @@ def _claim_one(client, uid, conversation_id, source, *, merging=False, debt=None
 
                 raise LegalHoldActive('a hold keeps the source')
         check_reason = reason or 'linked'
-        if listed_by_a_living(client, uid, source, source if debt is not None else conversation_id, tx):
-            if not merging and debt is None:
-                from database.conversation_batch_purge_jobs import owe_source
-
-                owe_source(tx, client, uid, conversation_id, source)
-            return 'listed', check_reason
+        besides = source if debt is not None else conversation_id
+        if listed_by_a_living(client, uid, source, besides, tx, **({'into': merging} if merging else {})):
+            return retain(tx, check_reason)
         if (with_this and debt is None) or (merging and row.get(GO_SESSION_BINDING)):
             return None
         covered = None
@@ -223,7 +253,7 @@ def _claim_one(client, uid, conversation_id, source, *, merging=False, debt=None
             tx.update(ref, fields)
         else:
             payload = tombstones._tombstone_payload(  # pyright: ignore[reportPrivateUsage]  # the delete's own mark
-                source, row, voice_samples_too=None, kept_by_merge=merging
+                source, row, voice_samples_too=None, kept_by_merge=bool(merging)
             )
             payload.pop('open_at_delete', None)  # The recordings are not read here, so nothing is said about them.
             tx.create(ref, {**payload, **fields})
@@ -238,7 +268,7 @@ def _claim_one(client, uid, conversation_id, source, *, merging=False, debt=None
         return 'erased', check_reason or ''
 
     try:
-        answer = _client.run_transactional(client, decide, source, transient=True)
+        answer = _client.run_transactional(client, claim_or_defer, source, transient=True)
     except (tombstones.SourcesUndecided, GoogleAPICallError, RetryError) as error:
         if isinstance(error, tombstones.MergeDepthExceeded):
             check_reason = 'hop_limit'

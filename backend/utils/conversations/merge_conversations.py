@@ -1300,6 +1300,7 @@ def delete_conversation_with_sync_sources(
     merged_into: Optional[str] = None,
     merge_claim=None,
     conversation_row: Optional[Dict] = None,
+    claimed_sources: Optional[List[str]] = None,
 ) -> None:
     """User/source deletion owns retained bridge artifacts, unlike raw DB deletion."""
     # An explicit lake purge may already have removed the transcript object.
@@ -1316,12 +1317,14 @@ def delete_conversation_with_sync_sources(
         or {}
     )
     # A listed source that has moved on to another conversation stays, with its row and its files.
-    listed = (
-        conversation_tombstones.source_list(row.get('sync_merged_from'))
-        if merged_into
-        else merged_sources.named_by(row)
-    )
-    row = {**row, 'sync_merged_from': merged_sources.claim(uid, conversation_id, listed, merging=bool(merged_into))}
+    if claimed_sources is None:
+        listed = (
+            conversation_tombstones.source_list(row.get('sync_merged_from'))
+            if merged_into
+            else merged_sources.named_by(row)
+        )
+        claimed_sources = merged_sources.claim(uid, conversation_id, listed, merging=merged_into)
+    row = {**row, 'sync_merged_from': claimed_sources}
     # A stopped attempt can have a prior before the row is stamped. Use the requested ID even
     # on a retry without row metadata, and purge the known lineage before deleting its rows.
     _purge_rederive_priors(uid, [conversation_id, *(row.get('sync_merged_from') or [])])

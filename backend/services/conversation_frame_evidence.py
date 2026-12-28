@@ -78,7 +78,7 @@ def delete_conversation_and_frame_evidence(
     source_ids = merged_sources.claim(uid, conversation_id, merged_sources.named_by(conversation))
     lake_wipe.purge_conversation_lake_objects(uid, conversation_id, source_ids)
     if default_deleter is not None:
-        default_deleter(uid, conversation_id, conversation_row={**conversation, "sync_merged_from": source_ids})
+        default_deleter(uid, conversation_id, conversation_row=conversation, claimed_sources=source_ids)
     else:
         deleter(uid, conversation_id)
     for storage_id in storage_ids:

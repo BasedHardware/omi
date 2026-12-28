@@ -166,6 +166,8 @@ def run_source(job: str, generation: int, *, erase: Callable) -> str:
     uid, parent, source = row['source_owner'], row['source_parent'], row['owed_source']
     try:
         outcome = merged_sources.recheck(snapshot)
+        if outcome == 'superseded':
+            return outcome
         if outcome == 'erased':
             with legal_holds.destructive_operation_gate(uid, kind='explicit_memory_deletion', firestore_client=client):
                 if ref.get().update_time != snapshot.update_time:
@@ -192,7 +194,7 @@ def run_source(job: str, generation: int, *, erase: Callable) -> str:
     now = _now()
     age = now - row['source_owed_at']
     version = client.write_option(last_update_time=snapshot.update_time)
-    if outcome in ('erased', 'moved', 'living'):
+    if outcome in ('erased', 'moved', 'living', 'wiped'):
         ref.delete(option=version)
     else:
         delay = SOURCE_HOURLY if age < SOURCE_DAILY else SOURCE_DAILY

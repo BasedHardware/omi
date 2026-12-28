@@ -207,7 +207,7 @@ def test_a_long_lived_listing_is_counted_and_the_account_wipe_retires_it(plane, 
         reads = snapshot_reads()
         assert _run(task).status_code == 200 and audio.exists()
         measured = delta_reads(reads)
-        assert 0 < measured.reads <= 14, measured
+        assert 0 < measured.reads <= 15, measured  # Includes the account deletion fence.
         row = debt.get().to_dict()
         assert row['last_outcome'] == 'listed' and before + delay <= row['source_due'] <= jobs._now() + delay
         assert batch.OLD_SOURCE_DEBTS._value.get() == int(age.days > 30)
@@ -216,3 +216,156 @@ def test_a_long_lived_listing_is_counted_and_the_account_wipe_retires_it(plane, 
     owner_data_registry.erase_owner_records(plane.uid, plane.client, delete_collection_recursive)
     assert not debt.get().exists and _run(task).status_code == 200 and _mark(plane) is None
     assert not _debts(plane)
+
+
+@pytest.mark.parametrize('lister', [None, HISTORY, 'v3_recording_ids', 'sync_merged_from'])
+def test_a_merge_hands_the_listing_to_its_target(plane, remove, bucket, sent, merge, lister):
+    source = _row(plane, 'source')
+    source.update({'sync_batch_session_id': 'source'})
+    target = _row(plane, 'target')
+    target.set({'id': 'target', **_listing(HISTORY, 'source')})
+    audio = _store(plane, bucket, 'source')
+    if lister:
+        _row(plane, 'other').set({'id': 'other', **_listing(lister, 'source')})
+    merge.delete_merged_source(plane.uid, 'owner', 'target')
+    assert not _debts(plane)
+    if lister:
+        assert audio.exists()
+        assert target.get().to_dict()['unresolved_source_ids'] == ['source']
+        assert remove('target').is_success and audio.exists() and _debts(plane)
+        assert remove('other').is_success
+        _check(plane, sent)
+    else:
+        assert source.get().to_dict()['sync_merged_into'] == 'target'
+        assert target.get().to_dict()['sync_merged_from'] == ['source']
+        audio = _store(plane, bucket, 'source')
+        assert remove('target').is_success
+    assert not audio.exists() and not source.get().exists and not _debts(plane)
+
+
+def test_two_listers_can_finish_their_own_merge(plane, remove, merge):
+    job = plane.client.collection(conversation_merge_jobs.COLLECTION).document()
+    ids = ['owner', 'other']
+    job.set(dict(uid=plane.uid, kind=conversation_merge_jobs.KIND, status='leased', conversation_ids=ids))
+    _row(plane, 'target').set({'id': 'target'})
+    for cid in ids:
+        _row(plane, cid).set(dict(id=cid, status='merging', merge_job_id=job.id, sync_merged_from=['source']))
+    for cid in ids:
+        merge.delete_merged_source(plane.uid, cid, 'target')
+        assert not _row(plane, cid).get().exists
+    job.update({'status': 'completed'})
+    assert remove('target').is_success and not _row(plane, 'source').get().exists
+
+
+@pytest.mark.parametrize('field', ['claims', 'v3_pending', 'v3_backfill_run'])
+def test_recording_in_use_stays_owed(plane, remove, bucket, sent, field):
+    audio = _keep(plane, remove, bucket)
+    assert remove('other').is_success
+    source = _row(plane, 'source')
+    source.update({'recording': True, field: [_claim('card', 0, 60)] if field == 'claims' else 'pending'})
+    _check(plane, sent)
+    assert audio.exists() and _debts(plane) and _mark(plane) is None
+    source.update({field: None})
+    _check(plane, sent)
+    assert not audio.exists() and not _debts(plane)
+
+
+@pytest.mark.parametrize('voices', [True, False])
+def test_owed_files_and_voice_choice(plane, remove, bucket, sent, monkeypatch, voices):
+    from utils import speech_profile_deletion
+    from utils.other import audio_packs, lake_wipe, storage
+
+    _keep(plane, remove, bucket)
+    assert remove('other').is_success
+    plane.client.document(f'users/{plane.uid}/deleted_conversations/owner').update({'erases_voice_samples': voices})
+    lake, packs, samples = MagicMock(), MagicMock(), MagicMock()
+    monkeypatch.setattr(lake_wipe, 'purge_conversation_lake_objects', lake)
+    monkeypatch.setenv('BUCKET_CANONICAL_AUDIO', 'local')
+    monkeypatch.setattr(storage, 'get_canonical_audio_bucket', lambda: bucket)
+    monkeypatch.setattr(audio_packs, 'delete_conversation', packs)
+    monkeypatch.setattr(speech_profile_deletion, 'delete_voice_samples_taught_from', samples)
+    _check(plane, sent)
+    lake.assert_any_call(plane.uid, 'source')
+    packs.assert_any_call(bucket, plane.uid, 'source')
+    if voices:
+        samples.assert_called_once_with(plane.uid, ['source'])
+    else:
+        samples.assert_not_called()
+    assert not _debts(plane)
+
+
+@pytest.mark.parametrize('when', ['before', 'after'])
+def test_replaced_debt_cannot_mark_or_erase(plane, remove, bucket, sent, monkeypatch, when):
+    audio = _keep(plane, remove, bucket)
+    assert remove('other').is_success
+    (task,) = _dispatch(plane, sent)
+    (debt,) = _debts(plane)
+    recheck = merged_sources.recheck
+
+    def replace(snapshot):
+        if when == 'before':
+            debt.update({'source_generation': 999})
+        outcome = recheck(snapshot)
+        if when == 'after':
+            debt.update({'source_generation': 999})
+        return outcome
+
+    monkeypatch.setattr(merged_sources, 'recheck', replace)
+    assert _run(task).status_code == 200
+    assert audio.exists() and _row(plane, 'source').get().exists and debt.get().get('source_generation') == 999
+    assert bool(_mark(plane)) == (when == 'after')
+
+
+def test_a_debt_left_by_an_older_wipe_ends_without_recreating_data(plane, remove, bucket, sent):
+    _keep(plane, remove, bucket)
+    user = plane.client.document(f'users/{plane.uid}')
+    for collection in user.collections():
+        delete_collection_recursive(collection, client=plane.client)
+    plane.client.document(f'account_deletions/{plane.uid}').set({'wipe_status': 'completed'})
+    _check(plane, sent)
+    assert not _debts(plane) and _mark(plane) is None and not list(user.collections())
+    assert not jobs._delete_ref(plane.client, plane.uid, 'source').get().exists
+
+
+def test_an_open_merge_can_still_lose_its_target(plane, remove, bucket, sent):
+    audio = _keep(plane, remove, bucket)
+    assert remove('other').is_success
+    source = _row(plane, 'source')
+    target = _row(plane, 'target')
+    job = plane.client.collection(conversation_merge_jobs.COLLECTION).document()
+    job.set(dict(uid=plane.uid, kind=conversation_merge_jobs.KIND, status='leased', conversation_ids=['source']))
+    source.update({'sync_merged_into': 'target'})
+    target.set({'id': 'target', 'sync_merged_from': ['source']})
+    _check(plane, sent)
+    assert audio.exists() and _debts(plane)
+    target.delete()
+    job.update({'status': 'dead_letter'})
+    _check(plane, sent)
+    assert not audio.exists() and not _debts(plane)
+
+
+@pytest.mark.parametrize('linked', [True, False])
+def test_only_the_undecided_source_waits(plane, remove, bucket, sent, linked):
+    job = plane.client.collection(conversation_merge_jobs.COLLECTION).document()
+    job.set(dict(uid=plane.uid, kind=conversation_merge_jobs.KIND, phase='held', conversation_ids=['source']))
+    if not linked:
+        _row(plane, 'source').update({'sync_merged_into': 'missing'})
+    _row(plane, 'owner').update({'sync_merged_from': ['source', 'ready']})
+    _row(plane, 'ready').set({'id': 'ready', 'deleted': True, 'sync_merged_into': 'owner'})
+    audio = _store(plane, bucket, 'source')
+    ready = _store(plane, bucket, 'ready')
+    assert remove('owner').is_success and audio.exists() and _debts(plane)
+    assert not ready.exists() and not _row(plane, 'ready').get().exists and not _row(plane, 'owner').get().exists
+    job.delete()
+    _check(plane, sent)
+    assert not audio.exists() and not _debts(plane)
+
+
+def test_a_pointer_without_a_listing_cannot_inherit_the_delete(plane, remove, bucket, sent):
+    _row(plane, 'source').update({'sync_merged_into': 'other'})
+    _row(plane, 'other').set({'id': 'other', 'status': 'completed'})
+    audio = _store(plane, bucket, 'source')
+    assert remove('owner').is_success and audio.exists() and _debts(plane)
+    assert remove('other').is_success
+    _check(plane, sent)
+    assert not audio.exists() and not _debts(plane)

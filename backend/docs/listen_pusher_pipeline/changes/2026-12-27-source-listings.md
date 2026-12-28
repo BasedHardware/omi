@@ -1,9 +1,11 @@
 # Source listings during conversation deletion
 
 The claim checks for a living conversation in its transaction. When another conversation lists a source,
-the delete records a source obligation in the batch purge queue. Metadata can protect a source. Only a
+or a merge or listing limit leaves the answer undecided, the delete records a source obligation in the batch purge queue. Metadata can protect a source. Only a
 delete that already named the source can create this obligation. A later check uses the same claim and
 cleanup as a foreground delete, or closes when the source lives independently or its new owner names it.
+
+A merge excludes its target from the listing check and transfers protected sources to it. Later audio passes keep checking pending ids without delaying the rest. V3 recording cleanup follows its own path.
 
 Checks run hourly at first and then daily. An open merge, legal hold or uncertain answer keeps the
 obligation. The queue records the original time and latest outcome. The dispatcher publishes a capped
