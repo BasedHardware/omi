@@ -765,8 +765,9 @@ void main() {
       final rows = [
         for (var i = 0; i < 40; i++)
           Wal.fromJson(_row(i).toJson()
-            ..['timer_start'] = now - 86400 * 20 + i * 60
-            ..['synced_at'] = now - 86400 * 19 + i),
+            // Synced long before the dates [LocalAudioRetention.keepsUploadWindow] keeps, for as long as it keeps them.
+            ..['timer_start'] = now - 86400 * 60 + i * 60
+            ..['synced_at'] = now - 86400 * 59 + i),
       ];
       await seed(rows, files: true);
       final sync = await startLedger();

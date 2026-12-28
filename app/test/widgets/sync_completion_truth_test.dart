@@ -471,9 +471,10 @@ void main() {
     // The card and the classic heading agree with their rows: audio held for the allowance waits and
     // never counts as uploaded. Read one minute into a new month, with no saved date.
     group('totals with allowance-held uploads (legacy=$legacy)', () {
-      final boundary = DateTime.utc(2027, 1, 1, 0, 1);
-      // Fresh against the fixed clock and the wall clock alike.
-      final uploadedAt = DateTime.utc(2027, 1, 1).millisecondsSinceEpoch ~/ 1000;
+      final now = DateTime.now().toUtc();
+      final boundary = DateTime.utc(now.year, now.month + 1, 1, 0, 1);
+      // Fresh against the fixed clock and the wall clock alike, on any day.
+      final uploadedAt = boundary.subtract(const Duration(minutes: 1)).millisecondsSinceEpoch ~/ 1000;
       Wal heldUpload({int offset = 0, int seconds = 60, bool held = true}) => Wal(
             timerStart: 1790730000 + offset,
             codec: BleAudioCodec.opus,
