@@ -480,3 +480,11 @@ def nothing_deleted(monkeypatch):
     monkeypatch.setattr(media_disclosure, 'get_firestore_client', MagicMock)
     monkeypatch.setattr(media_disclosure, 'deleted_ids', lambda uid, ids, **kwargs: set())
     monkeypatch.setattr(media_disclosure, 'has_markers', lambda uid, **kwargs: False)
+
+
+@pytest.fixture
+def no_deletion_markers(monkeypatch):
+    """Use a visible source for tests with a synthetic conversation store."""
+    from database import conversation_markers
+
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())

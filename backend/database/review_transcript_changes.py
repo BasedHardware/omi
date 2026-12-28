@@ -1,5 +1,6 @@
 """Atomic summary edits, immutable speech overlays, journal and overlay Undo."""
 
+from database.review_change_sources import require_visible_change
 from database import transcript_pointer
 
 import logging
@@ -214,6 +215,7 @@ def set_undone(uid, change_id, undone):
 
     def build(tx):
         data = store.require_doc(uid, journal.get(transaction=tx).to_dict())
+        require_visible_change(uid, data, tx)
         if data['change']['undone'] == undone:
             result.update(data)
             raise _AlreadySettled
