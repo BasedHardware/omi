@@ -1113,8 +1113,8 @@ For a single name the ordinary owner rule applies. Multiple names also require a
 delivery window, active follow-up, a final projection without uncertainty and complete claim evidence.
 The archive worker checks at most one account every ten minutes and one group of up to 16 shared records per
 account per day. It reads a page per prefix and uses fresh proof at each visit. The owner path checks up to
-1,000 shared records with a ten-second lookup budget. Age is diagnostic only. The merged age series includes
-only reviewed obligations with no known living or indeterminate destination. The lease holder withdraws its
+1,000 shared records with a ten-second lookup budget. Age is diagnostic only. The unresolved series counts owed
+sources without a provable destination, excluding confirmed living destinations. The lease holder withdraws its
 samples on loss of ownership. Active links older than a fortnight appear in omi_sync_archive_aged_links.
 Turning the switch off restores inline cleanup and registration while existing queue records continue.
 
@@ -1125,8 +1125,10 @@ time, or one open for at least 15 days, including during the pause. `omi_sync_or
 and `omi_sync_originals_owed_oldest_seconds` show by `why` what deletes of their owners still owe
 by category. `lookup_limit` counts accounts with too many pending links to check.
 
-An uncertain list with stored owner `unknown` keeps the file even for one name. The gauges
+An uncertain list with a missing, empty or `unknown` owner keeps the file even for one name. The gauges
 `omi_sync_original_uncertain_files` and `omi_sync_original_uncertain_oldest_seconds` report versions
-whose known destinations are gone but whose list is uncertain. Each completed scan counts a version
-on its first name in sorted order, using creation time or the review record's start if unavailable.
-These are lower bounds when a record is missing or proof exceeds the review budget.
+whose known destinations are gone but whose list is uncertain. Each scan counts a version
+on its first shared record in name order, using creation time or the review record's start if unavailable.
+This diagnostic checks known owners individually. Erasure still requires proof for every name together.
+During a scan each record reports the larger of the count so far and the previous total, and the older age.
+These are lower bounds when no record remains or proof exceeds the review budget.

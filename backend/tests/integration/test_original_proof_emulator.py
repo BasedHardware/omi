@@ -1,9 +1,7 @@
 """Owner deletion and archive delivery on loopback Firestore and local storage."""
 
-import json
 import time
 from datetime import timedelta
-from pathlib import Path
 
 import pytest
 from google.cloud import firestore
@@ -96,15 +94,6 @@ def test_age_of_active_links(plane):
     follow.publish_report(*follow.report(work, now))
     for state in ('waiting', 'ready', 'unresolved'):
         assert follow.AGED.labels(state)._value.get() == 1
-
-
-def test_merged_age_alert():
-    directory = Path(__file__).resolve().parents[2] / 'charts/monitoring'
-    for name in ('alert-rules.json', 'alerts/go-batch.json'):
-        rules = json.loads((directory / name).read_text())
-        rule = next(item for item in rules if item['uid'] == 'omi-merged-originals-age')
-        assert 'omi_sync_originals_owed_oldest_seconds{why="merged"}' in rule['data'][0]['model']['expr']
-        assert rule['data'][1]['model']['expression'] == '$A > 1209600'
 
 
 def test_a_redirect_to_itself_is_undecided(plane, bucket, sent):
@@ -225,12 +214,12 @@ def test_shared_delivery_evidence(plane, bucket, sent, monkeypatch, case):
     assert blob.exists()
 
 
-def _job(plane, source, target):
+def _job(plane, source, target, status='completed'):
     plane.client.collection('conversation_finalization_jobs').document().set(
         dict(
             uid=plane.uid,
             kind='conversation_merge',
-            status='completed',
+            status=status,
             phase='done',
             merge_target_id=target,
             conversation_ids=[source],
@@ -308,31 +297,6 @@ def test_lease_transfer_withdraws_archive_age():
     assert metrics.ORIGINALS_OWED.labels('merged')._value.get() == 0
 
 
-def test_merged_age_requires_a_complete_review(plane, bucket, sent):
-    card(plane, 'm')
-    owner_deletes(plane, 'm')
-    blob = original(plane, bucket, cid='a')
-    link = register(plane, blob)
-    jobs.owe_originals(plane.uid, 'a', 'shared')
-    ref = jobs.originals_ref(plane.client, plane.uid, 'a')
-    since = jobs._now() - timedelta(days=15)
-    ref.update({'original_merged_into': 'm', 'original_owed_at': since})
-    _pass(sent)
-    assert metrics.ORIGINALS_OWED.labels('merged')._value.get() == 0
-    follow.revisit_shared(plane.client, jobs._now())
-    _pass(sent)
-    assert ref.get().get('original_review_due_at') == since
-    assert metrics.ORIGINALS_OWED_AGE.labels('merged')._value.get() >= 15 * 86400
-    card(plane, 'live')
-    blob.metadata = {**blob.metadata, links.FINAL: '["live"]'}
-    blob.patch()
-    link.delete()
-    follow.revisit_shared(plane.client, jobs._now() + timedelta(days=1))
-    _pass(sent)
-    assert blob.exists() and 'original_review_due_at' not in ref.get().to_dict()
-    assert metrics.ORIGINALS_OWED_AGE.labels('merged')._value.get() == 0
-
-
 def test_stalled_link_is_overdue_during_pause(plane, bucket, sent, monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'true')
     card(plane, 'c')
@@ -367,7 +331,7 @@ def test_unknown_destination_never_starts_merged_age(plane):
     assert 'original_review_due_at' not in ref.get().to_dict()
 
 
-@pytest.mark.parametrize('next_step', ['m', 'other'])
+@pytest.mark.parametrize('next_step', ['m', 'other', 'redirect', 'record', 'queued'])
 def test_joined_donor_must_reach_the_recorded_merge(plane, bucket, sent, monkeypatch, next_step):
     monkeypatch.setattr(lake_wipe.space_keys, 'space_key_firestore_client', lambda: plane.client)
     lake_wipe._fence_conversation_uploads(plane.uid, 'x', 'a')
@@ -378,7 +342,18 @@ def test_joined_donor_must_reach_the_recorded_merge(plane, bucket, sent, monkeyp
     blob = original(plane, bucket, cid='x')
     jobs.owe_originals(plane.uid, 'x', 'shared')
     jobs.originals_ref(plane.client, plane.uid, 'x').update({'original_merged_into': 'm'})
-    _job(plane, 'a', next_step)
+    if next_step == 'redirect':
+        card(plane, 'a', deleted=True, sync_merged_into='other')
+    elif next_step == 'record':
+        # Keep the taker's own record across both reviews.
+        card(plane, 'live')
+        original(plane, bucket, cid='a', name='second', final_conversation_ids='["a","live"]')
+        jobs.owe_originals(plane.uid, 'a', 'shared')
+        jobs.originals_ref(plane.client, plane.uid, 'a').update({'original_merged_into': 'other'})
+    elif next_step == 'queued':
+        _job(plane, 'a', 'm', status='queued')
+    else:
+        _job(plane, 'a', next_step)
     follow.revisit_shared(plane.client, jobs._now())
     assert blob.exists()
     owner_deletes(plane, 'm')
@@ -386,9 +361,13 @@ def test_joined_donor_must_reach_the_recorded_merge(plane, bucket, sent, monkeyp
 
 
 @pytest.mark.parametrize('flag', ['incomplete', 'legacy', 'true'])
-def test_unknown_owner_keeps_uncertain_single_name(plane, bucket, sent, flag):
+@pytest.mark.parametrize('owner', ['unknown', '', None])
+def test_unknown_owner_keeps_uncertain_single_name(plane, bucket, sent, flag, owner):
     card(plane, 'a')
-    blob = original(plane, bucket, cid='unknown', final_conversation_ids='["a"]', final_conversation_ids_uncertain=flag)
+    blob = original(plane, bucket, cid=owner, final_conversation_ids='["a"]', final_conversation_ids_uncertain=flag)
+    if owner is None:
+        blob.metadata = {k: v for k, v in blob.metadata.items() if k != 'conversation_id'}
+        blob.patch()
     owner_deletes(plane, 'a')
     assert blob.exists()
 
@@ -415,10 +394,74 @@ def test_uncertain_files_count_once_after_all_known_owners_are_gone(plane, bucke
     assert count.get() == 0
     owner_deletes(plane, 'b')
     monkeypatch.setattr(audio_purge, '_REVIEW_FILES', 1)
-    for expected in (0, 2):
+    for expected in (1, 2, 2, 2):
         rows = jobs.shared_originals(plane.uid)
         audio_purge.delete_linked_originals(bucket, plane.uid, None, real_gcs=False, review=rows)
         _pass(sent)
         assert count.get() == expected, [ref.get().to_dict() for ref in records(plane)]
     assert metrics.UNCERTAIN_AGE.labels('reviewed')._value.get() >= 2 * 86400
     assert all(blob.exists() for blob in files)
+
+
+@pytest.mark.parametrize('earlier', ['a', 'b', 'no first record', 'separate pages'])
+def test_uncertain_review_uses_the_first_shared_record(plane, bucket, sent, earlier):
+    for cid in 'ab':
+        card(plane, cid)
+    blob = original(
+        plane, bucket, cid='unknown', final_conversation_ids='["a","b"]', final_conversation_ids_uncertain='true'
+    )
+    for cid in 'ab':
+        owner_deletes(plane, cid)
+    if earlier in ('a', 'b'):
+        mark_of(plane, earlier).update({'recording_claimants': firestore.DELETE_FIELD})
+    elif earlier == 'no first record':
+        jobs.originals_ref(plane.client, plane.uid, 'a').delete()
+    rows = jobs.shared_originals(plane.uid)
+    for cid in rows:
+        audio_purge.delete_linked_originals(bucket, plane.uid, None, real_gcs=False, review={cid: rows[cid]})
+    _pass(sent)
+    assert blob.exists() and metrics.UNCERTAIN_FILES.labels('reviewed')._value.get() == 1
+
+
+def test_recording_review_includes_current_claims(plane, bucket, sent):
+    card(plane, 'live')
+    card(plane, 'rec', recording=True, status='in_progress', claims=[])
+    blob = original(plane, bucket, cid='rec')
+    tombstones.record_deletion(plane.uid, 'rec', seen_open=True, owes=tombstones.DeleteScope.CONVERSATION)
+    assert mark_of(plane, 'rec').get().get('recording_claimants') == []
+    plane.client.document(f'users/{plane.uid}/conversations/rec').update({'claims': [{'conversation_id': 'live'}]})
+    audio_purge.delete_linked_originals(bucket, plane.uid, 'rec', real_gcs=False, owner_delete=True)
+    assert blob.exists()
+
+
+@pytest.mark.parametrize('case', ['unknown', 'conflict', 'living'])
+def test_owed_source_destination_evidence(plane, bucket, sent, case):
+    blob = original(plane, bucket, cid='a')
+    if case == 'living':
+        card(plane, 'm')
+    jobs.owe_originals(plane.uid, 'a', 'shared')
+    ref = jobs.originals_ref(plane.client, plane.uid, 'a')
+    since = jobs._now() - timedelta(days=40)
+    ref.update({'original_merged_into': 'm', 'original_owed_at': since, 'original_conflict': case == 'conflict'})
+    follow.revisit_shared(plane.client, jobs._now())
+    _pass(sent)
+    assert blob.exists()
+    assert metrics.ORIGINALS_OWED.labels('unresolved')._value.get() == int(case != 'living')
+    assert (metrics.ORIGINALS_OWED_AGE.labels('unresolved')._value.get() >= 40 * 86400) == (case != 'living')
+
+
+def test_uncertain_query_error_counts_as_a_scan_error(plane, monkeypatch):
+    collection = plane.client.collection(jobs.SESSION_AUDIO_COLLECTION)
+    order = collection.order_by
+
+    def query(field):
+        if field == 'uncertain_oldest':
+            raise RuntimeError('index')
+        return order(field)
+
+    monkeypatch.setattr(collection, 'order_by', query)
+    errors = metrics.SESSION_AUDIO_PURGE_PASSES.labels('error')._value
+    clear = metrics.SESSION_AUDIO_PURGE_PASSES.labels('clear')._value
+    before = errors.get(), clear.get()
+    metrics.observe_session_audio_overdue(collection, jobs._now())
+    assert (errors.get(), clear.get()) == (before[0] + 1, before[1])

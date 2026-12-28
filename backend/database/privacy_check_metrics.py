@@ -186,8 +186,7 @@ ORIGINAL_STOCK = Gauge('omi_sync_original_cleanup_records', 'Archive cleanup rec
 ORIGINAL_OPEN_LIMIT = 15 * 86400
 ORIGINAL_AGE = Gauge('omi_sync_original_cleanup_oldest_seconds', 'Oldest open archive cleanup age')
 # What an owner's delete still owes: ``waiting`` for the links of an original or for the end of the pause, ``held`` by a
-# legal hold, or ``merged``, where the owner deleted the conversation that a merge had put the words into. A record can
-# have two of these reasons.
+# legal hold, or ``unresolved`` when the owed source has no provable destination.
 ORIGINALS_OWED = Gauge('omi_sync_originals_owed_records', 'Archive obligations by review state', ['why'])
 ORIGINALS_OWED_AGE = Gauge('omi_sync_originals_owed_oldest_seconds', 'Oldest of them', ['why'])
 
@@ -230,13 +229,12 @@ def observe_session_audio_overdue(collection, now) -> None:
         for why, field in [
             ('waiting', 'original_open'),
             ('held', 'original_held'),
-            ('merged', 'original_review_due_at'),
+            ('unresolved', 'original_unresolved_at'),
         ]:
             owed = collection.order_by(field)
             first = next(iter(owed.limit(1).stream(timeout=5, retry=None)), None)
             ORIGINALS_OWED_AGE.labels(why).set(max(0, (now - first.get(field)).total_seconds()) if first else 0)
             ORIGINALS_OWED.labels(why).set(owed.count().get(timeout=5, retry=None)[0][0].value)
-        result = 'overdue' if overdue else 'clear'
         uncertain = collection.order_by('uncertain_oldest').limit(1)
         first = next(iter(uncertain.stream(timeout=5, retry=None)), None)
         count = (
@@ -248,6 +246,7 @@ def observe_session_audio_overdue(collection, now) -> None:
         UNCERTAIN_AGE.labels('reviewed').set(
             max(0, (now - first.get('uncertain_oldest')).total_seconds()) if first else 0
         )
+        result = 'overdue' if overdue else 'clear'
     except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch
         logger.warning('session audio purge check unavailable error_type=%s', type(error).__name__)
     SESSION_AUDIO_PURGE_PASSES.labels(result).inc()

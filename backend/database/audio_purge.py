@@ -93,7 +93,7 @@ def _uncertain(blob, metadata, names):
             return True
     flag = metadata.get(archive_links.UNCERTAIN)
     if flag is None or (
-        metadata.get('conversation_id') != 'unknown'
+        metadata.get('conversation_id') not in (None, '', 'unknown')
         and len(names) == 1
         and flag in (archive_links.INCOMPLETE, archive_links.LEGACY, 'true')
     ):
@@ -107,6 +107,7 @@ class _ReviewBudget:
     """Reserve the maximum reads of each lookup before starting it. A limit keeps the original."""
 
     def __init__(self):
+        self.living = set()
         self.left = 3000
         self.until = time.monotonic() + _EARLIER_SECONDS
 
@@ -150,12 +151,18 @@ def _is_needed_by(uid, deleting, name, *, charge=None, multiple=False, ancestry=
     A source that no living conversation listed when it was erased with another is needed again once one does."""
     client = get_firestore_client()
     marks = client.collection('users').document(uid).collection(conversation_tombstones.COLLECTION)
+    source_name = name
     steps, seen = {}, set()
     try:
         for _ in range(8):
             if charge:
                 charge(14)  # Record, mark, recording and the manual merge query.
-            name, state = archive_links.resolve(client, uid, name, charge=charge, manual=False, **_LOOKUP)
+            hops = {}
+            name, state = archive_links.resolve(client, uid, name, edges=hops, charge=charge, manual=False, **_LOOKUP)
+            if any(steps.get(source, target) != target for source, target in hops.items()):
+                return True
+            if state == 'live' and charge:
+                charge.living.add(source_name)
             if state == 'live' or name in seen or name in ancestry or len(ancestry) >= 8:
                 return True
             record = jobs.originals_ref(client, uid, name).get(**_LOOKUP).to_dict() or {}
@@ -335,7 +342,7 @@ def delete_linked_originals(
                 held = paths is None or blob.name in paths
                 try:
                     doubtful_list = names is not None and not (held and own) and _uncertain(blob, metadata, names)
-                    if review is not None and doubtful_list and names and min(names) in left:
+                    if review is not None and doubtful_list and names:
                         doubtful.append((names, getattr(blob, 'time_created', None)))
                     needed = names is None or held and own or doubtful_list or needs.any(names, own)
                     # What another conversation needs as well is not owed by this delete.
@@ -377,16 +384,39 @@ def delete_linked_originals(
     outcome = 'open' if pending else 'shared' if shared else 'erased'
     if follow and not replay and review is None and (pending or shared):
         jobs.owe_originals(uid, conversation_id, outcome)
-    # Diagnostics come last, use only spare review reads and never authorize deletion. Attribute each
-    # version to the first name in sorted order so two shared records cannot count it twice.
+    # Diagnostics come last and use only spare review reads. Check each known owner on its own:
+    # an older mark can establish its deletion without supplying the claim history required for erasure.
     observed = {}
+    shared_names = dict.fromkeys(left, True)
     for names, created in doubtful:
         with suppress(Exception):
-            if not needs.any(names, own=False):
-                observed.setdefault(min(names), []).append(created)
+            if charge is None or any(needs.any({name}, own=False) for name in names):
+                continue
+            # Attribute once to the first shared record, even when it is on another page.
+            for name in sorted(names):
+                if name not in shared_names:
+                    charge(1)
+                    ref = jobs.originals_ref(get_firestore_client(), uid, name)
+                    row = ref.get(field_paths=['last_outcome'], **_LOOKUP).to_dict() or {}
+                    shared_names[name] = row.get('last_outcome') == 'shared'
+                if shared_names[name]:
+                    observed.setdefault(name, []).append(created)
+                    break
     for cid, row in left.items():
+        # Classify the owed source itself, independently of any other living owner of a shared file.
+        unresolved = False
+        if charge and cid in kept and row.to_dict().get('original_owed_at'):
+            unresolved = True
+            with suppress(Exception):
+                unresolved = needs.any({cid}, own=False) and cid not in charge.living
         jobs.advance_shared(
-            row, following, unread or cid in kept, unread or cid in uncertain, review is not None, observed.get(cid, ())
+            row,
+            following,
+            unread or cid in kept,
+            unread or cid in uncertain,
+            review is not None,
+            observed.get(cid, ()),
+            unresolved=unresolved,
         )
     return outcome
 

@@ -324,7 +324,7 @@ def shared_originals(uid):
     return {row.get('original_id'): row for row in query.stream(timeout=2, retry=None)}
 
 
-def advance_shared(row, following, kept, uncertain=False, paged=True, observed=()):
+def advance_shared(row, following, kept, uncertain=False, paged=True, observed=(), *, unresolved=False):
     """Age only complete reviews with no living or indeterminate destination. Never authorize from a clock."""
     data = row.to_dict()
     more = any(following.values())
@@ -340,25 +340,32 @@ def advance_shared(row, following, kept, uncertain=False, paged=True, observed=(
             'shared_kept': retained if more else firestore.DELETE_FIELD,
             'shared_uncertain': unknown if more else firestore.DELETE_FIELD,
         }
-    # Publish only complete passes. Preserve the last count while the next pass is paging.
+    # During a scan report at least the previous total, without adding the same versions twice.
     if paged:
         count = data.get('partial_count', 0) + len(observed)
         oldest = data.get('partial_oldest')
         for created in observed:
             at = created or data['armed_at']
             oldest = min(oldest, at) if oldest else at
-        prefix = 'partial' if more else 'uncertain'
+        if more and count:
+            changes.update(partial_count=count, partial_oldest=oldest)
+            count = max(count, data.get('uncertain_count', 0))
+            oldest = min(oldest, data.get('uncertain_oldest', oldest))
         if count:
-            changes.update({f'{prefix}_count': count, f'{prefix}_oldest': oldest})
+            changes.update(uncertain_count=count, uncertain_oldest=oldest)
         elif not more and data.get('uncertain_count'):
             changes.update(uncertain_count=firestore.DELETE_FIELD, uncertain_oldest=firestore.DELETE_FIELD)
     if (not more or not paged) and data.get('partial_count'):
         changes.update(partial_count=firestore.DELETE_FIELD, partial_oldest=firestore.DELETE_FIELD)
     since = data.get('original_owed_at')
-    if unknown and data.get('original_review_due_at'):
-        changes['original_review_due_at'] = firestore.DELETE_FIELD
-    elif since and not more and not unknown and data.get('original_review_due_at') != since:
-        changes['original_review_due_at'] = since
+    if since and unresolved:
+        changes['original_unresolved_at'] = since
+    elif paged and not more and data.get('original_unresolved_at') and not data.get('partial_unresolved'):
+        changes['original_unresolved_at'] = firestore.DELETE_FIELD
+    if more and unresolved:
+        changes['partial_unresolved'] = True
+    elif not more and data.get('partial_unresolved'):
+        changes['partial_unresolved'] = firestore.DELETE_FIELD
     if changes:
         option = get_firestore_client().write_option(last_update_time=row.update_time)
         with suppress(FailedPrecondition, NotFound):

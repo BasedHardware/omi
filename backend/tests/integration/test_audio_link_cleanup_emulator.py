@@ -24,6 +24,7 @@ from utils.other import storage
 from utils.other.local_storage import LocalBlob
 
 pytestmark = pytest.mark.integration
+PAUSED_REPLAY_OUTCOME = 'paused'
 
 
 @pytest.fixture(autouse=True)
@@ -773,7 +774,11 @@ def test_the_merged_source_of_one_that_was_taken_over(plane, bucket, tap, sent, 
     for ref in records(plane):
         if ref.get().to_dict().get('original_due'):
             due(ref)
-            assert '"shared"' in _pass(sent)[0][1]
+            assert '"paused"' in _pass(sent)[0][1]
+            with monkeypatch.context() as resumed:
+                resumed.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
+                due(ref)
+                assert '"shared"' in _pass(sent)[0][1]
     tap('c')
     assert blob.exists()
     tap('merged')
