@@ -34,7 +34,7 @@ func chatCase(id string) bool {
 }
 
 func memoryCase(id string) bool {
-	return chatCase(id) || ownerCase(id) || strings.HasPrefix(id, "convwrite-") || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
+	return strictCase(id) || chatCase(id) || ownerCase(id) || strings.HasPrefix(id, "convwrite-") || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
 }
 
 // The SDK's implicit emulator connection bypasses accounting. Keep the
@@ -43,7 +43,7 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 	t.Helper()
 	id := c.ID
 	support := supportCase(id) || strings.HasPrefix(id, "dream-cohort-syntax-")
-	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !support {
+	if !memoryCase(id) && !appCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !support {
 		return nil
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
@@ -54,11 +54,14 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 	var reads, writes atomic.Int64
 	budget := int64(c.Then.Cost.Reads + removalChecks(id))
 	t.Cleanup(func() {
-		if (support || strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || chatCase(id) || taskIntegrationCase(id) || desktopCase(id)) && reads.Load() > budget {
+		if (support || appCase(id) || strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || chatCase(id) || taskIntegrationCase(id) || desktopCase(id)) && reads.Load() > budget {
 			t.Errorf("read budget exceeded on %s: %d > %d", id, reads.Load(), budget)
 		}
 		if strings.HasPrefix(id, "convwrite-") && writes.Load() != int64(wantWrites) {
 			t.Errorf("commit count mismatch: %d writes, want %d", writes.Load(), wantWrites)
+		}
+		if strictCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
+			t.Errorf("Firestore reads exceed Python")
 		}
 		label := "MEMORY-READS"
 		if support {
@@ -69,7 +72,12 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 	return []docstore.Accounting{{
 		Enabled: func(context.Context) bool { return true },
 		Read:    func(_, _, _ string, n int) { reads.Add(int64(n)) },
-		Write:   func(_, _, _ string) { writes.Add(1) },
+		ReadEstimate: func(_ string, n int) {
+			if strings.HasPrefix(id, "app-tasks-") {
+				reads.Add(int64(n))
+			}
+		},
+		Write: func(_, _, _ string) { writes.Add(1) },
 	}}
 }
 
@@ -77,8 +85,19 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 // headers and decoding both JSON responses through float64.
 func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.ResponseRecorder, want *outcome, in window) {
 	t.Helper()
-	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !supportCase(id) {
+	if !memoryCase(id) && !appCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !supportCase(id) {
 		return
+	}
+	if appCase(id) {
+		checkSummaryHeaders(t, got.Header(), want.Headers)
+	}
+	if strictCase(id) {
+		for name, values := range got.Header() {
+			key := strings.ToLower(name)
+			if key != "content-length" && (len(values) != 1 || want.Headers[key] != values[0]) {
+				t.Errorf("unexpected header %s", name)
+			}
+		}
 	}
 	if chatCase(id) {
 		checkChatHeaders(t, got, want)
@@ -123,6 +142,10 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	}
 }
 
+func strictCase(id string) bool {
+	return strings.HasPrefix(id, "review-") || strings.HasPrefix(id, "conversation-entities-") || strings.HasPrefix(id, "developer-goals-") || strings.HasPrefix(id, "import-jobs-") || strings.HasPrefix(id, "entity-pages-") || strings.HasPrefix(id, "developer-keys-") || strings.HasPrefix(id, "searchtools-")
+}
+
 func checkWireHeaders(t *testing.T, id string, got *httptest.ResponseRecorder, want *outcome) {
 	t.Helper()
 	if taskIntegrationCase(id) {
@@ -155,4 +178,13 @@ func checkChatHeaders(t *testing.T, got *httptest.ResponseRecorder, want *outcom
 			t.Errorf("unexpected response header %s: %q", name, values)
 		}
 	}
+}
+
+func appCase(id string) bool {
+	for _, prefix := range []string{"app-installs-", "app-keys-", "app-notification-", "app-oauth-", "app-personas-", "app-reauthorize-", "app-removal-", "app-tasks-"} {
+		if strings.HasPrefix(id, prefix) {
+			return true
+		}
+	}
+	return false
 }

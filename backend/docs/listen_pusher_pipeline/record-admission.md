@@ -25,7 +25,9 @@ Capacity never bypasses funding/privacy or changes capture admission. The [worke
 contract](../batch-pipeline-worker.md#capacity-and-autoscaling) defines OD/Spot floors, rollout qualification, drain and rollback.
 
 `SERVER_BATCH_ONLY_ENABLED` defaults true; set false to restore live STT on
-new sessions. `SERVER_BATCH_ONLY_PLATFORMS` defaults `macos,windows` and may
+new sessions. Setting it to false does not immediately stop recordings already
+promoted from preview to batch, which continue until they finish.
+`SERVER_BATCH_ONLY_PLATFORMS` defaults `macos,windows` and may
 also name `linux`. An empty list disables desktop admission. Mobile uses
 `SERVER_BATCH_ONLY_MOBILE_PERCENT` (default 0); its unsalted owner hash is
 nested in the existing batch cohort, so selecting 50% while batch admits 25%

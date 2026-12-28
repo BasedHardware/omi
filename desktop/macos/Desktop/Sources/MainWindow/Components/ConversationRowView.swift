@@ -35,7 +35,7 @@ struct ConversationRowView: View {
 
   /// Check if conversation was created less than 1 minute ago (newly added)
   private var isNewlyCreated: Bool {
-    Date().timeIntervalSince(conversation.createdAt) < 60
+    conversation.openRecordingTitle == nil && Date().timeIntervalSince(conversation.createdAt) < 60
   }
 
   /// Rows under a day header ("Today", "Sep 21") show only the time; rows with no header to lean
@@ -46,6 +46,7 @@ struct ConversationRowView: View {
 
   /// When and how long, without a time the title already gives and without a length nobody knows.
   private var facts: [String] {
+    if let preview = conversation.openRecordingPreview { return [preview] }
     let when: String? =
       if !conversation.titleSaysStartTime {
         formattedTimestamp
@@ -76,7 +77,7 @@ struct ConversationRowView: View {
   /// A live pipeline row re-evaluates its phase on a slow clock; every other
   /// row is static and must not pay for a timeline.
   private var isLivePipelineRow: Bool {
-    conversation.displayState == .processing
+    conversation.openRecordingTitle == nil && conversation.displayState == .processing
   }
 
   private var isSettlingDerived: Bool {
@@ -96,7 +97,12 @@ struct ConversationRowView: View {
   @ViewBuilder
   private func leadingTile(size: CGFloat, fontSize: CGFloat, cornerRadius: CGFloat) -> some View {
     let tile = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(Ink.rowFill)
-    if conversation.structured.emoji.isEmpty {
+    if conversation.openRecordingTitle != nil {
+      Circle().fill(Ink.primary).frame(width: 7, height: 7)
+        .frame(width: size, height: size)
+        .background(tile)
+        .accessibilityLabel("Live")
+    } else if conversation.structured.emoji.isEmpty {
       Image(systemName: "waveform")
         .scaledFont(size: fontSize * 0.8, weight: .medium)
         .foregroundColor(Ink.secondary)
@@ -118,7 +124,7 @@ struct ConversationRowView: View {
       Text("Discarded")
         .scaledFont(size: OmiType.caption)
         .foregroundColor(Ink.secondary)
-    } else {
+    } else if conversation.openRecordingTitle == nil {
       ConversationStatusBadge(state: conversation.displayState, phase: phase)
     }
     if !conversation.discarded && isLivePipelineRow && phase == .stalled {
@@ -156,6 +162,7 @@ struct ConversationRowView: View {
       ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
         if index > 0 { factSeparator }
         Text(fact)
+          .lineLimit(1)
           .scaledFont(size: OmiType.caption)
           .foregroundColor(Ink.secondary)
       }
@@ -522,6 +529,22 @@ struct ConversationRowView: View {
   }
 
   var body: some View {
+    if conversation.openRecordingTitle != nil {
+      rowContent(phase: .summarizing)
+        .overlay(alignment: .trailing) {
+          Image(systemName: "star")
+            .scaledFont(size: isCompactView ? OmiType.caption : OmiType.body)
+            .foregroundColor(Ink.secondary)
+            .frame(width: 26, height: 26)
+            .padding(.trailing, isCompactView ? OmiSpacing.md : OmiSpacing.lg)
+            .accessibilityHidden(true)
+        }
+    } else {
+      interactiveRow
+    }
+  }
+
+  private var interactiveRow: some View {
     ZStack(alignment: .trailing) {
       Button(action: {
         if isMultiSelectMode {

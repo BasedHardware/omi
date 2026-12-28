@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
+from .app_fixtures import configure_apps
 from .disconnect import disconnect_at
 from .emitters import chat_events, diagnostic_objects, fair_use_metrics
 from .providers import ProviderStub
@@ -190,7 +191,13 @@ def _redis_changed(run: Run):
     before = _redis_state(run.fake_redis)
 
     def finish():
-        written = redis_changes(before, _redis_state(run.fake_redis))
+        after = _redis_state(run.fake_redis)
+        written = redis_changes(before, after)
+        if run.case.get('unit') == 'app-notification':
+            # A full persistent bucket only acquires an expiry on refusal.
+            for key, old in before.items():
+                if old['ttl'] == -1 and key in after and after[key]['ttl'] >= 0:
+                    written[key] = after[key]
         return json.loads(json.dumps(written).replace(run.project, PROJECT)) if written else None
 
     return finish
@@ -399,6 +406,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         if unit == 'chat-data' and given.get('history_payload'):
             env = {**(env or {}), 'OMI_FLAGS_FIRESTORE_PROJECT': project}
         app, fake_redis = _hermetic_app(project, stub, blocked, unit, env)
+        if unit.startswith('app-'):
+            configure_apps(unit, when, clock, cost, stub)
         if unit == 'convwrite' and given.get('history_rule'):
             from utils import omi_flags
 
@@ -508,6 +517,29 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
                 random.token_urlsafe.return_value = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
             if unit in ('task-oauth', 'integration-url'):
                 stack.enter_context(patch('secrets.token_urlsafe', return_value='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'))
+            if unit in ('entity-pages', 'conversation-entities') and os.getenv('PARITY_HISTORY_PAYLOAD'):
+                from types import SimpleNamespace
+                from utils.conversations.history_gate import FLAG_KEY, omi_flags
+
+                flag = SimpleNamespace(enabled=True, payload=os.environ['PARITY_HISTORY_PAYLOAD'])
+                snapshot = SimpleNamespace(rules={FLAG_KEY: flag})
+                stack.enter_context(patch.object(omi_flags, 'snapshot', return_value=snapshot))
+                stack.enter_context(patch.object(omi_flags, 'evaluate', return_value=flag))
+                stack.enter_context(patch.object(omi_flags, 'snapshot_age_seconds', return_value=0))
+            if unit in ('conversation-entities', 'review') and ['Authorization', 'Bearer invalid'] in when['headers']:
+                from firebase_admin import auth
+
+                stack.enter_context(patch.dict(os.environ, LOCAL_DEVELOPMENT='false'))
+                stack.enter_context(patch.object(auth, 'verify_id_token', side_effect=auth.InvalidIdTokenError('fixture')))
+            if unit == 'developer-keys':
+                from firebase_admin import auth
+
+                def fixture_identity(token):
+                    if token != 'fixture-uid-test-w1':
+                        raise ValueError('unknown test token')
+                    return {'uid': 'uid-test-w1'}
+
+                stack.enter_context(patch.object(auth, 'verify_id_token', fixture_identity))
             if unit == 'telemetry':
                 from database import csat
 
@@ -548,6 +580,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         'effects': stub.calls,
         'cost': {**cost.summary(), 'llm_calls': stub.llm_calls(), 'llm_prompt_bytes': stub.prompt_bytes},
     }
+    if unit == 'entity-pages':
+        reveal_offers(then['firestore_after'])
     for field, value in emitted.items():
         if value is not None:
             then[field] = _mask_server_time(value, window, hits, '/' + field)
@@ -558,3 +592,16 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
             'otherwise the behaviour is not deterministic and cannot be a case'
         )
     return {'then': then, 'errors': errors}
+
+
+def reveal_offers(documents):
+    """Compare decrypted offer fields. The random envelope nonce differs on every write."""
+    from utils.encryption import decrypt
+
+    for path, doc in documents.items():
+        if '/review_answers/' not in path or not doc:
+            continue
+        for name in ('item', 'source'):
+            wrapper = doc['fields'][name]['mapValue']['fields']['review_encrypted_v1']
+            raw = wrapper.pop('stringValue')
+            wrapper['decoded'] = json.loads(decrypt(raw, path.split('/')[1]))
