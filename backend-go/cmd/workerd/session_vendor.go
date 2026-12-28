@@ -161,6 +161,9 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 		if err != nil {
 			return s.failSend(ctx, a, held, err)
 		}
+		if len(transcript.Utterances) == 0 && s.observeEmpty != nil {
+			s.observeEmpty(c.Route, transcript.AudioDurationMS, transcript.CoversAudio(c.CaptureEnd-c.CaptureStart))
+		}
 		if ok, checkErr := s.replyAllowed(ctx, a, held, transcript); !ok {
 			return checkErr
 		}

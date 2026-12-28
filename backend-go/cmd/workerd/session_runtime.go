@@ -189,6 +189,7 @@ func quietUploads(registry *prometheus.Registry) func(session.Route) {
 
 func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, sampler *leader, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
 	gpu.observeQuiet = quietUploads(registry)
+	gpu.observeEmpty = emptyReplyLengths(registry)
 	gpu.store.ObserveDeletion = newDeletionMetrics(registry)
 	gpu.store.ObserveServerText = newServerTextMetrics(registry)
 	var count429 map[session.Route]func()

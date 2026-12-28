@@ -23,6 +23,7 @@ import (
 
 type sessionGPU struct {
 	observeQuiet func(session.Route)
+	observeEmpty func(session.Route, float64, bool)
 
 	logger      *slog.Logger
 	queue       *queue.Store

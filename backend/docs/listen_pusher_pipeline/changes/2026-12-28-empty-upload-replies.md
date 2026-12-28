@@ -14,3 +14,8 @@ An older worker on either attempt leaves the previous failure behavior.
 The counter `omi_go_batch_quiet_uploads_total` records new settlements by provider order.
 A successful empty piece is `no_words` for late rollover, which treats the audio as
 processed. This change does not enable rollover or change the sending minimum.
+
+`omi_go_batch_empty_reply_duration_total` counts every successful empty provider
+reply at any speech length, before the settlement decision. Labels are provider
+(modulate or soniox) and result (ok, missing_or_zero including invalid values,
+or too_short). A piece can have two replies. These counts cannot identify pairs.
