@@ -109,7 +109,7 @@ def outside(monkeypatch):
     monkeypatch.setattr(voice_inbox.asyncio, 'sleep', sleep)
     server.connected = []
     for module in (events, routes):
-        monkeypatch.setattr(module, 'agent_connected', server.connected.append)
+        monkeypatch.setattr(module, 'agent_connected', lambda *who: server.connected.append(who))
     server.pushes = AsyncMock()
     monkeypatch.setattr(voice_inbox, 'dispatch_notification_async', server.pushes)
     return server
@@ -196,7 +196,7 @@ async def test_a_new_chat_is_verified_saved_and_takes_the_button(db, outside):
     )
     assert SECRET not in str(db.docs)
     assert _pointer(db) == ('agent:chatgpt', False)
-    assert outside.connected == [UID]
+    assert outside.connected == [(UID, 'agent:chatgpt')]
 
 
 @pytest.mark.asyncio
@@ -208,7 +208,7 @@ async def test_a_refresh_extends_the_same_chat_without_a_new_challenge_or_a_swit
         'events/subscribe', _subscription(ttlMs=1000), _auth(grant_id='grant-2'), mcp_name='button.pressed'
     )
     assert short['result']['id'] == first and len(outside.requests) == 1
-    assert outside.connected == [UID]  # Only the new chat counts as a connected agent.
+    assert outside.connected == [(UID, 'agent:chatgpt')]  # Only the new chat counts as a connected agent.
     row = _row(db, first)
     assert (row['created_at'], row['grant_id']) == (created_at, 'grant-2')
     assert row['expires_at'] - datetime.now(timezone.utc) > timedelta(minutes=9)
@@ -458,7 +458,7 @@ def test_claude_is_saved_once_its_first_run_starts(app, db, outside):
     assert run.headers['authorization'] == f'Bearer {TOKEN}'
     assert json.loads(run.content) == {'text': 'This is a test from Omi.'}
     assert TOKEN not in str(db.docs) and TOKEN not in state.text
-    assert outside.connected == [UID]
+    assert outside.connected == [(UID, 'agent:claude')]
 
     assert app.portal.call(_press, db) == 'delivered'
     assert json.loads(outside.requests[1].content) == {'text': 'buy café milk'}

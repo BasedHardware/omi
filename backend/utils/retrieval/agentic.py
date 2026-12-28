@@ -30,7 +30,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 # Context variable to store config for tools
 agent_config_context: contextvars.ContextVar[dict] = contextvars.ContextVar('agent_config', default=None)
 
-from config.agent_handoff import tool_enabled as handoff_tool_enabled
+from config.agent_handoff import DECLINED, tool_enabled as handoff_tool_enabled
 from models.app import App
 from utils.agent_handoff import TOOL_NAME as HANDOFF_TOOL_NAME, build_handoff_tools, is_handoff_line
 from utils.journey_metrics_contract import ClientKind
@@ -748,6 +748,8 @@ def _messages_to_anthropic(messages: List[Message]) -> list:
         content = msg.text
         if msg.sender != 'ai' and msg.routed_to_agent_name and not msg.delivery_error:
             content += f"\n[Passed on to {msg.routed_to_agent_name}]"
+        if msg.sender != 'ai' and msg.delivery_error == DECLINED:
+            content += '\n[They did not want this passed on to an agent]'
         if msg.sender != 'ai' and msg.files_id:
             content += f"\n[Files attached to this turn: {', '.join(msg.files_id)}]"
         anthropic_messages.append({"role": role, "content": content})
@@ -1258,6 +1260,7 @@ async def execute_agentic_chat_stream(
     shaped_invocation: bool = False,
     voice_message_id: Optional[str] = None,
     typed_message_id: Optional[str] = None,
+    can_ask_agent: bool = False,
 ) -> AsyncGenerator[str, None]:
     """Execute an agentic chat interaction with streaming.
 
@@ -1465,8 +1468,15 @@ user chose not to send; acknowledge that rather than retrying.
     agent_handoffs: List[dict] = []
     origin_id = voice_message_id or typed_message_id
     own_tools = device_tools
-    if origin_id and app is None and (runtime is None or runtime.surface == 'app') and handoff_tool_enabled():
-        own_tools = device_tools + build_handoff_tools(uid, messages, origin_id, device_tool_gate, agent_handoffs)
+    if (
+        origin_id
+        and app is None
+        and (runtime is None or runtime.surface == 'app')
+        and await run_blocking(db_executor, handoff_tool_enabled, uid)
+    ):
+        own_tools = device_tools + build_handoff_tools(
+            uid, messages, origin_id, device_tool_gate, agent_handoffs, can_ask=can_ask_agent
+        )
 
     tool_schemas, tool_registry = _convert_tools(core_tools + own_tools, app_tools)
     tool_registry = dict(tool_registry)

@@ -90,6 +90,11 @@ def resolve_lead_agent(uid: str) -> Optional[LeadAgent]:
     agent_id = lead_agent_db.stored_lead_agent_id(uid) if button_to_agent_enabled() else None
     if agent_id is None:
         return None
+    return resolve_agent_by_id(uid, agent_id)
+
+
+def resolve_agent_by_id(uid: str, agent_id: str) -> Optional[LeadAgent]:
+    """ChatGPT, Claude or an agent with a key, or None while it cannot take prompts."""
     hosted = button_agent_for_id(agent_id)
     if hosted:
         return resolve_hosted_agent(uid, hosted)

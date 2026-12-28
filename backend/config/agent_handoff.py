@@ -6,11 +6,24 @@ from config.refactor_modes import default_on
 BUTTON_TO_AGENT_ENV = 'BUTTON_TO_AGENT_ENABLED'
 # Kill switch: on unless set to a false word. Off withholds send_to_agent from the chat agent.
 AGENT_HANDOFF_TOOL_ENV = 'CHAT_AGENT_HANDOFF_TOOL_ENABLED'
+# Who has the tool: a rule in the Omi flag store. Without a rule, or while the store cannot be read, nobody.
+AGENT_HANDOFF_FLAG_KEY = 'chat-agent-handoff'
+
+# A client sends this with a chat request when it can show "Send this to ChatGPT?" with its two buttons.
+CAN_ASK_HEADER = 'X-Omi-Agent-Question'
+# ``delivery_error`` of a request the person did not want passed on.
+DECLINED = 'declined'
 
 
 def button_to_agent_enabled() -> bool:
     return default_on(BUTTON_TO_AGENT_ENV)
 
 
-def tool_enabled() -> bool:
-    return default_on(AGENT_HANDOFF_TOOL_ENV)
+def tool_enabled(uid: str) -> bool:
+    """May read the flag store: call it off the event loop."""
+    if not default_on(AGENT_HANDOFF_TOOL_ENV):
+        return False
+    from utils import omi_flags
+
+    rule = omi_flags.resolve(AGENT_HANDOFF_FLAG_KEY, uid)
+    return rule is not None and rule.enabled

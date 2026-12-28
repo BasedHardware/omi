@@ -380,6 +380,7 @@ def _chat_message(text, sender='human'):
         files_id=[],
         content_blocks=[],
         routed_to_agent_name=None,
+        delivery_error=None,
     )
 
 

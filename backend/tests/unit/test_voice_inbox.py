@@ -176,7 +176,7 @@ def client(db, public_dns, agent_key, monkeypatch):
     monkeypatch.setattr(routes, 'get_mcp_api_key_auth', AsyncMock(side_effect=lambda *_: verified_auth()))
     monkeypatch.setattr(dependencies, '_check_api_key_rate_limit_async', AsyncMock())
     app.state.connected = []
-    monkeypatch.setattr(routes, 'agent_connected', app.state.connected.append)
+    monkeypatch.setattr(routes, 'agent_connected', lambda *who: app.state.connected.append(who))
     with TestClient(app) as test_client:
         yield test_client
 
@@ -482,7 +482,7 @@ def test_webhook_secret_is_shown_once_and_encrypted_at_rest(client, db):
     }
     inbox = db.docs[f'mcp_api_keys/{KEY}']['voice_inbox']
     assert inbox['webhook_url'] is None and inbox['webhook_secret'] is None
-    assert client.app.state.connected == [UID, UID]  # A request may be waiting for this agent.
+    assert client.app.state.connected == [(UID, KEY)]  # Once: a later setup may come from the agent alone.
 
 
 def test_long_poll_status_follows_the_last_pull(client, db, monkeypatch):

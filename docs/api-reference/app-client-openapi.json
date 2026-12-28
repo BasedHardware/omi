@@ -21521,6 +21521,36 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HandoffAnswer": {
+        "description": "The answer to \"Send this to ChatGPT?\".",
+        "properties": {
+          "agent_key_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^/]+$",
+            "title": "Agent Key Id",
+            "type": "string"
+          },
+          "message_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^/]+$",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "send": {
+            "title": "Send",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message_id",
+          "agent_key_id",
+          "send"
+        ],
+        "title": "HandoffAnswer",
+        "type": "object"
+      },
       "HandoffRetry": {
         "properties": {
           "message_id": {
@@ -86638,6 +86668,102 @@
         ]
       }
     },
+    "/v1/users/lead-agent/answer": {
+      "post": {
+        "description": "Yes or no to \"Send this to ChatGPT?\". A yes sends the message and answers what became of it, a no answers null.",
+        "operationId": "answer_handoff_question_v1_users_lead_agent_answer_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoffAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HandoffRetryResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Answer Handoff Question V1 Users Lead Agent Answer Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Answer Handoff Question",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/v1/users/lead-agent/retry": {
       "post": {
         "description": "Send a chat message that no agent got: ChatGPT or Claude did not take it, or none was connected yet.",
@@ -97732,6 +97858,22 @@
             "schema": {
               "title": "X-App-Platform",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Omi-Agent-Question",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Omi-Agent-Question"
             }
           },
           {

@@ -19,6 +19,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 import database.chat as chat_db
 import database.lead_agent as lead_agent_db
+from config.agent_handoff import DECLINED
 from database._client import get_firestore_client
 
 # Routed rows share the collection with regular chat, so a page is a bounded newest-first scan
@@ -106,6 +107,35 @@ def leave_for_next_agent(uid: str, message_id: str, *, is_follow_up: bool, fires
     )
 
 
+def ask_before_sending(
+    uid: str, message_id: str, key_id: str, *, is_follow_up: bool, firestore_client: Any = None
+) -> None:
+    """Remember which agent the person was asked about. Raises NotFound when the message was deleted."""
+    _messages(uid, firestore_client).document(message_id).update(
+        {'asked_about_agent': key_id, 'routed_as_follow_up': is_follow_up}
+    )
+
+
+def decline(uid: str, message_id: str, *, firestore_client: Any = None) -> bool:
+    """The person said no. False when they were not asked, or when the message already went out."""
+    client = firestore_client or get_firestore_client()
+    ref = _messages(uid, client).document(message_id)
+    snapshot = ref.get()
+    row = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    if not row.get('asked_about_agent') or row.get('routed_to_agent_key_id'):
+        return False
+    try:
+        ref.update({'delivery_error': DECLINED}, option=client.write_option(last_update_time=snapshot.update_time))
+    except (FailedPrecondition, NotFound):
+        return False
+    return True
+
+
+def routed_agent_id(uid: str, message_id: str, *, firestore_client: Any = None) -> Optional[str]:
+    snapshot = _messages(uid, firestore_client).document(message_id).get(['routed_to_agent_key_id'])
+    return (snapshot.to_dict() or {}).get('routed_to_agent_key_id') if snapshot.exists else None
+
+
 def delivery_state(uid: str, message_id: str, *, firestore_client: Any = None) -> DeliveryState:
     snapshot = _messages(uid, firestore_client).document(message_id).get(['delivery_status', 'delivery_error'])
     row = (snapshot.to_dict() or {}) if snapshot.exists else {}
@@ -121,12 +151,13 @@ def mark_failed(uid: str, key_id: str, message_id: str, reason: str, *, firestor
 
 
 def claim_unsent(
-    uid: str, message_id: str, key_id: str, agent_name: str, *, firestore_client: Any = None
+    uid: str, message_id: str, key_id: str, agent_name: str, *, said_yes: bool = False, firestore_client: Any = None
 ) -> Optional[Dict[str, Any]]:
     """Give this agent a message that no agent got, and return it decrypted. None when there is none.
 
-    That is a prompt ChatGPT or Claude did not take, or a message from before an agent was connected. Of two callers
-    at once only one gets it.
+    That is a prompt ChatGPT or Claude did not take, or a message from before an agent was connected. With
+    ``said_yes`` it is only a request the person was asked about, for the agent the question named. Of two callers at
+    once only one gets it.
     """
     client = firestore_client or get_firestore_client()
     ref = _messages(uid, client).document(message_id)
@@ -134,6 +165,8 @@ def claim_unsent(
     row = (snapshot.to_dict() or {}) if snapshot.exists else {}
     was_routed = bool(row.get('routed_to_agent_key_id'))
     if row.get('sender') != 'human' or (was_routed and not row.get('delivery_error')):
+        return None
+    if row.get('delivery_error') == DECLINED or (said_yes and (was_routed or row.get('asked_about_agent') != key_id)):
         return None
     patch = {
         'routed_to_agent_key_id': key_id,

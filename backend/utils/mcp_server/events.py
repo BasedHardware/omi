@@ -143,7 +143,7 @@ async def _subscribe(
         await run_blocking(
             db_executor, lead_agent_db.switch_lead_agent, auth.uid, button_agent_id(agent), keep='chosen'
         )
-        agent_connected(auth.uid)
+        agent_connected(auth.uid, button_agent_id(agent))
     return {
         'id': subscription_id,
         'refreshBefore': expires_at.isoformat().replace('+00:00', 'Z'),

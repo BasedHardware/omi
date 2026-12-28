@@ -50,6 +50,7 @@ def test_mobile_stored_documents_stream_bytes_and_prompt_inputs_match(environmen
     async def provider(*args, **kwargs):
         # Only the extracted route binds the stored human message to the turn (backend/docs/plugin-transport.md).
         origin_ids.append(kwargs.pop('typed_message_id', None))
+        assert kwargs.pop('can_ask_agent', False) is False  # This client did not say that it can.
         captures.append((args, {k: v for k, v in kwargs.items() if k != 'callback_data'}))
         if scenario == 'typed_error':
             kwargs['callback_data'].update(error='timeout', answer='Try again')

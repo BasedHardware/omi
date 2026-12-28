@@ -23,9 +23,10 @@ from config.mcp_agents import (
     button_agent_id,
     key_supports_voice_inbox,
 )
+from database.voice_inbox import DeliveryState
 from database.voice_chat_wake import WaitUnavailable, publish_voice_inbox_message, wait_for_voice_inbox
 from dependencies import ApiKeyAuth, api_key_header, get_mcp_api_key_auth, require_mcp_scope_auth
-from utils.agent_handoff import agent_connected, retry_handoff
+from utils.agent_handoff import agent_connected, decline_handoff, retry_handoff, send_after_yes
 from utils.button_agents import parse_routine_trigger, routine_url, setup_step
 from utils.executors import db_executor, run_blocking
 from utils.http_client import UnsafeWebhookURLError
@@ -105,6 +106,13 @@ class LeadAgentTestResponse(BaseModel):
 
 class HandoffRetry(BaseModel):
     message_id: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+
+
+class HandoffAnswer(HandoffRetry):
+    """The answer to "Send this to ChatGPT?"."""
+
+    agent_key_id: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+    send: bool
 
 
 class HandoffRetryResponse(BaseModel):
@@ -334,7 +342,7 @@ async def connect_claude_routine(
         raise HTTPException(status_code=502, detail='claude_unavailable')
     await run_blocking(db_executor, button_agents_db.save_routine, uid, routine_id, token)
     await run_blocking(db_executor, lead_agent_db.switch_lead_agent, uid, agent.key_id, keep='chosen')
-    agent_connected(uid)
+    agent_connected(uid, agent.key_id)
     return await run_blocking(db_executor, _lead_agent_state, uid)
 
 
@@ -343,6 +351,7 @@ def disconnect_button_agent(
     agent: str = Depends(_button_agent), uid: str = Depends(auth_endpoints.get_current_user_uid)
 ):
     button_agents_db.disconnect_agent(uid, agent)
+    lead_agent_db.withdraw_request_consent(uid, button_agent_id(agent))
     return _lead_agent_state(uid)
 
 
@@ -381,9 +390,12 @@ async def retry_failed_handoff(
     uid: str = Depends(auth_endpoints.with_rate_limit(auth_endpoints.get_current_user_uid, 'users:lead_agent_test')),
 ):
     """Send a chat message that no agent got: ChatGPT or Claude did not take it, or none was connected yet."""
-    sent = await retry_handoff(uid, body.message_id)
+    return _sent(await retry_handoff(uid, body.message_id))
+
+
+def _sent(sent: Optional[Tuple[LeadAgent, DeliveryState]]) -> HandoffRetryResponse:
     if sent is None:
-        raise HTTPException(status_code=409, detail='Nothing to send, or no agent is connected')
+        raise HTTPException(status_code=409, detail='Nothing to send, or the agent is not connected')
     agent, state = sent
     return HandoffRetryResponse(
         routed_to_agent_key_id=agent.key_id,
@@ -391,6 +403,19 @@ async def retry_failed_handoff(
         delivery_status=state.status or 'pending',
         delivery_error=state.error,
     )
+
+
+@router.post('/v1/users/lead-agent/answer', response_model=Optional[HandoffRetryResponse], tags=['users'])
+async def answer_handoff_question(
+    body: HandoffAnswer,
+    uid: str = Depends(auth_endpoints.with_rate_limit(auth_endpoints.get_current_user_uid, 'users:lead_agent_test')),
+):
+    """Yes or no to "Send this to ChatGPT?". A yes sends the message and answers what became of it, a no answers null."""
+    if body.send:
+        return _sent(await send_after_yes(uid, body.message_id, body.agent_key_id))
+    if not await decline_handoff(uid, body.message_id):
+        raise HTTPException(status_code=409, detail='This message was already sent, or nobody asked about it')
+    return None
 
 
 # --- Agents (MCP API key) -------------------------------------------------------------------------
@@ -451,7 +476,8 @@ async def configure_voice_inbox(
     replaced_key_id = await run_blocking(db_executor, _claim_lead, auth, first_setup)
     if replaced_key_id:
         await move_pending_prompts(auth.uid, replaced_key_id, auth.key_id)
-    agent_connected(auth.uid)
+    if first_setup:  # A later one may come from the agent alone.
+        agent_connected(auth.uid, auth.key_id)
     lead = await run_blocking(db_executor, _lead_status, auth.uid, auth.key_id)
     return VoiceInboxConfigResponse(mode=body.mode, ready=True, webhook_url=url, webhook_secret=secret, **lead)
 

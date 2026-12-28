@@ -16,6 +16,7 @@ import uuid
 import base64
 from datetime import datetime, timezone
 from typing import Optional
+from config.agent_handoff import CAN_ASK_HEADER
 from utils.executors import db_executor, llm_executor, run_blocking
 from utils import feature_activity
 from config.on_demand_gates import CHAT
@@ -695,6 +696,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
                 device_tool_names=set(data.device_tools or ()),
                 shaped_invocation=True,
                 typed_message_id=message.id if typed_origin else None,
+                can_ask_agent=options.headers.get(CAN_ASK_HEADER) == '1',
             )
             async with closing_async_stream(producer):
                 async for chunk in producer:

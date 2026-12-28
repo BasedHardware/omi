@@ -534,6 +534,7 @@ async def process_voice_message_segment_stream(
     *,
     register_answer: Callable[[str, Callable[[], Awaitable[int]]], None],
     lead_agent: Optional[LeadAgent] = None,
+    can_ask_agent: bool = False,
 ) -> AsyncGenerator[str, None]:
     if not language:
         language = await run_blocking(db_executor, resolve_voice_message_language, uid, None)
@@ -739,6 +740,7 @@ async def process_voice_message_segment_stream(
             callback_data=callback_data,
             platform=platform,
             voice_message_id=message.id,
+            can_ask_agent=can_ask_agent,
         ):
             if chunk:
                 if chunk.startswith('error: '):

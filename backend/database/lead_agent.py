@@ -3,13 +3,14 @@
 ``users/{uid}.lead_agent_key_id`` names the MCP API key that receives pendant prompts, or a hosted agent
 (``agent:chatgpt``, ``database/button_agents.py``). ``lead_agent_chosen`` is false when Omi picked it as that
 agent was set up; a row without the field counts as the person's choice.
+``agent_requests_agreed`` lists the agents the person let Omi pass chat requests on to, the newest yes first.
 ``mcp_api_keys/{key_id}.voice_inbox`` holds how that agent listens. The webhook signing
 secret is encrypted with the owner's key and never leaves this module through a summary.
 """
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Literal, NamedTuple, Optional
+from typing import Any, Dict, List, Literal, NamedTuple, Optional
 
 from google.api_core.exceptions import NotFound
 from google.cloud.firestore_v1 import FieldFilter
@@ -31,6 +32,15 @@ class StoredLeadAgent(NamedTuple):
     agent_id: Optional[str]
     works: bool
     chosen: bool
+
+
+class RequestConsent(NamedTuple):
+    """To whom Omi may pass a chat request on without asking first."""
+
+    lead_chosen: bool
+    agreed: List[str]
+    # The person chose Omi itself for the button, so a yes counts for one request only.
+    chose_omi: bool
 
 
 def _key_ref(key_id: str, firestore_client: Any) -> Any:
@@ -73,13 +83,37 @@ def get_owned_key(uid: str, key_id: str, *, firestore_client: Any = None) -> Opt
 
 
 def _read_pointer(uid: str, firestore_client: Any) -> Dict[str, Any]:
-    snapshot = _user_ref(uid, firestore_client).get(['lead_agent_key_id', 'lead_agent_chosen'])
+    snapshot = _user_ref(uid, firestore_client).get(['lead_agent_key_id', 'lead_agent_chosen', 'agent_requests_agreed'])
     return (snapshot.to_dict() or {}) if snapshot.exists else {}
 
 
 def stored_lead_agent_id(uid: str, *, firestore_client: Any = None) -> Optional[str]:
     agent_id = _read_pointer(uid, firestore_client).get('lead_agent_key_id')
     return agent_id if isinstance(agent_id, str) and agent_id else None
+
+
+def read_request_consent(uid: str, *, firestore_client: Any = None) -> RequestConsent:
+    pointer = _read_pointer(uid, firestore_client)
+    chosen = 'lead_agent_key_id' in pointer and pointer.get('lead_agent_chosen') is not False
+    has_lead = bool(pointer.get('lead_agent_key_id'))
+    return RequestConsent(chosen and has_lead, pointer.get('agent_requests_agreed') or [], chosen and not has_lead)
+
+
+def agree_to_requests(uid: str, agent_id: str, *, firestore_client: Any = None) -> None:
+    """Remember the person's yes for this agent, unless they chose Omi itself for the button."""
+    consent = read_request_consent(uid, firestore_client=firestore_client)
+    if not consent.chose_omi and consent.agreed[:1] != [agent_id]:
+        _save_agreed(uid, [agent_id, *(other for other in consent.agreed if other != agent_id)], firestore_client)
+
+
+def withdraw_request_consent(uid: str, agent_id: str, *, firestore_client: Any = None) -> None:
+    agreed = read_request_consent(uid, firestore_client=firestore_client).agreed
+    if agent_id in agreed:
+        _save_agreed(uid, [other for other in agreed if other != agent_id], firestore_client)
+
+
+def _save_agreed(uid: str, agreed: List[str], firestore_client: Any) -> None:
+    merge_user_row(uid, {'agent_requests_agreed': agreed}, client=firestore_client or get_firestore_client())
 
 
 def get_listening_key(uid: str, key_id: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
@@ -107,7 +141,10 @@ def set_lead_agent_key_id(
     uid: str, key_id: Optional[str], *, chosen: bool = True, firestore_client: Any = None
 ) -> None:
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    merge_user_row(uid, {'lead_agent_key_id': key_id, 'lead_agent_chosen': chosen}, client=client)
+    row: Dict[str, Any] = {'lead_agent_key_id': key_id, 'lead_agent_chosen': chosen}
+    if key_id is None:
+        row['agent_requests_agreed'] = []  # The person wants Omi to answer, so an earlier yes ends.
+    merge_user_row(uid, row, client=client)
 
 
 def read_stored_lead_agent(uid: str, *, firestore_client: Any = None) -> StoredLeadAgent:

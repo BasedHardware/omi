@@ -3373,6 +3373,12 @@ export interface HTTPValidationError {
   detail?: Array<ValidationError>;
 }
 
+export interface HandoffAnswer {
+  agent_key_id: string;
+  message_id: string;
+  send: boolean;
+}
+
 export interface HandoffRetry {
   message_id: string;
 }
@@ -7755,6 +7761,7 @@ export interface OmiApiSchemas {
   "GoalUpdate": GoalUpdate;
   "GoogleCalendarEvent": GoogleCalendarEvent;
   "HTTPValidationError": HTTPValidationError;
+  "HandoffAnswer": HandoffAnswer;
   "HandoffRetry": HandoffRetry;
   "HandoffRetryResponse": HandoffRetryResponse;
   "HarnessEdit": HarnessEdit;
@@ -12959,6 +12966,16 @@ export interface OmiApiPaths {
       operationId: "set_lead_agent_v1_users_lead_agent_put";
       responses: {
         "200": LeadAgentResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/users/lead-agent/answer": {
+    post: {
+      operationId: "answer_handoff_question_v1_users_lead_agent_answer_post";
+      responses: {
+        "200": HandoffRetryResponse | null;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -23380,6 +23397,27 @@ export async function set_lead_agent_v1_users_lead_agent_put(header: { authoriza
   const _search = "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "PUT",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function answer_handoff_question_v1_users_lead_agent_answer_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: HandoffAnswer, init?: OmiApiClientInit): Promise<HandoffRetryResponse | null> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/lead-agent/answer`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
     headers: {
       ...(body ? { 'Content-Type': 'application/json' } : {}),
       ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),

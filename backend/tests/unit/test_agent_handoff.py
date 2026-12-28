@@ -16,14 +16,14 @@ import database.chat as chat_db
 import database.helpers as db_helpers
 import database.lead_agent as lead_agent_db
 import database.voice_inbox as voice_inbox_db
-from config.agent_handoff import AGENT_HANDOFF_TOOL_ENV
+from config.agent_handoff import AGENT_HANDOFF_FLAG_KEY, AGENT_HANDOFF_TOOL_ENV
 from database import voice_chat_wake
 from models.chat import Message
 from routers import voice_inbox as routes
 from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from tests.unit.test_chat_app_personality import _app
 from tests.unit.test_voice_inbox import UID, _Firestore, _key_doc
-from utils import agent_handoff, http_client, voice_inbox
+from utils import agent_handoff, http_client, omi_flags, voice_inbox
 from utils.device_tools import DeviceToolGate
 from utils.other import endpoints as auth_endpoints
 from utils.retrieval import agentic
@@ -65,11 +65,28 @@ def agents(monkeypatch):
     return outside
 
 
-def _connect_claude():
+@pytest.fixture
+def api(db, agents, monkeypatch):
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[auth_endpoints.get_current_user_uid] = lambda: UID
+    monkeypatch.setattr(auth_endpoints, '_enforce_rate_limit', lambda *_a, **_k: None)
+    with TestClient(app) as client:
+        yield client
+
+
+@pytest.fixture
+def retry(api):
+    return lambda: api.post('/v1/users/lead-agent/retry', json={'message_id': 'm1'})
+
+
+def _connect_claude(*, agreed=True):
     button_agents_db.save_routine(UID, 'trig_01AbCdEfGhIjKlMn', 'sk-ant-oat01-' + 'a' * 60)
+    if agreed:
+        lead_agent_db.agree_to_requests(UID, CLAUDE)
 
 
-def _connect_chatgpt():
+def _connect_chatgpt(*, agreed=True):
     button_agents_db.save_subscription(
         UID,
         'sub_1',
@@ -79,11 +96,15 @@ def _connect_chatgpt():
         grant_id='grant-1',
         expires_at=NOW + timedelta(days=1),
     )
+    if agreed:
+        lead_agent_db.agree_to_requests(UID, CHATGPT)
 
 
-def _connect_key(db, *, seen_ago=timedelta(0)):
+def _connect_key(db, *, seen_ago=timedelta(0), agreed=True):
     inbox = {'mode': 'long_poll', 'last_seen_at': datetime.now(timezone.utc) - seen_ago}
     db.docs['mcp_api_keys/key-1'] = {**_key_doc('key-1', name='Hermes'), 'voice_inbox': inbox}
+    if agreed:
+        lead_agent_db.agree_to_requests(UID, 'key-1')
 
 
 def _say(db, message_id, text, *, minutes_ago=0.0, sender='human', **fields):
@@ -98,10 +119,10 @@ def _row(db, message_id='m1'):
     return db.docs[f'users/{UID}/messages/{message_id}']
 
 
-def _turn(asked):
+def _turn(asked, *, can_ask=True):
     """The tool as Omi's model gets it for one message, and the cards the turn ends with."""
     turn = SimpleNamespace(gate=DeviceToolGate(), blocks=[])
-    [tool] = agent_handoff.build_handoff_tools(UID, [asked], asked.id, turn.gate, turn.blocks)
+    [tool] = agent_handoff.build_handoff_tools(UID, [asked], asked.id, turn.gate, turn.blocks, can_ask=can_ask)
 
     async def call(request=True, follow_up=False):
         return await tool.ainvoke({'wants_something_done': request, 'needs_earlier_messages': follow_up})
@@ -182,33 +203,42 @@ async def test_a_message_deleted_meanwhile_goes_nowhere(db, agents):
     assert not agents.got and not turn.blocks
 
 
-def test_who_gets_a_request(db):
-    def agent_id():
-        agent = agent_handoff.resolve_task_agent(UID)
-        return agent and agent.key_id
+def test_who_gets_a_request_and_who_must_be_asked_about(db):
+    def found():
+        task = agent_handoff.resolve_task_agent(UID)
+        return task and (task.agent.key_id, task.allowed)
 
-    _connect_key(db, seen_ago=timedelta(minutes=5))
-    assert agent_id() is None  # An agent that stopped listening would leave the request lying around.
-    _connect_key(db)
-    assert agent_id() == 'key-1'
-    _connect_claude()
-    assert agent_id() == CLAUDE
+    _connect_key(db, seen_ago=timedelta(minutes=5), agreed=False)
+    assert found() is None  # An agent that stopped listening would leave the request lying around.
+    _connect_key(db, agreed=False)
+    assert found() == ('key-1', False)  # Reading messages is no permission.
+    _connect_claude(agreed=False)
+    assert found() == (CLAUDE, False)
+    lead_agent_db.switch_lead_agent(UID, 'key-1', keep='chosen')
+    assert found() == ('key-1', False)  # Omi picked it for the button, not the person.
+    lead_agent_db.agree_to_requests(UID, CLAUDE)
+    assert found() == (CLAUDE, True)
     lead_agent_db.set_lead_agent_key_id(UID, 'key-1')
-    assert agent_id() == 'key-1'
+    assert found() == ('key-1', True)
+    lead_agent_db.set_lead_agent_key_id(UID, None)  # They want Omi to answer, which also ends an earlier yes.
+    assert found() == (CLAUDE, False)
+    lead_agent_db.agree_to_requests(UID, CLAUDE)
+    assert found() == (CLAUDE, False)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'turn, switch, offered',
+    'turn, switch, allowed, offered',
     [
-        ({'typed_message_id': 'm1'}, 'true', True),
-        ({'voice_message_id': 'm1'}, 'true', True),
-        ({'typed_message_id': 'm1'}, 'false', False),
-        ({'typed_message_id': 'm1', 'app': _app()}, 'true', False),
-        ({}, 'true', False),
+        ({'typed_message_id': 'm1'}, 'true', [UID], True),
+        ({'voice_message_id': 'm1'}, 'true', [UID], True),
+        ({'typed_message_id': 'm1'}, 'false', [UID], False),
+        ({'typed_message_id': 'm1'}, 'true', ['someone-else'], False),
+        ({'typed_message_id': 'm1', 'app': _app()}, 'true', [UID], False),
+        ({}, 'true', [UID], False),
     ],
 )
-async def test_the_tool_is_offered_for_a_stored_message_to_omi_itself(monkeypatch, turn, switch, offered):
+async def test_the_tool_is_offered_for_a_stored_message_to_omi_itself(monkeypatch, turn, switch, allowed, offered):
     tools = {}
 
     async def model(_prompt, _messages, _schemas, registry, callback, answer, _guard, _config):
@@ -217,6 +247,8 @@ async def test_the_tool_is_offered_for_a_stored_message_to_omi_itself(monkeypatc
         await callback.end()
 
     monkeypatch.setenv(AGENT_HANDOFF_TOOL_ENV, switch)
+    rule = omi_flags.FlagRule(key=AGENT_HANDOFF_FLAG_KEY, active=True, allow_uids=frozenset(allowed))
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(1, {rule.key: rule}))
     monkeypatch.setattr(agentic, '_run_openai_agent_stream', model)
     monkeypatch.setattr(agentic, 'load_legacy_prompt_for_surface', AsyncMock(return_value='You are Omi.'))
     asked = Message(id='m1', text='Text Anna', created_at=NOW, sender='human', type='text')
@@ -291,7 +323,7 @@ async def test_a_press_ends_with_a_true_line_in_the_chat(db, agents, answers, li
     _connect_claude()
     agents.answers = answers
     press = _say(db, 'm1', 'Text Anna', routed_to_agent_key_id=CLAUDE, delivery_status='pending')
-    agent = agent_handoff.resolve_task_agent(UID)
+    agent = agent_handoff.resolve_task_agent(UID).agent
     done = await agent_handoff.finished_press(await agent_handoff.hand_off_press(UID, agent, press))
     assert done.line.text == _row(db, done.line.id)['text'] == line
     assert _row(db, done.line.id)['content_blocks'][0]['messageId'] == 'm1'
@@ -310,7 +342,7 @@ async def test_a_slow_delivery_still_gets_its_line(db, agents, monkeypatch):
     monkeypatch.setattr(voice_inbox, 'post_webhook', slow)
     monkeypatch.setattr(agent_handoff, 'WAIT_SECONDS', 0.01)
     message = _say(db, 'm1', 'Text Anna', routed_to_agent_key_id=CLAUDE, delivery_status='pending')
-    press = await agent_handoff.hand_off_press(UID, agent_handoff.resolve_task_agent(UID), message)
+    press = await agent_handoff.hand_off_press(UID, agent_handoff.resolve_task_agent(UID).agent, message)
     assert await agent_handoff.finished_press(press) is None
     answered.set()
     assert _row(db, (await press).line.id)['text'] == 'Sent to Claude'
@@ -327,22 +359,115 @@ def test_omi_knows_what_was_passed_on_and_does_not_copy_the_line():
             message('Sent to Claude', sender='ai', content_blocks=[block]),
             message('Text Bob', routed_to_agent_key_id=CLAUDE, routed_to_agent_name='Claude', delivery_error='limit'),
             message('I passed it on.', sender='ai', content_blocks=[block]),
+            message('Text Cleo', delivery_error='declined'),
         ]
     )
-    assert [turn['content'] for turn in turns] == ['Text Anna\n[Passed on to Claude]', 'Text Bob', 'I passed it on.']
+    assert [turn['content'] for turn in turns] == [
+        'Text Anna\n[Passed on to Claude]',
+        'Text Bob',
+        'I passed it on.',
+        'Text Cleo\n[They did not want this passed on to an agent]',
+    ]
 
 
-# --- Try Again --------------------------------------------------------------------------------------
+# --- "Send this to ChatGPT?" ------------------------------------------------------------------------
 
 
 @pytest.fixture
-def retry(db, agents, monkeypatch):
-    api = FastAPI()
-    api.include_router(routes.router)
-    api.dependency_overrides[auth_endpoints.get_current_user_uid] = lambda: UID
-    monkeypatch.setattr(auth_endpoints, '_enforce_rate_limit', lambda *_a, **_k: None)
-    with TestClient(api) as client:
-        yield lambda: client.post('/v1/users/lead-agent/retry', json={'message_id': 'm1'})
+def answer(db, agents, api):
+    def post(send, agent_id=CLAUDE, message_id='m1'):
+        body = {'message_id': message_id, 'agent_key_id': agent_id, 'send': send}
+        return api.post('/v1/users/lead-agent/answer', json=body)
+
+    return post
+
+
+def _ask(db, message_id='m1', text='Text Anna that I am late', **turn):
+    turn = _turn(_say(db, message_id, text), **turn)
+    return asyncio.run(turn.call()), turn
+
+
+def test_omi_asks_once_and_remembers_the_yes(db, agents, answer):
+    _connect_claude(agreed=False)
+    told, turn = _ask(db)
+    assert told.startswith('Not passed on yet') and '"Send this to Claude?"' in told
+    assert turn.blocks == [
+        {
+            'type': 'askAgent',
+            'id': 'ask_m1',
+            'messageId': 'm1',
+            'agentId': CLAUDE,
+            'agentName': 'Claude',
+            'task': 'Text Anna that I am late',
+        }
+    ]
+    assert not agents.got and 'routed_to_agent_key_id' not in _row(db)
+
+    assert answer(True).json()['delivery_status'] == 'delivered'
+    assert agents.got == [{'text': 'Text Anna that I am late'}]
+    assert answer(True).status_code == answer(False).status_code == 409  # It went out, once.
+    assert len(agents.got) == 1
+
+    told, turn = _ask(db, 'm2', 'Order coffee')
+    assert told.startswith('Claude has it') and turn.blocks[0]['type'] == 'agentHandoff'
+
+
+def test_a_no_sends_nothing_and_the_next_request_is_asked_about_again(db, agents, answer, retry):
+    _connect_claude(agreed=False)
+    _ask(db)
+    assert (answer(False).status_code, answer(False).json()) == (200, None)
+    assert Message(**_row(db)).model_dump()['delivery_error'] == 'declined'
+    assert answer(True).status_code == retry().status_code == 409
+    assert _ask(db, 'm2', 'Order coffee')[1].blocks[0]['type'] == 'askAgent'
+    assert not agents.got
+
+
+def test_whoever_chose_omi_for_the_button_is_asked_every_time(db, agents, answer):
+    _connect_claude()
+    lead_agent_db.set_lead_agent_key_id(UID, None)
+    for number, message_id in enumerate(('m1', 'm2')):
+        assert _ask(db, message_id)[1].blocks[0]['type'] == 'askAgent'
+        assert len(agents.got) == number
+        assert answer(True, message_id=message_id).json()['delivery_status'] == 'delivered'
+
+
+def test_a_yes_counts_only_for_the_question_that_was_asked(db, agents, answer):
+    _connect_claude(agreed=False)
+    _connect_chatgpt(agreed=False)
+    _say(db, 'm1', 'My door code is 1234')
+    assert answer(True).status_code == answer(False).status_code == 409  # Nobody asked.
+    _, turn = _ask(db)
+    asked_about, other = (CLAUDE, CHATGPT) if turn.blocks[0]['agentId'] == CLAUDE else (CHATGPT, CLAUDE)
+    assert answer(True, other).status_code == 409
+    assert not agents.got and lead_agent_db.read_request_consent(UID).agreed == []
+    assert answer(True, asked_about).status_code == 200
+
+
+def test_disconnecting_an_agent_ends_the_yes(db, api):
+    _connect_claude()
+    assert api.delete('/v1/users/button-agents/claude').status_code == 200
+    _connect_claude(agreed=False)
+    assert agent_handoff.resolve_task_agent(UID).allowed is False
+
+
+def test_a_client_without_the_question_is_told_where_to_choose(db, agents):
+    _connect_claude(agreed=False)
+    told, turn = _ask(db, can_ask=False)
+    assert 'Choose Claude for the pendant button' in told
+    assert not agents.got and not turn.blocks and 'asked_about_agent' not in _row(db)
+
+
+def test_try_again_goes_to_nobody_else(db, agents, answer, retry):
+    _connect_claude()
+    lead_agent_db.set_lead_agent_key_id(UID, None)
+    _ask(db)
+    agents.answers = [429]
+    assert answer(True).json()['delivery_error'] == 'limit'
+    _connect_chatgpt(agreed=False)  # The newer one, which they were never asked about.
+    assert retry().json()['routed_to_agent_name'] == 'Claude'
+
+
+# --- Try Again --------------------------------------------------------------------------------------
 
 
 def test_what_was_said_before_an_agent_was_connected_goes_out_after(db, agents, retry):
@@ -367,9 +492,9 @@ def connected(monkeypatch):
     """Runs what starts when an agent is connected, to its end."""
     monkeypatch.setattr(agent_handoff, 'AGENT_SETTLES_SECONDS', 0)
 
-    async def run():
+    async def run(agent_id=CLAUDE):
         before = asyncio.all_tasks()
-        agent_handoff.agent_connected(UID)
+        agent_handoff.agent_connected(UID, agent_id)
         while started := asyncio.all_tasks() - before:
             await asyncio.gather(*started)
 
@@ -389,14 +514,14 @@ async def test_a_newly_connected_agent_gets_the_last_request_that_waited_for_one
     await connected()
     assert not agents.got and not _lines(db)
 
-    _connect_claude()
+    _connect_claude(agreed=False)  # Connecting it was their answer to "Connect an agent and I'll pass this on".
     await connected()
     assert [got['text'].split('\n')[0] for got in agents.got] == ['Text Anna about the table']
     assert '{"said_by": "me", "text": "Book a table for two"}' in agents.got[0]['text']
     assert _lines(db) == ['Sent to Claude']
     # The next agent gets neither the same one nor the one before it.
     _connect_chatgpt()
-    await connected()
+    await connected(CHATGPT)
     assert len(agents.got) == 1 and len(_lines(db)) == 1
 
 
