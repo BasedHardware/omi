@@ -123,14 +123,36 @@ def test_the_release_needs_the_fence(bucket):
     assert 'owner_cancel_unproven' not in store.rows['intakes', JOB]
 
 
-@pytest.mark.parametrize('listed', [True, False], ids=['listed', 'not listed'])
+LISTS = {'whole': 'ab', 'only the other one': 'b', 'empty': '', 'none': None}
+
+
+def with_list(row, listed, paths):
+    row.pop('raw_capture_paths', None)
+    if listed is not None:
+        row['raw_capture_paths'] = [path for path in paths if path.split('/')[2] in listed]
+
+
+@pytest.mark.parametrize('listed', LISTS.values(), ids=LISTS)
+@pytest.mark.parametrize('why', ['erasure failed', 'legal hold', 'still running'])
+def test_nothing_is_sent_again_before_the_erasure_whatever_the_list_says(bucket, listed, why):
+    store, paths = upload_of_two(bucket, listed=True)
+    with_list(store.rows['intakes', JOB], listed, paths)
+    if why == 'still running':
+        store.rows['jobs', 'b'].update(state='leased', token='worker', lease_until=220.0)
+    eraser = StoredOriginals(store, fail_units=1 if why == 'erasure failed' else 0)
+    for _ in range(1 if why == 'erasure failed' else 3):
+        assert cancel(store, eraser, erase=why != 'legal hold').outcome is Outcome.IN_PROGRESS
+        assert cancelled_status(store.rows['intakes', JOB], JOB)['status'] == 'processing'
+    assert set(bucket.tags) == set(paths)
+
+
+@pytest.mark.parametrize('listed', LISTS.values(), ids=LISTS)
 @pytest.mark.parametrize('why', ['erasure failed', 'legal hold'])
 def test_a_legacy_upload_sends_nothing_again_before_its_originals_are_erased(bucket, listed, why):
     a, b = (bucket.write(name, legacy.JOB) for name in 'ab')
     store = legacy.MemoryLegacyStore()
-    legacy.held_upload(store, raw_capture_paths=[a, b])
-    if not listed:
-        del store.rows['ledger', OWNER, legacy.CONTENT]['raw_capture_paths']
+    legacy.held_upload(store)
+    with_list(store.rows['ledger', OWNER, legacy.CONTENT], listed, (a, b))
     eraser = LegacyStoredOriginals(store, fail_holds=1 if why == 'erasure failed' else 0)
     assert legacy.cancel(store, eraser, erase=why != 'legal hold').outcome is Outcome.IN_PROGRESS
     assert set(bucket.tags) == {a, b}
@@ -226,3 +248,75 @@ def test_the_last_look_at_the_bucket_decides(bucket, monkeypatch, last, proven):
         storage.delete_unlinked_upload_archives(OWNER, 'upload')
     assert len(looks) == 3 and len(bucket.tags) == 1
     assert isinstance(refused.value, storage.ArchiveOwnershipUnresolved) is not proven
+
+
+def after_the_end_dates(store):
+    """Firestore removes every row whose ``expires_at`` has passed."""
+    store.rows = {key: row for key, row in store.rows.items() if not row.get('expires_at')}
+
+
+@pytest.mark.parametrize('again', ['legal hold', 'erasure failed'])
+@pytest.mark.parametrize('files', [1, 2])
+def test_an_open_request_never_ends_by_a_date_set_after_it(bucket, files, again):
+    """The running piece closes without text after the request, and completion dates the rows of the upload."""
+    names = 'ab'[:files]
+    paths = [bucket.write(name, JOB) for name in names]
+    store = MemoryStore()
+    admit(store, list(names))
+    store.rows['intakes', JOB].update(total_files=files, raw_capture_paths=paths)
+    store.rows['jobs', 'a'].update(state='leased', token='worker', lease_until=220.0)
+    cancel(store, StoredOriginals(store), erase=again != 'legal hold')
+    publish(store, 'a', None, disposition='superseded')
+    for key in (('intakes', JOB), ('jobs', 'a'), ('results', 'a')):
+        store.rows[key]['expires_at'] = 'in 45 days'
+
+    failing = StoredOriginals(store, fail_units=1)
+    for _ in range(2):  # The second time the piece is stopped already.
+        failing.fail_units = 1
+        second = cancel(store, failing, now=400.0, erase=again != 'legal hold')
+        assert second.outcome is (Outcome.CANCELLED if files == 1 else Outcome.IN_PROGRESS)
+        assert 'expires_at' not in store.rows['intakes', JOB]
+        if again == 'erasure failed':
+            assert not any('expires_at' in store.rows[table, 'a'] for table in ('jobs', 'results'))
+            store.rows['jobs', 'a']['expires_at'] = store.rows['results', 'a']['expires_at'] = 'by an older release'
+            store.rows['intakes', JOB]['expires_at'] = 'by an older release'
+    cancel(store, failing, now=500.0, erase=False)
+
+    after_the_end_dates(store)
+    last = cancel(store, StoredOriginals(store), now=9e6)
+    assert (last.outcome, last.erasure) == (Outcome.CANCELLED, 'complete')
+    assert not bucket.tags
+
+
+@pytest.mark.parametrize('how', ['rows reached their end date', 'conversation deleted'])
+def test_text_the_upload_once_had_is_remembered_while_the_request_waits(bucket, how):
+    """Otherwise the phone would send the other recording again and its text would be there twice, or again."""
+    store, (a, b) = upload_of_two(bucket, listed=True)
+    publish(store, 'b', 'conversation', reuse_key='file-b')
+    assert cancel(store, StoredOriginals(store), erase=False).outcome is Outcome.IN_PROGRESS
+    if how == 'conversation deleted':
+        store.rows['results', 'b'] = {'segment_id': 'b', 'projection_state': 'erased'}
+        store.rows['conversations', f'{OWNER}/conversation'] = {'deleted': True}
+    else:
+        store.rows['jobs', 'b']['expires_at'] = store.rows['results', 'b']['expires_at'] = 'passed'
+        after_the_end_dates(store)
+    for _ in range(2):
+        last = cancel(store, StoredOriginals(store), now=9e6)
+        assert last.outcome is Outcome.ALREADY_PROCESSED
+        assert last.conversation_ids == (() if how == 'conversation deleted' else ('conversation',))
+        assert cancelled_status(store.rows['intakes', JOB], JOB)['status'] == 'processing'
+
+
+def test_two_requests_at_once_get_the_same_answer(bucket):
+    store, _ = upload_of_two(bucket, listed=True)
+    publish(store, 'a', 'conversation')
+    answers = []
+
+    class Overtaken(StoredOriginals):
+        def settle_siblings(self, uid, stopped, published):
+            answers.append(cancel(store, StoredOriginals(store)))
+            super().settle_siblings(uid, stopped, published)
+
+    answers.append(cancel(store, Overtaken(store)))
+    assert [answer.outcome for answer in answers] == [Outcome.ALREADY_PROCESSED] * 2
+    assert cancelled_status(store.rows['intakes', JOB], JOB)['status'] == 'processing'

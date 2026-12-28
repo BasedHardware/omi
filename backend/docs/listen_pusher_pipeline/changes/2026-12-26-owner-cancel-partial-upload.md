@@ -14,16 +14,20 @@ conversation are stopped and erased, and the owner is told that the request was 
   `owner_cancelled`: the same bytes sent again are not admitted.
 - **Answers.** `cancelled` when no text of the upload is in a conversation, also while a piece still runs: none will be.
   `erasure` is `pending` until the server copy is gone, and the phone asks again later. After `cancelled` the phone
-  sends the upload's other recordings again, and the same file gets the same private-cloud original. So an upload with
-  several originals answers 409 `sync_job_processing` until they are erased, and so does a legacy upload with several
-  originals or without a list of them. If some text is in a conversation: 409 `sync_job_processing` while a piece runs
+  sends the upload's other recordings again, and the same file gets the same private-cloud original. So an upload of
+  several files answers 409 `sync_job_processing` until its originals are erased, whatever its list of originals says,
+  and so does every legacy upload, whose row does not say how many files it had. If some text is in a conversation: 409 `sync_job_processing` while a piece runs
   or erasure is unfinished, then `already_processed` with the conversation ids; a completed upload answers it at once
   and is not changed. A piece that waits for the text of an identical file, or that ended and has no receipt, counts as
   text in a conversation. 409 `sync_job_not_cancellable` for coalesced uploads and live handoffs, and 409
   `sync_job_processing` for `bp_go_` handles, so the phone keeps the request; nothing is recorded in either case. Text
   in a conversation is not changed by this route.
 - **409 has no time limit.** It lasts as long as its reason: a legal hold, a recovery that was prepared and never runs,
-  a piece that waits for an identical file, or a `bp_go_` handle.
+  a piece that waits for an identical file, or a `bp_go_` handle. So the request has no end date either: every request
+  takes `expires_at` off the intake and the stopped pieces, and completion sets none on an intake with a request. The
+  erasure sets it when it is done. The rows of a published piece keep their end date; the intake remembers its
+  conversations (`owner_cancel_published`), so the answer and what the phone does with the other recordings stay the
+  same after those rows are gone or the conversation is deleted.
 - **Stopped, not erased.** Under a legal hold the request is recorded and the pieces are stopped, and the first request
   after the hold erases them. The same goes for an upload with a piece that has ever waited for the monthly allowance
   (`allowance_held_at`): the app cancels such uploads by itself once the phone has transcribed them, and its request
@@ -38,8 +42,8 @@ conversation are stopped and erased, and the owner is told that the request was 
   If the clock or the length of a published piece is not known, no original is erased. The intake keeps the paths of
   the originals that stay (`raw_capture_paths`), so they can be found from it. When an upload has been partly published
   for a while, its originals are already filed under that conversation; they all stay with it and go when it is deleted.
-- **An upload without a list of originals** (older rows). The erasure takes every unlinked original that names the
-  upload. A file that an earlier upload stored first names that one, so nothing proves that none is left while the owner
+- **An upload without a list of originals** (older rows, and uploads whose files get none). The erasure takes every
+  unlinked original that names the upload, if none of its text is in a conversation; otherwise all of them stay. A file that an earlier upload stored first names that one, so nothing proves that none is left while the owner
   has unlinked originals of other uploads: `erasure` stays `pending` until they are linked. The upload's other
   recordings do not wait for it. No original names this upload any more (`owner_cancel_unproven` on the intake), so a
   later erasure cannot take a file that was sent again. If an original of this upload cannot be read, the answer stays

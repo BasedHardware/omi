@@ -825,6 +825,17 @@ def test_held_upload_cancel_is_a_dry_run_by_default(api, held):
     assert held.cancelled == [] and held.gate == []
 
 
+def test_a_stopped_upload_with_unfinished_erasure_is_not_reported_as_still_running(api, held, monkeypatch):
+    answers = {
+        'job-a': CancelResult(Outcome.IN_PROGRESS, erasure='pending'),
+        'job-b': CancelResult(Outcome.IN_PROGRESS),
+    }
+    monkeypatch.setattr(held_uploads.owner_cancel, 'cancel_owner_upload', lambda uid, job_id, **_: answers[job_id])
+    body = {'job_ids': ['job-a', 'job-b'], 'apply': True, 'approval_id': 'APR-1'}
+    result = _post(api, f'/v1/support/held-uploads/{UID}/cancel', body).json()
+    assert (result['cancelled'], result['erasure_pending'], result['not_cancelled']) == (0, 1, 1)
+
+
 def test_held_upload_cancel_apply_needs_an_approval_id(api, held):
     response = _post(api, f'/v1/support/held-uploads/{UID}/cancel', {'job_ids': ['job-a'], 'apply': True})
     assert response.status_code == 422
@@ -838,6 +849,12 @@ def test_held_upload_handler_also_refuses_apply_without_approval(held):
     with pytest.raises(held_uploads.HeldUploadError, match='approval_id'):
         held_uploads.cancel(args, ctx, support_actions.ActionRecord(action_id='x'))
     assert held.cancelled == []
+
+
+def test_an_upload_erased_at_once_is_only_counted_as_cancelled(api, held):
+    body = {'job_ids': ['job-a'], 'apply': True, 'approval_id': 'APR-1'}
+    result = _post(api, f'/v1/support/held-uploads/{UID}/cancel', body).json()
+    assert (result['cancelled'], result['erasure_pending'], result['not_cancelled']) == (1, 0, 0)
 
 
 @pytest.mark.parametrize('apply', [False, True])

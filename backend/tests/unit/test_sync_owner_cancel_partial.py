@@ -276,10 +276,8 @@ def test_a_running_piece_alone_ends_as_a_plain_cancellation():
     store = MemoryStore()
     admit(store, ['a'])
     store.rows['jobs', 'a'].update(state='leased', token='worker', lease_until=220.0)
-    store.rows['intakes', JOB].update(raw_capture_paths=[], total_files=2)
     eraser = FakeEraser(store)
     assert accepted(cancel(store, eraser))
-    # Another recording of the upload was not deleted: the phone gets it back at once and sends it again.
     assert (poll(store)['status'], poll(store)['reason_code']) == ('failed', owner_cancel.REASON_CODE)
     publish(store, 'a', None, disposition='superseded')
     ledger_of(store)['status'] = 'completed'

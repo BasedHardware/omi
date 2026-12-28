@@ -260,6 +260,11 @@ def cancel(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
     record.summary.update(
         cancelled=outcomes.count(owner_cancel.Outcome.CANCELLED.value),
         erasure_pending=sum(1 for row in results if row['erasure'] == 'pending'),
-        not_cancelled=sum(1 for outcome in outcomes if outcome != owner_cancel.Outcome.CANCELLED.value),
+        # A stopped upload whose erasure is unfinished answers ``in_progress`` with ``pending``.
+        not_cancelled=sum(
+            1
+            for row in results
+            if row['outcome'] != owner_cancel.Outcome.CANCELLED.value and row['erasure'] != 'pending'
+        ),
     )
     return {'uid': args.uid, **record.summary, 'results': results}

@@ -155,7 +155,7 @@ def test_under_a_legal_hold_the_upload_is_stopped_and_erased_only_afterwards():
     held_upload(store)
     eraser = FakeLegacyEraser(store)
     result = cancel(store, eraser, erase=False)
-    assert (result.outcome, result.erasure) == (Outcome.CANCELLED, 'pending')
+    assert (result.outcome, result.erasure) == (Outcome.IN_PROGRESS, 'pending')
     assert not recovery_claim(store, 'h1', NOW + 10) and not recovery_claim(store, 'h2', NOW + 10)
     assert eraser.erased == [] and eraser.archives == []
     assert cancel(store, eraser, now=NOW + 60).erasure == 'complete' and len(eraser.erased) == 2
@@ -209,7 +209,7 @@ def test_erasure_failure_keeps_earlier_archive_reachable_past_receipt_ttl():
     earlier_archive = f'raw-mobile-batch/{OWNER}/a/prior.bin'
     held_upload(store, raw_capture_paths=[earlier_archive], expires_at=datetime.fromtimestamp(NOW, timezone.utc))
     first = cancel(store, FakeLegacyEraser(store, fail_holds=1))
-    assert first.outcome is Outcome.CANCELLED and first.erasure == 'pending'
+    assert first.outcome is Outcome.IN_PROGRESS and first.erasure == 'pending'
     ledger = store.rows[('ledger', OWNER, CONTENT)]
     assert 'expires_at' not in ledger
     assert 'owner_cancel_erased_at' not in ledger

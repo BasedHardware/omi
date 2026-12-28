@@ -75,19 +75,8 @@ def _detached(row: dict, now: float) -> bool:
     return row.get('state') in DETACHED_HOLD_STATES and float(row.get('lease_until') or 0) <= now
 
 
-def _fence_upload(
-    tx: Any, uid: str, job_id: str, content_id: str, now: float
-) -> tuple[CancelResult, tuple[str, ...], bool]:
-    """The answer, the holds to erase, and whether the upload may have several originals."""
+def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple[CancelResult, tuple[str, ...]]:
     ledger = tx.get('ledger', uid, content_id)
-    # A row from before the list was kept says nothing about their number.
-    several = 'raw_capture_paths' not in ledger or len(ledger['raw_capture_paths'] or ()) > 1
-    return *_fence(tx, uid, job_id, content_id, ledger, now), several
-
-
-def _fence(
-    tx: Any, uid: str, job_id: str, content_id: str, ledger: dict, now: float
-) -> tuple[CancelResult, tuple[str, ...]]:
     if not ledger or ledger.get('job_id') != job_id:
         return CancelResult(Outcome.NOT_FOUND), ()
     hold_ids = tuple(sorted({h for h in ledger.get('cap_hold_ids') or () if isinstance(h, str) and h}))
@@ -180,14 +169,14 @@ def cancel_legacy_upload(
 ) -> CancelResult:
     """``erase=False`` stops at the fence: nothing transcribes, and the owner's next call erases.
 
-    An upload with several originals answers ``cancelled`` only once they are erased, as in ``owner_cancel``.
+    ``cancelled`` comes only once the originals are erased: after it the phone sends the upload's other
+    recordings again, and the ledger row does not say how many the upload had.
     """
     content_id = store.find_content(uid, job_id)
     if content_id is None:
         return CancelResult(Outcome.NOT_FOUND)
-    result, hold_ids, several = store.run(lambda tx: _fence_upload(tx, uid, job_id, content_id, now))
-    pending = CancelResult(Outcome.CANCELLED, erasure='pending')
-    unfinished = CancelResult(Outcome.IN_PROGRESS) if several else pending
+    result, hold_ids = store.run(lambda tx: _fence(tx, uid, job_id, content_id, now))
+    unfinished = CancelResult(Outcome.IN_PROGRESS, erasure='pending')
     if result.outcome is not Outcome.CANCELLED or result.erasure == 'complete' or not erase:
         answer = unfinished if result.erasure == 'pending' else result
         logger.info('event=sync_owner_cancel lane=legacy outcome=%s erasure=%s', answer.outcome.value, answer.erasure)
@@ -203,7 +192,9 @@ def cancel_legacy_upload(
             unfinished.outcome.value,
             type(error).__name__,
         )
-        return pending if isinstance(error, OriginalsUnproven) else unfinished
+        return (
+            CancelResult(Outcome.CANCELLED, erasure='pending') if isinstance(error, OriginalsUnproven) else unfinished
+        )
     logger.info('event=sync_owner_cancel lane=legacy outcome=cancelled erasure=complete holds=%d', len(hold_ids))
     return CancelResult(Outcome.CANCELLED, erasure='complete')
 

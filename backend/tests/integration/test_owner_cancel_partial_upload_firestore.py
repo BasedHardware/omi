@@ -404,14 +404,13 @@ def test_a_stored_transcript_that_waits_its_turn_is_never_published(lane, upload
 
 @pytest.mark.parametrize('name', ['a-again', 'z-again'])
 def test_a_sibling_sent_again_is_published_once_while_its_old_piece_still_runs(lane, upload, name):
-    """One recording of the upload is deleted. The phone sends the other again before the server is done with it.
+    """One recording of the upload is deleted. A second phone sends the other before the server is done with it.
 
     Both copies start at the same moment, so their ids decide which one the server takes first.
     """
     old = upload.seed(('sibling', 'deleted'), files=2, reuse_keys=True)
-    result = upload.cancel(old)
-    assert (result.outcome, result.erasure) == (Outcome.CANCELLED, 'pending')
-    assert upload.poll(old)['reason_code'] == 'owner_cancelled'
+    assert upload.cancel(old).outcome is Outcome.IN_PROGRESS
+    assert upload.poll(old)['reason_code'] == 'batch_unit_held'  # the first phone waits
     new = upload.seed((name,))
     key = upload.row('jobs', old.ids[0])['source_reuse_key']
     upload.projections.ref('jobs', new.ids[0]).update({'source_reuse_key': key})
@@ -427,3 +426,26 @@ def test_a_sibling_sent_again_is_published_once_while_its_old_piece_still_runs(l
     assert upload.cancel(old).erasure == 'complete'
     assert upload.row('projections', f'source-{key}')['segment_id'] == new.ids[0]
     assert len(text_of(lane)) == 1
+
+
+@pytest.mark.parametrize('again', ['legal hold', 'storage fails'])
+@pytest.mark.parametrize('files', [1, 2])
+def test_an_open_request_keeps_no_end_date_that_completion_set_after_it(lane, upload, files, again):
+    batch = upload.seed(('runs',), files=files)
+    handle, sid = batch.binding.job_id, batch.ids[0]
+    upload.cancel(batch, erase=again != 'legal hold')
+    lane.finish(batch, 0)
+    lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
+    lane.projector.project(sid)
+    assert upload.row('jobs', sid)['expires_at'] and 'expires_at' not in upload.row('intakes', handle)
+
+    upload.projections.ref('intakes', handle).update({'expires_at': 'by an older release'})
+    upload.objects.fail = 0 if again == 'legal hold' else 1
+    assert upload.cancel(batch, erase=again != 'legal hold').erasure != 'complete'
+    assert 'expires_at' not in upload.row('intakes', handle) and 'expires_at' not in batch.ledger.get().to_dict()
+    if again == 'storage fails':
+        assert upload.row('jobs', sid)['state'] == 'privacy_blocked'
+        assert not any('expires_at' in upload.row(table, sid) for table in ('jobs', 'results'))
+    last = upload.cancel(batch)
+    assert (last.outcome, last.erasure) == (Outcome.CANCELLED, 'complete')
+    assert upload.row('intakes', handle)['expires_at']

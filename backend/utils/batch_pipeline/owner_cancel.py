@@ -22,8 +22,8 @@
 While no text of the upload is in a conversation, the recorded request already guarantees that
 none will be: the answer is ``cancelled``, with ``erasure`` pending until a running unit has
 finished and everything is erased. After ``cancelled`` the phone sends the upload's other
-recordings again, and the same file gets the same original. So an upload with several originals
-answers ``in_progress`` until they are erased, or the erasure would take one that is in use again.
+recordings again, and the same file gets the same original. So an upload of several files
+answers ``in_progress`` until its originals are erased, or the erasure would take one that is in use again.
 Some uploads have no list of their originals. Once every original that names such an upload is erased
 the answer is ``cancelled`` too, but ``erasure`` stays pending while the owner has unlinked originals
 that name another upload: one of them could be this upload's.
@@ -39,6 +39,8 @@ monthly allowance: the app cancels such uploads by itself once the phone has tra
 and its request looks the same as the owner's. The first request decides which of the two it is: a
 unit that begins to wait later says nothing about who sent it. The next request ends as
 ``already_processed``, because nothing is left to do for it.
+
+An open request has no end date: only a finished erasure sets ``expires_at`` on the intake.
 """
 
 from collections import Counter
@@ -65,6 +67,7 @@ REASON_CODE = 'owner_cancelled'
 HELD_REASON_CODE = 'batch_unit_held'  # the phone keeps its file and asks again later
 LEDGER_STATUS = 'owner_cancelled'
 UNPROVEN_FIELD = 'owner_cancel_unproven'  # see ``OriginalsUnproven``
+PUBLISHED_FIELD = 'owner_cancel_published'  # units with text and their conversations; outlives those units' rows
 FENCED_STATE = 'privacy_blocked'
 ALLOWANCE_HELD = 'allowance_held'
 ALLOWANCE_OWNERS = 'allowance_holds'
@@ -100,7 +103,7 @@ class Outcome(str, Enum):
 class CancelResult:
     outcome: Outcome
     conversation_ids: tuple[str, ...] = ()
-    erasure: str | None = None  # 'complete' | 'pending' for CANCELLED
+    erasure: str | None = None  # 'complete' | 'pending' once everything is stopped
     archive_paths: tuple[str, ...] = ()
 
 
@@ -331,6 +334,12 @@ def _unlink(tx, job: dict, removed: dict[str, str | None]) -> None:
     tx.put('queues', queue_key, queue)
 
 
+def _without_end_date(tx, table: str, key: str) -> None:
+    row = tx.get(table, key)
+    if row and row.pop('expires_at', None) is not None:
+        tx.put(table, key, row)
+
+
 def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced:
     intake = tx.get('intakes', job_id)
     if not intake or intake.get('owner_id') != uid:
@@ -359,6 +368,7 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
     spans: dict[str, tuple[float, float]] = {}
     textless: set[str] = set()
     maybe_app, assigned = intake.get('owner_cancel_kept') is True, False
+    known = intake.get(PUBLISHED_FIELD) or {}
     for segment_id in segments:
         job, entry = tx.get('jobs', segment_id), tx.get('results', segment_id)
         if job and job.get('owner_id') != uid:
@@ -366,6 +376,9 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
         maybe_app = maybe_app or (not requested and job.get('allowance_held_at') is not None)
         if span := _span(job):
             spans[segment_id] = span
+        if segment_id in known and not output_ids(entry):
+            published[segment_id] = (job, entry)  # Its rows are gone, or its conversation was deleted.
+            continue
         if entry.get('projection_state') == 'erased' or not (job or output_ids(entry)):
             continue
         if output_ids(entry) and entry.get('projection_state') != 'pending':
@@ -384,19 +397,22 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
         fence = [job for job in fence if job['segment_id'] not in textless]
     shared = bool(running or published)
     # After ``cancelled`` the phone sends the upload's other recordings again, and the same file gets the
-    # same original: erase before that answer. Rows without the list of originals may have some.
-    several = intake.get('total_files', 0) > 1 and intake.get('raw_capture_paths') != []
-    several = several and intake.get(UNPROVEN_FIELD) is not True
+    # same original: erase before that answer. The list of originals does not prove how many there are.
+    several = intake.get('total_files', 0) > 1 and intake.get(UNPROVEN_FIELD) is not True
     settle_first = bool(published) or assigned or (several and not maybe_app)
     removed: dict[str, str | None] = {}
     holds: dict[str, int] = {}
     for job in fence:
+        # Nothing the open request still needs may end by an old date: completion may have set one since.
+        _without_end_date(tx, 'results', job['segment_id'])
         if is_owner_cancelled(job):
+            _without_end_date(tx, 'jobs', job['segment_id'])
             continue
         if job['state'] == ALLOWANCE_HELD:
             holds[job['owner_key']] = holds.get(job['owner_key'], 0) + 1
         _unlink(tx, job, removed)
         fenced = tx.get('jobs', job['segment_id'])  # may carry a sibling's relink
+        fenced.pop('expires_at', None)
         fenced.update(
             state=FENCED_STATE,
             token='',
@@ -416,17 +432,19 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
             hold['active'] = hold['held_count'] > 0
             tx.put(ALLOWANCE_OWNERS, key, hold)
     paths = tuple(intake.get('raw_capture_paths') or ())
+    before = dict(intake)
+    intake.pop('expires_at', None)
     if not requested:
-        intake.pop('expires_at', None)
+        intake['owner_cancelled_at'] = now
         if paths:  # Erasure removes the rows that say where each unit was; a later call still needs it.
             intake['owner_cancel_spans'] = {segment_id: list(span) for segment_id, span in spans.items()}
-    marks = {'owner_cancel_shared': settle_first, 'owner_cancel_kept': maybe_app}
-    if not requested or any(bool(intake.get(name)) is not value for name, value in marks.items()):
-        intake['owner_cancelled_at'] = intake.get('owner_cancelled_at') or now
-        for name, value in marks.items():
-            intake.pop(name, None)
-            if value:
-                intake[name] = True
+    texts = {segment_id: list(output_ids(entry) or known[segment_id]) for segment_id, (_, entry) in published.items()}
+    marks = {'owner_cancel_shared': settle_first, 'owner_cancel_kept': maybe_app, PUBLISHED_FIELD: texts}
+    for name, value in marks.items():
+        intake.pop(name, None)
+        if value:
+            intake[name] = value
+    if intake != before:
         tx.put('intakes', job_id, intake)
     status = ledger.get('status') if shared else LEDGER_STATUS
     if ledger and (not requested or ledger.get('status') != status):
@@ -480,14 +498,13 @@ def _mark_unproven(tx, uid: str, job_id: str) -> CancelResult:
 
 def _published_answer(tx, intake: dict) -> tuple[tuple[str, ...], bool]:
     """The conversations that hold text of the upload, and whether a sibling recording may be sent again."""
-    units = [
-        (tx.get('jobs', segment_id), entry)
-        for segment_id in intake.get('segment_ids') or ()
-        if output_ids(entry := tx.get('results', segment_id))
-    ]
-    ids = tuple(dict.fromkeys(cid for _, entry in units for cid in output_ids(entry)))
+    texts = intake.get(PUBLISHED_FIELD) or {}
+    ids = tuple(
+        dict.fromkeys(cid for segment_id in intake.get('segment_ids') or () for cid in texts.get(segment_id, ()))
+    )
+    units = [(tx.get('jobs', segment_id), tx.get('results', segment_id)) for segment_id in texts]
     siblings = intake.get('total_files', 0) > 1
-    return ids, siblings and all(_reupload_is_recognised(*unit) for unit in units)
+    return ids, siblings and all(output_ids(entry) and _reupload_is_recognised(job, entry) for job, entry in units)
 
 
 def _mark_erased(tx, uid: str, job_id: str, now: float, kept: tuple[str, ...] | None = ()) -> CancelResult:
