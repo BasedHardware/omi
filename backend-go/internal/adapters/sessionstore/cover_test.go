@@ -435,7 +435,7 @@ func TestAudioStaysClosedBehindEveryFence(t *testing.T) {
 				if expired {
 					f.expire("owner")
 					if audio == "locked" {
-						f.lockCopy(1000, 20*day)
+						f.lockCopy(20 * day)
 					}
 				} else {
 					f.exec(`UPDATE session_chunks SET allowance_deadline=statement_timestamp()+interval '1 hour'`)

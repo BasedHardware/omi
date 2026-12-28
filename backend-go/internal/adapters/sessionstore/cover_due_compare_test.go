@@ -10,7 +10,7 @@ import (
 const oldCoverDueSQL = `WITH page AS (SELECT DISTINCT uid FROM sessions WHERE uid>$1 ORDER BY uid LIMIT $4),
  o AS MATERIALIZED (SELECT page.uid,(SELECT e.sealed_through FROM session_engine_seals e
   WHERE e.uid=page.uid AND ` + drainedSeal + `) AS drained FROM page)
- SELECT o.uid,(SELECT extract(epoch FROM min(c.received_at))::float8 FROM session_chunks c JOIN sessions s USING(uid,session_id)
+ SELECT o.uid,(SELECT extract(epoch FROM min(` + dueSince + `))::float8 FROM session_chunks c JOIN sessions s USING(uid,session_id)
   WHERE c.uid=o.uid AND NOT ` + byokChunk + ` AND ` + accessibleSession + `
   AND NOT EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.uid AND p.conversation_id='' AND p.finished_at IS NULL)
   AND NOT EXISTS (SELECT FROM unnest(ARRAY[s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')]) AS k(id)

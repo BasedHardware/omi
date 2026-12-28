@@ -1,19 +1,23 @@
 package sessionstore
 
 import (
+	"cmp"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 const day = 24 * time.Hour
 
 // lockCopy ages the stored copy of the owner's clip, puts it under a hold and opens the locked hours around it.
-func (f coverFixture) lockCopy(start float64, age time.Duration) {
+func (f coverFixture) lockCopy(age time.Duration) {
 	f.t.Helper()
 	written := time.Now().Add(-age)
-	f.exec(`UPDATE session_chunks SET object_generation=$2 WHERE uid='owner' AND capture_start_s=$1`, start, written.UnixMicro())
-	f.bucket.held[clipKey(start)] = true
+	f.exec(`UPDATE session_chunks SET object_generation=$1 WHERE uid='owner' AND capture_start_s=1000`, written.UnixMicro())
+	f.bucket.held[clipKey(1000)] = true
 	f.locked = lockedUploads{written.Add(-time.Hour), written.Add(time.Hour)}
 }
 
@@ -38,7 +42,7 @@ func TestALockedCopyOutlivesTheAgeRule(t *testing.T) {
 			f := newCoverFixture(t)
 			admitRecording(t, f.Store, "owner", 1000, 40)
 			f.expire("owner")
-			f.lockCopy(1000, c.age)
+			f.lockCopy(c.age)
 			if c.change != nil {
 				c.change(f)
 			}
@@ -65,7 +69,7 @@ func TestLockedAudioWaitsForTheRest(t *testing.T) {
 		admitRecording(t, f.Store, "owner", start, 40)
 	}
 	f.expireThrough("owner", 2000)
-	f.lockCopy(1000, 20*day)
+	f.lockCopy(20 * day)
 	if got := f.release("one", fullCover, false); got != (PaidRelease{State: "processing", Chunks: 2, Seconds: 80, Reopened: 1, OverLimit: 1}) {
 		t.Fatalf("first = %+v", got)
 	}
@@ -77,6 +81,120 @@ func TestLockedAudioWaitsForTheRest(t *testing.T) {
 	}
 }
 
+// In the last week of its lock the audio waits no longer: it is the oldest that the owner has.
+func TestLockedAudioComesFirstWhenItsLockEnds(t *testing.T) {
+	for name, c := range map[string]struct {
+		age   time.Duration
+		waits float64
+	}{"before the last week": {52*day - time.Hour, 1000}, "in the last week": {52*day + time.Hour, 2000}} {
+		t.Run(name, func(t *testing.T) {
+			f := newCoverFixture(t)
+			admitRecording(t, f.Store, "owner", 1000, 40)
+			admitRecording(t, f.Store, "owner", 2000, 40)
+			f.expire("owner")
+			f.lockCopy(c.age)
+			if got := f.release("one", session.AllowanceClaim{Seconds: 40}, false); got.Reopened+got.Chunks < 1 || got.Seconds != 40 {
+				t.Fatalf("release = %+v", got)
+			}
+			if waits := f.one(`SELECT capture_start_s FROM session_chunks WHERE allowance_deadline IS NOT NULL`); waits != c.waits {
+				t.Fatalf("still waits = %v", waits)
+			}
+		})
+	}
+}
+
+// A review has only so many hours a day, so the owner whose audio goes first is answered first.
+func TestTheReviewListsLockedAudioByWhenItsLockEnds(t *testing.T) {
+	for name, c := range map[string]struct {
+		age  time.Duration
+		want []string
+	}{"weeks to go": {20 * day, []string{"neighbour", "owner"}}, "the last days": {58 * day, []string{"owner", "neighbour"}}} {
+		t.Run(name, func(t *testing.T) {
+			f := newCoverFixture(t)
+			for _, uid := range []string{"owner", "neighbour"} {
+				admitRecording(t, f.Store, uid, 1000, 40)
+				f.expire(uid)
+			}
+			f.lockCopy(c.age)
+			f.exec(`UPDATE session_chunks SET received_at=now()-CASE uid WHEN 'owner' THEN $1::interval ELSE interval '5 days' END`, c.age)
+			due, _, err := f.CoverDue(t.Context(), "", 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			slices.SortFunc(due, func(a, b CoverDueOwner) int { return cmp.Compare(a.Oldest, b.Oldest) })
+			var got []string
+			for _, owner := range due {
+				got = append(got, owner.UID)
+			}
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("answered in the order %v", got)
+			}
+		})
+	}
+}
+
+// batch gives the owner n more expired clips of a second, right after the one at 1000, with copies as old as that one.
+func (f coverFixture) batch(n int) {
+	f.t.Helper()
+	f.exec(`INSERT INTO session_chunks SELECT (jsonb_populate_record(c,jsonb_build_object('chunk_key',lpad(n::text,64,'0'),
+ 'capture_start_s',1000+n,'capture_end_s',1001+n))).* FROM session_chunks c,generate_series(1,$1::int) n WHERE c.capture_start_s=1000`, n)
+}
+
+// One storage call asks about copyChecks copies. What it cannot reopen hides nothing behind it.
+func TestLockedAudioBehindManyCopies(t *testing.T) {
+	t.Run("many without a lock", func(t *testing.T) {
+		f := newCoverFixture(t)
+		admitRecording(t, f.Store, "owner", 1000, 1)
+		f.expire("owner")
+		f.lockCopy(20 * day)
+		f.batch(2 * copyChecks)
+		delete(f.bucket.held, clipKey(1000))
+		f.bucket.held[session.IdempotencyKey(fmt.Sprintf("%064d", 2*copyChecks))] = true
+		if got := f.release("one", fullCover, false); got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 1, Reopened: 1, Gone: 2 * copyChecks}) {
+			t.Fatalf("release = %+v", got)
+		}
+	})
+	t.Run("many locked before one that goes by its age", func(t *testing.T) {
+		f := newCoverFixture(t)
+		admitRecording(t, f.Store, "owner", 1000, 1)
+		admitRecording(t, f.Store, "owner", 9000, 1)
+		f.expireThrough("owner", 9000)
+		f.lockCopy(20 * day)
+		f.batch(copyChecks + 10)
+		for n := range copyChecks + 10 {
+			f.bucket.held[session.IdempotencyKey(fmt.Sprintf("%064d", n+1))] = true
+		}
+		if got := f.release("one", fullCover, false); got.Chunks != 1 || got.Reopened != 1 {
+			t.Fatalf("release = %+v", got)
+		}
+		if left := f.one(`SELECT count(*) FROM session_chunks WHERE state='failed' AND capture_start_s=9000`); left != 0 {
+			t.Fatal("the clip that goes sooner still waits")
+		}
+	})
+}
+
+// Held audio is paid for by its age, also when its copy is an old one that was used again.
+func TestHeldAudioWithAnOldCopyDoesNotWait(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	admitRecording(t, f.Store, "owner", 2000, 40)
+	f.lockCopy(20 * day)
+	if got := f.release("one", session.AllowanceClaim{Seconds: 40}, false); got.Chunks != 1 {
+		t.Fatalf("release = %+v", got)
+	}
+	if waits := f.one(`SELECT capture_start_s FROM session_chunks WHERE allowance_deadline IS NOT NULL`); waits != 2000 {
+		t.Fatalf("still waits = %v", waits)
+	}
+}
+
+// The uploads that got a lock are those from December 23, 20:45 UTC to the end of December 25.
+func TestTheHoursOfTheLocks(t *testing.T) {
+	want := lockedUploads{time.Date(2026, time.December, 23, 20, 45, 0, 0, time.UTC), time.Date(2026, time.December, 26, 0, 0, 0, 0, time.UTC)}
+	if got := New(nil, nil).locked; got != want {
+		t.Fatalf("locked = %v", got)
+	}
+}
+
 // Audio that is gone is nothing to wait for.
 func TestLockedAudioDoesNotWaitForAudioThatIsGone(t *testing.T) {
 	f := newCoverFixture(t)
@@ -84,7 +202,7 @@ func TestLockedAudioDoesNotWaitForAudioThatIsGone(t *testing.T) {
 		admitRecording(t, f.Store, "owner", start, 40)
 	}
 	f.expireThrough("owner", 2000)
-	f.lockCopy(1000, 20*day)
+	f.lockCopy(20 * day)
 	f.bucket.changed[clipKey(2000)] = 0
 	if got := f.release("one", fullCover, false); got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 40, Reopened: 1, Gone: 1}) {
 		t.Fatalf("release = %+v", got)

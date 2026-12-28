@@ -428,7 +428,8 @@ copy stays failed, uncharged and counted as `gone` in the log; any other storage
 The look-ups run before the release takes a lock, 512 a call, and `over_limit` counts the chunks left for the next one.
 A copy past the bucket's age rule counts only while a hold keeps it there, and only if it was written in the hours of
 `lockedInDecember` (`sessionstore/cover.go`), whose uploads are locked for up to 60 days. The row does not know of the lock, so every
-such chunk is looked up, for 59 days. Locked audio comes after the owner's other audio, which goes sooner.
+such chunk is looked up, for 59 days. Locked audio comes after the owner's other audio, which goes sooner,
+until the last week of those 59 days, and the review lists its owner by when the lock ends.
 A chunk is not released when a live recording already has the words of more than 2 s or a tenth of it: the app
 streamed that audio live and sent it again as a file, and transcribing it would write the words twice. One with more
 than 10 s that no recording has, or with more new than repeated audio, is released whole, so that this audio never waits for

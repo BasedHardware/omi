@@ -77,22 +77,25 @@ const ownerCoverable = ` FROM session_chunks c JOIN sessions s USING(uid,session
  WHERE c.uid=$1 AND t.entitlement_check_at IS NULL AND ` + coverAccess + `
  AND (` + pendingCover + ` OR (` + expiredHold + ` AND ` + coverCopy + ` AND ` + notHandedBack + `))`
 
-// lockColumn is true for an expired chunk whose copy is there only while it is locked.
-const lockColumn = `(c.state='failed' AND NOT ` + copyKept + `) AS needs_lock`
+// onlyLocked is true for an expired chunk whose copy is there only while it is locked. That keeps it lockedFor
+// longer than its age does: until then every other copy goes sooner, so it can wait.
+const onlyLocked = `(c.state='failed' AND NOT ` + copyKept + `)`
+const lockedFor = `interval '52 days'`
+const canWait = `(` + onlyLocked + ` AND ` + copyWritten + `>statement_timestamp()-` + lockedFor + `)`
 
 const oldestFirst = ` ORDER BY c.capture_start_s,c.chunk_key`
 
 // Oldest first, so a finite allowance pays for the audio closest to deletion. That is why
 // locked audio, which can wait for the next month's allowance, comes last.
-const lockedLast = ` ORDER BY needs_lock,c.capture_start_s,c.chunk_key`
+const waitersLast = ` ORDER BY ` + canWait + `,c.capture_start_s,c.chunk_key`
 
-const expiredSQL = `SELECT c.chunk_key,c.object_uri,c.object_generation,` + lockColumn + ownerCoverable + ` AND c.state='failed'` + lockedLast
+const expiredSQL = `SELECT c.chunk_key,c.object_uri,c.object_generation,` + onlyLocked + ownerCoverable + ` AND c.state='failed'` + waitersLast
 
-const coveredSQL = `SELECT c.chunk_key,c.state='failed',` + lockColumn + `,c.capture_start_s,c.capture_end_s,COALESCE(c.object_generation,0),
+const coveredSQL = `SELECT c.chunk_key,c.state='failed',` + canWait + `,c.capture_start_s,c.capture_end_s,COALESCE(c.object_generation,0),
  COALESCE(NULLIF(c.metadata->>'source',''),'omi'),COALESCE(c.metadata->>'client_device_id',''),
  c.kind='external_upload' AND ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)
  AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false)` +
-	ownerCoverable + lockedLast
+	ownerCoverable + waitersLast
 
 // releaseCoveredSQL returns the picked chunks to work at their paced start. A
 // reopened chunk's session may have closed as empty when the hold ran out. A
@@ -297,22 +300,25 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 	return out, reserve(ctx, tx, uid, digest, plan.period(), out.State, 0)
 }
 
+// dueSince orders the owners of a review by whose audio goes first.
+const dueSince = `c.received_at+CASE WHEN ` + onlyLocked + ` THEN ` + lockedFor + ` ELSE interval '0' END`
+
 // Keep the cursor over all owners, including empty pages. Scan each partial
 // index once within the page bounds, then check drained seals once per expired
 // owner and probe privacy and retention by their full keys.
 const coverDueSQL = `WITH page AS MATERIALIZED (SELECT DISTINCT uid FROM sessions WHERE uid>$1 ORDER BY uid LIMIT $4),
  risk AS MATERIALIZED (
-  SELECT c.uid,c.session_id,c.received_at,NULL::bigint AS epoch FROM session_chunks c
+  SELECT c.uid,c.session_id,c.received_at AS since,NULL::bigint AS epoch FROM session_chunks c
   WHERE c.uid>$1 AND c.uid<=(SELECT max(uid) FROM page) AND NOT ` + byokChunk + `
    AND ` + pendingCover + ` AND c.allowance_deadline<=statement_timestamp()+interval '24 hours'
   UNION ALL
-  SELECT c.uid,c.session_id,c.received_at,` + chunkEpoch + ` FROM session_chunks c
+  SELECT c.uid,c.session_id,` + dueSince + `,` + chunkEpoch + ` FROM session_chunks c
   WHERE c.uid>$1 AND c.uid<=(SELECT max(uid) FROM page) AND NOT ` + byokChunk + `
    AND ` + expiredHold + ` AND ` + coverCopy + `),
  drained AS MATERIALIZED (SELECT owners.uid,(SELECT e.sealed_through FROM session_engine_seals e
   WHERE e.uid=owners.uid AND ` + drainedSeal + `) AS sealed_through
   FROM (SELECT DISTINCT uid FROM risk WHERE epoch IS NOT NULL) owners),
- due AS (SELECT c.uid,min(c.received_at) AS oldest FROM risk c JOIN sessions s USING(uid,session_id)
+ due AS (SELECT c.uid,min(c.since) AS oldest FROM risk c JOIN sessions s USING(uid,session_id)
   LEFT JOIN drained d ON d.uid=c.uid
   WHERE (c.epoch IS NULL OR d.sealed_through IS NULL OR c.epoch>d.sealed_through) AND ` + accessibleSession + `
   AND NOT EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.uid AND p.conversation_id='' AND p.finished_at IS NULL)
@@ -323,7 +329,7 @@ const coverDueSQL = `WITH page AS MATERIALIZED (SELECT DISTINCT uid FROM session
  SELECT page.uid,extract(epoch FROM due.oldest)::float8 FROM page LEFT JOIN due USING(uid) ORDER BY page.uid`
 
 // CoverDueOwner is an owner whose held audio expires within a day, or already
-// expired and is still stored. Oldest is when the first of it arrived.
+// expired and is still stored. Oldest is when the first of it arrived, later by as much as a lock keeps it longer.
 type CoverDueOwner struct {
 	UID    string  `json:"uid"`
 	Oldest float64 `json:"oldest"`
