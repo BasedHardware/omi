@@ -1060,6 +1060,7 @@ def delete_empty_recording_conversation(
     firestore_client: Any = None,
     allow_empty_server_batch: bool = False,
     transaction_guard: Any = None,
+    creator_only: bool = False,
 ) -> bool:
     """Delete only a still-empty listen generation and tombstone it atomically."""
     recovery_guards: dict[str, Any] = {}
@@ -1071,6 +1072,8 @@ def delete_empty_recording_conversation(
         recovery_guards['transaction_guard'] = transaction_guard
     if allow_empty_server_batch:
         recovery_guards['allow_empty_server_batch'] = True
+    if creator_only:
+        recovery_guards['creator_only'] = True
     deleted = recording_sessions_db.tombstone_and_delete_empty_conversation(
         uid,
         conversation_id,

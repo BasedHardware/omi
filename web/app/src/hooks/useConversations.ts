@@ -104,7 +104,8 @@ interface UseConversationsReturn {
   error: string | null;
   hasMore: boolean;
   loadMore: () => Promise<void>;
-  refresh: () => Promise<void>;
+  /** Whether the server answered with the list from the top. */
+  refresh: () => Promise<boolean>;
   updateConversation: (id: string, changes: ConversationChanges) => void;
   /** Take out conversations that the server has deleted. */
   removeConversations: (ids: string[]) => void;
@@ -159,6 +160,8 @@ export function useConversations(
   const runningRef = useRef<Promise<void>>(Promise.resolve());
   // A reload was asked for while a fetch was in flight: read once more after it.
   const reloadQueuedRef = useRef(false);
+  // Full reads the server has answered, so a refresh can tell an answer from a failure.
+  const topReads = useRef(0);
   const changeLog = useRef(new ConversationChangeLog());
   // Cache key of the filters the list belongs to.
   const activeKeyRef = useRef(cacheKey);
@@ -282,6 +285,7 @@ export function useConversations(
         };
         setList(next);
         setToCache(key, next.read, nextOffset, hasMoreData);
+        if (!append) topReads.current += 1;
       } catch (err) {
         if (id !== requestId.current || reloadQueuedRef.current || !isCurrentSession())
           return;
@@ -326,10 +330,15 @@ export function useConversations(
   // Read the list from the top, because something changed it
   const refresh = useCallback(async () => {
     // A callback from before the filters changed has nothing to say about this list
-    if (cacheKey !== activeKeyRef.current || !isCurrentSession()) return;
-    if (!fetchingRef.current) return fetchConversations(0);
-    reloadQueuedRef.current = true;
-    await runningRef.current;
+    if (cacheKey !== activeKeyRef.current || !isCurrentSession()) return false;
+    const before = topReads.current;
+    if (fetchingRef.current) {
+      reloadQueuedRef.current = true;
+      await runningRef.current;
+    } else {
+      await fetchConversations(0);
+    }
+    return topReads.current !== before;
   }, [cacheKey, fetchConversations, isCurrentSession]);
 
   // Initial fetch and refetch when filter params change

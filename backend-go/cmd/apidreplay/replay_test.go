@@ -196,8 +196,16 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	// invalidates Python's batch privacy decision cache in Redis.
 	docs.OnPrivacyCommits(privacywindow.New(served, clock.System{}, project, "").Invalidate)
 	emulator := restEmulator{base: "http://" + host, documents: "projects/" + project + "/databases/(default)/documents"}
+	if strings.HasPrefix(c.ID, "entity-pages-") {
+		pageSeed(t, raw, &c)
+	}
 	emulator.seed(t, c.Given.Firestore)
 	globalKeys := seedAppKeys(t, rdb, uid, c)
+	var credential string
+	if strings.HasPrefix(c.ID, "developer-goals-") {
+		credential = goalCredential(t, rdb, c)
+		globalKeys = append(globalKeys, credential)
+	}
 	seedReplayRedis(t, rdb, uid, project, c)
 	fixed := clock.Fixed{T: c.Given.Clock}
 	e := env{Effects: c.Then.Effects, Project: project, Emulator: emulator, Raw: raw, historyPayload: c.Given.HistoryPayload, firebaseName: c.Given.FirebaseName, HistoryRule: c.Given.HistoryRule, IDSeed: c.Given.IDSeed, Objects: c.Given.Objects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), ProviderCall: onCall}
@@ -235,6 +243,9 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	finished := clock.System{}.Now()
 	after := emulator.dump(t)
 	taskConnectionID(t, c.ID, uid, after, want)
+	if strings.HasPrefix(c.ID, "entity-pages-") {
+		revealOffers(t, uid, before, after)
+	}
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
 	if strings.HasPrefix(c.ID, "app-summary-") {
@@ -277,6 +288,12 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		checkSignals(t, ctx, rdb, uid, redisAfter, want.RedisChanged)
 	}
 	redisDiff := redisChanges(t, redisBefore, redisAfter)
+	if strings.HasPrefix(c.ID, "developer-goals-") {
+		goalCacheJSON(t, redisDiff, credential)
+		goalCacheJSON(t, want.RedisChanged, credential)
+		maskGoalVersion(t, redisDiff, uid)
+		maskGoalVersion(t, want.RedisChanged, uid)
+	}
 	if strings.HasPrefix(c.ID, "app-notification-") {
 		for key, entry := range redisAfter {
 			old, persistent := asObject(redisBefore[key])["ttl"].(int64)

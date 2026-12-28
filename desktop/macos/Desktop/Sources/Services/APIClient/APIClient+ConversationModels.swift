@@ -595,6 +595,22 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   private static let transcribingTitle = "Transcribing…"
   private static let notTranscribedTitle = "Couldn't transcribe"
 
+  /// An open recording is visible only once it has a name of its own.
+  var openRecordingTitle: String? {
+    guard status == .inProgress, source == .omi || source == nil, !isLocked, !discarded, !deleted,
+      homeStep != "noise", displayState == .processing
+    else { return nil }
+    return knownTitle
+  }
+
+  /// A resumed recording carries the title but clears the gist while speech is coming in.
+  var openRecordingPreview: String? {
+    guard openRecordingTitle != nil else { return nil }
+    let gist = structured.overview.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !gist.isEmpty { return gist }
+    return ["Listening", knownDuration].compactMap { $0 }.joined(separator: " · ")
+  }
+
   /// Identity for a row that has no LLM title yet: the first substantive
   /// transcript line, or the recording time when the transcript is not loaded.
   /// Never the pipeline status — that belongs in the badge.
