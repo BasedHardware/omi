@@ -42,7 +42,8 @@ recording, so an owed one would leave it without a summary when Support opens it
 
 **What a rewrite does.** It writes the title and summary without sending webhooks, notifications or exports,
 or creating tasks or memories. The owner's title, summary, tasks and events stay as they are. A conversation
-that never had notes gets its first ones as usual.
+that never had notes gets its first ones as usual, and a pass that was owed before the deletion makes what it always
+makes.
 
 **Time.** The delete request waits at most 2 seconds for this step before the erasure and 1 second after it. The work
 goes on in the background for up to 25 seconds. The commit of the deletion lists what is to be looked at on its marker,

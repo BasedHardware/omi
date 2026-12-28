@@ -393,10 +393,10 @@ def _rewrite(
             title = deterministic_minimum_title(SimpleNamespace(transcript_segments=spoken))
         if owed:
             patch[policy.NOTES_AFTER_ERASURE] = held
-            # An owed first pass still makes the tasks and the memories, so it does not turn quiet.
-            normal = raw.get('v3_process_pending') and not raw.get('v3_quiet_repair')
-            if not normal and (row.get('v3_notes_written') or row.get('summary_covers_through')):
-                was_quiet = raw.get(policy.REWRITE_WAS_QUIET)
+            was_quiet = raw.get(policy.REWRITE_WAS_QUIET)
+            # A pass that was owed before is no rewrite: it still makes the memories, and a normal one the tasks.
+            rewrite = was_quiet is not None or not raw.get('v3_process_pending')
+            if rewrite and (row.get('v3_notes_written') or row.get('summary_covers_through')):
                 patch[policy.REWRITE_WAS_QUIET] = bool(raw.get('v3_quiet_repair') if was_quiet is None else was_quiet)
                 patch['v3_quiet_repair'] = True
         patch.update(

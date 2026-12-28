@@ -1451,12 +1451,18 @@ async def test_store_summary_keeps_the_owners_task_lists_on_rewrite(world):
     assert saved['title'] == 'New notes' and saved['action_items'] == TASKS and saved['events'] == events
 
 
-async def test_a_neighbour_that_was_quiet_before_stays_quiet(world, stored_notes):
-    beside_each_other(world, 'before', shared=True, v3_quiet_repair=True)
-    client = world.firestore()
+@pytest.mark.parametrize('owed', [False, True])
+async def test_a_neighbour_that_was_quiet_before_stays_quiet(world, stored_notes, owed):
+    """A repair that was owed still makes its memories."""
+    beside_each_other(world, 'before', shared=True, v3_quiet_repair=True, v3_process_pending=owed)
+    client, woken = world.firestore(), []
+    world.monkeypatch.setattr(service, 'enqueue_memory', woken.append)
     world.delete('gone', client=client)
     assert stored_notes(client, deepcopy(world.cards['kept']))
-    assert client.rows[path('conversations', 'kept')]['v3_quiet_repair'] is True
+    apply_field_deletes(client)
+    stored = client.rows[path('conversations', 'kept')]
+    assert stored['v3_quiet_repair'] is True and policy.REWRITE_WAS_QUIET not in stored
+    assert bool(stored.get('v3_memory_pending')) is bool(woken) is owed
 
 
 async def test_a_second_deletion_before_the_notes_keeps_the_first_answer(world):
