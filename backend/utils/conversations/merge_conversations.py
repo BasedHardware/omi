@@ -1303,8 +1303,7 @@ def delete_conversation_with_sync_sources(
     claimed_sources: Optional[List[str]] = None,
 ) -> None:
     """User/source deletion owns retained bridge artifacts, unlike raw DB deletion."""
-    # An explicit lake purge may already have removed the transcript object.
-    # Reuse its raw inventory rather than losing donors through decoded reads.
+    # Reuse the lake purge's raw inventory and claims after it removes the transcript object.
     row = (
         conversation_row
         if conversation_row is not None
@@ -1316,7 +1315,6 @@ def delete_conversation_with_sync_sources(
         )
         or {}
     )
-    # A listed source that has moved on to another conversation stays, with its row and its files.
     if claimed_sources is None:
         listed = (
             conversation_tombstones.source_list(row.get('sync_merged_from'))
@@ -1327,15 +1325,14 @@ def delete_conversation_with_sync_sources(
     row = {**row, 'sync_merged_from': claimed_sources}
     # A stopped attempt can have a prior before the row is stamped. Use the requested ID even
     # on a retry without row metadata, and purge the known lineage before deleting its rows.
-    _purge_rederive_priors(uid, [conversation_id, *(row.get('sync_merged_from') or [])])
+    _purge_rederive_priors(uid, [conversation_id, *claimed_sources])
     # A merge keeps the words, so it keeps the voices taught from them. If the marker does not say, neither do theirs.
     voice_samples_too = None if merged_into else conversation_tombstones.erases_voice_samples(uid, conversation_id)
-    for source_id in row.get('sync_merged_from', []):
+    for source_id in claimed_sources:
         if source_id != conversation_id:
             erase_claimed_source(uid, source_id, voice_samples_too, merged_into)
     if voice_samples_too:
-        joined_ids = row.get('sync_merged_from') or []
-        delete_voice_samples_taught_from(uid, [conversation_id, *joined_ids], **_merged_by_hand(row))
+        delete_voice_samples_taught_from(uid, [conversation_id, *claimed_sources], **_merged_by_hand(row))
     _delete_document(uid, conversation_id, merged_into, merge_claim)
     record_survivor_deleted(uid, conversation_id, row)
 
