@@ -153,6 +153,10 @@ class WalStats {
   }
 }
 
+/// [stamp] and [version] name the index state a load read (see walIndexImageStamp); [generation] is
+/// the SQLite store's.
+typedef WalLoadStamp = ({String stamp, String? version, int? generation});
+
 class Wal implements CustodyIndexRow {
   @override
   String get custodyPath => audioReclaimed ? '' : filePath ?? getFileName();
@@ -164,23 +168,49 @@ class Wal implements CustodyIndexRow {
   /// The exact file validated by the loader, including backup recovery.
   String? loadedIndexSource;
 
+  /// What the read that gave this row its token saw, one object for all rows of a load.
+  WalLoadStamp? loadStamp;
+
   /// [walRowKey]'s last key and the identity fields it was built from (runtime only).
   Object? rowKeyMemo;
 
   // Persisted object fields follow replacement semantics (see persistentFingerprint).
   // Subscribers track identity: device timestamps and paths can change.
-  final Set<void Function(Wal)> _changeListeners = {};
-  final Set<void Function(Wal)> _viewChangeListeners = {};
-  void addViewChangeListener(void Function(Wal) listener) => _viewChangeListeners.add(listener);
-  void removeViewChangeListener(void Function(Wal) listener) => _viewChangeListeners.remove(listener);
+  // Rows of one ledger share these lists: a set per row was a third of a long list's memory.
+  List<void Function(Wal)> _changeListeners = const [];
+  List<void Function(Wal)> _viewChangeListeners = const [];
+  // A strong static reference to a bound method would keep its whole ledger alive.
+  static WeakReference<List<void Function(Wal)>>? _lastListeners;
+
+  static List<void Function(Wal)> _withListener(List<void Function(Wal)> current, void Function(Wal) listener) {
+    if (current.contains(listener)) return current;
+    final last = _lastListeners?.target;
+    if (current.isEmpty && last != null && last.single == listener) return last;
+    final next = List<void Function(Wal)>.unmodifiable([...current, listener]);
+    if (current.isEmpty) _lastListeners = WeakReference(next);
+    return next;
+  }
+
+  static List<void Function(Wal)> _withoutListener(List<void Function(Wal)> current, void Function(Wal) listener) =>
+      !current.contains(listener)
+          ? current
+          : current.length == 1
+              ? const []
+              : List.unmodifiable(current.where((other) => other != listener));
+
+  void addViewChangeListener(void Function(Wal) listener) =>
+      _viewChangeListeners = _withListener(_viewChangeListeners, listener);
+  void removeViewChangeListener(void Function(Wal) listener) =>
+      _viewChangeListeners = _withoutListener(_viewChangeListeners, listener);
   void _viewChanged() {
     for (final listener in _viewChangeListeners) {
       listener(this);
     }
   }
 
-  void addChangeListener(void Function(Wal) listener) => _changeListeners.add(listener);
-  void removeChangeListener(void Function(Wal) listener) => _changeListeners.remove(listener);
+  void addChangeListener(void Function(Wal) listener) => _changeListeners = _withListener(_changeListeners, listener);
+  void removeChangeListener(void Function(Wal) listener) =>
+      _changeListeners = _withoutListener(_changeListeners, listener);
   // Baseline for a three-way merge if another ledger commits first. Only a dirty, tracked
   // recording retains a baseline. Untouched history never acquires an extra JSON copy.
   Map<String, dynamic>? _indexBeforeChange;

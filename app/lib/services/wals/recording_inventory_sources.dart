@@ -149,13 +149,11 @@ _Decoded _decodeSqlite(String file, String kind, {bool streamRows = false, _Cens
           // sources. A failed scan discards the whole result, including partial rows.
           final references = <RecordingInventoryRow>[];
           var invalid = 0;
-          store.withPayloads((rows) {
-            for (final (_, row) in rows) {
-              references.add(_row(row));
-              if (!_validWalReferenceRow(row)) invalid++;
-              if (references.length % 100 == 0) pace?.checkpoint();
-            }
-          });
+          store.visitRows((row, _) {
+            references.add(_row(row));
+            if (!_validWalReferenceRow(row)) invalid++;
+            if (references.length % 100 == 0) pace?.checkpoint();
+          }, inventory: true);
           return _Decoded(references, null, authoritative: store.authoritative, invalidRows: invalid);
         }
         final rows = store.allRows();

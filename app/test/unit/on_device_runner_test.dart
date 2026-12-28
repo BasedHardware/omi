@@ -159,9 +159,16 @@ void main() {
     expect(OnDeviceProvenance.fromConversation(rows.single)?.summary, OnDeviceSummaryOrigin.none);
     expect(usage, hasLength(1));
     expect(usage.single.properties, {'route': 'offline_batch', 'audio_ms': 61000, 'segment_count': 3});
+    // A second member of the published group needs only its ID and file name.
+    final sibling = Wal.fromJson(wal.toJson())
+      ..filePath = 'sibling.bin'
+      ..onDeviceConversation = {'id': rows.single.id, 'created_at': 'unparseable'};
+    sync.testWals = [wal, sibling];
     await runner.run(transcribeNow: true);
     expect(calls, 3);
     expect(rows, hasLength(1));
+    expect(runner.lastError, isNull);
+    expect(controller.completedRecordingNames, contains('sibling.bin'));
     expect(usage, hasLength(1));
     runner.dispose();
     controller.dispose();

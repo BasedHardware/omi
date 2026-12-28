@@ -263,7 +263,9 @@ class OnDeviceRunner with WidgetsBindingObserver {
       for (final wal in all.where((w) => w.onDeviceConversation != null)) {
         if (generation != sync.sessionGeneration || _cancelled) return;
         if (wal.filePath != null) controller.completedRecordingNames.add(wal.filePath!);
-        final row = ServerConversation.fromJson(wal.onDeviceConversation!);
+        final saved = wal.onDeviceConversation!;
+        if (_published.contains(saved['id'])) continue;
+        final row = ServerConversation.fromJson(saved);
         controller.recordProvenance(row.id, OnDeviceProvenance.fromConversation(row)!);
         if (_published.add(row.id)) publish(row);
       }
