@@ -200,13 +200,6 @@ final class FrameDeviceConnection: BaseDeviceConnection {
     AsyncThrowingStream { $0.finish() }
   }
 
-  // MARK: - WiFi Sync
-
-  override func isWifiSyncSupported() async -> Bool {
-    // Frame does not support WiFi sync
-    false
-  }
-
   // MARK: - Device Info
 
   override func updateDeviceInfo() async {

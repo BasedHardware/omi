@@ -17,12 +17,11 @@ struct OmiFeatures: OptionSet {
   static let offlineStorage = OmiFeatures(rawValue: 1 << 6)
   static let ledDimming = OmiFeatures(rawValue: 1 << 7)
   static let micGain = OmiFeatures(rawValue: 1 << 8)
-  static let wifi = OmiFeatures(rawValue: 1 << 9)
 
   /// All features combined
   static let all: OmiFeatures = [
     .speaker, .accelerometer, .button, .battery, .usb,
-    .haptic, .offlineStorage, .ledDimming, .micGain, .wifi,
+    .haptic, .offlineStorage, .ledDimming, .micGain,
   ]
 }
 
