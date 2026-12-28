@@ -677,6 +677,8 @@ def show_summary_stored(uid, cid, token, *, firestore_client=None):
 CREATED_CLAIM = timedelta(minutes=5)
 CREATED_MAX_ATTEMPTS = 5
 CREATED_PAGE = 8
+# A sweep stops reading one owner's owed deliveries here when all it finds is older than its window.
+CREATED_SWEEP_SCAN = 256
 
 
 def prepare_sweep_summary(uid, cid, row, now, *, firestore_client=None):
@@ -721,11 +723,25 @@ def pending_created(uid, *, firestore_client=None):
     query = store.user_conversations(client, uid).where(filter=FieldFilter('v3_created_pending', '==', True))
     ids = []
     page = query
+    scanned = 0
+    now = datetime.now(timezone.utc)
     while True:
         page_size = CREATED_PAGE - len(ids)
         snapshots = list(page.limit(page_size).stream())
-        ids.extend(snapshot.id for snapshot in snapshots if python_owns_finalization(snapshot.to_dict() or {}))
+        scanned += len(snapshots)
+        for snapshot in snapshots:
+            row = snapshot.to_dict() or {}
+            if not python_owns_finalization(row):
+                continue
+            if sweep_delivery.get():
+                # The claim leaves these alone, so they must not fill the page ahead of newer work.
+                age = quiet_late.sweep_age(row, now)
+                if age is None or age > quiet_late.SWEEP_MAX_AGE:
+                    continue
+            ids.append(snapshot.id)
         if len(ids) >= CREATED_PAGE or len(snapshots) < page_size:
+            return ids
+        if sweep_delivery.get() and scanned >= CREATED_SWEEP_SCAN:
             return ids
         # A full page including parked deliveries can hide Python work behind it.
         page = query.start_after(snapshots[-1])

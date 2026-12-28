@@ -192,3 +192,21 @@ def test_delayed_created_claim_is_scoped_to_sweep_delivery(client):
             assert attempt is None and ref.get().to_dict()['v3_created_withheld']
         else:
             assert attempt == 1
+
+
+def test_expired_created_deliveries_do_not_hide_newer_ones_from_a_sweep(client, monkeypatch):
+    now = datetime.now(timezone.utc)
+    page = service.writers.CREATED_PAGE
+    rows = [(f'a{i:02}', 8) for i in range(page + 1)] + [('z-recent', 2)]
+    for cid, days in rows:
+        client.document(f'users/owner/conversations/{cid}').set(
+            {'v3_created_pending': True, 'finished_at': now - timedelta(days=days)}
+        )
+    with delivery_origin('sweep'):
+        assert service.writers.pending_created('owner', firestore_client=client) == ['z-recent']
+    assert service.writers.pending_created('owner', firestore_client=client) == [cid for cid, _ in rows[:page]]
+
+    # The read stays bounded when an owner has nothing but expired rows ahead.
+    monkeypatch.setattr(service.writers, 'CREATED_SWEEP_SCAN', page)
+    with delivery_origin('sweep'):
+        assert service.writers.pending_created('owner', firestore_client=client) == []

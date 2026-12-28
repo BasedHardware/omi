@@ -1081,7 +1081,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     // both sit on top of the same system inset.
     final bottomClearance = convoProvider.isSelectionModeActive
         ? 160 + homeBottomInset(context)
-        : OmiPanes.askOmiBeside(context)
+        : OmiPanes.askOmiBeside(context) || OmiSideRail.shownIn(context)
             ? homeBottomClearance(context)
             : homeChatBarClearance(context);
 
