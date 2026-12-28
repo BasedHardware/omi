@@ -18,7 +18,7 @@ from notifications import hey_omi
 
 # ****************************************
 
-app = FastAPI(title="OMI Plugins API", version="1.0.0")
+app = FastAPI(title="OMI Plugins API", version="1.0.0", openapi_url=None, docs_url=None, redoc_url=None)
 app.mount("/templates/static", StaticFiles(directory="templates/static"), name="templates_static")
 
 
@@ -29,7 +29,6 @@ async def root():
         "message": "OMI Plugins API",
         "available_routes": {
             "subscription": "/subscription/?uid=USER_ID",
-            "docs": "/docs",
         },
     }
 
