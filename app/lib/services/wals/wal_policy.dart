@@ -382,6 +382,7 @@ bool canClaimLiveCapture(List<Wal> batch, List<Wal> pendingForConversation, int 
 bool isAutoUploadEligible(Wal wal, {int? nowSeconds}) =>
     // A manual refusal never releases user-held audio into a later auto drain.
     wal.canAttemptCloudUpload &&
+    !_uploadTargetDeleted(wal) &&
     ((wal.status == WalStatus.uploadRejected &&
             wal.refusalRetryDue(nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000)) ||
         (wal.status == WalStatus.miss &&

@@ -1652,6 +1652,10 @@ class SharedPreferencesUtil {
   static int _conversationCacheReadSession = 0;
   static final _confirmedConversationDeletes = <String>{};
 
+  /// Set by the phone's recording ledger. Records on the recordings of a deleted conversation that they
+  /// must not be sent again; while it answers false the persisted deletion marker stays and fences them.
+  static Future<bool> Function(String ownerUid, String conversationId)? settleDeletedConversationAudio;
+
   int get conversationCacheSession => _conversationCacheReadSession;
 
   /// Invalidates queued work even on a rapid sign-out and sign-in to the same uid.
@@ -1822,7 +1826,7 @@ class SharedPreferencesUtil {
         if (!current()) return false;
         if (writes.any((saved) => !saved)) break;
         if (generation != _cachedConversationsGeneration) continue;
-        if (ownerUid.isNotEmpty) {
+        if (ownerUid.isNotEmpty && ((await settleDeletedConversationAudio?.call(ownerUid, id)) ?? true)) {
           final key = _conversationCacheEvictionKey(ownerUid);
           final pending = getStringList(key);
           if (pending.contains(id)) {

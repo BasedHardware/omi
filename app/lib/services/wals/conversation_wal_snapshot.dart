@@ -2,6 +2,15 @@ part of 'local_wal_sync.dart';
 
 typedef _CloseKey = (int generation, String owner, String? recording, int start);
 
+// A confirmed card deletion must also fence a retry after a lost upload response.
+// The mark on the row outlives the deletion marker, which goes with the conversation cache.
+bool _uploadTargetDeleted(Wal wal) =>
+    wal.onDeviceUploadFailure == WalProcessingPolicy.conversationDeleted ||
+    (wal.conversationId?.isNotEmpty == true &&
+        wal.ownerUid?.isNotEmpty == true &&
+        wal.ownerUid == SharedPreferencesUtil().uid &&
+        SharedPreferencesUtil().isConversationDeleteConfirmed(wal.conversationId!));
+
 class _ConversationWalReservations {
   final _owners = Expando<Object>('conversationWalReservations');
   final failed = <_CloseKey, List<ConversationWalSnapshot>>{};
@@ -122,6 +131,7 @@ extension _ConversationWalSnapshots on LocalWalSyncImpl {
         final recording = wal.recordingSessionId;
         if (recording != null && recording.isNotEmpty && recording != snapshot._recordingSessionId) continue;
         wal.conversationId = conversationId;
+        if (_uploadTargetDeleted(wal)) _markCardDeleted(wal);
         stamped++;
       }
       if (stamped == 0 && snapshot._linkAwaitingSave != conversationId) return;

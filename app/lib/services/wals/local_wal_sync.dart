@@ -400,6 +400,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   // Weak identity reservations keep an unresolved close from being claimed
   // by the next conversation without retaining removed WALs indefinitely.
   var _conversationWalReservations = _ConversationWalReservations();
+  late final Future<bool> Function(String, String) _settleDeletedAudio = _settleDeletedCard;
+
   // Snapshot the presence of the persisted hold at load, independently of
   // the mutable recovery label used to group and report uploads.
   final _journalRecoveredHolds = Expando<bool>();
@@ -1151,6 +1153,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     BleBridge.instance.addBatchRecordingFinalizedListener(
       _onNativeRecordingFinalized,
     );
+    SharedPreferencesUtil.settleDeletedConversationAudio = _settleDeletedAudio;
     _runNativeIntake();
     _chunkingTimer = _periodic(
       const Duration(seconds: chunkSizeInSeconds + newFrameSyncDelaySeconds),
@@ -1506,6 +1509,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     BleBridge.instance.removeBatchRecordingFinalizedListener(
       _onNativeRecordingFinalized,
     );
+    if (identical(SharedPreferencesUtil.settleDeletedConversationAudio, _settleDeletedAudio)) {
+      SharedPreferencesUtil.settleDeletedConversationAudio = null;
+    }
     _chunkingTimer?.cancel();
     _orphanReclaimDue = null;
     _flushingTimer?.cancel();
@@ -4935,7 +4941,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             files,
             () => _uploadGate.upload(
               files,
-              sessionCurrent: () => current() && batchWals.every(_walAdmittedAtLoad),
+              sessionCurrent: () =>
+                  current() && batchWals.every((w) => _walAdmittedAtLoad(w) && !_uploadTargetDeleted(w)),
               onDispatch: () => _observePendantWals(batchWals),
               conversationId: batchWals.first.conversationId,
               captureEvidence: captureEvidenceUploadHeader(batchWals, files),
@@ -5288,6 +5295,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       return null;
     }
     final walToSync = matches.first;
+    if (_uploadTargetDeleted(walToSync)) return null;
     await syncWalCoverageReady();
     if (!_isCurrent(generation)) return null;
     if (!SyncRateLimiter.instance.isLimited && _isRecordingWaiting(walToSync)) throw const SyncRecordingWaitException();
@@ -5400,7 +5408,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           sessionCurrent: () =>
               _isCurrent(generation) &&
               session == SharedPreferencesUtil().accountSession &&
-              _walAdmittedAtLoad(walToSync),
+              _walAdmittedAtLoad(walToSync) &&
+              !_uploadTargetDeleted(walToSync),
           onDispatch: () => _observePendantWals([walToSync]),
           conversationId: walToSync.conversationId,
           captureEvidence: captureEvidenceUploadHeader([walToSync], [uploadFile]),

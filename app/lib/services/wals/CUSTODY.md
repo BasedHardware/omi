@@ -437,6 +437,16 @@ unlinked and recoverable. `unit/conversation_wal_snapshot_test.dart` covers queu
 post-cut ingress, same-second cuts, owner changes and durable source coordinates; the capture
 architecture documents the per-conversation close lifecycle.
 
+## Recordings of a deleted conversation
+
+A confirmed conversation deletion leaves a marker in preferences until its cached copy is gone. Before
+the marker goes, each of the owner's rows linked to that conversation is saved with
+`on_device_upload_failure: conversation_deleted`, and a waiting row becomes `synced`. If that write
+fails, the marker stays. Neither upload path sends such a row, including after a restart or when its
+accepted job later disappears. The file stays and Offline Sync lists it until the user removes it,
+because the server never confirmed its audio. Automatic retention does not reclaim it. Guard:
+`unit/conversation_wal_snapshot_test.dart`.
+
 ## Server contract used
 
 `POST /v2/sync-local-files` with the existing parameters (`conversation_id`,
