@@ -255,12 +255,12 @@ async def test_a_card_that_was_finished_in_time_stays_ordinary(strict, monkeypat
 
 
 @pytest.mark.asyncio
-async def test_sweep_does_not_silence_a_manual_end_at_planning(strict, monkeypatch):  # noqa: F811
+async def test_sweep_silences_a_late_manual_end_at_planning(strict, monkeypatch):  # noqa: F811
     put(strict, synced('a', T0, 1000, READY, v3_manual_end=True))
     with delivery_origin('sweep'):
         await run(strict, monkeypatch, NOW)
     card = finished(strict, 'a')
-    assert policy.manual_intent(card) and not card.get('v3_quiet_repair')
+    assert policy.manual_intent(card) and card['v3_quiet_repair']
 
 
 @pytest.mark.asyncio

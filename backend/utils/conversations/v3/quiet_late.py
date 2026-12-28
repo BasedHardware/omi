@@ -34,7 +34,7 @@ def sweep_age(row, now):
 
 
 def needs_silence(row, age):
-    return age > AFTER and not policy.manual_intent(row) and not row.get(QUIET_FIELD)
+    return age > AFTER and not row.get(QUIET_FIELD)
 
 
 def text_ready_at(row, sources):

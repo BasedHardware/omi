@@ -958,8 +958,8 @@ text first within each page. Both phases log `outside_window` counts. For record
 the gauge `omi_conversations_v3_sweep_outside_window` covers the entire expired
 backlog and retains its last value on `count_unavailable`. The summary count covers
 only scanned rows. Expired markers stay in place. The builder still loads the
-oldest recordings for a woken owner. Automatic summary and created deliveries
-from a sweep are quiet after 24 hours.
+oldest recordings for a woken owner. Summary and created deliveries from a
+sweep are quiet after 24 hours, manual End included.
 
 The full sweep also has a transcript parts phase, so `conversations-v3-parts-sweep` stays paused while
 multipart writes are off for every account. Enable it for the first account that gets them, and only when backend-sync serves

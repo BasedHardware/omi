@@ -816,6 +816,23 @@ def test_worker_that_read_before_repair_cannot_begin_even_on_retry(strict):
 
 
 @pytest.mark.asyncio
+async def test_sweep_continues_after_a_page_it_withheld(strict, delivery):
+    for i in range(writers.CREATED_PAGE):
+        strict.rows[(*C[:-1], str(i))] = derived(
+            v3_created_pending=True, v3_notes_written=True, finished_at=datetime.now(timezone.utc) - timedelta(days=2)
+        )
+    strict.rows[(*C[:-1], 'z-recent')] = derived(
+        v3_created_pending=True, v3_notes_written=True, finished_at=datetime.now(timezone.utc) - timedelta(minutes=5)
+    )
+    with delivery_origin('sweep'):
+        assert await created.deliver('synthetic') == 0
+        assert not delivery.sent and len(delivery.wakes) == 1
+        assert await created.deliver('synthetic') == 1
+    assert len(delivery.sent) == len(delivery.wakes) == 1
+    assert not any(row['v3_created_pending'] for row in strict.rows.values())
+
+
+@pytest.mark.asyncio
 async def test_sweep_skips_a_full_page_of_expired_deliveries_without_chaining(strict, delivery):
     for i in range(writers.CREATED_PAGE):
         strict.rows[(*C[:-1], str(i))] = derived(

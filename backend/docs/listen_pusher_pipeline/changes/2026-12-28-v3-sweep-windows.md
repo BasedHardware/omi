@@ -25,10 +25,10 @@ rows or lost hints can extend that. Hints expire in an hour. Only the durable ma
 determine what remains owed.
 
 The [sweep origin](../conversations-v3.md#recovery-task-origin) follows builder and
-summary tasks. Automatic summaries whose words were ready more than a day ago
-must commit the quiet mark before handoff. A failed fence leaves the work owed.
-A delayed automatic created delivery is withheld at claim. Manual End and explicit
-reprocessing retain their own behavior. Both scans skip and count rows older than
+summary tasks. A summary whose words were ready more than a day ago, manual End
+included, must commit the quiet mark before handoff. A failed fence leaves the work
+owed. A created delivery that late is withheld at claim, and delivery continues past
+a page it withheld. Both scans skip and count rows older than
 seven days. A woken builder still loads that owner's oldest pending recordings first,
 whatever their age.
 

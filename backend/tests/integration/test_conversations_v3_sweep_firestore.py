@@ -144,7 +144,7 @@ async def test_summary_cursor_priority_age_and_quiet_write_before_dispatch(clien
 
     monkeypatch.setattr(service, '_sweep_summary_task', dispatch)
     assert await service._sweep_processing(client, NOW, set()) == 0
-    assert handed == [('f', False), ('d', False), ('c', True), ('e', False), ('b', True)]
+    assert handed == [('f', False), ('d', False), ('c', True), ('e', True), ('b', True)]
     assert expired.update_time == docs['a'].get().update_time
     assert await service._sweep_processing(client, NOW, set()) == 0
     assert handed[-1] == ('g', False) and len(handed) == 6
@@ -153,7 +153,6 @@ async def test_summary_cursor_priority_age_and_quiet_write_before_dispatch(clien
 @pytest.mark.parametrize(
     'change',
     [
-        {'manual_end': True},
         {'sync_content_revision': 2},
         {'v3_process_pending': False},
         {'v3_speech_landed_at': NOW},
@@ -202,7 +201,7 @@ def test_delayed_created_claim_is_scoped_to_sweep_delivery(client):
             attempt = service.writers.claim_created('owner', cid, firestore_client=client)
         if cid == 'expired':
             assert attempt is None and before.update_time == ref.get().update_time
-        elif cid == 'late':
+        elif cid in ('late', 'manual'):
             assert attempt is None and ref.get().to_dict()['v3_created_withheld']
         else:
             assert attempt == 1

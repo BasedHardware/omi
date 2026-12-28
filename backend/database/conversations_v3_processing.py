@@ -682,7 +682,7 @@ CREATED_SWEEP_SCAN = 256
 
 
 def prepare_sweep_summary(uid, cid, row, now, *, firestore_client=None):
-    """Fence a late automatic handoff against replacement, deletion and a concurrent manual End."""
+    """Fence a late handoff against replacement and deletion. A manual End more than a day old is quiet too."""
     age = quiet_late.sweep_age(row, now)
     if age is None or age > quiet_late.SWEEP_MAX_AGE:
         return False
@@ -704,7 +704,6 @@ def prepare_sweep_summary(uid, cid, row, now, *, firestore_client=None):
             or current.get('sync_content_revision') != row.get('sync_content_revision')
             or not policy.processing_due(current, now)
             or quiet_late.sweep_age(current, now) != age
-            or policy.manual_intent(current)
         ):
             return False
         try:

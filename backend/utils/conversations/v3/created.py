@@ -94,9 +94,14 @@ async def deliver(uid):
         final = attempt >= writers.CREATED_MAX_ATTEMPTS
         metrics.CREATED_DELIVERIES.labels('final_attempt' if final else 'delivered').inc()
         delivered += 1
-    if len(ids) >= writers.CREATED_PAGE and (delivered or not sweep_delivery.get()):
-        # A sweep may find an entire page outside its window. Never requeue unchanged rows forever.
-        retry = True
+    if len(ids) >= writers.CREATED_PAGE and not retry:
+        # A full page may hide more owed rows. A sweep's claim can also withhold or clear a row without
+        # sending, so look again there and continue unless the page is unchanged: that would never end.
+        retry = (
+            not sweep_delivery.get()
+            or bool(delivered)
+            or await run_blocking(db_executor, writers.pending_created, uid) != ids
+        )
     if retry:
         # No cross-owner sweep owns this marker, so a wake that cannot be scheduled fails the current
         # task: Cloud Tasks retries it instead of the obligation waiting for the owner's next capture.
