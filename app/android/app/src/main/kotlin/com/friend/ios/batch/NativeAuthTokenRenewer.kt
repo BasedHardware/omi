@@ -37,7 +37,8 @@ internal class NativeAuthTokenRenewer(
         }
         source.refresh { token ->
             // The account may have signed out or switched while the request was in flight.
-            if (token.isNullOrEmpty() || source.uid() != uid || values.string("uid") != uid) {
+            if (token.isNullOrEmpty() || AndroidBackgroundBatchUploadWorker.tokenSubject(token) != uid ||
+                source.uid() != uid || values.string("uid") != uid) {
                 onResult(null)
             } else {
                 prefs.edit().putString("flutter.nativeAuthToken", token).apply()

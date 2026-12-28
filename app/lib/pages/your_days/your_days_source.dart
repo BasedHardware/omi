@@ -180,11 +180,17 @@ class YourDaysSource {
 
   /// Days counted by listing their conversations.
   final Map<DateTime, ListedCount> _listed = {};
+  // Only a newer success supersedes a count. A failed refresh leaves older reads eligible.
+  int _listSequence = 0;
+  final _lastSuccessfulList = <DateTime, int>{};
   final Map<DateTime, Future<({bool ok, bool truncated})>> _listing = {};
 
   /// The page walk in flight: walks run one after another, because each reads and advances the
   /// shared offset across its awaits, and two at once would skip a page.
   Future<void> _recapWalk = Future.value();
+
+  // Walks are serialized, but a day card can finish writing while a page is in flight.
+  final Set<String> _writtenDuringWalk = {};
 
   /// The full recap read this session, for opening it without another fetch. Null when the day
   /// card was drawn from the cache: the recap page then loads it by id.
@@ -201,6 +207,7 @@ class YourDaysSource {
 
   Future<({Map<String, DailySummary> byDate, bool ok, bool complete})> _walkRecaps(DateTime from,
       {DateTime? today, bool fresh = false}) async {
+    _writtenDuringWalk.clear();
     final fromKey = recapDateKey(from);
     // A walk from the newest page sees every recap down to where it stops: the ones it does not
     // see there were deleted elsewhere.
@@ -225,7 +232,7 @@ class YourDaysSource {
       for (final r in page.items) {
         seen.add(r.date);
         // A first read keeps a recap this page wrote ([remember]); a fresh read takes the server's.
-        if (fresh) {
+        if (fresh && !_writtenDuringWalk.contains(r.date)) {
           _recaps[r.date] = r;
         } else {
           _recaps.putIfAbsent(r.date, () => r);
@@ -236,6 +243,7 @@ class YourDaysSource {
       if (page.items.length < _recapPage) _recapsExhausted = true;
     }
     if (fromNewest && pages > 0) {
+      seen.addAll(_writtenDuringWalk);
       bool covered(String date) =>
           _recapsExhausted || (_oldestRecapDate != null && date.compareTo(_oldestRecapDate!) >= 0);
       _recaps.removeWhere((date, _) => covered(date) && !seen.contains(date));
@@ -247,6 +255,7 @@ class YourDaysSource {
 
   /// A recap written or replaced on this page joins what the week shows.
   void remember(DailySummary recap) {
+    _writtenDuringWalk.add(recap.date);
     _recaps[recap.date] = recap;
     _previews[recap.date] = RecapPreview.of(recap);
     _persist();
@@ -314,12 +323,14 @@ class YourDaysSource {
   Future<({bool ok, bool truncated})> _listDay(DateTime day, {required bool urgent, required bool fresh}) {
     final running = _listing[day];
     if (running != null && !fresh) return running;
+    final sequence = ++_listSequence;
     final read = () async {
       await _gate.acquire(urgent: urgent);
       try {
         final range = DayRange.single(day);
         final result = await _loadConversations(range.start, range.endInclusive);
-        if (result.ok) {
+        if (result.ok && sequence > (_lastSuccessfulList[day] ?? 0)) {
+          _lastSuccessfulList[day] = sequence;
           _listed[day] =
               ListedCount(countConversations(result.items), readAt: clock.now(), truncated: result.truncated);
         }

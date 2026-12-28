@@ -16,7 +16,7 @@ from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
-from database.conversation_tombstones import deletion_metadata
+from database.conversation_tombstones import DELETE_SCOPE, NOT_BY_PERSON, deletion_metadata, scope_fields
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
@@ -106,6 +106,7 @@ from config.conversations_v3 import (
     commit_lease_renewal_enabled,
     head_set_aside_enabled,
     head_set_aside_filters,
+    live_title_enabled,
     multipart_backfill_bound,
     multipart_transcript_write_enabled,
     new_row_photo_marker_enabled,
@@ -4027,15 +4028,17 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
                 deleted_cards = [span.get('conversation_id') for span in row.get('deleted_spans') or []]
                 cards = session_audio_purge_jobs.replaceable_cards(tx, client, uid, deleted_cards, rid)
         now = datetime.now(timezone.utc)
+        # A donor goes with the recording, so its record says the same.
+        scope = (intent.to_dict() or {}).get(DELETE_SCOPE) if intent.exists else NOT_BY_PERSON
         if not intent.exists:
-            tx.set(tombstones.document(rid), deletion_metadata(rid, row, now))
+            tx.set(tombstones.document(rid), {**deletion_metadata(rid, row, now), **scope_fields(scope)})
         for donor in donors:
             snapshot = donor_rows[donor]
             donor_row = (snapshot.to_dict() or {}) if snapshot.exists else {}
             if not donor_intents[donor]:
                 # The donor's own deletion intent: its batch purge requires it, and handoff,
                 # live upload and merge publication refuse a tombstoned donor.
-                tx.set(tombstones.document(donor), deletion_metadata(donor, donor_row, now))
+                tx.set(tombstones.document(donor), {**deletion_metadata(donor, donor_row, now), **scope_fields(scope)})
             stale = _custody_clear(donor_row)
             if snapshot.exists and (stale or not (donor_row.get('deleted') and donor_row.get('v3_audio_erased'))):
                 tx.update(conversations_ref.document(donor), {**stale, 'deleted': True, 'v3_audio_erased': True})
@@ -4193,43 +4196,105 @@ def outline_attempt(uid, token, fingerprint, source_ids=(), *, key='builder', pr
     return run_preloaded_transaction_with_contention_retry(client, begin)
 
 
-def write_live_title_preview(uid, token, cid, revision, *, title=None, firestore_client=None):
-    """Claim one provider attempt or publish its result, conditional on the same live row."""
+def update_early_name(uid, cid, wake, *, attempt=None, result=None, refund=False, retry=False, firestore_client=None):
+    """Only the waiting task may claim. Only its exact input may publish or refund."""
     client = firestore_client or get_firestore_client()
-    ref = user_conversations(client, uid).document(cid)
-    held = leases.lease_ref(client, uid, 'builder')
+    coll = user_conversations(client, uid)
+    ref = coll.document(cid)
     deletion_ref = account_deletion_document(uid, firestore_client=client)
 
     @firestore.transactional
     def write(tx):
-        lease = held.get(transaction=tx).to_dict() or {}
-        if lease.get('token') != token or not lease.get('until') or lease['until'] <= datetime.now(timezone.utc):
-            return False
+        snapshot = ref.get(transaction=tx)
+        row = snapshot.to_dict() or {}
+        state = dict(row.get(policy.EARLY_NAME) or {})
+        revision = row.get('sync_content_revision')
+        if not (
+            live_title_enabled()
+            and revision
+            and isinstance(row.get('finished_at'), datetime)
+            and policy.live_title_candidate(row)
+            and state.get('covered') != revision
+        ):
+            return {}
+        if attempt is None:
+            if state.get('wake') != wake:
+                # A prior delivery may have moved the wake but failed to enqueue its successor.
+                return {'wake': state['wake']} if retry and state.get('wake') else {}
+            if (state.get('attempt') or [None])[0] == revision:
+                return {}
+        elif state.get('attempt') != attempt or revision != attempt[0]:
+            return {}
         deletion = deletion_ref.get(transaction=tx)
         if account_deletion_marker_blocks_access(
             marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
         ):
-            return False
-        row = ref.get(transaction=tx).to_dict() or {}
-        if row.get('sync_content_revision') != revision or not policy.live_title_candidate(row):
-            return False
-        state = policy.LIVE_TITLE_STATE
-        if title is None and row.get(state) is None:
-            tx.update(ref, {state: 'attempted'})
-            return True
-        if title and row.get(state) == 'attempted':
-            first = metrics.first_title_stamp(row, {'structured': {'title': title}}, datetime.now(timezone.utc))
-            row['structured'] = {**(row.get('structured') or {}), 'title': title}
-            tx.update(
-                ref,
-                {
-                    'structured': row['structured'],
-                    state: 'published',
-                    **stamp_home_display(uid, row, 'conversation'),
-                    **first,
-                },
-            )
-            return True
-        return False
+            return {}
+        now = datetime.now(timezone.utc)
+        due = policy.quiet_deadline(row)
+        if due > now.timestamp():
+            if attempt is not None:
+                return {}
+            state['wake'] = [revision, due]
+            tx.update(ref, {policy.EARLY_NAME: state})
+            return {'wake': state['wake']}
+
+        # Both writers mark their recording pending before its words reach the derived card.
+        sources = state.get('sources') or []
+        for i, rid in enumerate(row.get('v3_recording_ids') or ()):
+            source = coll.document(rid).get(transaction=tx, field_paths=policy.NAME_SOURCE_FIELDS).to_dict() or {}
+            if (
+                not source
+                or not policy.name_allowed(source)
+                or source.get('v3_manual_end')
+                or source.get('v3_manual_end_requested')
+            ):
+                return {}
+            planned = sources[i] if i < len(sources) else None
+            moved = sync_landing_changed(planned, source) if planned else source.get('v3_pending')
+            if moved:
+                if attempt is None:
+                    # These words are owed a builder pass. It plans the next wake, always under a new task name.
+                    state['after'] = state.pop('wake')[1]
+                    tx.update(ref, {policy.EARLY_NAME: state})
+                return {}
+
+        if attempt is None:
+            decoded = decode_row(uid, snapshot)
+            transcript, words = policy.name_input((decoded or {}).get('transcript_segments') or [])
+            if words < policy.MIN_TASK_WORDS:
+                return {}
+            state.pop('wake')
+            if not policy.name_due(words, state.get('words', 0)):
+                # Count from the last saved name, even across several additions.
+                state['covered'] = revision
+                tx.update(ref, {policy.EARLY_NAME: state})
+                return {}
+            state['attempt'] = [revision, words]
+            state.setdefault('first_due', due)
+            tx.update(ref, {policy.EARLY_NAME: state})
+            return {'attempt': state['attempt'], 'transcript': transcript}
+        if refund:
+            state.pop('attempt')
+            state['wake'] = wake
+            tx.update(ref, {policy.EARLY_NAME: state})
+            return {}
+        if not result:
+            return {}
+        title, gist = result
+        state.update(covered=revision, words=attempt[1], ciphertext=encrypt(gist, uid))
+        first = 'first_at' not in state
+        state.setdefault('first_at', now)
+        row['structured'] = {**(row.get('structured') or {}), 'title': title}
+        tx.update(
+            ref,
+            {
+                'structured': row['structured'],
+                policy.LIVE_TITLE_STATE: 'published',
+                policy.EARLY_NAME: state,
+                **stamp_home_display(uid, row, 'conversation'),
+            },
+        )
+        return {'delay': now.timestamp() - due, 'first': first}
 
     return run_preloaded_transaction_with_contention_retry(client, write)

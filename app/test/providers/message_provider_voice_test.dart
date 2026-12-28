@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/agent_delivery.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/models/plan_storefront.dart';
@@ -14,7 +15,6 @@ import 'package:omi/models/voice_question_result.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
-import 'package:omi/utils/app_channel.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/message_provider.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -253,9 +253,35 @@ void main() {
     expect(provider.showTypingIndicator, isFalse);
   });
 
+  test('Omi’s line about a routed question takes the place held for the answer', () async {
+    final line = _voiceRow('line', MessageSender.ai, 'Sent to ChatGPT');
+    final provider = MessageProvider(
+      voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
+      voiceReplyStreamer: (_, {language, source, abort}) async* {
+        yield ServerMessageChunk('question', '', MessageChunkType.message,
+            message: _voiceRow('question', MessageSender.human, 'Book the flight')..routedToAgentName = 'ChatGPT');
+        yield ServerMessageChunk('question', 'ChatGPT', MessageChunkType.routedToAgent,
+            message: line,
+            delivery: const AgentDelivery(
+                agentId: 'agent:chatgpt', agentName: 'ChatGPT', state: AgentDeliveryState.delivered));
+      },
+    );
+    addTearDown(provider.dispose);
+
+    final result = await provider.sendVoiceMessageStreamToServer([
+      <int>[1]
+    ], codec: BleAudioCodec.opus, source: 'pendant');
+
+    expect(result.routedToAgent, isTrue);
+    expect(provider.messages.map((m) => m.id), ['question', 'line']);
+    expect(provider.deliveryOf('question')?.state, AgentDeliveryState.delivered);
+    provider.addMessage(line);
+    expect(provider.messages, hasLength(2), reason: 'a push with the same line adds nothing');
+  });
+
   test('a chat cap does not stop a pendant question for the Lead Agent', () async {
     SharedPreferencesUtil().uid = 'u1';
-    LeadAgentState.instance = LeadAgentState(channel: () => AppChannel.beta, load: () async => null);
+    LeadAgentState.instance = LeadAgentState(load: () async => null);
     addTearDown(() => LeadAgentState.instance = LeadAgentState());
     LeadAgentState.instance.record('key', uid: 'u1');
     var streamCalls = 0;

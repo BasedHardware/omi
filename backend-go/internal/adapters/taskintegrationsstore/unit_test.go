@@ -408,7 +408,7 @@ func TestFeedbackGenerationChangedAfterCommit(t *testing.T) {
 
 func TestOpenLoopRequiresCanonicalOwnedStream(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, taskintegrationsstore.StagingSubjects{}, nil)
+	f := newFixture(t, taskintegrationsstore.Subjects{}, nil)
 	body := row{"owner": uid, "device_id": "abcdef12", "runtime_id": "runtime", "workstream_id": "stream", "conversation_id": "conv", "context_packet_version": "packet", "generated_at": f.now, "expires_at": f.now.Add(time.Hour)}
 	stream := row{"workstream_id": "stream", "title": "Title", "objective": "Objective", "status": "open", "created_at": f.now, "updated_at": f.now}
 	path := base + "open-loop-snapshot"

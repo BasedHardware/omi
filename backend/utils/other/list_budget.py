@@ -185,9 +185,14 @@ class ListReadBudget:
         self._exhaustion: Optional[BudgetExhaustionReason] = None
         # Aggregate counters (telemetry only — never user-identifying).
         self.docs_scanned = 0
+        # A page reader may consume the exception and return a truncated page.
+        # Keep the underlying SDK deadline distinct from our own clock expiring.
+        self.firestore_deadline_operation: str | None = None
         self._list_scan: tuple[int, int | None] = (0, None)
         self._list_markers: tuple[int, int | None] = (0, None)
         self.visibility_pending = False
+        self.visibility_incomplete = False
+        self.visibility_checked_rows = 0
         self.large_conversation_page = False
         self.standard_conversation_page = False
         self.used_deadline_queries = False
@@ -346,6 +351,26 @@ class ListReadBudget:
                 # allowing the verification reads to charge the same budget.
                 self._exhaustion = None
                 self.mark_partial()
+
+    @contextmanager
+    def reserve_documents(self, documents: int) -> Iterator[None]:
+        """Hold back reads for a later check. They stay payable even if this stage overshoots."""
+        previous = self._exhaustion
+        self._remaining_documents -= documents
+        try:
+            yield
+        finally:
+            self._remaining_documents += documents
+            if documents and previous is None and self._exhaustion in (None, 'documents'):
+                self._remaining_documents = max(self._remaining_documents, documents)
+                if self._exhaustion:
+                    self._exhaustion = None
+                    self.mark_partial()
+
+    def set_document_limit(self, limit: int) -> None:
+        """Change the ceiling without resetting charges, deadlines or exhaustion."""
+        self._remaining_documents += limit - self._max_documents
+        self._max_documents = limit
 
     def mark_exhausted(self, reason: BudgetExhaustionReason) -> None:
         """Flag truncation without raising; partial results still ship."""
@@ -506,6 +531,7 @@ def budgeted_stream_list(query: Any, budget: Optional[ListReadBudget]) -> List[A
         iterator = query.stream()
     except _FirestoreDeadlineExceeded as exc:
         # A client that starts the RPC eagerly raises here instead of mid-iteration.
+        budget.firestore_deadline_operation = 'query_stream'
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline') from exc
     docs: List[Any] = []
@@ -533,6 +559,7 @@ def budgeted_stream_list(query: Any, budget: Optional[ListReadBudget]) -> List[A
                     budget.charge(1)
         except _FirestoreDeadlineExceeded as exc:
             exhausted = exc
+            budget.firestore_deadline_operation = 'query_stream'
             budget.mark_exhausted('deadline')
         finally:
             close = getattr(iterator, 'close', None)
@@ -583,6 +610,7 @@ def budgeted_get_all(
     except TypeError:
         snapshots = list(client.get_all(ref_list, **projection))
     except _FirestoreDeadlineExceeded as exc:
+        budget.firestore_deadline_operation = 'batch_get'
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline') from exc
     try:
@@ -630,6 +658,7 @@ def budgeted_document_get(
     except TypeError:
         snapshot = reference.get(**read_options)
     except _FirestoreDeadlineExceeded as exc:
+        budget.firestore_deadline_operation = 'document_get'
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline') from exc
     if _strict_document_budget(budget) or getattr(snapshot, 'exists', False):
@@ -684,6 +713,7 @@ def budgeted_stream_iter(
             # Test fakes predating the budget seam do not accept a timeout kwarg.
             iterator = query.stream()
     except _FirestoreDeadlineExceeded as exc:
+        budget.firestore_deadline_operation = 'query_stream'
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline') from exc
     iterator = iter(iterator)
@@ -703,6 +733,7 @@ def budgeted_stream_iter(
                     budget.charge(1)
                 return
             except _FirestoreDeadlineExceeded as exc:
+                budget.firestore_deadline_operation = 'query_stream'
                 budget.mark_exhausted('deadline')
                 raise ListReadBudgetExhausted('deadline') from exc
             budget.charge(1)

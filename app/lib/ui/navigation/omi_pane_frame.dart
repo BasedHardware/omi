@@ -253,10 +253,13 @@ class _WindowEdgeSwipeState extends State<_WindowEdgeSwipe> {
 ///
 /// It moves with the page: a pane swiped away takes the background beside its content along.
 class _PageColumn extends StatelessWidget {
-  const _PageColumn({required this.route, this.host = false, required this.child});
+  const _PageColumn({required this.route, this.host = false, this.hostRail = false, required this.child});
 
   final Route<dynamic> route;
   final bool host;
+
+  /// Home's page builds an [OmiSideRail].
+  final bool hostRail;
   final Widget child;
 
   @override
@@ -272,12 +275,34 @@ class _PageColumn extends StatelessWidget {
     final size = MediaQuery.sizeOf(context);
     final rect = readable ?? _clearOfSides(Offset.zero & size, size, MediaQuery.paddingOf(context));
     if (rect.width == size.width) return child;
+    if (hostRail || (route is OmiPaneRoute && route.sideRail)) {
+      final space = OmiRailSpace._of(MediaQuery.of(context), scope.geometry);
+      if (space != null) {
+        final page = _RailScope(space: space, content: rect, child: child);
+        return sheet ? page : ColoredBox(color: OmiColors.surface0, child: page);
+      }
+    }
     final column = _SideSpace(
       left: rect.left,
       right: size.width - rect.right,
       child: _Inside(rect: rect, child: child),
     );
     return sheet ? column : ColoredBox(color: OmiColors.surface0, child: column);
+  }
+}
+
+/// [_PageColumn] for the page resting beside Home, which has no route of its own.
+class _CompanionColumn extends StatelessWidget {
+  const _CompanionColumn({required this.rect, required this.sideRail, required this.child});
+
+  final Rect rect;
+  final bool sideRail;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final space = sideRail ? OmiRailSpace._of(MediaQuery.of(context), OmiPanes.geometryOf(context)) : null;
+    return space == null ? _Inside(rect: rect, child: child) : _RailScope(space: space, content: rect, child: child);
   }
 }
 
@@ -318,10 +343,13 @@ class OmiEdgeToEdge extends StatelessWidget {
 /// Home. Its page takes the leading pane, and [companion] (Ask Omi at rest) the trailing one until
 /// another step covers it. In one pane it is just [primary].
 class OmiPaneHost extends StatefulWidget {
-  const OmiPaneHost({super.key, required this.primary, required this.companion});
+  const OmiPaneHost({super.key, required this.primary, required this.companion, this.sideRail = false});
 
   final Widget primary;
   final WidgetBuilder companion;
+
+  /// Whether both build an [OmiSideRail].
+  final bool sideRail;
 
   @override
   State<OmiPaneHost> createState() => _OmiPaneHostState();
@@ -362,7 +390,7 @@ class _OmiPaneHostState extends State<OmiPaneHost> {
     final route = _route;
     final primary = KeyedSubtree(key: _primary, child: widget.primary);
     if (panes == null || route == null) return primary;
-    final page = _PageColumn(route: route, host: true, child: primary);
+    final page = _PageColumn(route: route, host: true, hostRail: widget.sideRail, child: primary);
     if (!geometry.enabled) return page;
 
     final slot = panes.slotOf(route) ?? OmiPaneSlot.single;
@@ -394,8 +422,9 @@ class _OmiPaneHostState extends State<OmiPaneHost> {
                         ignoring: covered,
                         child: _PaneAnchorScope(
                           anchor: const OmiPaneAnchor._companion(),
-                          child: _Inside(
+                          child: _CompanionColumn(
                             rect: _clearOfSides(beside, media.size, media.padding).shift(-beside.topLeft),
+                            sideRail: widget.sideRail,
                             child: ScaffoldMessenger(child: ClipRect(child: Builder(builder: widget.companion))),
                           ),
                         ),

@@ -92,6 +92,10 @@ func (s *Store) mcpTranscript(uid string, row storedDetail, card mcpDoc, q mcpoa
 	if segments != nil {
 		card["duration_seconds"] = mcpDuration(row, segments)
 	}
+	if q.IncludeTranscript {
+		// List excerpts use the same whole-conversation labels as literal search.
+		return s.mcpFit(card, segments, snippetSpeakers(segments), q, pos, aad)
+	}
 	speakers := mcpSpeakers(segments, card, q.Participants && segments != nil)
 	if q.Outline {
 		return mcpOutline(row, card, segments, q.Fields)

@@ -64,6 +64,7 @@ async def execute_chat_stream(
     shaped_invocation: bool = False,
     voice_message_id: Optional[str] = None,
     typed_message_id: Optional[str] = None,
+    can_ask_agent: bool = False,
 ) -> AsyncGenerator[Optional[str], None]:
     """Route chat requests to the agentic chat handler.
 
@@ -121,6 +122,7 @@ async def execute_chat_stream(
             shaped_invocation=shaped_invocation,
             voice_message_id=voice_message_id,
             typed_message_id=typed_message_id,
+            can_ask_agent=can_ask_agent,
         )
         async with closing_async_stream(producer):
             async for chunk in producer:

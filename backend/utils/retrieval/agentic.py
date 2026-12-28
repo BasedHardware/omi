@@ -30,7 +30,9 @@ from langchain_core.callbacks import BaseCallbackHandler
 # Context variable to store config for tools
 agent_config_context: contextvars.ContextVar[dict] = contextvars.ContextVar('agent_config', default=None)
 
+from config.agent_handoff import DECLINED, INCLUDED, UNCONFIRMED, tool_enabled as handoff_tool_enabled
 from models.app import App
+from utils.agent_handoff import TOOL_NAME as HANDOFF_TOOL_NAME, build_handoff_tools, is_handoff_line
 from utils.journey_metrics_contract import ClientKind
 from utils.observability.journeys import ClientJourneyAttempt
 from models.chat import Message, ChatSession, PageContext
@@ -285,7 +287,7 @@ CORE_TOOLS = [
 # Standard tool names (used to detect app tools by exclusion). Device tools are
 # included because they are named like core tools (propose_message), and
 # _extract_app_id would otherwise read "propose" as an app id.
-STANDARD_TOOL_NAMES = {t.name for t in CORE_TOOLS} | set(DEVICE_TOOL_NAMES)
+STANDARD_TOOL_NAMES = {t.name for t in CORE_TOOLS} | set(DEVICE_TOOL_NAMES) | {HANDOFF_TOOL_NAME}
 
 
 def get_tool_display_name(tool_name: str, tool_obj: Optional[Any] = None) -> str:
@@ -322,6 +324,7 @@ def get_tool_display_name(tool_name: str, tool_obj: Optional[Any] = None) -> str
         'search_screen_activity_tool': 'Searching screen activity',
         'save_user_preference_tool': 'Saving preference',
         'fetch_url_tool': 'Reading page',
+        HANDOFF_TOOL_NAME: 'Passing it on',
     }
 
     if tool_name in tool_display_map:
@@ -739,8 +742,16 @@ def _messages_to_anthropic(messages: List[Message]) -> list:
     """Convert chat messages to Anthropic API format."""
     anthropic_messages = []
     for msg in messages:
+        if is_handoff_line(msg):
+            continue
         role = "assistant" if msg.sender == "ai" else "user"
         content = msg.text
+        if msg.sender != 'ai' and msg.routed_to_agent_name and msg.delivery_error in (None, UNCONFIRMED):
+            content += f"\n[Passed on to {msg.routed_to_agent_name}]"
+        if msg.sender != 'ai' and msg.delivery_error == DECLINED:
+            content += '\n[They did not want this passed on to an agent]'
+        if msg.sender != 'ai' and msg.delivery_error == INCLUDED:
+            content += '\n[Part of a later request to an agent]'
         if msg.sender != 'ai' and msg.files_id:
             content += f"\n[Files attached to this turn: {', '.join(msg.files_id)}]"
         anthropic_messages.append({"role": role, "content": content})
@@ -1251,6 +1262,7 @@ async def execute_agentic_chat_stream(
     shaped_invocation: bool = False,
     voice_message_id: Optional[str] = None,
     typed_message_id: Optional[str] = None,
+    can_ask_agent: bool = False,
 ) -> AsyncGenerator[str, None]:
     """Execute an agentic chat interaction with streaming.
 
@@ -1453,16 +1465,30 @@ message as sent when the tool result says status=sent. If it says cancelled, the
 user chose not to send; acknowledge that rather than retrying.
 </device_tools>"""
 
-    tool_schemas, tool_registry = _convert_tools(core_tools + device_tools, app_tools)
+    runtime = surface_runtime.get()
+    # A selected app answers as itself, and a channel is not the Omi app: neither passes requests on.
+    agent_handoffs: List[dict] = []
+    origin_id = voice_message_id or typed_message_id
+    own_tools = device_tools
+    if (
+        origin_id
+        and app is None
+        and (runtime is None or runtime.surface == 'app')
+        and await run_blocking(db_executor, handoff_tool_enabled, uid)
+    ):
+        own_tools = device_tools + build_handoff_tools(
+            uid, messages, origin_id, device_tool_gate, agent_handoffs, can_ask=can_ask_agent
+        )
+
+    tool_schemas, tool_registry = _convert_tools(core_tools + own_tools, app_tools)
     tool_registry = dict(tool_registry)
     tool_registry[perplexity_web_search_tool.name] = perplexity_web_search_tool
     tool_schemas = [*tool_schemas, _langchain_tool_to_openai(perplexity_web_search_tool)]
 
-    runtime = surface_runtime.get()
     projection = None
     if runtime is not None:
         projection = project_runtime_tools(
-            runtime, core_tools, device_tools, (*app_tools, perplexity_web_search_tool), DEVICE_TOOL_NAMES
+            runtime, core_tools, own_tools, (*app_tools, perplexity_web_search_tool), DEVICE_TOOL_NAMES
         )
         tool_registry = dict(projection.registry)
         tool_schemas = [_langchain_tool_to_openai(t) for t in tool_registry.values()]
@@ -1492,7 +1518,7 @@ user chose not to send; acknowledge that rather than retrying.
         evidence_references=evidence_references,
         safety_guard=safety_guard,
         client_kind=client_kind,
-        tools=core_tools + device_tools + app_tools,
+        tools=core_tools + own_tools + app_tools,
         projection=projection,
         voice_message_id=voice_message_id,
         typed_message_id=typed_message_id,
@@ -1508,6 +1534,7 @@ user chose not to send; acknowledge that rather than retrying.
     if callback_data is not None:
         callback_data['action_receipts'] = write_receipts
         callback_data['channel_items'] = channel_items
+        callback_data['agent_handoffs'] = agent_handoffs
     write_context_token = None
     if surface_runtime.get() is None or surface_runtime.get().surface == 'app':
         write_context_token = chat_write_runtime.set(

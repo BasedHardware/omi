@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
+from starlette.routing import Match
+from utils.encryption import encrypt
 
 from config import conversations_v3 as switch
 from config import rollout_cohorts as policy
@@ -1373,3 +1375,67 @@ def test_late_audio_on_a_settled_recording_rearms_the_builder(monkeypatch, befor
     monkeypatch.setattr(v3_triggers, 'changed', lambda uid, cid, **_: calls.append((uid, cid)))
     assert db.update_conversation('u', 'r', update) is True
     assert calls == ([('u', 'r')] if rearmed else [])
+
+
+def test_preview_is_a_live_read_without_admission(monkeypatch):
+    url = '/v1/conversations/live/preview'
+    route = next(
+        r for r in routes.router.routes if r.matches({'type': 'http', 'path': url, 'method': 'GET'})[0] == Match.FULL
+    )
+    assert route.endpoint is routes.get_live_preview
+    monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda *_: pytest.fail('capability'))
+    monkeypatch.setattr(routes.beta_client_marker, 'note_client_seen', lambda *_: pytest.fail('beta'))
+    monkeypatch.setattr(routes.early_name_budget, 'allow_poll', lambda: True)
+    monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: False)
+    assert route.endpoint('u') == {'v3': False, 'conversation': None}
+    monkeypatch.setattr(routes.early_name_budget, 'allow_poll', lambda: False)
+    monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: pytest.fail('read past the limit'))
+    assert route.endpoint('u') == {'v3': False, 'conversation': None}
+
+
+@pytest.mark.parametrize('preview', [True, False])
+def test_live_overview_is_only_the_encrypted_gist_for_current_words(monkeypatch, preview):
+    from models.conversation import ConversationsLiveResponse
+
+    at = datetime.now(timezone.utc)
+    row = {
+        'id': 'open',
+        'created_at': at,
+        'started_at': at,
+        'finished_at': at,
+        'status': 'in_progress',
+        'tile_state': 'live',
+        'structured': {'title': 'Launch', 'overview': 'Not the gist'},
+        'v3_derived': True,
+        'v3_recording_ids': ['source'],
+        'sync_content_revision': 1,
+        'v3_live_title_state': 'published',
+        'v3_early_name': {
+            'covered': 1,
+            'ciphertext': encrypt('Due Friday.', 'u'),
+            'sources': [{'sync_content_revision': 1}],
+        },
+    }
+    from unittest.mock import Mock
+
+    source = {'sync_content_revision': 1}
+    client = Mock()
+    client.get_all.return_value = [Mock(id='source', to_dict=lambda: source)]
+    monkeypatch.setattr(routes.conversations_v3_live, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(routes.early_name_budget, 'allow_poll', lambda: True)
+    _serve_live(monkeypatch, {'row': row})
+    monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
+
+    def read():
+        output = routes.get_live_preview('u') if preview else routes.get_live_conversation('u', 'store')
+        return ConversationsLiveResponse(**output).model_dump(exclude_unset=True)['conversation']
+
+    wire = read()
+    assert wire['structured'] == {'title': 'Launch', 'overview': 'Due Friday.'}
+    assert wire['finished_at'] == at and wire['v3_recording_ids'] == ['source']
+    assert 'v3_early_name' not in wire
+    source['sync_content_revision'] = 2
+    assert read()['structured'] == {'title': 'Launch'}
+    source['sync_content_revision'] = 1
+    row['sync_content_revision'] = 2
+    assert read()['structured'] == {'title': 'Launch'}

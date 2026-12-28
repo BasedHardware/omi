@@ -227,7 +227,11 @@ type resolutionHarness struct {
 
 func openResolutionHarness(t *testing.T) *resolutionHarness {
 	t.Helper()
-	bench := docstoretest.Open(t)
+	return resolutionBench(t, docstoretest.Open(t))
+}
+
+func resolutionBench(t *testing.T, bench docstoretest.Bench) *resolutionHarness {
+	t.Helper()
 	redis := redistest.Open(t, os.Getenv)
 	uid := redistest.Unique(t, "candidate-owner-")
 	now := time.Unix(1000, 123456000).UTC()

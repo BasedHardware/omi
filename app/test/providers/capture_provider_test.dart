@@ -16,6 +16,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/backend/schema/message_event.dart';
+import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -24,6 +25,7 @@ import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/devices/connectors/bee_connection.dart';
+import 'package:omi/services/capture/capture_controller.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/conversation_location_capture.dart';
@@ -766,6 +768,209 @@ void main() {
     expect(provider.suggestionsBySegmentId.containsKey('a'), false);
     expect(provider.taggingSegmentIds.contains('a'), false);
     expect(provider.hasTranscripts, true);
+  });
+
+  group('live transcript refresh ordering', () {
+    late CaptureProvider provider;
+    late List<Completer<List<ServerConversation>>> reads;
+
+    ServerConversation snapshot(String text, {String id = 'live', List<int>? excluded}) => ServerConversation(
+          excludedSpeakers: excluded,
+          id: id,
+          createdAt: DateTime.utc(2026),
+          structured: Structured('Live', 'Live'),
+          transcriptSegments: [_segment('a', text)],
+        );
+
+    setUp(() {
+      reads = [];
+      CaptureController.inProgressConversationFetchForTesting = () async {
+        final read = Completer<List<ServerConversation>>();
+        reads.add(read);
+        return (items: await read.future, ok: true, truncated: false);
+      };
+      provider = CaptureProvider(
+        externalActions: MockCaptureExternalActions(),
+        excludeSpeaker: (_, __) async => true,
+        conversationLocationCapture: _CountingConversationLocationCapture(),
+      );
+    });
+
+    tearDown(() {
+      CaptureController.inProgressConversationFetchForTesting = null;
+      provider.dispose();
+    });
+
+    test('first read keeps a later line even when the server still has no transcript', () async {
+      provider.onSegmentReceived([_segment('a', 'first')]);
+      provider.onSegmentReceived([_segment('b', 'second')..start = 2]);
+      reads.single.complete([]);
+      await _flushEventQueue();
+      expect(provider.segments.map((line) => line.text), ['first', 'second']);
+    });
+
+    test('a quiet start keeps both live lines when the empty conversation rolls over', () async {
+      provider.applyInProgressConversation(snapshot('', id: 'empty')..transcriptSegments.clear());
+      provider.onSegmentReceived([_segment('a', 'first')]);
+      provider.onSegmentReceived([_segment('b', 'second')..start = 2]);
+      reads.single.complete([snapshot('first')]);
+      await _flushEventQueue();
+      expect(provider.segments.map((line) => line.text), ['first', 'second']);
+    });
+
+    test('a read for a new conversation cannot carry over words from the previous one', () async {
+      provider.applyInProgressConversation(snapshot('previous'));
+      unawaited(provider.refreshInProgressConversations());
+      provider.onSegmentReceived([_segment('b', 'previous tail')]);
+      reads.single.complete([snapshot('next', id: 'next')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.text, 'next');
+    });
+
+    test('live words already present at refresh keep an empty snapshot from crossing conversations', () async {
+      provider.onSegmentReceived([_segment('b', 'previous')]);
+      reads.single.complete([snapshot('')..transcriptSegments.clear()]);
+      await _flushEventQueue();
+      unawaited(provider.refreshInProgressConversations());
+      provider.onSegmentReceived([_segment('b', 'previous revised')]);
+      reads.last.complete([snapshot('next', id: 'next')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.text, 'next');
+    });
+
+    test('first read keeps the latest revision and loads earlier history', () async {
+      provider.onSegmentReceived([_segment('b', 'part')..start = 2]);
+      provider.onSegmentReceived([_segment('b', 'partial sentence')..start = 2]);
+      final stale = snapshot('earlier');
+      stale.transcriptSegments.add(_segment('b', 'part')..start = 2);
+      reads.single.complete([stale]);
+      await _flushEventQueue();
+      expect(provider.segments.map((line) => line.text), ['earlier', 'partial sentence']);
+    });
+
+    test('a server correction wins over the initial live text, even with the same id', () async {
+      provider.onSegmentReceived([_segment('a', 'part')]);
+      provider.onSegmentReceived([_segment('a', 'draft')]);
+      reads.single.complete([snapshot('corrected')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.text, 'corrected');
+    });
+
+    test('a translation and a deletion during a reconnect read survive its stale snapshot', () async {
+      final initial = snapshot('hello');
+      initial.transcriptSegments.add(_segment('b', 'removed'));
+      provider.applyInProgressConversation(initial);
+      provider.onConnectionStateChanged(false);
+      provider.onConnectionStateChanged(true);
+      unawaited(provider.refreshInProgressConversations());
+      provider.onMessageEventReceived(TranslationEvent(segments: [
+        _segment('a', 'hello')..translations = [const Translation(lang: 'es', text: 'hola')],
+      ]));
+      provider.onMessageEventReceived(SegmentsDeletedEvent(segmentIds: ['b']));
+      provider.onMessageEventReceived(TranslationEvent(segments: [_segment('b', 'removed')]));
+      reads.single.complete([initial]);
+      await _flushEventQueue();
+      expect(provider.segments.map((s) => s.id), ['a']);
+      expect(provider.segments.single.translations.single.text, 'hola');
+    });
+
+    test('a later read can remove a live line missing from the first snapshot', () async {
+      provider.onSegmentReceived([_segment('b', 'temporary')..start = 2]);
+      reads.single.complete([snapshot('history')]);
+      await _flushEventQueue();
+      expect(provider.segments.map((s) => s.id), ['a', 'b']);
+      unawaited(provider.refreshInProgressConversations());
+      reads.last.complete([snapshot('history')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.id, 'a');
+    });
+
+    test('live recognition survives an older unnamed snapshot without overriding a manual name', () async {
+      provider.onSegmentReceived([
+        _segment('a', 'first')
+          ..personId = 'recognized'
+          ..speakerLabelSource = 'auto',
+        _segment('b', 'second')..isUser = true,
+        _segment('c', 'third')..isUser = true,
+      ]);
+      final stale = snapshot('first');
+      stale.transcriptSegments.addAll([
+        _segment('b', 'second'),
+        _segment('c', 'third')
+          ..personId = 'chosen'
+          ..speakerLabelSource = 'manual',
+      ]);
+      reads.single.complete([stale]);
+      await _flushEventQueue();
+      expect(provider.segments.first.personId, 'recognized');
+      expect(provider.segments.first.speakerLabelSource, 'auto');
+      expect(provider.segments[1].isUser, isTrue);
+      expect(provider.segments.last.isUser, isFalse);
+      expect(provider.segments.last.personId, 'chosen');
+    });
+
+    test('a speaker assignment during a read survives without a new text event', () async {
+      provider.applyInProgressConversation(snapshot('first'));
+      unawaited(provider.refreshInProgressConversations());
+      provider.onMessageEventReceived(
+        SpeakerLabelSuggestionEvent(speakerId: 0, personId: 'user', personName: 'You', segmentId: 'a'),
+      );
+      expect(provider.segments.single.isUser, isTrue);
+      reads.single.complete([snapshot('first')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.isUser, isTrue);
+    });
+
+    test('a server exclusion blocks recognition on both matching and live-only lines', () async {
+      provider.onSegmentReceived([
+        _segment('a', 'first')..isUser = true,
+        _segment('b', 'second')..personId = 'recognized',
+      ]);
+      reads.single.complete([
+        snapshot('first', excluded: [0])
+      ]);
+      await _flushEventQueue();
+      expect(provider.segments.map((s) => s.text), ['first', 'second']);
+      expect(provider.segments.every((s) => !s.isUser && s.personId == null), isTrue);
+    });
+
+    test('a refresh cannot rename an excluded voice or lose its new line', () async {
+      provider.applyInProgressConversation(snapshot('first'));
+      unawaited(provider.refreshInProgressConversations());
+      expect(await provider.excludeSpeakerFromConversation(0, ['a']), isTrue);
+      provider.onSegmentReceived([_segment('b', 'second')..isUser = true]);
+      provider.onMessageEventReceived(TranslationEvent(segments: [_segment('b', 'second')..isUser = true]));
+      expect(provider.segments.last.isUser, isFalse);
+      final stale = snapshot('first');
+      stale.transcriptSegments.single
+        ..isUser = true
+        ..speakerLabelSource = 'manual';
+      reads.single.complete([stale]);
+      await _flushEventQueue();
+      expect(provider.segments.map((line) => line.isUser), [false, false]);
+    });
+
+    test('closing the window retires its first read before the next line arrives', () async {
+      provider.onSegmentReceived([_segment('a', 'old')]);
+      provider.onMessageEventReceived(ConversationProcessingStartedEvent(memory: snapshot('old')));
+      provider.onSegmentReceived([_segment('b', 'next')]);
+      reads.first.complete([snapshot('old')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.text, 'next');
+      reads.last.complete([snapshot('next history', id: 'next')]);
+      await _flushEventQueue();
+      expect(provider.segments.map((s) => s.text), containsAll(['next history', 'next']));
+    });
+
+    test('a slower earlier refresh cannot replace a newer successful refresh', () async {
+      unawaited(provider.refreshInProgressConversations());
+      unawaited(provider.refreshInProgressConversations());
+      reads.last.complete([snapshot('new')]);
+      await _flushEventQueue();
+      reads.first.complete([snapshot('old')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.text, 'new');
+    });
   });
 
   test('first transcript refreshes conversation location without a foreground task', () async {

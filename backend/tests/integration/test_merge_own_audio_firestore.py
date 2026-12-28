@@ -48,6 +48,7 @@ def world(monkeypatch, tmp_path):
         pytest.skip('requires a loopback Firestore emulator')
     for name in ('BUCKET_CANONICAL_AUDIO', 'BUCKET_AUDIO_DERIVED'):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'local')  # Which upload links to read.
     client = Storage(tmp_path / 'objects')
     monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
     monkeypatch.setattr(merge, '_get_storage_client', lambda: client)
@@ -145,6 +146,10 @@ def test_the_originals_of_a_source_go_with_the_conversation_a_stopped_merge_move
         assert uploads['raw-sync', 'of-x'].exists() and uploads['raw-mobile-batch', 'of-x'].exists()
         # x lives on in t, so an original they share stays, with the pause on or off.
         assert all(uploads[path, 'both'].exists() for path in ('raw-sync', 'raw-mobile-batch'))
-    assert delete(t) == 'erased'
-    expected = [('raw-sync', 'both'), ('raw-mobile-batch', 'both')] if paused else []
+    assert delete(t) == 'erased' and not world.documents.document(t).get().exists
+    if order == 'new':
+        # s still lists x, so x stays and is owed. It goes with s.
+        assert all(blob.exists() for blob in uploads.values())
+        assert delete('s') == 'erased'
+    expected = [('raw-sync', 'both'), ('raw-mobile-batch', 'both')]
     assert [name for name, blob in uploads.items() if blob.exists()] == expected

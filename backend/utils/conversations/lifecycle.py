@@ -135,23 +135,25 @@ def _reserve_batch_live_capture(
     *,
     server_batch_requested: bool = False,
     server_batch_continuation: bool = False,
+    preview_continuation: bool = False,
 ) -> None:
-    # Resolve privacy at the existing write boundary before deciding ownership.
-    # The downstream DB decorator sees the resolved value and performs no second lookup.
     if conversation_data.get('record_lane_owner'):
         return
     policy = resolve_batch_policy(uid)
     if server_batch_requested and server_batch.eligible(
-        conversation_data, uid, batch_admitted=policy.batch_enabled or server_batch_continuation
+        conversation_data,
+        uid,
+        batch_admitted=policy.batch_enabled or server_batch_continuation,
+        preview_continuation=preview_continuation,
     ):
         conversation_data['record_lane_owner'] = 'batch_live_v1'
         conversation_data['server_batch_audio_received'] = False
-        conversation_data['external_data'] = {
-            **(conversation_data.get('external_data') or {}),
-            server_batch.MARKER: True,
-        }
-        return
-    if (
+        external = dict(conversation_data.get('external_data') or {})
+        external[server_batch.MARKER] = True
+        if preview_continuation:
+            external[server_batch.PREVIEW_CUSTODY_MARKER] = True
+        conversation_data['external_data'] = external
+    elif (
         record_capture_eligible(uid, conversation_data, policy=policy)
         and ramp_admission_policy(uid, policy).live_record_enabled
     ):
@@ -165,24 +167,22 @@ def create_in_progress_conversation(
     idempotent: bool = False,
     server_batch_requested: bool = False,
     server_batch_continuation: bool = False,
+    preview_continuation: bool = False,
     v3_continuation: bool = False,
 ) -> bool:
-    """Create the one durable in-progress resource for a recording generation.
-
-    ``v3_continuation``: the successor a v3 rotation opens for a live recording; v3 intake treats it
-    as the same capture (a held-out owner's capture in flight does not split into a legacy row).
-    """
+    """A v3 continuation stays on its original intake, even across holdout changes."""
     _require_status(conversation_data, ConversationStatus.in_progress)
     from utils.conversations.v3.triggers import mark_new
 
     mark_new(uid, conversation_data, continuation=v3_continuation)
-    if server_batch_requested:
-        # The decorated reservation resolves a missing/None privacy level first.
+    if server_batch_requested or live_record_enabled_for(uid):
         _reserve_batch_live_capture(
-            uid, conversation_data, server_batch_requested=True, server_batch_continuation=server_batch_continuation
+            uid,
+            conversation_data,
+            server_batch_requested=server_batch_requested,
+            server_batch_continuation=server_batch_continuation,
+            preview_continuation=server_batch_continuation and preview_continuation,
         )
-    elif live_record_enabled_for(uid):
-        _reserve_batch_live_capture(uid, conversation_data)
     if idempotent:
         return conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
     conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data)
@@ -228,7 +228,13 @@ def create_completed_conversation(uid: str, conversation_data: dict[str, Any], *
 
 @sync_phase('firestore')
 def ingest_sync_conversation(
-    uid: str, incoming: dict[str, Any], *, candidate_id=None, target_id=None, recovery_checkpoint: dict | None = None
+    uid: str,
+    incoming: dict[str, Any],
+    *,
+    candidate_id=None,
+    target_id=None,
+    recovery_checkpoint: dict | None = None,
+    late_audio_reason: str | None = None,
 ):
     """Admit a retained deterministic sync row and atomically append later chunks.
 
@@ -251,7 +257,7 @@ def ingest_sync_conversation(
 
         changed(uid, assigned['id'], source='sync_assign')
     size_bucket = assigned.pop('_sync_projected_size_bucket', None)
-    record_sync_intake_outcome(created=created, projected_size_bucket=size_bucket)
+    record_sync_intake_outcome(created=created, projected_size_bucket=size_bucket, late_audio_reason=late_audio_reason)
     if created:
         observe_completed_conversation_shape(uid, assigned)
     return assigned, created, survivors
@@ -1060,6 +1066,7 @@ def delete_empty_recording_conversation(
     firestore_client: Any = None,
     allow_empty_server_batch: bool = False,
     transaction_guard: Any = None,
+    creator_only: bool = False,
 ) -> bool:
     """Delete only a still-empty listen generation and tombstone it atomically."""
     recovery_guards: dict[str, Any] = {}
@@ -1071,6 +1078,8 @@ def delete_empty_recording_conversation(
         recovery_guards['transaction_guard'] = transaction_guard
     if allow_empty_server_batch:
         recovery_guards['allow_empty_server_batch'] = True
+    if creator_only:
+        recovery_guards['creator_only'] = True
     deleted = recording_sessions_db.tombstone_and_delete_empty_conversation(
         uid,
         conversation_id,

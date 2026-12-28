@@ -58,12 +58,14 @@ class GeneratedPendingWorkSnapshot {
   final int attentionUnseenCount;
   final bool enabled;
   final bool homeProcessingToday;
+  final bool incomplete;
   final List<GeneratedPendingWorkItem> items;
 
   const GeneratedPendingWorkSnapshot({
     required this.attentionUnseenCount,
     required this.enabled,
     this.homeProcessingToday = false,
+    this.incomplete = false,
     required this.items,
   });
 
@@ -72,6 +74,7 @@ class GeneratedPendingWorkSnapshot {
       attentionUnseenCount: _required(_readFieldValue<int>(_readField(json, const ["attention_unseen_count"]), "attention_unseen_count", _readInt, requiredField: true, nullable: false), "attention_unseen_count"),
       enabled: _required(_readFieldValue<bool>(_readField(json, const ["enabled"]), "enabled", _readBool, requiredField: true, nullable: false), "enabled"),
       homeProcessingToday: _required(_readFieldValue<bool>(_readField(json, const ["home_processing_today"]), "home_processing_today", _readBool, requiredField: false, nullable: false, defaultValue: false), "home_processing_today"),
+      incomplete: _required(_readFieldValue<bool>(_readField(json, const ["incomplete"]), "incomplete", _readBool, requiredField: false, nullable: false, defaultValue: false), "incomplete"),
       items: _required(_readFieldValue<List<GeneratedPendingWorkItem>>(_readField(json, const ["items"]), "items", (value) => _readObjectList(value, GeneratedPendingWorkItem.fromJson), requiredField: true, nullable: false), "items"),
     );
   }
@@ -81,6 +84,7 @@ class GeneratedPendingWorkSnapshot {
       'attention_unseen_count': attentionUnseenCount,
       'enabled': enabled,
       'home_processing_today': homeProcessingToday,
+      'incomplete': incomplete,
       'items': items.map((value) => value.toJson()).toList(),
     };
   }
@@ -172,11 +176,13 @@ class GeneratedAttentionItem {
 
 class GeneratedAttentionItemsPage {
   final bool enabled;
+  final bool incomplete;
   final List<GeneratedAttentionItem> items;
   final int unseenCount;
 
   const GeneratedAttentionItemsPage({
     required this.enabled,
+    this.incomplete = false,
     required this.items,
     required this.unseenCount,
   });
@@ -184,6 +190,7 @@ class GeneratedAttentionItemsPage {
   factory GeneratedAttentionItemsPage.fromJson(Map<String, dynamic> json) {
     return GeneratedAttentionItemsPage(
       enabled: _required(_readFieldValue<bool>(_readField(json, const ["enabled"]), "enabled", _readBool, requiredField: true, nullable: false), "enabled"),
+      incomplete: _required(_readFieldValue<bool>(_readField(json, const ["incomplete"]), "incomplete", _readBool, requiredField: false, nullable: false, defaultValue: false), "incomplete"),
       items: _required(_readFieldValue<List<GeneratedAttentionItem>>(_readField(json, const ["items"]), "items", (value) => _readObjectList(value, GeneratedAttentionItem.fromJson), requiredField: true, nullable: false), "items"),
       unseenCount: _required(_readFieldValue<int>(_readField(json, const ["unseen_count"]), "unseen_count", _readInt, requiredField: true, nullable: false), "unseen_count"),
     );
@@ -192,6 +199,7 @@ class GeneratedAttentionItemsPage {
   Map<String, dynamic> toJson() {
     return {
       'enabled': enabled,
+      'incomplete': incomplete,
       'items': items.map((value) => value.toJson()).toList(),
       'unseen_count': unseenCount,
     };

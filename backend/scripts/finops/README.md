@@ -1053,7 +1053,12 @@ historical MRR rows. Remove the override after the run.
    completion returns nonzero, including when completion discovery fails, so a
    contending backfill cannot report a hole as success.
 
-   The existing job has a **3600-second task timeout**. For a long single
+   After a task timeout, the next attempt of the same Cloud Run execution and
+   task index can reclaim its predecessor's unfinished date by GCS generation.
+   Other tasks and executions still observe the six-hour lease.
+
+   The daily **9000-second task timeout** allows 150 minutes for the plan book
+   and up to four dates (three gaps plus the frontier). For a long single
    backfill, the deploy owner must first select a sufficient bounded task
    timeout (Cloud Run supports a longer job timeout); per-date pull timeout
    remains 3600 seconds. Alternatively, keep the job configuration unchanged

@@ -1,0 +1,7 @@
+{
+  "version": "0.12.614",
+  "date": "2026-12-28",
+  "changes": [
+    "Show a conversation’s title while Omi is still listening"
+  ]
+}

@@ -13,10 +13,10 @@ import (
 // skewMargin is pre_pairing_quarantine.SKEW_MARGIN.
 const skewMargin = 15 * time.Minute
 
-// pairingAllows is media_disclosure.pairing_allows: a capture whose clock is not trusted is shown
+// PairingAllows is media_disclosure.pairing_allows: a capture whose clock is not trusted is shown
 // only when it ends up after the owner's device was paired. Quarantine stamps came later than
 // some of these rows. Every other row is allowed without a read.
-func (c *Cards) pairingAllows(row map[string]any) (bool, error) {
+func (c *Cards) PairingAllows(row map[string]any) (bool, error) {
 	if readmodel.Quarantined(row) {
 		return false, nil
 	}

@@ -86,6 +86,7 @@ from utils.chat import (
     transcribe_voice_message_segment,
     transcribe_pcm_bytes,
 )
+from config.agent_handoff import CAN_ASK_HEADER
 from utils.voice_inbox import resolve_lead_agent
 from utils.voice_answer_delivery import VoiceAnswerDelivery, VoiceAnswerStreamingResponse
 from utils.other.owned_paths import cleanup_temp_voice_wavs as _cleanup_temp_voice_wavs, is_sync_path_segment
@@ -421,6 +422,7 @@ def create_voice_message_stream(
     source: Optional[str] = Form(None),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "voice:message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
+    x_omi_agent_question: Optional[str] = Header(None, alias=CAN_ASK_HEADER),
 ):
     if server_text.refused(uid):
         raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
@@ -512,6 +514,7 @@ def create_voice_message_stream(
                     platform=x_app_platform,
                     register_answer=delivery.register,
                     lead_agent=lead_agent,
+                    can_ask_agent=x_omi_agent_question == '1',
                 )
             ) as stream:
                 async for chunk in stream:

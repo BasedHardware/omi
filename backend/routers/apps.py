@@ -1295,12 +1295,13 @@ async def update_persona(
     built_from = {**persona, **edit_sources(persona, update_dict, requested_sources)}
     choice = built_from.get('private_sources')
     generated: dict[str, str] = {}
+    # The prompt first: it reads the conversations, and without them nothing is generated.
+    if connects_omi:
+        generated['persona_prompt'] = await generate_persona_prompt(uid, built_from)
     if describe:
         generated['description'] = await run_blocking(
             llm_executor, generate_persona_desc, uid, update_dict['name'], choice
         )
-    if connects_omi:
-        generated['persona_prompt'] = await generate_persona_prompt(uid, built_from)
 
     saved = await run_blocking(
         db_executor,

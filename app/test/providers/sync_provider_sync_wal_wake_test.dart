@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:omi/utils/wal_sync_upload.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -74,11 +75,11 @@ class _FakeWalService implements IWalService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('stale phone WAL inventory is reported to upload-health monitoring', () async {
+  test('old imports trigger upload health only after an observed wait', () async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     SyncRateLimiter.instance.clear();
-    final now = DateTime.utc(2026, 9, 26, 12);
+    var now = DateTime.utc(2026, 9, 26, 12);
     final events = <String>[];
     var recoveryWakes = 0;
     final monitor = CaptureWedgeMonitor(
@@ -106,6 +107,11 @@ void main() {
     await provider.initialized;
     await pumpEventQueue();
 
+    expect(recoveryWakes, 0);
+    expect(monitor.uploadStall, isNull);
+    now = now.add(const Duration(hours: 3));
+    await provider.refreshWals();
+    await pumpEventQueue();
     expect(recoveryWakes, 1);
     expect(events, contains('Capture Wedge Detected'));
     // Upload silence is telemetry-only; the pending-transcriptions chip is its user-facing surface.
@@ -273,6 +279,23 @@ void main() {
     expect(provider.syncError, contains('phone audio file'));
     expect(provider.syncError, isNot(contains('connection')));
     provider.dispose();
+  });
+
+  test('invalid files and unknown errors never expose a local path', () async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    SyncRateLimiter.instance.clear();
+    final wal = Wal(timerStart: 1000, codec: BleAudioCodec.pcm16, seconds: 30, status: WalStatus.miss);
+    final syncs = _FakeSyncs([wal]);
+    final provider = SyncProvider(walService: _FakeWalService(syncs), startBackgroundSync: false);
+    addTearDown(provider.dispose);
+    await provider.initialized;
+    syncs.nextError = InvalidWalContainer();
+    await provider.syncWal(wal);
+    expect(provider.syncError, SyncProvider.invalidSyncFileCode);
+    syncs.nextError = Exception('unexpected /private/file');
+    await provider.syncWal(wal);
+    expect(provider.syncError, SyncProvider.pendingUploadErrorCode);
   });
 
   test('generic upload failure uses a locale-neutral code with terminal localized failure copy', () async {

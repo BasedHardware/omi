@@ -13,6 +13,7 @@ import zlib
 from database import review_store
 from models.agent_refs import cited_value
 from models.transcript_segment import legacy_conversation_segment_id
+from utils.mcp_server import search_timing
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_document_get
 
 
@@ -183,7 +184,8 @@ def load_overlay_document(uid, conversation_id, *, firestore_client=None, transa
     """Read the owner-scoped correction snapshot for a legacy conversation."""
     client = firestore_client or review_store.client()
     reference = client.collection('users').document(uid).collection('transcript_corrections').document(conversation_id)
-    raw = budgeted_document_get(reference, read_budget, transaction=transaction).to_dict()
+    with search_timing.step('corrections'):
+        raw = budgeted_document_get(reference, read_budget, transaction=transaction).to_dict()
     if raw is None:
         raise review_store.ReviewConflict('Transcript correction overlay unavailable')
     return raw

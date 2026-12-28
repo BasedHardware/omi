@@ -27,31 +27,6 @@ type coverFixture struct {
 	docs   docstoretest.Bench
 }
 
-// stagingBucket has every copy at the generation its row names, unless a test
-// deletes it (zero) or replaces it (another generation).
-type stagingBucket struct {
-	mu      sync.Mutex
-	changed map[session.IdempotencyKey]int64
-	fail    error
-	during  func()
-	lookups int
-}
-
-func (b *stagingBucket) Stored(_ context.Context, _ queue.Admitting, chunks []session.Chunk) ([]bool, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.lookups += len(chunks)
-	if b.during != nil {
-		b.during()
-	}
-	stored := make([]bool, len(chunks))
-	for i, c := range chunks {
-		generation, changed := b.changed[c.Key]
-		stored[i] = !changed || generation == c.Object.Generation
-	}
-	return stored, b.fail
-}
-
 func clipKey(start float64) session.IdempotencyKey {
 	return session.Key("owner", start, sha256.Sum256([]byte("clip")))
 }
@@ -73,8 +48,8 @@ func newCoverFixture(t *testing.T) coverFixture {
 		}
 	}
 	s.Plans = &PlanReader{Docs: b.Store, Clock: clock.Fixed{T: time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)}}
-	bucket := &stagingBucket{changed: map[session.IdempotencyKey]int64{}}
-	s.Copies = bucket
+	bucket := &stagingBucket{changed: map[session.IdempotencyKey]int64{}, held: map[session.IdempotencyKey]bool{}}
+	s.Copies, s.locked = bucket, session.LockedUploads{} // The real hours would let old copies in on some days of the year.
 	return coverFixture{Store: s, t: t, bucket: bucket, docs: b}
 }
 
@@ -417,7 +392,8 @@ func TestAudioStaysClosedBehindEveryFence(t *testing.T) {
 		"own key":               {fence: `UPDATE session_chunks SET metadata=COALESCE(metadata,'{}')||'{"funding":"byok"}'`, held: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			for _, expired := range []bool{true, false} {
+			for _, audio := range []string{"expired", "locked", "held"} {
+				expired := audio != "held"
 				if !expired && !c.held {
 					continue
 				}
@@ -425,26 +401,29 @@ func TestAudioStaysClosedBehindEveryFence(t *testing.T) {
 				admitRecording(t, f.Store, "owner", 1000, 40)
 				if expired {
 					f.expire("owner")
+					if audio == "locked" {
+						f.lockCopy(20 * day)
+					}
 				} else {
 					f.exec(`UPDATE session_chunks SET allowance_deadline=statement_timestamp()+interval '1 hour'`)
 				}
 				if owners := f.due(); !slices.Equal(owners, []string{"owner"}) {
-					t.Fatalf("expired %t: listed before the fence = %v", expired, owners)
+					t.Fatalf("%s: listed before the fence = %v", audio, owners)
 				}
 				f.exec(c.fence)
 				if owners := f.due(); len(owners) != 0 {
-					t.Fatalf("expired %t: listed = %v", expired, owners)
+					t.Fatalf("%s: listed = %v", audio, owners)
 				}
 				got, err := f.ReleasePaid(t.Context(), "owner", "review", &session.AllowanceClaim{Funded: true}, false)
 				if name == "owner refused" {
 					if !errors.Is(err, queue.ErrErased) { // the whole owner is refused before any audio is read
-						t.Fatalf("expired %t: refused owner = %+v %v", expired, got, err)
+						t.Fatalf("%s: refused owner = %+v %v", audio, got, err)
 					}
 				} else if err != nil || got != (PaidRelease{State: "none"}) {
-					t.Fatalf("expired %t: release = %+v %v", expired, got, err)
+					t.Fatalf("%s: release = %+v %v", audio, got, err)
 				}
 				if moved := f.one(`SELECT count(*) FROM session_chunks WHERE state='pending' AND ready_at<'infinity'`); moved != 0 {
-					t.Fatalf("expired %t: released %v", expired, moved)
+					t.Fatalf("%s: released %v", audio, moved)
 				}
 			}
 		})

@@ -24,6 +24,9 @@ type Decoder interface {
 // Chunks reads generation-pinned projections and committed raw capture packs.
 // Buckets returns the primary followed by any derived bucket for this owner.
 type Chunks struct {
+	// Only Inline streams through private scratch. Encoder jobs keep all
+	// existing inventory, decoded-size and manifest bounds.
+	streaming     bool
 	Objects       *gcs.ObjectsService
 	Docs          *docstore.Store
 	Regional      string
@@ -36,6 +39,7 @@ type Chunks struct {
 }
 
 type chunk struct {
+	streaming               bool
 	obj                     *gcs.Object
 	bucket                  string
 	stamp, legacy           float64
@@ -92,13 +96,13 @@ func projection(bucket, prefix string, o *gcs.Object) (chunk, bool) {
 func (s Chunks) list(ctx context.Context, bucket, prefix string) ([]*gcs.Object, error) {
 	var out []*gcs.Object
 	query := s.Objects.List(bucket).Prefix(prefix).MaxResults(1000)
-	for range 12 {
+	for pageNumber := 0; s.streaming || pageNumber < 12; pageNumber++ {
 		page, err := query.Context(ctx).Do()
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, page.Items...)
-		if len(out) > 10000 {
+		if !s.streaming && len(out) > 10000 {
 			return nil, errRetry
 		}
 		if page.NextPageToken == "" {
@@ -127,7 +131,7 @@ func (s Chunks) inventory(ctx context.Context, uid, rid string) ([]chunk, error)
 		if err != nil {
 			return nil, err
 		}
-		items, err = uncovered(rows, items)
+		items, err = s.uncovered(rows, items)
 		if err != nil {
 			return nil, err
 		}
@@ -348,7 +352,7 @@ func (s Chunks) expand(ctx context.Context, uid, rid string, items []chunk) ([]c
 			return nil, e
 		}
 		out = append(out, entries...)
-		if len(out) > 10000 {
+		if !s.streaming && len(out) > 10000 {
 			return nil, errRetry
 		}
 	}

@@ -317,6 +317,24 @@ mixin ChatHistoryState on ChangeNotifier {
     notifyListeners();
   }
 
+  /// The newest messages of the open chat, without touching what is on screen. Throws when they could not be read;
+  /// null when another chat was opened meanwhile.
+  Future<List<ServerMessage>?> readNewestMessages() async {
+    final session = chatSessionId;
+    final app = appProvider?.selectedChatAppId;
+    final List<ServerMessage> loaded;
+    if (session == null) {
+      loaded = await (legacyMessagesLoader ?? getMessagesServer)(appId: app, dropdownSelected: false);
+    } else {
+      loaded = switch (await chatSessionsApi.messages(session)) {
+        ApiSuccess(:final data) => data,
+        ApiFailure(:final problem) => throw ChatHistoryUnavailable(problem),
+      };
+    }
+    final sameChat = !_historyDisposed && session == chatSessionId && app == appProvider?.selectedChatAppId;
+    return sameChat ? loaded : null;
+  }
+
   Future<List<ServerMessage>> getMessagesFromServer({bool dropdownSelected = false}) async {
     await refreshMessages(dropdownSelected: dropdownSelected);
     return messages;

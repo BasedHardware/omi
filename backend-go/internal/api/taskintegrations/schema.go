@@ -22,6 +22,7 @@ type Issue struct {
 	Path          []any
 	Type, Message string
 	Input         any
+	Context       Document
 }
 
 type check func(any) (any, []Issue)
@@ -57,7 +58,7 @@ func object(fields ...field) check {
 			value, exists := raw[f.name]
 			switch {
 			case !exists && !f.optional:
-				issues = append(issues, Issue{[]any{f.name}, "missing", "Field required", raw})
+				issues = append(issues, Issue{Path: []any{f.name}, Type: "missing", Message: "Field required", Input: raw})
 			case !exists || (value == nil && f.optional && f.fallback == nil):
 				out[f.name] = f.fallback
 			default:
@@ -74,7 +75,7 @@ func object(fields ...field) check {
 		for _, name := range names {
 			value := raw[name]
 			if !slices.ContainsFunc(fields, func(f field) bool { return f.name == name }) {
-				issues = append(issues, Issue{[]any{name}, "extra_forbidden", "Extra inputs are not permitted", value})
+				issues = append(issues, Issue{Path: []any{name}, Type: "extra_forbidden", Message: "Extra inputs are not permitted", Input: value})
 			}
 		}
 		return out, issues
@@ -130,10 +131,14 @@ func text(minLength, maxLength int) check {
 	}
 }
 
+func patternFailure(v any, pattern string) (any, []Issue) {
+	return nil, []Issue{{Input: v, Type: "string_pattern_mismatch", Message: "String should match pattern '" + pattern + "'", Context: Document{"pattern": pattern}}}
+}
+
 func stableID(v any) (any, []Issue) {
 	value, issues := text(1, 128)(v)
 	if s, ok := value.(string); ok && !validID(s) {
-		return fail(v, "string_pattern_mismatch", "String should match pattern '^[A-Za-z0-9][A-Za-z0-9._:-]*$'")
+		return patternFailure(v, "^[A-Za-z0-9][A-Za-z0-9._:-]*$")
 	}
 	return value, issues
 }
@@ -156,7 +161,7 @@ func sha256Text(v any) (any, []Issue) {
 		return fail(v, "string_type", "Input should be a valid string")
 	}
 	if len(s) != 64 || strings.Trim(s, "0123456789abcdef") != "" {
-		return fail(v, "string_pattern_mismatch", "String should match pattern '^[a-f0-9]{64}$'")
+		return patternFailure(v, "^[a-f0-9]{64}$")
 	}
 	return s, nil
 }

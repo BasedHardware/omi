@@ -130,7 +130,7 @@ def item(cid, created_at, **updates):
     return base
 
 
-def test_activity_and_badge_include_old_unresolved_items(monkeypatch):
+def test_activity_and_badge_include_old_unresolved_items(monkeypatch, no_deletion_markers):
     items = [item('old', OLD), item('late', NOW), item('recent', RECENT)]
     for entry in items:
         entry.update(kind='conversation_summary_failed', started_at=OLD, duration_seconds=60)
