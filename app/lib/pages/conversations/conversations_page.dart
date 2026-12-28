@@ -885,7 +885,10 @@ class _ConversationsPageState extends State<ConversationsPage>
     _lastLive = live == null || live.structured.title.trim().isEmpty ? null : (uid, live);
     _closing.removeWhere((id, closed) {
       final (owner, row, at) = closed;
-      return owner != uid || id == live?.id || v3?.finishRow != null || convoProvider.listAnsweredFor(row, since: at);
+      return owner != uid ||
+          id == live?.id ||
+          v3?.finishStandsFor(row, at) == true ||
+          convoProvider.listAnsweredFor(row, since: at);
     });
     bool removed(ServerConversation row) =>
         row.discarded ||

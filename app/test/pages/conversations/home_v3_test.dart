@@ -2496,6 +2496,32 @@ void main() {
     });
   });
 
+  testWidgets('finishing the next recording does not take away a closed card', (tester) async {
+    var now = _now;
+    await withClock(Clock(() => now), () async {
+      final home = await _pumpHome(tester, v3: true);
+      home.conversations.listAnswers = false;
+      home
+        ..liveId = 'live-2'
+        ..liveTitle = 'Garden plans';
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump();
+      now = now.add(const Duration(minutes: 1));
+      home.conversationsV3
+          .startManualFinish(_conversation('ending', now, ''), 'rec-next', liveConversationId: 'live-2');
+      home.liveOpen = false;
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump();
+      expect(home.conversationsV3.finishRow, isNotNull);
+      expect(find.descendant(of: find.byKey(const ValueKey('live-1')), matching: find.text('Writing summary…')),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('live-2')), findsNothing, reason: 'the finish row stands for it');
+      await _dispose(tester, home);
+    });
+  });
+
   testWidgets('a live title stays visible on Home and detail', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final home = await _pumpHome(tester, v3: true);

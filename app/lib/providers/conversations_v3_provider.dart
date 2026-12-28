@@ -101,6 +101,13 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
   /// The conversation the finish row stands for, once the End named one; Home opens it from that row.
   String? get finishConversationId => finishRow == null ? null : (_finishLiveId ?? _finishRecordingId);
 
+  /// Whether the finish row already stands for [row], which left the live slot at [at].
+  bool finishStandsFor(ServerConversation row, DateTime at) =>
+      finishRow != null &&
+      (row.id == _finishLiveId ||
+          row.v3?.recordingIds.contains(_finishRecordingId) == true ||
+          _finishStartedAt?.isAfter(at) != true);
+
   bool suppressListeningAfterFinish(String? captureId) =>
       finishFeedbackEnabled &&
       _suppressListening &&
