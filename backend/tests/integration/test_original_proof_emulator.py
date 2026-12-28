@@ -674,3 +674,35 @@ def test_unresolved_destination_survives_a_later_page_and_failed_look(plane, buc
         assert page()
     assert page()
     assert page() and not page()
+
+
+def test_a_living_claim_on_a_source_survives_its_removal(plane, bucket, sent, remove):
+    card(plane, 'live')
+    plane.client.document(f'users/{plane.uid}/conversations/owner').update({'created_at': jobs._now()})
+    source = plane.client.document(f'users/{plane.uid}/conversations/source')
+    source.update({'claims': [{'conversation_id': 'live'}]})
+    blob = original(plane, bucket, cid='source')
+    assert remove('owner').is_success
+    assert mark_of(plane, 'source').get().get('recording_claimants') == ['live']
+    assert not source.get().exists and blob.exists()
+    owner_deletes(plane, 'live')
+    assert not blob.exists()
+
+
+def test_unreadable_storage_page_is_not_a_clear_pass(plane, bucket, sent, monkeypatch):
+    jobs.owe_originals(plane.uid, 'x', 'shared')
+    ref = jobs.originals_ref(plane.client, plane.uid, 'x')
+    ref.update({'uncertain_count': 2, 'uncertain_oldest': jobs._now() - timedelta(days=5)})
+    clear = metrics.SESSION_AUDIO_PURGE_PASSES.labels('clear')._value
+    before = clear.get()
+
+    def unavailable(*args):
+        raise RuntimeError('unavailable')
+
+    monkeypatch.setattr(audio_purge, '_original_page', unavailable)
+    with pytest.raises(RuntimeError, match='unavailable'):
+        follow.revisit_shared(plane.client, jobs._now())
+    _pass(sent)
+    assert clear.get() == before
+    assert metrics.UNCERTAIN_FILES.labels('reviewed')._value.get() == 2
+    assert metrics.UNCERTAIN_AGE.labels('reviewed')._value.get() >= 5 * 86400

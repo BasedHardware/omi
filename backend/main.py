@@ -276,9 +276,11 @@ def _run_fsr_loop(loop_name, callback, interval_seconds):
         from database.conversation_batch_purge_jobs import clear_source_observations
         from database.privacy_check_metrics import withdraw_originals
 
-        def on_skip():
+        def withdraw_purge_samples():
             clear_source_observations()
             withdraw_originals()
+
+        on_skip = withdraw_purge_samples
 
     return loop_lease(loop_name).run(attributed, interval_seconds, on_skip=on_skip) or {}
 

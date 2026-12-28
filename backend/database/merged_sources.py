@@ -221,8 +221,11 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
             return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
 
         ref = user.collection(TOMBSTONES).document(source)
-        row, own = read(source), ref.get(transaction=tx)
-        with_this = (own.to_dict() or {}).get(ERASED_WITH) == conversation_id
+        row = read(source)
+        # A retry with a row follows that row and must prove the listings again regardless of
+        # the mark. Only read the mark if the decision needs it, still before the first write.
+        own = ref.get(transaction=tx) if debt is None or not row else None
+        with_this = own is not None and (own.to_dict() or {}).get(ERASED_WITH) == conversation_id
         row = row or moved_by_its_mark(own)
         try:
             end, reason = follow_merge(source, row, read, stop=None if debt is not None else conversation_id)
@@ -272,6 +275,8 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
             covered = covered_by_delete(tx, client, uid, source)
         # Earlier audio workers recheck listings only on marks with this field.
         fields = {ERASED_WITH: conversation_id, UNLISTED: True}
+        if own is None:
+            own = ref.get(transaction=tx)
         if own.exists:
             tx.update(ref, fields)
         else:

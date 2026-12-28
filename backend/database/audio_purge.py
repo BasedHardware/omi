@@ -34,7 +34,7 @@ _RETRY_SECONDS = 30
 # Since then the mark of a delete says who started it, and the mark of a source that a merge took over does not.
 _MARKS_SAY_WHO = datetime(2026, 12, 27, 3, 0, tzinfo=timezone.utc)
 # One look at a conversation. No retry: the account is held, and the delete stays owed when a look fails.
-_LOOKUP = {'timeout': 2, 'retry': None}
+_LOOKUP: dict[str, Any] = {'timeout': 2, 'retry': None}
 # Time budget for shared records during an owner delete.
 _EARLIER_SECONDS = 10
 _PREFIXES = frozenset(
@@ -116,15 +116,18 @@ class _ReviewBudget:
             raise TimeoutError('shared review limit')
 
 
-def _recording_needed(client, uid, name, mark, charge, multiple, ancestry):
+def _recording_needed(client, uid, name, mark, charge, multiple, ancestry, *, besides=None):
     ref = client.collection('users').document(uid).collection('conversations').document(name)
     current = ref.get(field_paths=['recording', 'claims'], **_LOOKUP)
     row = current.to_dict() or {}
     # A current listing also protects a source with an ordinary or older deletion mark.
-    if listed_by_a_living(client, uid, name, name, charge=charge, **_LOOKUP):
+    if listed_by_a_living(client, uid, name, besides or name, charge=charge, **_LOOKUP):
         return True
-    if not multiple and mark.get(conversation_tombstones.UNUSED_RECORDING) is True and not row.get('claims'):
-        return False
+    if mark is None:
+        # A redirect may never have had a deletion mark. Its row must still be there to prove its claims.
+        if not current.exists:
+            return True
+        mark = {'recording_claimants': []}
     # A reverse listing cannot establish that there were no claim-only cards.
     if 'recording_claimants' not in mark and (multiple or ('open_at_delete' in mark and not current.exists)):
         return True
@@ -141,7 +144,9 @@ def _recording_needed(client, uid, name, mark, charge, multiple, ancestry):
     )
 
 
-def _is_needed_by(uid, deleting, name, *, charge=None, multiple=False, ancestry=frozenset(), recorded=None):
+def _is_needed_by(
+    uid, deleting, name, *, charge=None, multiple=False, ancestry=frozenset(), recorded=None, source_of=None
+):
     """Whether the words of this conversation are still somewhere, or nobody can say. A merged one is where they went.
 
     The mark of a delete is no proof by itself. A merge can have had the words by then: such a mark does not say who
@@ -170,12 +175,14 @@ def _is_needed_by(uid, deleting, name, *, charge=None, multiple=False, ancestry=
             # saved at the first one. Prove that branch separately, even for an intermediate taker.
             redirects.update(hops)
             for source, target in hops.items():
-                if listed_by_a_living(client, uid, source, source, charge=charge, **_LOOKUP):
-                    if charge:
-                        charge.living.add(source_name)
-                    return True
+                # The delete already claimed this donor with its parent. A stopped merge
+                # on that parent must not block the same cascade from finishing.
+                besides = source_of if source == deleting and source_of else source
                 if charge:
-                    charge(1)
+                    charge(3)  # Mark, current claims and the skipped record.
+                mark = marks.document(source).get(**_LOOKUP).to_dict()
+                if _recording_needed(client, uid, source, mark, charge, multiple, ancestry, besides=besides):
+                    return True
                 skipped = jobs.originals_ref(client, uid, source).get(**_LOOKUP).to_dict() or {}
                 if skipped.get('original_conflict') or source in ancestry or len(ancestry) >= 8:
                     return True
@@ -240,7 +247,7 @@ class _Needs:
         self.ask, self.known, self.failed, self.until = ask, {}, None, None
         self.expired = False
 
-    def any(self, names, own=True):
+    def any(self, names, own=True, *, source_of=None):
         multiple = len(names) > 1
         if any(self.known.get((name, multiple)) for name in names):
             return True
@@ -254,7 +261,10 @@ class _Needs:
                     self.expired = True
                     return True
                 try:
-                    self.known[key] = self.ask(name, multiple=True) if multiple else self.ask(name)
+                    options = {'multiple': True} if multiple else {}
+                    if source_of:
+                        options['source_of'] = source_of
+                    self.known[key] = self.ask(name, **options)
                 except Exception as error:
                     self.failed = error
                     raise
@@ -341,7 +351,15 @@ def delete_linked_originals(
     uncertain = set()
     doubtful = []
     for prefix in ('raw-sync', 'raw-mobile-batch'):
-        for blob in _original_page(bucket, prefix, uid, tokens, following):
+        try:
+            page = _original_page(bucket, prefix, uid, tokens, following)
+        except Exception:
+            # Leave the cursor at this page. A storage error cannot certify an empty review.
+            if review is not None:
+                for row in left.values():
+                    jobs.advance_shared(row, tokens, kept=True, observed=None)
+            raise
+        for blob in page:
             metadata = blob.metadata or {}
             try:
                 links = json.loads(metadata.get('conversation_ids', '[]'))
@@ -367,7 +385,9 @@ def delete_linked_originals(
                     doubtful_list = names is not None and not (held and own) and _uncertain(blob, metadata, names)
                     if review is not None and doubtful_list and names:
                         doubtful.append((names, getattr(blob, 'time_created', None)))
-                    needed = names is None or held and own or doubtful_list or needs.any(names, own)
+                    needed = (
+                        names is None or held and own or doubtful_list or needs.any(names, own, source_of=source_of)
+                    )
                     # What another conversation needs as well is not owed by this delete.
                     wait = held and (own or not needed)
                 except Exception:
