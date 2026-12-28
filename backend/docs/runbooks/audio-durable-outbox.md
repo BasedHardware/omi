@@ -573,8 +573,22 @@ the optional lossless representation described above. Encoding/decoding failure
 cannot prevent custody of even a one-sample frame.
 Do not count savings or assume the rollout's extra cost is zero.
 
-Emergency rollback: set `AUDIO_DURABLE_OUTBOX_ENABLED=false` on both listen and
-pusher through a lead-approved train. This restores known lossy legacy caps;
-retain all existing outbox objects and source WALs, record the incident ruling
-and restore custody as soon as storage is healthy. Re-enable by removing that
-override or setting it to `true`.
+Rollback: do not use `AUDIO_DURABLE_OUTBOX_ENABLED=false` as an ordinary rollback.
+Archive link reviews expect the outbox to be on.
+
+If the outbox itself fails, take these steps in order:
+
+1. Roll listen and pusher back to an earlier image at or above the backend
+   release floor. Leave the outbox on.
+2. If custody writes fail because storage is unhealthy, restore storage first.
+   Audio without a custody receipt is not acknowledged. Keep all existing
+   outbox objects and source WALs.
+3. Last resort, through a lead-approved train: set
+   `AUDIO_LINK_CLEANUP_ENABLED=false` on every service that runs archive reviews
+   and confirm that it serves. Only then set `AUDIO_DURABLE_OUTBOX_ENABLED=false`
+   on both listen and pusher. This restores known lossy legacy caps. Record the
+   incident ruling.
+
+Remove the outbox override, or set it to `true`, as soon as custody is healthy.
+Keep `AUDIO_LINK_CLEANUP_ENABLED=false` until the archive review owner has checked
+the audio written while the outbox was off.
