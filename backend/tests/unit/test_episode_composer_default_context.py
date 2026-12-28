@@ -345,6 +345,7 @@ def test_prior_uses_manual_overrides_and_never_fetches_transcript_pointer(store)
     assert all(kind == 'query' for kind, _ in calls)
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 @pytest.mark.parametrize('named, used', [(None, True), ([{'conversation_id': 'gone', 'ids': ['s']}], False)])
 def test_prior_passes_over_a_conversation_that_names_a_deleted_line(store, named, used):
     """Only its title and summary are read, and those can still tell of the line."""

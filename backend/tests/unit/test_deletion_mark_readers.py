@@ -40,6 +40,7 @@ from utils.other import notifications, recap_window
 from utils.speaker_tag_prompts import service as speaker_prompts
 from utils.wrapped import generate_2025
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')  # These rows live in no store.
 AT = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
 NAMED = [dict(conversation_id='gone', ids=['s1'])]
 NOTES = ('Fresh title', 'Fresh overview', 'Fresh words', 'Fresh app')
