@@ -416,6 +416,8 @@ def test_omi_asks_once_and_remembers_the_yes(db, agents, answer):
             'agentId': CLAUDE,
             'agentName': 'Claude',
             'task': 'Text Anna that I am late',
+            'earlierMessages': False,
+            'asksOnce': True,
         }
     ]
     assert not agents.got and 'routed_to_agent_key_id' not in _row(db)
@@ -443,7 +445,8 @@ def test_whoever_chose_omi_for_the_button_is_asked_every_time(db, agents, answer
     _connect_claude()
     lead_agent_db.set_lead_agent_key_id(UID, None)
     for number, message_id in enumerate(('m1', 'm2')):
-        assert _ask(db, message_id)[1].blocks[0]['type'] == 'askAgent'
+        [block] = _ask(db, message_id)[1].blocks
+        assert (block['type'], block['asksOnce']) == ('askAgent', False)
         assert len(agents.got) == number
         assert answer(True, message_id=message_id).json()['delivery_status'] == 'delivered'
 
@@ -510,7 +513,8 @@ def test_a_follow_up_says_that_earlier_words_go_along_but_never_the_declined_one
     assert answer(False).status_code == 200
     _row(db)['created_at'] = NOW - timedelta(minutes=2)
     _say(db, 'a1', 'Send "my code is 4711" to Claude?', minutes_ago=1, sender='ai')
-    told, _ = _ask(db, 'm2', 'Tell Bob about dinner', follow_up=True)
+    told, turn = _ask(db, 'm2', 'Tell Bob about dinner', follow_up=True)
+    assert turn.blocks[0]['earlierMessages'] is True
     assert '"Send this and what we said just before to Claude?"' in told
     assert answer(True, message_id='m2').status_code == 200
     sent = agents.got[0]['text']
@@ -573,7 +577,8 @@ def test_connecting_an_agent_brings_the_question_and_sends_nothing(db, agents, c
     assert retry().status_code == 409
     asyncio.run(connected())
     block = {'id': 'ask_m1', 'messageId': 'm1', 'agentId': CLAUDE, 'agentName': 'Claude', 'type': 'askAgent'}
-    assert _questions(db) == [('Send this to Claude?', {**block, 'task': 'Text Anna that I am late'})]
+    block |= {'task': 'Text Anna that I am late', 'earlierMessages': False, 'asksOnce': True}
+    assert _questions(db) == [('Send this to Claude?', block)]
     assert not agents.got
 
     assert answer(True).json()['delivery_status'] == 'delivered'
@@ -589,7 +594,7 @@ def test_with_several_agents_the_question_names_the_new_one_and_comes_once(db, a
     asyncio.run(connected(CLAUDE))
     [(text, block)] = _questions(db)
     assert text == 'Send this and what we said just before to ChatGPT?'
-    assert (block['messageId'], block['agentName']) == ('m1', 'ChatGPT')
+    assert (block['messageId'], block['agentName'], block['earlierMessages']) == ('m1', 'ChatGPT', True)
     assert not agents.got and answer(True, CLAUDE).status_code == 409
     assert answer(True, CHATGPT).status_code == 200
 
@@ -611,6 +616,14 @@ def test_a_deleted_request_is_gone(db, agents, connected, when):
         remove()
     else:
         db.after_read = remove
+    asyncio.run(connected())
+    assert not _questions(db) and not agents.got
+
+
+def test_a_request_from_before_the_rollout_ended_is_not_asked_about(db, agents, connected):
+    _wait_for_agent(db, 'm1', 'Text Anna that I am late')
+    _connect_claude()
+    db.admitted = []
     asyncio.run(connected())
     assert not _questions(db) and not agents.got
 

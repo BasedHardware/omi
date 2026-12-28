@@ -158,7 +158,16 @@ def _question_text(agent: LeadAgent, is_follow_up: bool) -> str:
     return f'Send this{" and what we said just before" if is_follow_up else ""} to {agent.name}?'
 
 
-def _question(message: Message, agent: LeadAgent) -> Dict[str, Any]:
+def _ask_about(uid: str, message: Message, agent: LeadAgent, is_follow_up: bool) -> Optional[Dict[str, Any]]:
+    """Note which agent the person is asked about, and return the card with the two buttons. None: they deleted it.
+
+    The card itself says what a yes means, because Omi's model may word the question above it freely.
+    """
+    try:
+        voice_inbox_db.ask_before_sending(uid, message.id, agent.key_id, is_follow_up=is_follow_up)
+    except NotFound:
+        return None
+    _OUTCOMES['asked'].inc()
     return {
         'type': ASK_BLOCK_TYPE,
         'id': f'ask_{message.id}',
@@ -166,6 +175,8 @@ def _question(message: Message, agent: LeadAgent) -> Dict[str, Any]:
         'agentId': agent.key_id,
         'agentName': agent.name,
         'task': message.text[:TASK_LENGTH],
+        'earlierMessages': is_follow_up,
+        'asksOnce': not lead_agent_db.read_request_consent(uid).chose_omi,
     }
 
 
@@ -315,10 +326,10 @@ def build_handoff_tools(
         if not task_agent.allowed:
             if not can_ask:
                 return _CANNOT_ASK.format(name=agent.name)
-            if not await save(voice_inbox_db.ask_before_sending, agent.key_id, is_follow_up=is_follow_up):
+            block = await run_blocking(db_executor, _ask_about, uid, asked, agent, is_follow_up)
+            if block is None:
                 return _DELETED
-            _OUTCOMES['asked'].inc()
-            blocks.append(_question(asked, agent))
+            blocks.append(block)
             return _ASK.format(question=_question_text(agent, is_follow_up))
         if not await save(voice_inbox_db.route_message, agent.key_id, agent.name, is_follow_up=is_follow_up):
             return _DELETED
@@ -406,6 +417,8 @@ async def decline_handoff(uid: str, message_id: str) -> bool:
 
 async def _ask_about_waiting_request(uid: str, agent_id: str) -> None:
     await asyncio.sleep(AGENT_SETTLES_SECONDS)
+    if not await run_blocking(db_executor, tool_enabled, uid):
+        return
     recent = await run_blocking(
         db_executor, voice_inbox_db.list_recent_chat, uid, datetime.now(timezone.utc), window=REQUEST_WAITS_FOR
     )
@@ -417,14 +430,9 @@ async def _ask_about_waiting_request(uid: str, agent_id: str) -> None:
     if agent is None:
         return
     message, is_follow_up = Message(**waiting), bool(waiting.get('routed_as_follow_up'))
-    ask = partial(voice_inbox_db.ask_before_sending, uid, message.id, agent.key_id, is_follow_up=is_follow_up)
-    try:
-        await run_blocking(db_executor, ask)
-    except NotFound:
-        return  # They deleted it.
-    _OUTCOMES['asked'].inc()
-    text, block = _question_text(agent, is_follow_up), _question(message, agent)
-    await run_blocking(db_executor, _save_line, uid, message, text, block)
+    block = await run_blocking(db_executor, _ask_about, uid, message, agent, is_follow_up)
+    if block:
+        await run_blocking(db_executor, _save_line, uid, message, _question_text(agent, is_follow_up), block)
 
 
 def agent_connected(uid: str, agent_id: str) -> None:
