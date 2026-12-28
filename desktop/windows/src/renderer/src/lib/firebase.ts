@@ -11,6 +11,7 @@ import {
 } from 'firebase/auth'
 import { accountReady, teardownUserData, whenAccountReady } from './authTeardown'
 import { encryptedAuthPersistence, scrubLegacyPlaintextAuth } from './encryptedAuthPersistence'
+import { reportAuthStorageFallback } from './authStorageFallback'
 import { isByokActive } from '../../../shared/byok'
 import type { SignInProvider } from '../../../shared/types'
 
@@ -39,6 +40,8 @@ export const auth = (() => {
       persistence: [encryptedAuthPersistence, browserLocalPersistence]
     })
   } catch {
+    // getAuth uses its default storage.
+    reportAuthStorageFallback()
     return getAuth(app)
   }
 })()

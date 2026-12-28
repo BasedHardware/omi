@@ -23,10 +23,10 @@
 // DEGRADATION: on a machine with no OS encryption, `_isAvailable()` returns false,
 // Firebase drops this persistence from the hierarchy, and the session falls
 // through to browserLocalPersistence (plaintext) — the user is never locked out.
-// We emit fallback telemetry once when that happens.
+// reportAuthStorageFallback counts that without identifying anyone.
 
 import type { Persistence } from 'firebase/auth'
-import { trackEvent } from './analytics'
+import { reportAuthStorageFallback } from './authStorageFallback'
 
 // The internal contract Firebase actually calls (not exported publicly, but
 // stable — verified against @firebase/auth v12 core/persistence). We implement it
@@ -49,21 +49,6 @@ interface PersistenceInternal {
 function bridge(): NonNullable<typeof window.omi>['authStore'] | null {
   if (typeof window === 'undefined') return null
   return window.omi?.authStore ?? null
-}
-
-let fallbackEmitted = false
-function emitDegradedFallbackOnce(reason: string): void {
-  if (fallbackEmitted) return
-  fallbackEmitted = true
-  // Established Windows idiom (no renderer recordFallback wrapper): a
-  // trackEvent('fallback_triggered', …) with the shared fallback field shape.
-  trackEvent('fallback_triggered', {
-    component: 'auth_persistence',
-    from: 'encrypted',
-    to: 'plaintext',
-    reason,
-    outcome: 'degraded'
-  })
 }
 
 // Firebase constructs ONE instance of this class (cached by `_getInstance`) and
@@ -102,16 +87,14 @@ class EncryptedAuthPersistence implements PersistenceInternal {
   }
 
   async _isAvailable(): Promise<boolean> {
-    const api = bridge()
-    if (!api) return false
+    let ok = false
     try {
-      const ok = await api.isAvailable()
-      if (!ok) emitDegradedFallbackOnce('safe_storage_unavailable')
-      return ok
+      ok = (await bridge()?.isAvailable()) ?? false
     } catch {
-      emitDegradedFallbackOnce('bridge_error')
-      return false
+      /* same as unavailable */
     }
+    if (!ok) reportAuthStorageFallback()
+    return ok
   }
 
   async _set(key: string, value: PersistenceValue): Promise<void> {
