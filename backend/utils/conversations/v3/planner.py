@@ -24,6 +24,7 @@ from utils.conversations.v3 import (
     sync_repeats,
     visibility,
 )
+import utils.conversations.v3.final_turn as final_turn
 import utils.conversations.v3.quality_guards as quality_guards
 import utils.conversations.v3.section_clip as section_clip
 from utils.conversations.v3.late_absorb import ABSORB_REACH, absorb_unowned
@@ -932,6 +933,8 @@ def build(
                 old['start'] = float(old.get('start') or 0) + shift
                 if old.get('end') is not None:
                     old['end'] = float(old['end']) + shift
+        if len(lines) == len(segments) == 1 and final_turn.already_shown(existing, first, old_segments, segments[0]):
+            segments = []
         on_row = append_dedupe(old_segments, lines, recordings)
         segments = old_segments + [segment for segment, line in zip(segments, shown) if not on_row(segment, line)]
         segments.sort(key=lambda s: s['start'])
