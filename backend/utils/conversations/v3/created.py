@@ -17,7 +17,7 @@ from utils.app_integrations import ExternalIntegrationFanoutError, trigger_exter
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.media_disclosure import visible_cards
 from utils.conversations.outgoing import read_budget, stored_row
-from utils.conversations.v3 import metrics, pass_budget, policy
+from utils.conversations.v3 import metrics, pass_budget, policy, sweep_delivery
 from utils.conversations.v3.triggers import enqueue
 from utils.executors import db_executor, run_blocking
 
@@ -94,8 +94,8 @@ async def deliver(uid):
         final = attempt >= writers.CREATED_MAX_ATTEMPTS
         metrics.CREATED_DELIVERIES.labels('final_attempt' if final else 'delivered').inc()
         delivered += 1
-    if len(ids) >= writers.CREATED_PAGE:
-        # A full page may hide more owed rows; continue them on a later owner wake.
+    if len(ids) >= writers.CREATED_PAGE and (delivered or not sweep_delivery.get()):
+        # A sweep may find an entire page outside its window. Never requeue unchanged rows forever.
         retry = True
     if retry:
         # No cross-owner sweep owns this marker, so a wake that cannot be scheduled fails the current

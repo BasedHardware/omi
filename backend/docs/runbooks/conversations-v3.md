@@ -949,14 +949,17 @@ purges 60 s, transcript parts 45 s, memory 75 s and planned backfills 30 s. This
 45 s for request overhead. A phase timeout stops further dispatch from that phase.
 An in-flight executor call can still finish under its own RPC deadline.
 
-For stale owners, each run first considers pending recordings aged 10 minutes through
-3 hours, then older recordings through 7 days, oldest first within each window.
-The [two windows](../listen_pusher_pipeline/changes/2026-12-28-v3-sweep-windows.md)
-share 256 distinct owner attempts. The recent pass takes up to 192 and the older pass
-can use all remaining attempts. Older than 7 days, rows stay pending without a wake
-from this scan. Check the latest `event=v3_sweep phase=stale_owners outside_window`
-log and `omi_conversations_v3_sweep_outside_window` gauge for the count. A rising
-count warrants investigating why owners remain blocked.
+The [two discovery phases](../listen_pusher_pipeline/changes/2026-12-28-v3-sweep-windows.md)
+share 256 distinct owner attempts. Pending recordings get up to 128 attempts and
+512 rows. Markers aged 10 minutes through 3 hours get the first 96 attempts.
+Older markers through 7 days use the remaining recording slots. Owed summaries
+use all remaining owner slots and rotate through up to 256 rows by name, newest
+text first within each page. Both phases log `outside_window` counts. For recordings
+the gauge `omi_conversations_v3_sweep_outside_window` covers the entire expired
+backlog and retains its last value on `count_unavailable`. The summary count covers
+only scanned rows. Expired markers stay in place. The builder still loads the
+oldest recordings for a woken owner. Automatic summary and created deliveries
+from a sweep are quiet after 24 hours.
 
 The full sweep also has a transcript parts phase, so `conversations-v3-parts-sweep` stays paused while
 multipart writes are off for every account. Enable it for the first account that gets them, and only when backend-sync serves

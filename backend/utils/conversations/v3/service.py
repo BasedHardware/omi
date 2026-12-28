@@ -1771,7 +1771,13 @@ async def _plan_projection(
                 and any(policy.transcription_pending(recordings[l['conversation_id']]) for l in window['lines'])
             )
             shown = bool(prior and prior.get('home_hidden') and not row.get('home_hidden'))
-            if ended and not (quarantined_row or outline_recovered) and (shown or needs_processing and not waiting):
+            automatic = not (sweep_delivery.get() and policy.manual_intent(row))
+            if (
+                automatic
+                and ended
+                and not (quarantined_row or outline_recovered)
+                and (shown or needs_processing and not waiting)
+            ):
                 quiet_server.mark(row, recordings, now)
             if ended and waiting and not quarantined_row and (not recovered_native_notes or rewrite):
                 row['tile_state'] = 'transcribing'
@@ -1779,7 +1785,12 @@ async def _plan_projection(
                 if not derive:
                     await effect(partial(enqueue, source='self_transcribing', at=now + timedelta(minutes=1)), uid)
             first_finish = not was_ended or (prior or {}).get('tile_state') == 'transcribing'
-            if ended and not quarantined_row and (first_finish and not waiting or quiet_late.first_owed(row, prior)):
+            if (
+                automatic
+                and ended
+                and not quarantined_row
+                and (first_finish and not waiting or quiet_late.first_owed(row, prior))
+            ):
                 quiet_late.mark(row, prior, recordings, now)
             if ended and not waiting and needs_processing and not quarantined_row:
                 if outline_recovered:
@@ -3154,6 +3165,7 @@ async def _sweep_stale_owners(client, now, users, attempted=None):
         page_size = min(1000, limit - len(attempted))
         last = None
         while last is None or budget_left():
+            size = min(page_size, remaining - reserve)
             if complete:
                 rows = []
                 for doc in sample:
@@ -3164,7 +3176,6 @@ async def _sweep_stale_owners(client, now, users, attempted=None):
                         continue
                     rows.append(doc)
             else:
-                size = min(page_size, remaining - reserve)
                 if size <= 0:
                     break
                 query = (
@@ -3305,7 +3316,10 @@ async def _sweep_processing(client, now, users, attempted=None):
             if not python_owns_finalization(row) or not policy.processing_due(row, now):
                 continue
             age = quiet_late.sweep_age(row, now)
-            if age is None or age > recovery_sweep.MAX_PENDING_AGE:
+            if age is None:
+                failures += recovery_sweep.failure('processing', ValueError('missing text clock'))
+                continue
+            if age > recovery_sweep.MAX_PENDING_AGE:
                 expired += 1
                 continue
             due.append((age, doc, row))
@@ -3353,6 +3367,7 @@ async def _sweep_processing(client, now, users, attempted=None):
                     consecutive += 1
                     if consecutive >= recovery_sweep.WAKE_FAILURE_LIMIT:
                         recovery_sweep.stopped('processing')
+                        logger.info('event=v3_sweep phase=processing outside_window=%d', expired)
                         return failures
                     continue
             consecutive = 0

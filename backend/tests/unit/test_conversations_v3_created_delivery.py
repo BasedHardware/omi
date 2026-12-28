@@ -13,7 +13,7 @@ import yaml
 from database import conversations_v3 as store, conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
 from utils.app_integrations import ExternalIntegrationFanoutError
-from utils.conversations.v3 import created, outline, planner, processing, service
+from utils.conversations.v3 import created, delivery_origin, outline, planner, processing, service
 from utils.conversations.v3.finish_stamp import FINALIZATION_FINISH_OBSERVED_AT, FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 from utils.other.request_deadline import RequestDeadlineExceeded
@@ -813,3 +813,15 @@ def test_worker_that_read_before_repair_cannot_begin_even_on_retry(strict):
     strict.rows[C] = dict(row, v3_quiet_repair=True)
     token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
     assert not writers.begin_processing('synthetic', row, token, force=True, firestore_client=strict)
+
+
+@pytest.mark.asyncio
+async def test_sweep_skips_a_full_page_of_expired_deliveries_without_chaining(strict, delivery):
+    for i in range(writers.CREATED_PAGE):
+        strict.rows[(*C[:-1], str(i))] = derived(
+            v3_created_pending=True, v3_notes_written=True, finished_at=datetime.now(timezone.utc) - timedelta(days=8)
+        )
+    with delivery_origin('sweep'):
+        assert await created.deliver('synthetic') == 0
+    assert not delivery.sent and not delivery.wakes
+    assert all(row['v3_created_pending'] for row in strict.rows.values())

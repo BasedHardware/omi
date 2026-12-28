@@ -26,7 +26,10 @@ SWEEP_MAX_AGE = timedelta(days=7)
 def sweep_age(row, now):
     # The planner copies the latest source landing onto the card. A delayed upload
     # must not be aged from the recording date when its words arrived later.
-    ready = text_ready_at(row, ()) or policy.capture_clock(row.get('created_at'))
+    try:
+        ready = text_ready_at(row, ()) or policy.capture_clock(row.get('created_at'))
+    except (OSError, OverflowError, ValueError):
+        return None
     return now - ready if ready else None
 
 
