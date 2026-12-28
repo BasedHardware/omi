@@ -7,7 +7,8 @@ priority. At most one place can favor a recent publication, and only outside the
 A recent recording already selected counts. For the last place, workerd checks the current age page and
 the newest 256 due retry marks. Other recent recordings keep their expiry order.
 
-The walk starts 14 days back, or seven days back from January 11, 2027 at 18:00 UTC. Settlement
+The walk starts 21 days back, the longest Delete rule that workerd and apid accept, or seven days back
+from January 27, 2027 at 00:00 UTC. The ten-day expiry window follows the 14-day rule. Settlement
 deleted most staged copies until December 23, 2026 at 04:29 UTC but left their names. Some still exist
 and the row cannot tell which, so they keep their place in write order. The saver checks each object
 once and settles a missing one for good. Its first hours can therefore report many `staged_missing`.

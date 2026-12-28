@@ -27,11 +27,12 @@ type audioWalk struct {
 
 const audioPlaceLife = time.Hour
 
-// audioFloor is the write time of the oldest copy the bucket can still hold. Older rows keep their
+// audioFloor is the write time of the oldest copy the bucket can still hold under the longest Delete rule
+// that workerd and apid accept (batchobjects.CheckStagingLifecycle). Older rows keep their
 // object name and stay in the age index. Reading past them would use up the budget of every fresh walk.
 func audioFloor(now time.Time) time.Time {
-	age := 14 * 24 * time.Hour
-	if !now.Before(time.Date(2027, 1, 11, 18, 0, 0, 0, time.UTC)) {
+	age := 21 * 24 * time.Hour
+	if !now.Before(time.Date(2027, 1, 27, 0, 0, 0, 0, time.UTC)) {
 		age = 7 * 24 * time.Hour
 	}
 	return now.Add(-age)

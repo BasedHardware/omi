@@ -416,7 +416,7 @@ func TestAudioClaimOrdersOldSettlementsByWriteTime(t *testing.T) {
 	wantAudioClaim(t, f, now, 2, "")
 	// The bucket's own age rule moves the floor on.
 	f.exec("UPDATE sessions SET audio_retry_at=$1", now)
-	wantAudioClaim(t, f, now.Add(12*24*time.Hour), 1, "second")
+	wantAudioClaim(t, f, now.Add(19*24*time.Hour), 1, "second")
 }
 
 // The earliest retry time need not belong to the oldest leased copy.
