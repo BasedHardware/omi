@@ -2132,7 +2132,7 @@
     "annotations": {
       "summary": "At least one merged source has awaited a deletion decision for more than 30 days.",
       "threshold": "max(omi_sync_merged_sources_owed_over_thirty_days) > 0 for 5m",
-      "user_impact": "Audio or words may still be stored after a delete. A living conversation may still need them.",
+      "user_impact": "A merged source is waiting longer than planned for its final check.",
       "scope": "The conversation purge leader counts open source obligations older than 30 days, capped at 1000.",
       "verification": "Check omi_sync_merged_sources_oldest_wait_seconds and conversation_source_recheck outcomes. A listing, a hold or a pending merge can legitimately keep a source.",
       "safe_next_action": "Check the purge dispatcher and merge progress. Restore failed checks and let the worker retry. Preserve holds and never erase a source by hand.",

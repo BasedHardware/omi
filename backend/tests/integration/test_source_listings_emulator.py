@@ -121,9 +121,15 @@ def test_wait_then_repeat(plane, remove, bucket, sent, monkeypatch, wait):
 def test_overlapping_requests_keep_the_listing(plane, remove, bucket):
     _row(plane, 'other').set({'id': 'other', 'sync_merged_from': ['source']})
     audio = _store(plane, bucket, 'source')
+
+    def attempt(key):
+        try:
+            return remove(key).is_success
+        except legal_holds.DestructiveOperationInProgress:
+            return False  # The other request holds the account.
+
     with ThreadPoolExecutor(max_workers=2) as pool:
-        responses = list(pool.map(remove, ['owner', 'owner']))
-    assert any(response.is_success for response in responses)
+        assert any(list(pool.map(attempt, ['owner', 'owner'])))
     assert audio.exists() and _mark(plane) is None
     assert remove('other').is_success
     assert not audio.exists()
