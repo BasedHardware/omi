@@ -298,18 +298,20 @@ def _reaching(
     """The windows that reach this card, and whether one reaches a line of it or it has no lines.
 
     A line can run past the end of its card. A card that ends before it starts says nothing about its time, so there its
-    lines tell, unless it has none or names the time itself. ``marked``: the times that it names.
+    lines tell, unless it has none or names the time itself. A line there that does not say when it was may be of any
+    time. ``marked``: the times that the card names.
     """
     if not windows:
         return [], False
     start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
     lines = [_placed(line) if start is not None else None for line in _lines(row) or []]
+    backwards = start is not None and end is not None and start > end
     found, holds = [], False
     for a, b in windows:
-        backwards = start is not None and end is not None and start > end and (not lines or (a, b) in (marked or []))
-        inside = start is None or end is None or backwards or (a < end and b > start)
+        untold = backwards and (not lines or (a, b) in (marked or []))
+        inside = start is None or end is None or untold or (a < end and b > start)
         left, right = ((at - (start or at)).total_seconds() for at in (a, b))
-        on_line = any(line[0] < right and line[1] > left if line else inside for line in lines)
+        on_line = any(line[0] < right and line[1] > left if line else inside or backwards for line in lines)
         # Nobody can tell on which side of an edge a word at a single instant was said. Where the card only ends at a
         # deletion, a word there is its own, unless the card names that time.
         on_edge = (inside or (a, b) in (marked or [])) and any(

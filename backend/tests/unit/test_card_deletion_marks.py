@@ -427,6 +427,16 @@ def test_the_lines_tell_of_a_card_that_ends_before_it_starts(store, lines, away,
     assert ('every line' in str(cards)) is bool(shown)
 
 
+@pytest.mark.parametrize('ends, whole', [(-5, False), (5, True)])
+@pytest.mark.parametrize('clock', [{}, dict(start=1), dict(start=None, end=2), dict(start=True, end=2)])
+def test_a_line_without_a_time_may_be_of_any_time_where_the_card_has_none_either(store, clock, ends, whole):
+    """A deleted time beside the card is not of a card that says when it was."""
+    row = _stored(store, None, lines=[LINES[0], dict(id='x', text='no clock', **clock)])
+    row.update(started_at=_at(0), finished_at=_at(ends))
+    store._rows['source']['deleted_spans'] = [_claim('gone', 50, 51)]
+    assert media_disclosure.text_is_whole(UID, 'card', row) is whole
+
+
 def test_a_line_that_only_touches_a_deleted_time_is_not_of_it(store):
     row = _stored(store, None)
     store._rows['source']['deleted_spans'] = [_claim('gone', 1, 2)]
