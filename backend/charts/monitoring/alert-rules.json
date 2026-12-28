@@ -44126,7 +44126,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "(sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"backend\"}[4m59s] offset 2m)) - 3800) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"omi-enterprise-backend\"}[4m59s] offset 2m)) - 5000) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"omi-admin-dashboard|omi-web-app\"}[4m59s] offset 2m)) - 1500) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"backend-integration|backend-sync|desktop-backend|frontend|omi-affiliate-dashboard\"}[4m59s] offset 2m)) - 1000)",
+          "expr": "(sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"backend\"}[4m59s] offset 2m)) - 3770) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"backend-integration\"}[4m59s] offset 2m)) - 27) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"backend-sync\"}[4m59s] offset 2m)) - 76) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"desktop-backend\"}[4m59s] offset 2m)) - 952) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"omi-enterprise-backend\"}[4m59s] offset 2m)) - 42) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"omi-web-app\"}[4m59s] offset 2m)) - 1440) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"frontend\"}[4m59s] offset 2m)) - 995) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"omi-admin-dashboard\"}[4m59s] offset 2m)) - 1239) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"omi-affiliate-dashboard\"}[4m59s] offset 2m)) - 710) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"plugins\"}[4m59s] offset 2m)) - 16) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"omi-web\"}[4m59s] offset 2m)) - 1) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"omi-support-api\"}[4m59s] offset 2m)) - 5) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"omi-carrier-service\"}[4m59s] offset 2m)) - 288)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -44182,6 +44182,8 @@
     "for": "0s",
     "keep_firing_for": "0s",
     "annotations": {
+      "__dashboardUid__": "3e7c5f57-a1be-4175-81e6-1f0c7c28b9dd",
+      "__panelId__": "24",
       "summary": "Requests for missing routes exceeded the expected service baseline.",
       "user_impact": "Clients may be requesting unavailable routes or generating unexpected load.",
       "scope": "Cloud Run services grouped by service name. This signal does not identify a caller.",
@@ -44204,7 +44206,7 @@
       "group_by": [
         "alertname"
       ],
-      "group_wait": "0s",
+      "group_wait": "30s",
       "group_interval": "5m",
       "repeat_interval": "4h",
       "mute_time_intervals": [

@@ -359,7 +359,10 @@ def test_service_not_found_surge():
     query = alert['data'][0]
     assert query['datasourceUid'] == 'gmp-cloud-run'
     assert not alert['isPaused'] and b.seconds(alert['for']) == 0
-    assert not re.search(r'\d|@', alert['title'] + ' '.join(alert['annotations'].values()))
+    # Grafana stores dashboard and panel identifiers alongside the human-readable text.
+    text = ' '.join(v for k, v in alert['annotations'].items() if k not in {'__dashboardUid__', '__panelId__'})
+    assert not re.search(r'\d|@|https?://', alert['title'] + text)
+    assert alert['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
     limits = {}
     for branch in query['model']['expr'].split(' or '):
         # GMP includes both endpoints. Five minute-aligned DELTA samples, plus publication lag.
@@ -373,17 +376,23 @@ def test_service_not_found_surge():
         for service in match[1].split('|'):
             assert service not in limits
             limits[service] = int(match[2])
-    assert set(limits) == {
-        'backend',
-        'backend-integration',
-        'backend-sync',
-        'desktop-backend',
-        'omi-enterprise-backend',
-        'omi-web-app',
-        'frontend',
-        'omi-admin-dashboard',
-        'omi-affiliate-dashboard',
+    # Five percent above the previous fortnight's rolling maxima, rounded up.
+    maxima = {
+        'backend': 3590,
+        'backend-integration': 25,
+        'backend-sync': 72,
+        'desktop-backend': 906,
+        'omi-enterprise-backend': 40,
+        'omi-web-app': 1371,
+        'frontend': 947,
+        'omi-admin-dashboard': 1180,
+        'omi-affiliate-dashboard': 676,
+        'plugins': 15,
+        'omi-web': 0,
+        'omi-support-api': 4,
+        'omi-carrier-service': 274,
     }
+    assert limits == {service: max(1, (peak * 105 + 99) // 100) for service, peak in maxima.items()}
     for service, limit in limits.items():
         label = (('service_name', service),)
 
@@ -395,3 +404,16 @@ def test_service_not_found_surge():
         assert not any(fires(sum(normal[i - 5 : i])) for i in range(5, len(normal) + 1))
         burst = [2000] * 5
         assert next(i + 2 for i in range(1, 6) if fires(sum(burst[:i]))) <= 5
+
+
+def test_service_not_found_surge_no_data_stays_ok():
+    alert = b.rules()['omi-service-not-found-surge']
+    assert alert['noDataState'] == 'OK'
+    empty = b.evaluate(alert, {'A': {}})
+    assert empty == {}
+    samples = [(t, empty) for t in range(0, 600, 60)]
+    assert b.episodes(alert, samples, 0, 540, 60)['episodes'] == 0
+
+    # Missing services must not inherit another service's firing state.
+    label = (('service_name', 'plugins'),)
+    assert b.evaluate(alert, {'A': {label: [1]}}) == {label: 1}
