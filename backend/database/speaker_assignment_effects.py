@@ -92,8 +92,8 @@ def persist_assignment_effects(
 ) -> tuple[list[str], list[Mapping[str, Any]]]:
     """Return the removed sample paths and the relabeled previous segments."""
     # Read before writes; fence profiles and evidence atomically with the label.
-    relabeled = [
-        s
+    selected_indices = [
+        i
         for i, s in enumerate(before)
         if segments[i]['id'] in resolved
         and not (
@@ -103,6 +103,7 @@ def persist_assignment_effects(
             and s.get('is_user') == segments[i].get('is_user')
         )
     ]
+    relabeled = [before[i] for i in selected_indices]
     rejected_person_id = (rejection or {}).get('person_id')
     source = user_ref.collection('conversations').document(conversation_id).get(transaction=transaction).to_dict() or {}
     user_doc = user_ref.get(transaction=transaction).to_dict() or {}
@@ -222,7 +223,11 @@ def persist_assignment_effects(
     for pid, update in updates.items():
         transaction.update(people[pid][0], update)
         bump_people_generation(transaction, people[pid][0])
-    return removed, relabeled
+    # Legacy ids are assigned on the full transcript, before filtering. Pair the
+    # observation with the committed id without changing evidence or stored input.
+    return removed, [
+        before[i] if before[i].get('id') else {**before[i], 'id': segments[i]['id']} for i in selected_indices
+    ]
 
 
 def owner_confirmation_updates(
@@ -261,8 +266,8 @@ def record_assignment_commit(uid, result, logger):
     if not resolved:
         return
     observations = (
-        lambda: committed_edit(uid, before, current['transcript_segments']),
         lambda: invalidate_people_stats_cache(uid),
+        lambda: committed_edit(uid, before, current['transcript_segments']),
         lambda: record_speaker_review(uid, current['id'], before, current['transcript_segments']),
         lambda: learning_jobs.record_speaker_learning_job_events(current.pop(learning_jobs.JOB_EVENTS_KEY, ())),
     )

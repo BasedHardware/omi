@@ -124,3 +124,31 @@ def test_sync_request_survives_observer_reset_failure(counter, monkeypatch):
     request_for(lambda: change({}, dict(is_user=True)), {'x-app-platform': 'web'})
     context.reset.assert_called_once()
     counter.assert_not_called()
+
+
+@pytest.mark.parametrize('version', ['v1', 'v2'])
+def test_review_answer_observes_committed_speaker_edit(counter, monkeypatch, version):
+    from routers import review as routes
+    from database import speaker_assignment_effects, people_stats_cache
+
+    monkeypatch.setenv('REVIEW_SURFACE_MODE', 'on')
+    monkeypatch.setattr(people_stats_cache, 'invalidate_people_stats_cache', lambda uid: None)
+
+    def answer_item(uid, item_id, answer, *, schedule):
+        assert answer.speaker.is_me
+        current = {'id': 'c', 'transcript_segments': [{'id': 's', 'is_user': True}]}
+        speaker_assignment_effects.record_assignment_commit(uid, (current, ['s'], [], [{'id': 's'}]), None)
+        return {'item_id': item_id, 'applied': True, 'remaining_today': 0}
+
+    monkeypatch.setattr(routes.review, 'answer_item', answer_item)
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.WriteUser.dependency] = lambda: 'u'
+    with TestClient(app) as client:
+        response = client.post(
+            f'/{version}/review/items/speaker:toy/answer',
+            headers={'x-app-platform': 'ios'},
+            json={'speaker': {'is_me': True}},
+        )
+    assert response.status_code == 200
+    counter.assert_called_once_with('unknown', 'owner', 'unknown', 'phone', 'on')
