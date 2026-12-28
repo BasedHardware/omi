@@ -949,6 +949,15 @@ purges 60 s, transcript parts 45 s, memory 75 s and planned backfills 30 s. This
 45 s for request overhead. A phase timeout stops further dispatch from that phase.
 An in-flight executor call can still finish under its own RPC deadline.
 
+For stale owners, each run first considers pending recordings aged 10 minutes through
+3 hours, then older recordings through 7 days, oldest first within each window.
+The [two windows](../listen_pusher_pipeline/changes/2026-12-28-v3-sweep-windows.md)
+share 256 distinct owner attempts. The recent pass takes up to 192 and the older pass
+can use all remaining attempts. Older than 7 days, rows stay pending without a wake
+from this scan. Check the latest `event=v3_sweep phase=stale_owners outside_window`
+log and `omi_conversations_v3_sweep_outside_window` gauge for the count. A rising
+count warrants investigating why owners remain blocked.
+
 The full sweep also has a transcript parts phase, so `conversations-v3-parts-sweep` stays paused while
 multipart writes are off for every account. Enable it for the first account that gets them, and only when backend-sync serves
 `POST /v1/conversations-v3/sweep-transcript-parts`, reclamation is on and you need
@@ -958,10 +967,11 @@ leaving the full sweep enabled.
 
 Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive runs.
 
-- `finished` counts a phase that returned. `deferred` also increments when stale work
-  reaches 210 s and saves a cursor. The next run resumes after that row, including
-  timestamp ties. A completed scan clears the cursor. If the cursor expires after an
-  hour or Redis cannot read it, discovery starts at the head. Check Redis and queue
+- `finished` counts a phase that returned. `deferred` increments for each window that
+  saves a cursor at its owner limit or the shared 210 s deadline. The next run resumes
+  after that row, including timestamp ties. A completed window clears its cursor.
+  If a cursor expires after an hour or Redis cannot read it, that window starts at
+  its oldest eligible marker. Check Redis and queue
   latency if deferrals persist alongside increasing pending age.
 - `failed` counts a failed wake, unreadable row, scan, cursor write or phase timeout.
   `stopped` records three consecutive failed wakes. Later phases still run and

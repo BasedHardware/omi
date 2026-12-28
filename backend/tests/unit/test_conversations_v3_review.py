@@ -3,6 +3,7 @@
 from database import conversations_v3_leases as leases
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from copy import deepcopy
 from unittest.mock import AsyncMock, Mock
 
@@ -525,6 +526,9 @@ class MemoryQuery:
     def start_after(self, snapshot):
         return self.copy(after=snapshot.reference.path)
 
+    def count(self):
+        return SimpleNamespace(get=lambda **_: [[SimpleNamespace(value=len(list(self.stream())))]])
+
     def stream(self, **_options):  # retry/timeout options change nothing in memory
         self.calls.append((self.filters, self.cap, self.after))
         result = []
@@ -612,16 +616,13 @@ def test_backlog_over_128_advances_pages_and_extends_prior_window(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_sweeper_filters_age_in_query_and_cursors_past_1000(monkeypatch):
+    monkeypatch.setattr(service.recovery_sweep, 'STALE_OWNER_LIMIT', 1100)
+    since = datetime.now(timezone.utc) - timedelta(days=2)
     rows = {
         '/users/young/conversations/' + str(i): source(str(i), v3_pending_since=datetime.now(timezone.utc))
         for i in range(1000)
     }
-    rows.update(
-        {
-            '/users/old' + str(i) + '/conversations/r': source(v3_pending_since=AT - timedelta(days=2))
-            for i in range(1001)
-        }
-    )
+    rows.update({'/users/old' + str(i) + '/conversations/r': source(v3_pending_since=since) for i in range(1001)})
     client = MemoryQuery(rows)
 
     async def blocking(pool, fn, *args, **kwargs):
@@ -633,8 +634,8 @@ async def test_sweeper_filters_age_in_query_and_cursors_past_1000(monkeypatch):
     monkeypatch.setattr(service, 'enqueue', lambda uid, **_: enqueued.append(uid))
     assert await service.sweep() == 1001
     assert 'young' not in enqueued
-    pending = [call for call in client.calls if any(f[0] == 'v3_pending_since' for f in call[0])]
-    assert len(pending) == 2 and pending[1][2] is not None
+    pending = [call for call in client.calls if call[1] and any(f[0] == 'v3_pending_since' for f in call[0])]
+    assert len(pending) == 3 and pending[2][2] is not None
 
 
 @pytest.mark.parametrize('surface', ['mcp_list', 'developer_list', 'mcp_by_id', 'entity_page'])

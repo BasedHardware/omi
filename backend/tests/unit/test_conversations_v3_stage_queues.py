@@ -618,6 +618,9 @@ class SweepQuery(StrictFirestore):
 
     limit = select = start_after = order_by
 
+    def count(self):
+        return SimpleNamespace(get=lambda **_: [[SimpleNamespace(value=0)]])
+
     def stream(self):
         return list(self.query_rows.get(self.field, ()))
 

@@ -1,6 +1,7 @@
 """One failed owner, row or phase of the recovery sweep must not keep the rest from running."""
 
 import asyncio
+import operator
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -24,6 +25,8 @@ class Scans:
         self.rows = {'v3_pending': [], 'v3_process_pending': [], 'v3_audio_purge_pending': []}
         self.broken = set()
         self.stale_pages = 0
+        self.stale_reads = 0
+        self.counts = []
 
     def document(self, path):
         return SimpleNamespace(path=path)
@@ -42,9 +45,12 @@ class Scan:
         self.scans, self.field = scans, None
         self.after = None
         self.fields = None
+        self.bounds = []
 
     def where(self, *, filter):
         self.field = self.field or filter.field_path
+        if filter.field_path == 'v3_pending_since':
+            self.bounds.append((filter.op_string, filter.value))
         return self
 
     def order_by(self, *_args):
@@ -62,6 +68,25 @@ class Scan:
         self.after = cursor if isinstance(cursor, list) else [cursor.to_dict()['v3_pending_since'], cursor.reference]
         return self
 
+    def pending(self):
+        match = {'>=': operator.ge, '<=': operator.le, '<': operator.lt}
+        rows = [
+            doc
+            for doc in self.scans.rows['v3_pending']
+            if all(match[op](doc.to_dict()['v3_pending_since'], value) for op, value in self.bounds)
+        ]
+        return sorted(rows, key=lambda doc: (doc.to_dict()['v3_pending_since'], doc.reference.path))
+
+    def count(self):
+        assert self.field == 'v3_pending' and self.fields is None
+
+        def get(*, timeout, retry):
+            assert timeout == 5 and retry is None
+            self.scans.counts.append(self.bounds)
+            return [[SimpleNamespace(value=len(self.pending()))]]
+
+        return SimpleNamespace(get=get)
+
     def stream(self):
         if self.field in self.scans.broken:
             raise RuntimeError('synthetic scan error')
@@ -69,9 +94,11 @@ class Scan:
         if self.field == 'v3_pending':
             self.scans.stale_pages += 1
             assert self.fields == ['v3_pending_since']
+            rows = self.pending()
             if self.after:
                 since, ref = self.after
                 rows = [r for r in rows if (r.to_dict()['v3_pending_since'], r.reference.path) > (since, ref.path)]
+            self.scans.stale_reads += len(rows[: self.cap])
         return rows[: self.cap]
 
 
@@ -401,6 +428,8 @@ async def test_defer_between_wakes_resumes_tied_timestamps_and_wraps(sweep, monk
 
 @pytest.mark.asyncio
 async def test_stale_pages_wake_once_and_hold_only_quarantined_rows(sweep, monkeypatch):
+    monkeypatch.setattr(recovery_sweep, 'RECENT_OWNER_LIMIT', 1100)
+    monkeypatch.setattr(recovery_sweep, 'STALE_OWNER_LIMIT', 1200)
     held = Mock(side_effect=lambda uid: {'held'} if uid == 'a' else set())
     monkeypatch.setattr(service, 'size_quarantine_filters', lambda: True)
     monkeypatch.setattr(store, 'size_quarantined', held)
@@ -410,7 +439,7 @@ async def test_stale_pages_wake_once_and_hold_only_quarantined_rows(sweep, monke
     sweep.scans.add('v3_pending', 'a', 'r', v3_pending_since=STALE + timedelta(seconds=1))
     sweep.scans.add('v3_pending', 'b', 'r', v3_pending_since=STALE + timedelta(seconds=1))
     assert (await post_sweep()).json()['enqueued'] == 2
-    assert sweep.scans.stale_pages == 2
+    assert sweep.scans.stale_pages == 3  # Two recent pages and the older window.
     assert sweep.attempts == ['b', 'a']
     assert held.call_count == 2
 
@@ -426,6 +455,9 @@ async def test_stalled_planned_backfill_cannot_run_out_the_scheduler_deadline(sw
 
 @pytest.mark.asyncio
 async def test_slow_last_wake_of_page_defers_before_starting_another_scan(sweep, monkeypatch):
+    # Isolate the deadline from the per-run wake cap.
+    monkeypatch.setattr(recovery_sweep, 'RECENT_OWNER_LIMIT', 1100)
+    monkeypatch.setattr(recovery_sweep, 'STALE_OWNER_LIMIT', 1200)
     for i in range(1001):
         sweep.scans.add('v3_pending', f'u{i:04}', 'r')
     clock = SimpleNamespace(seconds=0)
@@ -442,7 +474,7 @@ async def test_slow_last_wake_of_page_defers_before_starting_another_scan(sweep,
     assert sweep.scans.stale_pages == 1
     assert (await post_sweep()).json()['enqueued'] == 1
     assert sweep.woken[-1] == 'u1000'
-    assert sweep.scans.stale_pages == 2
+    assert sweep.scans.stale_pages == 3  # Two recent pages and the older window.
 
 
 @pytest.mark.asyncio
@@ -460,3 +492,138 @@ async def test_losing_cursor_repeats_work_without_dropping_markers(sweep, monkey
     monkeypatch.setattr(recovery_sweep, 'STALE_WORK_SECONDS', 210)
     assert (await post_sweep()).status_code == 200
     assert sweep.woken == ['a', 'a', 'b']
+
+
+NOW = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
+
+
+async def scan(sweep, now=NOW):
+    sweep.attempts.clear()
+    users = set()
+    failures = await service._sweep_stale_owners(sweep.scans, now, users)
+    assert users == set(sweep.attempts) - sweep.fails
+    return failures
+
+
+@pytest.mark.asyncio
+async def test_old_pile_is_only_counted_and_each_boundary_belongs_to_one_window(sweep, caplog):
+    oldest = NOW - timedelta(days=7)
+    recent = NOW - timedelta(hours=3)
+    cutoff = NOW - timedelta(minutes=10)
+    tick = timedelta(microseconds=1)
+    for i in range(1001):
+        sweep.scans.add('v3_pending', f'expired{i}', 'r', v3_pending_since=oldest - tick)
+    for uid, since in (
+        ('young', cutoff + tick),
+        ('due', cutoff),
+        ('middle', recent + tick),
+        ('priority', recent),
+        ('older', recent - tick),
+        ('week', oldest),
+        ('priority', oldest),
+    ):
+        sweep.scans.add('v3_pending', uid, since.isoformat(), v3_pending_since=since)
+
+    with caplog.at_level('INFO'):
+        assert await scan(sweep) == 0
+    assert sweep.attempts == ['priority', 'middle', 'due', 'week', 'older']
+    assert sweep.scans.stale_pages == 2
+    assert sweep.scans.stale_reads == 6
+    assert sweep.scans.counts == [[('<', oldest)]]
+    assert metrics.SWEEP_OUTSIDE_WINDOW._value.get() == 1001
+    assert caplog.messages.count('event=v3_sweep phase=stale_owners outside_window=1001') == 1
+
+
+@pytest.mark.asyncio
+async def test_new_owners_always_go_first_and_unused_capacity_resumes_the_older_pass(sweep):
+    limit = recovery_sweep.STALE_OWNER_LIMIT
+    older = [f'old{i:04}' for i in range(limit + 4)]
+    for uid in older:
+        sweep.scans.add('v3_pending', uid, 'r', v3_pending_since=NOW - timedelta(days=2))
+    for uid in ('a', 'b', 'c'):
+        sweep.scans.add('v3_pending', uid, 'r', v3_pending_since=NOW - timedelta(hours=1))
+    assert await scan(sweep) == 0
+    assert sweep.attempts == ['a', 'b', 'c', *older[: limit - 3]]
+    assert sweep.scans.stale_reads == limit
+    assert set(sweep.cache) == {recovery_sweep.STALE_CURSOR_KEY}
+
+    # All previous markers still exist. A new arrival is eligible on the next tick, but a
+    # marker that just aged out of the recent window waits for the older pass to wrap.
+    sweep.scans.add('v3_pending', 'arrived', 'r', v3_pending_since=NOW)
+    sweep.scans.add('v3_pending', 'crossed', 'r', v3_pending_since=NOW - timedelta(hours=2, minutes=45))
+    assert await scan(sweep, NOW + timedelta(minutes=30)) == 0
+    assert sweep.attempts == ['a', 'b', 'c', 'arrived', *older[limit - 3 :]]
+    assert not sweep.cache
+
+
+@pytest.mark.asyncio
+async def test_recent_cap_leaves_older_capacity_and_both_cursors_advance(sweep):
+    share = recovery_sweep.RECENT_OWNER_LIMIT
+    rest = recovery_sweep.STALE_OWNER_LIMIT - share
+    recent = [f'n{i:04}' for i in range(share + 2)]
+    older = [f'o{i:04}' for i in range(rest + 2)]
+    for uid in recent:
+        sweep.scans.add('v3_pending', uid, 'r', v3_pending_since=NOW - timedelta(hours=1))
+    for uid in older:
+        sweep.scans.add('v3_pending', uid, 'r', v3_pending_since=NOW - timedelta(days=1))
+    assert await scan(sweep) == 0
+    assert sweep.attempts == recent[:share] + older[:rest]
+    assert set(sweep.cache) == {recovery_sweep.RECENT_CURSOR_KEY, recovery_sweep.STALE_CURSOR_KEY}
+    sweep.scans.add('v3_pending', 'new', 'r', v3_pending_since=NOW)
+    assert await scan(sweep, NOW + timedelta(minutes=30)) == 0
+    assert sweep.attempts == recent[share:] + ['new'] + older[rest:]
+    assert not sweep.cache
+
+
+@pytest.mark.asyncio
+async def test_old_cursor_cannot_wake_a_marker_that_aged_out_and_loss_repeats_the_head(sweep, monkeypatch):
+    monkeypatch.setattr(recovery_sweep, 'STALE_OWNER_LIMIT', 2)
+    for uid in ('a', 'b', 'c'):
+        sweep.scans.add('v3_pending', uid, 'r', v3_pending_since=NOW - timedelta(days=7))
+    for uid in ('d', 'e', 'f'):
+        sweep.scans.add('v3_pending', uid, 'r', v3_pending_since=NOW - timedelta(days=1))
+    await scan(sweep)
+    assert sweep.attempts == ['a', 'b']
+    await scan(sweep, NOW + timedelta(minutes=30))
+    assert sweep.attempts == ['d', 'e']
+    assert metrics.SWEEP_OUTSIDE_WINDOW._value.get() == 3
+    sweep.cache.clear()
+    await scan(sweep, NOW + timedelta(hours=1))
+    assert sweep.attempts == ['d', 'e']
+    await scan(sweep, NOW + timedelta(minutes=90))
+    assert sweep.attempts == ['f']
+
+
+@pytest.mark.asyncio
+async def test_time_stop_advances_past_a_held_row_and_does_not_start_another_window(sweep, monkeypatch):
+    clock = SimpleNamespace(seconds=0)
+    monkeypatch.setattr(service, 'time', SimpleNamespace(monotonic=lambda: clock.seconds))
+    monkeypatch.setattr(service, 'size_quarantine_filters', lambda: True)
+
+    def held(uid):
+        if uid == 'a':
+            clock.seconds += recovery_sweep.STALE_WORK_SECONDS
+            return {'r'}
+        return set()
+
+    monkeypatch.setattr(store, 'size_quarantined', held)
+    for uid in ('a', 'b'):
+        sweep.scans.add('v3_pending', uid, 'r', v3_pending_since=NOW - timedelta(hours=1))
+    sweep.scans.add('v3_pending', 'older', 'r', v3_pending_since=NOW - timedelta(days=1))
+    await scan(sweep)
+    assert not sweep.attempts and sweep.scans.stale_pages == 1
+    assert len(sweep.scans.counts) == 1
+    await scan(sweep)
+    assert sweep.attempts == ['b', 'older']
+
+
+@pytest.mark.asyncio
+async def test_failure_limit_spans_both_windows_and_counts_once(sweep):
+    for uid in ('a', 'b'):
+        sweep.scans.add('v3_pending', uid, 'r', v3_pending_since=NOW - timedelta(hours=1))
+    for uid in ('a', 'c', 'd'):
+        sweep.scans.add('v3_pending', uid, 'old', v3_pending_since=NOW - timedelta(days=1))
+    sweep.fails.update(('a', 'b', 'c'))
+    assert await scan(sweep) == 3
+    assert sweep.attempts == ['a', 'b', 'c']
+    assert len(sweep.scans.counts) == 1

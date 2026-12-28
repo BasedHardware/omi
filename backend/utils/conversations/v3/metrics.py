@@ -152,6 +152,10 @@ QUARANTINED_PENDING = Counter(
     'omi_conversations_v3_quarantined_pending_total',
     'Stale pending recordings set aside at each sweep, including owners with other runnable work',
 )
+SWEEP_OUTSIDE_WINDOW = Gauge(
+    'omi_conversations_v3_sweep_outside_window',
+    'Pending recordings older than the recovery sweep window at the last count',
+)
 SWEEP_STEPS = Counter(
     'omi_conversations_v3_sweep_steps_total',
     'Recovery sweep phases: finished when a phase returned, failed per owner, row or phase that raised, '
