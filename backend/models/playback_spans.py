@@ -9,7 +9,7 @@ playback fingerprints always see the original list. Never infer times from the g
 import base64
 import math
 import struct
-from typing import Any, Mapping
+from typing import Any, Mapping, cast
 import zlib
 
 PREFIX = 'z1:'
@@ -17,11 +17,11 @@ PAIR = struct.Struct('!dd')
 MAX_PAIRS = 10_000  # Same per-file bound as playback.Timestamps.
 
 
-def unpack_audio_file(file: Mapping[str, Any]) -> Mapping[str, Any]:
+def unpack_audio_file(file: Mapping[str, Any]) -> dict[str, Any]:
     """Return a logical file without expanding the stored row or the aliases copied into cards."""
     encoded = file.get('chunk_spans')
     if not isinstance(encoded, str):
-        return file
+        return cast(dict[str, Any], file)  # Firestore gives dicts; an unpacked file is the same object.
     keys = file.get('chunk_timestamps')
     if not encoded.startswith(PREFIX) or not isinstance(keys, list) or not 0 < len(keys) <= MAX_PAIRS:
         raise ValueError('invalid packed audio spans')
