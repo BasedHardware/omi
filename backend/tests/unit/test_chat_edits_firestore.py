@@ -9,6 +9,7 @@ import pytest
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 from database import chat_edits
+from database.home_feed_fields import COMMIT_STAMPED_FIELDS
 from config.policy import FirstSummaryPolicy
 from utils.conversations.summary_delivery import refusal
 from database.messaging import MessagingStore
@@ -78,7 +79,11 @@ def test_exact_restore_including_missing_fields_and_timestamps(store, kind, coll
         chat_edits.restore('owner', kind, 'target', expected, prior, firestore_client=store.db)
     ref.set(after)
     chat_edits.restore('owner', kind, 'target', expected, prior, firestore_client=store.db)
-    assert ref.get().to_dict() == before
+    restored = ref.get().to_dict()
+    # Every conversation write is stamped for Home at the Commit; the undo gives back the rest exactly.
+    stamps = {key: restored.pop(key) for key in COMMIT_STAMPED_FIELDS & restored.keys()}
+    assert restored == before
+    assert bool(stamps) == (kind == 'conversation')
 
 
 def test_undo_leaves_a_hidden_recording_alone(store):
