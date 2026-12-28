@@ -39,7 +39,7 @@ class RequestConsent(NamedTuple):
 
     lead_chosen: bool
     agreed: List[str]
-    # The person chose Omi itself for the button, so a yes counts for one request only.
+    # The person chose Omi itself for the button.
     chose_omi: bool
 
 
@@ -103,12 +103,18 @@ def _request_consent(row: Dict[str, Any]) -> RequestConsent:
     return RequestConsent(has_lead and chosen is True, row.get('agent_requests_agreed') or [], chose_omi)
 
 
-def agree_to_requests(uid: str, agent_id: str, *, firestore_client: Any = None) -> None:
-    """Remember the person's yes for this agent, unless they chose Omi itself for the button."""
+def agree_to_requests(uid: str, agent_id: str, *, takes_button: bool = False, firestore_client: Any = None) -> None:
+    """Remember the person's yes for this agent.
+
+    ``takes_button``: the card said that the agent gets the button instead of Omi, so the yes chooses it. When they
+    chose Omi after a card that did not say so, the yes counts for its one request only.
+    """
 
     def agree(row: Dict[str, Any]) -> Dict[str, Any]:
         consent = _request_consent(row)
-        if consent.chose_omi or consent.agreed[:1] == [agent_id]:
+        if consent.chose_omi:
+            return {'lead_agent_key_id': agent_id, 'lead_agent_chosen': True} if takes_button else {}
+        if consent.agreed[:1] == [agent_id]:
             return {}
         return {'agent_requests_agreed': [agent_id, *(other for other in consent.agreed if other != agent_id)]}
 

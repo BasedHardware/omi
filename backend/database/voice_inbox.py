@@ -108,12 +108,20 @@ def leave_for_next_agent(uid: str, message_id: str, *, is_follow_up: bool, fires
 
 
 def ask_before_sending(
-    uid: str, message_id: str, key_id: str, *, is_follow_up: bool, firestore_client: Any = None
+    uid: str, message_id: str, key_id: str, *, is_follow_up: bool, takes_button: bool, firestore_client: Any = None
 ) -> None:
-    """Remember which agent the person was asked about. Raises NotFound when the message was deleted."""
+    """Remember what the person was asked. Raises NotFound when the message was deleted.
+
+    ``takes_button``: the card says that a yes also gives this agent the pendant button.
+    """
     _messages(uid, firestore_client).document(message_id).update(
-        {'asked_about_agent': key_id, 'routed_as_follow_up': is_follow_up}
+        {'asked_about_agent': key_id, 'asked_to_give_button': takes_button, 'routed_as_follow_up': is_follow_up}
     )
+
+
+def asked_to_give_button(uid: str, message_id: str, *, firestore_client: Any = None) -> bool:
+    snapshot = _messages(uid, firestore_client).document(message_id).get(['asked_to_give_button'])
+    return snapshot.exists and (snapshot.to_dict() or {}).get('asked_to_give_button') is True
 
 
 def decline(uid: str, message_id: str, *, firestore_client: Any = None) -> bool:

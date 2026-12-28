@@ -417,7 +417,7 @@ def test_omi_asks_once_and_remembers_the_yes(db, agents, answer):
             'agentName': 'Claude',
             'task': 'Text Anna that I am late',
             'earlierMessages': False,
-            'asksOnce': True,
+            'takesButton': False,
         }
     ]
     assert not agents.got and 'routed_to_agent_key_id' not in _row(db)
@@ -441,14 +441,39 @@ def test_a_no_sends_nothing_and_the_next_request_is_asked_about_again(db, agents
     assert not agents.got
 
 
-def test_whoever_chose_omi_for_the_button_is_asked_every_time(db, agents, answer):
+def test_a_yes_gives_the_agent_the_button_that_omi_had(db, api, agents, answer):
     _connect_claude()
-    lead_agent_db.set_lead_agent_key_id(UID, None)
-    for number, message_id in enumerate(('m1', 'm2')):
+    choose = lambda key_id: api.put('/v1/users/lead-agent', json={'key_id': key_id}).status_code
+    for message_id in ('m1', 'm3'):
+        assert choose(None) == 200
+        assert lead_agent_db.read_request_consent(UID).agreed == []  # Choosing Omi ends every yes.
         [block] = _ask(db, message_id)[1].blocks
-        assert (block['type'], block['asksOnce']) == ('askAgent', False)
-        assert len(agents.got) == number
+        assert (block['type'], block['takesButton']) == ('askAgent', True)
+        assert lead_agent_db.stored_lead_agent_id(UID) is None
         assert answer(True, message_id=message_id).json()['delivery_status'] == 'delivered'
+        assert api.get('/v1/users/lead-agent').json()['lead_agent_key_id'] == CLAUDE
+    assert _ask(db, 'm4')[1].blocks[0]['type'] == 'agentHandoff'
+
+
+def test_a_no_leaves_the_button_with_omi(db, agents, answer):
+    _connect_claude(agreed=False)
+    lead_agent_db.set_lead_agent_key_id(UID, None)
+    _ask(db)
+    assert answer(False).status_code == 200
+    assert lead_agent_db.read_request_consent(UID) == (False, [], True)
+
+
+@pytest.mark.parametrize('before, after', [(CHATGPT, None), (None, CHATGPT)])
+def test_a_yes_changes_the_button_only_as_the_card_said(db, agents, answer, before, after):
+    _connect_claude(agreed=False)
+    _connect_chatgpt(agreed=False)
+    lead_agent_db.set_lead_agent_key_id(UID, before, chosen=before is None)
+    message = _say(db, 'm1', 'Text Anna')
+    claude = agent_handoff.resolve_agent_by_id(UID, CLAUDE)
+    assert agent_handoff._ask_about(UID, message, claude, False)['takesButton'] is (before is None)
+    lead_agent_db.set_lead_agent_key_id(UID, after)
+    assert answer(True).json()['delivery_status'] == 'delivered'
+    assert lead_agent_db.stored_lead_agent_id(UID) == after
 
 
 def test_a_yes_counts_only_for_the_question_that_was_asked(db, agents, answer):
@@ -493,7 +518,8 @@ def test_a_yes_that_comes_late_is_not_remembered(db, agents):
 
 def test_a_yes_for_an_agent_disconnected_meanwhile_is_not_remembered(db):
     _connect_claude()
-    agent_handoff._remember_yes(UID, CHATGPT)
+    _say(db, 'm1', 'Text Anna')
+    agent_handoff._remember_yes(UID, 'm1', CHATGPT)
     assert lead_agent_db.read_request_consent(UID).agreed == [CLAUDE]
 
 
@@ -577,7 +603,7 @@ def test_connecting_an_agent_brings_the_question_and_sends_nothing(db, agents, c
     assert retry().status_code == 409
     asyncio.run(connected())
     block = {'id': 'ask_m1', 'messageId': 'm1', 'agentId': CLAUDE, 'agentName': 'Claude', 'type': 'askAgent'}
-    block |= {'task': 'Text Anna that I am late', 'earlierMessages': False, 'asksOnce': True}
+    block |= {'task': 'Text Anna that I am late', 'earlierMessages': False, 'takesButton': False}
     assert _questions(db) == [('Send this to Claude?', block)]
     assert not agents.got
 

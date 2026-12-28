@@ -163,8 +163,11 @@ def _ask_about(uid: str, message: Message, agent: LeadAgent, is_follow_up: bool)
 
     The card itself says what a yes means, because Omi's model may word the question above it freely.
     """
+    takes_button = lead_agent_db.read_request_consent(uid).chose_omi
     try:
-        voice_inbox_db.ask_before_sending(uid, message.id, agent.key_id, is_follow_up=is_follow_up)
+        voice_inbox_db.ask_before_sending(
+            uid, message.id, agent.key_id, is_follow_up=is_follow_up, takes_button=takes_button
+        )
     except NotFound:
         return None
     _OUTCOMES['asked'].inc()
@@ -176,7 +179,7 @@ def _ask_about(uid: str, message: Message, agent: LeadAgent, is_follow_up: bool)
         'agentName': agent.name,
         'task': message.text[:TASK_LENGTH],
         'earlierMessages': is_follow_up,
-        'asksOnce': not lead_agent_db.read_request_consent(uid).chose_omi,
+        'takesButton': takes_button,
     }
 
 
@@ -389,9 +392,10 @@ async def retry_handoff(uid: str, message_id: str) -> Optional[Tuple[LeadAgent, 
     return await _send(uid, *claimed) if claimed else None
 
 
-def _remember_yes(uid: str, agent_id: str) -> None:
+def _remember_yes(uid: str, message_id: str, agent_id: str) -> None:
     try:
-        lead_agent_db.agree_to_requests(uid, agent_id)
+        takes_button = voice_inbox_db.asked_to_give_button(uid, message_id)
+        lead_agent_db.agree_to_requests(uid, agent_id, takes_button=takes_button)
         if resolve_agent_by_id(uid, agent_id) is None:  # Disconnected just now, and that ends every yes.
             lead_agent_db.withdraw_request_consent(uid, agent_id)
     except Exception as e:  # The person wants this one sent. Omi asks again next time.
@@ -404,7 +408,7 @@ async def send_after_yes(uid: str, message_id: str, agent_id: str) -> Optional[T
     claimed = await _claim(uid, message_id, agent, said_yes=True)
     if claimed is None:
         return None
-    await run_blocking(db_executor, _remember_yes, uid, agent_id)
+    await run_blocking(db_executor, _remember_yes, uid, message_id, agent_id)
     return await _send(uid, *claimed)
 
 
