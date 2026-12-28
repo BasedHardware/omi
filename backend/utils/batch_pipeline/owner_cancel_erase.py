@@ -20,9 +20,9 @@ from database.batch_pipeline_shadow_hook import mirror_refresh
 from database.batch_pipeline_source_reuse import TABLE as SOURCE_REUSE_TABLE, receipt_id
 from database.batch_pipeline_staging import artifact_id
 from database.sync_ledger import LEDGER_RETENTION_DAYS
-from utils.batch_pipeline.owner_cancel import JOB_PREFIX, is_owner_cancelled
+from utils.batch_pipeline.owner_cancel import JOB_PREFIX, OriginalsUnproven, is_owner_cancelled
 from utils.batch_pipeline.retention import delete_batch_object
-from utils.other.storage import delete_unlinked_upload_archives
+from utils.other.storage import ArchiveOwnershipUnresolved, delete_unlinked_upload_archives
 
 
 class UnitNotFenced(RuntimeError):
@@ -152,4 +152,7 @@ class FirestoreEraser:
     def erase_archives(self, uid: str, job_id: str, paths: tuple[str, ...] = (), keep: tuple[str, ...] = ()) -> None:
         # Older receipts only have the router's job id. New receipts also record
         # the exact objects returned by create-only archive writes, including reused ones.
-        self.delete_archives(uid, job_id.removeprefix(JOB_PREFIX), paths, **({'keep': keep} if keep else {}))
+        try:
+            self.delete_archives(uid, job_id.removeprefix(JOB_PREFIX), paths, **({'keep': keep} if keep else {}))
+        except ArchiveOwnershipUnresolved as error:
+            raise OriginalsUnproven('others of the owner may belong to the upload') from error

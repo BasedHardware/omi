@@ -15,16 +15,20 @@ conversation are stopped and erased, and the owner is told that the request was 
 - **Answers.** `cancelled` when no text of the upload is in a conversation, also while a piece still runs: none will be.
   `erasure` is `pending` until the server copy is gone, and the phone asks again later. After `cancelled` the phone
   sends the upload's other recordings again, and the same file gets the same private-cloud original. So an upload with
-  several originals answers 409 `sync_job_processing` until they are erased, also under a legal hold, and so does a
-  legacy upload. If some text is in a conversation: 409 `sync_job_processing` while a piece runs or erasure is unfinished, then `already_processed` with the
-  conversation ids; a completed upload answers it at once and is not changed. A piece that waits for the text of an
-  identical file, or that ended and has no receipt, counts as text in a conversation. 409 `sync_job_not_cancellable` for
-  coalesced uploads and live handoffs, and 409 `sync_job_processing` for `bp_go_` handles, so the phone keeps the
-  request; nothing is recorded in either case. Text in a conversation is not changed by this route.
+  several originals answers 409 `sync_job_processing` until they are erased, and so does a legacy upload with several
+  originals or without a list of them. If some text is in a conversation: 409 `sync_job_processing` while a piece runs
+  or erasure is unfinished, then `already_processed` with the conversation ids; a completed upload answers it at once
+  and is not changed. A piece that waits for the text of an identical file, or that ended and has no receipt, counts as
+  text in a conversation. 409 `sync_job_not_cancellable` for coalesced uploads and live handoffs, and 409
+  `sync_job_processing` for `bp_go_` handles, so the phone keeps the request; nothing is recorded in either case. Text
+  in a conversation is not changed by this route.
+- **409 has no time limit.** It lasts as long as its reason: a legal hold, a recovery that was prepared and never runs,
+  a piece that waits for an identical file, or a `bp_go_` handle.
 - **Stopped, not erased.** Under a legal hold the request is recorded and the pieces are stopped, and the first request
   after the hold erases them. The same goes for an upload with a piece that has ever waited for the monthly allowance
   (`allowance_held_at`): the app cancels such uploads by itself once the phone has transcribed them, and its request
-  looks the same as the owner's. Those pieces and the originals are kept, and nothing publishes them. The first answer is
+  looks the same as the owner's. The first request decides which of the two it is; a piece that begins to wait later is
+  erased like the others. Those pieces and the originals are kept, and nothing publishes them. The first answer is
   `cancelled`, the next one `already_processed` without conversations, so the phone stops asking.
 - **The same file sent again.** A stopped piece neither owns its source file (`projections/source-<key>`) nor waits for
   another owner of it. So another recording of the upload that the phone sends again is transcribed once, whichever of
@@ -34,11 +38,17 @@ conversation are stopped and erased, and the owner is told that the request was 
   If the clock or the length of a published piece is not known, no original is erased. The intake keeps the paths of
   the originals that stay (`raw_capture_paths`), so they can be found from it. When an upload has been partly published
   for a while, its originals are already filed under that conversation; they all stay with it and go when it is deleted.
-- **Other recordings in the same upload.** After `cancelled` the status poll answers `failed` (`owner_cancelled`) and the
-  phone uploads them again. While the answer is 409, the poll answers held `processing` (`batch_unit_held`), so the phone
-  keeps their files. After `already_processed` it answers `failed`, but only if every published piece has a
-  source-reuse key, so its text is recognised and not added twice. Otherwise the answer stays held and the phone keeps
-  the file; its text is not added automatically.
+- **An upload without a list of originals** (older rows). The erasure takes every unlinked original that names the
+  upload. A file that an earlier upload stored first names that one, so nothing proves that none is left while the owner
+  has unlinked originals of other uploads: `erasure` stays `pending` until they are linked. The upload's other
+  recordings do not wait for it. No original names this upload any more (`owner_cancel_unproven` on the intake), so a
+  later erasure cannot take a file that was sent again. If an original of this upload cannot be read, the answer stays
+  409.
+- **Other recordings in the same upload.** After `cancelled` the status poll answers `failed` (`owner_cancelled`) and
+  the phone uploads them again. While the answer is 409, the poll answers held `processing` (`batch_unit_held`), so the
+  phone keeps their files; a legacy handle keeps its own status answer. After `already_processed` it answers `failed`,
+  but only if every published piece has a source-reuse key, so its text is recognised and not added twice. Otherwise the
+  answer stays held and the phone keeps the file; its text is not added automatically.
 - **Pieces stopped by hand.** `token: stopped-dec26` marks pieces that an operator script stopped for the same request.
   The owner's next request takes them over and erases them.
 

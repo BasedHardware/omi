@@ -101,6 +101,7 @@ def held_upload(store, holds=None, **ledger):
         'cap_hold_ids': sorted([*holds, 'h-settled']),
         'pending_cap_hold_ids': sorted(holds),
         'result': {'held_audio': True, 'new_memories': [], 'updated_memories': []},
+        'raw_capture_paths': [],
         **ledger,
     }
 

@@ -24,6 +24,9 @@ none will be: the answer is ``cancelled``, with ``erasure`` pending until a runn
 finished and everything is erased. After ``cancelled`` the phone sends the upload's other
 recordings again, and the same file gets the same original. So an upload with several originals
 answers ``in_progress`` until they are erased, or the erasure would take one that is in use again.
+Some uploads have no list of their originals. Once every original that names such an upload is erased
+the answer is ``cancelled`` too, but ``erasure`` stays pending while the owner has unlinked originals
+that name another upload: one of them could be this upload's.
 
 Text that is already in a conversation is never touched here. The answer is ``in_progress``
 until nothing runs and everything else is erased, then ``already_processed`` with the
@@ -33,8 +36,9 @@ that at once and is not changed.
 Only the fence runs, and nothing is erased, in two cases. Under a legal hold (``erase=False``)
 the next request after the hold finishes the erasure. And when a unit has waited for the
 monthly allowance: the app cancels such uploads by itself once the phone has transcribed them,
-and its request looks the same as the owner's. The next request ends as ``already_processed``,
-because nothing is left to do for it.
+and its request looks the same as the owner's. The first request decides which of the two it is: a
+unit that begins to wait later says nothing about who sent it. The next request ends as
+``already_processed``, because nothing is left to do for it.
 """
 
 from collections import Counter
@@ -60,6 +64,7 @@ GO_PREFIX = 'bp_go_'  # a handle the Go worker issued; such an upload has no int
 REASON_CODE = 'owner_cancelled'
 HELD_REASON_CODE = 'batch_unit_held'  # the phone keeps its file and asks again later
 LEDGER_STATUS = 'owner_cancelled'
+UNPROVEN_FIELD = 'owner_cancel_unproven'  # see ``OriginalsUnproven``
 FENCED_STATE = 'privacy_blocked'
 ALLOWANCE_HELD = 'allowance_held'
 ALLOWANCE_OWNERS = 'allowance_holds'
@@ -121,12 +126,19 @@ class CancelDisabled(RuntimeError):
     """The kill switch is off; the phone keeps its tombstone and retries later."""
 
 
+class OriginalsUnproven(RuntimeError):
+    """All originals that name the upload are erased, but it has no list, and others of its owner name another upload."""
+
+
 class Eraser(Protocol):
     def erase_unit(self, uid: str, segment_id: str) -> None:
         """Erase one fenced unit's objects and rows; a no-op for an absent row. Raises on failure."""
 
     def erase_archives(self, uid: str, job_id: str, paths: tuple[str, ...], keep: tuple[str, ...] = ()) -> None:
-        """Erase the upload's unlinked private-cloud originals except ``keep``. Raises on failure."""
+        """Erase the upload's unlinked private-cloud originals except ``keep``. Raises on failure.
+
+        ``OriginalsUnproven`` when only originals are left that may belong to another upload.
+        """
 
     def settle_siblings(self, uid: str, stopped: tuple[str, ...], published: tuple[str, ...]) -> None:
         """Leave a terminal marker for each stopped unit, then let the published ones close the upload."""
@@ -351,7 +363,7 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
         job, entry = tx.get('jobs', segment_id), tx.get('results', segment_id)
         if job and job.get('owner_id') != uid:
             return _Fenced(CancelResult(Outcome.NOT_CANCELLABLE))
-        maybe_app = maybe_app or job.get('allowance_held_at') is not None
+        maybe_app = maybe_app or (not requested and job.get('allowance_held_at') is not None)
         if span := _span(job):
             spans[segment_id] = span
         if entry.get('projection_state') == 'erased' or not (job or output_ids(entry)):
@@ -374,6 +386,7 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
     # After ``cancelled`` the phone sends the upload's other recordings again, and the same file gets the
     # same original: erase before that answer. Rows without the list of originals may have some.
     several = intake.get('total_files', 0) > 1 and intake.get('raw_capture_paths') != []
+    several = several and intake.get(UNPROVEN_FIELD) is not True
     settle_first = bool(published) or assigned or (several and not maybe_app)
     removed: dict[str, str | None] = {}
     holds: dict[str, int] = {}
@@ -455,6 +468,16 @@ def _mark_hidden(tx, uid: str, job_id: str) -> CancelResult:
     return CancelResult(Outcome.ALREADY_PROCESSED, _live_conversations(tx, uid, ids))
 
 
+def _mark_unproven(tx, uid: str, job_id: str) -> CancelResult:
+    """No original names the upload any more, so its other recordings may be sent again. The erasure stays open."""
+    intake = tx.get('intakes', job_id)
+    if not intake or intake.get('owner_id') != uid or intake.get('owner_cancelled_at') is None:
+        raise RuntimeError('owner cancellation fence missing')
+    intake.pop('owner_cancel_shared', None)
+    tx.put('intakes', job_id, {**intake, UNPROVEN_FIELD: True})
+    return CancelResult(Outcome.CANCELLED, erasure='pending')
+
+
 def _published_answer(tx, intake: dict) -> tuple[tuple[str, ...], bool]:
     """The conversations that hold text of the upload, and whether a sibling recording may be sent again."""
     units = [
@@ -472,6 +495,7 @@ def _mark_erased(tx, uid: str, job_id: str, now: float, kept: tuple[str, ...] | 
     if not intake or intake.get('owner_id') != uid or intake.get('owner_cancelled_at') is None:
         raise RuntimeError('owner cancellation fence missing')
     intake.pop('owner_cancel_spans', None)
+    intake.pop(UNPROVEN_FIELD, None)
     ids, reupload = _published_answer(tx, intake)
     expires = datetime.fromtimestamp(now, timezone.utc) + timedelta(days=LEDGER_RETENTION_DAYS)
     if intake.get('owner_cancel_shared') and ids:
@@ -546,7 +570,11 @@ def cancel_owner_upload(
         if not fenced.running:
             # Without recorded paths nothing says which originals the published units came from.
             if not fenced.published or (result.archive_paths and fenced.kept_archives is not None):
-                eraser.erase_archives(uid, job_id, result.archive_paths, fenced.kept_archives or ())
+                try:
+                    eraser.erase_archives(uid, job_id, result.archive_paths, fenced.kept_archives or ())
+                except OriginalsUnproven:
+                    result = store.run(lambda tx: _mark_unproven(tx, uid, job_id))
+                    raise
             result = store.run(lambda tx: _mark_erased(tx, uid, job_id, now, fenced.kept_archives))
     except Exception as error:  # The fence holds; the owner's next call resumes erasure.
         logger.warning(

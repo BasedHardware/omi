@@ -33,7 +33,7 @@ from database.sync_ledger import (
 )
 from database.sync_cap_holds import PROTOCOL as HOLD_PROTOCOL
 from utils.batch_pipeline.cap_hold_admission import held_content_id
-from utils.batch_pipeline.owner_cancel import CancelResult, Outcome, conversation_ids
+from utils.batch_pipeline.owner_cancel import CancelResult, OriginalsUnproven, Outcome, conversation_ids
 from utils.sync import cap_hold
 from utils.sync.stage import collection_name
 
@@ -60,7 +60,7 @@ class LegacyEraser(Protocol):
         """Erase one fenced hold's objects and row; a no-op when absent. Raises on failure."""
 
     def erase_archives(self, uid: str, job_id: str, paths: tuple[str, ...]) -> None:
-        """Erase the upload's unlinked private-cloud originals. Raises on failure."""
+        """Erase the upload's unlinked private-cloud originals. Raises on failure, as in ``owner_cancel``."""
 
 
 def is_legacy_handle(job_id: str) -> bool:
@@ -75,8 +75,17 @@ def _detached(row: dict, now: float) -> bool:
     return row.get('state') in DETACHED_HOLD_STATES and float(row.get('lease_until') or 0) <= now
 
 
-def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple[CancelResult, tuple[str, ...]]:
+def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple[CancelResult, tuple[str, ...], bool]:
+    """The answer, the holds to erase, and whether the upload may have several originals."""
     ledger = tx.get('ledger', uid, content_id)
+    # A row from before the list was kept says nothing about their number.
+    several = 'raw_capture_paths' not in ledger or len(ledger['raw_capture_paths'] or ()) > 1
+    return *_fence_holds(tx, uid, job_id, content_id, ledger, now), several
+
+
+def _fence_holds(
+    tx: Any, uid: str, job_id: str, content_id: str, ledger: dict, now: float
+) -> tuple[CancelResult, tuple[str, ...]]:
     if not ledger or ledger.get('job_id') != job_id:
         return CancelResult(Outcome.NOT_FOUND), ()
     hold_ids = tuple(sorted({h for h in ledger.get('cap_hold_ids') or () if isinstance(h, str) and h}))
@@ -174,10 +183,9 @@ def cancel_legacy_upload(
     content_id = store.find_content(uid, job_id)
     if content_id is None:
         return CancelResult(Outcome.NOT_FOUND)
-    result, hold_ids = store.run(lambda tx: _fence(tx, uid, job_id, content_id, now))
-    unfinished = CancelResult(Outcome.CANCELLED, erasure='pending')
-    if len(result.archive_paths) > 1:
-        unfinished = CancelResult(Outcome.IN_PROGRESS)
+    result, hold_ids, several = store.run(lambda tx: _fence(tx, uid, job_id, content_id, now))
+    pending = CancelResult(Outcome.CANCELLED, erasure='pending')
+    unfinished = CancelResult(Outcome.IN_PROGRESS) if several else pending
     if result.outcome is not Outcome.CANCELLED or result.erasure == 'complete' or not erase:
         answer = unfinished if result.erasure == 'pending' else result
         logger.info('event=sync_owner_cancel lane=legacy outcome=%s erasure=%s', answer.outcome.value, answer.erasure)
@@ -193,7 +201,7 @@ def cancel_legacy_upload(
             unfinished.outcome.value,
             type(error).__name__,
         )
-        return unfinished
+        return pending if isinstance(error, OriginalsUnproven) else unfinished
     logger.info('event=sync_owner_cancel lane=legacy outcome=cancelled erasure=complete holds=%d', len(hold_ids))
     return CancelResult(Outcome.CANCELLED, erasure='complete')
 

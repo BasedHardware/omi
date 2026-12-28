@@ -957,6 +957,7 @@ def test_old_receipt_requires_archive_ownership_proof(monkeypatch, lane, earlier
         store = legacy.MemoryLegacyStore()
         legacy.held_upload(store)
         receipt_key = ('ledger', OWNER, legacy.CONTENT)
+        del store.rows[receipt_key]['raw_capture_paths']
         job_id = legacy.JOB
         eraser = legacy.FakeLegacyEraser(store)
         cancel_upload = legacy.cancel
