@@ -18408,4 +18408,20 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Cập nhật phương thức thanh toán';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Bản ghi âm chưa có bản sao lưu đã xác nhận ($duration) có thể bị mất vĩnh viễn.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi không thể bao gồm tất cả dữ liệu của bạn. Không có tệp nào được chia sẻ.';
+
+  @override
+  String get exportSaveFailed =>
+      'Không thể lưu tệp đã xuất trên thiết bị này. Kiểm tra dung lượng khả dụng và thử lại.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi không thể tải lên tệp ở định dạng này. Hãy liên hệ bộ phận hỗ trợ để được trợ giúp.';
 }

@@ -1179,6 +1179,7 @@ Future<bool> setMentorNotificationSettings(int frequency) async {
 Future<String?> exportUserDataToFile(
   String filePath, {
   void Function(int bytesReceived)? onProgress,
+  void Function(export_user_data.ExportDownloadFailure)? onFailure,
   Future<void>? abortTrigger,
   AuthSessionSnapshot? authorizationSnapshot,
   AuthService? authService,
@@ -1186,6 +1187,7 @@ Future<String?> exportUserDataToFile(
     export_user_data.exportUserDataToFile(
       filePath,
       onProgress: onProgress,
+      onFailure: onFailure,
       abortTrigger: abortTrigger,
       authorizationSnapshot: authorizationSnapshot,
       authService: authService,
