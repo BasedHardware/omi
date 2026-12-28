@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -351,3 +352,68 @@ def test_unreadable_conversation_alert_fires_on_one_omission():
     assert f'({metric} > 0) unless {metric} offset 15m' in expr
     assert b.evaluate(rule, {'A': {(): [0]}}) == {(): 0}
     assert b.evaluate(rule, {'A': {(): [1]}}) == {(): 1}
+
+
+def test_service_not_found_surge():
+    alert = b.rules()['omi-service-not-found-surge']
+    query = alert['data'][0]
+    assert query['datasourceUid'] == 'gmp-cloud-run'
+    assert not alert['isPaused'] and b.seconds(alert['for']) == 0
+    # Grafana stores dashboard and panel identifiers alongside the human-readable text.
+    text = ' '.join(v for k, v in alert['annotations'].items() if k not in {'__dashboardUid__', '__panelId__'})
+    assert not re.search(r'\d|@|https?://', alert['title'] + text)
+    assert alert['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
+    limits = {}
+    for branch in query['model']['expr'].split(' or '):
+        # GMP includes both endpoints. Five minute-aligned DELTA samples, plus publication lag.
+        match = re.fullmatch(
+            r'\(sum by \(service_name\) \(sum_over_time\(run_googleapis_com:request_count'
+            r'\{monitored_resource="cloud_run_revision",project_id="based-hardware",response_code="404",'
+            r'service_name=~"([a-z|-]+)"\}\[4m59s\] offset 2m\)\) - (\d+)\)',
+            branch,
+        )
+        assert match
+        for service in match[1].split('|'):
+            assert service not in limits
+            limits[service] = int(match[2])
+    # Five percent above the previous fortnight's rolling maxima, rounded up.
+    maxima = {
+        'backend': 3590,
+        'backend-integration': 25,
+        'backend-sync': 72,
+        'desktop-backend': 906,
+        'omi-enterprise-backend': 40,
+        'omi-web-app': 1371,
+        'frontend': 947,
+        'omi-admin-dashboard': 1180,
+        'omi-affiliate-dashboard': 676,
+        'plugins': 15,
+        'omi-web': 0,
+        'omi-support-api': 4,
+        'omi-carrier-service': 274,
+    }
+    assert limits == {service: max(1, (peak * 105 + 99) // 100) for service, peak in maxima.items()}
+    for service, limit in limits.items():
+        label = (('service_name', service),)
+
+        def fires(count):
+            return b.evaluate(alert, {'A': {label: [count - limit]}})[label]
+
+        assert not fires(limit) and fires(limit + 1)
+        normal = [limit // 10] * (24 * 60)
+        assert not any(fires(sum(normal[i - 5 : i])) for i in range(5, len(normal) + 1))
+        burst = [2000] * 5
+        assert next(i + 2 for i in range(1, 6) if fires(sum(burst[:i]))) <= 5
+
+
+def test_service_not_found_surge_no_data_stays_ok():
+    alert = b.rules()['omi-service-not-found-surge']
+    assert alert['noDataState'] == 'OK'
+    empty = b.evaluate(alert, {'A': {}})
+    assert empty == {}
+    samples = [(t, empty) for t in range(0, 600, 60)]
+    assert b.episodes(alert, samples, 0, 540, 60)['episodes'] == 0
+
+    # Missing services must not inherit another service's firing state.
+    label = (('service_name', 'plugins'),)
+    assert b.evaluate(alert, {'A': {label: [1]}}) == {label: 1}

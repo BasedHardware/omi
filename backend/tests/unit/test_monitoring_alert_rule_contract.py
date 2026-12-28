@@ -1351,6 +1351,7 @@ EXTERNAL_ALERT_METRICS = {
     # GMP Cloud Monitoring native metric (gmp-cloud-run datasource)
     "cloudtasks_googleapis_com:queue_task_attempt_count": "Cloud Tasks native queue acknowledgements",
     "firestore_googleapis_com:document_read_count": "GMP Cloud Monitoring native metric",
+    "run_googleapis_com:request_count": "Cloud Run native request counts by response code",
     "stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count": "prometheus-stackdriver-exporter",
     "stackdriver_internal_http_lb_rule_loadbalancing_googleapis_com_https_internal_backend_latencies_bucket": (
         "prometheus-stackdriver-exporter"
