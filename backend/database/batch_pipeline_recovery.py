@@ -252,7 +252,7 @@ def _own_sound(transaction: Any, client: Any, namespace: str, segment_id: str, j
     return [
         row
         for row, data in rows
-        if data.get('owner_id') == job['owner_id'] and data.get('uri') and not (native and data.get('kind') == 'audio')
+        if data.get('owner_id') == job['owner_id'] and not (native and data.get('kind') == 'audio')
     ]
 
 

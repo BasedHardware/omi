@@ -751,6 +751,8 @@ def test_the_sound_of_a_closed_piece_goes_with_the_next_cleanup(recording, legal
     with pytest.raises(replay.HeldUnitNotFound, match='target_conversation_not_found'):
         send((0, 1))
     assert job.get().get('privacy_blocked_reason') == 'conversation_deleted' and hold.get().get('held_count') == 1
+    row = receipt.get().to_dict()
+    assert row['erasure_requested'] is True and 'expires_at' not in row  # no end date may drop the request
     if legal_hold:
         assert _clean(target, held=[target.parent.parent.id]) == [] and receipt.get().exists
     assert _clean(target, days=2 if legal_hold else 0) == [sound] and not receipt.get().exists
@@ -758,18 +760,24 @@ def test_the_sound_of_a_closed_piece_goes_with_the_next_cleanup(recording, legal
 
 
 @pytest.mark.parametrize('native', [True, False])
-def test_the_list_of_a_native_record_is_no_sound_of_the_piece(recording, native):
+def test_the_list_of_a_native_record_is_no_sound_of_the_piece(recording, monkeypatch, native):
     """A native record's audio row lists parts of the recording's own sound, which the recording keeps."""
-    send, target, job, _ = recording
+    from database import batch_pipeline_recovery as recovery
+
+    _, target, job, _ = recording
+    uid, copied = target.parent.parent.id, []
+    monkeypatch.setattr(recovery, 'mirror_refresh', lambda _, keys: copied.extend(keys))
     job.update({'projection_binding.native_record': native})
     listed, audio = _sound(target, 'one')
-    _, result = _sound(target, 'one', kind='gpu_result')
-    _delete(target, 'card')
-    target.update({'deleted_spans': [_span(-1, 11)], 'claims': [OTHER]})
-    with pytest.raises(replay.HeldUnitNotFound, match='target_conversation_not_found'):
-        send((0, 1))
-    assert sorted(_clean(target)) == ([result] if native else sorted([audio, result]))
-    assert listed.get().exists is native
+    second, result = _sound(target, 'one', kind='gpu_result')
+    foreign, _ = _sound(target, 'one', owner_id='somebody-else')
+    now = datetime.now(timezone.utc).timestamp()
+    namespace, client = f'batch_pipeline_test_{uid}', get_firestore_client()
+    assert recovery.retire_deleted_held_units(client, namespace, uid, target.id, ['one'], now) == 1
+    sound = {second.id: result} if native else {listed.id: audio, second.id: result}
+    assert sorted(copied) == sorted([('jobs', 'one'), *(('artifacts', key) for key in sound)])
+    assert sorted(_clean(target)) == sorted(sound.values())
+    assert listed.get().exists is native and foreign.get().exists
 
 
 def _merge_away(target, card):
