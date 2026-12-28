@@ -373,18 +373,26 @@ void main() {
     });
 
     test('what Sign Out keeps about an owner names neither the account nor the device', () async {
-      final provider = await start(pairedByA);
+      final provider = await start({...pairedByA, 'accountOnly': 'remove'});
       final stored = SharedPreferencesUtil.rawPreferences!;
       final before = stored.getKeys();
+      final earliest = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       await signOut(provider);
-      expect(stored.getKeys(), isNot(contains('pairedDeviceIds:a')));
-      final added = stored.getKeys().difference(before);
-      expect(added, hasLength(1));
-      for (final receipt in stored.getStringList(added.single)!) {
-        expect(receipt, matches(RegExp(r'^[0-9a-f]{64}:[0-9a-f]{64}$')));
-      }
+      const boundaries = {'recordingsAtSignOut', 'pendingRecordingBoundary'};
+      const receipts = 'paired_device_receipts';
+      expect(stored.getKeys().difference(before), unorderedEquals({...boundaries, receipts}));
+      const phoneKeys = {'btDevice', 'btDevices', 'appearanceDefaultMigration', 'appearanceMode'};
+      expect(stored.getKeys(), unorderedEquals({...before.intersection(phoneKeys), ...boundaries, receipts}));
+      final boundary = stored.getInt('recordingsAtSignOut')!;
+      expect(boundary, inInclusiveRange(earliest, DateTime.now().millisecondsSinceEpoch ~/ 1000));
+      expect(stored.getInt('pendingRecordingBoundary'), boundary);
+      String digest(String value) => sha256.convert(utf8.encode('paired-device:$value')).toString();
+      expect(stored.getStringList(receipts), ['${digest('SWITCH-PENDANT')}:${digest('SWITCH-PENDANT:a')}']);
+
       await prefs.clear();
-      expect(stored.getKeys(), isEmpty, reason: 'Use a Different Account and account deletion drop it');
+      expect(stored.getKeys(), unorderedEquals(boundaries), reason: 'a reset drops the pairing receipt');
+      expect(stored.getInt('recordingsAtSignOut'), greaterThanOrEqualTo(boundary));
+      expect(stored.getInt('pendingRecordingBoundary'), stored.getInt('recordingsAtSignOut'));
     });
 
     test('a returning owner with no pairing history keeps it though another account opened Device Settings', () async {

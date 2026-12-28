@@ -3911,93 +3911,6 @@ struct TasksPage: View {
     .pagePanelFirstRowInsets()
   }
 
-  // MARK: - Board / List view toggle
-
-  private var viewModeToggle: some View {
-    HStack(spacing: 2) {
-      viewModeSegment(title: "Board", isSelected: tasksViewIsBoard) { tasksViewIsBoard = true }
-      viewModeSegment(title: "List", isSelected: !tasksViewIsBoard) { tasksViewIsBoard = false }
-    }
-    .padding(3)
-    .background(RoundedRectangle(cornerRadius: OmiChrome.elementRadius).fill(Ink.rowFill))
-  }
-
-  private func viewModeSegment(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Text(title)
-        .scaledFont(size: OmiType.caption, weight: .semibold)
-        .foregroundColor(isSelected ? Ink.primary : Ink.secondary)
-        .padding(.horizontal, OmiSpacing.sm)
-        .padding(.vertical, 5)
-        .background(
-          RoundedRectangle(cornerRadius: max(2, OmiChrome.elementRadius - 3))
-            .fill(isSelected ? Ink.rowFillHover : Color.clear)
-        )
-    }
-    .buttonStyle(.plain)
-    .help("\(title) view")
-  }
-
-  // MARK: - Notion-style status board
-
-  private var tasksBoardView: some View {
-    ScrollView(.vertical, showsIndicators: false) {
-      HStack(alignment: .top, spacing: OmiSpacing.md) {
-        ForEach(TaskCategory.allCases, id: \.self) { category in
-          boardColumn(category)
-        }
-      }
-      .padding(.horizontal, OmiSpacing.lg)
-      .padding(.top, OmiSpacing.xs)
-      .padding(.bottom, OmiSpacing.xxl)
-    }
-    .glassScrollFade()
-  }
-
-  private func boardColumn(_ category: TaskCategory) -> some View {
-    let tasks = viewModel.categorizedTasks[category] ?? []
-    return VStack(alignment: .leading, spacing: OmiSpacing.sm) {
-      HStack(spacing: OmiSpacing.xs) {
-        Image(systemName: category.icon)
-          .scaledFont(size: OmiType.caption)
-          .foregroundColor(category.color)
-        Text(category.rawValue)
-          .scaledFont(size: OmiType.caption, weight: .semibold)
-          .foregroundColor(Ink.secondary)
-        Text("\(tasks.count)")
-          .scaledFont(size: OmiType.micro, weight: .semibold)
-          .foregroundColor(Ink.secondary)
-          .padding(.horizontal, 6)
-          .padding(.vertical, 1)
-          .background(Capsule().fill(Ink.rowFillHover))
-        Spacer(minLength: 0)
-      }
-      .padding(.horizontal, OmiSpacing.xs)
-      .padding(.bottom, OmiSpacing.xxs)
-      .accessibilityIdentifier("task-board-header-\(category.rawValue)")
-
-      if tasks.isEmpty {
-        RoundedRectangle(cornerRadius: OmiChrome.smallControlRadius)
-          .stroke(Ink.rowFillHover.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-          .frame(height: 44)
-          .overlay(
-            Text("Nothing here")
-              .scaledFont(size: OmiType.caption)
-              .foregroundColor(Ink.secondary)
-          )
-      } else {
-        ForEach(tasks, id: \.id) { task in
-          TaskBoardCard(
-            task: task,
-            onToggle: { await viewModel.toggleTask(task) },
-            onOpen: { selectTask(task) }
-          )
-        }
-      }
-    }
-    .frame(maxWidth: .infinity, alignment: .top)
-  }
-
   private var addTaskButton: some View {
     Button {
       viewModel.inlineCreateAfterTaskId = nil
@@ -4037,30 +3950,6 @@ struct TasksPage: View {
     .buttonStyle(.plain)
     .accessibilityIdentifier("tasks-status-filter")
     .help("Filter tasks by status")
-  }
-
-  private var selectModeButton: some View {
-    Button {
-      OmiMotion.withGated(.easeInOut(duration: 0.2)) {
-        viewModel.toggleMultiSelectMode()
-      }
-    } label: {
-      HStack(spacing: OmiSpacing.xs) {
-        Image(
-          systemName: viewModel.isMultiSelectMode ? "checkmark.circle" : "checkmark.circle.badge.questionmark"
-        )
-        .scaledFont(size: OmiType.caption)
-        Text(viewModel.isMultiSelectMode ? "Done" : "Select")
-          .scaledFont(size: OmiType.body, weight: .medium)
-      }
-      .foregroundColor(viewModel.isMultiSelectMode ? Ink.primary : Ink.secondary)
-      .padding(.horizontal, OmiSpacing.md)
-      .padding(.vertical, OmiSpacing.sm)
-      .glassChip(isActive: viewModel.isMultiSelectMode)
-    }
-    .buttonStyle(.plain)
-    .help(viewModel.isMultiSelectMode ? "Exit selection" : "Select tasks for bulk actions")
-    .accessibilityIdentifier("tasks-select-toggle")
   }
 
   private var multiSelectControls: some View {
@@ -4150,36 +4039,6 @@ struct TasksPage: View {
         }
       }
     }
-  }
-
-  private var chatToggleButton: some View {
-    Button {
-      if showChatPanel {
-        closeChatPanel()
-      } else if let selectedId = viewModel.keyboardSelectedTaskId,
-        let task = viewModel.displayTasks.first(where: { $0.id == selectedId })
-      {
-        // A task is selected — open chat directly for it
-        openChatForTask(task)
-      } else {
-        // No task selected — open empty sidebar
-        OmiMotion.withGated(.easeInOut(duration: 0.25)) {
-          showChatPanel = true
-        }
-      }
-    } label: {
-      Image(systemName: showChatPanel ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
-        .scaledFont(size: OmiType.caption)
-        .foregroundColor(showChatPanel ? Ink.primary : Ink.secondary)
-        .padding(OmiSpacing.sm)
-        .background(
-          RoundedRectangle(cornerRadius: OmiChrome.elementRadius)
-            .fill(showChatPanel ? Ink.primary.opacity(0.12) : Ink.rowFill)
-        )
-    }
-    .buttonStyle(.plain)
-    .help(showChatPanel ? "Close chat panel" : "Open task chat")
-    .accessibilityLabel(showChatPanel ? "Close task chat" : "Open task chat")
   }
 
   // MARK: - Loading View
@@ -5019,100 +4878,6 @@ struct ChatSessionStatusIndicator: View {
 }
 
 // MARK: - Task Row
-
-/// A single task rendered as a Notion-style board card: checkbox, title, and
-/// property chips (priority, due date). Tapping the body opens the task; the
-/// checkbox toggles completion.
-private struct TaskBoardCard: View {
-  let task: TaskActionItem
-  let onToggle: () async -> Void
-  let onOpen: () -> Void
-
-  @State private var isHovering = false
-
-  private var hasChips: Bool {
-    (task.priority?.isEmpty == false) || task.dueAt != nil
-  }
-
-  var body: some View {
-    Button(action: onOpen) {
-      VStack(alignment: .leading, spacing: OmiSpacing.sm) {
-        HStack(alignment: .top, spacing: OmiSpacing.sm) {
-          Button {
-            Task { await onToggle() }
-          } label: {
-            Image(systemName: task.completed ? "checkmark.circle.fill" : "circle")
-              .scaledFont(size: OmiType.body)
-              .foregroundColor(task.completed ? Ink.primary : Ink.secondary)
-          }
-          .buttonStyle(.plain)
-          .help(task.completed ? "Mark not done" : "Mark done")
-
-          Text(task.description)
-            .scaledFont(size: OmiType.body, weight: .medium)
-            .foregroundColor(task.completed ? Ink.secondary : Ink.primary)
-            .strikethrough(task.completed, color: Ink.secondary)
-            .lineLimit(4)
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-
-        if hasChips {
-          HStack(spacing: OmiSpacing.xs) {
-            if let priority = task.priority, !priority.isEmpty {
-              priorityChip(priority)
-            }
-            if let due = task.dueAt {
-              dueChip(due)
-            }
-            Spacer(minLength: 0)
-          }
-        }
-      }
-      .padding(OmiSpacing.md)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .glassCard(cornerRadius: OmiChrome.smallControlRadius, emphasized: isHovering)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .onHover { isHovering = $0 }
-  }
-
-  private func priorityChip(_ priority: String) -> some View {
-    let color: Color
-    switch priority.lowercased() {
-    case "high": color = Ink.errorRed
-    case "medium": color = PageGlass.warning
-    default: color = Ink.secondary
-    }
-    return Text(priority.capitalized)
-      .scaledFont(size: OmiType.micro, weight: .semibold)
-      .foregroundColor(color)
-      .padding(.horizontal, 7)
-      .padding(.vertical, 2)
-      .background(Capsule().fill(color.opacity(0.14)))
-  }
-
-  private func dueChip(_ due: Date) -> some View {
-    let overdue = due < Date() && !task.completed
-    return HStack(spacing: 3) {
-      Image(systemName: "calendar")
-        .scaledFont(size: OmiType.micro, weight: .medium)
-      Text(Self.dueFormatter.string(from: due))
-        .scaledFont(size: OmiType.micro, weight: .medium)
-    }
-    .foregroundColor(overdue ? PageGlass.warning : Ink.secondary)
-    .padding(.horizontal, 7)
-    .padding(.vertical, 2)
-    .background(Capsule().fill(Ink.rowFillHover))
-  }
-
-  private static let dueFormatter: DateFormatter = {
-    let f = DateFormatter()
-    f.dateFormat = "MMM d"
-    return f
-  }()
-}
 
 /// Shared leading chrome for categorized task rows and Suggested rows so
 /// checkboxes line up. Categorized rows fill this with the drag handle.

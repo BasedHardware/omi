@@ -1,5 +1,6 @@
 """Authenticated HTTP contract for durable conversation mutations."""
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
@@ -44,7 +45,7 @@ def apply_conversation_sync_mutation(
         record_product_event('conversation_sync_mutation', request=http_request, outcome='conflict')
         conflict = ConversationSyncConflictResponse.model_validate(error.response)
         return JSONResponse(status_code=409, content=conflict.model_dump(mode='json'))
-    except mutations_db.ConversationMutationReceiptUnavailableError as error:
+    except (mutations_db.ConversationMutationReceiptUnavailableError, ConversationMarkersUnavailable) as error:
         record_product_event('conversation_sync_mutation', request=http_request, outcome='error')
         raise HTTPException(status_code=503, detail='Conversation mutation acknowledgement unavailable') from error
     record_product_event(

@@ -119,11 +119,11 @@ func TestPythonTimestampsAreRenderedWithMicrosecondsOnlyWhenPresent(t *testing.T
 
 func TestWindowsNoticeAppearsOnlyWhenAnotherChannelWasServed(t *testing.T) {
 	t.Parallel()
-	if got := rules.WindowsNotice(rules.Beta, rules.Beta); got != "" {
+	if got := rules.WindowsNotice(rules.Beta, rules.Beta, nil); got != "" {
 		t.Errorf("same channel: %q", got)
 	}
 	want := "No beta build is published right now &mdash; serving the latest stable release instead."
-	if got := rules.WindowsNotice(rules.Beta, rules.Stable); got != want {
+	if got := rules.WindowsNotice(rules.Beta, rules.Stable, nil); got != want {
 		t.Errorf("fallback: %q", got)
 	}
 }

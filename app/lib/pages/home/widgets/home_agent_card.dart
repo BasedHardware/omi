@@ -10,7 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/pages/capture/widgets/widgets.dart';
-import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
+import 'package:omi/pages/settings/integrations_page.dart';
 import 'package:omi/pages/settings/connect_agent/settings_gear_hint.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/agent_connect/agent_card_gate.dart';
@@ -44,7 +44,7 @@ class HomeAgentCard extends StatefulWidget {
   /// Test seam; defaults to [AgentCardGate.instance].
   final AgentCardGate? gate;
 
-  /// Test seam; defaults to opening Connect an Agent.
+  /// Test seam; defaults to opening Integrations.
   final Future<void> Function(BuildContext context)? openConnect;
 
   /// Test seam; defaults to whether Home's conversation list has any.
@@ -68,7 +68,7 @@ class _HomeAgentCardState extends State<HomeAgentCard> {
   Future<void> _open() async {
     const TypedEvents().emit(const HomeAgentCardTapped());
     final open = widget.openConnect ??
-        (context) => routeToPage(context, const ConnectAgentPage(surface: AgentConnectOptionTappedSurface.homeCard));
+        (context) => routeToPage(context, const IntegrationsPage(surface: AgentConnectOptionTappedSurface.homeCard));
     await open(context);
     // Whatever happened there, look again: a connection made there retires the card.
     _gate.refresh();

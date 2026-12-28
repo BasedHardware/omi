@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/finalizationdocs"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncfinalization"
@@ -206,5 +208,65 @@ func TestServingSyncReplayBooksReceiptBeforeStaleFence(t *testing.T) {
 	effects, err := bench.Raw.Collection("users").Doc(ref.Owner).Collection("integration_terminal_effects").Documents(t.Context()).GetAll()
 	if err != nil || len(effects) != 1 || effects[0].Data()["record_usage"] != true || effects[0].Data()["claim_token"] != int64(7) {
 		t.Fatalf("recovered effects=%v err=%v", effects, err)
+	}
+}
+
+type deleteOnResolve struct{ bench docstoretest.Bench }
+
+func (d deleteOnResolve) Resolve(ctx context.Context, g queue.Guarded, claim finalization.Claim, _ finalization.Conversation) ([]finalization.Target, error) {
+	// Resolve runs after ClaimFanout and before the first delivery.
+	_, err := d.bench.Raw.Doc("users/"+g.Tenant()+"/deleted_conversations/"+claim.Intent.Ref.ID).Set(ctx, map[string]any{})
+	target := finalization.Target{Enabled: true, Created: true, URL: "http://127.0.0.1", Body: []byte("{}")}
+	app := target
+	app.AppID = "market"
+	return []finalization.Target{target, app}, err
+}
+
+func TestWorkerClosesDeletedFanoutWithoutBookkeeping(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	ref := finalization.Ref{Owner: "owner", ID: "conversation"}
+	if _, err := bench.Raw.Doc("users/owner/conversations/conversation").Set(t.Context(), map[string]any{
+		"status": "in_progress", "sync_content_revision": int64(1), "transcript_segments": []map[string]any{{"text": "synthetic speech"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	policy := queuetest.Policy()
+	policy.Workers = 2
+	h := queuetest.Open(t, policy, workerdKinds()...)
+	effects := syntheticEffects{}
+	s := &finalization.Service{Queue: h.Store, Meeting: effects, Effects: effects, Targets: deleteOnResolve{bench}, Batch: effects,
+		Gateway: &syntheticGateway{beforeFirstCompletion: func(context.Context) error { return nil }}}
+	store := finalizationdocs.Store{Docs: bench.Store, Clock: clock.System{}}
+	wireFinalizationDocuments(s, store, nil, true)
+	registry := prometheus.NewRegistry()
+	runtime := finalizationRuntime{family: s, docs: bench.Store}
+	if err := runtime.bindIntegrationDelivery(store.Clock, registry); err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.sender.Close()
+	intent, err := s.Admit(t.Context(), finalization.AdmissionRequest{Ref: ref, Trigger: rules.CaptureEnd})
+	if err != nil || intent.JobID == "" {
+		t.Fatalf("admit: %v", err)
+	}
+	h.Start(workerdHandlers(s))
+	job := h.Settled(intent.JobID)
+	if job.State != queue.StateCompleted || job.Outcome == nil || *job.Outcome != queue.TerminalFenced || job.Attempts != 1 {
+		t.Fatalf("expected terminal stale job, got %+v", job)
+	}
+	row, err := bench.Raw.Doc("conversation_finalization_jobs/" + intent.JobID).Get(t.Context())
+	if err != nil || row.Data()["fanout_status"] != "fenced" || row.Data()["status"] != "completed" {
+		t.Fatalf("fanout closure: %v, %v", row, err)
+	}
+	for collection, want := range map[string]int{"integration_attempts": 0, "integration_terminal_effects": 0, "integration_delivery_receipts": 2} {
+		docs, readErr := bench.Raw.Doc("users/owner").Collection(collection).Documents(t.Context()).GetAll()
+		if readErr != nil || len(docs) != want {
+			t.Fatalf("%s: %d, %v", collection, len(docs), readErr)
+		}
+	}
+	metrics, err := registry.Gather()
+	if err != nil || len(metrics) != 1 || metrics[0].GetName() != "omi_go_conversation_webhook_suppressed_total" ||
+		len(metrics[0].Metric) != 1 || len(metrics[0].Metric[0].Label) != 0 || metrics[0].Metric[0].GetCounter().GetValue() != 2 {
+		t.Fatalf("suppression metric: %v, %v", metrics, err)
 	}
 }

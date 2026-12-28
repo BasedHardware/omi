@@ -30,14 +30,18 @@ var (
 
 // Store reads a tenant's conversation documents through their deletion fence.
 type Store struct {
-	speechCursor pagecursor.Codec
-	docs         *docstore.Store
-	batchStage   string
-	log          *slog.Logger
-	codec        crypt.Codec
-	shares       ShareIndex
-	recordings   RecordingObjects
-	list         *listRead
+	// CountUnreadableMCP counts cards returned without verifiable speech.
+	CountUnreadableMCP func(float64)
+
+	speechCursor  pagecursor.Codec
+	speechHistory func(context.Context, apix.Call) (string, bool)
+	docs          *docstore.Store
+	batchStage    string
+	log           *slog.Logger
+	codec         crypt.Codec
+	shares        ShareIndex
+	recordings    RecordingObjects
+	list          *listRead
 }
 
 // New constructs a read adapter with the configured transcript codec.
@@ -363,8 +367,16 @@ func (s *Store) decodeListRow(owner string, row storedDetail, version time.Time,
 }
 
 func (s *Store) project(owner string, row storedDetail, version time.Time) (Detail, error) {
-	if row.CreatedAt.IsZero() || row.Structured == nil || row.BridgePending != nil ||
+	if row.BridgePending != nil ||
 		row.RelevanceDecision != nil || !row.wait.deadline.IsZero() {
+		return Detail{}, ErrUnsupported
+	}
+	return s.projectFields(owner, row, version)
+}
+
+// projectFields renders a row whose reader has already checked access and status.
+func (s *Store) projectFields(owner string, row storedDetail, version time.Time) (Detail, error) {
+	if row.CreatedAt.IsZero() || row.Structured == nil {
 		return Detail{}, ErrUnsupported
 	}
 	parts, opened := row.Transcript.(openedEnhancedParts)

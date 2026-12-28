@@ -61,7 +61,9 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
-the worker Deployment.
+the worker Deployment. The session privacy schema replays under a 500 ms lock limit, so
+live writers win. The command pauses 5 s after a lost lock race and tries again until 80 s
+have passed, then ends with `privacy_migration_lock_timeout`; run it again.
 
 ## Final try after two vendor errors
 
@@ -424,6 +426,10 @@ allowance; without it, workerd reads the plan and releases nothing for an unpaid
 An expired chunk is reopened only while the bucket still has the exact copy its row names. A missing
 copy stays failed, uncharged and counted as `gone` in the log; any other storage error is a 503.
 The look-ups run before the release takes a lock, 512 a call, and `over_limit` counts the chunks left for the next one.
+A copy past the bucket's age rule counts only while a hold keeps it there, and only if it was written in the hours of
+`lockedInDecember` (`sessionstore/cover.go`), whose uploads are locked for up to 60 days. The row does not know of the lock, so every
+such chunk is looked up, for 59 days. Locked audio comes after the owner's other audio, which goes sooner,
+until the last week of those 59 days, and the review lists its owner by when the lock ends.
 A chunk is not released when a live recording already has the words of more than 2 s or a tenth of it: the app
 streamed that audio live and sent it again as a file, and transcribing it would write the words twice. One with more
 than 10 s that no recording has, or with more new than repeated audio, is released whole, so that this audio never waits for
@@ -453,6 +459,7 @@ or one being deleted (final: Python stops retrying) and 503 for a store or stora
 | A sealed owner with many expired chunks advances the cursor within a bounded block budget. Retry resumes from the last completed page | `TestCoverDueSkew` in sessionstore |
 | Covered: expired audio reopens once; racing calls charge once; a finite allowance releases oldest first within its limit; every fence holds | `TestCoveredReleaseReopensExpiredAudioOnce`, `TestConcurrentCoveredReleasesChargeOnce`, `TestFiniteCoverReleasesOldestFirstWithinTheLimit`, `TestAudioStaysClosedBehindEveryFence` |
 | Expired audio needs its exact stored copy, read again under the lock; a storage error commits nothing and the same key succeeds later | `TestPaidReleaseReopensOnlyAudioTheBucketStillHas`; `TestExpiredAudioWithoutItsCopyStaysClosed`, `TestStorageFailureLeavesTheReleaseToRetry`, `TestExpiredAudioIsCheckedAgainUnderTheLock` and `TestExpiredCopyLookupsAreBoundedPerCall` in sessionstore |
+| A copy past the age rule is reopened only while the bucket says that a hold keeps it, and after the owner's other audio | `TestALockedCopyOutlivesTheAgeRule`, `TestLockedAudioWaitsForTheRest` in sessionstore, `TestStoredFindsOnlyTheExactGeneration` in batchobjects |
 | Audio whose words a live recording already has is set aside, not released or charged; a gap, more than 10 s of new audio, more new than repeated audio, another phone or source, an Android or unknown phone, a recording whose words are not all proven and a guessed time are not repeats | `TestReleaseSetsAsideOnlyAudioAConversationHolds`, `TestAudioOfAnUnknownTimeOrPhoneIsNotCompared`, `TestAFileWithMoreNewThanRepeatedAudioIsReleased` in sessionstore |
 | The comparison is bounded per call and never blocks the owner's later audio | `TestRecordedLookupIsBoundedPerCall`, `TestRecordedQueriesAreBoundedPerCall`, `TestACrowdedHalfDayDoesNotBlockTheRelease` in sessionstore |
 | Set-aside audio stays closed and held on the phone until an operator clears it, and does not keep the phone from resending a failed neighbour | `TestAudioSetAsideStaysClosedUntilAnOperatorClearsIt` in sessionstore, `TestAPhoneKeepsAudioThatWasAlreadyRecorded`, `TestARepeatedClipDoesNotKeepAPhoneFromResendingItsNeighbour` |

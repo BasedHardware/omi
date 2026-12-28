@@ -113,17 +113,17 @@ type harness struct {
 	m      *metrics
 }
 
-func startHarness(t *testing.T, cfg config, s sinks) *harness {
-	t.Helper()
-	return harnessWithMetrics(t, cfg, s, newMetrics())
+func startHarness(tb testing.TB, cfg config, s sinks) *harness {
+	tb.Helper()
+	return harnessWithMetrics(tb, cfg, s, newMetrics())
 }
 
-func harnessWithMetrics(t *testing.T, cfg config, s sinks, m *metrics) *harness {
-	t.Helper()
+func harnessWithMetrics(tb testing.TB, cfg config, s sinks, m *metrics) *harness {
+	tb.Helper()
 	lifetime, cancel := context.WithCancel(context.Background())
 	srv := newServer(cfg, s, m, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	h := &harness{srv: srv, http: httptest.NewServer(srv.routes(lifetime)), cancel: cancel, m: m}
-	t.Cleanup(func() {
+	tb.Cleanup(func() {
 		h.http.CloseClientConnections()
 		h.http.Close()
 		cancel()
@@ -131,26 +131,26 @@ func harnessWithMetrics(t *testing.T, cfg config, s sinks, m *metrics) *harness 
 	return h
 }
 
-func (h *harness) dial(t *testing.T, query string) *websocket.Conn {
-	t.Helper()
+func (h *harness) dial(tb testing.TB, query string) *websocket.Conn {
+	tb.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), ioTimeout)
 	defer cancel()
 	url := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/v1/trigger/listen?" + query
 	ws, resp, err := websocket.Dial(ctx, url, nil)
-	closeBody(t, resp)
+	closeBody(tb, resp)
 	if err != nil {
-		t.Fatalf("dial: %v", err)
+		tb.Fatalf("dial: %v", err)
 	}
 	ws.SetReadLimit(1 << 20)
 	return ws
 }
 
-func send(t *testing.T, ws *websocket.Conn, frame []byte) {
-	t.Helper()
+func send(tb testing.TB, ws *websocket.Conn, frame []byte) {
+	tb.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), ioTimeout)
 	defer cancel()
 	if err := ws.Write(ctx, websocket.MessageBinary, frame); err != nil {
-		t.Fatalf("write: %v", err)
+		tb.Fatalf("write: %v", err)
 	}
 }
 
@@ -196,12 +196,12 @@ func audioFrame(start float64, pcm []byte) []byte {
 	return append(out, pcm...)
 }
 
-func eventually(t *testing.T, what string, ok func() bool) {
-	t.Helper()
+func eventually(tb testing.TB, what string, ok func() bool) {
+	tb.Helper()
 	deadline := time.Now().Add(2 * ioTimeout)
 	for !ok() {
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
+			tb.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -223,13 +223,13 @@ func value(c prometheus.Metric) float64 {
 	return m.Gauge.GetValue()
 }
 
-func closeBody(t *testing.T, resp *http.Response) {
-	t.Helper()
+func closeBody(tb testing.TB, resp *http.Response) {
+	tb.Helper()
 	if resp == nil || resp.Body == nil {
 		return
 	}
 	if err := resp.Body.Close(); err != nil {
-		t.Logf("close body: %v", err)
+		tb.Logf("close body: %v", err)
 	}
 }
 

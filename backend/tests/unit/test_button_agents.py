@@ -7,6 +7,7 @@ import hmac
 import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 import pytest
@@ -18,11 +19,12 @@ from google.cloud import firestore
 import database.button_agents as button_agents_db
 import database.lead_agent as lead_agent_db
 import database.voice_inbox as voice_inbox_db
+from config.agent_handoff import BUTTON_TO_AGENT_ENV
 from routers import voice_inbox as routes
 from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from tests.unit.fixtures.generic_firestore_fake import FakeDocumentReference, FakeFirestore, FakeQuery
 from utils import http_client, voice_inbox
-from utils.mcp_server import transport
+from utils.mcp_server import events, transport
 from utils.mcp_server.auth import MCPAuthContext
 from utils.other import endpoints as auth_endpoints
 
@@ -105,6 +107,9 @@ def outside(monkeypatch):
         http_client.socket, 'getaddrinfo', lambda host, *_a, **_k: [(2, 1, 6, '', ('93.184.216.34', 0))]
     )
     monkeypatch.setattr(voice_inbox.asyncio, 'sleep', sleep)
+    server.connected = []
+    for module in (events, routes):
+        monkeypatch.setattr(module, 'agent_connected', lambda *who: server.connected.append(who))
     server.pushes = AsyncMock()
     monkeypatch.setattr(voice_inbox, 'dispatch_notification_async', server.pushes)
     return server
@@ -191,6 +196,7 @@ async def test_a_new_chat_is_verified_saved_and_takes_the_button(db, outside):
     )
     assert SECRET not in str(db.docs)
     assert _pointer(db) == ('agent:chatgpt', False)
+    assert outside.connected == [(UID, 'agent:chatgpt')]
 
 
 @pytest.mark.asyncio
@@ -202,6 +208,7 @@ async def test_a_refresh_extends_the_same_chat_without_a_new_challenge_or_a_swit
         'events/subscribe', _subscription(ttlMs=1000), _auth(grant_id='grant-2'), mcp_name='button.pressed'
     )
     assert short['result']['id'] == first and len(outside.requests) == 1
+    assert outside.connected == [(UID, 'agent:chatgpt')]  # Only the new chat counts as a connected agent.
     row = _row(db, first)
     assert (row['created_at'], row['grant_id']) == (created_at, 'grant-2')
     assert row['expires_at'] - datetime.now(timezone.utc) > timedelta(minutes=9)
@@ -360,10 +367,21 @@ async def test_a_press_reaches_chatgpt_as_one_signed_event(db, outside):
 async def test_a_chat_that_is_gone_hands_the_press_to_an_older_one(db, outside):
     older, newer = await _subscribe(), await _subscribe(CALLBACK + '2')
     _row(db, older)['created_at'] -= timedelta(minutes=1)
-    outside.answers = [500, 500, 410, 200]  # A closed chat is not a try of the one that takes over.
+    outside.answers = [410, 500, 500, 200]  # A closed chat is not a try of the one that takes over.
     assert await _press(db) == 'delivered'
     assert _row(db, newer) is None and _row(db, older)['delivered_count'] == 1
     outside.pushes.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('no_clear_answer', [502, httpx.ReadTimeout('the answer was lost')])
+async def test_a_press_that_one_chat_may_have_goes_to_no_other(db, outside, no_clear_answer):
+    older, newer = await _subscribe(), await _subscribe(CALLBACK + '2')
+    _row(db, older)['created_at'] -= timedelta(minutes=1)
+    outside.answers = [no_clear_answer, 410, 200]
+    assert await _press(db) == 'pending'
+    assert _row(db, newer) is None and not _row(db, older).get('delivered_count')
+    assert outside.pushes.await_args.args[0].title == 'ChatGPT may not have got that'
 
 
 @pytest.mark.asyncio
@@ -377,7 +395,7 @@ async def test_a_chat_removed_between_tries_gets_nothing_more(db, outside, monke
     monkeypatch.setattr(voice_inbox.asyncio, 'sleep', disconnect_meanwhile)
     assert await _press(db) == 'pending'
     assert len(outside.requests) == 2
-    assert outside.pushes.await_args.args[0].title == 'ChatGPT is not connected'
+    assert outside.pushes.await_args.args[0].title == 'ChatGPT may not have got that'
 
 
 @pytest.mark.asyncio
@@ -404,14 +422,14 @@ async def test_the_person_hears_about_a_press_that_storage_or_a_shutdown_broke_o
     with pytest.raises(asyncio.CancelledError):
         await press
     assert outside.pushes.await_count == 2
-    assert outside.pushes.await_args.args[0].title == 'ChatGPT did not get that'
+    assert outside.pushes.await_args.args[0].title == 'ChatGPT may not have got that'
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     'answers, tries, error, title',
     [
-        ([500, 500, 503], 3, 'HTTP 503', 'ChatGPT did not get that'),
+        ([500, 500, 503], 3, 'HTTP 503', 'ChatGPT may not have got that'),
         ([429], 1, 'HTTP 429', 'ChatGPT is at its limit'),
         ([403], 1, 'HTTP 403', 'ChatGPT is not connected'),
         ([410], 1, 'HTTP 410', 'ChatGPT is not connected'),
@@ -451,6 +469,7 @@ def test_claude_is_saved_once_its_first_run_starts(app, db, outside):
     assert run.headers['authorization'] == f'Bearer {TOKEN}'
     assert json.loads(run.content) == {'text': 'This is a test from Omi.'}
     assert TOKEN not in str(db.docs) and TOKEN not in state.text
+    assert outside.connected == [(UID, 'agent:claude')]
 
     assert app.portal.call(_press, db) == 'delivered'
     assert json.loads(outside.requests[1].content) == {'text': 'buy café milk'}
@@ -481,12 +500,12 @@ def test_claude_details_that_do_not_work_are_not_saved(app, db, outside, pasted,
 @pytest.mark.parametrize(
     'failure, tries, title',
     [
-        (httpx.ReadTimeout('slow'), 1, 'Claude did not get that'),
+        (httpx.ReadTimeout('slow'), 1, 'Claude may not have got that'),
         (httpx.ConnectError('refused'), 3, 'Claude did not get that'),
         (http_client.UnsafeWebhookURLError('Could not resolve hostname'), 3, 'Claude did not get that'),
         (500, 3, 'Claude did not get that'),
-        (502, 1, 'Claude did not get that'),
-        (504, 1, 'Claude did not get that'),
+        (502, 1, 'Claude may not have got that'),
+        (504, 1, 'Claude may not have got that'),
         (400, 1, 'Claude is not connected'),
         (401, 1, 'Claude is not connected'),
     ],
@@ -522,6 +541,20 @@ def test_the_person_chooses_between_agents_that_are_set_up(app, db, outside):
     assert state['lead_agent_key_id'] is None and not state['hosted_agents'][0]['ready']
 
 
+def test_the_kill_switch_gives_every_press_back_to_omi(app, db, monkeypatch):
+    lead_agent_db.set_lead_agent_key_id(UID, KEY)
+
+    def lead():
+        agent = voice_inbox.resolve_lead_agent(UID)
+        return app.get('/v1/users/lead-agent').json()['lead_agent_key_id'], agent and agent.key_id
+
+    assert lead() == (KEY, KEY)
+    monkeypatch.setenv(BUTTON_TO_AGENT_ENV, 'false')
+    assert lead() == (None, None)
+    monkeypatch.delenv(BUTTON_TO_AGENT_ENV)
+    assert lead() == (KEY, KEY)  # The person's choice is still there.
+
+
 def test_the_app_can_test_a_hosted_agent(app, db, outside):
     app.put('/v1/users/button-agents/claude', json={'pasted': PASTED})
     outside.answers = [429]
@@ -532,11 +565,21 @@ def test_the_app_can_test_a_hosted_agent(app, db, outside):
 
 def test_setup_steps_come_from_the_server(app):
     chatgpt = app.get('/v1/users/button-agents/chatgpt/setup').json()
-    assert 'button.pressed' in chatgpt['message'] and chatgpt['url'].startswith(
-        'https://chatgpt.com/?no_universal_links=1&surface=work&prompt=Use%20the%20omi'
-    )
+    login, chat = chatgpt['url'].split('&next=')
+    assert login == 'https://chatgpt.com/auth/login?no_universal_links=1'  # Signed out, the message reaches no plugin.
+    typed = parse_qs(urlsplit(unquote(chat)).query)
+    assert 'button.pressed' in chatgpt['message'] and typed['prompt'] == [chatgpt['message']]
+    assert (typed['surface'], typed['no_universal_links']) == (['work'], ['1'])  # An iPhone stays in the browser.
+    in_app = urlsplit(chatgpt['app_url'])
+    assert (in_app.netloc, in_app.path) == ('chatgpt.com', '/')
+    assert parse_qs(in_app.query) == {'surface': ['work'], 'prompt': [chatgpt['message']]}  # The app takes this one.
+
     claude = app.get('/v1/users/button-agents/claude/setup').json()
-    assert 'routine-fire-payload' in claude['message'] and claude['url'].startswith(
-        'https://claude.ai/code/routines/new'
-    )
+    page = urlsplit(claude['url'])
+    assert 'routine-fire-payload' in claude['message']
+    # Claude's Android app claims links to /code/routines, but not the login page.
+    assert (page.netloc, page.path, page.fragment) == ('claude.ai', '/login', 'no_universal_links')
+    assert parse_qs(page.query) == {'returnTo': ['/code/routines/new#no_universal_links']}
+    assert claude['app_url'] is None  # The token is shown on the web only.
+
     assert app.get('/v1/users/button-agents/muse/setup').status_code == 404

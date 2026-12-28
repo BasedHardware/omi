@@ -150,13 +150,13 @@ def test_app_http_response_receives_a_fresh_account_bound_launch(config, monkeyp
 @pytest.mark.asyncio
 @pytest.mark.parametrize('visibility', ['visible', 'removed', 'unavailable'])
 async def test_actual_finalized_fanout_signs_payload_and_retains_idempotency(config, monkeypatch, visibility):
-    def check(uid, ids):
-        assert uid == 'user-a' and ids == ['conversation-a']
+    def check(uid, held, **_):
+        assert uid == 'user-a' and held is conversation
         if visibility == 'unavailable':
             raise integrations.ConversationMarkersUnavailable()
-        return set(ids) if visibility == 'removed' else set()
+        return None if visibility == 'removed' else held
 
-    monkeypatch.setattr(integrations, 'deleted_ids', check)
+    monkeypatch.setattr(integrations, 'as_sent', check)
     app = MagicMock()
     app.id, app.uid, app.enabled = APP, 'author', True
     app.external_integration.webhook_url = BASE + '/conversation'

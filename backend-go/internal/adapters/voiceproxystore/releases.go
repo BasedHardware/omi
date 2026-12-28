@@ -87,3 +87,24 @@ func (r *Releases) scan(ctx context.Context) ([]voiceproxy.Release, error) {
 		after = rows[len(rows)-1]
 	}
 }
+
+// PublicReleases bypasses the appcast cache so a rollback is visible immediately.
+type PublicReleases struct{ Docs *docstore.Store }
+
+// Live returns only the first eligible stable build in the snapshot.
+func (r PublicReleases) Live(ctx context.Context, call apix.Call) ([]voiceproxy.Release, error) {
+	if err := call.Err(); err != nil {
+		return nil, err
+	}
+	var stable []voiceproxy.Release
+	err := r.Docs.StreamDesktopReleases(ctx, func(fields map[string]any) {
+		if len(stable) != 0 {
+			return
+		}
+		release, live, valid := decodeRelease(fields)
+		if valid && live && release.Channel == "stable" {
+			stable = append(stable, release)
+		}
+	})
+	return stable, err
+}

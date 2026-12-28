@@ -11,7 +11,12 @@ import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/logger.dart';
 
+enum ExportDownloadFailure { authentication, connection, interrupted, incomplete, storage, other }
+
 final List<int> _exportCompletionSuffix = utf8.encode(',\n  "export_complete": true\n}\n');
+
+// The explicit false footer is one byte longer. Keep only enough bytes to check either footer.
+final List<int> _exportIncompleteSuffix = utf8.encode(',\n  "export_complete": false\n}\n');
 
 Future<void> _drainBounded(http.StreamedResponse response) async {
   try {
@@ -22,19 +27,25 @@ Future<void> _drainBounded(http.StreamedResponse response) async {
 Future<String?> exportUserDataToFile(
   String filePath, {
   void Function(int bytesReceived)? onProgress,
+  void Function(ExportDownloadFailure)? onFailure,
   Future<void>? abortTrigger,
   Future<http.StreamedResponse> Function()? request,
   Duration idleTimeout = const Duration(minutes: 2),
   AuthSessionSnapshot? authorizationSnapshot,
   AuthService? authService,
 }) async {
+  String? fail(ExportDownloadFailure reason) {
+    Logger.warning('Export download failed: ${reason.name}');
+    onFailure?.call(reason);
+    return null;
+  }
+
   final service = authService ?? AuthService.instance;
   var snapshot = authorizationSnapshot;
   if (snapshot == null && request == null) {
     snapshot = service.captureSessionSnapshot();
     if (snapshot == null) {
-      Logger.debug('exportUserDataToFile aborted: no authenticated session');
-      return null;
+      return fail(ExportDownloadFailure.authentication);
     }
   }
   final tempPath = '$filePath.${const Uuid().v4()}.part';
@@ -69,13 +80,13 @@ Future<String?> exportUserDataToFile(
     if (response.statusCode != 200) {
       Logger.debug('exportUserDataToFile failed: HTTP ${response.statusCode}');
       await _drainBounded(response);
-      return null;
+      return fail(response.statusCode == 401 ? ExportDownloadFailure.authentication : ExportDownloadFailure.other);
     }
     final contentType = response.headers['content-type'] ?? '';
     if (contentType.split(';').first.trim().toLowerCase() != 'application/json') {
       Logger.debug('exportUserDataToFile failed: unexpected content-type');
       await _drainBounded(response);
-      return null;
+      return fail(ExportDownloadFailure.other);
     }
 
     output = await tempFile.open(mode: FileMode.writeOnly);
@@ -90,14 +101,14 @@ Future<String?> exportUserDataToFile(
         final chunk = iterator.current;
         await output.writeFrom(chunk);
         received += chunk.length;
-        if (chunk.length >= _exportCompletionSuffix.length) {
+        if (chunk.length >= _exportIncompleteSuffix.length) {
           tail
             ..clear()
-            ..addAll(chunk.sublist(chunk.length - _exportCompletionSuffix.length));
+            ..addAll(chunk.sublist(chunk.length - _exportIncompleteSuffix.length));
         } else {
           tail.addAll(chunk);
-          if (tail.length > _exportCompletionSuffix.length) {
-            tail.removeRange(0, tail.length - _exportCompletionSuffix.length);
+          if (tail.length > _exportIncompleteSuffix.length) {
+            tail.removeRange(0, tail.length - _exportIncompleteSuffix.length);
           }
         }
         onProgress?.call(received);
@@ -112,12 +123,13 @@ Future<String?> exportUserDataToFile(
 
     final declaredLength = response.contentLength;
     if (declaredLength != null && declaredLength >= 0 && declaredLength != received) {
-      Logger.debug('exportUserDataToFile failed: truncated body');
-      return null;
+      return fail(ExportDownloadFailure.interrupted);
     }
-    if (received < _exportCompletionSuffix.length || !_listEquals(tail, _exportCompletionSuffix)) {
-      Logger.debug('exportUserDataToFile failed: missing export completion marker');
-      return null;
+    if (_endsWith(tail, _exportIncompleteSuffix)) {
+      return fail(ExportDownloadFailure.incomplete);
+    }
+    if (!_endsWith(tail, _exportCompletionSuffix)) {
+      return fail(ExportDownloadFailure.interrupted);
     }
 
     await output.close();
@@ -134,8 +146,10 @@ Future<String?> exportUserDataToFile(
     finished = true;
     return filePath;
   } catch (e) {
-    Logger.debug('exportUserDataToFile error: ${e.runtimeType}');
-    return null;
+    if (abort.isCompleted) return null;
+    if (e is FileSystemException) return fail(ExportDownloadFailure.storage);
+    if (isTransientNetworkError(e) || e is http.ClientException) return fail(ExportDownloadFailure.connection);
+    return fail(ExportDownloadFailure.other);
   } finally {
     await generationWatch?.cancel();
     if (!abort.isCompleted) abort.complete();
@@ -153,10 +167,11 @@ Future<String?> exportUserDataToFile(
   }
 }
 
-bool _listEquals(List<int> a, List<int> b) {
-  if (a.length != b.length) return false;
-  for (var i = 0; i < a.length; i++) {
-    if (a[i] != b[i]) return false;
+bool _endsWith(List<int> tail, List<int> suffix) {
+  final offset = tail.length - suffix.length;
+  if (offset < 0) return false;
+  for (var i = 0; i < suffix.length; i++) {
+    if (tail[offset + i] != suffix[i]) return false;
   }
   return true;
 }

@@ -208,6 +208,8 @@ def scripted_reply(prompt: str) -> Optional[str]:
       ``tundra tundra`` and a media one at ``saffron saffron``, titled from the line's words;
     - v3 short-clip tasks (``models.short_tasks``): ``{"action_items": []}``.
     """
+    if 'Line 1 is a specific title of at most 7 words' in prompt:
+        return 'Planning a release\nThe launch is set for October.'
     if V3_OUTLINE_MARK in prompt:
         lines = [(int(n), text) for n, text in _OUTLINE_LINE.findall(prompt)]
         firsts = [1] + [

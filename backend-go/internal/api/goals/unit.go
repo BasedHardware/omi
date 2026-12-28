@@ -1,8 +1,13 @@
 package goals
 
 import (
+	"context"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
+
+// InvalidStoredGoal selects the plain-text response of a failed model validation.
+type InvalidStoredGoal struct{}
 
 // Unit declares the goal and score routes.
 func Unit(store Store) (apix.Unit, error) {
@@ -12,6 +17,12 @@ func Unit(store Store) (apix.Unit, error) {
 		return apix.Route{Method: "GET", Pattern: path, Policy: policy(apix.EffectPureRead, false, false),
 			Handle: apix.Typed(func(in apix.Input) (Read, *apix.Error) { return decodeRead(in, op) }, store.Read,
 				func(value any) apix.Output {
+					if _, invalid := value.(InvalidStoredGoal); invalid {
+						return apix.Output{Status: 500, Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}, Stream: func(_ context.Context, w apix.StreamWriter) error {
+							_, err := w.Write([]byte("Internal Server Error"))
+							return err
+						}}
+					}
 					if value == nil {
 						value = (*struct{})(nil)
 					}

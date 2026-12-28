@@ -13,6 +13,7 @@ RUN set -eu; \
     make -j4; make install
 
 COPY cmd/apid ./cmd/apid
+COPY cmd/internal ./cmd/internal
 COPY internal ./internal
 ENV CGO_ENABLED=1 PKG_CONFIG_PATH=/opus/lib/pkgconfig
 RUN go build -mod=readonly -trimpath -tags libopus -o /apid ./cmd/apid

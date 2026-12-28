@@ -338,6 +338,14 @@ The mobile `/v2/voice-messages` route uses the same pre-recorded decode and VAD 
 finds no speech, the SSE response ends with a typed `error:` frame whose error is `no_speech` and whose outcome is `expected_silence`; it
 never completes as an empty HTTP 200, and it records no chat-quota question.
 
+Room noise can pass VAD and come back as a stock word in an unrelated language. The same `no_speech` frame ends the stream when the
+transcript is one short word (once or repeated), every letter belongs to a script the user's primary language is not written in, and
+neither their live language profile nor a longer message among their last 30 main-chat rows shows that language
+(`utils/stt/stray_language.py`). Short means at most three letters in Chinese, Japanese, Korean and Thai script, where a few letters
+hold a whole question, and eight elsewhere. The check keeps Latin text and questions with numbers. A longer message in several
+scripts can show more than one language. A single fragment must still fit one language. An unset or `multi` primary language
+keeps the question, as does a failed lookup, which counts in `omi_fallback_total`.
+
 Every `/v4/listen` stream receives a durable, user-scoped `recording_session`
 resource before it creates or resumes a conversation. A client-generated
 `client_conversation_id` remains that resource's ID when present; legacy
@@ -392,7 +400,9 @@ timestamp compatibility path only.
 route on a mismatch. `shadow` has the same routing behavior for validation-only rollout; `enforce` promotes the canonical durable binding
 and rejects durable-store failures. Mapping conflicts, stale-event discards, and legacy fallback paths use shared fallback telemetry for the
 cutover gate. The resource contains only IDs, phase, sequence, schema version, and timestamps; it never stores transcript content,
-credentials, or raw WebSocket payloads.
+credentials, or raw WebSocket payloads. When empty cleanup discards a matching active session, it writes `empty_row_removed_at` in the same
+transaction that removes the conversation. Reconnecting to a missing conversation leaves the timestamp untouched. A `discarded` phase
+alone does not establish why the row is missing.
 
 The same recording ID is always a retry of its original generation: after a terminal result the backend returns that canonical binding and
 its terminal envelope instead of rebinding it. A silence or status rollover on a live WebSocket receives a fresh server-generated recording
@@ -1096,12 +1106,33 @@ Keep up to 16 displaced results (32 KiB) inside the encrypted 128-row lease cach
 ### Archive link cleanup
 
 `AUDIO_LINK_CLEANUP_ENABLED` defaults on. Registration joins the account fence in its transaction.
-Owner deletes revisit matching originals after pending archive delivery. Re-registration and result
-publication refresh the activity clock. Explicitly deferred uploads use the phone retry window.
-Other uploads use the longer custody window. Shared work stays outside dispatch and overdue scans.
+Owner deletes check all destinations under the account gate, including current recording listings, bounded claims
+and any recorded merge steps. A live or unknown destination prevents erasure. Active links have no age cutoff.
+A waiting owner delete with full proof can finish during the audio purge pause.
+For a single name the ordinary owner rule applies. Multiple names also require a known creation time in the
+delivery window, active follow-up, a final projection without uncertainty and complete claim evidence.
+The archive worker checks at most one account every ten minutes and one group of up to 16 shared records per
+account per day. It reads a page per prefix with a 30-second lookup budget and renews the archive
+supervisor lease during long reviews. The owner path checks up to
+1,000 shared records with a ten-second lookup budget. Age is diagnostic only. The unresolved series counts owed
+sources without a provable destination, excluding confirmed living destinations. The lease holder withdraws its
+samples on loss of ownership. Active links older than a fortnight appear in omi_sync_archive_aged_links.
 Turning the switch off restores inline cleanup and registration while existing queue records continue.
 
 Use daily increases of `omi_sync_original_cleanup_total` by outcome and the latest
 `omi_sync_original_cleanup_records` by state and `omi_sync_original_cleanup_oldest_seconds` from the
 dispatcher. The existing session audio alert includes a cleanup with no answer an hour after its due
-time, or open for more than 15 days. `lookup_limit` counts accounts with too many pending links to check.
+time, or one open for at least 15 days, including during the pause. `omi_sync_originals_owed_records`
+and `omi_sync_originals_owed_oldest_seconds` show by `why` what deletes of their owners still owe
+by category. `lookup_limit` counts accounts with too many pending links to check.
+
+An uncertain list with a missing, empty or `unknown` owner keeps the file even for one name. The gauges
+`omi_sync_original_uncertain_files` and `omi_sync_original_uncertain_oldest_seconds` report versions
+whose known destinations are gone but whose list is uncertain. Each scan counts a version
+on its first shared record in name order, using creation time or the review record's start if unavailable.
+This diagnostic checks known owners individually. Erasure still requires proof for every name together.
+During a scan each record reports the larger of the count so far and the previous total, and the older age.
+An incomplete review retains these bounds until a full scan finishes.
+The [shared review](changes/2026-12-28-shared-review.md) uses
+`omi_go_session_audio_purge_passes_total{result="incomplete"}` while a page is pending or a lookup budget
+was reached. Overdue jobs and actual scan failures take priority and still match the overdue alert.

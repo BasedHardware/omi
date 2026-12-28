@@ -30,7 +30,7 @@ async def test_conversation_cache_reuses_current_generation_and_updates_segments
 
     first = await cache.get('conv-1')
     second = await cache.get('conv-1')
-    cache.update_segments([{'id': 'segment-1'}])
+    cache.update_segments('conv-1', [{'id': 'segment-1'}])
 
     assert first is second
     assert second['transcript_segments'] == [{'id': 'segment-1'}]

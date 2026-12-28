@@ -36,6 +36,9 @@ from testing.import_isolation import AutoMockModule, load_module_fresh, stub_mod
 # guard measuring the test rather than a one-time import.
 import utils.memory.learned_today  # noqa: F401
 
+# Loaded once here: a fresh recap_window would otherwise load the Firestore SDK a second time.
+import utils.action_item_visibility  # noqa: F401
+
 # Cases whose assertions are the legacy batch barrier's own timing or turn order.
 _LEGACY_ENGINE_ONLY = {
     'test_blocked_recipient_and_interrupted_page',
@@ -178,6 +181,9 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
         'models.notification_message': _module(
             'models.notification_message',
             NotificationMessage=notification_message,
+        ),
+        'utils.conversations.recap_cards': _module(
+            'utils.conversations.recap_cards', app_cards=lambda _uid, rows: rows, whole_ids=None
         ),
         'utils.conversations.factory': _module(
             'utils.conversations.factory',
@@ -759,6 +765,9 @@ def _loaded_send_path(
             release_notifications_job_run_lock=lambda *_args, **_kwargs: None,
             r=FakeRedis(),
         ),
+        'utils.conversations.recap_cards': _module(
+            'utils.conversations.recap_cards', app_cards=lambda _uid, rows: rows, whole_ids=None
+        ),
         'utils.conversations.factory': _module(
             'utils.conversations.factory',
             deserialize_conversation=lambda _v: _FakeConversation(),
@@ -1268,3 +1277,26 @@ def test_cursor_age_metric_retains_abandonment_signature_then_resets_on_fresh_ti
         assert notifications.daily_summary_metrics.RESUMED_COHORT_AGE._value.get() == 518400
         assert asyncio.run(notifications.send_daily_summary_notification()).complete
         assert notifications.daily_summary_metrics.RESUMED_COHORT_AGE._value.get() == 0
+
+
+def test_skipped_local_hour_is_due_once_at_spring_forward():
+    with _loaded_job() as (n, db, _redis, _fallbacks):
+        zone = 'America/New_York'
+        n.pytz = SimpleNamespace(utc=timezone.utc, all_timezones=[zone], timezone=n.pytz.timezone)
+        jump = datetime(2026, 3, 8, 7, tzinfo=timezone.utc)
+        wall = _fixed_clock(n, jump - timedelta(minutes=15))
+        reads = []
+        db.get_users_for_daily_summary_indexed = lambda zones, hour: reads.append((zones, hour)) or []
+        asyncio.run(n.send_daily_summary_notification())
+        reads.clear()
+        wall['now'] = jump + timedelta(minutes=15)  # missed the transition tick
+        asyncio.run(n.send_daily_summary_notification())
+        assert sorted(reads) == [([zone], 2), ([zone], 3)]
+
+
+def test_repeated_midnight_includes_both_occurrences():
+    with _loaded_job() as (n, *_):
+        day = datetime(2026, 11, 1).date()
+        start, end = n.local_day_bounds_utc(day, 'America/Havana')
+        assert start == datetime(2026, 11, 1, 4, tzinfo=timezone.utc)
+        assert end + timedelta(microseconds=1) == start + timedelta(hours=25)

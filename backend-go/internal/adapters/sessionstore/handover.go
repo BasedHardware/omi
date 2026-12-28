@@ -53,7 +53,7 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		authorized_at=CASE WHEN $6::jsonb IS NULL THEN c.authorized_at END,
 		attempts=CASE WHEN $6::jsonb IS NULL THEN c.attempts ELSE 0 END,
 		lease_until=NULL,ready_at=statement_timestamp(),
-		staging_purge_at=CASE WHEN $6::jsonb IS NULL AND `+keepNoAudio+` THEN statement_timestamp() ELSE c.staging_purge_at END,
+		staging_purge_at=CASE WHEN $6::jsonb IS NULL AND `+erasesAudio+` THEN statement_timestamp() ELSE c.staging_purge_at END,
 		metadata=CASE WHEN $6::jsonb IS NULL AND c.kind='native_record' AND c.object_generation>0
                 THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('gpu_terminal_empty_generation',c.object_generation)
             WHEN $6::jsonb IS NULL THEN c.metadata
