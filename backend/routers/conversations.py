@@ -2403,7 +2403,9 @@ def get_conversation_by_id(
 )
 def patch_conversation_title(conversation_id: str, title: str, uid: str = Depends(auth.get_current_user_uid)):
     _get_valid_conversation_by_id(uid, conversation_id)
-    conversations_db.update_conversation_title(uid, conversation_id, title)
+    with retry_if_unreadable('conversation_visibility'):
+        if conversations_db.update_conversation_title(uid, conversation_id, title) is False:
+            raise HTTPException(status_code=404, detail='Conversation not found')
     return {
         'status': 'Ok',
         'conversation': v3_sync_repeats.as_served(_get_valid_conversation_by_id(uid, conversation_id)),
@@ -3930,7 +3932,9 @@ def send_conversation_share_email(
 def set_conversation_starred(conversation_id: str, starred: bool, uid: str = Depends(auth.get_current_user_uid)):
     logger.info(f'update_conversation_starred {conversation_id} {starred} {uid}')
     _get_valid_conversation_by_id(uid, conversation_id)
-    conversations_db.set_conversation_starred(uid, conversation_id, starred)
+    with retry_if_unreadable('conversation_visibility'):
+        if conversations_db.set_conversation_starred(uid, conversation_id, starred) is False:
+            raise HTTPException(status_code=404, detail='Conversation not found')
     return {
         "status": "Ok",
         "conversation": transcribing_hold.project(

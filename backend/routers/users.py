@@ -8,6 +8,8 @@ concentrate here even though most routes are plain users/{uid} CRUD.
 
 from __future__ import annotations
 
+from utils.conversations.retry_unreadable import retry_if_unreadable
+from utils.conversations.layer import read_live_product
 import re
 import uuid
 from typing import Annotated, List, Dict, Any, Literal, Union, Optional
@@ -903,7 +905,8 @@ def delete_followup_question_endpoint(memory_id: str, uid: str = Depends(auth.ge
         if not memory:
             raise HTTPException(status_code=400, detail='No memory in progres')
     else:
-        memory = get_conversation(uid, memory_id)
+        with retry_if_unreadable('conversation_visibility'):
+            memory = read_live_product(get_conversation, uid, memory_id)
     if not memory or memory.get('deleted', False) or memory.get('recording') or is_pre_pairing_quarantined(memory):
         raise HTTPException(status_code=404, detail='Conversation not found')
     if memory.get('is_locked', False):
@@ -940,8 +943,11 @@ def get_memory_summary_rating(memory_id: str, uid: str = Depends(auth.get_curren
     rating = get_conversation_summary_rating_score(memory_id)
     if not rating or rating.get('uid') != uid:
         return {'has_rating': False}
-    fields = ['deleted', 'pre_pairing_quarantined', 'home_hidden_reason']
-    owner_record = conversations_db.get_conversation_raw_snapshot(uid, memory_id, field_paths=fields)
+    fields = ['id', 'deleted', 'pre_pairing_quarantined', 'home_hidden_reason']
+    with retry_if_unreadable('conversation_visibility'):
+        owner_record = read_live_product(
+            conversations_db.get_conversation_raw_snapshot, uid, memory_id, field_paths=fields
+        )
     if owner_record is None or owner_record.get('deleted') or is_pre_pairing_quarantined(owner_record):
         return {'has_rating': False}
     return {'has_rating': rating.get('value', -1) != -1, 'rating': rating.get('value', -1)}

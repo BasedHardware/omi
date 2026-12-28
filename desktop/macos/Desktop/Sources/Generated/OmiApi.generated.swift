@@ -3251,12 +3251,14 @@ public enum OmiAPI {
   public struct GoalDetailProjection: Codable {
     public let activeThreads: [Workstream]
     public let goal: GoalResponse
+    public let incomplete: Bool?
     public let progressEvents: [GoalProgressEvent]
     public let tasks: [ActionItemResponse]
 
     private enum CodingKeys: String, CodingKey {
       case activeThreads = "active_threads"
       case goal
+      case incomplete
       case progressEvents = "progress_events"
       case tasks
     }
@@ -3265,13 +3267,15 @@ public enum OmiAPI {
       let c = try decoder.container(keyedBy: CodingKeys.self)
       activeThreads = try c.decode([Workstream].self, forKey: .activeThreads)
       goal = try c.decode(GoalResponse.self, forKey: .goal)
+      incomplete = try c.decodeIfPresent(Bool.self, forKey: .incomplete)
       progressEvents = try c.decode([GoalProgressEvent].self, forKey: .progressEvents)
       tasks = try c.decode([ActionItemResponse].self, forKey: .tasks)
     }
 
-    public init(activeThreads: [Workstream], goal: GoalResponse, progressEvents: [GoalProgressEvent], tasks: [ActionItemResponse]) {
+    public init(activeThreads: [Workstream], goal: GoalResponse, incomplete: Bool? = nil, progressEvents: [GoalProgressEvent], tasks: [ActionItemResponse]) {
       self.activeThreads = activeThreads
       self.goal = goal
+      self.incomplete = incomplete
       self.progressEvents = progressEvents
       self.tasks = tasks
     }
@@ -6965,6 +6969,7 @@ public enum OmiAPI {
   public struct WorkstreamDetailProjection: Codable {
     public let artifacts: [ArtifactDescriptor]
     public let checkpoints: [ContinuationCheckpoint]
+    public let incomplete: Bool?
     public let recentEvents: [WorkstreamEvent]
     public let tasks: [ActionItemResponse]
     public let workstream: Workstream
@@ -6972,6 +6977,7 @@ public enum OmiAPI {
     private enum CodingKeys: String, CodingKey {
       case artifacts
       case checkpoints
+      case incomplete
       case recentEvents = "recent_events"
       case tasks
       case workstream
@@ -6981,14 +6987,16 @@ public enum OmiAPI {
       let c = try decoder.container(keyedBy: CodingKeys.self)
       artifacts = try c.decode([ArtifactDescriptor].self, forKey: .artifacts)
       checkpoints = try c.decode([ContinuationCheckpoint].self, forKey: .checkpoints)
+      incomplete = try c.decodeIfPresent(Bool.self, forKey: .incomplete)
       recentEvents = try c.decode([WorkstreamEvent].self, forKey: .recentEvents)
       tasks = try c.decode([ActionItemResponse].self, forKey: .tasks)
       workstream = try c.decode(Workstream.self, forKey: .workstream)
     }
 
-    public init(artifacts: [ArtifactDescriptor], checkpoints: [ContinuationCheckpoint], recentEvents: [WorkstreamEvent], tasks: [ActionItemResponse], workstream: Workstream) {
+    public init(artifacts: [ArtifactDescriptor], checkpoints: [ContinuationCheckpoint], incomplete: Bool? = nil, recentEvents: [WorkstreamEvent], tasks: [ActionItemResponse], workstream: Workstream) {
       self.artifacts = artifacts
       self.checkpoints = checkpoints
+      self.incomplete = incomplete
       self.recentEvents = recentEvents
       self.tasks = tasks
       self.workstream = workstream

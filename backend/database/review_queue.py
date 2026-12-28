@@ -1,3 +1,5 @@
+from database import conversation_markers
+from database.conversation_sources import memory_conversation_ids
 import copy
 import hashlib
 from datetime import datetime, timezone
@@ -424,8 +426,24 @@ def _authoritative_canonical_review_page(uid: str, items: List[Dict[str, Any]]) 
             if source_id in source_snapshots:
                 source_snapshots[source_id] = snapshot
 
-    projected: List[Dict[str, Any]] = []
+    sources = []
     for item in items:
+        snapshot = source_snapshots.get(str(item.get('fact_id') or '').strip())
+        source = snapshot.to_dict() if snapshot is not None and snapshot.exists else {}
+        sources.append([key for row in (item, source) for key in memory_conversation_ids(row) if key])
+    invalid = {key for group in sources for key in group if '/' in key}
+    removed = invalid | (
+        conversation_markers.deleted_ids(
+            uid, (key for group in sources for key in group if key not in invalid), client=db, compact=True
+        )
+        if any(sources)
+        else set()
+    )
+    projected: List[Dict[str, Any]] = []
+    for item, keys in zip(items, sources):
+        if not removed.isdisjoint(keys):
+            projected.append({})
+            continue
         if _is_canonical_review_item(item):
             memory_id = str(item.get('fact_id') or '').strip()
             projected.append(
@@ -592,6 +610,8 @@ def list_review_conflicts(uid: str, status: str = 'pending', limit: int = 100) -
             stale_original_items.extend(page_items)
             stale_projected_items.extend(projected_page)
         for item in projected_page:
+            if not item:
+                continue
             if status and item.get('status') != status:
                 continue
             review_id = str(item.get('review_id') or '').strip()
@@ -655,6 +675,8 @@ def list_review_conflicts(uid: str, status: str = 'pending', limit: int = 100) -
         documents=legacy_documents,
     )
     for item in projected_legacy_items:
+        if not item:
+            continue
         if status and item.get('status') != status:
             continue
         review_id = str(item.get('review_id') or '').strip()

@@ -1,5 +1,6 @@
 """Recoverable duplicate-fact merge journal; undo appends two direct-user tails."""
 
+from database.review_change_sources import require_visible_change
 from datetime import datetime, timezone
 from typing import Literal, cast
 
@@ -105,6 +106,7 @@ def set_undone(uid, change_id, undone, data):
     @firestore.transactional
     def reserve(tx):
         latest = store.require_doc(uid, ref.get(transaction=tx).to_dict())
+        require_visible_change(uid, latest, tx)
         if latest['change']['undone'] == undone and latest['phase'] == 'applied':
             return latest, False
         if latest['phase'] not in {'applied', phase}:
@@ -175,6 +177,7 @@ def set_undone(uid, change_id, undone, data):
     @firestore.transactional
     def finish(tx):
         current = store.require_doc(uid, ref.get(transaction=tx).to_dict())
+        require_visible_change(uid, current, tx)
         if current.get('revision') != latest['revision'] or current['phase'] not in {phase, 'applied'}:
             raise store.ReviewConflict('Merge reversal changed during apply')
         if current['phase'] == 'applied':

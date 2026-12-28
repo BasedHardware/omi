@@ -1066,6 +1066,7 @@ class TestMcpSseLockRedaction:
 class TestUsersLockEnforcement:
     """L2/L3: Users endpoints must enforce lock."""
 
+    @pytest.mark.usefixtures('no_deletion_markers')
     def test_followup_question_rejects_locked(self):
         """L2: delete_followup_question_endpoint must raise 402 for locked conversations."""
         from routers.users import delete_followup_question_endpoint
@@ -1079,6 +1080,7 @@ class TestUsersLockEnforcement:
                 delete_followup_question_endpoint(memory_id="conv-1", uid="test-uid")
             assert exc_info.value.status_code == 402
 
+    @pytest.mark.usefixtures('no_deletion_markers')
     def test_followup_question_allows_unlocked(self):
         """delete_followup_question_endpoint should proceed for unlocked conversations."""
         from routers.users import delete_followup_question_endpoint
@@ -1902,6 +1904,7 @@ class TestMcpSseMemoryLockEnforcement:
 class TestFolderMoveLockEnforcement:
     """Gap 10 + bonus: Folder move must reject locked conversations."""
 
+    @pytest.mark.usefixtures('no_deletion_markers')
     def test_move_conversation_rejects_locked(self):
         import database.conversations as conversations_db
 
@@ -1916,6 +1919,7 @@ class TestFolderMoveLockEnforcement:
         except Exception as e:
             assert e.status_code == 402
 
+    @pytest.mark.usefixtures('no_deletion_markers')
     def test_move_conversation_allows_unlocked(self):
         import database.conversations as conversations_db
         import database.folders as folders_db

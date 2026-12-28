@@ -1,3 +1,4 @@
+from utils.conversations.retry_unreadable import retry_if_unreadable
 from utils.generated_compute import require_generated_compute, generated_compute_configured
 import base64
 import hashlib
@@ -992,7 +993,8 @@ def list_memory_review_queue(
         cast(Callable[..., str], _auth_module.with_rate_limit(auth.get_current_user_uid, "memories:review"))
     ),
 ):
-    return review_queue.list_review_conflicts(uid, status=status, limit=limit)
+    with retry_if_unreadable('conversation_visibility'):
+        return review_queue.list_review_conflicts(uid, status=status, limit=limit)
 
 
 @router.post(
