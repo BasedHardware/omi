@@ -131,6 +131,10 @@
     "policy": "storage",
     "reason": "The erasure worker checks whether the owner's conversation still exists before clearing a released hold's deferral."
   },
+  "backend/database/card_list_review.py:collection": {
+    "policy": "storage",
+    "reason": "Owner-scoped claim, redirect and membership metadata for bounded card admission work."
+  },
   "backend/database/conversation_tombstones.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."

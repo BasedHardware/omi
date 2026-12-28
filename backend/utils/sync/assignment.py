@@ -14,6 +14,7 @@ from models.conversation_continuity import DEFAULT_GAP_SECONDS
 import time
 
 import logging
+from database import card_list_review
 from database.conversation_queue_flow import stage_conversation_flow
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, TypeVar
 from uuid import NAMESPACE_URL, uuid5
@@ -1665,6 +1666,11 @@ def assign_in_transaction(
             raise SyncAssignmentConflict(
                 'retained WAL lineage requires merge authority', subtype=Reason.ANCESTRY_FLATTEN_REJECTED
             )
+        card_list_review.inherit(accepted.payload, accepted.matched.get(accepted.canonical), read)
+        if any((read.get(key) or {}).get(card_list_review.FIELD) for key in lineage_updates | {accepted.canonical}):
+            accepted.payload[card_list_review.FIELD] = True
+            for patch in (accepted.custody_updates or {}).values():
+                patch[card_list_review.FIELD] = True
     remember_size_payload(canonical, result)
     for accepted in [chosen, *extra_plans]:
         remember_size_payload(accepted.canonical, accepted.result)

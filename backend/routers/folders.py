@@ -1,3 +1,4 @@
+from database import card_list_review
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from utils.conversations.layer import read_live_product, read_product as read_product_conversation
 import logging
@@ -162,7 +163,11 @@ def get_folder_conversations(
     history = history_gate.HistoryGate(uid)
     for conv in conversations:
         try:
-            prepared = conversations_db.prepare_listed_conversation(conv, uid, defer_home_title=True)
+            prepared = (
+                conv
+                if conv.get(card_list_review.FIELD)
+                else conversations_db.prepare_listed_conversation(conv, uid, defer_home_title=True)
+            )
             if prepared is not None:
                 projected = history.row(transcribing_hold.project(prepared))
                 valid_conversations.append(Conversation.model_validate(redact_conversation_for_list(projected)))

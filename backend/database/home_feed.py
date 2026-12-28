@@ -38,6 +38,7 @@ MAX_PREPARE_READS = 400
 MAX_PREPARE_BYTES = 2 * 1024 * 1024
 # Never read transcripts, photos, member lists or the episode's full content on GET.
 FEED_FIELDS = [
+    'v3_list_review',
     'id',
     END_RECORD,
     'home_sort_at',
@@ -469,6 +470,9 @@ def feed(
             # a normal source write or prepare refreshes the display metadata.
             if pending is True or (pending is not False and not ready_receipt):
                 title = display_title(title, display.get('preview', ''), label_recording=ready_receipt)
+        if row.get('v3_list_review'):
+            # This compact projection cannot revalidate the stored headline or preview.
+            title, display = '', {}
         return {
             'id': f'{kind}:{row["id"]}',
             'kind': kind,

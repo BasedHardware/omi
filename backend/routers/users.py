@@ -493,6 +493,8 @@ async def run_conversation_batch_purge(
         )
     elif kind == 'session_audio':
         run = deletion_batch_purge.run_session_audio
+    elif job_id.startswith(conversation_batch_purge_jobs.REVIEW_PREFIX):
+        run = conversation_batch_purge_jobs.run_review
     elif job_id.startswith(conversation_batch_purge_jobs.SOURCE_PREFIX):
         run = deletion_batch_purge.run_source
     else:

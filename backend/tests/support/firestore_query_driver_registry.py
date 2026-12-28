@@ -229,13 +229,15 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.merged_sources._claim_one': '74cb2a4fe3aab837ddbeee5ff769dba5264df33088e4d977c1ecf499160c5a36',
+    'database.card_list_review.stage': '2cff4da938bd323080eaa0360b4c11d65e53e5bf38ceffda9cd2cfdf3b35c776',
+    'database.card_list_review.resume': '54e0689ce4b81a408d6fa6fe85ec32ebedf3a10c7f09dbd9d1dac78f8406c242',
+    'database.merged_sources._claim_one': '85d91a7d26a7292c979da4b5a7630aa369f91daa76c985983447cec679525fd8',
     'database.merged_sources.recheck': '60b2d16683b758836fa5b50c3f2f4047a5cdf8fc293bd242c3f9459d79959c66',
     'database.merged_sources.claim': 'ed2e9b18aac894f7aa73d6b28b95677e779c372d5f6fbac40b174a1eed1c58f8',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
-    'database.conversations_v3.commit_projection': 'e91485839d6d401b0935adb136096e349cabec79d2d2e5b605f05f65e07b6cfd',
+    'database.conversations_v3.commit_projection': '5701f56f3b34bc5948ea576236485bd391dfd39a51312d7e97c2e0aadf70e03d',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
-    'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
+    'database.batch_pipeline_conversation_purge_scans._claim': 'a48d1bb09251e7b5402065fb341028b888df8afd5fe170c47ef94065fe6bca42',
     'database.delete_leftovers.publish_delete_leftovers': 'de5af8ef164efa350e6da577ca2f8bb72286260bb18e48a4fa1a5085ec1a0942',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     # Re-reviewed (SCA-7909): the execution pass takes rows from _execution_candidates, which pages
@@ -260,7 +262,7 @@ BODY_DIGEST = {
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
-    'database.conversation_batch_purge_jobs.run_job': 'f083a0c959d4ab990838b0d272c72cfc519c67af1eb0e299159ab331caa03f18',
+    'database.conversation_batch_purge_jobs.run_job': 'e82aca140c255b343dba72976347b0247986686cecd2f2b75acc34689ae2be56',
     'database.batch_pipeline_store.promote_record_recoveries': '6ee33d7de94284779c1779f46bc38025c11c25c45de70ed1e1a7b0bcafcdb02d',
     'database.record_custody_receipts.prune': 'a01ec56fc4132450ccd96a0eb11f59bfbdfdb8e7760e8c8d565f11ccd3af8e23',
     'database.action_items.FirestoreActionItems.iter_all': '1bc86d38c0b932c87e130090fde9d1105a6ca0df82c636b7dca0e2fd24c9d6d3',
@@ -850,8 +852,8 @@ _add(
 _add(
     CoveredByEntry(
         'database.conversation_batch_purge_jobs.run_job',
-        covered_by=('database.conversation_batch_purge_jobs.segment_records',),
-        reason='delegates its only stream to segment_records, which owns the recorded caller',
+        covered_by=('database.conversation_batch_purge_jobs.segment_records', 'database.card_list_review._listings'),
+        reason='delegates journal reads to segment_records and publication discovery to _listings via resume',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversation_batch_purge_jobs.run_job'],
     )
@@ -1890,6 +1892,31 @@ _add(
 )
 
 _add(
+    CoveredByEntry(
+        'database.card_list_review.stage',
+        ('database.card_list_review._listings',),
+        'Only _listings issues a query. Claimants and recordings use document IDs.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.card_list_review.stage'],
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.card_list_review.resume',
+        ('database.card_list_review._listings',),
+        'Only _listings issues a query. Outstanding marks are retried by document ID.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.card_list_review.resume'],
+    )
+)
+_add(
+    DriverEntry(
+        'database.card_list_review._listings',
+        base={'coll': ref_collection(f'users/{UID}/conversations')},
+        domains={'group': [['source'], ['early', 'late']]},
+    )
+)
+_add(
     DriverEntry(
         'database.conversation_markers.has_markers',
         base={'uid': UID},
@@ -2214,6 +2241,7 @@ _add(
             'show_held': (False, 'post-read visibility only; same query'),
             'metadata_only': (False, 'wrapper decode behavior only; same query'),
             'on_prepared': (None, 'row preparation callback only; same query'),
+            'review': (None, 'per-card admission after the query'),
             'rewind_prepared': (None, 'discard staged compact checkpoints on full replay; same query'),
             'limit': _LIMIT,
             'offset': _OFFSET,
@@ -4573,7 +4601,8 @@ for entry in (
         'Re-reviewed 2026-12-25: a failed write is sorted by the shared size-limit text check; no new query. '
         'Re-reviewed 2026-12-26: a commit reads the tombstones of the recordings that join a conversation, by ID in one '
         'more BatchGet of its transaction; at most one per loaded recording, none if nothing joins, no new query. '
-        'Task removals use the conversation snapshot already read by the revision fence.',
+        'Task removals use the conversation snapshot already read by the revision fence. '
+        'Review membership uses the same transactional snapshots.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
@@ -4811,7 +4840,7 @@ _add(
 _add(
     SkipEntry(
         'database.merged_sources._claim_one',
-        reason='Source decisions read documents by id. The listing and open merge queries have their own drivers.',
+        reason='Point reads plus drivers for listed_by_a_living, _open_merge and card_list_review._listings.',
         body_digest=BODY_DIGEST['database.merged_sources._claim_one'],
     )
 )
@@ -4819,7 +4848,7 @@ _add(
 _add(
     SkipEntry(
         'database.merged_sources.recheck',
-        reason='Source decisions read documents by id. The listing and open merge queries have their own drivers.',
+        reason='Point reads plus drivers for listed_by_a_living, _open_merge and card_list_review._listings.',
         body_digest=BODY_DIGEST['database.merged_sources.recheck'],
     )
 )
@@ -4827,7 +4856,7 @@ _add(
 _add(
     SkipEntry(
         'database.merged_sources.claim',
-        reason='Source decisions read documents by id. The listing and open merge queries have their own drivers.',
+        reason='Point reads plus drivers for listed_by_a_living, _open_merge and card_list_review._listings.',
         body_digest=BODY_DIGEST['database.merged_sources.claim'],
     )
 )

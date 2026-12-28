@@ -6,6 +6,7 @@ import re
 
 from google.cloud import firestore
 
+from database import card_list_review
 from database import conversations, recording_cuts
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
@@ -171,6 +172,9 @@ def repair(client, uid, donor_id, *, mode='preview', receipt=None):
             return {'outcome': 'ready', 'receipt': token, 'chain': chain, 'prior': prior, 'patches': patches}
         if receipt != token:
             raise sync_custody.CustodyBlocked('preview_changed')
+        if any((snapshots[key].to_dict() or {}).get(card_list_review.FIELD) for key in chain):
+            for key in {*patches, cid}:
+                tx.update(coll.document(key), {card_list_review.FIELD: True})
         for rid, patch in patches.items():
             _write_patch(tx, coll.document(rid), patch)
         tx.create(journal, journal_data)

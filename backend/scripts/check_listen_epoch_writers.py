@@ -117,6 +117,18 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Updates intake and users/{uid}/sync_content_ledger docs (batch_pipeline_coalescing_completion.py:73-76; ref at sync_ledger.py:104-106)',
     ),
+    'backend/database/card_list_review.py::resume': _writer(
+        NOT_LIVE,
+        "Retries only the v3_list_review bit on existing recordings or cards. No session or listen content changes.",
+    ),
+    'backend/database/card_list_review.py::stage': _writer(
+        NOT_LIVE,
+        "Combines list admission with recording cut or send-block patches. No listen content or session fields change.",
+    ),
+    'backend/database/card_list_review.py::mark': _writer(
+        NOT_LIVE,
+        "Reads deleted as a membership filter. Its only conversation write sets v3_list_review on an existing row, preserving every listen field.",
+    ),
     'backend/database/candidates.py::_task_create_storage': _writer(
         NOT_LIVE,
         "A pure builder of a task document dict. 'status' is TaskStatus (candidates.py:859)",

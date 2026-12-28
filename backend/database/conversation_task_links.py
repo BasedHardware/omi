@@ -135,6 +135,7 @@ def browse_candidate_page(
             'user_title',
             'user_corrections_compressed',
             'folder_user_set',
+            'v3_list_review',
             *SETTLING_FIELDS,
             *transcribing_hold.READ_FIELDS,
             'deleted',

@@ -15,6 +15,7 @@ from google.api_core.exceptions import GoogleAPICallError, RetryError
 from google.cloud import firestore
 from prometheus_client import Counter
 
+from database import card_list_review
 from database import _client
 from database import conversation_tombstones as tombstones
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
@@ -44,7 +45,7 @@ SOURCES.labels('passed_on', 'hop_limit')
 for _outcome in ('erased', 'listed', 'passed_on', 'waiting'):
     for _reason in BROKEN:
         SOURCES.labels(_outcome, _reason)
-FIELDS = (
+FIELDS: tuple[str, ...] = (
     'deleted',
     'sync_merged_into',
     'sync_merged_from',
@@ -173,7 +174,7 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
         return 'listed', reason
 
     @firestore.transactional
-    def decide(tx: Any, source: str) -> tuple[str, str] | None:
+    def decide(tx: Any, source: str, defer: bool) -> tuple[str, str] | None:
         nonlocal check_reason
         check_reason = None
         if debt is not None and debt.reference.get(transaction=tx).update_time != debt.update_time:
@@ -188,8 +189,9 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
                 raise tombstones.SourcesUndecided('account deletion pending')
 
         def read(cid: str) -> dict[str, Any]:
-            fields: list[str] = list(FIELDS)
-            if debt is not None:
+            # Publication needs all recording links and claims on the erased row alone.
+            fields = None if cid == source and not merging else list(FIELDS)
+            if fields is not None and debt is not None:
                 fields.extend([UNRESOLVED_SOURCES, 'claims', 'v3_pending', 'v3_backfill_run'])
             found = user.collection('conversations').document(cid).get(field_paths=fields, transaction=tx)
             return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
@@ -246,6 +248,8 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
             covered = covered_by_delete(tx, client, uid, source)
         # Earlier audio workers recheck listings only on marks with this field.
         fields = {ERASED_WITH: conversation_id, UNLISTED: True}
+        if not merging:
+            card_list_review.stage(tx, client, user, source, row, defer=defer)
         if own.exists:
             tx.update(ref, fields)
         else:
@@ -265,7 +269,9 @@ def _claim_one(client, uid, conversation_id, source, *, merging=None, debt=None)
         return 'erased', check_reason or ''
 
     try:
-        answer = _client.run_transactional(client, decide, source, transient=True)
+        answer = card_list_review.commit(
+            lambda defer: _client.run_transactional(client, decide, source, defer, transient=True)
+        )
     except (tombstones.SourcesUndecided, GoogleAPICallError, RetryError) as error:
         if isinstance(error, tombstones.MergeDepthExceeded):
             check_reason = 'hop_limit'

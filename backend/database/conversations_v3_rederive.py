@@ -18,6 +18,7 @@ from database import conversations_v3 as store
 from database.conversation_epoch import EpochWriter, bump_conversation_epochs
 from database import conversations_v3_backfill_runs as runs
 from database import conversations_v3_leases as leases
+from database import card_list_review
 from database import home_visibility_index
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
@@ -362,7 +363,8 @@ def already_undone(row, entry, run_id):
 
 
 def _unstamped(row):
-    return {k: v for k, v in row.items() if k not in COMMIT_STAMPED_FIELDS and k != home_visibility_index.FIELD}
+    ignored = {*COMMIT_STAMPED_FIELDS, home_visibility_index.FIELD, card_list_review.FIELD}
+    return {k: v for k, v in row.items() if k not in ignored}
 
 
 # A prior the owner's deletion or protection change emptied: the run can no longer be undone exactly.
@@ -566,6 +568,9 @@ def undo_live_rederive(uid, held_leases, run_id, entries, *, firestore_client=No
         rids.update(rid for cid in ours for rid in (current[cid] or {}).get('v3_recording_ids') or [])
         rids.update(rid for e in entries if e['id'] in ours for rid in e.get('sources') or [])
         sources = {rid: coll.document(rid).get(transaction=tx) for rid in sorted(rids)}
+        for cid, patch in restore.items():
+            claims = {c['recording_id'] for c in by_id[cid].get('claims') or []}
+            card_list_review.inherit(patch, current[cid], {rid: sources[rid].to_dict() for rid in claims})
         if any(not snapshot.exists for snapshot in sources.values()):
             # A source the run's claims name is gone: the rows cannot get their claims back.
             raise Conflict('undo_source_missing')

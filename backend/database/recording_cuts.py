@@ -24,6 +24,7 @@ CUT_FIELDS = [
     'v3_audio_purge_pending',
     'v3_audio_erased',
 ]
+REVIEW_FIELDS = [*CUT_FIELDS, 'sync_merged_into', 'sync_merged_from', 'v3_list_review']
 
 
 def _own_intervals(recording, conversation_id, row):
@@ -109,9 +110,10 @@ def _recordings_of(client, uid, row, sources):
     ids = recording_ids(row)
     if not ids:
         return
-    for snapshot in client.get_all([coll.document(rid) for rid in sorted(ids)], field_paths=CUT_FIELDS):
+    fields = REVIEW_FIELDS if sources is not None else CUT_FIELDS
+    for snapshot in client.get_all([coll.document(rid) for rid in sorted(ids)], field_paths=fields):
         recording = snapshot.to_dict() or {}
-        if sources is not None and len(sources) < 16:
+        if sources is not None:
             sources.append((snapshot, recording))
         if recording.get('recording'):
             yield snapshot, recording

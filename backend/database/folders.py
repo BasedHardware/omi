@@ -29,6 +29,8 @@ from database.ports.folders import (
     FolderUpdate,
     resolve_category_folder_id as resolve_category_folder_id,
 )
+from database import card_list_review
+from database.conversation_revisions import firestore_revision_datetime
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 from models.pre_pairing_quarantine import QUARANTINE_REASON, is_pre_pairing_quarantined
 
@@ -53,7 +55,10 @@ _COPY_COUNT_FIELDS = (
 
 def _typed_doc(doc: Any) -> Dict[str, Any]:
     raw: object = doc.to_dict()
-    return cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
+    row = cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
+    if row.get(card_list_review.FIELD) and (revision := firestore_revision_datetime(getattr(doc, 'update_time', None))):
+        row['updated_at'] = revision
+    return row
 
 
 def counts_in_folder(row: dict[str, Any]) -> bool:
@@ -463,8 +468,10 @@ class FirestoreFolders:
         source of a converted conversation gives its place to the copies cut from it.
         """
         # database.conversations imports this module.
-        from database.conversations import is_visible_conversation
+        from database.conversations import is_visible_conversation, prepare_listed_conversation
+        from utils.conversations.media_disclosure import ListReview
 
+        review = ListReview(self.space_id)
         query = self.owner.collection('conversations').where(filter=FieldFilter('folder_id', '==', folder_id))
         if not include_discarded:
             query = query.where(filter=FieldFilter('discarded', '==', False))
@@ -483,7 +490,11 @@ class FirestoreFolders:
                 if is_visible_conversation(data, include_discarded=include_discarded, presentation=True)
             ]
             gone = deleted_ids(self.space_id, [row['id'] for row in visible], client=self.client)
-            rows.extend(row for row in visible if row['id'] not in gone)
+            batch = [row for row in visible if row['id'] not in gone]
+            review.cleared(batch)
+            rows.extend(
+                review.rows(batch, lambda row: prepare_listed_conversation(row, self.space_id, defer_home_title=True))
+            )
             if len(docs) < size:
                 break
             size, last = _FOLDER_SCAN_ROWS, docs[-1]

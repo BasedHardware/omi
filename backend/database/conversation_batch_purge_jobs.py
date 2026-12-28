@@ -51,7 +51,7 @@ from database.privacy_check_metrics import (
     observe_session_audio_scan_failure,
 )
 from database._client import get_firestore_client, is_expired_transaction_error
-from database import rpc_deadline
+from database import rpc_deadline, card_list_review
 from database import legal_holds
 from database.legal_holds import LegalHoldActive, assert_account_deletion_permitted
 
@@ -59,6 +59,7 @@ logger = logging.getLogger(__name__)
 
 COLLECTION = 'conversation_batch_purge_jobs'
 SOURCE_PREFIX = 'source-'
+REVIEW_PREFIX = 'review-'
 SOURCE_HOURLY = timedelta(hours=1)
 SOURCE_DAILY = timedelta(days=1)
 SOURCE_CENSUS_LIMIT = 1000
@@ -175,6 +176,42 @@ def owe_source(tx, client, uid, owner, source: str | Iterable[str]):
     return debts[0][1] if single else [ref for _, ref, _ in debts]
 
 
+def keep_review(writer, client, uid, cid, fields):
+    """An older worker can retire the ordinary purge. Keep the same marks outside its clocks and owner scans."""
+    ref = client.collection(COLLECTION).document(REVIEW_PREFIX + job_id(uid, cid))
+    writer.set(
+        ref,
+        {'source_owner': uid, 'conversation_id': cid, 'source_due': _now(), **fields},
+        merge=True,
+    )
+
+
+def run_review(job: str, generation: int) -> str:
+    """Only settle the revision read. A repeat may have added more cards during publication."""
+    client = get_firestore_client()
+    ref = client.collection(COLLECTION).document(job)
+    snapshot = ref.get()
+    row = snapshot.to_dict() or {}
+    if row.get('owed_source') or row.get('source_generation') != generation or not row.get('dispatched_at'):
+        return 'superseded'
+    rpc_deadline.bind_firestore_client(client)
+    with rpc_deadline.rpc_deadline(rpc_deadline.now() + RUN_BUDGET_SECONDS):
+        remaining = _publish_marks(client, {**row, 'uid': row['source_owner']})
+    version = client.write_option(last_update_time=snapshot.update_time)
+    if any(remaining.values()):
+        ref.update(
+            {
+                **remaining,
+                'source_due': _now() + timedelta(seconds=REDRIVE_SECONDS),
+                'dispatched_at': firestore.DELETE_FIELD,
+            },
+            option=version,
+        )
+        return 'marks_owed'
+    ref.delete(option=version)
+    return 'published'
+
+
 def run_source(job: str, generation: int, *, erase: Callable) -> str:
     """Only the dispatch of a recorded source can enter the full source cascade."""
     from database import conversation_tombstones, merged_sources
@@ -186,6 +223,20 @@ def run_source(job: str, generation: int, *, erase: Callable) -> str:
     if not row.get('dispatched_at') or row.get('source_generation') != generation:
         return 'superseded'
     uid, parent, source = row['source_owner'], row['source_parent'], row['owed_source']
+    # Separate co-resident marks before a source decision can retire or postpone them.
+    marks = {key: firestore.ArrayUnion(row[key]) for key in ('review_cards', 'review_sources') if row.get(key)}
+    if marks:
+        batch = client.batch()
+        keep_review(batch, client, uid, row.get('conversation_id', source), marks)
+        batch.update(
+            ref,
+            {key: firestore.DELETE_FIELD for key in marks},
+            option=client.write_option(last_update_time=snapshot.update_time),
+        )
+        split_version = batch.commit()[-1].update_time
+        snapshot = ref.get()
+        if snapshot.update_time != split_version:
+            return 'superseded'
     try:
         outcome = merged_sources.recheck(snapshot)
         if outcome == 'superseded':
@@ -620,6 +671,15 @@ def _owner_transaction(client: Any, body: Callable[[Any, int], Any], limit: int)
             limit //= 2
 
 
+def _publish_marks(client, row):
+    try:
+        user = client.collection('users').document(row['uid'])
+        return card_list_review.resume(client, user, row)
+    except Exception:
+        logger.warning('conversation list publication deferred')
+        return {key: row.get(key, []) for key in ('review_sources', 'review_cards')}
+
+
 def finish_run(
     job: str,
     generation: int,
@@ -631,8 +691,8 @@ def finish_run(
     collection: str = COLLECTION,
     erased_audio_source_ids: list[str] | None = None,
     release_batch: bool = False,
-) -> bool:
-    """Only completed removes an obligation. True for a committed completion or terminal failure.
+) -> bool | None:
+    """True for a committed completion or terminal failure. None when marks remain owed.
 
     ``release_batch`` completes the job alone: its batch was not covered, so those jobs fall due again.
     """
@@ -652,6 +712,7 @@ def finish_run(
     current = now or _now()
     ref = client.collection(collection).document(job)
 
+    reviewed = None
     limit: int | None = None
 
     def body(transaction):
@@ -698,6 +759,22 @@ def finish_run(
                 },
             )
             return True
+        if outcome == 'completed' and (row.get('review_sources') or row.get('review_cards')):
+            if reviewed is None:
+                return row
+            if any(reviewed.values()):
+                transaction.update(
+                    ref,
+                    {
+                        **release,
+                        **reviewed,
+                        **_schedule(row, current + timedelta(seconds=REDRIVE_SECONDS)),
+                        'last_outcome': 'failed',
+                    },
+                )
+                return 'marks_owed'
+            transaction.update(ref, reviewed)
+            return None
         if outcome == 'completed':
             batch = row.get('owner_batch') or {}
             keys = list(batch)
@@ -741,7 +818,11 @@ def finish_run(
                     continue
                 other = member.to_dict() or {}
                 covered = {name: batch[member.id].get(name) for name in ('armed_at', 'arm_revision')}
-                if _arm(other) == covered and not release_batch:
+                if (
+                    _arm(other) == covered
+                    and not release_batch
+                    and not (other.get('review_sources') or other.get('review_cards'))
+                ):
                     transaction.delete(member.reference)
                 else:  # Not covered, or deleted again while this pass ran: it still owes its own.
                     transaction.update(member.reference, _schedule(other, current))
@@ -777,6 +858,11 @@ def finish_run(
                 raise
             limit //= 2
         else:
+            if isinstance(result, dict):
+                reviewed = _publish_marks(client, result)
+                continue
+            if result == 'marks_owed':
+                return None
             if result is not None:
                 return result
 
@@ -1055,6 +1141,10 @@ def run_job(
         if claim != 'run' or row is None or token is None:
             return claim
         uid, conversation_id = str(row['uid']), str(row['conversation_id'])
+        if row.get('review_sources') or row.get('review_cards'):
+            # Only publish monotonic flags here. The fenced finish repeats discovery and settles the debt.
+            with rpc_deadline.rpc_deadline(rpc_deadline.now() + min(5, budget_seconds / 4)):
+                _publish_marks(client, row)
         post_window = row.get('post_window') is True
         progress = RunProgress(
             client,
@@ -1069,7 +1159,7 @@ def run_job(
             started=started,
         )
 
-        def finish(outcome: str, **options: Any) -> bool:
+        def finish(outcome: str, **options: Any) -> bool | None:
             return finish_run(job, generation, token, outcome, firestore_client=client, **options)
 
         try:
@@ -1078,7 +1168,10 @@ def run_job(
                 # Account wipe removed the subtree after erasing every batch row it owned.
                 # A saved batch was only partly covered: those jobs run on their own.
                 _drop_segment_records(client, job)
-                return 'no_tombstone' if finish('completed', release_batch=True) else 'superseded'
+                completed = finish('completed', release_batch=True)
+                if completed is None:
+                    return 'marks_owed'
+                return 'no_tombstone' if completed else 'superseded'
             # Cheap preflight so a held obligation does not rescan; every unit re-checks under the gate.
             assert_account_deletion_permitted(uid)
             members: dict[str, Any] = {conversation_id: progress}
@@ -1130,6 +1223,8 @@ def run_job(
         except BaseException:
             _finish_failed(finish)
             raise
+        if completed is None:
+            return 'marks_owed'
         if not completed:
             return 'superseded'
         if post_window:
@@ -1139,7 +1234,7 @@ def run_job(
         return 'purged'
 
 
-def _finish_failed(finish: Callable[[str], bool]) -> None:
+def _finish_failed(finish: Callable[[str], bool | None]) -> None:
     try:
         finish('failed')
     except Exception:
@@ -1203,7 +1298,7 @@ def run_erasure_job(
     audio_source_ids = []
     options = {'retract_memories': True} if row.get('retract_memories') is True else {}
 
-    def finish(outcome: str, *, erased_audio_source_ids: list[str] | None = None) -> bool:
+    def finish(outcome: str, *, erased_audio_source_ids: list[str] | None = None) -> bool | None:
         return finish_run(
             job,
             generation,

@@ -37,7 +37,14 @@ from utils.dream_metrics import record_undo
 from utils.review_projection import sync_conversations
 from config.dream_agent import canary_uid, dream_journal_key, eligible
 from database.read_boundary import parse_payload_strict
-from database.review_change_sources import require_visible_change, without_marked
+from database.conversation_markers import ConversationMarkersUnavailable
+from database.review_change_sources import (
+    change_receipt,
+    check_change_for_response,
+    require_visible_change,
+    without_marked,
+)
+from utils.other.list_budget import ListReadBudget
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.review import ReviewChange, ReviewChangeDiff, ReviewChangesResponse
 
@@ -333,14 +340,19 @@ def merge_review_entities(
     )
 
 
-def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None = None) -> ReviewChange:
+def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None = None, budget=None) -> ReviewChange:
     now = now or datetime.now(timezone.utc)
     ref = store.user(uid).collection('review_changes').document(store.safe_id(change_id))
     data = store.decode_doc(uid, ref.get().to_dict())
 
-    # Before anything else: an already settled change is returned with its text.
-    if data and data['created_at'] >= now - WINDOW and not without_marked(uid, [data]):
-        raise store.ReviewConflict('Edit target no longer available')
+    if data and data['created_at'] >= now - WINDOW:
+        budget = budget or ListReadBudget.for_request(None, route='review', owner_uid=uid, strict_documents=True)
+        try:
+            check_change_for_response(uid, data, budget)
+        except ConversationMarkersUnavailable:
+            if data.get('phase', 'applied') == 'applied' and data['change']['undone'] == undone:
+                return change_receipt(data['change'])
+            raise
 
     # The canary undoes its own fixture every run; it is not an owner decision.
     counted = uid != canary_uid()
@@ -374,10 +386,10 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
         if data.get('memory_merge'):
             from database.review_memory_merges import set_undone as set_memory_merge_undone
 
-            return tracked(set_memory_merge_undone(uid, change_id, undone, data))
+            return tracked(set_memory_merge_undone(uid, change_id, undone, data, budget=budget))
         from database.review_memory_changes import set_memory_undone
 
-        return tracked(set_memory_undone(uid, change_id, undone, data))
+        return tracked(set_memory_undone(uid, change_id, undone, data, budget=budget))
     result = {}
 
     def build(tx):

@@ -28,7 +28,7 @@ from database.firestore_transaction_retry import (
 from database.fsr_read_cache import cache_writer
 from database import privacy_check_metrics as metrics
 from database import live_privacy_lease
-from database import recording_cuts
+from database import recording_cuts, card_list_review
 from database.privacy_negative_cache import decide
 
 COLLECTION = 'deleted_conversations'
@@ -275,7 +275,7 @@ def _tombstone_payload(
     try:
         if row.get('status') == 'in_progress' and not external.get('merge_metadata'):
             payload['open_at_delete'] = [
-                _recording_at_delete(snap.reference.id, rec, conversation_id, row) for snap, rec in sources
+                _recording_at_delete(snap.reference.id, rec, conversation_id, row) for snap, rec in sources[:16]
             ]
     except Exception:
         pass  # Optional metadata must never prevent a delete.
@@ -399,7 +399,10 @@ def accept_deletion(
     owes = owes or DeleteScope.EVERYTHING
     obligation_ref = erasure_job_ref(client, uid, conversation_id, collection=owes.collection)
 
-    def body(transaction, write_recordings):
+    block_revision, blocks = object(), []
+
+    def body(transaction, write_recordings, *, defer=False):
+        nonlocal block_revision, blocks
         row_snapshot = conversation_ref.get(
             field_paths=[
                 'external_data',
@@ -451,8 +454,20 @@ def accept_deletion(
                 sources.append(source)
         # A hold can still land after this commit, so the cut waits for the erasure's own gate.
         seen = []
-        blocked = (
-            _plan_recordings(client, uid, conversation_id, row, cut=False, sources=seen) if write_recordings else []
+        # The append-only send block is valid while the card is unchanged. Refresh the source fence separately.
+        if write_recordings and (defer or block_revision != getattr(row_snapshot, 'update_time', None)):
+            blocks = _plan_recordings(client, uid, conversation_id, row, cut=False, sources=seen)
+            block_revision = getattr(row_snapshot, 'update_time', None)
+        blocked = [(ref, dict(patch), version) for ref, patch, version in blocks] if write_recordings else []
+        card_list_review.stage(
+            transaction,
+            client,
+            user,
+            conversation_id,
+            row,
+            seen=seen,
+            writes=blocked,
+            defer=defer or not write_recordings,
         )
         if not tombstone_exists:
             payload = _tombstone_payload(conversation_id, row, voices_too, sources=seen, unused_recording=unused)
@@ -841,7 +856,7 @@ def _commit_delete(client: Any, body: Any, *, path: str) -> Optional[Exception]:
     disappear for the person, so the rest commits without it.
     """
     try:
-        _commit_bounded(client, lambda transaction: body(transaction, True), path=path)
+        _commit_bounded(client, partial(body, write_recordings=True), path=path, review=True)
     except InvalidArgument as error:
         if not _is_full(error):
             raise
@@ -850,7 +865,7 @@ def _commit_delete(client: Any, body: Any, *, path: str) -> Optional[Exception]:
     return None
 
 
-def _commit_bounded(client: Any, body: Any, *, path: str) -> None:
+def _commit_bounded(client: Any, body: Any, *, path: str, review=False) -> None:
     """Commit a delete whole or not at all, within a bounded share of its request.
 
     The recordings it cuts can be live. Their writer never waits for the delete: when
@@ -862,16 +877,18 @@ def _commit_bounded(client: Any, body: Any, *, path: str) -> None:
     deadline = time.monotonic() + DELETE_RETRY_SECONDS
     runs = 0
 
-    def counted(transaction):
+    def counted(transaction, defer=False):
         nonlocal runs
         if runs and time.monotonic() >= deadline:
             # The SDK repeats a lost commit on its own and knows no deadline.
             raise FirestoreContentionExhausted('conversation delete', reason='deadline_exhausted')
         runs += 1
-        return body(transaction)
+        return body(transaction, defer=defer) if review else body(transaction)
 
     def attempt(_):
         try:
+            if review:
+                return card_list_review.commit(lambda defer: _in_transaction(client, partial(counted, defer=defer)))
             return _in_transaction(client, counted)
         except (FailedPrecondition, NotFound) as error:
             # The recording changed, or was erased, after this delete read it.
@@ -963,7 +980,7 @@ def record_deletion(
 
     erased_sources = frozenset({conversation_id})
 
-    def body(transaction, write_recordings, *, drop_content=False):
+    def body(transaction, write_recordings, *, drop_content=False, defer=False):
         nonlocal erased_sources
         row_snapshot = conversation_ref.get(transaction=transaction)
         row = row_snapshot.to_dict() or {}
@@ -997,6 +1014,17 @@ def record_deletion(
         recordings = (
             _plan_recordings(db, uid, conversation_id, row, cut=not held, sources=seen) if write_recordings else []
         )
+        if not kept_by_merge:
+            card_list_review.stage(
+                transaction,
+                db,
+                user,
+                conversation_id,
+                row,
+                seen=seen,
+                writes=recordings,
+                defer=defer or not write_recordings,
+            )
         voices_too = None if source_has_merge_receipt(row) else voice_samples_too
         if not tombstone.exists:
             payload = _tombstone_payload(

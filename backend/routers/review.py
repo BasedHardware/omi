@@ -177,13 +177,15 @@ def answer_review_open_loop(date: str, card_id: str, request: OpenLoopAnswerRequ
 
 
 @router.post('/v1/review/changes/{change_id}/undo', response_model=ReviewChange, tags=['review'])
-def undo_review_change(change_id: str, uid: str = WriteUser):
-    return _call(review_changes.set_undone, uid, change_id, True)
+def undo_review_change(request: Request, change_id: str, uid: str = WriteUser):
+    budget = list_read_budget_for_request(request, route='review', owner_uid=uid, strict_documents=True)
+    return _call(review_changes.set_undone, uid, change_id, True, budget=budget)
 
 
 @router.post('/v1/review/changes/{change_id}/redo', response_model=ReviewChange, tags=['review'])
-def redo_review_change(change_id: str, uid: str = WriteUser):
-    return _call(review_changes.set_undone, uid, change_id, False)
+def redo_review_change(request: Request, change_id: str, uid: str = WriteUser):
+    budget = list_read_budget_for_request(request, route='review', owner_uid=uid, strict_documents=True)
+    return _call(review_changes.set_undone, uid, change_id, False, budget=budget)
 
 
 def _projection(request, response, uid, key, reader, ceiling):

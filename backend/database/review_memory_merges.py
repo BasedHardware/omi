@@ -1,6 +1,6 @@
 """Recoverable duplicate-fact merge journal; undo appends two direct-user tails."""
 
-from database.review_change_sources import require_visible_change
+from database.review_change_sources import memory_change_result, require_visible_change
 from datetime import datetime, timezone
 from typing import Literal, cast
 
@@ -98,7 +98,7 @@ def _merge(uid, rows, content, action_id):
     )
 
 
-def set_undone(uid, change_id, undone, data):
+def set_undone(uid, change_id, undone, data, *, budget=None):
     ref = store.user(uid).collection('review_changes').document(store.safe_id(change_id))
     marker = store.user(uid).collection('review_do_not_redo').document(store.safe_id(data['edit_key']))
     phase = 'undo' if undone else 'redo'
@@ -186,5 +186,4 @@ def set_undone(uid, change_id, undone, data):
         return change
 
     result = finish(store.client().transaction())
-    require_visible_change(uid, data, None)
-    return parse_payload_strict(ReviewChange, result, document_path=ref.path)
+    return memory_change_result(uid, data, result, budget, ref.path)

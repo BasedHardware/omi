@@ -5,22 +5,23 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, TypeGuard
 
-from google.api_core.exceptions import GoogleAPICallError, RetryError
+from google.api_core.exceptions import GoogleAPICallError, InvalidArgument, RetryError
 
-from database import conversation_tombstones
+from database import card_list_review, conversation_tombstones
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
 from database.conversation_disclosure import disclose, project_intervals, recorded_no_speech, transcript_fits_card
 from database.conversation_markers import (
     BATCH_READ_SECONDS,
     ConversationMarkersUnavailable,
+    InvalidConversationReference,
     deleted_ids,
     has_markers,
 )
 from database.conversation_revisions import firestore_revision_datetime
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from utils.conversations import pre_pairing_quarantine as pairing
-from utils.other.list_budget import ListReadBudget
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
 # A read that failed. It never means that the conversation is gone.
 READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
@@ -580,8 +581,11 @@ def project_card(
     firestore_client: Any = None,
     owner: bool = False,
     resolved_merges: dict[str, str] | None = None,
+    list_budget: ListReadBudget | None = None,
 ) -> dict[str, Any] | None:
-    """What may be shown of a card. None also when that cannot be read now (``read_card`` tells the two apart)."""
+    """What may be shown of a card. A list must also check the card's own visibility."""
+    if list_budget is not None:
+        return next(iter(visible_cards(uid, [row], owner=owner, budget=list_budget, cache=({}, {}, {}))), None)
     try:
         card = read_card(uid, cid, row, firestore_client=firestore_client, owner=owner, resolved_merges=resolved_merges)
     except CardUnreadable:
@@ -763,6 +767,7 @@ def visible_cards(
     owner: bool = False,
     load: Callable[[list[str]], list[dict[str, Any]]] | None = None,
     budget: ListReadBudget | None = None,
+    cache=None,
 ) -> list[dict[str, Any]]:
     """What a reader may see of a page: ``is_visible``, then ``project_card``, with the reads of the page in batches.
 
@@ -781,11 +786,10 @@ def visible_cards(
     client = get_firestore_client()
     user = client.collection('users').document(uid)
     markers = user.collection('deleted_conversations')
-    sources: dict[str, _Source] = {}
+    sources, known, anchors = cache if cache is not None else ({}, {}, {})
     listed = {row.get('id'): row for row in rows if owner and 'transcript_segments' not in row}
     cut: set[str] = set()
     needs_lines: set[str] = set()
-    anchors: dict[Any, datetime | None] = {}
 
     def project(row: dict[str, Any]) -> dict[str, Any] | None:
         cid, locked = row['id'], bool(row.get('is_locked'))
@@ -828,20 +832,34 @@ def visible_cards(
         wanted = set[str]().union(*(_ids(row.get('v3_recording_ids')) for row in rows))
         # What was merged into a card or its recordings. The owner's view does not ask.
         wanted.update(*(_ids(_merged_from(row)) for row in rows if not owner))
-        while wanted := wanted - sources.keys():
-            loaded = _load_page(client, user, [*wanted], budget)
-            if owner:
-                # The plan is asked on the card. A locked recording under an open card takes nothing from its owner.
-                loaded = {
-                    rid: (source and {**source, 'is_locked': False}, mark) for rid, (source, mark) in loaded.items()
-                }
-            sources.update(loaded)
-            # The claims of a merged recording are on the one it was merged into.
-            wanted = _ids([source for source, _ in sources.values()], 'sync_merged_into')
-        found = [source for source, _ in sources.values() if source]
+        visited = set()
+        found = []
+        while wanted:
+            missing = wanted - sources.keys()
+            if cache and budget and 2 * len(missing) > budget.remaining_documents:
+                raise ListReadBudgetExhausted('documents')
+            if missing:
+                loaded = _load_page(client, user, [*missing], budget)
+                if owner:
+                    # The plan is asked on the card, not on its recordings.
+                    loaded = {
+                        rid: (source and {**source, 'is_locked': False}, mark) for rid, (source, mark) in loaded.items()
+                    }
+                sources.update(loaded)
+            # A shorter prefix only needs claims reachable from that prefix, even after a wider prefetch.
+            current = [source for rid in wanted if (source := sources[rid][0])]
+            found.extend(current)
+            visited.update(wanted)
+            wanted = _ids(current, 'sync_merged_into') - visited
         cids = _ids(rows, 'id').union(*(_ids(source.get('claims'), 'conversation_id') for source in found))
         cids.update(*(_ids(item.get('sync_merged_from')) for item in [*rows, *found] if not owner))
-        deleted = deleted_ids(uid, cids, client=client, budget=budget)
+        missing = cids - known.keys()
+        if missing:
+            if cache and budget and len(missing) > budget.remaining_documents:
+                raise ListReadBudgetExhausted('documents')
+            removed = deleted_ids(uid, missing, client=client, budget=budget)
+            known.update((key, key in removed) for key in missing)
+        deleted = {key for key in cids if known[key]}
         if budget is not None:
             # Fill the same per-device cache used below under the search deadline.
             for item in [*rows, *found]:
@@ -868,6 +886,102 @@ def visible_cards(
     except (*READ_ERRORS, KeyError) as exc:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
     return [card for row in shown if (card := cards[row['id']]) is not None]
+
+
+class ListReview:
+    """One owner's source, marker and pairing reads, shared through page refills."""
+
+    def __init__(self, uid, scan: ListReadBudget | None = None):
+        """``scan`` bounds the time. The checks have one document allowance of their own."""
+        self.uid, self.scan = uid, scan
+        self.budget = scan and ListReadBudget.for_request(
+            None, route='list-review', owner_uid=uid, seconds=scan.remaining_seconds, strict_documents=True
+        )
+        if scan and self.budget:
+            self.budget.large_conversation_page = scan.large_conversation_page
+        self.cache = {}, {}, {}
+
+    def cleared(self, rows):
+        # The enclosing owner scan already checked these exact markers.
+        self.cache[1].update((row['id'], False) for row in rows if row.get('id'))
+
+    def check(self, rows):
+        if not rows:
+            return {}
+        try:
+            return {
+                card['id']: card
+                for card in visible_cards(self.uid, rows, owner=True, budget=self.budget, cache=self.cache)
+                if not isinstance(card, UnreadView)
+            }
+        except (
+            InvalidConversationReference,
+            ValueError,
+            TypeError,
+            OverflowError,
+            AttributeError,
+            ConversationMarkersUnavailable,
+        ) as error:
+            if isinstance(error, ConversationMarkersUnavailable) and not isinstance(error.__cause__, InvalidArgument):
+                raise
+            # Isolate malformed evidence without discarding the other cards.
+            if len(rows) == 1:
+                return {}
+            mid = len(rows) // 2
+            return {**self.check(rows[:mid]), **self.check(rows[mid:])}
+
+    def batch(self, rows, prepare=lambda row: row):
+        # Finish one checkpoint before speculative source reads can spend its claim budget.
+        if self.budget and not self.budget.docs_scanned and len(rows) > 1:
+            return {**self._prefix(rows[:1], prepare), **self._prefix(rows[1:], prepare)}
+        return self._prefix(rows, prepare)
+
+    def _prefix(self, rows, prepare):
+        fresh = self.budget and self.budget.remaining_documents == self.budget.max_documents
+        pending = {}
+        wanted = set()
+        for row in rows:
+            wanted.update(_ids(row.get('v3_recording_ids')) - self.cache[0].keys())
+            if self.budget and 2 * len(wanted) > self.budget.remaining_documents:
+                if not pending and fresh:
+                    return {id(row): None}
+                break
+            try:
+                pending[id(row)] = prepare(row)
+            except ListReadBudgetExhausted:
+                break
+        # Claims and redirects are known only after the source reads. Reuse those reads
+        # while shrinking the prefix. Leave the first unchecked checkpoint for the next page.
+        while pending:
+            try:
+                views = self.check([card for card in pending.values() if card is not None])
+                return {key: card and views.get(card.get('id')) for key, card in pending.items()}
+            except ListReadBudgetExhausted as error:
+                if error.reason != 'documents':
+                    raise
+                if fresh and len(pending) == 1:
+                    return dict.fromkeys(pending)
+                pending = dict(list(pending.items())[: len(pending) // 2])
+        return {}
+
+    def take(self, batch, row):
+        if id(row) not in batch:
+            if self.scan:
+                self.scan.mark_partial()
+            raise ListReadBudgetExhausted('documents')
+        if (card := batch[id(row)]) is None:
+            card_list_review.OMITTED.inc()
+        else:
+            card[card_list_review.FIELD] = True
+        return card
+
+    def rows(self, rows, prepare=lambda row: row):
+        batch = self.batch([row for row in rows if row.get(card_list_review.FIELD)], prepare)
+        return [
+            view
+            for row in rows
+            if (view := self.take(batch, row) if row.get(card_list_review.FIELD) else row) is not None
+        ]
 
 
 def uncut(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:

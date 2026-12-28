@@ -1847,6 +1847,7 @@ def get_conversations(
     # which also shows their v3-derived cards and legacy pieces held for notes.
     read_started = time.monotonic()
     prepared = []
+    review = media_disclosure.ListReview(uid, budget)
     read_mode = 'legacy'
     requested_mode = request.headers.get(list_page_headers.HOME_MODE_HEADER) if request is not None else None
 
@@ -1873,7 +1874,9 @@ def get_conversations(
         elif negotiated and requested_mode == 'indexed':
             # The index was rolled back for this owner: its continuation restarts at page one.
             page_offset, page_cursor = 0, None
-        read_options = {'metadata_only': True, 'on_prepared': record_prepared} if wall_budget else {}
+        read_options = (
+            {'metadata_only': True, 'on_prepared': record_prepared, 'review': review} if budget is not None else {}
+        )
         if wall_budget and accepts_compact:
             read_options['rewind_prepared'] = rewind_prepared
         options = dict(
@@ -4201,6 +4204,9 @@ async def _browse_speaker_conversations(
         )
         if not browse_results['items'] and scan_error is not None:
             raise scan_error
+        if any(row.get('v3_list_review') for row in browse_results['items']):
+            review = media_disclosure.ListReview(uid, budget)
+            browse_results['items'] = await run_blocking(db_executor, review.rows, browse_results['items'])
         browse_results['items'] = await _recover_search_hits(browse_results['items'], budget, read, recovery.heal)
         if budget.truncated and not browse_results['items']:
             browse_results['total_pages'] = browse_page
@@ -4329,6 +4335,8 @@ async def _hydrate_search_hits(
     if candidates_only:
         return conversations
 
+    if any(row.get('v3_list_review') for row in conversations):
+        conversations = await run_blocking(db_executor, media_disclosure.ListReview(uid, budget).rows, conversations)
     return await _recover_search_hits(
         conversations, budget, read, lambda rows: _heal_locked_conversations_if_eligible(uid, rows)
     )

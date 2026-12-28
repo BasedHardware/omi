@@ -22,6 +22,7 @@ from utils.observability.queue_flow_transaction import stage_queue_rows, track_q
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
+from database import card_list_review
 from database import home_visibility_index
 from database import capture_end as capture_end_store
 from database.conversations_v3_projection_budget import (
@@ -2970,6 +2971,7 @@ def commit_projection(
             # Planner reads omit the task receipt. Only the transaction knows its current value.
             row.pop('action_item_refresh', None)
             current = observed.get(row['id']) or {}
+            card_list_review.inherit(row, current, observed)
             if 'action_item_refresh' in current:
                 row['action_item_refresh'] = current['action_item_refresh']
             row.pop(transcript_part_retirement.PLANNED_FIELD, None)
@@ -3981,7 +3983,7 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
     settled: set[str] = set()
 
     @firestore.transactional
-    def claim(tx):
+    def claim(tx, defer=False):
         row = ref.get(transaction=tx).to_dict() or {}
         intent = tombstones.document(rid).get(transaction=tx)
         if not _audio_purge_due(row):
@@ -4028,6 +4030,8 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
                 deleted_cards = [span.get('conversation_id') for span in row.get('deleted_spans') or []]
                 cards = session_audio_purge_jobs.replaceable_cards(tx, client, uid, deleted_cards, rid)
         now = datetime.now(timezone.utc)
+        sources = (*owners, *go_audio, *go_audio_unowned)
+        card_list_review.stage(tx, client, conversations_ref.parent, rid, row, extra=sources, defer=defer)
         if not intent.exists:
             tx.set(tombstones.document(rid), deletion_metadata(rid, row, now))
         for donor in donors:
@@ -4070,7 +4074,7 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
             for owner in owners:
                 if not armed[owner]:
                     # Each owner's tombstone above is the obligation runner's deletion intent.
-                    tx.set(job_ref(client, uid, owner), arm_fields(uid, owner))
+                    tx.set(job_ref(client, uid, owner), arm_fields(uid, owner), merge=True)
                     armed[owner] = True
             owed = 'armed'
         if owed and owed != row.get(AUDIO_PURGE_INTAKES_FIELD):
@@ -4090,11 +4094,11 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
         )
         return purge, batch if more else []
 
-    purge, more = claim(client.transaction())
+    purge, more = card_list_review.commit(lambda defer: claim(client.transaction(), defer))
     custody_invalidated = purge and purge.custody_invalidated
     while purge and more:
         settled.update(more)
-        purge, more = claim(client.transaction())
+        purge, more = card_list_review.commit(lambda defer: claim(client.transaction(), defer))
     # The first commit clears the custody, so a later one no longer sees it.
     return replace(purge, custody_invalidated=custody_invalidated) if purge else False
 
@@ -4134,6 +4138,8 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
             row = snapshot.to_dict() or {}
             if row.get('deleted'):
                 raise Conflict('merge_recording_unavailable')
+        if any((snap.to_dict() or {}).get(card_list_review.FIELD) for _, snap in source_rows + records):
+            tx.update(target_ref, {card_list_review.FIELD: True})
         held = set()
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}

@@ -5,7 +5,7 @@ intent is written before it; a stable provenance action makes interrupted
 applications recoverable without ever writing legacy memory projections.
 """
 
-from database.review_change_sources import require_visible_change
+from database.review_change_sources import memory_change_result, require_visible_change
 from datetime import datetime, timezone
 from uuid import NAMESPACE_URL, uuid5
 
@@ -88,7 +88,7 @@ def record_memory_change(
     return change
 
 
-def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> ReviewChange:
+def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict, *, budget=None) -> ReviewChange:
     from models.product_memory import LedgerWriteReason, MemoryItem, MemorySubjectScope
     from utils.memory.canonical_memory_adapter import read_canonical_memory_item
     from utils.memory.knowledge_ledger import LedgerProvenance, amend_user_fact
@@ -163,5 +163,4 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
         return change
 
     result = finish(store.client().transaction())
-    require_visible_change(uid, data, None)
-    return parse_payload_strict(ReviewChange, result, document_path=ref.path)
+    return memory_change_result(uid, data, result, budget, ref.path)

@@ -1,10 +1,10 @@
 """Read-only task presence and cursor-paged task-bearing conversations."""
 
-from database.conversation_markers import ConversationMarkersUnavailable
 from fastapi import APIRouter, Depends, HTTPException, Request
 from google.api_core.exceptions import GoogleAPICallError
 
-from database import conversation_task_links
+from database import conversation_task_links, conversations
+from database.conversation_markers import ConversationMarkersUnavailable
 from models.conversation import SearchRequest
 from models.conversation_tasks import (
     ConversationTaskPresenceRequest,
@@ -13,7 +13,7 @@ from models.conversation_tasks import (
     TaskConversationPageResponse,
 )
 from routers.conversations import search_task_conversation_candidates
-from utils.conversations import history_gate, paid_lock_recovery, transcribing_hold
+from utils.conversations import history_gate, media_disclosure, paid_lock_recovery, transcribing_hold
 from utils.conversations.render import redact_conversations_for_list
 from utils.conversations.task_filter import TaskFilterCursorError, TaskFilterUnavailable, task_conversation_page
 from utils.executors import db_executor, run_blocking
@@ -85,16 +85,29 @@ async def conversations_with_tasks(
         )
 
     try:
-        result = await task_conversation_page(
-            uid,
-            data,
-            budget=budget,
-            browse_page=browse,
-            search_page=search,
-            presence=presence,
-            can_recover_locked=recovery.can_recover,
-        )
-        await run_blocking(db_executor, recovery.heal, result['items'])
+        with budget.reserve_time(1.0):
+            result = await task_conversation_page(
+                uid,
+                data,
+                budget=budget,
+                browse_page=browse,
+                search_page=search,
+                presence=presence,
+                can_recover_locked=recovery.can_recover,
+            )
+
+        def review():
+            marked = [row['id'] for row in result['items'] if row.get('v3_list_review')]
+            if marked:
+                checked = media_disclosure.ListReview(uid, budget)
+                full = conversations.get_conversations_by_id_without_photos(
+                    uid, marked, include_discarded=data.include_discarded, read_budget=checked.budget
+                )
+                by_id = {row['id']: row for row in full}
+                result['items'] = checked.rows(result['items'], lambda row: by_id.get(row['id']))
+            recovery.heal(result['items'])
+
+        await run_blocking(db_executor, review)
     except TaskFilterCursorError as error:
         raise HTTPException(status_code=400, detail='Invalid task-filter cursor. Refresh this list.') from error
     except (

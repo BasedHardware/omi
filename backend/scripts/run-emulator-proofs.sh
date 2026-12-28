@@ -314,6 +314,11 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_no_writes_after_erasure_emulator.py
   run_proof "card delete (one commit with its recordings, legal hold, live writer)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_card_delete_atomic_firestore.py \
+      tests/integration/test_card_list_review.py \
+      tests/integration/test_card_list_writers.py \
+      tests/integration/test_card_source_review.py \
+      tests/integration/test_card_list_admission.py \
+      tests/integration/test_list_projection_firestore.py \
       tests/integration/test_conversations_v3_sync_custody_firestore.py::test_a_recording_that_shows_a_deletion_keeps_its_claims \
       tests/integration/test_conversations_v3_sync_custody_firestore.py::test_an_upload_does_not_absorb_a_recording_that_shows_a_deletion
   run_proof "record retry write (concurrent deletion and privacy fences)" \

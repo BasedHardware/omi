@@ -14,6 +14,7 @@ from database import conversation_visibility_counts, processing_backlog, speaker
 from database.live_speaker_diagnostics import merge_owner_diagnostics as _merge_owner_diagnostics
 from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
+from database import card_list_review
 from database import conversation_merge_policy
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
@@ -953,8 +954,13 @@ def prepare_listed_conversation(data, uid, **options) -> Optional[Dict[str, Any]
 
     It must not fail the other cards, nor look like a conversation without speech.
     """
+    marked = data and data.get(card_list_review.FIELD)
     try:
         return prepare_conversation_for_read(data, uid, **options)
+    except (ValueError, TypeError, OverflowError, AttributeError, KeyError, zlib.error):
+        if not marked:
+            raise
+        return None
     except transcript_pointer.MultipartTranscriptUnreadable as error:
         transcript_omissions.record(error)
         record_fallback(
@@ -966,6 +972,12 @@ def prepare_listed_conversation(data, uid, **options) -> Optional[Dict[str, Any]
             log=logger,
         )
         return None
+    except transcript_pointer.TranscriptPointerError as error:
+        if not marked:
+            raise
+        if isinstance(error, (transcript_pointer.TranscriptShredded, transcript_pointer.TranscriptBlobAbsent)):
+            return None
+        raise conversation_markers.ConversationMarkersUnavailable('Conversation lines unavailable') from error
 
 
 def document_data_with_revision(document) -> Optional[Dict[str, Any]]:
@@ -1322,7 +1334,7 @@ def _with_conversation_cursor_envelope(func):
     return wrapper
 
 
-def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed, hidden_left=None):
+def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed, hidden_left=None, batch=None, skip=0):
     """Check candidates before publishing a checkpoint or advancing a visible offset."""
     stream = iter(stream)
     measured = isinstance(budget, ListReadBudget)
@@ -1378,8 +1390,15 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
             finally:
                 if measured and ids:
                     budget.end_list_markers(perf_counter_ns())
-        for doc, row, candidate in rows:
-            allowed = candidate and doc.id not in blocked and row.get('id') not in blocked
+        rows = [
+            (doc, row, candidate and doc.id not in blocked and row.get('id') not in blocked)
+            for doc, row, candidate in rows
+        ]
+        if batch:
+            available = [row for _, row, allowed in rows if allowed]
+            batch([row for row in available[skip:] if row.get(card_list_review.FIELD)])
+            skip = max(0, skip - len(available))
+        for doc, row, allowed in rows:
             if allowed:
                 needed -= 1
             elif hidden_left is not None:
@@ -1413,6 +1432,7 @@ class _PageFill:
         uid=None,
         scout=None,
         consume=None,
+        batch=None,
         scan=None,
         include_snapshot_id=False,
     ):
@@ -1422,6 +1442,7 @@ class _PageFill:
         self.visible = visible
         self.uid = uid
         self.consume = consume
+        self.batch = batch
         self.include_snapshot_id = include_snapshot_id
         # Lean refills (see :class:`_Scout`); None keeps full-document refills.
         self.scout = scout if scout is not None and hasattr(conversations_ref, 'select') else None
@@ -1474,6 +1495,7 @@ class _PageFill:
                 self.budget,
                 self.limit - len(self.rows),
                 self.cap - self.skipped,
+                batch=self.batch,
             ):
                 fetched += 1
                 if self.consume is not None:
@@ -1594,7 +1616,13 @@ class _PageFill:
         checked = {
             snapshot.id: (row, allowed)
             for snapshot, row, allowed in _checked_list_rows(
-                snapshots.values(), self.uid, self.visible, self.include_snapshot_id, self.budget, len(pending)
+                snapshots.values(),
+                self.uid,
+                self.visible,
+                self.include_snapshot_id,
+                self.budget,
+                len(pending),
+                batch=self.batch,
             )
         }
         for doc, preceding_count, preceding_doc in pending:
@@ -1674,6 +1702,7 @@ def _collect_cursor_conversation_page(
     report=None,
     scout=None,
     consume=None,
+    batch=None,
     include_snapshot_id=False,
 ):
     """Bound the scan by page size plus the hidden-row allowance.
@@ -1695,6 +1724,7 @@ def _collect_cursor_conversation_page(
         ),
         scout=scout,
         consume=consume,
+        batch=batch,
         include_snapshot_id=include_snapshot_id,
     ).run(conversations_ref.start_after(bookmark).limit(limit), limit)
     if report is not None:
@@ -1722,6 +1752,7 @@ def _collect_visible_conversation_page(
     hydrate_fields: Optional[List[str]] = None,
     indexed_home: bool = False,
     on_prepared=None,
+    batch=None,
     strict_cursor: bool = False,
     first_page_ref: Any = None,
     list_route: Optional[str] = None,
@@ -1794,7 +1825,11 @@ def _collect_visible_conversation_page(
         budget.check()
         try:
             # The projected reader checks compact evidence before preparation.
-            prepared = row if hydrate_fields is not None else prepare_listed_conversation(row, uid, read_budget=budget)
+            prepared = (
+                row
+                if hydrate_fields is not None or (batch and row.get(card_list_review.FIELD))
+                else prepare_listed_conversation(row, uid, read_budget=budget)
+            )
         except ListReadBudgetExhausted as error:
             budget.mark_exhausted(error.reason)
             raise
@@ -1805,7 +1840,8 @@ def _collect_visible_conversation_page(
                 checkpoint['next_cursor'] = encode_cursor(row.get(sort_field), doc.id, scope)
             except (ValueError, TypeError, AttributeError):
                 pass
-        on_prepared(prepared, checkpoint)
+        if on_prepared(prepared, checkpoint) is False:
+            return False
         return prepared is not None  # The page is filled past a card that was left out.
 
     consume_row = consume if on_prepared is not None else None
@@ -1844,6 +1880,7 @@ def _collect_visible_conversation_page(
                 bookmark=BookmarkDict({sort_field: stamp, '__name__': doc_id}),
                 scout=scout,
                 consume=consume_row,
+                batch=batch,
                 include_snapshot_id=hydrate_fields is not None,
             )
             return finish(rows, last_doc, **report)
@@ -1858,7 +1895,7 @@ def _collect_visible_conversation_page(
         try:
             stream = budgeted_stream_iter(conversations_ref, budget)
             for doc, conversation, is_visible in _checked_list_rows(
-                stream, uid, visible, hydrate_fields is not None, budget, limit + offset
+                stream, uid, visible, hydrate_fields is not None, budget, limit + offset, batch=batch, skip=offset
             ):
                 try:
                     if consume_row is not None:
@@ -1904,6 +1941,7 @@ def _collect_visible_conversation_page(
             uid=uid,
             scout=scout,
             consume=consume_row,
+            batch=batch,
             scan=scan,
             include_snapshot_id=hydrate_fields is not None,
         )
@@ -1997,6 +2035,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         write_data.pop(CAPTURE_GROUP_FIELD, None)
         existing_snapshot = conversation_ref.get(transaction=transaction)
         conversation_headroom.guard_owner(transaction, db, uid)
+        card_list_review.inherit(write_data, existing_snapshot.to_dict())
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
         if getattr(existing_snapshot, 'exists', False):
             existing = existing_snapshot.to_dict() or {}
@@ -2296,6 +2335,7 @@ def persist_processing_result_with_lifecycle(
             return declined('missing')
 
         existing = existing_snapshot.to_dict() or {}
+        card_list_review.inherit(write_data, existing)
         if idle_automatic and not preserve_idle_processing_write(existing, write_data):
             return declined('idle_policy_changed')
         if not python_owns_finalization(existing):
@@ -2707,6 +2747,7 @@ def create_conversation_if_absent_with_lifecycle(uid: str, conversation_data: di
     terminal_settled.stamp({}, conversation_data, now=datetime.now(timezone.utc), enabled=terminal_settled.serving(uid))
 
     def stage_create(transaction, data):
+        card_list_review.inherit(data)
         stage_conversation_flow(transaction, {}, data)
         if '_notes_identity' in data:
             _stage_notes_identity(transaction, user_ref, data, {})
@@ -3243,6 +3284,7 @@ def get_conversations_without_photos(
     indexed_home: bool = False,
     metadata_only: bool = False,
     on_prepared=None,
+    review=None,
     rewind_prepared: Optional[Callable[[int], None]] = None,
     home_cutoff: Optional[datetime] = None,
     home_branch: Optional[str] = None,
@@ -3281,6 +3323,7 @@ def get_conversations_without_photos(
             {
                 v3_policy.END_RECORD,
                 list_transcript.FIELD,
+                card_list_review.FIELD,
                 list_transcript.SOURCE_VERSION,
                 'home_source_version',
                 'has_transcript_corrections',
@@ -3363,6 +3406,31 @@ def get_conversations_without_photos(
         first_page_ref = conversations_ref.start_at({'created_at': home_cutoff})
 
     def collect(query, fields, callback):
+        checked = {}
+
+        def batch(marked):
+            nonlocal replay_reason
+            checked.clear()
+            if not marked:
+                return
+            if fields is not None:
+                replay_reason = replay_reason or hydrate(marked)
+                if replay_reason:
+                    return
+            review.cleared(marked)
+            checked.update(review.batch(marked, lambda row: prepare_listed_conversation(row, uid, read_budget=budget)))
+
+        def admit(row, checkpoint):
+            if row is not None and row.get(card_list_review.FIELD) and not replay_reason:
+                card = review.take(checked, row)
+                if fields is None:
+                    callback(card, checkpoint)
+                    return card is not None
+                if card is None:
+                    return False
+                reviewed[id(row)] = card
+            return callback(row, checkpoint)
+
         positioned_query = first_page_ref
         if positioned_query is not None and fields is not None:
             positioned_query = positioned_query.select(fields)
@@ -3382,7 +3450,8 @@ def get_conversations_without_photos(
             cursor_page=cursor_page,
             hydrate_fields=fields,
             indexed_home=indexed_home,
-            on_prepared=callback,
+            on_prepared=admit if review and callback else callback,
+            batch=batch if review and callback else None,
             cursor_filters=dict(
                 statuses=statuses,
                 sources=sources,
@@ -3398,6 +3467,7 @@ def get_conversations_without_photos(
             list_route=list_route,
         )
 
+    replay_reason = None
     if hydrate_fields is None:
         return collect(conversations_ref, None, on_prepared)
 
@@ -3414,10 +3484,13 @@ def get_conversations_without_photos(
             outcome='degraded',
             log=logger,
         )
+        nonlocal replay_reason
+        replay_reason = None
         return collect(conversations_ref, None, on_prepared)
 
     published = 0
     checkpoints = {}
+    reviewed = {}
 
     def attach_evidence(row):
         value = None if is_completed_rule_discard(row) else list_transcript.evidence(uid, row)
@@ -3429,6 +3502,9 @@ def get_conversations_without_photos(
 
     def publish(row, checkpoint):
         budget.check()
+        if id(row) in reviewed:
+            on_prepared(reviewed.pop(id(row)), checkpoint)
+            return True
         try:
             prepared = prepare_listed_conversation(row, uid, read_budget=budget)
         except ListReadBudgetExhausted as error:
@@ -3463,6 +3539,7 @@ def get_conversations_without_photos(
         # already reads that map. This conservatively replays category-filtered
         # pages if any part of their structured notes changed.
         page_keys = {'id', 'created_at', *(item.field_path.split('.')[0] for item in page_filters)}
+        page_keys.add(card_list_review.FIELD)
         for row in missing:
             full = full_rows.get(row['_home_list_snapshot_id'])
             if not full or not row.get('updated_at') or not full.get('updated_at'):
@@ -3481,14 +3558,12 @@ def get_conversations_without_photos(
             row.update(full)
         return None
 
-    replay_reason = None
-
     def record_checkpoint(row, checkpoint):
         nonlocal published, replay_reason
-        if rewind_prepared is None or checkpoints:
+        if replay_reason or rewind_prepared is None or checkpoints:
             checkpoints[id(row)] = checkpoint
             return
-        if not attach_evidence(row):
+        if id(row) not in reviewed and not attach_evidence(row):
             # Prepare a first verified row before a refill can time out.
             # Later gaps and pages that cannot return a prefix stay batched.
             if published or budget.large_conversation_page:
@@ -3509,7 +3584,7 @@ def get_conversations_without_photos(
     if replay_reason:
         return full_page_fallback(replay_reason)
     pending = rows[published:]
-    missing = [row for row in pending if not attach_evidence(row)]
+    missing = [row for row in pending if id(row) not in reviewed and not attach_evidence(row)]
     if missing:
         replay_reason = hydrate(missing)
         if replay_reason:
@@ -4595,7 +4670,7 @@ def get_conversations_by_id(
 
 
 @transcript_multipart.bounded_read_attempt
-@prepare_for_read(decrypt_func=prepare_conversation_for_read, read_budget_arg='read_budget')
+@prepare_for_read(decrypt_func=prepare_listed_conversation, read_budget_arg='read_budget')
 def get_conversations_by_id_without_photos(
     uid,
     conversation_ids,
@@ -4615,6 +4690,24 @@ def get_conversations_by_id_without_photos(
         read_budget=read_budget,
         markers_asked_later=markers_asked_later,
     )
+
+
+def reviewed_card_ids(uid, ids, budget=None, *, strict=False):
+    """Only whole owner cards can supply a stored heading. Isolate failures by card."""
+    budget = budget or ListReadBudget.for_request(None, route='review', owner_uid=uid, strict_documents=True)
+    cleared = set()
+    for cid in ids:
+        try:
+            cards = get_conversations_by_id_without_photos(
+                uid, [cid], include_discarded=True, read_budget=budget, markers_asked_later=True
+            )
+            if cards and project_card(uid, cid, cards[0], owner=True, list_budget=budget) is cards[0]:
+                cleared.add(cid)
+        except Exception as error:
+            if strict:
+                raise conversation_markers.ConversationMarkersUnavailable('Card check unavailable') from error
+            card_list_review.OMITTED.inc()
+    return cleared
 
 
 def _get_conversations_by_id(
@@ -4641,6 +4734,8 @@ def _get_conversations_by_id(
         if doc.exists:
             hits += 1
             data = doc.to_dict()
+            if data.get(card_list_review.FIELD):
+                data = document_data_with_revision(doc) or data
             if not is_visible_conversation(
                 data, include_discarded=include_discarded, include_recordings=include_recordings
             ):

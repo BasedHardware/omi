@@ -5,7 +5,11 @@ Mirrors changeConversations, changeTasks and shownMemories in backend-go/interna
 
 from __future__ import annotations
 
-from database import conversation_markers
+from google.api_core.exceptions import GoogleAPICallError, RetryError
+
+from database import conversation_markers, conversations
+from database.read_boundary import parse_payload_strict
+from models.review import ReviewChange
 from utils.action_item_visibility import task_sources, task_visible
 from database.conversation_sources import memory_conversation_ids
 from typing import Any, Iterable, Mapping, Sequence
@@ -92,7 +96,36 @@ def require_visible_change(uid, row, transaction):
         raise store.ReviewConflict('Edit target no longer available')
 
 
-def without_marked(uid: str, rows: list[dict[str, Any]], *, transaction=None) -> list[dict[str, Any]]:
+def check_change_for_response(uid, row, budget):
+    try:
+        if not without_marked(uid, [row], budget=budget, strict=True):
+            raise store.ReviewConflict('Edit target no longer available')
+    except (GoogleAPICallError, RetryError, TimeoutError) as error:
+        raise conversation_markers.ConversationMarkersUnavailable('Change check unavailable') from error
+
+
+def memory_change_result(uid, data, result, budget, document_path):
+    try:
+        check_change_for_response(uid, data, budget)
+    except conversation_markers.ConversationMarkersUnavailable:
+        return change_receipt(result)
+    return parse_payload_strict(ReviewChange, result, document_path=document_path)
+
+
+def change_receipt(change):
+    """Acknowledge a committed operation without including any optional journal content."""
+    return ReviewChange(
+        change_id=change['change_id'],
+        kind=change['kind'],
+        title='',
+        created_at=change['created_at'],
+        undone=change['undone'],
+    )
+
+
+def without_marked(
+    uid: str, rows: list[dict[str, Any]], *, transaction=None, budget=None, strict=False
+) -> list[dict[str, Any]]:
     """The changes that show nothing of a marked recording: not its text, nor a task or a memory made from it."""
     marks = list(PAIRING_READ_FIELDS)
     named = [(_conversations(row), _named(row, 'task', 'action_items'), _memories(row)) for row in rows]
@@ -117,7 +150,7 @@ def without_marked(uid: str, rows: list[dict[str, Any]], *, transaction=None) ->
     sources = {i for ids, _, memories in named for group in (ids, *memories) for i in group}
     sources |= {key for task in tasks.values() for key in task_sources(task) if key}
     sources.discard('')
-    parents = _stored(uid, 'conversations', sources, [*marks, 'id'], transaction)
+    parents = _stored(uid, 'conversations', sources, [*marks, 'id', 'v3_list_review'], transaction)
     marked = {name for name, row in parents.items() if is_pre_pairing_quarantined(row)}
     keys = {key: conversation_markers.marker_ids(key, parents.get(key, {}).get('id')) for key in sources}
 
@@ -140,6 +173,9 @@ def without_marked(uid: str, rows: list[dict[str, Any]], *, transaction=None) ->
             merged=merged,
         )
         marked.update(key for key, group in keys.items() if not removed.isdisjoint(group))
+        flagged = [key for key, row in parents.items() if row.get('v3_list_review') and key not in marked]
+        if flagged:
+            marked.update(set(flagged) - conversations.reviewed_card_ids(uid, flagged, budget, strict=strict))
         deleted = removed - merged
         merged = {key for key, group in keys.items() if not merged.isdisjoint(group) and deleted.isdisjoint(group)}
 

@@ -59,8 +59,10 @@ def delete(db, path):
 def test_document_counts(store, path):
     result = delete(store, path)
     (tx,) = store.transactions
-    counts = len(store.reads), len(tx.creates) + len(tx.updates) + len(tx.sets)
-    assert counts == ((4, 4) if path == 'accept' else (4, 3))  # Both hide the row.
+    counts = len(store.reads) + store.card_index_reads, len(tx.creates) + len(tx.updates) + len(tx.sets)
+    # One additional ID-only query hit for the card itself. No second point read or standalone mark write.
+    assert store.card_index_reads == 1
+    assert counts == ((5, 4) if path == 'accept' else (5, 3))
     assert result == (None if path == 'accept' else frozenset({'c'}))
     first = deepcopy(store.rows[MARK])
     assert first[FIELD] == [{'recording_id': 'r', 'end': END, 'reason': None}]

@@ -225,6 +225,7 @@ def _claim(client: Any, job: str, generation: int) -> tuple[str, dict[str, Any] 
                 and not value.get('post_window')
                 and not value.get('progress')
                 and not value.get('scan_epoch')
+                and not (value.get('review_sources') or value.get('review_cards'))
                 and not jobs.lease_held(value, now=now)
             ):
                 eligible[key] = value

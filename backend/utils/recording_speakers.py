@@ -5,7 +5,7 @@ queries. Completeness requires creation-time index provenance;
 later index repairs cannot certify a legacy lineage. No migration is needed.
 """
 
-from utils.conversations import history_gate
+from utils.conversations import history_gate, media_disclosure
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timezone
 from typing import Any
@@ -149,6 +149,7 @@ def transcript(uid, conversation_id):
     rows = [row for row in members_ if not history.hides(row)]
     if (members_ and not rows) or any(row.get('is_locked') for row in rows):
         raise PermissionError('Conversation is locked')
+    rows = media_disclosure.ListReview(uid).rows(rows)
     rows.sort(key=lambda row: (_recorded_start(row) or 0, row['id']))
     starts = [value for row in rows if (value := _recorded_start(row)) is not None]
     origin = min(starts) if starts else 0

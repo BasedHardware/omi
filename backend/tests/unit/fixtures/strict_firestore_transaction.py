@@ -118,6 +118,7 @@ _EARLY_RECORDING_FIELDS = (
     [*PAIRING_READ_FIELDS],
     [*PAIRING_READ_FIELDS, 'conversation_id'],
     [*WITHHELD_FIELDS],
+    [*PAIRING_READ_FIELDS, 'id', 'v3_list_review'],
 )
 
 _SUPPORTED_OPERATIONS = (
@@ -560,6 +561,19 @@ class StrictFirestoreCollection:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         if isinstance(filter, Or):
             return StrictFirestoreIdQuery(self._database, self._path).where_any(filter)
+        if (
+            len(self._path) == 3
+            and self._path[0] == 'users'
+            and self._path[2] == 'conversations'
+            and filter.field_path == 'v3_recording_ids'
+            and filter.op_string == 'array_contains_any'
+            and isinstance(filter.value, list)
+            and 1 <= len(filter.value) <= 30
+            and all(isinstance(key, str) and key and '/' not in key for key in filter.value)
+        ):
+            query = StrictFirestoreIdQuery(self._database, self._path)
+            query._filters = ((filter.field_path, filter.op_string, filter.value),)
+            return query
         if isinstance(filter, FieldFilter) and filter.op_string == 'array_contains':
             return StrictSourceQuery(self, filter)
         if filter.field_path == '__name__':
@@ -828,6 +842,29 @@ class StrictFirestoreIdQuery:
             return []
         if retry is not None or timeout is not None:
             raise UnsupportedFirestoreOperationError('unexpected query options')
+        if any(op == 'array_contains_any' for _, op, _ in self._filters):
+            if (
+                len(self._filters) != 1
+                or self._any
+                or self._projection != []
+                or self._limit is not None
+                or transaction is not None
+            ):
+                raise UnsupportedFirestoreOperationError('only an ID projection of linked cards is supported')
+            keys = set(self._filters[0][2])
+            hits = []
+            for path, value in self._database.rows.items():
+                ids = value.get('v3_recording_ids')
+                if (
+                    path[:-1] == self._path
+                    and isinstance(ids, list)
+                    and any(key in keys for key in ids if isinstance(key, str))
+                ):
+                    hit = StrictFirestoreSnapshot({})
+                    hit.reference = StrictFirestoreDocument(self._database, path)
+                    hits.append(hit)
+            self._database.card_index_reads += max(1, len(hits))
+            return iter(hits)
         # A rewrite of a conversation's tasks reads them whole, in its transaction.
         whole = transaction is not None and self._path[-1] == 'action_items' and self._projection is None
         if not (self._filters or self._any) or (self._projection is None and not whole) or self._limit is None:
@@ -1041,6 +1078,7 @@ class StrictFirestore:
     ):
         self.rows = deepcopy(rows or {})
         self.rewritten: set[tuple[str, ...]] = set()
+        self.card_index_reads = 0
         self._require_begun = require_begun
         self.lock = RLock()
         self._allow_reads_after_writes = allow_reads_after_writes
@@ -1077,6 +1115,33 @@ class StrictFirestore:
             assert 0 < timeout <= 3 and retry is FIRESTORE_NO_RETRY
         elif timeout is not None:
             assert 0 < timeout <= 3 and (retry is None or field_paths == ['id'])
+        source_mask = [*_CUT_FIELDS, 'sync_merged_into', 'sync_merged_from', 'v3_list_review']
+        if field_paths in (source_mask, ['deleted', 'v3_list_review']):
+            if (
+                (transaction is None) != (field_paths == source_mask)
+                or timeout is not None
+                or retry is not None
+                or not references
+                or any(
+                    len(ref.path) != 4
+                    or ref.path[0] != 'users'
+                    or ref.path[2] != 'conversations'
+                    or ref.path[:-1] != references[0].path[:-1]
+                    for ref in references
+                )
+            ):
+                raise UnsupportedFirestoreOperationError('unsupported card review BatchGet')
+            result = []
+            for ref in reversed(references):
+                if ref._database is not self:
+                    raise ForeignTransactionError('foreign card reference')
+                doc = ref.get(transaction=transaction)
+                if doc.exists:
+                    doc._data = _field_mask(doc.to_dict(), field_paths)
+                if not hasattr(doc, "update_time"):
+                    doc.update_time = None
+                result.append(doc)
+            return result
         # Whole-document BatchGet (no field mask), the folder-membership mask and the v3 size quarantine's
         # pending-marker masks (a non-transactional read of one or two fields) are modelled,
         # and so is the existence check of conversation markers.

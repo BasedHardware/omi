@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from google.cloud.firestore_v1 import FieldFilter
 
 from tests.unit.fixtures.strict_firestore_transaction import (
     ForeignTransactionError,
@@ -257,6 +258,36 @@ def test_photo_probe_models_nothing_else(probe):
 
     with pytest.raises(UnsupportedFirestoreOperationError, match='supports only'):
         probe(conversation.collection('photos'), conversation.collection('records'))
+
+
+def test_card_review_only_accepts_owner_id_scan_and_exact_masks():
+    db = StrictFirestore(
+        {('users', 'u', 'conversations', 'card'): {'v3_recording_ids': ['r'], 'deleted': False, 'other': 1}}
+    )
+    cards = db.collection('users').document('u').collection('conversations')
+    ref = cards.document('card')
+    query = cards.where(filter=FieldFilter('v3_recording_ids', 'array_contains_any', ['r']))
+    (hit,) = query.select([]).stream()
+    assert hit.id == 'card' and hit.to_dict() == {}
+    mask = ['deleted', 'v3_list_review']
+    assert db.get_all([ref], field_paths=mask, transaction=db.transaction())[0].to_dict() == {'deleted': False}
+    for call in (
+        lambda: query.stream(),
+        lambda: query.select(['other']).stream(),
+        lambda: query.select([]).limit(1).stream(),
+        lambda: query.select([]).stream(transaction=db.transaction()),
+        lambda: query.where(filter=FieldFilter('deleted', '==', False)).select([]).stream(),
+        lambda: cards.where(filter=FieldFilter('v3_recording_ids', 'array_contains_any', ['r'] * 31)),
+        lambda: cards.where(filter=FieldFilter('other', 'array_contains_any', ['r'])),
+        lambda: db.collection('conversations').where(
+            filter=FieldFilter('v3_recording_ids', 'array_contains_any', ['r'])
+        ),
+        lambda: db.get_all([ref], field_paths=mask),
+        lambda: db.get_all([ref], field_paths=mask + ['other'], transaction=db.transaction()),
+        lambda: db.get_all([_record(db)], field_paths=mask, transaction=db.transaction()),
+    ):
+        with pytest.raises(UnsupportedFirestoreOperationError):
+            call()
 
 
 def test_source_listing_requires_a_bounded_transactional_projection():

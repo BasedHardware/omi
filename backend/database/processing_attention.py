@@ -295,7 +295,9 @@ def list_items(
                 home_step.PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.AGED_UNRESOLVED).inc()
         if row and row.get('id') and row['id'] != item['conversation_id']:
             item['_stored_id'] = row['id']
-        item['title'] = (row or {}).get('user_title') or ((row or {}).get('structured') or {}).get('title')
+        item['title'] = None
+        if row and not row.get('v3_list_review'):
+            item['title'] = row.get('user_title') or (row.get('structured') or {}).get('title')
         item.pop('generation', None)
         item.pop('active', None)
         result.append(item)
