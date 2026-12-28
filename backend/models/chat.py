@@ -603,7 +603,7 @@ class Message(BaseModel):
     routed_to_agent_name: Optional[str] = None
     delivery_status: Optional[str] = None  # 'pending' | 'delivered'
     delivered_at: Optional[datetime] = None
-    delivery_error: Optional[str] = None  # 'not_connected' | 'limit' | 'failed' | 'declined', while still pending
+    delivery_error: Optional[str] = None  # 'not_connected' | 'limit' | 'failed' | 'unconfirmed' | 'declined'
 
     # No return annotation: one would replace the model's response schema with a plain object.
     @model_serializer(mode='wrap')

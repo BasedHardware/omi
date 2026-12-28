@@ -59,7 +59,10 @@ def agents(monkeypatch):
         outside.got.append(json.loads(request.content))
         if outside.answers_after:
             await outside.answers_after.wait()
-        return httpx.Response(outside.answers.pop(0) if outside.answers else 200)
+        answer = outside.answers.pop(0) if outside.answers else 200
+        if isinstance(answer, BaseException):
+            raise answer
+        return httpx.Response(answer)
 
     monkeypatch.setattr(
         voice_inbox, 'get_pinned_delivery_client', lambda: httpx.AsyncClient(transport=httpx.MockTransport(respond))
@@ -386,6 +389,7 @@ def test_omi_knows_what_was_passed_on_and_does_not_copy_the_line():
             message('Text Bob', routed_to_agent_key_id=CLAUDE, routed_to_agent_name='Claude', delivery_error='limit'),
             message('I passed it on.', sender='ai', content_blocks=[block]),
             message('Text Cleo', delivery_error='declined'),
+            message('Pay', routed_to_agent_key_id=CLAUDE, routed_to_agent_name='Claude', delivery_error='unconfirmed'),
         ]
     )
     assert [turn['content'] for turn in turns] == [
@@ -393,6 +397,7 @@ def test_omi_knows_what_was_passed_on_and_does_not_copy_the_line():
         'Text Bob',
         'I passed it on.',
         'Text Cleo\n[They did not want this passed on to an agent]',
+        'Pay\n[Passed on to Claude]',
     ]
 
 
@@ -620,6 +625,98 @@ def test_a_follow_up_says_that_earlier_words_go_along_but_never_the_declined_one
     assert answer(True, message_id='m2').status_code == 200
     sent = agents.got[0]['text']
     assert 'Dinner is at eight' in sent and 'Noted.' in sent and '4711' not in sent
+
+
+def test_omi_does_not_call_a_request_failed_that_claude_may_have(db, agents):
+    _connect_claude()
+    agents.answers = [httpx.ReadTimeout('the answer was lost')]
+    told, turn = _ask(db)
+    assert told.startswith('Sent, but no answer came back: Claude may not have got that')
+    assert turn.blocks[0]['deliveryError'] == 'unconfirmed'
+
+
+def _connect(db, agent_id):
+    """Connect it, but do not agree to anything."""
+    if agent_id == CLAUDE:
+        _connect_claude(agreed=False)
+    elif agent_id == CHATGPT:
+        _connect_chatgpt(agreed=False)
+    else:
+        _connect_key(db, agreed=False)
+        db.docs['mcp_api_keys/key-1'] |= {'voice_inbox': _webhook('https://one.example.com/omi')}
+
+
+@pytest.mark.parametrize('agent_id', [CLAUDE, CHATGPT, 'key-1'])
+@pytest.mark.parametrize('waits_for', ['an answer', 'an agent'])
+@pytest.mark.parametrize('chat, by_card, goes_along', [('c1', False, False), ('c1', True, True), ('c2', True, False)])
+def test_a_request_without_an_answer_goes_along_only_when_the_card_said_so(
+    db, agents, answer, choose, agent_id, waits_for, chat, by_card, goes_along
+):
+    if waits_for == 'an answer':
+        _connect(db, agent_id)
+        _ask(db, 'm1', 'The orange draft')
+    else:
+        _wait_for_agent(db, 'm1', 'The orange draft')
+        _connect(db, agent_id)
+    _row(db).update(created_at=NOW - timedelta(minutes=2), chat_session_id='c1')
+    _say(db, 'a1', 'Send the orange draft to Claude?', minutes_ago=1, sender='ai', chat_session_id='c1')
+    if not by_card:
+        choose(agent_id)
+    turn = _turn(_say(db, 'm2', 'Tell Bob too', chat_session_id=chat))
+    asyncio.run(turn.call(follow_up=True))
+    if by_card:
+        assert not agents.got and turn.blocks[0]['earlierMessages'] is True
+        assert answer(True, agent_id, message_id='m2').status_code == 200
+    [sent] = agents.got
+    assert 'Tell Bob too' in json.dumps(sent) and ('orange' in json.dumps(sent)) is goes_along
+
+
+@pytest.mark.parametrize('agent_id', [CLAUDE, CHATGPT, 'key-1'])
+@pytest.mark.parametrize('chat', ['c1', 'c2'])
+@pytest.mark.parametrize('minutes_ago', [4, 16])
+def test_omi_never_repeats_a_declined_request_to_an_agent(db, agents, answer, agent_id, chat, minutes_ago):
+    _connect(db, agent_id)
+    _ask(db, 'm1', 'The orange draft')
+    assert answer(False, agent_id).status_code == 200
+    _row(db).update(created_at=NOW - timedelta(minutes=minutes_ago), chat_session_id='c1')
+    if minutes_ago == 4:
+        _say(db, 'other', 'Hi', minutes_ago=3, chat_session_id=chat)  # The answer below comes after another message.
+    _say(db, 'a1', 'Send the orange draft to Claude?', minutes_ago=2, sender='ai', chat_session_id='c1')
+    asyncio.run(_turn(_say(db, 'm2', 'Tell Bob too', chat_session_id='c1')).call(follow_up=True))
+    assert answer(True, agent_id, message_id='m2').status_code == 200
+    [sent] = agents.got
+    assert 'Tell Bob too' in json.dumps(sent) and 'orange' not in json.dumps(sent)
+
+
+@pytest.mark.parametrize(
+    'connect, error, error_kind, sent',
+    [
+        (_connect_claude, httpx.ReadTimeout('the answer was lost'), 'unconfirmed', 1),
+        (_connect_claude, asyncio.CancelledError(), 'unconfirmed', 1),
+        (_connect_claude, 502, 'unconfirmed', 1),
+        (_connect_claude, httpx.ConnectError('never got there'), 'failed', 4),
+        (_connect_claude, 503, 'failed', 4),
+        (_connect_chatgpt, httpx.ReadTimeout('ChatGPT knows a repeat'), 'failed', 4),
+    ],
+)
+def test_claude_never_gets_the_same_request_twice(db, agents, retry, connect, error, error_kind, sent):
+    connect()
+    agents.answers = [error] * 3
+    message = _say(db, 'm1', 'Pay the invoice')
+    agent = agent_handoff.resolve_task_agent(UID).agent
+    voice_inbox_db.route_message(UID, 'm1', agent.key_id, agent.name, is_follow_up=False)
+
+    async def deliver():
+        await asyncio.gather(
+            voice_inbox.deliver_voice_prompt(UID, agent, 'm1', message.text, NOW), return_exceptions=True
+        )
+
+    asyncio.run(deliver())
+    assert _row(db)['delivery_error'] == error_kind
+    title = f'{agent.name} may not have got that' if sent == 1 else f'{agent.name} did not get that'
+    assert agents.pushes.await_args.args[0].title == title
+    assert retry().status_code == (409 if sent == 1 else 200)
+    assert len(agents.got) == sent
 
 
 def test_a_client_without_the_question_is_told_where_to_choose(db, agents):

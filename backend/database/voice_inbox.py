@@ -19,7 +19,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 import database.chat as chat_db
 import database.lead_agent as lead_agent_db
-from config.agent_handoff import DECLINED
+from config.agent_handoff import DECLINED, UNCONFIRMED
 from database._client import get_firestore_client
 
 # Routed rows share the collection with regular chat, so a page is a bounded newest-first scan
@@ -186,7 +186,7 @@ def claim_unsent(
     snapshot = ref.get()
     row = (snapshot.to_dict() or {}) if snapshot.exists else {}
     was_routed = bool(row.get('routed_to_agent_key_id'))
-    if row.get('sender') != 'human' or row.get('delivery_error') == DECLINED:
+    if row.get('sender') != 'human' or row.get('delivery_error') in (DECLINED, UNCONFIRMED):
         return None
     if said_yes:
         unsent = not was_routed and row.get('asked_about_agent') == key_id

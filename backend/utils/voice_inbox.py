@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from config.agent_handoff import DECLINED, button_to_agent_enabled
+from config.agent_handoff import DECLINED, UNCONFIRMED, button_to_agent_enabled
 from config.mcp_agents import APP_KEY_SUFFIX, BUTTON_AGENT_NAMES, button_agent_for_id, button_agent_id
 import database.button_agents as button_agents_db
 import database.lead_agent as lead_agent_db
@@ -194,6 +194,7 @@ _FAILURES = {
     'limit': ('{} is at its limit', 'What you said is in your Omi chat. Try again later.'),
     NOT_CONNECTED: ('{} is not connected', 'What you said is in your Omi chat. Connect it again in Integrations.'),
     'failed': ('{} did not get that', 'What you said is in your Omi chat. Press and try again.'),
+    UNCONFIRMED: ('{} may not have got that', 'Omi got no answer. Check {} before you ask again.'),
 }
 
 
@@ -217,6 +218,11 @@ def _may_try_again(brand: str, status: int, failure: Optional[Exception]) -> boo
     return failure is not None or status >= 500
 
 
+def _may_have_arrived(brand: str, status: int, failure: Optional[Exception]) -> bool:
+    """Claude starts a new run for every request, so one that got no clear answer must not be sent a second time."""
+    return brand == 'claude' and (status >= 500 or failure is not None) and not _may_try_again(brand, status, failure)
+
+
 def _said(words: str, length: int, **who: str) -> str:
     """One earlier message as one line of JSON, so that no text in it can pass for another message."""
     # JSON escapes a plain line break only. ``splitlines`` also finds the Unicode ones.
@@ -224,35 +230,46 @@ def _said(words: str, length: int, **who: str) -> str:
     return json.dumps({**who, 'text': text}, ensure_ascii=False)
 
 
+def _is_withheld(row: Dict[str, Any], *, card_said_so: bool) -> bool:
+    """A request that must not go along: they said no to it, or have not answered the question about it."""
+    if row.get('delivery_error') == DECLINED:
+        return True
+    asked = row.get('asked_about_agent') or row.get('waits_for_agent')
+    return bool(asked) and not row.get('routed_to_agent_key_id') and not card_said_so
+
+
 def with_earlier_words(uid: str, agent_id: str, message_id: str, text: str, created_at: datetime) -> str:
     """The prompt, plus what was said just before when the agent cannot know it.
 
     Every Claude run starts empty, so it gets the prompts that already went to it. Other agents remember those.
-    What the person told Omi alone, and Omi's last answer, go along only when Omi passed the prompt on as a
-    follow-up to that. A request they did not want passed on never goes along, nor does Omi's answer to it.
+    What the person told Omi alone in this chat, and Omi's last answer, go along only when Omi passed the prompt on
+    as a follow-up to that. A request they did not want passed on never goes along. One they have not answered about
+    goes along only when they tapped Send on a card that said "Recent chat messages are sent too." Omi's words after
+    a request that stays here may repeat it, so they stay here too.
     """
-    rows: List[Dict[str, Any]] = []
-    for row in voice_inbox_db.list_recent_chat(uid, created_at):
-        if row.get('delivery_error') != DECLINED:
-            rows.append(row)
-            continue
-        while rows and rows[-1].get('sender') != 'human':
-            rows.pop()
-    is_follow_up = any(row.get('id') == message_id and row.get('routed_as_follow_up') for row in rows)
+    rows = voice_inbox_db.list_recent_chat(uid, created_at)
+    this: Dict[str, Any] = next((row for row in rows if row.get('id') == message_id), {})
+    is_follow_up = bool(this.get('routed_as_follow_up'))
+    chat = [row for row in rows if row.get('chat_session_id') == this.get('chat_session_id')]
+    withheld = [row for row in chat if _is_withheld(row, card_said_so=bool(this.get('asked_about_agent')))]
     starts_empty = button_agent_for_id(agent_id) == 'claude'
     said: List[str] = []
     omi_spoke = False
     for row in rows:
         words = str(row.get('text') or '')
-        if row.get('id') == message_id or not words:
+        if row is this or row in withheld or not words:
             continue
+        in_this_chat = is_follow_up and row in chat
         if row.get('sender') == 'human':
             agent_has_it = row.get('routed_to_agent_key_id') == agent_id and not row.get('delivery_error')
-            if starts_empty if agent_has_it else is_follow_up:
+            if starts_empty if agent_has_it else in_this_chat:
                 said.append(_said(words, EARLIER_WORDS_LENGTH, said_by='me'))
-        elif is_follow_up and not omi_spoke:
-            omi_spoke = True
-            said.append(_said(words, OMI_ANSWER_LENGTH, said_by='Omi', note=OMI_ANSWER_NOTE))
+        elif in_this_chat and not omi_spoke:
+            before = chat[chat.index(row) + 1 :]
+            # Without the message it answers, nobody can tell whether it repeats one that stays here.
+            if any(earlier.get('sender') == 'human' for earlier in before) and not any(e in withheld for e in before):
+                omi_spoke = True
+                said.append(_said(words, OMI_ANSWER_LENGTH, said_by='Omi', note=OMI_ANSWER_NOTE))
         if len(said) == EARLIER_WORDS_LIMIT:
             break
     return '\n'.join([text, '', EARLIER_WORDS_NOTE, *reversed(said)]) if said else text
@@ -276,6 +293,7 @@ async def _deliver_to_hosted_agent(uid: str, agent: LeadAgent, message_id: str, 
     waits = list(RETRY_DELAYS_SECONDS[1:])
     error: Optional[str] = 'interrupted'  # Stays when the server stops or storage fails on the way.
     receiver_id = None
+    may_have_arrived = False
     try:
         prompt = await _in_context(uid, agent, message_id, prompt)
         while True:
@@ -286,10 +304,12 @@ async def _deliver_to_hosted_agent(uid: str, agent: LeadAgent, message_id: str, 
                 break
             receiver_id = cast(str, target.receiver_id)
             status, failure = 0, None
+            may_have_arrived = brand == 'claude'  # Also when the server stops during the request.
             try:
                 status = await post_webhook(target, 'voice_prompt', message_id, prompt)
             except Exception as e:
                 failure = e
+            may_have_arrived = _may_have_arrived(brand, status, failure)
             if 200 <= status < 300:
                 error = None
                 await run_blocking(db_executor, voice_inbox_db.mark_delivered, uid, agent.key_id, message_id)
@@ -305,19 +325,19 @@ async def _deliver_to_hosted_agent(uid: str, agent: LeadAgent, message_id: str, 
                 break
     finally:
         if error:
-            await _report_hosted_failure(uid, agent, message_id, receiver_id, error)
+            reason = UNCONFIRMED if may_have_arrived else _failure_reason(error)
+            await _report_hosted_failure(uid, agent, message_id, receiver_id, error, reason)
 
 
 async def _report_hosted_failure(
-    uid: str, agent: LeadAgent, message_id: str, receiver_id: Optional[str], error: str
+    uid: str, agent: LeadAgent, message_id: str, receiver_id: Optional[str], error: str, reason: str
 ) -> None:
     logger.warning('hosted agent did not take a prompt agent=%s message_id=%s error=%s', agent.name, message_id, error)
-    reason = _failure_reason(error)
     await dispatch_notification_async(
         NotificationIntent(
             user_id=uid,
             title=failure_title(agent.name, reason),
-            body=_FAILURES[reason][1],
+            body=_FAILURES[reason][1].format(agent.name),
             source='voice_inbox',
             kind=NotificationKind.BUTTON_AGENT_FAILED,
             data={'type': 'lead_agent', 'navigate_to': '/integrations'},

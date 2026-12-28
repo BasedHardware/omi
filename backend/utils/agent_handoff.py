@@ -28,7 +28,7 @@ import database.button_agents as button_agents_db
 import database.chat as chat_db
 import database.lead_agent as lead_agent_db
 import database.voice_inbox as voice_inbox_db
-from config.agent_handoff import tool_enabled
+from config.agent_handoff import UNCONFIRMED, tool_enabled
 from database.voice_inbox import DeliveryState
 from models.chat import Message, MessageSender, MessageType
 from utils.device_tools import DeviceToolGate
@@ -289,6 +289,8 @@ _NOT_A_REQUEST = 'Not passed on: only a request goes to the agent. Answer this y
 
 
 def _result(agent: LeadAgent, state: DeliveryState) -> str:
+    if state.error == UNCONFIRMED:
+        return f'Sent, but no answer came back: {failure_title(agent.name, UNCONFIRMED)}. Say exactly that.'
     if state.error:
         return f'Not passed on: {failure_title(agent.name, state.error)}. Say exactly that.'
     if state.status == 'delivered':

@@ -13,6 +13,8 @@ AGENT_HANDOFF_FLAG_KEY = 'chat-agent-handoff'
 CAN_ASK_HEADER = 'X-Omi-Agent-Question'
 # ``delivery_error`` of a request the person did not want passed on.
 DECLINED = 'declined'
+# ``delivery_error`` of a request that Claude may have, although no answer came back. It is never sent a second time.
+UNCONFIRMED = 'unconfirmed'
 
 
 def button_to_agent_enabled() -> bool:
