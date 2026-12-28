@@ -668,3 +668,66 @@ def test_unusable_pendant_row_preserves_other_funding(sub, monkeypatch, funding,
     answer = sub.resolve_transcription_allowance('uid', enforce=True, firestore_client=client)
     assert answer.reason == reason
     assert query.get.call_count == (1 if funding == 'stamp' else 2)
+
+
+@pytest.mark.parametrize(
+    'stamp,created,markers,refused',
+    [
+        (None, PAIRED - 1, {}, True),
+        (WINDOW_END - 1, PAIRED, {}, True),
+        (None, PAIRED + 0.5, {}, False),
+        (None, None, {}, False),
+        (None, 'failed', {}, False),
+        (None, 'bad date', {}, False),
+        (None, PAIRED, {'pre_pairing_quarantined': True}, False),
+        (None, PAIRED, {'home_hidden_reason': 'pre_account_untrusted_capture'}, False),
+        (None, PAIRED, {'pre_pairing_quarantined': 'true'}, False),
+    ],
+)
+def test_backfilled_percentage_admission(sub, monkeypatch, stamp, created, markers, refused):
+    from datetime import datetime, timezone
+
+    from scripts.admin import backfill_pendant_use as fill
+
+    funding = sub.cloud_admission_grace.read_funding
+    _situate(monkeypatch, sub, plan=PlanType.basic)
+    _enroll(monkeypatch, 'percent')
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', funding)
+    monkeypatch.setattr(sub.time, 'time', lambda: WINDOW_END)
+    client = MagicMock()
+    user = client.collection.return_value.document.return_value
+    snapshot = user.get.return_value
+    snapshot.reference = user
+    snapshot.id = 'uid'
+    data = {'first_device_paired_at': stamp, 'subscription': {'plan': 'basic'}}
+    snapshot.to_dict.return_value = data
+    user.update.side_effect = lambda patch, **kwargs: data.update(patch)
+    query = user.collection.return_value
+    for method in (query.where, query.order_by, query.limit, query.select):
+        method.return_value = query
+    row = MagicMock()
+    if isinstance(created, (int, float)):
+        created = datetime.fromtimestamp(created, timezone.utc)
+    row.to_dict.return_value = dict(markers, created_at=created)
+    query.get.return_value = [row] if created else []
+    if created == 'failed':
+        query.get.side_effect = RuntimeError('read failed')
+        with pytest.raises(RuntimeError):
+            fill.process(client, snapshot, WINDOW_END, apply=True, undo=False)
+    else:
+        fill.process(client, snapshot, WINDOW_END, apply=True, undo=False)
+    assert data['first_device_paired_at'] == stamp
+    user.collection.reset_mock()
+    gate = sub.resolve_transcription_allowance('uid', enforce=True, firestore_client=client)
+    assert fill.PENDANT_USE_BY in user.get.call_args.kwargs['field_paths']
+    if refused:
+        assert gate.reason == 'plan_allowance_exhausted'
+    else:
+        assert gate.reason in sub.TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+    if created == datetime.fromtimestamp(PAIRED + 0.5, timezone.utc):
+        monkeypatch.setattr(sub.time, 'time', lambda: WINDOW_END + 1)
+        assert (
+            sub.resolve_transcription_allowance('uid', enforce=True, firestore_client=client).reason
+            == 'plan_allowance_exhausted'
+        )
+    user.collection.assert_not_called()

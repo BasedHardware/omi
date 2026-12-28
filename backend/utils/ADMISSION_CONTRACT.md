@@ -40,18 +40,25 @@ a percentage rollout can refuse. It counts uploads, not accounts, and retries co
   Ring sync writes `users/{uid}.first_device_paired_at` once and may arrive late.
   Expiry is exclusive. An expired stamp or Omi pendant use at least seven days ago
   closes the window even with a newer stamp. Otherwise a live stamp or recent use
-  funds it. No backfill or write occurs. Use means a non-quarantined conversation
+  funds it. Use means a non-quarantined conversation
   created with source `omi` or legacy `friend`. Limitless imports cannot establish
   Omi pairing. Shadow sampling stays stamp-only.
   Named and full enforcement check history before grace and support credit.
   Monthly usage, including seconds transcribed in the window, counts against grants.
 
-  **1% phone-first canary exception.** The percentage upload gate reads the user
-  projection only for pairing. An expired stamp permits refusal unless grace or
-  support credit funds the upload. Missing, future or live stamps fall through
-  to monthly admission without a history query. Even an owner whose first use
-  was over seven days ago can keep monthly minutes when the stamp is missing.
-  Release must resolve this exception before expanding past 1%.
+  **1% phone-first canary exception.** The percentage upload gate reads only the
+  user projection for pairing. Either an expired stamp or a verified pendant use
+  at least seven days ago permits refusal unless grace or support credit applies.
+  Without either proof, keep the monthly answer. The gate never queries history
+  or writes a user document.
+
+  Release runs `scripts.admin.backfill_pendant_use` for Basic and legacy Free
+  accounts. It stores one Firestore timestamp, `users/{uid}.pendant_use_by_v1`,
+  proving use on or before that time. The same bounded history probes below
+  prefer expired evidence. A recent witness can establish expiry seven days
+  later, potentially later than the actual first use. Repeat with a fresh
+  checkpoint for new accounts or previously missing evidence. Failed reads
+  leave the page retryable. Undo removes only this field, even after upgrade.
 
   At monthly exhaustion, `_percentage_pairing_window` checks history for enrolled
   Free accounts. As in named and full enforcement, an expired stamp needs no

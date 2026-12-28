@@ -1581,7 +1581,7 @@ def _funding_facts(
                 firestore_client=firestore_client,
                 window=None if percent else (now - FIRST_PAIRING_WINDOW_SECONDS, now),
             )
-            # Only an expired stamp is conclusive at the 1% upload gate. Sync falls through
+            # An expired stamp or proven pendant use closes the window. Sync falls through
             # on an unresolved window. The monthly path checks history only at exhaustion.
             if percent and (first_paired_at is None or first_paired_at > now - FIRST_PAIRING_WINDOW_SECONDS):
                 return Facts(now, unavailable=True), 0
