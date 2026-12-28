@@ -229,7 +229,7 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.merged_sources._claim_one': 'f8af3d1628f0d8bf4093a7133742312e8cef7d6b747e83749c338869d181f566',
+    'database.merged_sources._claim_one': '48e460936404f42ac6c091be223adc9c4751f753fb062e40ab31e6ab9ff04530',
     'database.merged_sources.recheck': '60b2d16683b758836fa5b50c3f2f4047a5cdf8fc293bd242c3f9459d79959c66',
     'database.merged_sources.claim': 'f06d37186368b34b923ce20a9b2ae8b682e22121d934f4742eef4293e4dbca31',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
@@ -260,7 +260,7 @@ BODY_DIGEST = {
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
-    'database.conversation_batch_purge_jobs.run_job': 'f083a0c959d4ab990838b0d272c72cfc519c67af1eb0e299159ab331caa03f18',
+    'database.conversation_batch_purge_jobs.run_job': '63adb84bff749e1ad9e622145a9e0b109c1d150630b8a16f6270fa6afbcd66f5',
     'database.batch_pipeline_store.promote_record_recoveries': '6ee33d7de94284779c1779f46bc38025c11c25c45de70ed1e1a7b0bcafcdb02d',
     'database.record_custody_receipts.prune': 'a01ec56fc4132450ccd96a0eb11f59bfbdfdb8e7760e8c8d565f11ccd3af8e23',
     'database.action_items.FirestoreActionItems.iter_all': '1bc86d38c0b932c87e130090fde9d1105a6ca0df82c636b7dca0e2fd24c9d6d3',
@@ -660,6 +660,8 @@ _add(
         base={'collection': ref_collection('session_audio_purge_jobs'), 'now': T0},
     )
 )
+_add(DriverEntry('database.session_audio_purge_jobs.shared_originals', base={'uid': UID}))
+_add(DriverEntry('database.session_audio_purge_jobs.shared_page', base={'now': T0}))
 # Deletes that still owe their erasure: one single-field ``accepted_at`` range in their queue.
 _add(
     DriverEntry(
@@ -5974,12 +5976,16 @@ for _entry in (
     DriverEntry(
         'database.archive_links.resolve',
         base={'uid': UID, 'cid': 'conv-1'},
-        domains={'tx': [None, ref_transaction()]},
-        neutrals={'edges': (None, 'remembered destinations affect resolution only after the same lookup')},
+        domains={'tx': [None, ref_transaction()], 'manual': [True, False]},
+        neutrals={
+            'charge': _BUDGET,
+            'edges': (None, 'remembered destinations affect resolution only after the same lookup'),
+        },
     ),
     DriverEntry(
         'database.archive_links.manual_target',
         base={'uid': UID, 'cid': 'conv-1', 'tx': ref_transaction()},
+        neutrals={'sure': (True, 'what an unclear answer means, after the same lookup')},
     ),
     DriverEntry(
         'database.conversation_merge_jobs.merged_away',
@@ -5996,6 +6002,7 @@ for _entry in (
     DriverEntry(
         'database.merged_sources.listed_by_a_living',
         base={'uid': UID, 'source': 'conv-1', 'besides': 'conv-2'},
+        neutrals={'charge': _BUDGET},
         domains={
             'tx': [None, ref_transaction()],
             'lists': [merged_sources.LISTS, merged_sources.NAMES],

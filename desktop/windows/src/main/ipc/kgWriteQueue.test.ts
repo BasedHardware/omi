@@ -71,7 +71,7 @@ function makeGraph(label: string, nodeCount = 1): LocalKnowledgeGraph {
     nodeType: 'project' as const,
     summary: '',
     source: 'files' as const,
-    createdAt: Date.now() + i,
+    createdAt: 1_700_000_000_000 + i,
   }))
   return { nodes, edges: [] }
 }

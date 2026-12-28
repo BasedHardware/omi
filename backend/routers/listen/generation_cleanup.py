@@ -39,21 +39,23 @@ async def _discard(controller: Any, cid: str, sid: str) -> None:
     deleted = False
     try:
         token = controller.batch_producer_token(cid)
-        await host.persistence.call(
+        closed = await host.persistence.call(
             close_server_batch_audio,
             uid,
             cid,
             creator_session=sid,
             **({'producer_token': token} if token else {}),
         )
-        deleted = await host.persistence.call(
-            lifecycle.delete_empty_recording_conversation,
-            uid,
-            cid,
-            sid,
-            allow_empty_server_batch=True,
-            creator_only=True,
-        )
+        # A different producer can resume under the same session. Its own barrier is not ours.
+        if not token or closed:
+            deleted = await host.persistence.call(
+                lifecycle.delete_empty_recording_conversation,
+                uid,
+                cid,
+                sid,
+                allow_empty_server_batch=True,
+                creator_only=True,
+            )
     except Exception as error:
         logger.warning('event=v3_recording_rotation outcome=successor_cleanup_failed type=%s', type(error).__name__)
     controller._batch_producer_tokens.pop(cid, None)
@@ -104,7 +106,7 @@ async def generation_cleanup(
     # A holder must get back to its five-second poll before the returning phone stops waiting.
     # Leaving an unwritable row runs outside that poll, so it keeps its full time.
     bounded = wrapped and controller._rotation_bounded
-    budget = 2 if bounded and previous_id and controller.batch_producer_token(previous_id) else None
+    budget = 3 if bounded and previous_id and controller.batch_producer_token(previous_id) else None
     deadline = asyncio.timeout(budget)
     cleanup = GenerationCleanup(controller, deadline)
     failed = True

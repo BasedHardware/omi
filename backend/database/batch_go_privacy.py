@@ -37,6 +37,10 @@ _close_silent_until = 0.0
 class NoticeRejected(RuntimeError):
     """Workerd answered, and did not accept the notice."""
 
+    def __init__(self, status_code: int):
+        super().__init__('privacy notice rejected')
+        self.status_code = status_code
+
 
 def _target() -> tuple[str, str] | None:
     if os.getenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'true').strip().lower() in {'0', 'false', 'no', 'off'}:
@@ -161,7 +165,7 @@ def _send(target: tuple[str, str], body: dict, *, read_timeout: float = 2) -> No
             stream=True,
         ) as response:
             if response.status_code != 204:
-                raise NoticeRejected('privacy notice rejected')
+                raise NoticeRejected(response.status_code)
 
 
 def fence_record_retention(uid: str, conversation_id: str, operation_at: str, version: str, *, action: str) -> None:
@@ -265,6 +269,7 @@ def close_conversation(uid: str, conversation_id: str) -> bool:
 
 
 def push_conversation_deletion(uid: str, conversation_id: str, *, required: bool = False) -> bool:
+    """Raise NoticeRejected for an explicit refusal. An unavailable delivery still returns False."""
     # A durable notice for recorded Go custody still requires delivery after cohort handback.
     try:
         if not required and not in_privacy_scope(uid):
@@ -278,6 +283,16 @@ def push_conversation_deletion(uid: str, conversation_id: str, *, required: bool
                 read_timeout=NOTICE_READ_SECONDS,
             )
         return target is not None or not required
+    except NoticeRejected as error:
+        permanent = error.status_code in (400, 401, 403)
+        logger.log(
+            logging.ERROR if permanent else logging.WARNING,
+            'Go batch conversation deletion push failed (NoticeRejected) status=%d rejection=%s required=%s',
+            error.status_code,
+            'permanent' if permanent else 'transient',
+            required,
+        )
+        raise
     except Exception as error:
         logger.warning('Go batch conversation deletion push failed (%s)', type(error).__name__)
         return False

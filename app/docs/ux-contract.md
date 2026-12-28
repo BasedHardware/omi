@@ -96,6 +96,26 @@ navigator and one path; a phone shows the last step of it and two panes show the
   the safe area covers the column. Open every page through `omiPageRoute`; a bare route runs under it.
 - The space beside a page is `OmiColors.surface0`. A page over the whole window on anything else (a
   paywall's paper, artwork) puts that in `OmiEdgeToEdge(background:, child:)`, so it reaches the edge.
+
+### Side rail
+
+The rest of that column, below the system's items, holds a page's own controls: `OmiSideRail`
+(`lib/ui/navigation/omi_side_rail.dart`; David, 2026-12-27). It is nearest the thumb of the hand
+holding a closed Duo.
+
+- One order on every page: leave (Back or Close) at the top, the page's actions below it, and Ask Omi
+  at the foot, in the same place everywhere. In chat the foot is the mic. Home and Tasks stand as
+  symbols above Ask Omi.
+- Symbols only. A control that needs its word stays in the page: a recording's Finish, so reaching for
+  Ask Omi never ends a recording.
+- A page opts in with `OmiPanePage.sideRail` and puts an `OmiSideRail` around everything it builds,
+  loading and empty states too; its content is no longer inset for it. Where
+  `OmiSideRail.shownIn(context)` is true it leaves those controls out of its header and footer.
+- Only the page beside the column has a rail. There is none on an ordinary phone, on a Duo held
+  upright and unfolded, on Android, or with the panes' kill switch on; the page then draws its usual
+  bars. It stays on the hardware's side in right-to-left languages.
+- `OmiFlutterViewController.m` reports where the system's items end (iOS 27.1 SDK and later), since a
+  Live Activity makes the island taller. Built with an older SDK, the rail starts at measured places.
 - A sheet stays in the pane it was opened from, and is at most 600 pt wide over a single pane. That
   comes with `showOmiSheet`, `showOmiSurfaceSheet` and `showOmiEditSheet`; do not size one by hand.
 - A page that covers the window keeps its text and buttons in `OmiReadableWidth`, inside the

@@ -6,6 +6,7 @@ import 'package:flutter/cupertino.dart' show CupertinoRouteTransitionMixin;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 
 import 'package:omi/ui/omi_tokens.dart';
 
@@ -13,6 +14,7 @@ part 'omi_pane_anchor.dart';
 part 'omi_pane_frame.dart';
 part 'omi_pane_geometry.dart';
 part 'omi_pane_route.dart';
+part 'omi_side_rail.dart';
 
 /// Two panes on an unfolded phone (docs/ux-contract.md §1, "Two panes").
 ///
@@ -26,6 +28,7 @@ part 'omi_pane_route.dart';
 /// * [OmiPaneRoute] is the route mixin that draws a page inside its slot.
 /// * [OmiPaneHost] is Home: its page on one side and Ask Omi at rest on the other.
 /// * [OmiPaneAnchor] keeps a sheet in the pane it was opened from.
+/// * [OmiSideRail] puts a page's controls in the strip iPhone Duo keeps beside it.
 
 /// Where a route is drawn.
 enum OmiPaneSlot {

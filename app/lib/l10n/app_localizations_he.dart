@@ -18314,4 +18314,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi לא הצליח להעלות קובץ בפורמט הזה. פנה לתמיכה לקבלת עזרה.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

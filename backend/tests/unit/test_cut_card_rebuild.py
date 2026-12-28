@@ -503,6 +503,8 @@ def test_owner_detail_keeps_speaker_ids_only_on_intact_claimed_lines(store, card
     _set_lines(card, lines)
     if not cut:
         store._rows['source']['deleted_spans'] = []
+    # Intact lines do not authorize a note preview across this gap.
+    assert not media_disclosure.preview_allowed(UID, 'visible', dict(card, transcript_segments=lines))
     response = http.get('/v1/conversations/visible')
     assert response.status_code == 200
     body = response.json()

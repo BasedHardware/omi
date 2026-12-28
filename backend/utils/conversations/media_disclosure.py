@@ -381,6 +381,8 @@ def _project(
     withheld: bool,
     reach: list[_Window],
     elsewhere: list[dict[str, Any]],
+    *,
+    preview: bool = False,
 ) -> dict[str, Any] | None:
     if not allowed:
         return None
@@ -415,12 +417,15 @@ def _project(
         and not withheld
         and not cuts
         and (
-            recorded_no_speech(row)
+            preview
+            or recorded_no_speech(row)
             or transcript_fits_card(segments, (end - start).total_seconds())
             and _claimed(segments, start, intervals)
         )
     ):
         return row
+    if preview:
+        return None
     result = project_intervals(row, spans(cuts), claims=spans([w for w in intervals if w[0] < w[1]]))
     if not result.row:
         return None
@@ -596,6 +601,53 @@ def project_card(
     return card.view
 
 
+def _preview_origins_kept(uid: str, cid: str, row: dict, sources: dict[str, _Source], client: Any, user: Any) -> bool:
+    """A missing merge origin cannot vouch for the note. Check manual and sync origins, including recording donors."""
+    external = row.get('external_data')
+    if external is not None and not isinstance(external, dict):
+        return False
+    external = external or {}
+    merge = external.get('merge_metadata', {})
+    merged = _merged_from(row)
+    if merged is None or ('merge_metadata' in external and not merged):
+        return False
+    groups = [merged, merge.get('joined_source_ids', []), row.get('sync_merged_from', [])]
+    groups.extend(source.get('sync_merged_from', []) for source, _ in sources.values() if source)
+    if any(not isinstance(group, list) or not all(map(_valid_id, group)) for group in groups):
+        return False
+    ids = {rid for group in groups for rid in group}
+    if cid in ids or len(ids) > _MERGED_AT_MOST:
+        return False
+    if wanted := ids - sources.keys():
+        sources.update(_load(client, user, list(wanted)))
+    for rid in ids:
+        source, marker = sources[rid]
+        if (
+            marker
+            or not source
+            or source.get('id', rid) != rid
+            or source.get('owner_uid', uid) != uid
+            or source.get('deleted')
+            or source.get('deleted_spans')
+            or source.get('sync_merged_into')
+            or source.get('v3_claims_transferred_to')
+            or _withdrawn(uid, source, client)
+        ):
+            return False
+    return True
+
+
+def preview_allowed(uid: str, cid: str, row: dict[str, Any]) -> bool:
+    """Only for the owner's unreadable multipart response. Never authorize lines or a partial note."""
+    if row.get('id') != cid or row.get('owner_uid', uid) != uid or row.get('sync_merged_into'):
+        return False
+    try:
+        _interval(dict(start=row.get('started_at'), end=row.get('finished_at')))
+        return read_card(uid, cid, row, owner=True, preview=True).view is row
+    except (CardUnreadable, ValueError, OverflowError):
+        return False
+
+
 def read_card(
     uid: str,
     cid: str,
@@ -606,6 +658,7 @@ def read_card(
     resolved_merges: dict[str, str] | None = None,
     page: _Page | None = None,
     listed: bool = False,
+    preview: bool = False,
 ) -> CardRead:
     """Verify live reciprocal sources with masked reads, then check each card segment.
 
@@ -619,7 +672,7 @@ def read_card(
     # A page has asked by now what was merged into its cards.
     asks_origins = page is None and not owner
     if ids is None or ids == []:
-        if not asks_origins or _merged_from(row) == [] and not row.get('sync_merged_from'):
+        if not preview and (not asks_origins or _merged_from(row) == [] and not row.get('sync_merged_from')):
             return CardRead(row)
         ids = []
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
@@ -662,6 +715,11 @@ def read_card(
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
             reads.append(source['updated_at'])
+        if preview:
+            if uncertain or withheld or not _preview_origins_kept(uid, cid, row, sources, client, user):
+                return CardRead(None)
+            if not ids:
+                return CardRead(row)
         if not ids:
             return CardRead(row if _merge_kept(uid, cid, row, sources, client, user, markers) else None)
         if others:
@@ -682,6 +740,8 @@ def read_card(
                         shared.append(_claim_window(claim))
                     else:
                         elsewhere.append(claim)
+        if preview and elsewhere:
+            return CardRead(None)
         if page and not owner:
             if withdrawn or missing:
                 return CardRead(None)
@@ -701,7 +761,7 @@ def read_card(
         if uncertain:
             view = _owner_text(row) if owner and clear else None
         else:
-            view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere)
+            view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere, preview=preview)
             # A gap inside one recording still hides the overview and media. Keep
             # line identities only for the owner when every line survived in order.
             if owner and clear and isinstance(view, IntervalView):
