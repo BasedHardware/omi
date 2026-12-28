@@ -1162,8 +1162,8 @@ def test_gap_fill_trusts_only_same_run_or_spend_only_billing(modules, monkeypatc
 def test_spend_backfill_releases_its_lease_even_when_the_run_raises(modules, monkeypatch):
     entry = load('cloudrun_entry')
     released = []
-    monkeypatch.setattr(entry, 'acquire_lease', lambda key: True)
-    monkeypatch.setattr(entry, 'release_lease', released.append)
+    monkeypatch.setattr(entry, 'acquire_lease', lambda key: 123)
+    monkeypatch.setattr(entry, 'release_lease', lambda key, generation: released.append((key, generation)))
 
     def boom(*a, **k):
         raise TimeoutError('child timeout')
@@ -1171,7 +1171,7 @@ def test_spend_backfill_releases_its_lease_even_when_the_run_raises(modules, mon
     monkeypatch.setattr(entry, 'subprocess_run', boom)
     with pytest.raises(TimeoutError):
         entry.run_spend_backfill('2026-10-01', '2026-11-26')
-    assert released == [entry.SPEND_BACKFILL_LEASE]
+    assert released == [(entry.SPEND_BACKFILL_LEASE, 123)]
 
 
 def test_retry_after_survives_provider_subprocess_boundary(modules, monkeypatch):

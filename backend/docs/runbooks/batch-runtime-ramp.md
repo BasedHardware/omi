@@ -128,7 +128,9 @@ Deploy in this order:
 4. In the first hour read `omi_go_session_audio_sessions_total` (saves),
    `omi_go_session_audio_listings_total` (bucket listings) and
    `omi_go_session_audio_chunks_total{outcome="stored"}` (objects written).
-   `omi_go_session_audio_purge_passes_total{result="clear"}` rises about once a minute.
+   `sum(rate(omi_go_session_audio_purge_passes_total[5m]))` should reflect about one pass per minute.
+   Check `result="incomplete"` for shared reviews in progress or at their lookup limit. The alert
+   selects `overdue` and `error` only.
 5. Provision the `omi-go-session-audio-*` alerts. Recordings published before
    this need a [backfill](../../../backend-go/deploy/workerd/README.md).
 

@@ -12,17 +12,17 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from prometheus_client import Counter, Gauge
 
 from config.record_audio import record_identity
-from database import archive_links as links
+from database import archive_links as links, session_audio_purge_jobs as jobs
 from database._client import get_firestore_client
 from database.sync_content_documents import sync_content_document
-from utils.executors import run_blocking, storage_executor
+from utils.executors import run_blocking, storage_executor, sync_executor
 from utils.other import storage
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
 
 logger = logging.getLogger(__name__)
 _next_counts = 0.0
 # Only new originals participate. A create-only upload can reuse a much older generation.
-_FIRST_CREATION = datetime(2026, 12, 25, 18, 51, tzinfo=timezone.utc)
+_FIRST_CREATION = links.FIRST_CREATION
 
 
 def _load_original(blob, uid):
@@ -347,10 +347,13 @@ def waiting_report(work, now):
     return totals
 
 
+AGED = Gauge('omi_sync_archive_aged_links', 'Active archive links older than a fortnight', ['state'])
+
+
 def clear_report():
     global _next_counts
     _next_counts = 0.0
-    for gauge in (WAITING, OLDEST, OVERDUE, REASON_ROWS, REASON_FILES, REASON_AGE):
+    for gauge in (WAITING, OLDEST, OVERDUE, AGED, REASON_ROWS, REASON_FILES, REASON_AGE):
         gauge.clear()
 
 
@@ -362,7 +365,11 @@ def report(work, now):
         age = max(0, now - oldest.to_dict()[since]) if oldest else 0
         count = work.where(filter=FieldFilter('state', '==', state)).count().get()[0][0].value
         overdue = work.where(filter=FieldFilter(state + '_expiry', '<', now - 30 * 86400)).count().get()[0][0].value
-        results.append((state, count, age, overdue))
+        aged = None
+        if state in ('waiting', 'ready', 'unresolved'):
+            query = work.where(filter=FieldFilter(since, '<', now - 14 * 86400))
+            aged = query.count().get(timeout=5, retry=None)[0][0].value
+        results.append((state, count, age, overdue, aged))
     return results, waiting_report(work, now)
 
 
@@ -374,7 +381,9 @@ def publish_report(rows, reasons=None):
         REASON_ROWS.labels(reason).set(uploads)
         REASON_FILES.labels(reason).set(files)
         REASON_AGE.labels(reason).set(age)
-    for state, count, age, overdue in rows:
+    for state, count, age, overdue, *aged in rows:
+        if aged and aged[0] is not None:
+            AGED.labels(state).set(aged[0])
         WAITING.labels(state).set(count)
         OLDEST.labels(state).set(age)
         OVERDUE.labels(state).set(overdue)
@@ -393,9 +402,49 @@ def _load_page(firestore_client):
     return db, work, due(work, time.time())
 
 
+def revisit_shared(client, now):
+    if not links.cleanup_enabled() or not links.enabled():
+        return
+    selected = jobs.shared_page(client, now)
+    if not selected:
+        return
+    uid, refs = selected
+    with storage.audio_purge_gate(uid):
+        rows = {}
+        for ref in refs:
+            snap = ref.get(timeout=2, retry=None)
+            row = snap.to_dict() or {}
+            if row.get('original_owner') == uid and row.get('last_outcome') == 'shared':
+                rows[row['original_id']] = snap
+        if rows:
+            bucket = storage.get_private_cloud_sync_bucket()
+            storage.audio_purge.delete_linked_originals(
+                bucket, uid, None, real_gcs=storage.uses_real_gcs_bucket(bucket), review=rows
+            )
+
+
 def _current_report(work):
     rows = report(work, time.time())
     return rows if links.enabled() else None
+
+
+async def _review_with_lease(db, lease):
+    # The supervisor normally renews between sweeps. A shared page can use its entire 30-second lease.
+    if lease is not None and lease.seconds_left() <= 10 and not await run_blocking(sync_executor, lease.acquire):
+        clear_report()
+        return
+    review = asyncio.create_task(run_blocking(storage_executor, revisit_shared, db, datetime.now(timezone.utc)))
+    try:
+        while lease is not None:
+            done, _ = await asyncio.wait([review], timeout=10)
+            if done:
+                break
+            if not await run_blocking(sync_executor, lease.acquire):
+                clear_report()
+                break
+    finally:
+        # The account gate protects the outstanding page even if leadership changes.
+        await review
 
 
 async def sweep(lease=None, *, firestore_client=None):
@@ -420,6 +469,10 @@ async def sweep(lease=None, *, firestore_client=None):
         rows = await run_blocking(storage_executor, _current_report, work)
         if rows is not None and (lease is None or lease.seconds_left() > 0):
             publish_report(*rows)
+            try:
+                await _review_with_lease(db, lease)
+            except Exception as error:
+                logger.warning('event=archive_followup outcome=shared_retry exception_type=%s', type(error).__name__)
         else:
             clear_report()
     return bool(page)
