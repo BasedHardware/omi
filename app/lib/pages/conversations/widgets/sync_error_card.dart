@@ -10,7 +10,7 @@ import 'package:omi/ui/ui.dart';
 /// needs to do, and truncation is worse at large accessibility text scales.
 class SyncErrorCard extends StatelessWidget {
   final String message;
-  final VoidCallback onRetry;
+  final VoidCallback? onRetry;
 
   const SyncErrorCard({super.key, required this.message, required this.onRetry});
 
@@ -37,21 +37,23 @@ class SyncErrorCard extends StatelessWidget {
               style: TextStyle(color: OmiColors.danger, fontSize: 13),
             ),
           ),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: onRetry,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-              decoration: BoxDecoration(
-                color: OmiColors.danger.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(100),
-              ),
-              child: Text(
-                context.l10n.retry,
-                style: TextStyle(color: OmiColors.danger, fontSize: 13, fontWeight: FontWeight.w500),
+          if (onRetry != null) ...[
+            const SizedBox(width: 8),
+            GestureDetector(
+              onTap: onRetry,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                decoration: BoxDecoration(
+                  color: OmiColors.danger.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(100),
+                ),
+                child: Text(
+                  context.l10n.retry,
+                  style: TextStyle(color: OmiColors.danger, fontSize: 13, fontWeight: FontWeight.w500),
+                ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );

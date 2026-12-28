@@ -193,6 +193,7 @@ abstract final class PaywallCheckout {
   /// What the reader is told about a refused checkout. An existing subscription, answered as a 409 or
   /// as [_pendingSyncDetail], is said in the app's language and is never a pending cancellation.
   static String refusalText(Map<String, dynamic> refusal, AppLocalizations l10n) {
+    if (refusal['code'] == 'monthly_only') return l10n.monthlyProCodeOnly;
     final message = paymentRefusalMessage(refusal);
     if (message != null) return message;
     final detail = refusal['detail'] as String?;

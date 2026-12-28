@@ -10282,6 +10282,7 @@
     "syncCardPausedOnPhone": "Vaš zvuk je sačuvan na ovom telefonu.",
     "unableToDetermineFirmwareVersion": "Nije moguće odrediti trenutnu verziju firmvera",
     "applyCodeToCurrentPlan": "Primijeni na trenutni plan",
+    "monthlyProCodeOnly": "Ovaj kod je za mjesečni plan Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Kod je primijenjen na vaš trenutni plan.} refused{Ovaj kod se ne može primijeniti. Provjerite kod i potreban plan.} conflict{Kod je već iskorišten ili vaš plan već ima popust.} rateLimited{Previše pokušaja. Pričekajte i pokušajte kasnije.} other{Kod nije moguće primijeniti. Pokušajte ponovo.}}",
     "promoCode": "Promo kod",
     "enterPromoCode": "Unesite promo kod",
@@ -12959,5 +12960,9 @@
     "pendantButtonTestStatus": "Webhook je vratio kod {code}",
     "pendantButtonTestRateLimited": "Previše testova. Sačekajte minut i pokušajte ponovo.",
     "pendantButtonTestFailed": "Slanje testa nije uspjelo. Pokušajte ponovo.",
-    "updatePaymentMethod": "Ažuriraj način plaćanja"
+    "updatePaymentMethod": "Ažuriraj način plaćanja",
+    "storageDeleteAllUnconfirmedNote": "Audio bez potvrđene rezervne kopije ({duration}) može biti trajno izgubljen.",
+    "exportIncomplete": "Omi nije mogao uključiti sve vaše podatke. Nijedna datoteka nije podijeljena.",
+    "exportSaveFailed": "Nije moguće sačuvati izvoz na ovom uređaju. Provjerite dostupan prostor i pokušajte ponovo.",
+    "syncInvalidFile": "Omi nije mogao otpremiti datoteku u ovom formatu. Kontaktirajte podršku za pomoć."
 }

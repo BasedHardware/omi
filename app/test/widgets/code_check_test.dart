@@ -282,6 +282,19 @@ void main() {
       await tester.pumpAndSettle(const Duration(seconds: 5));
     });
 
+    testWidgets('a code for the monthly plan is refused with that reason', (tester) async {
+      server.answers = [
+        _lost,
+        const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 400, detail: 'monthly_only')),
+      ];
+      await open(tester);
+      await settle(tester);
+      expect(result, CodeCheckResult.refused);
+      expect(usage.codePending, isFalse);
+      expect(find.text('This code is for the monthly Omi Pro plan.'), findsOneWidget);
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+    });
+
     testWidgets('is never stuck: it can be left at once, and a server that hangs brings the retry back',
         (tester) async {
       server.planHeld = Completer();

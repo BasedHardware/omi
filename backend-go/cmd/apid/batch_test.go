@@ -301,6 +301,7 @@ func audioDatabase(t *testing.T) string {
 }
 
 func TestCombinedHTTP(t *testing.T) {
+	taskProviderEnv(t, "http://127.0.0.1:1")
 	bench := docstoretest.Open(t)
 	redis := redistest.Config(t, os.Getenv)
 	host, port, err := net.SplitHostPort(redis.Addr)
@@ -326,6 +327,11 @@ func TestCombinedHTTP(t *testing.T) {
 	t.Setenv("SPACES_SYNC_API_ENABLED", "false")
 	for _, mode := range []string{"read-only", "all"} {
 		t.Run(mode, func(t *testing.T) {
+			if mode == "all" {
+				t.Setenv("SUBSCRIPTION_LAUNCH_DATE", "2025-08-21")
+			} else {
+				t.Setenv("SUBSCRIPTION_LAUNCH_DATE", "")
+			}
 			// Read-only serving opens the session database only for synchttp-receipts-wait.
 			t.Setenv("APID_DATABASE_URL", audioDatabase(t))
 			// Each boot reads the flag store afresh: admit the viewer in one mode only.

@@ -610,6 +610,10 @@ class _PlansSheetState extends State<PlansSheet> {
           priceId: priceId,
           promotionCode: promoCode.isNotEmpty ? promoCode : null,
         );
+        if (result?['code'] == 'monthly_only') {
+          if (mounted) _surfacePurchaseError(l10n.monthlyProCodeOnly);
+          return;
+        }
         if (result != null && result['error'] == true && paymentRefusalMessage(result) != null) {
           _surfacePurchaseError(paymentRefusalMessage(result)!);
           if (result['code'] == useGooglePlayCode) await provider.fetchSubscription(fresh: true);
@@ -1444,15 +1448,14 @@ class _PlansSheetState extends State<PlansSheet> {
             if (mounted) setState(() => _codeRetryTimer = null);
           });
         }
-        setState(() => _promoCodeError = l10n.subscriptionCodeResult(
-              status == 400 || status == 422
-                  ? 'refused'
-                  : status == 409
-                      ? 'conflict'
-                      : status == 429
-                          ? 'rateLimited'
-                          : 'error',
-            ));
+        final message = switch (status) {
+          400 when problem?.detail == 'monthly_only' => l10n.monthlyProCodeOnly,
+          400 || 422 => l10n.subscriptionCodeResult('refused'),
+          409 => l10n.subscriptionCodeResult('conflict'),
+          429 => l10n.subscriptionCodeResult('rateLimited'),
+          _ => l10n.subscriptionCodeResult('error'),
+        };
+        setState(() => _promoCodeError = message);
       }
     } catch (_) {
       // No exception text: payment errors may contain codes or identifiers.

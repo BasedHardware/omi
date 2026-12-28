@@ -147,6 +147,11 @@ KNOWN_RAW = {
         1,
         'Voice confirmation can provision a root in its existing voice-pool transaction.',
     ),
+    ('database/voice_profiles.py', 'retract_owner_samples.retract', 'users', 'update'): (
+        1,
+        'Exists-only transactional update of the voice sample fields. It cannot create an account or write '
+        'privacy, entitlement, or deletion authority fields.',
+    ),
     ('routers/dream_cohort.py', 'record_channel._write', 'users', 'set'): (
         1,
         'Dream channel enrollment may provision a root, fenced transactionally against account_deletions/{uid}.',

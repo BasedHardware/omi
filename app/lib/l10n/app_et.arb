@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Sinu heli on selles telefonis salvestatud.",
     "unableToDetermineFirmwareVersion": "Praeguse püsivara versiooni ei õnnestunud tuvastada",
     "applyCodeToCurrentPlan": "Rakenda praegusele paketile",
+    "monthlyProCodeOnly": "See kood on Omi Pro kuupaketi jaoks.",
     "subscriptionCodeResult": "{result, select, applied{Kood rakendati sinu praegusele paketile.} refused{Seda koodi ei saa rakendada. Kontrolli koodi ja nõutavat paketti.} conflict{Koodi on juba kasutatud või paketil on juba soodustus.} rateLimited{Liiga palju katseid. Oota ja proovi hiljem uuesti.} other{Koodi ei saanud rakendada. Proovi uuesti.}}",
     "promoCode": "Sooduskood",
     "enterPromoCode": "Sisestage sooduskood",
@@ -5485,5 +5486,9 @@
     "pendantButtonTestStatus": "Webhook tagastas {code}",
     "pendantButtonTestRateLimited": "Liiga palju teste. Oodake minut ja proovige uuesti.",
     "pendantButtonTestFailed": "Testi ei õnnestunud saata. Proovige uuesti.",
-    "updatePaymentMethod": "Uuenda makseviisi"
+    "updatePaymentMethod": "Uuenda makseviisi",
+    "storageDeleteAllUnconfirmedNote": "Audio ilma kinnitatud varukoopiata ({duration}) võib jäädavalt kaduda.",
+    "exportIncomplete": "Omi ei saanud kõiki andmeid kaasata. Ühtegi faili ei jagatud.",
+    "exportSaveFailed": "Ekspordi salvestamine sellesse seadmesse ebaõnnestus. Kontrollige saadaolevat salvestusruumi ja proovige uuesti.",
+    "syncInvalidFile": "Omi ei saanud sellises vormingus faili üles laadida. Abi saamiseks võtke ühendust toega."
 }

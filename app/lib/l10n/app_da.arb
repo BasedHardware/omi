@@ -2987,6 +2987,7 @@
     "syncCardPausedOnPhone": "Din lyd er gemt på denne telefon.",
     "unableToDetermineFirmwareVersion": "Kan ikke fastslå den aktuelle firmware-version",
     "applyCodeToCurrentPlan": "Anvend på nuværende abonnement",
+    "monthlyProCodeOnly": "Denne kode er til det månedlige Omi Pro-abonnement.",
     "subscriptionCodeResult": "{result, select, applied{Koden er anvendt på dit nuværende abonnement.} refused{Koden kan ikke anvendes. Kontroller koden og det krævede abonnement.} conflict{Koden er allerede brugt, eller dit abonnement har allerede rabat.} rateLimited{For mange forsøg. Vent og prøv igen senere.} other{Koden kunne ikke anvendes. Prøv igen.}}",
     "promoCode": "Kampagnekode",
     "enterPromoCode": "Indtast kampagnekode",
@@ -5527,5 +5528,9 @@
     "pendantButtonTestStatus": "Webhook returnerede {code}",
     "pendantButtonTestRateLimited": "For mange test. Vent et minut, og prøv igen.",
     "pendantButtonTestFailed": "Testen kunne ikke sendes. Prøv igen.",
-    "updatePaymentMethod": "Opdater betalingsmetode"
+    "updatePaymentMethod": "Opdater betalingsmetode",
+    "storageDeleteAllUnconfirmedNote": "Lyd uden en bekræftet sikkerhedskopi ({duration}) kan gå permanent tabt.",
+    "exportIncomplete": "Omi kunne ikke medtage alle dine data. Ingen fil blev delt.",
+    "exportSaveFailed": "Kunne ikke gemme eksporten på denne enhed. Tjek den tilgængelige lagerplads, og prøv venligst igen.",
+    "syncInvalidFile": "Omi kunne ikke uploade en fil i dette format. Kontakt supporten for at få hjælp."
 }

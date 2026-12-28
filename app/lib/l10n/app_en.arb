@@ -10959,6 +10959,10 @@
     "@applyCodeToCurrentPlan": {
         "description": "Apply a code only to the existing subscription, regardless of highlighted checkout plan; never changes plans."
     },
+    "monthlyProCodeOnly": "This code is for the monthly Omi Pro plan.",
+    "@monthlyProCodeOnly": {
+        "description": "A code for monthly Omi Pro was entered on another plan. The code is still unused."
+    },
     "subscriptionCodeResult": "{result, select, applied{Code applied to your current plan.} refused{This code cannot be applied. Check the code and its required plan.} conflict{Code already used, or your plan already has a discount.} rateLimited{Too many tries. Please wait and try again later.} other{Could not apply this code. Please try again.}}",
     "@subscriptionCodeResult": {
         "description": "Existing-subscription code application result; never promises payment or entitlement. result: applied, refused, conflict, rateLimited, other.",
@@ -22974,5 +22978,26 @@
     "updatePaymentMethod": "Update payment method",
     "@updatePaymentMethod": {
         "description": "Main button on the Plan & Usage card after the charge for the user's plan failed. It opens the Stripe billing page, where the card is changed and the open invoice is paid."
+    },
+    "storageDeleteAllUnconfirmedNote": "Audio without a confirmed backup ({duration}) may be lost permanently.",
+    "@storageDeleteAllUnconfirmedNote": {
+        "description": "Warning before deleting all phone recordings. Duration is a compact time such as 2h.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "exportIncomplete": "Omi couldn’t include all your data. No file was shared.",
+    "@exportIncomplete": {
+        "description": "A data export was incomplete and cannot be shared."
+    },
+    "exportSaveFailed": "Couldn’t save the export on this device. Check available storage and try again.",
+    "@exportSaveFailed": {
+        "description": "Saving an exported file failed on the device."
+    },
+    "syncInvalidFile": "Omi couldn’t upload a file in this format. Contact support for help.",
+    "@syncInvalidFile": {
+        "description": "Offline recording sync encountered an invalid local file. Trying again cannot change the format."
     }
 }

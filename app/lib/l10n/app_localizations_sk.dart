@@ -9196,6 +9196,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Použiť na aktuálny program';
 
   @override
+  String get monthlyProCodeOnly => 'Tento kód je určený pre mesačný plán Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -18401,4 +18404,19 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Aktualizovať platobnú metódu';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Audio bez potvrdenej zálohy ($duration) môže byť natrvalo stratené.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi sa nepodarilo zahrnúť všetky vaše údaje. Nebol zdieľaný žiadny súbor.';
+
+  @override
+  String get exportSaveFailed =>
+      'Nepodarilo sa uložiť export na tomto zariadení. Skontrolujte dostupné úložisko a skúste to znova.';
+
+  @override
+  String get syncInvalidFile => 'Omi sa nepodarilo nahrať súbor v tomto formáte. Pre pomoc kontaktujte podporu.';
 }

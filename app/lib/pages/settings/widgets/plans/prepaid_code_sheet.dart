@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/payment.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/paywall/code_check_page.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -263,19 +264,24 @@ Future<bool> showPrepaidCodeSheet(
   return !redeemed && usage.codePending;
 }
 
-/// The refusal's text in `prepaidCodeResult`.
+/// The refusal as a name for [prepaidCodeText].
 String prepaidCodeReason(ApiProblem problem) {
   if (problem.statusCode == 429) return 'rateLimited';
   return switch (problem.detail) {
     'invalid_code' || 'invalid_token' || 'grant_revoked' => 'invalid',
     'code_used' || 'already_claimed' => 'used',
     'code_expired' => 'expired',
+    'monthly_only' => 'monthlyOnly',
     'has_plan' => 'hasPlan',
     'not_prepaid' => 'notPrepaid',
     'not_eligible' => 'notEligible',
     _ => 'other',
   };
 }
+
+/// What the reader is told for a [prepaidCodeReason].
+String prepaidCodeText(AppLocalizations l10n, String reason) =>
+    reason == 'monthlyOnly' ? l10n.monthlyProCodeOnly : l10n.prepaidCodeResult(reason);
 
 class PrepaidCodeSheet extends StatefulWidget {
   const PrepaidCodeSheet({
@@ -420,11 +426,11 @@ class _PrepaidCodeSheetState extends State<PrepaidCodeSheet> {
             focusedBorder: border(OmiColors.accent),
             errorBorder: border(OmiColors.danger),
             focusedErrorBorder: border(OmiColors.danger),
-            errorText: _errorReason == null
-                ? null
-                : widget.prepaidOnly && _errorReason == 'notPrepaid'
-                    ? l10n.prepaidCodeOnlyDiscountError
-                    : l10n.prepaidCodeResult(_errorReason!),
+            errorText: switch (_errorReason) {
+              null => null,
+              'notPrepaid' when widget.prepaidOnly => l10n.prepaidCodeOnlyDiscountError,
+              final reason => prepaidCodeText(l10n, reason),
+            },
             errorMaxLines: 4,
             contentPadding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: 14),
           ),

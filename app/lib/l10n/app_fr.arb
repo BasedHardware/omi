@@ -2989,6 +2989,7 @@
     "syncCardPausedOnPhone": "Votre audio est enregistré sur ce téléphone.",
     "unableToDetermineFirmwareVersion": "Impossible de déterminer la version actuelle du firmware",
     "applyCodeToCurrentPlan": "Appliquer à l'offre actuelle",
+    "monthlyProCodeOnly": "Ce code est réservé à l’abonnement mensuel Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Code appliqué à votre offre actuelle.} refused{Ce code ne peut pas être appliqué. Vérifiez le code et l'offre requise.} conflict{Code déjà utilisé, ou votre offre bénéficie déjà d'une réduction.} rateLimited{Trop de tentatives. Patientez et réessayez plus tard.} other{Impossible d'appliquer ce code. Réessayez.}}",
     "promoCode": "Code promo",
     "enterPromoCode": "Entrez le code promo",
@@ -5520,5 +5521,9 @@
     "pendantButtonTestStatus": "Le webhook a renvoyé {code}",
     "pendantButtonTestRateLimited": "Trop de tests. Attendez une minute et réessayez.",
     "pendantButtonTestFailed": "Impossible d'envoyer le test. Réessayez.",
-    "updatePaymentMethod": "Mettre à jour la méthode de paiement"
+    "updatePaymentMethod": "Mettre à jour la méthode de paiement",
+    "storageDeleteAllUnconfirmedNote": "L'audio sans sauvegarde confirmée ({duration}) peut être perdu définitivement.",
+    "exportIncomplete": "Omi n'a pas pu inclure toutes vos données. Aucun fichier n'a été partagé.",
+    "exportSaveFailed": "Impossible d'enregistrer l'exportation sur cet appareil. Vérifiez l'espace de stockage disponible et réessayez.",
+    "syncInvalidFile": "Omi n'a pas pu téléverser un fichier dans ce format. Contactez l'assistance pour obtenir de l'aide."
 }

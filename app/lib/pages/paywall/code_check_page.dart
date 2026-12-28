@@ -81,7 +81,7 @@ class _CodeCheckPageState extends State<CodeCheckPage> {
     final refusal = await recheckPendingCodes(_usage);
     if (!mounted || _closed || _settled()) return;
     if (!_usage.codePending) {
-      if (refusal != null) OmiFeedback.error(context, context.l10n.prepaidCodeResult(prepaidCodeReason(refusal)));
+      if (refusal != null) OmiFeedback.error(context, prepaidCodeText(context.l10n, prepaidCodeReason(refusal)));
       return _close(CodeCheckResult.refused);
     }
     setState(() => _checking = false);
