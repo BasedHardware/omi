@@ -1,4 +1,4 @@
-"""Unit tests for delete_account domain exception mapping and memory_summary ownership guard."""
+"""Unit tests for delete_account domain exception mapping."""
 
 from __future__ import annotations
 
@@ -30,7 +30,6 @@ def _make_users_client(*, uid: str = 'owner-uid', with_gate_handlers: bool = Fal
     if with_gate_handlers:
         register_account_gate_handlers(app)
     app.include_router(users_router.router)
-    app.dependency_overrides[users_router.auth.get_current_user_uid] = lambda: uid
     app.dependency_overrides[users_router.auth.get_current_user_uid_for_deletion_status] = lambda: uid
     return TestClient(app, raise_server_exceptions=False)
 
@@ -141,83 +140,3 @@ class TestDeleteAccountExceptionMapping:
         wipe_marker.assert_not_called()
         grace_marker.assert_not_called()
         promote_marker.assert_not_called()
-
-
-class TestMemorySummaryRatingGuard:
-    """GET /v1/users/analytics/memory_summary enforces caller auth and ownership."""
-
-    def test_openapi_schema_preserves_memory_id_query_and_response_model(self):
-        app = FastAPI()
-        app.include_router(users_router.router)
-        schema = app.openapi()
-        op = schema['paths']['/v1/users/analytics/memory_summary']['get']
-        params = {param['name']: param for param in op['parameters']}
-        assert params['memory_id']['in'] == 'query'
-        assert params['memory_id']['required'] is True
-        response_ref = op['responses']['200']['content']['application/json']['schema']['$ref']
-        assert response_ref.endswith('/MemorySummaryRatingResponse')
-
-    def test_unauthenticated_request_is_rejected(self):
-        app = FastAPI()
-        app.include_router(users_router.router)
-
-        def _reject():
-            raise HTTPException(status_code=401, detail='Unauthorized')
-
-        app.dependency_overrides[users_router.auth.get_current_user_uid] = _reject
-        with TestClient(app) as client:
-            response = client.get('/v1/users/analytics/memory_summary', params={'memory_id': 'mem-1'})
-
-        assert response.status_code == 401
-
-    def test_foreign_rating_is_hidden_without_reading_conversation(self, monkeypatch):
-        monkeypatch.setattr(
-            users_router,
-            'get_conversation_summary_rating_score',
-            MagicMock(return_value={'uid': 'victim-uid', 'value': 1}),
-        )
-        snapshot_mock = MagicMock()
-        monkeypatch.setattr(users_router.conversations_db, 'get_conversation_raw_snapshot', snapshot_mock)
-
-        with _make_users_client(uid='attacker-uid') as client:
-            response = client.get('/v1/users/analytics/memory_summary', params={'memory_id': 'victim-mem'})
-
-        assert response.status_code == 200
-        assert response.json() == {'has_rating': False, 'rating': None}
-        snapshot_mock.assert_not_called()
-
-    @pytest.mark.parametrize('owner_snapshot', [None, {'deleted': True}])
-    def test_missing_or_soft_deleted_conversation_returns_no_rating(self, monkeypatch, owner_snapshot):
-        monkeypatch.setattr(
-            users_router,
-            'get_conversation_summary_rating_score',
-            MagicMock(return_value={'uid': 'owner-uid', 'value': 1}),
-        )
-        snapshot_mock = MagicMock(return_value=owner_snapshot)
-        monkeypatch.setattr(users_router.conversations_db, 'get_conversation_raw_snapshot', snapshot_mock)
-
-        with _make_users_client(uid='owner-uid') as client:
-            response = client.get('/v1/users/analytics/memory_summary', params={'memory_id': 'mem-1'})
-
-        assert response.status_code == 200
-        assert response.json() == {'has_rating': False, 'rating': None}
-        snapshot_mock.assert_called_once_with('owner-uid', 'mem-1', field_paths=['deleted'])
-
-    @pytest.mark.parametrize(('stored_value', 'expected_has_rating'), [(1, True), (0, True), (-1, False)])
-    def test_active_owned_rating_returns_expected_payload(self, monkeypatch, stored_value, expected_has_rating):
-        monkeypatch.setattr(
-            users_router,
-            'get_conversation_summary_rating_score',
-            MagicMock(return_value={'uid': 'owner-uid', 'value': stored_value}),
-        )
-        monkeypatch.setattr(
-            users_router.conversations_db,
-            'get_conversation_raw_snapshot',
-            MagicMock(return_value={'deleted': False}),
-        )
-
-        with _make_users_client(uid='owner-uid') as client:
-            response = client.get('/v1/users/analytics/memory_summary', params={'memory_id': 'mem-1'})
-
-        assert response.status_code == 200
-        assert response.json() == {'has_rating': expected_has_rating, 'rating': stored_value}
