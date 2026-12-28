@@ -10282,6 +10282,7 @@
     "syncCardPausedOnPhone": "آپ کی آڈیو اس فون پر محفوظ ہے۔",
     "unableToDetermineFirmwareVersion": "موجودہ فرم ویئر ورژن کا تعین نہیں کیا جا سکا",
     "applyCodeToCurrentPlan": "موجودہ پلان پر لاگو کریں",
+    "monthlyProCodeOnly": "یہ کوڈ Omi Pro کے ماہانہ پلان کے لیے ہے۔",
     "subscriptionCodeResult": "{result, select, applied{کوڈ آپ کے موجودہ پلان پر لاگو ہو گیا۔} refused{یہ کوڈ لاگو نہیں ہو سکتا۔ کوڈ اور مطلوبہ پلان چیک کریں۔} conflict{کوڈ پہلے استعمال ہو چکا ہے یا آپ کے پلان پر پہلے سے رعایت ہے۔} rateLimited{بہت زیادہ کوششیں۔ انتظار کریں اور بعد میں دوبارہ کوشش کریں۔} other{کوڈ لاگو نہیں ہو سکا۔ دوبارہ کوشش کریں۔}}",
     "promoCode": "پرومو کوڈ",
     "enterPromoCode": "پرومو کوڈ درج کریں",
@@ -12262,6 +12263,7 @@
     "homeTakingLonger": "عام طور سے زیادہ وقت لگ رہا ہے",
     "homeFinishingOpensWhenReady": "تیار ہوتے ہی کھل جائے گی",
     "activityOnThisPhone": "اس فون پر",
+    "activityUnlinkedRecordings": "{count, plural, one{یہ معلوم نہیں ہو سکا کہ اس فون پر {count} ریکارڈنگ کس اکاؤنٹ سے کی گئی۔ یہ اسی فون پر رہے گی۔} few{یہ معلوم نہیں ہو سکا کہ اس فون پر {count} ریکارڈنگز کس اکاؤنٹ سے کی گئیں۔ یہ اسی فون پر رہیں گی۔} many{یہ معلوم نہیں ہو سکا کہ اس فون پر {count} ریکارڈنگز کس اکاؤنٹ سے کی گئیں۔ یہ اسی فون پر رہیں گی۔} other{یہ معلوم نہیں ہو سکا کہ اس فون پر {count} ریکارڈنگز کس اکاؤنٹ سے کی گئیں۔ یہ اسی فون پر رہیں گی۔}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 ریکارڈنگ، صرف اس فون پر محفوظ ہے} other{{count} ریکارڈنگز، صرف اس فون پر محفوظ ہیں}}",
     "activityTranscribeAll": "سب ٹرانسکرائب کریں",
     "homeRowCouldNotFinish": "“{title}” مکمل نہیں ہو سکی",
@@ -12965,5 +12967,9 @@
     "pendantButtonTestStatus": "Webhook نے {code} واپس کیا",
     "pendantButtonTestRateLimited": "بہت زیادہ ٹیسٹ۔ ایک منٹ انتظار کریں اور دوبارہ کوشش کریں۔",
     "pendantButtonTestFailed": "ٹیسٹ بھیجا نہیں جا سکا۔ دوبارہ کوشش کریں۔",
-    "updatePaymentMethod": "ادائیگی کا طریقہ اپڈیٹ کریں"
+    "updatePaymentMethod": "ادائیگی کا طریقہ اپڈیٹ کریں",
+    "storageDeleteAllUnconfirmedNote": "تصدیق شدہ بیک اپ کے بغیر آڈیو ({duration}) مستقل طور پر کھو سکتی ہے۔",
+    "exportIncomplete": "Omi آپ کا تمام ڈیٹا شامل نہیں کر سکا۔ کوئی فائل شیئر نہیں کی گئی۔",
+    "exportSaveFailed": "ایکسپورٹ اس ڈیوائس پر محفوظ نہیں ہو سکا۔ دستیاب اسٹوریج چیک کریں اور براہ کرم دوبارہ کوشش کریں۔",
+    "syncInvalidFile": "Omi اس فارمیٹ کی فائل اپ لوڈ نہیں کر سکا۔ مدد کے لیے سپورٹ سے رابطہ کریں۔"
 }

@@ -2989,6 +2989,7 @@
     "syncCardPausedOnPhone": "Audio Anda tersimpan di ponsel ini.",
     "unableToDetermineFirmwareVersion": "Tidak dapat menentukan versi firmware saat ini",
     "applyCodeToCurrentPlan": "Terapkan ke Paket Saat Ini",
+    "monthlyProCodeOnly": "Kode ini untuk paket bulanan Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Kode diterapkan ke paket Anda saat ini.} refused{Kode ini tidak dapat diterapkan. Periksa kode dan paket yang diperlukan.} conflict{Kode sudah digunakan atau paket Anda sudah mendapat diskon.} rateLimited{Terlalu banyak percobaan. Tunggu dan coba lagi nanti.} other{Kode tidak dapat diterapkan. Silakan coba lagi.}}",
     "promoCode": "Kode promo",
     "enterPromoCode": "Masukkan kode promo",
@@ -4823,6 +4824,7 @@
     "homeTakingLonger": "Memakan waktu lebih lama dari biasanya",
     "homeFinishingOpensWhenReady": "Terbuka begitu siap",
     "activityOnThisPhone": "Di ponsel ini",
+    "activityUnlinkedRecordings": "{count, plural, one{Kami tidak dapat menentukan akun yang membuat {count} rekaman di ponsel ini. Rekaman tetap ada di ponsel ini.} few{Kami tidak dapat menentukan akun yang membuat {count} rekaman di ponsel ini. Rekaman tetap ada di ponsel ini.} many{Kami tidak dapat menentukan akun yang membuat {count} rekaman di ponsel ini. Rekaman tetap ada di ponsel ini.} other{Kami tidak dapat menentukan akun yang membuat {count} rekaman di ponsel ini. Rekaman tetap ada di ponsel ini.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 rekaman, hanya disimpan di ponsel ini} other{{count} rekaman, hanya disimpan di ponsel ini}}",
     "activityTranscribeAll": "Transkripsikan Semua",
     "homeRowCouldNotFinish": "Tidak dapat menyelesaikan “{title}”",
@@ -5526,5 +5528,9 @@
     "pendantButtonTestStatus": "Webhook mengembalikan {code}",
     "pendantButtonTestRateLimited": "Terlalu banyak uji. Tunggu satu menit lalu coba lagi.",
     "pendantButtonTestFailed": "Tidak dapat mengirim uji. Coba lagi.",
-    "updatePaymentMethod": "Perbarui metode pembayaran"
+    "updatePaymentMethod": "Perbarui metode pembayaran",
+    "storageDeleteAllUnconfirmedNote": "Audio tanpa cadangan yang dikonfirmasi ({duration}) dapat hilang secara permanen.",
+    "exportIncomplete": "Omi tidak dapat menyertakan semua data Anda. Tidak ada file yang dibagikan.",
+    "exportSaveFailed": "Tidak dapat menyimpan ekspor di perangkat ini. Periksa ruang penyimpanan yang tersedia dan coba lagi.",
+    "syncInvalidFile": "Omi tidak dapat mengunggah file dalam format ini. Hubungi dukungan untuk bantuan."
 }

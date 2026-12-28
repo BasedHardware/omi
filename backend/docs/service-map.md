@@ -93,7 +93,11 @@ pushd (Go, dark; chart replicas=0)
   ├── ──────► backend-sync POST /internal/pushd/realtime-integrations (dedicated OIDC; route disabled)
   └── ──────► backend-sync POST /internal/pushd/realtime-audio-bytes (same OIDC and gate; route disabled)
 
+Cloud Scheduler (paused by default)
+  └── OIDC ──► backend-sync POST /v1/conversations-v3/sweep-transcript-parts (transcript cleanup only)
+
 backend-sync (main.py, Cloud Run)
+  ├── ──────► Cloud Tasks queue `conversations-v3` ──► POST /v1/conversations-v3/early-name (OIDC) ──► LLM gateway
   ├── ──────► Cloud Tasks queue `sync-jobs` ──► POST /v2/sync-jobs/run (OIDC, same service; fresh lane)
   ├── ──────► Cloud Tasks queue `sync-backfill` ──► backend-sync-backfill POST /v2/sync-jobs/run (OIDC; historical lane)
   ├── ──────► Cloud Tasks queue `audio-merge` ──► POST /v2/audio-merge-jobs/run (OIDC, same service)

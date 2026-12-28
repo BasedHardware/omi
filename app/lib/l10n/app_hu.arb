@@ -3047,6 +3047,7 @@
     "syncCardPausedOnPhone": "A hanganyagod ezen a telefonon van mentve.",
     "unableToDetermineFirmwareVersion": "A jelenlegi firmware verziója nem határozható meg",
     "applyCodeToCurrentPlan": "Alkalmazás a jelenlegi csomagra",
+    "monthlyProCodeOnly": "Ez a kód a havi Omi Pro előfizetéshez használható.",
     "subscriptionCodeResult": "{result, select, applied{A kódot alkalmaztuk a jelenlegi csomagodra.} refused{Ez a kód nem alkalmazható. Ellenőrizd a kódot és a szükséges csomagot.} conflict{A kódot már felhasználták, vagy a csomagod már kedvezményes.} rateLimited{Túl sok próbálkozás. Várj, és próbáld újra később.} other{Nem sikerült alkalmazni a kódot. Próbáld újra.}}",
     "promoCode": "Promóciós kód",
     "enterPromoCode": "Adja meg a promóciós kódot",
@@ -4881,6 +4882,7 @@
     "homeTakingLonger": "Szokásosnál tovább tart",
     "homeFinishingOpensWhenReady": "Megnyílik, amint elkészül",
     "activityOnThisPhone": "Ezen a telefonon",
+    "activityUnlinkedRecordings": "{count, plural, one{Nem tudtuk megállapítani, hogy melyik fiókkal készült {count} felvétel ezen a telefonon. A felvétel a telefonon marad.} few{Nem tudtuk megállapítani, hogy melyik fiókkal készült {count} felvétel ezen a telefonon. A felvételek a telefonon maradnak.} many{Nem tudtuk megállapítani, hogy melyik fiókkal készült {count} felvétel ezen a telefonon. A felvételek a telefonon maradnak.} other{Nem tudtuk megállapítani, hogy melyik fiókkal készült {count} felvétel ezen a telefonon. A felvételek a telefonon maradnak.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 felvétel, csak ezen a telefonon tárolva} other{{count} felvétel, csak ezen a telefonon tárolva}}",
     "activityTranscribeAll": "Összes felvétel átírása",
     "homeRowCouldNotFinish": "Nem sikerült befejezni: „{title}”",
@@ -5584,5 +5586,9 @@
     "pendantButtonTestStatus": "A webhook ezt adta vissza: {code}",
     "pendantButtonTestRateLimited": "Túl sok teszt. Várj egy percet, és próbáld újra.",
     "pendantButtonTestFailed": "A tesztet nem sikerült elküldeni. Próbáld újra.",
-    "updatePaymentMethod": "Fizetési mód frissítése"
+    "updatePaymentMethod": "Fizetési mód frissítése",
+    "storageDeleteAllUnconfirmedNote": "A megerősített biztonsági mentés nélküli hang ({duration}) véglegesen elveszhet.",
+    "exportIncomplete": "Omi nem tudta belefoglalni az összes adatodat. Egy fájl sem lett megosztva.",
+    "exportSaveFailed": "Az exportálást nem sikerült menteni ezen az eszközön. Ellenőrizd az elérhető tárhelyet, és próbáld újra.",
+    "syncInvalidFile": "Omi nem tudott ilyen formátumú fájlt feltölteni. Segítségért fordulj a támogatáshoz."
 }

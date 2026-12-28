@@ -9216,6 +9216,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Mevcut Plana Uygula';
 
   @override
+  String get monthlyProCodeOnly => 'Bu kod aylık Omi Pro planı içindir.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -16148,6 +16151,19 @@ class AppLocalizationsTr extends AppLocalizations {
   String get activityOnThisPhone => 'Bu telefonda';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Bu telefondaki $count kaydın hangi hesapla yapıldığını belirleyemedik. Kayıtlar bu telefonda kalır.',
+      many: 'Bu telefondaki $count kaydın hangi hesapla yapıldığını belirleyemedik. Kayıtlar bu telefonda kalır.',
+      few: 'Bu telefondaki $count kaydın hangi hesapla yapıldığını belirleyemedik. Kayıtlar bu telefonda kalır.',
+      one: 'Bu telefondaki $count kaydın hangi hesapla yapıldığını belirleyemedik. Kayıt bu telefonda kalır.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18445,4 +18461,20 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Ödeme yöntemini güncelle';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Onaylanmış yedeği olmayan ses kaydı ($duration) kalıcı olarak kaybolabilir.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi, verilerinizin tamamını dahil edemedi. Hiçbir dosya paylaşılmadı.';
+
+  @override
+  String get exportSaveFailed =>
+      'Dışa aktarılan dosya bu cihaza kaydedilemedi. Kullanılabilir depolama alanını kontrol edin ve tekrar deneyin.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi bu biçimdeki bir dosyayı yükleyemedi. Yardım için destek ekibiyle iletişime geçin.';
 }

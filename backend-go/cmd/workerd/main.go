@@ -21,7 +21,11 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
-const startupTimeout = 30 * time.Second
+const (
+	startupTimeout = 30 * time.Second
+	// migrationTimeout stays under the migration Job's 120 s deadline.
+	migrationTimeout = 90 * time.Second
+)
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
@@ -57,7 +61,11 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	registry := prometheus.NewRegistry()
 	metrics := newQueueMetrics(registry, kinds, cfg.policy.GateAbandoned)
 
-	startup, endStartup := context.WithTimeout(ctx, startupTimeout)
+	limit := startupTimeout
+	if migrate {
+		limit = migrationTimeout
+	}
+	startup, endStartup := context.WithTimeout(ctx, limit)
 	// Session vendors pin a Tenant connection across storage and HTTP.
 	// The concurrency limit is zero when the session runtime is disabled.
 	cfg.policy.ExtraConns = cfg.session.vendorConcurrency
@@ -96,7 +104,7 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 		store.Close()
 		return errors.New("could not verify PostgreSQL queue schema; check connectivity and migration state")
 	}
-	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store, logger, newFinalizationFirestoreAccounting(registry))
+	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store, logger, registry)
 	if err != nil {
 		endStartup()
 		store.Close()

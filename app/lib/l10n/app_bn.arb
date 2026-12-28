@@ -10282,6 +10282,7 @@
     "syncCardPausedOnPhone": "আপনার অডিও এই ফোনে সংরক্ষিত আছে।",
     "unableToDetermineFirmwareVersion": "বর্তমান ফার্মওয়্যার সংস্করণ নির্ধারণ করা যায়নি",
     "applyCodeToCurrentPlan": "বর্তমান প্ল্যানে প্রয়োগ করুন",
+    "monthlyProCodeOnly": "এই কোডটি Omi Pro-এর মাসিক প্ল্যানের জন্য।",
     "subscriptionCodeResult": "{result, select, applied{আপনার বর্তমান প্ল্যানে কোড প্রয়োগ হয়েছে।} refused{এই কোড প্রয়োগ করা যাচ্ছে না। কোড এবং প্রয়োজনীয় প্ল্যান যাচাই করুন।} conflict{কোড ইতিমধ্যে ব্যবহৃত বা আপনার প্ল্যানে ইতিমধ্যে ছাড় আছে।} rateLimited{অনেকবার চেষ্টা হয়েছে। অপেক্ষা করে পরে চেষ্টা করুন।} other{কোড প্রয়োগ করা যায়নি। আবার চেষ্টা করুন।}}",
     "promoCode": "প্রোমো কোড",
     "enterPromoCode": "প্রোমো কোড লিখুন",
@@ -12262,6 +12263,7 @@
     "homeTakingLonger": "সাধারণের চেয়ে বেশি সময় নিচ্ছে",
     "homeFinishingOpensWhenReady": "প্রস্তুত হওয়ামাত্রই খুলে যাবে",
     "activityOnThisPhone": "এই ফোনে",
+    "activityUnlinkedRecordings": "{count, plural, one{এই ফোনের {count}টি রেকর্ডিং কোন অ্যাকাউন্ট থেকে করা হয়েছে তা বোঝা যায়নি। এটি এই ফোনেই থাকবে।} few{এই ফোনের {count}টি রেকর্ডিং কোন অ্যাকাউন্ট থেকে করা হয়েছে তা বোঝা যায়নি। এগুলো এই ফোনেই থাকবে।} many{এই ফোনের {count}টি রেকর্ডিং কোন অ্যাকাউন্ট থেকে করা হয়েছে তা বোঝা যায়নি। এগুলো এই ফোনেই থাকবে।} other{এই ফোনের {count}টি রেকর্ডিং কোন অ্যাকাউন্ট থেকে করা হয়েছে তা বোঝা যায়নি। এগুলো এই ফোনেই থাকবে।}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 টি রেকর্ডিং, শুধুমাত্র এই ফোনে সংরক্ষিত} other{{count} টি রেকর্ডিং, শুধুমাত্র এই ফোনে সংরক্ষিত}}",
     "activityTranscribeAll": "সব ট্রান্সক্রাইব করুন",
     "homeRowCouldNotFinish": "“{title}” শেষ করা যায়নি",
@@ -12965,5 +12967,9 @@
     "pendantButtonTestStatus": "Webhook {code} কোড ফেরত দিয়েছে",
     "pendantButtonTestRateLimited": "অনেক বেশি টেস্ট। এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।",
     "pendantButtonTestFailed": "টেস্ট পাঠানো যায়নি। আবার চেষ্টা করুন।",
-    "updatePaymentMethod": "পেমেন্ট পদ্ধতি আপডেট করুন"
+    "updatePaymentMethod": "পেমেন্ট পদ্ধতি আপডেট করুন",
+    "storageDeleteAllUnconfirmedNote": "নিশ্চিত করা ব্যাকআপ ছাড়া অডিও ({duration}) চিরতরে হারিয়ে যেতে পারে।",
+    "exportIncomplete": "Omi আপনার সব ডেটা অন্তর্ভুক্ত করতে পারেনি। কোনো ফাইল শেয়ার করা হয়নি।",
+    "exportSaveFailed": "এই ডিভাইসে এক্সপোর্ট সংরক্ষণ করা যায়নি। উপলব্ধ স্টোরেজ পরীক্ষা করুন এবং আবার চেষ্টা করুন।",
+    "syncInvalidFile": "Omi এই ফরম্যাটের ফাইল আপলোড করতে পারেনি। সাহায্যের জন্য সাপোর্টের সাথে যোগাযোগ করুন।"
 }

@@ -9255,6 +9255,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Aplica al pla actual';
 
   @override
+  String get monthlyProCodeOnly => 'Aquest codi és per al pla mensual d’Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -16218,6 +16221,19 @@ class AppLocalizationsCa extends AppLocalizations {
   String get activityOnThisPhone => 'En aquest telèfon';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'No hem pogut determinar quin compte ha fet $count gravacions en aquest telèfon. Es queden al telèfon.',
+      many: 'No hem pogut determinar quin compte ha fet $count gravacions en aquest telèfon. Es queden al telèfon.',
+      few: 'No hem pogut determinar quin compte ha fet $count gravacions en aquest telèfon. Es queden al telèfon.',
+      one: 'No hem pogut determinar quin compte ha fet $count gravació en aquest telèfon. Es queda al telèfon.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18533,4 +18549,20 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Actualitzar el mètode de pagament';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'L\'àudio sense una còpia de seguretat confirmada ($duration) es pot perdre permanentment.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi no ha pogut incloure totes les vostres dades. No s\'ha compartit cap fitxer.';
+
+  @override
+  String get exportSaveFailed =>
+      'No s\'ha pogut desar l\'exportació en aquest dispositiu. Comproveu l\'emmagatzematge disponible i torneu-ho a provar.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi no ha pogut pujar un fitxer en aquest format. Contacteu amb el suport per obtenir ajuda.';
 }

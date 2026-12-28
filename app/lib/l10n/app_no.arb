@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Lyden din er lagret på denne telefonen.",
     "unableToDetermineFirmwareVersion": "Kan ikke bestemme gjeldende fastvareversjon",
     "applyCodeToCurrentPlan": "Bruk på nåværende abonnement",
+    "monthlyProCodeOnly": "Denne koden gjelder månedsabonnementet på Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Koden er brukt på ditt nåværende abonnement.} refused{Koden kan ikke brukes. Sjekk koden og abonnementet som kreves.} conflict{Koden er allerede brukt, eller abonnementet ditt har allerede rabatt.} rateLimited{For mange forsøk. Vent og prøv igjen senere.} other{Koden kunne ikke brukes. Prøv igjen.}}",
     "promoCode": "Kampanjekode",
     "enterPromoCode": "Skriv inn kampanjekode",
@@ -4788,6 +4789,7 @@
     "homeTakingLonger": "Tar lenger tid enn vanlig",
     "homeFinishingOpensWhenReady": "Åpnes så snart den er klar",
     "activityOnThisPhone": "På denne telefonen",
+    "activityUnlinkedRecordings": "{count, plural, one{Vi kunne ikke avgjøre hvilken konto som gjorde {count} opptak på denne telefonen. Det blir på telefonen.} few{Vi kunne ikke avgjøre hvilken konto som gjorde {count} opptak på denne telefonen. De blir på telefonen.} many{Vi kunne ikke avgjøre hvilken konto som gjorde {count} opptak på denne telefonen. De blir på telefonen.} other{Vi kunne ikke avgjøre hvilken konto som gjorde {count} opptak på denne telefonen. De blir på telefonen.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 opptak, finnes bare på denne telefonen} other{{count} opptak, finnes bare på denne telefonen}}",
     "activityTranscribeAll": "Transkriber alle",
     "homeRowCouldNotFinish": "Kunne ikke fullføre «{title}»",
@@ -5491,5 +5493,9 @@
     "pendantButtonTestStatus": "Webhook returnerte {code}",
     "pendantButtonTestRateLimited": "For mange tester. Vent ett minutt og prøv igjen.",
     "pendantButtonTestFailed": "Kunne ikke sende testen. Prøv igjen.",
-    "updatePaymentMethod": "Oppdater betalingsmetode"
+    "updatePaymentMethod": "Oppdater betalingsmetode",
+    "storageDeleteAllUnconfirmedNote": "Lyd uten en bekreftet sikkerhetskopi ({duration}) kan gå tapt permanent.",
+    "exportIncomplete": "Omi kunne ikke inkludere alle dataene dine. Ingen fil ble delt.",
+    "exportSaveFailed": "Kunne ikke lagre eksporten på denne enheten. Sjekk tilgjengelig lagringsplass og prøv igjen.",
+    "syncInvalidFile": "Omi kunne ikke laste opp en fil i dette formatet. Kontakt support for hjelp."
 }

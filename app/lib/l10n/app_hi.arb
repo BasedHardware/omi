@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "आपका ऑडियो इस फ़ोन पर सेव है।",
     "unableToDetermineFirmwareVersion": "वर्तमान फ़र्मवेयर संस्करण निर्धारित नहीं किया जा सका",
     "applyCodeToCurrentPlan": "मौजूदा प्लान पर लागू करें",
+    "monthlyProCodeOnly": "यह कोड Omi Pro के मासिक प्लान के लिए है।",
     "subscriptionCodeResult": "{result, select, applied{कोड आपके मौजूदा प्लान पर लागू हो गया।} refused{यह कोड लागू नहीं हो सकता। कोड और आवश्यक प्लान जाँचें।} conflict{कोड पहले इस्तेमाल हो चुका है या आपके प्लान पर पहले से छूट है।} rateLimited{बहुत अधिक प्रयास। प्रतीक्षा करें और बाद में फिर कोशिश करें।} other{कोड लागू नहीं हुआ। फिर कोशिश करें।}}",
     "promoCode": "प्रोमो कोड",
     "enterPromoCode": "प्रोमो कोड दर्ज करें",
@@ -4788,6 +4789,7 @@
     "homeTakingLonger": "सामान्य से ज़्यादा समय लग रहा है",
     "homeFinishingOpensWhenReady": "तैयार होते ही खुल जाएगी",
     "activityOnThisPhone": "इस फ़ोन पर",
+    "activityUnlinkedRecordings": "{count, plural, one{इस फ़ोन पर {count} रिकॉर्डिंग किस खाते से की गई, इसका पता नहीं चला। यह इसी फ़ोन पर रहेगी।} few{इस फ़ोन पर {count} रिकॉर्डिंग किस खाते से की गईं, इसका पता नहीं चला। ये इसी फ़ोन पर रहेंगी।} many{इस फ़ोन पर {count} रिकॉर्डिंग किस खाते से की गईं, इसका पता नहीं चला। ये इसी फ़ोन पर रहेंगी।} other{इस फ़ोन पर {count} रिकॉर्डिंग किस खाते से की गईं, इसका पता नहीं चला। ये इसी फ़ोन पर रहेंगी।}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 रिकॉर्डिंग, केवल इस फ़ोन पर सहेजी गई} other{{count} रिकॉर्डिंग, केवल इस फ़ोन पर सहेजी गईं}}",
     "activityTranscribeAll": "सभी ट्रांसक्राइब करें",
     "homeRowCouldNotFinish": "“{title}” पूरा नहीं हो सका",
@@ -5491,5 +5493,9 @@
     "pendantButtonTestStatus": "Webhook ने {code} लौटाया",
     "pendantButtonTestRateLimited": "बहुत ज़्यादा टेस्ट। एक मिनट प्रतीक्षा करें और फिर से प्रयास करें।",
     "pendantButtonTestFailed": "टेस्ट नहीं भेजा जा सका। फिर से प्रयास करें।",
-    "updatePaymentMethod": "भुगतान विधि अपडेट करें"
+    "updatePaymentMethod": "भुगतान विधि अपडेट करें",
+    "storageDeleteAllUnconfirmedNote": "बिना पुष्ट किए गए बैकअप ({duration}) वाला ऑडियो स्थायी रूप से खो सकता है।",
+    "exportIncomplete": "Omi आपका सारा डेटा शामिल नहीं कर सका। कोई फ़ाइल साझा नहीं की गई।",
+    "exportSaveFailed": "इस डिवाइस पर निर्यात सहेजा नहीं जा सका। उपलब्ध स्टोरेज जांचें और पुनः प्रयास करें।",
+    "syncInvalidFile": "Omi इस फ़ॉर्मैट की फ़ाइल अपलोड नहीं कर सका। मदद के लिए सपोर्ट से संपर्क करें।"
 }

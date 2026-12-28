@@ -9233,6 +9233,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'ಪ್ರಸ್ತುತ ಯೋಜನೆಗೆ ಅನ್ವಯಿಸಿ';
 
   @override
+  String get monthlyProCodeOnly => 'ಈ ಕೋಡ್ Omi Pro ಮಾಸಿಕ ಪ್ಲಾನ್‌ಗಾಗಿ ಮಾತ್ರ.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -16188,6 +16191,22 @@ class AppLocalizationsKn extends AppLocalizations {
   String get activityOnThisPhone => 'ಈ ಫೋನ್‌ನಲ್ಲಿ';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'ಈ ಫೋನ್‌ನಲ್ಲಿರುವ $count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಯಾವ ಖಾತೆಯಿಂದ ಮಾಡಲಾಗಿದೆ ಎಂದು ತಿಳಿಯಲಿಲ್ಲ. ಅವು ಈ ಫೋನ್‌ನಲ್ಲೇ ಉಳಿಯುತ್ತವೆ.',
+      many:
+          'ಈ ಫೋನ್‌ನಲ್ಲಿರುವ $count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಯಾವ ಖಾತೆಯಿಂದ ಮಾಡಲಾಗಿದೆ ಎಂದು ತಿಳಿಯಲಿಲ್ಲ. ಅವು ಈ ಫೋನ್‌ನಲ್ಲೇ ಉಳಿಯುತ್ತವೆ.',
+      few:
+          'ಈ ಫೋನ್‌ನಲ್ಲಿರುವ $count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಯಾವ ಖಾತೆಯಿಂದ ಮಾಡಲಾಗಿದೆ ಎಂದು ತಿಳಿಯಲಿಲ್ಲ. ಅವು ಈ ಫೋನ್‌ನಲ್ಲೇ ಉಳಿಯುತ್ತವೆ.',
+      one: 'ಈ ಫೋನ್‌ನಲ್ಲಿರುವ $count ರೆಕಾರ್ಡಿಂಗ್ ಯಾವ ಖಾತೆಯಿಂದ ಮಾಡಲಾಗಿದೆ ಎಂದು ತಿಳಿಯಲಿಲ್ಲ. ಅದು ಈ ಫೋನ್‌ನಲ್ಲೇ ಉಳಿಯುತ್ತದೆ.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18487,4 +18506,20 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'ಪಾವತಿ ವಿಧಾನವನ್ನು ನವೀಕರಿಸಿ';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'ದೃಢೀಕೃತ ಬ್ಯಾಕಪ್ ಇಲ್ಲದ ಆಡಿಯೊ ($duration) ಶಾಶ್ವತವಾಗಿ ಕಳೆದುಹೋಗಬಹುದು.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi ನಿಮ್ಮ ಎಲ್ಲಾ ಡೇಟಾವನ್ನು ಸೇರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಯಾವುದೇ ಫೈಲ್ ಹಂಚಿಕೊಳ್ಳಲಾಗಿಲ್ಲ.';
+
+  @override
+  String get exportSaveFailed =>
+      'ಈ ಸಾಧನದಲ್ಲಿ ರಫ್ತನ್ನು ಉಳಿಸಲಾಗಲಿಲ್ಲ. ಲಭ್ಯವಿರುವ ಸಂಗ್ರಹವನ್ನು ಪರಿಶೀಲಿಸಿ ಮತ್ತು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi ಈ ಫಾರ್ಮ್ಯಾಟ್‌ನ ಫೈಲ್ ಅಪ್‌ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಸಹಾಯಕ್ಕಾಗಿ ಬೆಂಬಲವನ್ನು ಸಂಪರ್ಕಿಸಿ.';
 }

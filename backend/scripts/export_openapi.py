@@ -144,6 +144,7 @@ AUDITED_PUBLIC_PREFIXES = (
     '/v1/conversations',
 )
 UNDOCUMENTED_PUBLIC_ROUTES: dict[tuple[str, str], str] = {
+    ('GET', '/v1/conversations/live/preview'): 'Read-only first-party live card for an admitted account.',
     (
         'GET',
         '/v1/conversations/live',

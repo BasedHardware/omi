@@ -1,7 +1,9 @@
 # Session refusal coverage experiment
 
-Measure the fraction of session mismatch refusals for which retained packets or continuous, pinned chunk PCM match the entire upload. Do not change the response, release a device copy, create a receipt or dispatch work.
+Closed on 2026-12-27. The early refusal path requires Go custody. The experiment required Python custody to read
+the recording, so it could not compare those uploads while ownership stayed the same. The fraction of all refusals
+eligible for comparison could not be established.
 
-Leave RECORD_WAL_ROLLOVER_SHADOW_PERMILLE unset until approved. backend-sync accepts 1 or 10 per thousand keyed content digests. Repeats of a digest sample together. Start at 1 after QA. Remove the setting on an unexpected write, changed response, elevated latency or elevated read errors. One comparison runs per process, with a two second response wait. In-flight reads may outlive it.
-
-Use omi_record_wal_handoff_rollover_probe_total for request counts. Report exact_packets and exact_pcm over all sampled refusals and over resolved comparisons separately. Report exclusions, timeouts and unknowns. Raw-live requires packet proof. A failed packet comparison there has no PCM fallback because frame-table reads can exceed the budget. For the early-wait cohort join the decision event to existing request metadata, deduplicate the first refusal per recording interval and require a prior 503 within an hour of capture. Matching an interval does not establish that the previous request contained identical bytes. Never log identifiers or audio. Review by 2026-12-31 and remove after readout.
+The temporary sampler and its counters have been removed. No configuration is required. A session mismatch still
+returns HTTP 409. The device keeps the original. Only the existing [custody and receipt checks](../listen_pusher_pipeline/record-seal-and-scheduling.md#native-record-wal-custody-handoff-phase-1)
+can establish whether an upload is already stored.

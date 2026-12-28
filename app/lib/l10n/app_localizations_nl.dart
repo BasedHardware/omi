@@ -9226,6 +9226,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Toepassen op huidig abonnement';
 
   @override
+  String get monthlyProCodeOnly => 'Deze code is voor het maandabonnement van Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -16182,6 +16185,22 @@ class AppLocalizationsNl extends AppLocalizations {
   String get activityOnThisPhone => 'Op deze telefoon';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'We konden $count opnamen op deze telefoon niet aan een account koppelen. De opnamen blijven op deze telefoon.',
+      many:
+          'We konden $count opnamen op deze telefoon niet aan een account koppelen. De opnamen blijven op deze telefoon.',
+      few:
+          'We konden $count opnamen op deze telefoon niet aan een account koppelen. De opnamen blijven op deze telefoon.',
+      one: 'We konden $count opname op deze telefoon niet aan een account koppelen. De opname blijft op deze telefoon.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18488,4 +18507,20 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Betaalmethode bijwerken';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Audio zonder een bevestigde back-up ($duration) kan definitief verloren gaan.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi kon niet al je gegevens meenemen. Er is geen bestand gedeeld.';
+
+  @override
+  String get exportSaveFailed =>
+      'Kan de export niet opslaan op dit apparaat. Controleer de beschikbare opslag en probeer het opnieuw.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi kon een bestand in dit formaat niet uploaden. Neem voor hulp contact op met de ondersteuning.';
 }

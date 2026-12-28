@@ -9070,6 +9070,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get applyCodeToCurrentPlan => '현재 요금제에 적용';
 
   @override
+  String get monthlyProCodeOnly => '이 코드는 Omi Pro 월간 요금제용입니다.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -15898,6 +15901,19 @@ class AppLocalizationsKo extends AppLocalizations {
   String get activityOnThisPhone => '이 휴대폰에만 있음';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '이 휴대전화의 녹음 $count개를 어느 계정에서 만들었는지 확인할 수 없습니다. 녹음은 이 휴대전화에 남아 있습니다.',
+      many: '이 휴대전화의 녹음 $count개를 어느 계정에서 만들었는지 확인할 수 없습니다. 녹음은 이 휴대전화에 남아 있습니다.',
+      few: '이 휴대전화의 녹음 $count개를 어느 계정에서 만들었는지 확인할 수 없습니다. 녹음은 이 휴대전화에 남아 있습니다.',
+      one: '이 휴대전화의 녹음 $count개를 어느 계정에서 만들었는지 확인할 수 없습니다. 녹음은 이 휴대전화에 남아 있습니다.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18154,4 +18170,18 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => '결제 방법 업데이트';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return '확인된 백업이 없는 오디오($duration)는 영구적으로 손실될 수 있습니다.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi에서 모든 데이터를 포함하지 못했습니다. 파일이 공유되지 않았습니다.';
+
+  @override
+  String get exportSaveFailed => '이 기기에서 내보내기를 저장하지 못했습니다. 사용 가능한 저장 공간을 확인하고 다시 시도해 주세요.';
+
+  @override
+  String get syncInvalidFile => 'Omi에서 이 형식의 파일을 업로드하지 못했습니다. 도움이 필요하면 지원팀에 문의해 주세요.';
 }

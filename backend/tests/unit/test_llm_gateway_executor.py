@@ -595,11 +595,12 @@ async def test_executor_does_not_use_lkg_when_active_route_policy_rejects_failur
 
 
 @pytest.mark.asyncio
-async def test_live_title_lane_does_not_retry_after_provider_timeout(monkeypatch):
+@pytest.mark.parametrize('suffix,limit', [('live-title', 32), ('early-name', 80)])
+async def test_live_title_lane_does_not_retry_after_provider_timeout(monkeypatch, suffix, limit):
     request = {
-        'model': 'omi:auto:conversation-v3-live-title',
+        'model': 'omi:auto:conversation-v3-' + suffix,
         'messages': [{'role': 'user', 'content': 'Discuss the release schedule.'}],
-        'max_completion_tokens': 32,
+        'max_completion_tokens': limit,
     }
     monkeypatch.setenv(executor.FLEX_FIRST_LANES_ENV_VAR, request['model'])
     resolved = resolve_chat_completion_route(gateway_config(), request)
@@ -610,7 +611,7 @@ async def test_live_title_lane_does_not_retry_after_provider_timeout(monkeypatch
 
     assert exc_info.value.failure_class == FailureClass.TIMEOUT_BEFORE_OUTPUT
     assert len(provider.calls) == 1
-    assert provider.calls[0].request['max_completion_tokens'] == 32
+    assert provider.calls[0].request['max_completion_tokens'] == limit
 
 
 @pytest.mark.asyncio

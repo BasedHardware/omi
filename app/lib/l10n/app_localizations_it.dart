@@ -9255,6 +9255,9 @@ class AppLocalizationsIt extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Applica al piano attuale';
 
   @override
+  String get monthlyProCodeOnly => 'Questo codice è per il piano mensile di Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -16218,6 +16221,23 @@ class AppLocalizationsIt extends AppLocalizations {
   String get activityOnThisPhone => 'Su questo telefono';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Non siamo riusciti a stabilire con quale account sono state fatte $count registrazioni su questo telefono. Rimangono sul telefono.',
+      many:
+          'Non siamo riusciti a stabilire con quale account sono state fatte $count registrazioni su questo telefono. Rimangono sul telefono.',
+      few:
+          'Non siamo riusciti a stabilire con quale account sono state fatte $count registrazioni su questo telefono. Rimangono sul telefono.',
+      one:
+          'Non siamo riusciti a stabilire con quale account è stata fatta $count registrazione su questo telefono. Rimane sul telefono.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18527,4 +18547,20 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Aggiorna metodo di pagamento';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'L\'audio senza un backup confermato ($duration) potrebbe andare perso per sempre.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi non è riuscito a includere tutti i tuoi dati. Nessun file è stato condiviso.';
+
+  @override
+  String get exportSaveFailed =>
+      'Impossibile salvare l\'esportazione su questo dispositivo. Controlla lo spazio disponibile e riprova.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi non è riuscito a caricare un file in questo formato. Contatta l\'assistenza per ricevere aiuto.';
 }

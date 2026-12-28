@@ -9249,6 +9249,9 @@ class AppLocalizationsMk extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Примени на тековната претплата';
 
   @override
+  String get monthlyProCodeOnly => 'Овој код е за месечниот план на Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -16205,6 +16208,22 @@ class AppLocalizationsMk extends AppLocalizations {
   String get activityOnThisPhone => 'На овој телефон';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Не успеавме да утврдиме со која сметка се направени $count снимки на овој телефон. Остануваат на телефонот.',
+      many:
+          'Не успеавме да утврдиме со која сметка се направени $count снимки на овој телефон. Остануваат на телефонот.',
+      few:
+          'Не успеавме да утврдиме со која сметка се направени $count снимки на овој телефон. Остануваат на телефонот.',
+      one: 'Не успеавме да утврдиме со која сметка е направена $count снимка на овој телефон. Останува на телефонот.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18510,4 +18529,20 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Ажурирај начин на плаќање';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Аудиото без потврдена резервна копија ($duration) може трајно да се изгуби.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi не можеше да ги вклучи сите ваши податоци. Ниедна датотека не беше споделена.';
+
+  @override
+  String get exportSaveFailed =>
+      'Не можеше да се зачува извозот на овој уред. Проверете го достапниот простор за складирање и обидете се повторно.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi не можеше да прикачи датотека во овој формат. Контактирајте со поддршката за помош.';
 }

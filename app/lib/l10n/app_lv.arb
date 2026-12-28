@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Jūsu audio ir saglabāts šajā tālrunī.",
     "unableToDetermineFirmwareVersion": "Nevar noteikt pašreizējo programmaparatūras versiju",
     "applyCodeToCurrentPlan": "Piemērot pašreizējam plānam",
+    "monthlyProCodeOnly": "Šis kods ir paredzēts Omi Pro mēneša plānam.",
     "subscriptionCodeResult": "{result, select, applied{Kods piemērots jūsu pašreizējam plānam.} refused{Šo kodu nevar piemērot. Pārbaudiet kodu un nepieciešamo plānu.} conflict{Kods jau izmantots vai jūsu plānam jau ir atlaide.} rateLimited{Pārāk daudz mēģinājumu. Uzgaidiet un mēģiniet vēlāk.} other{Kodu neizdevās piemērot. Mēģiniet vēlreiz.}}",
     "promoCode": "Reklāmas kods",
     "enterPromoCode": "Ievadiet reklāmas kodu",
@@ -4788,6 +4789,7 @@
     "homeTakingLonger": "Aizņem vairāk laika nekā parasti",
     "homeFinishingOpensWhenReady": "Tiks atvērta, tiklīdz būs gatava",
     "activityOnThisPhone": "Šajā tālrunī",
+    "activityUnlinkedRecordings": "{count, plural, one{Neizdevās noteikt, kurā kontā šajā tālrunī veikts {count} ieraksts. Tas paliek tālrunī.} few{Neizdevās noteikt, kurā kontā šajā tālrunī veikti {count} ieraksti. Tie paliek tālrunī.} many{Neizdevās noteikt, kurā kontā šajā tālrunī veikti {count} ieraksti. Tie paliek tālrunī.} other{Neizdevās noteikt, kurā kontā šajā tālrunī veikti {count} ieraksti. Tie paliek tālrunī.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 ieraksts, saglabāts tikai šajā tālrunī} other{{count} ieraksti, saglabāti tikai šajā tālrunī}}",
     "activityTranscribeAll": "Transkribēt visus",
     "homeRowCouldNotFinish": "Neizdevās pabeigt „{title}“",
@@ -5491,5 +5493,9 @@
     "pendantButtonTestStatus": "Webhook atgrieza {code}",
     "pendantButtonTestRateLimited": "Pārāk daudz testu. Uzgaidiet minūti un mēģiniet vēlreiz.",
     "pendantButtonTestFailed": "Neizdevās nosūtīt testu. Mēģiniet vēlreiz.",
-    "updatePaymentMethod": "Atjaunināt maksājuma metodi"
+    "updatePaymentMethod": "Atjaunināt maksājuma metodi",
+    "storageDeleteAllUnconfirmedNote": "Audio bez apstiprinātas rezerves kopijas ({duration}) var tikt neatgriezeniski zaudēts.",
+    "exportIncomplete": "Omi nevarēja iekļaut visus jūsu datus. Nekāds fails netika kopīgots.",
+    "exportSaveFailed": "Neizdevās saglabāt eksportu šajā ierīcē. Pārbaudiet pieejamo krātuvi un mēģiniet vēlreiz.",
+    "syncInvalidFile": "Omi nevarēja augšupielādēt failu šādā formātā. Palīdzības gadījumā sazinieties ar atbalstu."
 }

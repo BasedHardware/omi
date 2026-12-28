@@ -5,8 +5,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
+
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/captureconfig"
 )
 
 // Startup refusals for PUSHD_CUSTODY=live (custody rev 2-5, SCA-8598; built by SCA-8610).
@@ -29,15 +30,6 @@ func (a *adapterConfig) framedPack(uid string) bool {
 	}
 	hash := sha256.Sum256([]byte("audio-custody:" + uid))
 	return float64(binary.BigEndian.Uint64(hash[:8]))/(1<<64)*100 < a.framedPercent
-}
-
-func custodyPercent(lookup lookupEnv, key string) float64 {
-	raw, _ := lookup(key)
-	percent, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-	if err == nil && percent > 0 && percent <= 100 {
-		return percent
-	}
-	return 0
 }
 
 func isTrue(v string) bool {
@@ -71,7 +63,7 @@ func (a *adapterConfig) checkCustodyGates(lookup lookupEnv) error {
 			return err
 		}
 	}
-	a.framedPercent = custodyPercent(lookup, "AUDIO_CUSTODY_FRAMED_PERCENT")
+	a.framedPercent = captureconfig.FramedPercent(lookup)
 	if v, _ := lookup("LIVE_PRIVACY_LEASE"); strings.EqualFold(strings.TrimSpace(v), "serve") {
 		diverging = append(diverging, "LIVE_PRIVACY_LEASE")
 	}
@@ -92,6 +84,6 @@ func (a *adapterConfig) readRegionalRoute(lookup lookupEnv) error {
 		return errors.New("PUSHD_REGIONAL_RAW_LIVE=on needs a distinct BUCKET_AUDIO_CANONICAL_REGIONAL")
 	}
 	a.regionalBucket = bucket
-	a.regionalPercent = custodyPercent(lookup, "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT")
+	a.regionalPercent = captureconfig.CustodyPercent(lookup, "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT")
 	return nil
 }

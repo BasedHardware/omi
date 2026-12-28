@@ -9210,6 +9210,9 @@ class AppLocalizationsSr extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Примени на тренутни план';
 
   @override
+  String get monthlyProCodeOnly => 'Овај код је за месечну претплату на Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -16142,6 +16145,20 @@ class AppLocalizationsSr extends AppLocalizations {
   String get activityOnThisPhone => 'На овом телефону';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Нисмо успели да утврдимо са ког налога је направљено $count снимака на овом телефону. Остају на телефону.',
+      many: 'Нисмо успели да утврдимо са ког налога је направљено $count снимака на овом телефону. Остају на телефону.',
+      few: 'Нисмо успели да утврдимо са ког налога су направљена $count снимка на овом телефону. Остају на телефону.',
+      one: 'Нисмо успели да утврдимо са ког налога је направљен $count снимак на овом телефону. Остаје на телефону.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18438,4 +18455,19 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Ажурирај начин плаћања';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Аудио без потврђене резервне копије ($duration) може бити трајно изгубљен.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi није успело да обухвати све ваше податке. Ниједна датотека није дељена.';
+
+  @override
+  String get exportSaveFailed =>
+      'Није било могуће сачувати извоз на овом уређају. Проверите расположиви простор за складиштење и покушајте поново.';
+
+  @override
+  String get syncInvalidFile => 'Omi није успело да отпреми датотеку у овом формату. Контактирајте подршку за помоћ.';
 }

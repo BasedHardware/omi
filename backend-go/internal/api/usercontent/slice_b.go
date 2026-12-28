@@ -60,6 +60,9 @@ func SliceBUnit(deletes ContentDeleter, webhooks DeveloperWebhooks) apix.Unit {
 		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile,
 	}
+	recapDelete := owner
+	recapDelete.AuthActivity = apix.AuthWithActivityHooks
+	recapDelete.BYOK = apix.BYOKValidate
 	developer := owner
 	developer.Surface = apix.SurfaceDeveloperAPI
 	read := developer
@@ -74,7 +77,7 @@ func SliceBUnit(deletes ContentDeleter, webhooks DeveloperWebhooks) apix.Unit {
 		Name:    "user-content",
 		Reasons: []apix.Reason{"content_missing", "content_unavailable", "account_gate_busy", "invalid_webhook_url"},
 		Routes: []apix.Route{
-			{Method: "DELETE", Pattern: root + "/daily-summaries/{summary_id}", Policy: owner, Handle: sliceBRoute(path("summary_id"), "Daily summary not found",
+			{Method: "DELETE", Pattern: root + "/daily-summaries/{summary_id}", Policy: recapDelete, Handle: sliceBRoute(path("summary_id"), "Daily summary not found",
 				func(ctx context.Context, c apix.Call, id string) (apix.Output, error) {
 					return sliceBOK(), deletes.DeleteRecap(ctx, c, id)
 				})},

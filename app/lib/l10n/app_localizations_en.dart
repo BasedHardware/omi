@@ -9197,6 +9197,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Apply to Current Plan';
 
   @override
+  String get monthlyProCodeOnly => 'This code is for the monthly Omi Pro plan.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -16115,6 +16118,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get activityOnThisPhone => 'On this phone';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'We couldn\'t tell which account made $count recordings on this phone. They stay on this phone.',
+      many: 'We couldn\'t tell which account made $count recordings on this phone. They stay on this phone.',
+      few: 'We couldn\'t tell which account made $count recordings on this phone. They stay on this phone.',
+      one: 'We couldn\'t tell which account made $count recording on this phone. It stays on this phone.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18397,4 +18413,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Update payment method';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Audio without a confirmed backup ($duration) may be lost permanently.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi couldn’t include all your data. No file was shared.';
+
+  @override
+  String get exportSaveFailed => 'Couldn’t save the export on this device. Check available storage and try again.';
+
+  @override
+  String get syncInvalidFile => 'Omi couldn’t upload a file in this format. Contact support for help.';
 }

@@ -481,6 +481,26 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) Redis migration_status:{uid} (redis_db.py:915)',
     ),
+    'backend/database/review_queue.py::_advance_legacy_scan_cursor': _writer(
+        NOT_LIVE,
+        'Sets or removes only the legacy review pagination cursor.',
+    ),
+    'backend/database/review_queue.py::expire_review_conflicts': _writer(
+        NOT_LIVE,
+        'Expires memory review queue entries only.',
+    ),
+    'backend/database/review_queue.py::resolve_review_conflict': _writer(
+        NOT_LIVE,
+        'Updates the resolution on the memory review queue document.',
+    ),
+    'backend/database/review_store.py::enqueue_review_proposal': _writer(
+        NOT_LIVE,
+        'Stores the proposal under the review_proposals collection.',
+    ),
+    'backend/database/review_store.py::finish_answer': _writer(
+        NOT_LIVE,
+        'Updates review answers, attention budget and proposal status only.',
+    ),
     'backend/database/review_memory_hygiene.py::record_change': _writer(
         NOT_LIVE,
         '(1) memory_items/review_changes docs (review_memory_hygiene.py:144,274,310,328)',
@@ -586,6 +606,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/routers/imports.py::delete_limitless_conversations': _writer(
         NOT_LIVE,
         "A stub that only returns {'deleted_count': 0} (imports.py:421). Nothing is written.",
+    ),
+    'backend/routers/listen/transcripts.py::_stage_tail_rewrite': _writer(
+        NOT_LIVE,
+        'Deletes only a settled outbox repair marker. The source patch clears a pending timestamp on a completed conversation.',
     ),
     'backend/routers/payment.py::_change_plan': _writer(
         NOT_LIVE,

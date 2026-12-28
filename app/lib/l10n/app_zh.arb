@@ -2957,6 +2957,7 @@
     "syncCardPausedOnPhone": "你的音频已保存在此手机上。",
     "unableToDetermineFirmwareVersion": "无法确定当前固件版本",
     "applyCodeToCurrentPlan": "应用于当前套餐",
+    "monthlyProCodeOnly": "此代码适用于 Omi Pro 月付方案。",
     "subscriptionCodeResult": "{result, select, applied{代码已应用于您当前的套餐。} refused{无法应用此代码。请检查代码及其适用套餐。} conflict{代码已使用，或您的套餐已有折扣。} rateLimited{尝试次数过多。请稍后重试。} other{无法应用此代码。请重试。}}",
     "promoCode": "促销代码",
     "enterPromoCode": "输入促销代码",
@@ -4788,6 +4789,7 @@
     "homeTakingLonger": "耗时比平时更长",
     "homeFinishingOpensWhenReady": "准备好后会立即打开",
     "activityOnThisPhone": "在此手机上",
+    "activityUnlinkedRecordings": "{count, plural, one{无法确定此手机上的 {count} 条录音是用哪个账号录制的。这些录音会保留在此手机上。} few{无法确定此手机上的 {count} 条录音是用哪个账号录制的。这些录音会保留在此手机上。} many{无法确定此手机上的 {count} 条录音是用哪个账号录制的。这些录音会保留在此手机上。} other{无法确定此手机上的 {count} 条录音是用哪个账号录制的。这些录音会保留在此手机上。}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 条录音，仅保存在此手机上} other{{count} 条录音，仅保存在此手机上}}",
     "activityTranscribeAll": "全部转写",
     "homeRowCouldNotFinish": "“{title}”未能完成",
@@ -5491,5 +5493,9 @@
     "pendantButtonTestStatus": "Webhook 返回了 {code}",
     "pendantButtonTestRateLimited": "测试过于频繁。请等待一分钟后再试。",
     "pendantButtonTestFailed": "无法发送测试。请重试。",
-    "updatePaymentMethod": "更新支付方式"
+    "updatePaymentMethod": "更新支付方式",
+    "storageDeleteAllUnconfirmedNote": "尚未确认备份的音频（{duration}）可能会永久丢失。",
+    "exportIncomplete": "Omi 无法包含您的所有数据。未分享任何文件。",
+    "exportSaveFailed": "无法在此设备上保存导出的文件。请检查可用存储空间，然后重试。",
+    "syncInvalidFile": "Omi 无法上传此格式的文件。如需帮助，请联系客服。"
 }

@@ -1,6 +1,7 @@
 """Canonical backend-owned workstream, journal, artifact, and checkpoint contracts."""
 
 from datetime import datetime
+from models.visibility_response import VisibilityResponse
 from enum import Enum
 from typing import Annotated, Literal, Optional, Union
 
@@ -187,7 +188,7 @@ class WorkIntentReceipt(BaseModel):
     created_at: datetime
 
 
-class GoalDetailProjection(BaseModel):
+class GoalDetailProjection(VisibilityResponse):
     model_config = ConfigDict(extra='forbid')
 
     goal: GoalResponse
@@ -196,7 +197,7 @@ class GoalDetailProjection(BaseModel):
     progress_events: list[GoalProgressEvent]
 
 
-class WorkstreamDetailProjection(BaseModel):
+class WorkstreamDetailProjection(VisibilityResponse):
     model_config = ConfigDict(extra='forbid')
 
     workstream: Workstream

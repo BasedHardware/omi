@@ -52,6 +52,7 @@ def conv():
         return dependency
 
     endpoints_stub.get_current_user_uid = _fake_get_current_user_uid
+    endpoints_stub.get_current_user_uid_readonly = _fake_get_current_user_uid
     endpoints_stub.with_rate_limit = _fake_with_rate_limit
     endpoints_stub.get_user = MagicMock()
     endpoints_stub.timeit = lambda fn: fn

@@ -34,10 +34,10 @@ Future<void> whileFinishingDeletion(String uid, Future<void> Function() finish) 
 
 /// An active account was restored, here or elsewhere: nothing erases or refuses its recordings any more. A deletion
 /// that stands is finished, as it is at launch for an account that is not signed in.
-/// [AccountStanding.billingFailed] erases nothing and keeps the account listed. [AccountStanding.unknown] changes
-/// nothing.
+/// [AccountStanding.billingFailed] erases nothing and keeps the account listed. [AccountStanding.unknown] and
+/// [AccountStanding.onHold] change nothing.
 Future<void> settleDeletedAccount(String uid, AccountStanding standing, {LocalWalSync? phone}) async {
-  if (standing == AccountStanding.unknown) return;
+  if (standing == AccountStanding.unknown || standing == AccountStanding.onHold) return;
   if (uid == finishingDeletionUid && AuthService.instance.signInsOf(uid) == _finishingSignIn) return;
   LocalWalSync audio() => phone ?? ServiceManager.instance().wal.getSyncs().phone as LocalWalSync;
   try {

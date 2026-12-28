@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"log/slog"
 	"os"
@@ -38,9 +39,15 @@ func requiresRedis(name string) bool {
 	switch name {
 	// One unit per line, so units added on separate branches touch separate lines.
 	case "account-reads",
+		"app-keys",
+		"app-oauth",
+		"app-personas",
 		"chat-sessions",
+		"conversation-entities",
 		"conversations",
 		"desktop-prompts",
+		"desktop-realtime",
+		"developer-keys",
 		"entitlements",
 		"folders",
 		"insights",
@@ -48,12 +55,20 @@ func requiresRedis(name string) bool {
 		"memories",
 		"review",
 		"screen-frames",
+		"searchtools",
 		"speech-stt-availability",
+		"task-asana",
+		"task-attribution",
+		"task-clickup",
 		"task-integrations-reads",
 		"task-presence",
+		"task-provider",
 		"usage-quota",
 		userstail.MigrationName,
 		"userstail",
+		"voice-inbox",
+		"voice-proxy",
+		"workstream-detail",
 		"workstreams":
 		return false
 	default:
@@ -127,6 +142,26 @@ func (b *batch) accountReads() (apix.Unit, error) {
 
 func (b *batch) sttAvailability() (apix.Unit, error) { return transcribehttp.AvailabilityUnit() }
 
+func (b *batch) taskAttribution() (apix.Unit, error) {
+	return taskintegrations.AttributionUnit(taskintegrationsstore.New(b.docs, taskintegrationsstore.Subjects{}, nil, nil), clock.System{}), nil
+}
+
+func (b *batch) taskContext() (apix.Unit, error) {
+	promoter, err := b.promoter()
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return taskintegrations.ContextUnit(taskintegrationsstore.New(b.docs, taskintegrationsstore.Subjects{}, promoter, nil), clock.System{}), nil
+}
+
+func (b *batch) taskOAuth() (apix.Unit, error) {
+	return taskintegrations.OAuthUnit(taskintegrationsstore.OAuthStates{Redis: b.redis}, clock.System{}, os.Getenv), nil
+}
+
+func (b *batch) taskSettings() (apix.Unit, error) {
+	return taskintegrations.SettingsUnit(taskintegrationsstore.New(b.docs, nil, nil, nil), clock.System{}), nil
+}
+
 func (b *batch) taskIntegrationReads() (apix.Unit, error) {
 	return taskintegrations.ReadsUnit(taskintegrationsstore.New(b.docs, nil, nil, nil))
 }
@@ -146,6 +181,45 @@ func (b *batch) usageQuota() (apix.Unit, error) {
 	return userstail.UsageQuotaUnit(usagequotastore.New(b.docs, clock.System{}), refused.Inc)
 }
 
+func (b *batch) appInstalls() (apix.Unit, error) {
+	cfg, err := appscatalog.ConfigFrom(appscatalog.Env{Reviewers: os.Getenv("MARKETPLACE_APP_REVIEWERS"), PluginTransport: os.Getenv("OMI_PLUGIN_TRANSPORT_JSON")})
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return appscatalog.InstallUnit(appsstore.New(b.docs, b.redis, clock.System{}), cfg, appsstore.SetupTransport(appsstore.PublicTransport())), nil
+}
+
+func (b *batch) appKeys() (apix.Unit, error) {
+	return appscatalog.KeyUnit(appsstore.New(b.docs, b.redis, clock.System{}), clock.System{}, rand.Read), nil
+}
+
+func (b *batch) appOAuth() (apix.Unit, error) {
+	store := appsstore.New(b.docs, nil, clock.System{})
+	env := func(k string) string {
+		if v, ok := os.LookupEnv(k); ok {
+			return v
+		}
+		return "None"
+	}
+	return appscatalog.AuthorizeUnit(store, appscatalog.FirebaseWeb{APIKey: env("FIREBASE_API_KEY"), Domain: env("FIREBASE_AUTH_DOMAIN"), Project: env("FIREBASE_PROJECT_ID")}, rand.Read), nil
+}
+
+func (b *batch) appPersonas() (apix.Unit, error) {
+	return appscatalog.PersonaUnit(appsstore.New(b.docs, b.redis, clock.System{})), nil
+}
+
+func (b *batch) appReauthorize() (apix.Unit, error) {
+	return appscatalog.ReauthorizeUnit(appsstore.New(b.docs, b.redis, clock.System{}), appsstore.MetadataClient{Transport: appsstore.PublicTransport()}, rand.Read), nil
+}
+
+func (b *batch) appRemoval() (apix.Unit, error) {
+	return appscatalog.RemovalUnit(b.appCatalogStore()), nil
+}
+
+func (b *batch) appSummary() (apix.Unit, error) {
+	return appscatalog.SummaryUnit(appsstore.New(b.docs, b.redis, clock.System{})), nil
+}
+
 func (b *batch) catalog() (apix.Unit, error) {
 	cfg, err := appscatalog.ConfigFrom(appscatalog.Env{
 		Reviewers: os.Getenv("MARKETPLACE_APP_REVIEWERS"), ThumbnailBucket: os.Getenv("BUCKET_APP_THUMBNAILS"),
@@ -155,7 +229,7 @@ func (b *batch) catalog() (apix.Unit, error) {
 	if err != nil {
 		return apix.Unit{}, err
 	}
-	store := appsstore.New(b.docs, b.redis, clock.System{})
+	store := b.appCatalogStore()
 	return appscatalog.Unit(appscatalog.Ports{Catalog: store, Viewer: store, Signals: store, Creators: store, Config: cfg}), nil
 }
 
@@ -232,4 +306,11 @@ func (n notices) Current(ctx context.Context, call apix.Call) *rules.Notice {
 		}
 	}
 	return nil
+}
+
+func (b *batch) appCatalogStore() *appsstore.Store {
+	if b.appCatalog == nil {
+		b.appCatalog = appsstore.New(b.docs, b.redis, clock.System{})
+	}
+	return b.appCatalog
 }

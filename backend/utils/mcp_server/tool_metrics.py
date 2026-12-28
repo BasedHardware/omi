@@ -126,6 +126,20 @@ MCP_TOOL_TRUNCATED_TOTAL: Counter = _registered(
         ['tool'],
     ),
 )
+MCP_CONVERSATION_RESULTS: Counter = _registered(
+    'omi_mcp_get_conversations_results_total',
+    Counter,
+    ['partial'],
+    lambda: Counter(
+        'omi_mcp_get_conversations_results',
+        'Successful get_conversations responses by whether verification omitted any cards',
+        ['partial'],
+    ),
+)
+# A first partial response must be visible even if that process never returns another one.
+for _partial in ('true', 'false'):
+    MCP_CONVERSATION_RESULTS.labels(_partial)
+
 MCP_MEMORY_WINDOW_END_TOTAL: Counter = _registered(
     'omi_mcp_memory_window_end_total',
     Counter,
@@ -167,6 +181,8 @@ def record_tool_result(tool_name: Any, result: Mapping[str, Any], payload: Mappi
     """Size and truncation of a successful result, from the text content already serialized."""
     try:
         tool = mcp_tool_enum(tool_name)
+        if tool == 'get_conversations':
+            MCP_CONVERSATION_RESULTS.labels('true' if result.get('partial') is True else 'false').inc()
         content = payload.get('content') or []
         text = content[0].get('text') if content and isinstance(content[0], Mapping) else None
         if isinstance(text, str):

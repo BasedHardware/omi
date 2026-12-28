@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Il tuo audio è salvato su questo telefono.",
     "unableToDetermineFirmwareVersion": "Impossibile determinare la versione attuale del firmware",
     "applyCodeToCurrentPlan": "Applica al piano attuale",
+    "monthlyProCodeOnly": "Questo codice è per il piano mensile di Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Codice applicato al tuo piano attuale.} refused{Impossibile applicare questo codice. Controlla il codice e il piano richiesto.} conflict{Codice già utilizzato o il tuo piano ha già uno sconto.} rateLimited{Troppi tentativi. Attendi e riprova più tardi.} other{Impossibile applicare il codice. Riprova.}}",
     "promoCode": "Codice promozionale",
     "enterPromoCode": "Inserisci il codice promozionale",
@@ -4788,6 +4789,7 @@
     "homeTakingLonger": "Richiede più tempo del solito",
     "homeFinishingOpensWhenReady": "Si aprirà appena sarà pronta",
     "activityOnThisPhone": "Su questo telefono",
+    "activityUnlinkedRecordings": "{count, plural, one{Non siamo riusciti a stabilire con quale account è stata fatta {count} registrazione su questo telefono. Rimane sul telefono.} few{Non siamo riusciti a stabilire con quale account sono state fatte {count} registrazioni su questo telefono. Rimangono sul telefono.} many{Non siamo riusciti a stabilire con quale account sono state fatte {count} registrazioni su questo telefono. Rimangono sul telefono.} other{Non siamo riusciti a stabilire con quale account sono state fatte {count} registrazioni su questo telefono. Rimangono sul telefono.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 registrazione, conservata solo su questo telefono} other{{count} registrazioni, conservate solo su questo telefono}}",
     "activityTranscribeAll": "Trascrivi tutto",
     "homeRowCouldNotFinish": "Impossibile completare «{title}»",
@@ -5491,5 +5493,9 @@
     "pendantButtonTestStatus": "Il webhook ha restituito {code}",
     "pendantButtonTestRateLimited": "Troppi test. Attendi un minuto e riprova.",
     "pendantButtonTestFailed": "Impossibile inviare il test. Riprova.",
-    "updatePaymentMethod": "Aggiorna metodo di pagamento"
+    "updatePaymentMethod": "Aggiorna metodo di pagamento",
+    "storageDeleteAllUnconfirmedNote": "L'audio senza un backup confermato ({duration}) potrebbe andare perso per sempre.",
+    "exportIncomplete": "Omi non è riuscito a includere tutti i tuoi dati. Nessun file è stato condiviso.",
+    "exportSaveFailed": "Impossibile salvare l'esportazione su questo dispositivo. Controlla lo spazio disponibile e riprova.",
+    "syncInvalidFile": "Omi non è riuscito a caricare un file in questo formato. Contatta l'assistenza per ricevere aiuto."
 }
