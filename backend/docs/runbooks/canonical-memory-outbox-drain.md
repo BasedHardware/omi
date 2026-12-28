@@ -38,8 +38,13 @@ required shared-budget clearance before running.
 
 The only control is the server-only Firestore document
 `memory_outbox_drain/backlog`. Restrict writes to operators and this job.
-Initialize it once with boolean `enabled=false`. Never replace it or clear
-counters. Verify the prices below against the provisioned region and contract
+From `backend/`, create it only if missing. This command fails safely if it exists.
+
+```sh
+python -c 'from database._client import get_data_plane_firestore_client as client; client().document("memory_outbox_drain/backlog").create({"enabled": False})'
+```
+
+Never replace the document or clear counters. Verify the prices below against the provisioned region and contract
 before enabling. Require fixed capacity, no incremental compute, network
 or storage charges, and no separately billable retries. Otherwise hold.
 
@@ -58,6 +63,8 @@ export CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED=1
 python -m jobs.memory_delivery --preflight
 python -m jobs.memory_delivery --first 10000
 ```
+
+Use preflight’s waiting memory row count to estimate delivery cost. On 2026-12-28, 2,199,845 memory rows and 2,197,876 vector rows were waiting.
 
 Preflight is read-only. It counts each known status and event type including
 dead letters. Each count stops at 5,000,001 and that value means at least.
@@ -106,6 +113,7 @@ Disable subsequent invocations in the shell with
 export CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED=0
 ```
 
+Never relaunch while an earlier process may still be running.
 An environment change does not affect an existing process. After an
 interruption, wait five minutes and invoke the same delivery command with
 both switches off. It releases its own expired lease before refusing work
