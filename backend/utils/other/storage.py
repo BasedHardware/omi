@@ -75,7 +75,7 @@ from database.redis_db import (
     delete_cached_signed_url,
 )
 from database.legal_holds import delegated_audio_prefixes, external_write_fence, destructive_operation_gate
-from database import audio_purge, legal_holds, live_privacy_lease
+from database import audio_purge, kept_originals, legal_holds, live_privacy_lease
 from utils.other import audio_packs
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, delete_owner_bucket_prefix
 from utils import encryption
@@ -1368,6 +1368,7 @@ def delete_conversation_audio_files(
     merged_into: str | None = None,
     keep_shared_originals: bool = False,
     owner_delete: bool = False,
+    source_of: str | None = None,
 ) -> None:
     """Purge canonical and derived conversation objects, including old generations."""
     if os.getenv('BUCKET_CANONICAL_AUDIO') and merged_into:
@@ -1380,6 +1381,7 @@ def delete_conversation_audio_files(
     unverified = 0
     for bucket_name in filter(None, bucket_names):
         bucket = _get_storage_client().bucket(bucket_name)
+        real_gcs = uses_real_gcs_bucket(bucket)
         for prefix in ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox'):
             try:
                 _delete_owner_bucket_prefix(bucket, f'{prefix}/{uid}/{conversation_id}/')
@@ -1391,17 +1393,12 @@ def delete_conversation_audio_files(
             delete_owner_bucket_prefix(
                 bucket,
                 f'record-wal/{uid}/{conversation_id}/',
-                real_gcs=uses_real_gcs_bucket(bucket),
+                real_gcs=real_gcs,
                 tolerate_object_races=False,
             )
         if bucket_name == private_cloud_sync_bucket:
-            audio_purge.delete_linked_originals(
-                bucket,
-                uid,
-                conversation_id,
-                real_gcs=uses_real_gcs_bucket(bucket),
-                keep_shared=keep_shared_originals,
-                owner_delete=owner_delete,
+            kept_originals.handle_originals(
+                bucket, uid, conversation_id, merged_into, keep_shared_originals, owner_delete, source_of, real_gcs
             )
         invalidate_pack_index(bucket, uid, conversation_id)
     if blocked:

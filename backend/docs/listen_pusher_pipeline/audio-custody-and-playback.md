@@ -69,7 +69,7 @@ flushes an older projection, keeping its archived bytes. Raw capacity/upload fai
 opt-in pusher opcode 203) are audio receipts. On opted-in mono Listen sockets, `capture_committed.audio_custody` can carry the matching
 subset of a committed manifest's frames, with the original and manifest pins; `audio_custody.recording_session_id`, when available, names
 the recording bound to the pack's conversation. A bare transcript range releases no audio.
-`AUDIO_DURABLE_OUTBOX_ENABLED=false` is the emergency legacy rollback.
+`AUDIO_DURABLE_OUTBOX_ENABLED=false` is not an approved rollback. See `../runbooks/audio-durable-outbox.md`.
 
 `AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED` defaults to `true`; only literal `true` enables lossless FLAC for new mono PCM16 custody writes, and
 other values retain PCM. Both keep the same decoded samples and frame positions; media hashes pin stored plaintext, while `pcm_sha256` pins
@@ -315,6 +315,9 @@ nothing about persistence or playback.
 The pod leases eight sessions for 15 minutes, starts none after ten minutes or SIGTERM, and drains active saves.
 Sessions of one owner run serially within a pod. Across pods the existing create-only writes, generation checks,
 privacy fences and transactional publication still apply. No name, policy or deletion decision is shared across writes.
+
+`GO_BATCH_AUDIO_SAVER_STOP_SAVES` caps new files; `GO_BATCH_AUDIO_SAVER_CHECK_SHARE` samples read-backs. A failed
+check leaves the piece owed and off the playback list. See the [first run](../runbooks/batch-runtime-ramp.md#standalone-saver-deployment).
 
 The signed empty-owner POST to `/internal/batch/session-audio-claim` accepts either `{"limit":8}` for leases
 or `{"reserve":true}` for one fleet credit. A version 1 reply with positive `grant_seconds` grants one

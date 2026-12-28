@@ -54,7 +54,9 @@ def test_old_chunks_ignore_different_current_live_stamps_and_merge(monkeypatch):
 def test_late_listen_batches_use_real_temporal_assignment_and_retry_enrichment(monkeypatch):
     store = StrictFirestore()
     marks = []
-    monkeypatch.setattr(late_audio.lifecycle, 'ingest_sync_conversation', lambda uid, incoming: intake(store, incoming))
+    monkeypatch.setattr(
+        late_audio.lifecycle, 'ingest_sync_conversation', lambda uid, incoming, **kw: intake(store, incoming)
+    )
     monkeypatch.setattr(late_audio.outbox, 'mark', lambda *a, **k: marks.append((a, k)))
     row = {
         'id': 'live-generation',
@@ -113,7 +115,9 @@ def test_listen_persistence_uses_late_intake_before_live_writes(monkeypatch, tra
         'get_conversation',
         lambda uid, cid, **kw: dict(store.rows[('users', uid, 'conversations', cid)]),
     )
-    monkeypatch.setattr(late_audio.lifecycle, 'ingest_sync_conversation', lambda uid, incoming: intake(store, incoming))
+    monkeypatch.setattr(
+        late_audio.lifecycle, 'ingest_sync_conversation', lambda uid, incoming, **kw: intake(store, incoming)
+    )
     monkeypatch.setattr(late_audio.outbox, 'mark', lambda *a, **kw: None)
     processor = TranscriptProcessor.__new__(TranscriptProcessor)
 
@@ -222,7 +226,9 @@ def test_stale_capture_origin_cannot_bind_old_wal_to_new_live_speech():
 
 def test_late_words_become_one_line_across_batches_and_a_retry_adds_nothing(monkeypatch):
     store = StrictFirestore()
-    monkeypatch.setattr(late_audio.lifecycle, 'ingest_sync_conversation', lambda uid, incoming: intake(store, incoming))
+    monkeypatch.setattr(
+        late_audio.lifecycle, 'ingest_sync_conversation', lambda uid, incoming, **kw: intake(store, incoming)
+    )
     monkeypatch.setattr(late_audio.outbox, 'mark', lambda *a, **k: None)
     row = {
         'id': 'live',
@@ -266,7 +272,7 @@ def test_late_transcript_user_managed_anchor_is_terminal_not_retried(monkeypatch
     )
     from utils.sync.assignment_errors import SyncAssignmentSuperseded
 
-    def guarded(uid, incoming):
+    def guarded(uid, incoming, **kw):
         raise SyncAssignmentSuperseded('sync anchor is user managed')
 
     monkeypatch.setattr(late_audio.lifecycle, 'ingest_sync_conversation', guarded)
