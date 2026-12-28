@@ -363,7 +363,7 @@ async def test_only_the_lifecycle_split_is_timed(monkeypatch, poll):
 
     async def slow(fn, *args, **kwargs):
         if fn is lifecycle.create_in_progress_conversation:
-            await asyncio.sleep(2.3)
+            await asyncio.sleep(3.3)
         return await call(fn, *args, **kwargs)
 
     controller.host.persistence.call = slow
@@ -373,3 +373,180 @@ async def test_only_the_lifecycle_split_is_timed(monkeypatch, poll):
         await controller.rollover_unwritable_conversation(v3_recording=True)
     await finish_cleanup()
     assert (controller.host.state.current_conversation_id == current) is poll
+
+
+async def test_split_overlaps_independent_reads_before_slow_create(monkeypatch):
+    controller, current, sealed, _, written, harness = await timeout_split(monkeypatch)
+    controller._batch_producer_tokens[current] = 'holder'
+    host = controller.host
+    host.receiver = SimpleNamespace(speaker_provider_epoch=SimpleNamespace(current_scope='scope'))
+    harness.meetings = [dict(id='meeting', calendar_event_id='event', start_time=harness.now, duration_minutes=5)]
+    call = host.persistence.call
+    started = set()
+    ready = asyncio.Event()
+
+    async def slow(fn, *args, **kwargs):
+        if fn in (
+            lifecycle.open_live_recording_session,
+            listen.calendar_db.get_meetings_in_time_range,
+            listen.recording_carry,
+        ):
+            started.add(fn)
+            if len(started) == 3:
+                ready.set()
+            await asyncio.wait_for(ready.wait(), 1)
+            await asyncio.sleep(0.2)
+            if fn is listen.recording_carry:
+                return {'generation': 1, 'speakers': {}}
+        if fn is lifecycle.create_in_progress_conversation:
+            await asyncio.sleep(2.2)
+        return await call(fn, *args, **kwargs)
+
+    host.persistence.call = slow
+    await controller._rotate_recording(current)
+    assert sealed == [current] and host.state.current_conversation_id == written[0]['id']
+    assert written[0]['external_data']['calendar_meeting_context']['calendar_event_id'] == 'event'
+    assert written[0]['manual_speaker_assignments']['generation'] == 1
+
+
+@pytest.mark.parametrize('arrived', ['nothing', 'audio', 'adoption', 'retry', 'new_token', 'same_id'])
+async def test_losing_split_retires_only_its_unused_successor(monkeypatch, arrived):
+    delete = lifecycle.delete_empty_recording_conversation
+    controller, current, sealed, _, written, harness = await timeout_split(monkeypatch)
+    real_delete(monkeypatch, delete)
+    monkeypatch.setattr(recording_sessions, 'stop_quiet_check_for_conversation', lambda *a, **kw: None)
+    monkeypatch.setenv('LISTEN_BATCH_RECONNECT_ENABLED', 'true')
+    monkeypatch.setenv('LISTEN_QUIET_FINALIZATION_ENABLED', 'true')
+    host = controller.host
+    db = harness.store
+    root = db.rows[('users', 'u', 'recording_sessions', 'original')]
+    winner = dict(conversation_id='winner', recording_session_id='winner-session')
+    root['live_continuation'] = winner.copy()
+    harness.pointer = 'winner'
+    winner_key = ('users', 'u', 'conversations', 'winner')
+    original = harness.row('winner')
+    db.rows[winner_key] = deepcopy(original)
+    call = host.persistence.call
+    attempts = []
+
+    async def persist(fn, *args, **kwargs):
+        if fn is listen.supersede_live_continuation:
+            attempts.append(kwargs['proposed'])
+            if arrived == 'retry' and len(attempts) == 1:
+                raise TimeoutError
+            cid = kwargs['proposed']['conversation_id']
+            row = db.rows[('users', 'u', 'conversations', cid)]
+            if arrived == 'same_id':
+                winner['conversation_id'] = cid
+                root['live_continuation'] = winner.copy()
+                return 'other_owner'
+            if arrived == 'new_token':
+                row[listen_reconnect.FIELD]['token'] = 'winner'
+                row['server_batch_audio_closed'] = True
+            if arrived == 'audio':
+                assert server_batch_audio.note_server_batch_audio_received(
+                    'u', cid, producer_token=controller.batch_producer_token(cid), firestore_client=db
+                )
+            if arrived == 'adoption':
+                row['external_data']['recording_session_id'] = 'adopted'
+        if fn in (server_batch_audio.close_server_batch_audio, delete):
+            if fn is delete:
+                assert kwargs['creator_only'] is True
+            return fn(*args, **kwargs, firestore_client=db)
+        return await call(fn, *args, **kwargs)
+
+    host.persistence.call = persist
+    await controller.lifecycle_loop()
+    await finish_cleanup()
+    assert not host.state.active and host.state.close_code == 1013
+    assert host.state.current_conversation_id == current and not sealed
+    assert host.wait.await_count == 1
+    assert len(written) == 1 and len(attempts) == (2 if arrived == 'retry' else 1)
+    assert root['live_continuation'] == winner and harness.pointer == 'winner'
+    assert db.rows[winner_key] == original
+    key = ('users', 'u', 'conversations', written[0]['id'])
+    if arrived == 'new_token':
+        assert db.rows[key][listen_reconnect.FIELD]['token'] == 'winner'
+    elif arrived in ('audio', 'adoption', 'same_id'):
+        assert not db.rows[key].get('server_batch_audio_closed')
+    else:
+        assert key not in db.rows
+
+
+@pytest.mark.parametrize(
+    'stage',
+    [
+        'binding',
+        'calendar',
+        'ingest',
+        'donor',
+        'carry',
+        'claim',
+        'arm',
+        'pointer',
+        'retry',
+        'readback',
+        'uncertain',
+        'close',
+    ],
+)
+async def test_cancel_split_during_admission_or_publication(monkeypatch, stage):
+    controller, current, _, _, written, harness = await timeout_split(monkeypatch)
+    controller._batch_producer_tokens[current] = 'holder'
+    host = controller.host
+    host.receiver = SimpleNamespace(speaker_provider_epoch=SimpleNamespace(current_scope='scope'))
+    blocked, release = asyncio.Event(), asyncio.Event()
+    call = host.persistence.call
+
+    harness.meetings = [dict(id='meeting', calendar_event_id='event', start_time=harness.now, duration_minutes=5)]
+    writes = 0
+
+    async def pause(name):
+        if name == stage:
+            blocked.set()
+            await release.wait()
+
+    async def persist(fn, *args, **kwargs):
+        nonlocal writes
+        if fn is lifecycle.open_live_recording_session:
+            await pause('binding')
+        if fn is listen.ingest_context:
+            await pause('ingest')
+            return
+        if fn is listen.calendar_db.get_meetings_in_time_range:
+            await pause('calendar')
+        if fn is conversations.get_conversation:
+            await pause('donor')
+        if fn is listen.recording_carry:
+            await pause('carry')
+            return {}
+        if fn is listen.supersede_live_continuation:
+            writes += 1
+            if stage == 'uncertain' or (stage == 'retry' and writes == 1):
+                raise TimeoutError
+            await pause('pointer' if writes == 1 else 'retry')
+            return 'other_owner'
+        if fn is listen.read_live_continuation_pointer:
+            await pause('uncertain' if writes == 2 else 'readback')
+        if fn is server_batch_audio.close_server_batch_audio:
+            await pause('close')
+        return await call(fn, *args, **kwargs)
+
+    async def claim_successor(*args):
+        await pause('claim')
+        return True
+
+    host.persistence.call = persist
+    controller._claim_batch_producer = claim_successor
+    controller._persist_policy_and_arm_quiet_check = lambda cid: pause('arm')
+    task = asyncio.create_task(controller._rotate_recording(current))
+    try:
+        await asyncio.wait_for(blocked.wait(), 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        release.set()
+        await finish_cleanup()
+    assert host.state.current_conversation_id == current
+    assert harness.deleted == ([] if stage in ('pointer', 'retry', 'uncertain') else [row['id'] for row in written])

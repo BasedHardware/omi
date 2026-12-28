@@ -70,6 +70,7 @@ from utils.conversations.lifecycle_clocks import speech_clock, utc
 from utils.stt.speech_clock import quiet_since, rotation_due
 from routers.listen.generation_cleanup import GenerationCleanup, discard, generation_cleanup
 from utils.observability.recording_rotation import record_rotation
+from utils.recording_speakers import recording_carry
 from utils.conversations.v3 import policy as v3_policy
 from config.conversations_v3 import recording_rotation_enabled, rotation_seconds
 from utils.boundary_evidence.boundaries import ingest_context
@@ -891,6 +892,28 @@ class LiveConversationController:
                 raise WebSocketException(code=1013, reason='Recording unavailable; reconnect')
             raise RuntimeError('Recording generation attempt limit reached')
 
+    async def _speaker_carry(self, carry_from: tuple[str, str] | None) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        if not carry_from:
+            return {}, None
+        uid = self.host.request.uid
+        cid, scope = carry_from
+        try:
+            previous = await self.host.persistence.call(
+                conversations_db.get_conversation, uid, cid, read_site=FirestoreReadSite.LISTEN_CLIENT_ID_PROBE
+            )
+        except Exception as error:
+            logger.warning('Speaker carry lookup failed type=%s', type(error).__name__)
+            return {}, None
+        if (
+            not previous
+            or previous.get('deleted')
+            or previous.get('discarded')
+            or previous.get('is_locked')
+            or self._active_speaker_scope() != scope
+        ):
+            return {}, None
+        return await self.host.persistence.call(recording_carry, uid, previous, scope), previous
+
     async def _try_generation(
         self, previous_id: str | None, cleanup: GenerationCleanup, *, rollover: bool, supersede: str | None
     ) -> bool | None:
@@ -919,12 +942,19 @@ class LiveConversationController:
             source = ConversationSource.omi
         use_client_conversation_id = bool(self.host.client_conversation_id) and not rollover
         proposed_id = self.host.client_conversation_id if use_client_conversation_id else str(uuid.uuid4())
-        binding = await self.host.persistence.call(
-            lifecycle_service.open_live_recording_session,
-            request.uid,
-            self.host.recording_session_id,
-            proposed_id,
+        opening = self.host.persistence.call(
+            lifecycle_service.open_live_recording_session, request.uid, self.host.recording_session_id, proposed_id
         )
+        meeting_task = carry_task = None
+        if cleanup.deadline.when() is not None:
+            # These lookups use the previous recording and the socket, never the new binding.
+            # Join them inside the same deadline, including cancellation and binding refusal.
+            async with asyncio.TaskGroup() as group:
+                meeting_task = group.create_task(self._active_calendar_meeting())
+                carry_task = group.create_task(self._speaker_carry(carry_from))
+                binding = await opening
+        else:
+            binding = await opening
         if binding['requires_rollover']:
             raise _RetryGeneration
         conversation_id = binding['conversation_id']
@@ -1026,7 +1056,7 @@ class LiveConversationController:
             # decision; request.source and request.onboarding_mode are client
             # input and are intentionally not used as provenance.
             external_data['onboarding_session_id'] = onboarding_session_id
-        meeting = await self._active_calendar_meeting()
+        meeting = meeting_task.result() if meeting_task else await self._active_calendar_meeting()
         if meeting and meeting.get('calendar_event_id') and meeting['calendar_event_id'] != 'screen-activity':
             external_data['calendar_meeting_context'] = {
                 key: meeting[key]
@@ -1055,30 +1085,9 @@ class LiveConversationController:
             external_data=external_data,
             geolocation=request.geolocation,
         )
-        carry = {}
-        automatic_donor = None
-        if carry_from:
-            try:
-                previous = await self.host.persistence.call(
-                    conversations_db.get_conversation,
-                    request.uid,
-                    carry_from[0],
-                    read_site=FirestoreReadSite.LISTEN_CLIENT_ID_PROBE,
-                )
-            except Exception as error:
-                logger.warning('Speaker carry lookup failed type=%s', type(error).__name__)
-                previous = None
-            if (
-                previous
-                and not previous.get('deleted')
-                and not previous.get('discarded')
-                and not previous.get('is_locked')
-                and self._active_speaker_scope() == carry_from[1]
-            ):
-                from utils.recording_speakers import recording_carry
-
-                carry = await self.host.persistence.call(recording_carry, request.uid, previous, carry_from[1])
-                automatic_donor = previous
+        carry, automatic_donor = carry_task.result() if carry_task else await self._speaker_carry(carry_from)
+        if carry_from and self._active_speaker_scope() != carry_from[1]:
+            carry, automatic_donor = {}, None
         # The modeled field's None default is omitted, never stamped:
         # persist is merge=True, so a dumped None would become an
         # explicit Firestore key on every fresh recording.
@@ -1118,9 +1127,14 @@ class LiveConversationController:
             return
         if not server_batch_capture_compatible(self.host, self.host.batch_record_capture or {}):
             raise _RetryGeneration
-        cleanup.accept(conversation_id)
-        if supersede and fresh and created and self._rotation_task is asyncio.current_task():
-            self._rotation_successor = conversation_id
+        pointer_required = bool(supersede and self.host.client_conversation_id and not self.host.is_multi_channel)
+        if pointer_required:
+            # Admission ends the time limit. The create remains ours until publication.
+            cleanup.deadline.reschedule(None)
+        else:
+            cleanup.accept(conversation_id)
+            if supersede and fresh and created and self._rotation_task is asyncio.current_task():
+                self._rotation_successor = conversation_id
         if rollover and not supersede:
             proposed = {'conversation_id': conversation_id, 'recording_session_id': self.host.recording_session_id}
             adopted = await self._continuation(proposed)
@@ -1132,7 +1146,6 @@ class LiveConversationController:
                     if fresh and created:
                         await discard(self, conversation_id, proposed['recording_session_id'], wait=False)
                     return
-        pointer_required = bool(supersede and self.host.client_conversation_id and not self.host.is_multi_channel)
         if not pointer_required:
             await self.host.persistence.call(redis_db.set_in_progress_conversation_id, request.uid, conversation_id)
         if source == ConversationSource.desktop and meeting:
@@ -1148,31 +1161,10 @@ class LiveConversationController:
             }
             own_ids = list(self.host.recording_session_ids_by_conversation)[-16:]
             self._rotation_pointer_attempted = True
-            confirmed = False
-            known_not_moved = False
-            write_failed = False
-            try:
-                moved = await self.host.persistence.call(
-                    supersede_live_continuation,
-                    request.uid,
-                    self.host.client_conversation_id,
-                    previous_id=supersede,
-                    proposed=proposed,
-                    own_ids=own_ids,
-                )
-                confirmed = moved == 'moved'
-                known_not_moved = not confirmed
-                if moved == 'other_owner':
-                    record_rotation('other_owner')
-                    logger.warning('event=v3_recording_rotation continuation=other_owner')
-            except Exception as error:
-                write_failed = True
-                record_rotation('pointer_failed')
-                logger.warning('event=v3_recording_rotation continuation=pointer_failed type=%s', type(error).__name__)
-                # The transaction is idempotent for this socket's successor, so retry once
-                # before treating a transport error as an unresolved pointer move.
+
+            async def move():
                 try:
-                    moved = await self.host.persistence.call(
+                    return await self.host.persistence.call(
                         supersede_live_continuation,
                         request.uid,
                         self.host.client_conversation_id,
@@ -1180,14 +1172,34 @@ class LiveConversationController:
                         proposed=proposed,
                         own_ids=own_ids,
                     )
-                    confirmed = moved == 'moved'
-                    known_not_moved = not confirmed
+                except asyncio.CancelledError:
+                    # The transaction can still commit after the socket leaves.
+                    cleanup.accept(conversation_id)
+                    raise
+
+            moved = None
+            write_failed = False
+            try:
+                moved = await move()
+            except Exception as error:
+                write_failed = True
+                record_rotation('pointer_failed')
+                logger.warning('event=v3_recording_rotation continuation=pointer_failed type=%s', type(error).__name__)
+                # The transaction is idempotent for this socket's successor, so retry once
+                # before treating a transport error as an unresolved pointer move.
+                try:
+                    moved = await move()
                 except Exception as retry_error:
                     logger.warning(
                         'event=v3_recording_rotation continuation=pointer_retry_failed type=%s',
                         type(retry_error).__name__,
                     )
 
+            if moved == 'other_owner':
+                record_rotation('other_owner')
+                logger.warning('event=v3_recording_rotation continuation=other_owner')
+            confirmed = moved == 'moved'
+            known_not_moved = False
             if not confirmed:
                 # Read only the origin pointer: admission can adopt a proposed continuation and
                 # would overwrite a competing generation after an explicit other_owner result.
@@ -1198,15 +1210,19 @@ class LiveConversationController:
                         self.host.client_conversation_id,
                     )
                     confirmed = persisted == proposed
-                    known_not_moved = not confirmed
+                    known_not_moved = not persisted or persisted['conversation_id'] != conversation_id
+                except asyncio.CancelledError:
+                    if write_failed:
+                        cleanup.accept(conversation_id)
+                    raise
                 except Exception as read_error:
-                    known_not_moved = False
-                    self._rotation_pointer_uncertain = True
                     logger.warning(
                         'event=v3_recording_rotation continuation=pointer_readback_failed type=%s',
                         type(read_error).__name__,
                     )
 
+            if not known_not_moved:
+                cleanup.accept(conversation_id)
             if not confirmed:
                 self.host.recording_session_id = previous_recording_session_id
                 self.host.batch_record_capture = previous_batch_record_capture
@@ -1217,6 +1233,10 @@ class LiveConversationController:
                         'event=v3_recording_rotation continuation=not_confirmed outcome=%s',
                         'not_moved' if known_not_moved else 'unknown',
                     )
+                if moved == 'other_owner' and self._rotation_bounded and self._rotation_task is asyncio.current_task():
+                    # Match a fenced producer. An unwritable-row rollover can still adopt the winner.
+                    self.host.state.close_code = 1013
+                    self.host.state.active = False
                 return False if known_not_moved else None
             self._rotation_pointer_confirmed = True
         elif supersede:
@@ -1599,7 +1619,8 @@ class LiveConversationController:
                 if hasattr(self.host, 'recording_session_ids_by_conversation'):
                     current.clear()
                     current.update(bindings)
-                if strays:
+                # A pointer split only publishes to Redis after the move. Never overwrite its winner.
+                if strays and not self._rotation_pointer_attempted:
                     await self._clear_failed_successor(
                         previous_id,
                         {cid: sid for cid, sid in strays.items() if cid == self._rotation_successor},
