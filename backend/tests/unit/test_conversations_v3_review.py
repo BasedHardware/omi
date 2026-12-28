@@ -617,6 +617,7 @@ def test_backlog_over_128_advances_pages_and_extends_prior_window(monkeypatch):
 @pytest.mark.asyncio
 async def test_sweeper_filters_age_in_query_and_cursors_past_1000(monkeypatch):
     monkeypatch.setattr(service.recovery_sweep, 'STALE_OWNER_LIMIT', 1100)
+    monkeypatch.setattr(service.recovery_sweep, 'STALE_ROWS', 2048)
     since = datetime.now(timezone.utc) - timedelta(days=2)
     rows = {
         '/users/young/conversations/' + str(i): source(str(i), v3_pending_since=datetime.now(timezone.utc))
@@ -635,7 +636,7 @@ async def test_sweeper_filters_age_in_query_and_cursors_past_1000(monkeypatch):
     assert await service.sweep() == 1001
     assert 'young' not in enqueued
     pending = [call for call in client.calls if call[1] and any(f[0] == 'v3_pending_since' for f in call[0])]
-    assert len(pending) == 3 and pending[2][2] is not None
+    assert len(pending) == 4 and pending[3][2] is not None
 
 
 @pytest.mark.parametrize('surface', ['mcp_list', 'developer_list', 'mcp_by_id', 'entity_page'])
@@ -1072,9 +1073,14 @@ async def test_missing_transcript_blob_is_unreadable_and_settles_without_a_windo
 @pytest.mark.asyncio
 async def test_processing_and_purge_sweeps_cursor_past_errors_and_1000_rows(monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
+    monkeypatch.setattr(service.recovery_sweep, 'OWNER_LIMIT', 1100)
+    monkeypatch.setattr(service.recovery_sweep, 'PROCESSING_ROWS', 1100)
     rows = {}
     for i in range(1001):
-        rows[f'/users/u{i:04}/conversations/process'] = {'v3_process_pending': True}
+        rows[f'/users/u{i:04}/conversations/process'] = {
+            'v3_process_pending': True,
+            'finished_at': datetime.now(timezone.utc),
+        }
         rows[f'/users/u{i:04}/conversations/purge'] = {'v3_audio_purge_pending': True}
     client = MemoryQuery(rows)
 
@@ -1099,7 +1105,7 @@ async def test_processing_and_purge_sweeps_cursor_past_errors_and_1000_rows(monk
     assert retries[0][2]['v3_audio_purge_attempts'] == 1
     for field in ['v3_process_pending', 'v3_audio_purge_pending']:
         pages = [c for c in client.calls if any(f[0] == field for f in c[0])]
-        assert len(pages) == 2 and pages[1][2] is not None
+        assert len(pages) == (32 if field == 'v3_process_pending' else 2) and pages[1][2] is not None
 
 
 def _rotation_rows(successor, rotated=True):

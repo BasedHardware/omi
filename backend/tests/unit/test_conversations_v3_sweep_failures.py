@@ -26,6 +26,7 @@ class Scans:
         self.broken = set()
         self.stale_pages = 0
         self.stale_reads = 0
+        self.processing_reads = 0
         self.counts = []
 
     def document(self, path):
@@ -34,7 +35,11 @@ class Scans:
     def add(self, field, uid, cid, **row):
         path = f'users/{uid}/conversations/{cid}'
         stored = {field: True, 'v3_pending_since': STALE, **row}
-        self.rows[field].append(SimpleNamespace(reference=SimpleNamespace(path=path), to_dict=lambda: dict(stored)))
+        if field == 'v3_process_pending':
+            stored.setdefault('finished_at', STALE)
+        doc = SimpleNamespace(exists=True, to_dict=lambda: dict(stored))
+        doc.reference = SimpleNamespace(path=path, get=lambda **_: doc)
+        self.rows[field].append(doc)
 
     def collection_group(self, _name):
         return Scan(self)
@@ -99,6 +104,12 @@ class Scan:
                 since, ref = self.after
                 rows = [r for r in rows if (r.to_dict()['v3_pending_since'], r.reference.path) > (since, ref.path)]
             self.scans.stale_reads += len(rows[: self.cap])
+        if self.field == 'v3_process_pending':
+            assert 'transcript_segments' not in self.fields
+            rows = sorted(rows, key=lambda doc: doc.reference.path)
+            if self.after:
+                rows = [r for r in rows if r.reference.path > self.after[-1].path]
+            self.scans.processing_reads += len(rows[: self.cap])
         return rows[: self.cap]
 
 
@@ -428,6 +439,7 @@ async def test_defer_between_wakes_resumes_tied_timestamps_and_wraps(sweep, monk
 
 @pytest.mark.asyncio
 async def test_stale_pages_wake_once_and_hold_only_quarantined_rows(sweep, monkeypatch):
+    monkeypatch.setattr(recovery_sweep, 'STALE_ROWS', 2048)
     monkeypatch.setattr(recovery_sweep, 'RECENT_OWNER_LIMIT', 1100)
     monkeypatch.setattr(recovery_sweep, 'STALE_OWNER_LIMIT', 1200)
     held = Mock(side_effect=lambda uid: {'held'} if uid == 'a' else set())
@@ -439,7 +451,7 @@ async def test_stale_pages_wake_once_and_hold_only_quarantined_rows(sweep, monke
     sweep.scans.add('v3_pending', 'a', 'r', v3_pending_since=STALE + timedelta(seconds=1))
     sweep.scans.add('v3_pending', 'b', 'r', v3_pending_since=STALE + timedelta(seconds=1))
     assert (await post_sweep()).json()['enqueued'] == 2
-    assert sweep.scans.stale_pages == 3  # Two recent pages and the older window.
+    assert sweep.scans.stale_pages == 4  # Probe, two recent pages and the older window.
     assert sweep.attempts == ['b', 'a']
     assert held.call_count == 2
 
@@ -456,6 +468,7 @@ async def test_stalled_planned_backfill_cannot_run_out_the_scheduler_deadline(sw
 @pytest.mark.asyncio
 async def test_slow_last_wake_of_page_defers_before_starting_another_scan(sweep, monkeypatch):
     # Isolate the deadline from the per-run wake cap.
+    monkeypatch.setattr(recovery_sweep, 'STALE_ROWS', 2048)
     monkeypatch.setattr(recovery_sweep, 'RECENT_OWNER_LIMIT', 1100)
     monkeypatch.setattr(recovery_sweep, 'STALE_OWNER_LIMIT', 1200)
     for i in range(1001):
@@ -471,10 +484,10 @@ async def test_slow_last_wake_of_page_defers_before_starting_another_scan(sweep,
 
     monkeypatch.setattr(service, 'enqueue', slow_wake)
     assert (await post_sweep()).json()['enqueued'] == 1000
-    assert sweep.scans.stale_pages == 1
+    assert sweep.scans.stale_pages == 2
     assert (await post_sweep()).json()['enqueued'] == 1
     assert sweep.woken[-1] == 'u1000'
-    assert sweep.scans.stale_pages == 3  # Two recent pages and the older window.
+    assert sweep.scans.stale_pages == 5  # Two probes, two recent pages and the older window.
 
 
 @pytest.mark.asyncio
@@ -527,8 +540,8 @@ async def test_old_pile_is_only_counted_and_each_boundary_belongs_to_one_window(
     with caplog.at_level('INFO'):
         assert await scan(sweep) == 0
     assert sweep.attempts == ['priority', 'middle', 'due', 'week', 'older']
-    assert sweep.scans.stale_pages == 2
-    assert sweep.scans.stale_reads == 6
+    assert sweep.scans.stale_pages == 3
+    assert sweep.scans.stale_reads == recovery_sweep.PROBE_ROWS + 6
     assert sweep.scans.counts == [[('<', oldest)]]
     assert metrics.SWEEP_OUTSIDE_WINDOW._value.get() == 1001
     assert caplog.messages.count('event=v3_sweep phase=stale_owners outside_window=1001') == 1
@@ -544,7 +557,7 @@ async def test_new_owners_always_go_first_and_unused_capacity_resumes_the_older_
         sweep.scans.add('v3_pending', uid, 'r', v3_pending_since=NOW - timedelta(hours=1))
     assert await scan(sweep) == 0
     assert sweep.attempts == ['a', 'b', 'c', *older[: limit - 3]]
-    assert sweep.scans.stale_reads == limit
+    assert sweep.scans.stale_reads == recovery_sweep.PROBE_ROWS + limit
     assert set(sweep.cache) == {recovery_sweep.STALE_CURSOR_KEY}
 
     # All previous markers still exist. A new arrival is eligible on the next tick, but a
@@ -612,7 +625,7 @@ async def test_time_stop_advances_past_a_held_row_and_does_not_start_another_win
     sweep.scans.add('v3_pending', 'older', 'r', v3_pending_since=NOW - timedelta(days=1))
     await scan(sweep)
     assert not sweep.attempts and sweep.scans.stale_pages == 1
-    assert len(sweep.scans.counts) == 1
+    assert not sweep.scans.counts
     await scan(sweep)
     assert sweep.attempts == ['b', 'older']
 
@@ -626,4 +639,92 @@ async def test_failure_limit_spans_both_windows_and_counts_once(sweep):
     sweep.fails.update(('a', 'b', 'c'))
     assert await scan(sweep) == 3
     assert sweep.attempts == ['a', 'b', 'c']
-    assert len(sweep.scans.counts) == 1
+    assert not sweep.scans.counts
+
+
+@pytest.mark.asyncio
+async def test_empty_and_short_probe_avoid_range_reads_and_count(sweep):
+    await scan(sweep)
+    assert sweep.scans.stale_pages == 1 and not sweep.scans.counts
+    for uid, age in [('expired', 169), ('old', 168), ('recent', 3)]:
+        sweep.scans.add('v3_pending', uid, 'r', v3_pending_since=NOW - timedelta(hours=age))
+    await scan(sweep)
+    assert sweep.attempts == ['recent', 'old']
+    assert sweep.scans.stale_pages == 2 and not sweep.scans.counts
+    assert metrics.SWEEP_OUTSIDE_WINDOW._value.get() == 1
+
+
+@pytest.mark.asyncio
+async def test_expired_count_timeout_preserves_last_gauge_and_wakes(sweep, monkeypatch):
+    for i in range(recovery_sweep.PROBE_ROWS):
+        sweep.scans.add('v3_pending', f'old{i}', 'r', v3_pending_since=NOW - timedelta(days=8))
+    sweep.scans.add('v3_pending', 'recent', 'r', v3_pending_since=NOW - timedelta(hours=1))
+    metrics.SWEEP_OUTSIDE_WINDOW.set(42)
+    timeout = Mock(side_effect=TimeoutError)
+    monkeypatch.setattr(Scan, 'count', lambda self: SimpleNamespace(get=timeout))
+    assert await scan(sweep) == 0 and sweep.attempts == ['recent']
+    timeout.assert_called_once_with(timeout=5, retry=None)
+    assert metrics.SWEEP_OUTSIDE_WINDOW._value.get() == 42
+
+
+@pytest.mark.asyncio
+async def test_row_limits_include_probe_and_advance_past_held_and_expired(sweep, monkeypatch, caplog):
+    monkeypatch.setattr(service, 'size_quarantine_filters', lambda: True)
+    monkeypatch.setattr(store, 'size_quarantined', lambda uid: {'held'})
+    for i in range(600):
+        sweep.scans.add('v3_pending', f'n{i:04}', 'held', v3_pending_since=NOW - timedelta(hours=1))
+        sweep.scans.add('v3_pending', f'o{i:04}', 'held', v3_pending_since=NOW - timedelta(hours=4))
+    for i in range(recovery_sweep.PROCESSING_ROWS):
+        sweep.scans.add('v3_process_pending', f'a{i:04}', 'c', finished_at=NOW - timedelta(days=8))
+    sweep.scans.add('v3_process_pending', 'z', 'c', finished_at=NOW)
+    assert await scan(sweep) == 0 and not sweep.attempts
+    assert sweep.scans.stale_reads == recovery_sweep.STALE_ROWS
+    assert set(sweep.cache) == {recovery_sweep.RECENT_CURSOR_KEY, recovery_sweep.STALE_CURSOR_KEY}
+    with caplog.at_level('INFO'):
+        assert await service._sweep_processing(sweep.scans, NOW, set()) == 0
+    assert not sweep.attempts and sweep.scans.processing_reads == recovery_sweep.PROCESSING_ROWS
+    assert f'event=v3_sweep phase=processing outside_window={recovery_sweep.PROCESSING_ROWS}' in caplog.messages
+    assert await service._sweep_processing(sweep.scans, NOW, set()) == 0
+    assert sweep.attempts == ['z'] and recovery_sweep.PROCESSING_CURSOR_KEY not in sweep.cache
+
+
+@pytest.mark.asyncio
+async def test_owner_limit_counts_failures_and_reserves_half_for_summaries(sweep, monkeypatch):
+    now = datetime.now(timezone.utc)
+    for i in range(256):
+        sweep.scans.add('v3_pending', f'a{i:03}', 'new')
+        sweep.scans.add('v3_pending', f'b{i:03}', 'old', v3_pending_since=now - timedelta(days=1))
+        sweep.scans.add('v3_process_pending', f'c{i:03}', 'c')
+    sweep.fails.add('a000')
+    with pytest.raises(service.SweepIncomplete):
+        await service.sweep()
+    assert len(set(sweep.attempts)) == 256
+    assert sum(uid.startswith('c') for uid in sweep.attempts) == 128
+    assert recovery_sweep.PROCESSING_CURSOR_KEY in sweep.cache
+    sweep.attempts.clear()
+    sweep.fails.clear()
+    assert await service.sweep() == 256
+    assert sweep.attempts[128] == 'c128'
+
+
+@pytest.mark.asyncio
+async def test_summaries_take_unused_slots_and_resume_after_soft_stop(sweep, monkeypatch):
+    for i in range(256):
+        sweep.scans.add('v3_process_pending', f'c{i:03}', 'c')
+    monkeypatch.setattr(recovery_sweep, 'PROCESSING_WORK_SECONDS', 0)
+    assert await service.sweep() == 32
+    monkeypatch.setattr(recovery_sweep, 'PROCESSING_WORK_SECONDS', 65)
+    assert await service.sweep() == 224
+    assert sweep.attempts == [f'c{i:03}' for i in range(256)]
+    assert not sweep.cache
+
+
+@pytest.mark.asyncio
+async def test_failed_silence_never_hands_off_or_falls_back(sweep, monkeypatch):
+    sweep.scans.add('v3_process_pending', 'late', 'c', finished_at=NOW - timedelta(days=2))
+    monkeypatch.setattr(service.writers, 'prepare_sweep_summary', Mock(side_effect=OSError))
+    handoff_task = Mock()
+    monkeypatch.setattr(service, '_sweep_summary_task', handoff_task)
+    assert await service._sweep_processing(sweep.scans, NOW, set()) == 1
+    handoff_task.assert_not_called()
+    assert not sweep.attempts

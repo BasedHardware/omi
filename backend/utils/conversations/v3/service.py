@@ -32,7 +32,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from google.cloud.firestore_v1 import FieldFilter
 
-from utils.conversations.v3 import recovery_sweep, unopened
+from utils.conversations.v3 import recovery_sweep, sweep_delivery, unopened
 from utils.conversations import end_checkpoint, media_disclosure, pre_pairing_quarantine, speaker_budget
 from config import historical_tier, reliability_experiments
 from utils.conversations.historical_batch import stamp_batch
@@ -2738,6 +2738,10 @@ async def summarise(uid, cid, lane=handoff.BACKGROUND):
         # while still running the remaining processing and derived effects.
         current = await run_blocking(db_executor, _load_processing_row, uid, cid)
         if current and current.get('v3_process_pending') and not policy.awaiting_end_transcript(current):
+            if sweep_delivery.get() and not await run_blocking(
+                db_executor, writers.prepare_sweep_summary, uid, cid, current, datetime.now(timezone.utc)
+            ):
+                return 'done'
             pass_budget.admit_expensive_work(models.SUMMARY_REQUEST_TIMEOUT_SECONDS)
             lane_args = {'lane': lane} if lane != handoff.BACKGROUND else {}
             result = await _process_leased(uid, current, token, **lane_args)
@@ -2782,6 +2786,10 @@ async def drain_processing(uid, lane=handoff.BACKGROUND):
     memory_owed = False
     for row in rows:
         if row is None or not python_owns_finalization(row):
+            continue
+        if sweep_delivery.get() and not await run_blocking(
+            db_executor, writers.prepare_sweep_summary, uid, row['id'], row, datetime.now(timezone.utc)
+        ):
             continue
         user_ended = policy.manual_intent(row)
         pass_budget.set_background_continuation(not user_ended)
@@ -3106,17 +3114,30 @@ def _sweep_summary_task(uid, cid, row):
 SweepIncomplete = recovery_sweep.SweepIncomplete
 
 
-async def _sweep_stale_owners(client, now, users):
+async def _sweep_stale_owners(client, now, users, attempted=None):
     """Give recent markers first use of the wake budget, independently of the older pass."""
     stop_at = time.monotonic() + recovery_sweep.STALE_WORK_SECONDS
     recent = now - recovery_sweep.RECENT_AGE
     oldest = now - recovery_sweep.MAX_PENDING_AGE
     failures = consecutive = 0
-    attempted = set()
+    attempted = set() if attempted is None else attempted
     held = {} if size_quarantine_filters() else None
+    cutoff = now - timedelta(minutes=10)
+    probe = (
+        client.collection_group('conversations')
+        .where(filter=FieldFilter('v3_pending', '==', True))
+        .where(filter=FieldFilter('v3_pending_since', '<=', cutoff))
+        .order_by('v3_pending_since')
+        .order_by('__name__')
+        .select(['v3_pending_since'])
+        .limit(recovery_sweep.PROBE_ROWS)
+    )
+    sample = await run_blocking(db_executor, lambda: list(probe.stream()))
+    complete = len(sample) < recovery_sweep.PROBE_ROWS
+    remaining = recovery_sweep.STALE_ROWS - len(sample)
 
-    async def scan(key, lower, upper, limit):
-        nonlocal failures, consecutive
+    async def scan(key, lower, upper, limit, reserve=0):
+        nonlocal failures, consecutive, remaining
         position = await run_blocking(db_executor, recovery_sweep.stale_position, client, key)
         cursor = None
         priority = key == recovery_sweep.RECENT_CURSOR_KEY
@@ -3130,23 +3151,36 @@ async def _sweep_stale_owners(client, now, users):
         def budget_left():
             return len(attempted) < limit and time.monotonic() < stop_at
 
-        # Fetch no more than the initial allowance at a time. Further pages can still
-        # be needed for held recordings and owners with more than one marker.
         page_size = min(1000, limit - len(attempted))
-        window = (
-            client.collection_group('conversations')
-            .where(filter=FieldFilter('v3_pending', '==', True))
-            .where(filter=FieldFilter('v3_pending_since', '>=', lower))
-            .where(filter=FieldFilter('v3_pending_since', '<=' if priority else '<', upper))
-            .order_by('v3_pending_since')
-            .order_by('__name__')
-            .select(['v3_pending_since'])
-            .limit(page_size)
-        )
         last = None
         while last is None or budget_left():
-            query = window.start_after(cursor) if cursor is not None else window
-            rows = await run_blocking(db_executor, lambda: list(query.stream()))
+            if complete:
+                rows = []
+                for doc in sample:
+                    at = doc.to_dict()['v3_pending_since']
+                    if at < lower or (at > upper if priority else at >= upper):
+                        continue
+                    if cursor and (at, doc.reference.path) <= (cursor[0], cursor[1].path):
+                        continue
+                    rows.append(doc)
+            else:
+                size = min(page_size, remaining - reserve)
+                if size <= 0:
+                    break
+                query = (
+                    client.collection_group('conversations')
+                    .where(filter=FieldFilter('v3_pending', '==', True))
+                    .where(filter=FieldFilter('v3_pending_since', '>=', lower))
+                    .where(filter=FieldFilter('v3_pending_since', '<=' if priority else '<', upper))
+                    .order_by('v3_pending_since')
+                    .order_by('__name__')
+                    .select(['v3_pending_since'])
+                    .limit(size)
+                )
+                if cursor is not None:
+                    query = query.start_after(cursor)
+                rows = await run_blocking(db_executor, lambda: list(query.stream()))
+                remaining -= len(rows)
             for doc in rows:
                 if last is not None and not budget_left():
                     break
@@ -3183,7 +3217,7 @@ async def _sweep_stale_owners(client, now, users):
                 consecutive = 0
                 users.add(uid)
             else:
-                if len(rows) < page_size:
+                if complete or len(rows) < size:
                     if position:
                         await run_blocking(db_executor, recovery_sweep.save_stale_position, key, upper, None)
                     return time.monotonic() < stop_at
@@ -3194,50 +3228,111 @@ async def _sweep_stale_owners(client, now, users):
         return time.monotonic() < stop_at
 
     if await scan(
-        recovery_sweep.RECENT_CURSOR_KEY, recent, now - timedelta(minutes=10), recovery_sweep.RECENT_OWNER_LIMIT
+        recovery_sweep.RECENT_CURSOR_KEY,
+        recent,
+        cutoff,
+        recovery_sweep.RECENT_OWNER_LIMIT,
+        recovery_sweep.OLDER_RESERVE,
     ):
         await scan(recovery_sweep.STALE_CURSOR_KEY, oldest, recent, recovery_sweep.STALE_OWNER_LIMIT)
 
-    expired = (
-        client.collection_group('conversations')
-        .where(filter=FieldFilter('v3_pending', '==', True))
-        .where(filter=FieldFilter('v3_pending_since', '<', oldest))
-    )
-    count = await run_blocking(db_executor, lambda: expired.count().get(timeout=5, retry=None)[0][0].value)
+    if complete:
+        count = sum(doc.to_dict()['v3_pending_since'] < oldest for doc in sample)
+    else:
+        expired = (
+            client.collection_group('conversations')
+            .where(filter=FieldFilter('v3_pending', '==', True))
+            .where(filter=FieldFilter('v3_pending_since', '<', oldest))
+        )
+        try:
+            count = await run_blocking(db_executor, lambda: expired.count().get(timeout=5, retry=None)[0][0].value)
+        except Exception as error:
+            logger.warning(
+                'event=v3_sweep phase=stale_owners count_unavailable exception_type=%s', type(error).__name__
+            )
+            return failures
     metrics.safe_metric(lambda: metrics.SWEEP_OUTSIDE_WINDOW.set(count))
     logger.info('event=v3_sweep phase=stale_owners outside_window=%d', count)
     return failures
 
 
-async def _sweep_processing(client, now, users):
-    """Hand off or wake for every owed summary; returns the number of failures."""
-    failures = consecutive = 0
-    refused = set()  # Owners whose wake already failed in this phase.
-    cursor = None
-    while True:
+async def _sweep_processing(client, now, users, attempted=None):
+    """Rotate by name on the existing single-field index. Newest text first within each page."""
+    failures = consecutive = expired = 0
+    attempted = set(users) if attempted is None else attempted
+    refused = set()
+    key = recovery_sweep.PROCESSING_CURSOR_KEY
+    position = await run_blocking(db_executor, recovery_sweep.stale_position, client, key)
+    cursor = position
+    remaining = recovery_sweep.PROCESSING_ROWS
+    stop_at = time.monotonic() + recovery_sweep.PROCESSING_WORK_SECONDS
+    while remaining and len(attempted) < recovery_sweep.OWNER_LIMIT:
+        # Even if every row belongs to a different owner we can finish the entire
+        # page before advancing the name cursor. No timestamp index is required.
+        size = min(32, remaining, recovery_sweep.OWNER_LIMIT - len(attempted))
         query = (
             client.collection_group('conversations')
             .where(filter=FieldFilter('v3_process_pending', '==', True))
             .order_by('__name__')
-            .limit(1000)
+            .select(
+                [
+                    'finalization_engine',
+                    'finalization_owner_epoch',
+                    'v3_process_retry_after',
+                    'v3_derived',
+                    'manual_end',
+                    'kind',
+                    policy.END_RECORD,
+                    'v3_rewrites',
+                    'end_tail_rewrite',
+                    'v3_process_attempts',
+                    'sync_content_revision',
+                    'v3_quiet_repair',
+                    SPEECH_LANDED_FIELD,
+                    'finished_at',
+                    'created_at',
+                ]
+            )
+            .limit(size)
         )
         if cursor is not None:
             query = query.start_after(cursor)
         processing = await run_blocking(db_executor, lambda: list(query.stream()))
+        remaining -= len(processing)
+        due = []
         for doc in processing:
             row = doc.to_dict() or {}
             if not python_owns_finalization(row) or not policy.processing_due(row, now):
                 continue
+            age = quiet_late.sweep_age(row, now)
+            if age is None or age > recovery_sweep.MAX_PENDING_AGE:
+                expired += 1
+                continue
+            due.append((age, doc, row))
+        for _, doc, row in sorted(due, key=lambda item: item[0]):
             parts = doc.reference.path.split('/')
             if len(parts) != 4 or parts[0] != 'users':
                 continue
             uid = parts[1]
             if uid in refused:
                 continue
+            attempted.add(uid)
             try:
-                if (
-                    row.get(policy.END_RECORD)
-                    and await run_blocking(db_executor, conversations_db.end_record_repair, uid, row) is None
+                if row.get(policy.END_RECORD):
+                    # Only this repair needs stored speech. Keep blobs out of discovery.
+                    snapshot = await run_blocking(
+                        db_executor,
+                        doc.reference.get,
+                        field_paths=[policy.END_RECORD, 'transcript_segments', 'transcript_segments_compressed'],
+                    )
+                    if (
+                        not snapshot.exists
+                        or await run_blocking(db_executor, conversations_db.end_record_repair, uid, snapshot.to_dict())
+                        is None
+                    ):
+                        continue
+                if not await run_blocking(
+                    db_executor, writers.prepare_sweep_summary, uid, parts[3], row, now, firestore_client=client
                 ):
                     continue
                 handed_off = await run_blocking(db_executor, _sweep_summary_task, uid, parts[3], row)
@@ -3262,9 +3357,15 @@ async def _sweep_processing(client, now, users):
                     continue
             consecutive = 0
             users.add(uid)
-        if len(processing) < 1000:
+        if len(processing) < size:
+            if position:
+                await run_blocking(db_executor, recovery_sweep.save_stale_position, key, now, None)
             break
         cursor = processing[-1]
+        if time.monotonic() >= stop_at or not remaining or len(attempted) >= recovery_sweep.OWNER_LIMIT:
+            await run_blocking(db_executor, recovery_sweep.save_stale_position, key, now, cursor)
+            break
+    logger.info('event=v3_sweep phase=processing outside_window=%d', expired)
     return failures
 
 
@@ -3326,10 +3427,11 @@ async def sweep():
     client = await recovery_sweep.open_client(store.get_firestore_client)
     now = datetime.now(timezone.utc)
     users = set()
+    attempted = set()
     failures = 0
     for phase, run in (
-        ('stale_owners', partial(_sweep_stale_owners, client, now, users)),
-        ('processing', partial(_sweep_processing, client, now, users)),
+        ('stale_owners', partial(_sweep_stale_owners, client, now, users, attempted)),
+        ('processing', partial(_sweep_processing, client, now, users, attempted)),
         ('audio_purges', partial(_sweep_audio_purges, client, now)),
         ('transcript_parts', partial(recovery_sweep.retire_parts, now)),
         ('memory', partial(memory.redrive_pending, client, now)),

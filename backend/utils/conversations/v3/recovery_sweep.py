@@ -11,7 +11,7 @@ from database import conversations_v3 as store
 from database import transcript_part_retirement
 from database._client import get_data_plane_firestore_client
 from database.redis_connection import create_bounded_redis_client
-from utils.conversations.v3 import metrics
+from utils.conversations.v3 import metrics, quiet_late
 from utils.executors import db_executor, run_blocking
 from utils.observability.fallback import record_fallback
 from utils.sync.stage import redis_key
@@ -37,11 +37,18 @@ PHASE_SECONDS = {
 STALE_WORK_SECONDS = 210
 # At 30-minute intervals, each marker gets five or six chances in the priority window.
 RECENT_AGE = timedelta(hours=3)
-MAX_PENDING_AGE = timedelta(days=7)
+MAX_PENDING_AGE = quiet_late.SWEEP_MAX_AGE
 # One wave on the builder queue (256 concurrent, 40/s in deploy/ops/prod.yaml).
-# Leave a quarter for older work even if recent arrivals fill their share every run.
-STALE_OWNER_LIMIT = 256
-RECENT_OWNER_LIMIT = 192
+# Reserve half for owed summaries, and a quarter of the builder half for older recordings.
+OWNER_LIMIT = 256
+STALE_OWNER_LIMIT = OWNER_LIMIT // 2
+RECENT_OWNER_LIMIT = STALE_OWNER_LIMIT * 3 // 4
+PROBE_ROWS = 64
+STALE_ROWS = 512  # includes the probe
+OLDER_RESERVE = 128
+PROCESSING_ROWS = 256
+PROCESSING_WORK_SECONDS = 65
+PROCESSING_CURSOR_KEY = 'v3:sweep:processing'
 RECENT_CURSOR_KEY = 'v3:sweep:recent'
 STALE_CURSOR_KEY = 'v3:sweep:stale'
 
@@ -130,6 +137,8 @@ def stale_position(client, key):
     try:
         raw = _sweep_redis().get(redis_key(key))
         if raw:
+            if key == PROCESSING_CURSOR_KEY:
+                return [client.document(json.loads(raw))]
             cutoff, since, path = json.loads(raw)
             return datetime.fromisoformat(cutoff), [datetime.fromisoformat(since), client.document(path)]
     except Exception:
@@ -145,9 +154,13 @@ def stale_position(client, key):
 
 
 def save_stale_position(key, cutoff, doc):
+    name_only = key == PROCESSING_CURSOR_KEY
     key = redis_key(key)
     if doc is None:
         _sweep_redis().delete(key)
+        return
+    if name_only:
+        _sweep_redis().set(key, json.dumps(doc.reference.path), ex=3600)
         return
     since = doc.to_dict()['v3_pending_since']
     _sweep_redis().set(key, json.dumps([cutoff.isoformat(), since.isoformat(), doc.reference.path]), ex=3600)

@@ -10,7 +10,7 @@ import pytest
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
-from utils.conversations.v3 import metrics, recovery_sweep, service
+from utils.conversations.v3 import delivery_origin, metrics, recovery_sweep, service
 
 pytestmark = pytest.mark.integration
 NOW = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
@@ -103,3 +103,90 @@ async def test_recent_cursor_includes_new_arrivals_and_older_cursor_respects_mov
     assert await service._sweep_stale_owners(client, NOW + timedelta(minutes=30), set()) == 0
     assert woken == ['b', 'f', 'e']
     assert metrics.SWEEP_OUTSIDE_WINDOW._value.get() == 2
+
+
+@pytest.mark.asyncio
+async def test_summary_cursor_priority_age_and_quiet_write_before_dispatch(client, monkeypatch):
+    monkeypatch.setattr(recovery_sweep, 'PROCESSING_ROWS', 6)
+    tick = timedelta(microseconds=1)
+    day = timedelta(days=1)
+    docs = {}
+    for uid, age in [
+        ('a', 7 * day + tick),
+        ('b', 7 * day),
+        ('c', day + tick),
+        ('d', day),
+        ('e', 2 * day),
+        ('f', tick),
+        ('g', tick),
+    ]:
+        ref = client.document(f'users/{uid}/conversations/c')
+        ref.set(
+            dict(
+                v3_process_pending=True,
+                v3_derived=True,
+                manual_end=uid == 'e',
+                sync_content_revision=1,
+                finished_at=NOW - 10 * day,
+                v3_speech_landed_at=NOW - age,
+                transcript_segments=['omitted'],
+            )
+        )
+        docs[uid] = ref
+    expired = docs['a'].get()
+    handed = []
+
+    def dispatch(uid, cid, row):
+        assert 'transcript_segments' not in row
+        handed.append((uid, bool(docs[uid].get().to_dict().get('v3_quiet_repair'))))
+        return True
+
+    monkeypatch.setattr(service, '_sweep_summary_task', dispatch)
+    assert await service._sweep_processing(client, NOW, set()) == 0
+    assert handed == [('f', False), ('d', False), ('c', True), ('e', False), ('b', True)]
+    assert expired.update_time == docs['a'].get().update_time
+    assert await service._sweep_processing(client, NOW, set()) == 0
+    assert handed[-1] == ('g', False) and len(handed) == 6
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'manual_end': True},
+        {'sync_content_revision': 2},
+        {'v3_process_pending': False},
+        {'v3_speech_landed_at': NOW},
+        {'finalization_engine': 'go', 'finalization_owner_epoch': 1},
+    ],
+)
+def test_quiet_write_rechecks_the_current_row(client, change):
+    row = dict(v3_process_pending=True, v3_derived=True, sync_content_revision=1, finished_at=NOW - timedelta(days=2))
+    ref = client.document('users/owner/conversations/c')
+    ref.set({**row, **change})
+    assert not service.writers.prepare_sweep_summary('owner', 'c', row, NOW, firestore_client=client)
+    assert ref.get().to_dict() == {**row, **change}
+
+
+def test_delayed_created_claim_is_scoped_to_sweep_delivery(client):
+    now = datetime.now(timezone.utc)
+    for cid, days in [('late', 2), ('ordinary', 2), ('manual', 2), ('expired', 8)]:
+        ref = client.document(f'users/owner/conversations/{cid}')
+        ref.set(
+            dict(
+                v3_created_pending=True,
+                v3_notes_written=True,
+                v3_derived=True,
+                status='completed',
+                manual_end=cid == 'manual',
+                finished_at=now - timedelta(days=days),
+            )
+        )
+        before = ref.get()
+        with delivery_origin(None if cid == 'ordinary' else 'sweep'):
+            attempt = service.writers.claim_created('owner', cid, firestore_client=client)
+        if cid == 'expired':
+            assert attempt is None and before.update_time == ref.get().update_time
+        elif cid == 'late':
+            assert attempt is None and ref.get().to_dict()['v3_created_withheld']
+        else:
+            assert attempt == 1
