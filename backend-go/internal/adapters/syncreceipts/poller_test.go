@@ -2,10 +2,15 @@ package syncreceipts
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 // stepClock fires After only when the test sends a tick.
@@ -88,4 +93,130 @@ func TestPollerBatchesEveryWaiterIntoOneReadPerTick(t *testing.T) {
 		t.Fatalf("woken read %v", got)
 	}
 	finished <- nil
+}
+
+func TestPollerBoundsReadsAndResumesAfterError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		reads := make(chan []Session, 8)
+		count := 0
+		p := NewPoller(func(_ context.Context, batch []Session) ([]Session, error) {
+			count++
+			reads <- batch
+			if count == 2 {
+				return batch, errors.New("read failed")
+			}
+			return batch, nil
+		}, clock.System{})
+		const limit = 128
+		ready := make([]<-chan []string, 2*limit+1)
+		for i := range ready {
+			ready[i], _ = p.watch("owner", []string{handle(i)})
+		}
+		go p.Run(ctx)
+		synctest.Wait()
+		if len(reads) != 2 || len(<-reads) != limit || len(<-reads) != limit {
+			t.Fatal("expected two full batches before the error")
+		}
+		for i, ch := range ready {
+			if (len(ch) == 1) != (i < limit) {
+				t.Fatalf("incorrect wake for handle %d", i)
+			}
+		}
+		// Neither an old wake nor a new waiter may bypass the error pause.
+		_, stop := p.watch("owner", []string{handle(1)})
+		defer stop()
+		time.Sleep(2*time.Second - time.Millisecond)
+		synctest.Wait()
+		if len(reads) != 0 {
+			t.Fatal("retried before two seconds")
+		}
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		if len(reads) != 2 || (<-reads)[0].Handle != handle(2*limit) {
+			t.Fatal("next tick skipped the unchecked tail")
+		}
+		if n := len(<-reads); n > limit {
+			t.Fatalf("read %d handles at once", n)
+		}
+		for i, ch := range ready {
+			if len(ch) != 1 || !slices.Equal(<-ch, []string{handle(i)}) {
+				t.Fatalf("missing or incorrect wake for handle %d", i)
+			}
+		}
+	})
+}
+
+func TestPollerTimeoutBackoffAndShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		calls := make(chan context.Context, 2)
+		count := 0
+		p := NewPoller(func(read context.Context, batch []Session) ([]Session, error) {
+			count++
+			calls <- read
+			if count == 7 {
+				return nil, nil // reset after hitting the ceiling twice
+			}
+			<-read.Done()
+			return batch, read.Err()
+		}, clock.System{})
+		ch, stop := p.watch("owner", []string{handle(1)})
+		defer stop()
+		stopped := make(chan struct{})
+		go func() { p.Run(ctx); close(stopped) }()
+		for _, seconds := range []int{2, 4, 8, 16, 30, 30} {
+			synctest.Wait()
+			read := <-calls
+			if d, ok := read.Deadline(); !ok || time.Until(d) != 5*time.Second {
+				t.Fatal("missing five-second read timeout")
+			}
+			time.Sleep(5 * time.Second)
+			synctest.Wait()
+			if read.Err() != context.DeadlineExceeded || len(ch) != 0 {
+				t.Fatal("timed-out read woke its waiter or missed its deadline")
+			}
+			time.Sleep(time.Duration(seconds)*time.Second - time.Millisecond)
+			synctest.Wait()
+			if len(calls) != 0 {
+				t.Fatalf("retry before %d seconds elapsed", seconds)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		synctest.Wait()
+		<-calls // successful empty result
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		cancel()
+		<-stopped
+		if len(calls) != 1 || (<-calls).Err() != context.Canceled || len(ch) != 0 {
+			t.Fatal("backoff did not reset or shutdown missed the active read")
+		}
+	})
+}
+
+func TestPollerSharesDeadlineAcrossBatches(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		var sizes []int
+		p := NewPoller(func(ctx context.Context, batch []Session) ([]Session, error) {
+			sizes = append(sizes, len(batch))
+			select {
+			case <-time.After(4 * time.Second):
+				return nil, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}, clock.System{})
+		waited := make([]Session, 400)
+		for i := range waited {
+			waited[i] = Session{"owner", handle(i)}
+		}
+		next, ok := p.poll(t.Context(), waited, Session{})
+		if ok || time.Since(start) != 10*time.Second || !slices.Equal(sizes, []int{128, 128, 128}) || next != waited[384] {
+			t.Fatalf("unexpected pass: elapsed %v, sizes %v, resume %v, success %t", time.Since(start), sizes, next, ok)
+		}
+	})
 }
