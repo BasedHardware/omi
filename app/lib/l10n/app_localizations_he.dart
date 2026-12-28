@@ -18209,6 +18209,44 @@ class AppLocalizationsHe extends AppLocalizations {
   String get waitingForSound => 'ממתין לצליל';
 
   @override
+  String get agentHandoffNotDelivered => 'לא נמסר';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'לא אושר';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'ייתכן שהבקשה כבר הגיעה ל-$name. כדאי לבדוק ב-$name לפני שמבקשים שוב.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name הגיע למגבלה';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name לא מחובר';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'לא נשלח. Omi לא יכול לעשות את זה בעצמו.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'גם הודעות אחרונות מהצ\'אט יישלחו.';
+
+  @override
+  String get agentHandoffIncluded => 'נכלל בבקשה מאוחרת יותר.';
+
+  @override
+  String get agentHandoffAsksOnce => 'בפעם הבאה Omi ישלח מיד, עם הודעות אחרונות אם צריך.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name יענה גם לכפתור בתליון שלך במקום Omi. אפשר לשנות את זה באינטגרציות.';
+  }
+
+  @override
   String get pendantButtonTitle => 'כפתור התליון';
 
   @override

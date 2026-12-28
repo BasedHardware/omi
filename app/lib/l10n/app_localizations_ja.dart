@@ -18061,6 +18061,44 @@ class AppLocalizationsJa extends AppLocalizations {
   String get waitingForSound => '音声待ち';
 
   @override
+  String get agentHandoffNotDelivered => '未配信';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => '未確認';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$nameにはすでに届いている可能性があります。もう一度頼む前に$nameを確認してください。';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$nameが上限に達しました';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$nameが接続されていません';
+  }
+
+  @override
+  String get agentHandoffDeclined => '送信していません。Omi自身ではこれを実行できません。';
+
+  @override
+  String get agentHandoffEarlierMessages => '最近のチャットメッセージも一緒に送信されます。';
+
+  @override
+  String get agentHandoffIncluded => '後のリクエストに含めて送信しました。';
+
+  @override
+  String get agentHandoffAsksOnce => '次回からOmiは確認せずに送信し、必要に応じて最近のメッセージも含めます。';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'ペンダントボタンにも、Omiの代わりに$nameが応答します。「連携」で変更できます。';
+  }
+
+  @override
   String get pendantButtonTitle => 'ペンダントボタン';
 
   @override

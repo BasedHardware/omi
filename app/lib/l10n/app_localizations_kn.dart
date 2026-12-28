@@ -18416,6 +18416,44 @@ class AppLocalizationsKn extends AppLocalizations {
   String get waitingForSound => 'ಧ್ವನಿಗಾಗಿ ಕಾಯುತ್ತಿದೆ';
 
   @override
+  String get agentHandoffNotDelivered => 'ತಲುಪಿಲ್ಲ';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'ದೃಢಪಟ್ಟಿಲ್ಲ';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name ಗೆ ಇದು ಈಗಾಗಲೇ ತಲುಪಿರಬಹುದು. ಮತ್ತೆ ಕೇಳುವ ಮೊದಲು $name ಪರಿಶೀಲಿಸಿ.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ತನ್ನ ಮಿತಿಯನ್ನು ತಲುಪಿದೆ';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name ಸಂಪರ್ಕಗೊಂಡಿಲ್ಲ';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'ಕಳುಹಿಸಲಾಗಿಲ್ಲ. Omi ಇದನ್ನು ತಾನೇ ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'ಇತ್ತೀಚಿನ ಚಾಟ್ ಸಂದೇಶಗಳೂ ಜೊತೆಗೆ ಹೋಗುತ್ತವೆ.';
+
+  @override
+  String get agentHandoffIncluded => 'ನಂತರದ ವಿನಂತಿಯಲ್ಲಿ ಸೇರಿಸಲಾಗಿದೆ.';
+
+  @override
+  String get agentHandoffAsksOnce => 'ಮುಂದಿನ ಬಾರಿ Omi ನೇರವಾಗಿ ಕಳುಹಿಸುತ್ತದೆ, ಅಗತ್ಯವಿದ್ದರೆ ಇತ್ತೀಚಿನ ಸಂದೇಶಗಳೊಂದಿಗೆ.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'Omi ಬದಲಿಗೆ $name ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಬಟನ್‌ಗೂ ಪ್ರತಿಕ್ರಿಯಿಸುತ್ತದೆ. ಇದನ್ನು ಸಮಾವೇಶದಲ್ಲಿ ಬದಲಾಯಿಸಬಹುದು.';
+  }
+
+  @override
   String get pendantButtonTitle => 'ಪೆಂಡೆಂಟ್ ಬಟನ್';
 
   @override

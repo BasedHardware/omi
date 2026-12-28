@@ -18030,6 +18030,44 @@ class AppLocalizationsZh extends AppLocalizations {
   String get waitingForSound => '正在等待声音';
 
   @override
+  String get agentHandoffNotDelivered => '未送达';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => '未确认';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name 可能已经收到。再次请求前请先查看 $name。';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name 已达到上限';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name 未连接';
+  }
+
+  @override
+  String get agentHandoffDeclined => '未发送。Omi 无法自行完成此操作。';
+
+  @override
+  String get agentHandoffEarlierMessages => '最近的聊天消息会一并发送。';
+
+  @override
+  String get agentHandoffIncluded => '已包含在之后的请求中。';
+
+  @override
+  String get agentHandoffAsksOnce => '下次 Omi 会直接发送，必要时附上最近的消息。';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name 还会代替 Omi 响应你的挂坠按钮。你可以在“集成”中更改。';
+  }
+
+  @override
   String get pendantButtonTitle => '挂坠按钮';
 
   @override

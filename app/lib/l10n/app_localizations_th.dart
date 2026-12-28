@@ -18266,6 +18266,44 @@ class AppLocalizationsTh extends AppLocalizations {
   String get waitingForSound => 'กำลังรอเสียง';
 
   @override
+  String get agentHandoffNotDelivered => 'ส่งไม่ถึง';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'ยังไม่ยืนยัน';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name อาจได้รับคำขอนี้แล้ว ตรวจดู $name ก่อนขออีกครั้ง';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ถึงขีดจำกัดแล้ว';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name ไม่ได้เชื่อมต่อ';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'ไม่ได้ส่ง Omi ทำสิ่งนี้เองไม่ได้';
+
+  @override
+  String get agentHandoffEarlierMessages => 'ข้อความแชทล่าสุดจะถูกส่งไปด้วย';
+
+  @override
+  String get agentHandoffIncluded => 'รวมอยู่ในคำขอภายหลังแล้ว';
+
+  @override
+  String get agentHandoffAsksOnce => 'ครั้งต่อไป Omi จะส่งทันที พร้อมข้อความล่าสุดหากจำเป็น';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name จะตอบเมื่อคุณกดปุ่มบนเพนดันต์แทน Omi ด้วย คุณเปลี่ยนได้ในการเชื่อมต่อ';
+  }
+
+  @override
   String get pendantButtonTitle => 'ปุ่มเพนดันต์';
 
   @override

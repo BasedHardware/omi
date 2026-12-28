@@ -18371,6 +18371,44 @@ class AppLocalizationsFi extends AppLocalizations {
   String get waitingForSound => 'Odotetaan ääntä';
 
   @override
+  String get agentHandoffNotDelivered => 'Ei toimitettu';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Ei vahvistettu';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name on ehkä jo saanut tämän. Tarkista $name ennen kuin pyydät uudelleen.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name on saavuttanut rajansa';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name ei ole yhdistetty';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Ei lähetetty. Omi ei voi tehdä tätä itse.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Myös viimeisimmät keskusteluviestit lähetetään.';
+
+  @override
+  String get agentHandoffIncluded => 'Sisällytetty myöhempään pyyntöön.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Ensi kerralla Omi lähettää heti, tarvittaessa viimeisimpien viestien kanssa.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name vastaa myös riipuksen painallukseen Omin sijaan. Voit muuttaa tämän kohdassa Integraatiot.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Riipuksen painike';
 
   @override

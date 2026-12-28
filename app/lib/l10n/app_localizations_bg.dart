@@ -18420,6 +18420,44 @@ class AppLocalizationsBg extends AppLocalizations {
   String get waitingForSound => 'Изчакване на звук';
 
   @override
+  String get agentHandoffNotDelivered => 'Не е доставено';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Не е потвърдено';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name може вече да е получил това. Проверете в $name, преди да поискате отново.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name достигна лимита си';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name не е свързан';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Не е изпратено. Omi не може да направи това сам.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Изпращат се и последните съобщения от чата.';
+
+  @override
+  String get agentHandoffIncluded => 'Включено в по-късна заявка.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Следващия път Omi изпраща веднага, при нужда с последните съобщения.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name ще отговаря и на бутона на медальона вместо Omi. Можете да промените това в „Интеграции“.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Бутон на медальона';
 
   @override

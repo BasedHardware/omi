@@ -18339,6 +18339,44 @@ class AppLocalizationsBn extends AppLocalizations {
   String get waitingForSound => 'শব্দের জন্য অপেক্ষা';
 
   @override
+  String get agentHandoffNotDelivered => 'পৌঁছায়নি';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'নিশ্চিত নয়';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name হয়তো এটি আগেই পেয়ে গেছে। আবার বলার আগে $name দেখে নিন।';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name তার সীমায় পৌঁছেছে';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name সংযুক্ত নেই';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'পাঠানো হয়নি। Omi নিজে এটি করতে পারে না।';
+
+  @override
+  String get agentHandoffEarlierMessages => 'সাম্প্রতিক চ্যাট বার্তাগুলোও সঙ্গে যাবে।';
+
+  @override
+  String get agentHandoffIncluded => 'পরের একটি অনুরোধে অন্তর্ভুক্ত করা হয়েছে।';
+
+  @override
+  String get agentHandoffAsksOnce => 'পরের বার Omi সরাসরি পাঠাবে, প্রয়োজনে সাম্প্রতিক বার্তাসহ।';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'Omi-এর বদলে $name আপনার পেন্ড্যান্ট বোতামেরও উত্তর দেবে। আপনি এটি ইন্টিগ্রেশনগুলি থেকে বদলাতে পারবেন।';
+  }
+
+  @override
   String get pendantButtonTitle => 'পেন্ড্যান্ট বোতাম';
 
   @override

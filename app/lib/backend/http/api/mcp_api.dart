@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import 'package:omi/backend/http/error_detail.dart';
 import 'package:omi/backend/http/shared.dart';
+import 'package:omi/backend/schema/agent_delivery.dart';
 import 'package:omi/backend/schema/mcp_api_key.dart';
 import 'package:omi/backend/schema/connector_access.dart';
 import 'package:omi/backend/schema/lead_agent.dart';
@@ -219,6 +220,41 @@ class McpApi {
     );
     if (response == null || response.statusCode != 200) throw LeadAgentTestException(response?.statusCode);
     return LeadAgentTestResult.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  }
+
+  /// Sends the chat message [messageId] to the person's agent again, because it did not arrive. Null when there is
+  /// nothing to send: it arrived meanwhile, or no agent is connected. Never retried: each request really sends it.
+  static Future<AgentDelivery?> retryHandoff(String messageId) async {
+    final response = await _call(
+      url: '$_leadAgentUrl/retry',
+      body: jsonEncode({'message_id': messageId}),
+      method: 'POST',
+      timeout: const Duration(seconds: 20),
+      retries: 0,
+    );
+    if (response?.statusCode == 409) return null;
+    if (response == null || response.statusCode != 200) {
+      throw Exception('Sending to the agent again failed: ${response?.statusCode}');
+    }
+    return AgentDelivery.fromMessageJson(jsonDecode(response.body) as Map<String, dynamic>);
+  }
+
+  /// The person's answer to "Send this to ChatGPT?" about the chat message [messageId]. A yes sends it and returns
+  /// what became of it, and whether the agent got the pendant button that Omi had. Throws [HandoffNotSentException]
+  /// when the server had nothing to send.
+  static Future<HandoffAnswer> answerHandoff(String messageId, {required String agentId, required bool send}) async {
+    final response = await _call(
+      url: '$_leadAgentUrl/answer',
+      body: jsonEncode({'message_id': messageId, 'agent_key_id': agentId, 'send': send}),
+      method: 'POST',
+      timeout: const Duration(seconds: 20),
+      retries: 0,
+    );
+    if (response?.statusCode == 409) throw const HandoffNotSentException();
+    if (response == null || response.statusCode != 200) {
+      throw Exception('Answering the agent question failed: ${response?.statusCode}');
+    }
+    return handoffAnswerFromJson(jsonDecode(response.body));
   }
 
   static Future<void> deleteMcpApiKey(String keyId) async {

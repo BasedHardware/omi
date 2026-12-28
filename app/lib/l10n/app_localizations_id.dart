@@ -18384,6 +18384,44 @@ class AppLocalizationsId extends AppLocalizations {
   String get waitingForSound => 'Menunggu audio';
 
   @override
+  String get agentHandoffNotDelivered => 'Tidak terkirim';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Belum terkonfirmasi';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name mungkin sudah menerima ini. Periksa $name sebelum meminta lagi.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name sudah mencapai batas';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name tidak terhubung';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Tidak dikirim. Omi tidak bisa melakukannya sendiri.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Pesan obrolan terbaru ikut dikirim.';
+
+  @override
+  String get agentHandoffIncluded => 'Disertakan dalam permintaan berikutnya.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Lain kali Omi langsung mengirim, dengan pesan terbaru jika perlu.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name juga akan menjawab tombol liontin Anda, menggantikan Omi. Anda dapat mengubahnya di Integrasi.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Tombol Liontin';
 
   @override

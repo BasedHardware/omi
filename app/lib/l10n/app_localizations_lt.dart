@@ -18386,6 +18386,44 @@ class AppLocalizationsLt extends AppLocalizations {
   String get waitingForSound => 'Laukiama garso';
 
   @override
+  String get agentHandoffNotDelivered => 'Nepristatyta';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Nepatvirtinta';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name galbūt jau tai gavo. Prieš prašydami dar kartą, patikrinkite $name.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name pasiekė limitą';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name neprijungtas';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Neišsiųsta. Omi pats to padaryti negali.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Kartu siunčiamos ir naujausios pokalbio žinutės.';
+
+  @override
+  String get agentHandoffIncluded => 'Įtraukta į vėlesnę užklausą.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Kitą kartą Omi išsiųs iškart, prireikus su naujausiomis žinutėmis.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name vietoj Omi atsakys ir į jūsų pakabuko mygtuką. Tai galite pakeisti skiltyje „Integracijos“.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Pakabuko mygtukas';
 
   @override

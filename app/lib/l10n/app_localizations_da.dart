@@ -18351,6 +18351,44 @@ class AppLocalizationsDa extends AppLocalizations {
   String get waitingForSound => 'Venter på lyd';
 
   @override
+  String get agentHandoffNotDelivered => 'Ikke leveret';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Ikke bekræftet';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name har måske allerede fået dette. Tjek $name, før du spørger igen.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name har nået sin grænse';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name er ikke tilsluttet';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Ikke sendt. Omi kan ikke gøre det selv.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Seneste chatbeskeder sendes med.';
+
+  @override
+  String get agentHandoffIncluded => 'Sendt med i en senere anmodning.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Næste gang sender Omi med det samme, om nødvendigt med seneste beskeder.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name svarer også på vedhængsknappen i stedet for Omi. Du kan ændre det under Integrationer.';
+  }
+
+  @override
   String get pendantButtonTitle => 'Vedhængsknap';
 
   @override

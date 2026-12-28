@@ -18400,6 +18400,44 @@ class AppLocalizationsUk extends AppLocalizations {
   String get waitingForSound => 'Очікування звуку';
 
   @override
+  String get agentHandoffNotDelivered => 'Не доставлено';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Не підтверджено';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Можливо, $name уже отримав цей запит. Перевірте $name, перш ніж просити знову.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name: досягнуто ліміту';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name: немає підключення';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Не надіслано. Сам Omi цього зробити не може.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Разом із цим буде надіслано нещодавні повідомлення чату.';
+
+  @override
+  String get agentHandoffIncluded => 'Включено до пізнішого запиту.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Наступного разу Omi надішле одразу, за потреби з нещодавніми повідомленнями.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name також відповідатиме на кнопку вашого кулона замість Omi. Це можна змінити в розділі «Інтеграції».';
+  }
+
+  @override
   String get pendantButtonTitle => 'Кнопка на кулоні';
 
   @override
