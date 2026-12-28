@@ -29,6 +29,7 @@ import 'package:omi/pages/memories/widgets/memory_edit_sheet.dart';
 import 'package:omi/pages/settings/daily_summary_detail_page.dart';
 import 'package:omi/pages/settings/data_privacy_page.dart';
 import 'package:omi/pages/settings/device_settings.dart';
+import 'package:omi/pages/settings/integrations_page.dart';
 import 'package:omi/pages/settings/wrapped_2025_page.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
@@ -292,6 +293,8 @@ Future<bool> openHomeDeepLink(
           switch (id) { 'data-privacy' => const DataPrivacyPage(), 'device' => const DeviceSettings(), _ => null };
       // Onto Settings, not from Home: with two panes that would take the pane Settings just got.
       if (page != null) unawaited(Navigator.of(context).push(omiPageRoute<void>(builder: (_) => page)));
+    case 'integrations':
+      unawaited(routeToPage(context, const IntegrationsPage()));
     case 'memories':
     case 'facts':
       unawaited(routeToPage(context, const MemoriesPage()));
@@ -434,5 +437,5 @@ Future<void> _prepareChat(BuildContext context, String? id) async {
   if (appId.isNotEmpty) selectedApp = await appProvider.getAppFromId(appId);
   appProvider.setSelectedChatAppId(appId);
   await messageProvider.refreshMessages();
-  if (messageProvider.messages.isEmpty) messageProvider.sendInitialAppMessage(selectedApp);
+  messageProvider.greetIfEmpty(selectedApp);
 }

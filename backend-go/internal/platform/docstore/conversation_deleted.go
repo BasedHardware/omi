@@ -2,6 +2,15 @@ package docstore
 
 import "time"
 
+// ConversationTombstones is the tenant collection of conversation deletion records.
+const ConversationTombstones = "deleted_conversations"
+
+// ConversationDeletionFlag checks the two stored spellings on the selected row.
+// Unlike Tx.ConversationDeleted it never follows a merge to another conversation.
+func ConversationDeletionFlag(row map[string]any) bool {
+	return row["deleted"] == true || row["is_deleted"] == true
+}
+
 // ConversationTombstone retains only the timing and merge evidence needed
 // to rule out a deleted recording when an upload lost its original binding.
 func ConversationTombstone(id string, row map[string]any, now time.Time) map[string]any {
@@ -14,6 +23,10 @@ func ConversationTombstone(id string, row map[string]any, now time.Time) map[str
 	// source and cannot exclude the others.
 	if external, ok := row["external_data"].(map[string]any); ok && external["merge_metadata"] != nil {
 		marker["has_merged_sources"] = true
+	}
+	// Proves to the rollback of that merge that its own card was deleted, and not another recording with the ID.
+	if job, ok := row["merge_target_job_id"].(string); ok && job != "" {
+		marker["merge_target_job_id"] = job
 	}
 	return marker
 }
@@ -29,7 +42,7 @@ func (t *Tx) ConversationDeleted(uid, id string) (bool, error) {
 	for hop := range maxMergeHops {
 		if hop > 0 {
 			// Accepting a deletion writes this before the row is removed.
-			tombstone, err := Doc("users", uid, "deleted_conversations", id)
+			tombstone, err := Doc("users", uid, ConversationTombstones, id)
 			if err != nil {
 				return false, err
 			}

@@ -93,25 +93,30 @@ class LocalConversationAudio {
   /// app-estimated one, never a file stamped to another conversation.
   static List<Wal> candidates(ServerConversation conversation, Iterable<Wal> wals, {required String? ownerUid}) {
     if (ownerUid == null || ownerUid.isEmpty) return const [];
-    final startSeconds = (conversation.startedAt ?? conversation.createdAt).millisecondsSinceEpoch / 1000;
-    final endSeconds = _endSeconds(conversation, startSeconds);
-    final windowStart = startSeconds - windowSlackSeconds;
-    final windowEnd = endSeconds + windowSlackSeconds;
-    final id = conversation.id;
-    final found = <Wal>[];
-    for (final wal in wals) {
-      if (wal.ownerUid != ownerUid) continue;
-      final inLineage = _stampedFor(wal, id) ||
+    final window = playbackWindow(conversation);
+    return [
+      for (final wal in wals)
+        if (isCandidate(wal, ownerUid, conversation.id, window.start, window.end)) wal,
+    ];
+  }
+
+  static ({double start, double end}) playbackWindow(ServerConversation conversation) {
+    final start = (conversation.startedAt ?? conversation.createdAt).millisecondsSinceEpoch / 1000;
+    return (start: start - windowSlackSeconds, end: _endSeconds(conversation, start) + windowSlackSeconds);
+  }
+
+  /// Shared by the warm pass and the SQLite reader. Keep subsecond boundaries
+  /// here even though the index uses whole seconds for its initial selection.
+  static bool isCandidate(Wal wal, String ownerUid, String id, double windowStart, double windowEnd) =>
+      wal.ownerUid == ownerUid &&
+      (_stampedFor(wal, id) ||
           (wal.timerStart < windowEnd &&
               wal.timerStart + wal.seconds > windowStart &&
               wal.conversationId == null &&
               wal.onDeviceConversation == null &&
               wal.clockRun == null &&
-              walTimerStartPlausible(wal.timerStart));
-      if (inLineage && _playable(wal, ownerUid)) found.add(wal);
-    }
-    return found;
-  }
+              walTimerStartPlausible(wal.timerStart))) &&
+      _playable(wal, ownerUid);
 
   /// Places files chosen by [LocalConversationAudio.candidates] on [conversation]'s wall clock.
   static LocalConversationAudio matchCandidates(ServerConversation conversation, List<Wal> candidates) {

@@ -24,11 +24,13 @@ extension AppState {
     NotificationCenter.default.post(name: .conversationsPageDidLoad, object: nil)
   }
 
-  /// Server-only revalidation for activation and Cmd+R.
-  func refreshConversations() async {
-    guard AuthState.shared.isSignedIn else { return }
-    await conversationRepository.refresh(query: currentConversationQuery)
+  /// Server-only revalidation for activation and Cmd+R. Returns whether the server answered.
+  @discardableResult
+  func refreshConversations() async -> Bool {
+    guard AuthState.shared.isSignedIn else { return false }
+    let answered = await conversationRepository.refresh(query: currentConversationQuery)
     NotificationCenter.default.post(name: .conversationsPageDidLoad, object: nil)
+    return answered
   }
 
   var canLoadMoreConversations: Bool {

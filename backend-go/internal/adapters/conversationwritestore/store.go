@@ -16,6 +16,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // DirtyPlan holds a Dream mark prepared before any transaction writes.
@@ -65,6 +66,9 @@ func (s Store) Apply(ctx context.Context, call apix.Call, edit conversationwrite
 		version, readErr := tx.GetVersion(ref, &row)
 		if readErr != nil {
 			return readErr
+		}
+		if playback.Quarantined(row) {
+			return rules.ErrMissing
 		}
 		if refusal := rules.Valid(row, !version.IsZero(), owner); refusal != nil {
 			return refusal

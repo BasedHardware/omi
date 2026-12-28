@@ -164,6 +164,24 @@ def test_processed_delivery_retires_the_row(rows):
     assert KEY not in rows[0]
 
 
+@pytest.mark.parametrize('legacy', [False, True])
+def test_go_summary_cohort_is_scoped_to_the_claim(rows, legacy):
+    row = rows[0][KEY]
+    row.update(go_summary_cohort=True, go_session_summary='sid')
+
+    def finish(*_):
+        assert batch_rollout.SUMMARY_COHORT.get() == 'sid'
+        return SUMMARY
+
+    if legacy:
+        reprocess.run(KEY, row['task_token'], finish, now=10_000.0)
+    else:
+        assert _deliver(rows, finish).outcome == 'done'
+    assert rows[0][KEY]['summary_seen']
+    assert batch_rollout.SUMMARY_COHORT.get() is None
+    assert batch_rollout.summary_cohort(rows[0][KEY]) is None
+
+
 @pytest.mark.parametrize('engine', ['go', 'python'])
 @pytest.mark.parametrize('committed', [False, True])
 def test_batch_session_replay_counts_only_the_first_summary_commit(rows, engine, committed, monkeypatch):

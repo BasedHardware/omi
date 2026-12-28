@@ -11,6 +11,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:uuid/uuid.dart';
 import 'package:omi/utils/persistent_isolate.dart';
+import 'package:omi/utils/wal_index_row.dart';
 
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -539,6 +540,39 @@ class WalSqliteStore {
         [coldBefore]));
   }
 
+  /// Consume each payload inside the statement lifetime. Census and totals need
+  /// one consistent snapshot, but neither needs a list of every payload.
+  T withPayloads<T>(
+    T Function(Iterable<(String, Map<String, dynamic>)>) read, {
+    int? coldBefore,
+    String where = '',
+    List<Object?> args = const [],
+    Iterable<String> exclude = const [],
+    bool keys = false,
+  }) {
+    final (notExcluded, excludeArgs) = _notExcluded(exclude);
+    final columns = keys ? 'row_key, payload_json' : 'payload_json';
+    final statement = _db.prepare(coldBefore == null
+        ? 'SELECT payload_json FROM wals ORDER BY seq'
+        : 'SELECT $columns FROM wals WHERE resident=0 AND timer_start < ?$notExcluded'
+            "${where.isEmpty ? '' : ' AND ($where)'} ORDER BY timer_start DESC, row_key DESC");
+    try {
+      final cursor = statement.selectCursor([if (coldBefore != null) coldBefore, ...excludeArgs, ...args]);
+      Iterable<(String, Map<String, dynamic>)> payloads() sync* {
+        while (cursor.moveNext()) {
+          yield (
+            keys ? cursor.current['row_key'] as String : '',
+            jsonDecode(cursor.current['payload_json'] as String) as Map<String, dynamic>
+          );
+        }
+      }
+
+      return read(payloads());
+    } finally {
+      statement.dispose();
+    }
+  }
+
   /// Cold rows (non-resident, started before [coldBefore]) matching [where],
   /// newest first, with their row keys. [where] and [args] are fixed SQL
   /// fragments built by [WalColdQuery]; nothing here interpolates row data.
@@ -664,6 +698,25 @@ class WalSqliteStore {
     ];
   }
 
+  // Validate payloads too. A corrupt or unowned cold row cannot be skipped.
+  bool onlyRecordingOwner(String uid) {
+    var seen = false;
+    final statement = _db.prepare('SELECT owner_uid, payload_json FROM wals');
+    try {
+      final rows = statement.selectCursor();
+      while (rows.moveNext()) {
+        final row = rows.current;
+        if (row['owner_uid'] != uid || decodeWalIndexRow(jsonDecode(row['payload_json'] as String)).ownerUid != uid) {
+          return false;
+        }
+        seen = true;
+      }
+      return seen;
+    } finally {
+      statement.dispose();
+    }
+  }
+
   /// Every row in insertion order, as the JSON index held them.
   List<Map<String, dynamic>> allRows() => _payloads(_db.select('SELECT payload_json FROM wals ORDER BY seq'));
 
@@ -735,4 +788,41 @@ extension WalSqliteRows on WalSqliteStore {
         for (final row in workingSet(ownerUids: ownerUids, recentTerminal: recentTerminal, recentSince: recentSince))
           Wal.fromJson(row),
       ];
+}
+
+/// One-shot cleanup for the retired, shared pendant database. Runs off the UI isolate.
+Future<void> eraseLegacyPendantInIsolate((String, String) args) async {
+  final (filePath, owner) = args;
+  // Never recreate the retired database if another erasure already removed it.
+  final db = sqlite3.open(filePath, mode: OpenMode.readWrite);
+  try {
+    db.execute('PRAGMA secure_delete=ON');
+    db.execute('BEGIN IMMEDIATE');
+    final tables = db
+        .select("SELECT name FROM sqlite_master WHERE type='table' AND name != 'sqlite_sequence'")
+        .map((row) => row['name'] as String)
+        .toSet();
+    if (tables.contains('sources')) {
+      if (tables.contains('frames')) {
+        db.execute('DELETE FROM frames WHERE source IN (SELECT id FROM sources WHERE owner = ?)', [owner]);
+      }
+      db.execute('DELETE FROM sources WHERE owner = ?', [owner]);
+    }
+    if (tables.contains('erased')) db.execute('DELETE FROM erased WHERE owner = ?', [owner]);
+    db.execute('COMMIT');
+
+    // No writer remains in this build. Preserve unfamiliar schemas and any surviving rows.
+    for (final table in tables) {
+      if (!const {'sources', 'frames', 'erased'}.contains(table) ||
+          db.select('SELECT 1 FROM $table LIMIT 1').isNotEmpty) {
+        return;
+      }
+    }
+  } finally {
+    db.dispose();
+  }
+  for (final suffix in ['-wal', '-shm', '']) {
+    final target = File('$filePath$suffix');
+    if (await target.exists()) await target.delete();
+  }
 }

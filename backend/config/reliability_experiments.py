@@ -45,7 +45,6 @@ BATCH_FOLLOWUP_PUSH_FLAG_KEY = 'batch_followup_push'
 RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
 MANUAL_END_LANDING_WAKE_FLAG_KEY = 'manual_end_landing_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
-TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
 STAGE_QUEUES_FLAG_KEY = 'stage_queues'
 FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
@@ -61,6 +60,7 @@ GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
 HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
 ACCOUNT_ANALYTICS_ERASE_FLAG_KEY = 'account_analytics_erase'
 PARAKEET_PHRASE_BOOST_FLAG_KEY = 'batch_parakeet_phrase_boost'
+AUDIO_RESEND_FLAG_KEY = 'audio_resend'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -254,12 +254,6 @@ EXPERIMENTS = {
         'show the merged live words under a conversation this phone feeds. Off, the endpoint refuses every '
         'connection.'
     ),
-    TITLE_AT_END_FLAG_KEY: (
-        'An open conversation is not named before it ends: the live-title step (one model call once an open '
-        'conversation holds three minutes of speech) is skipped, nothing is claimed or written for it, and the '
-        'conversation gets its title from the outline when it ends. A title already published on an open row is '
-        'left as it is. Off, CONVERSATIONS_V3_LIVE_TITLE alone decides, as on main.'
-    ),
     LIVE_WORDS_CASCADE_FLAG_KEY: (
         'Needs vendor_recognizer_on_opened_app, and end_open_conversation for parts 2 and 3 (the tail is kept '
         'with the End that experiment stores). (1) /v4/live-words accepts a text message {"type":"end"} and '
@@ -424,6 +418,13 @@ EXPERIMENTS = {
         'the rule admits gets up to 100 of their explicit, learned and People spellings (about 3 document reads per '
         '15 minutes fleet-wide) and that owner\'s windows decode boosted. Off, the owner gets the empty entry with no '
         'read, so the worker forgets any phrases it held and decodes that owner exactly as before.'
+    ),
+    AUDIO_RESEND_FLAG_KEY: (
+        'GET /v2/sync-local-files/audio-resend lists the stretches of time whose saved sound the server asks this '
+        'account\'s phone for, and POST /v2/sync-local-files/audio-resend/{window_id} takes the phone\'s files for one '
+        'of them (utils/batch_pipeline/resent_audio.py). Sound is stored only where it reproduces the key of a piece '
+        'that was already transcribed, in that piece\'s own conversation. Nothing is transcribed, no conversation is '
+        'created and no allowance is used. Off, both paths return 404 and nothing is read or written.'
     ),
 }
 

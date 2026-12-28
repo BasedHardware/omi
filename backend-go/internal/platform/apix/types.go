@@ -77,6 +77,9 @@ type Route struct {
 	// when Policy.Auth contains AuthSignedToken. It receives all headers and the bounded
 	// request body.
 	Verify SignedVerifier
+	// ValidateSecretKeyRequest combines required header and body validation
+	// before AuthAdminKey. It cannot grant access. Only Secret-Key is accepted.
+	ValidateSecretKeyRequest func(Input) *Error
 	// Refused, when set on an upload route, gives a 503 its final headers and body. It sees
 	// every 503 the handler or the shell answers and a failed UploadProxy hop, never an
 	// incumbent's own response. A nil body keeps the original one.

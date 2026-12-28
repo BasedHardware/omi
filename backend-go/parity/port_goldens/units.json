@@ -19,6 +19,7 @@
         "backend/database/conversations.py",
         "backend/models/conversation.py",
         "backend/utils/conversations/render.py",
+        "backend/utils/conversations/media_disclosure.py",
         "backend/utils/conversations/transcribing_hold.py",
         "backend/utils/conversations/list_filters.py",
         "backend/utils/conversations/projection_payload.py",
@@ -68,22 +69,1352 @@
       ],
       "routes": []
     },
-    "updates-releases": {
-      "case_floor": 1,
-      "go_paths": [
-        "internal/api/updates/**",
-        "internal/adapters/updatesstore/**",
-        "internal/adapters/githubreleases/**"
-      ],
-      "kind": "http",
-      "lane": "apid-2a",
+    "memory-history": {
       "python_sources": [
-        "backend/routers/firmware.py",
-        "backend/utils/github_releases.py"
+        "backend/routers/memories.py",
+        "backend/utils/memory/memory_service.py",
+        "backend/utils/memory/ledger_history_policy.py",
+        "backend/utils/memory/product_memory_read_service.py",
+        "backend/utils/memory/canonical_memory_adapter.py",
+        "backend/models/product_memory.py",
+        "backend/models/memories.py",
+        "backend/database/conversation_markers.py",
+        "backend/models/pre_pairing_quarantine.py",
+        "backend/utils/other/endpoints.py"
       ],
-      "recoverable": false,
-      "routes": [],
+      "routes": [
+        "GET /v3/memories/ledger-history"
+      ]
+    },
+    "memory-list": {
+      "python_sources": [
+        "backend/config/memory_own_sensitive.py",
+        "backend/config/memory_secret_patterns.py",
+        "backend/config/memory_secret_text.py",
+        "backend/models/owner_only_memory.py",
+        "backend/routers/memories.py",
+        "backend/utils/client_device.py",
+        "backend/utils/memory/device_scope_filter.py",
+        "backend/utils/memory/universal_list_cursor.py",
+        "backend/utils/memory/read_resilience.py",
+        "backend/utils/memory/canonical_visibility_filter.py",
+        "backend/utils/memory/canonical_lineage.py",
+        "backend/utils/memory/index_window.py",
+        "backend/utils/memory/index_window_cursor.py",
+        "backend/database/memories.py",
+        "backend/utils/encryption.py",
+        "backend/utils/other/list_budget.py",
+        "backend/config/firestore_read_levers.py",
+        "backend/utils/memory/memory_service.py",
+        "backend/utils/memory/product_memory_read_service.py",
+        "backend/utils/memory/canonical_memory_adapter.py",
+        "backend/models/product_memory.py",
+        "backend/models/memories.py",
+        "backend/database/conversation_markers.py",
+        "backend/models/pre_pairing_quarantine.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v3/memories"
+      ]
+    },
+    "memory-search": {
+      "python_sources": [
+        "backend/routers/memory_product.py",
+        "backend/database/memories.py",
+        "backend/utils/encryption.py",
+        "backend/utils/memory/product_authorization.py",
+        "backend/utils/memory/default_read_rollout.py",
+        "backend/utils/other/list_budget.py",
+        "backend/utils/memory/memory_service.py",
+        "backend/utils/memory/product_memory_read_service.py",
+        "backend/utils/memory/canonical_memory_adapter.py",
+        "backend/models/product_memory.py",
+        "backend/models/memories.py",
+        "backend/database/conversation_markers.py",
+        "backend/models/pre_pairing_quarantine.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /memory/search"
+      ]
+    },
+    "task-attribution": {
+      "python_sources": [
+        "backend/routers/task_recommendations.py",
+        "backend/database/task_recommendations.py",
+        "backend/database/task_intelligence_control.py",
+        "backend/models/task_recommendation.py",
+        "backend/models/task_intelligence.py",
+        "backend/utils/task_intelligence/recommendations.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py"
+      ],
+      "routes": [
+        "POST /v1/task-intelligence/interventions",
+        "POST /v1/task-intelligence/outcomes"
+      ]
+    },
+    "workstream-detail": {
+      "python_sources": [
+        "backend/routers/workstreams.py",
+        "backend/routers/canonical_task_access.py",
+        "backend/database/workstreams.py",
+        "backend/models/workstream.py",
+        "backend/models/action_item.py"
+      ],
+      "routes": [
+        "GET /v1/workstreams/{workstream_id}"
+      ]
+    },
+    "work-intents": {
+      "python_sources": [
+        "backend/routers/workstreams.py",
+        "backend/routers/canonical_task_access.py",
+        "backend/database/workstreams.py",
+        "backend/models/workstream.py",
+        "backend/models/action_item.py",
+        "backend/database/action_items.py",
+        "backend/database/goals.py",
+        "backend/utils/task_intelligence/workstream_index.py"
+      ],
+      "routes": [
+        "POST /v1/work-intents"
+      ]
+    },
+    "task-context": {
+      "python_sources": [
+        "backend/routers/task_recommendations.py",
+        "backend/database/task_recommendations.py",
+        "backend/database/task_intelligence_control.py",
+        "backend/models/task_recommendation.py",
+        "backend/models/task_intelligence.py",
+        "backend/utils/task_intelligence/recommendations.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py",
+        "backend/database/candidates.py",
+        "backend/models/candidate.py",
+        "backend/utils/client_device.py"
+      ],
+      "routes": [
+        "POST /v1/task-intelligence/feedback",
+        "PUT /v1/task-intelligence/context-snapshot"
+      ]
+    },
+    "candidate-reads": {
+      "python_sources": [
+        "backend/routers/staged_tasks.py",
+        "backend/routers/candidates.py",
+        "backend/database/staged_tasks.py",
+        "backend/database/candidates.py",
+        "backend/models/staged_task.py",
+        "backend/models/candidate.py",
+        "backend/models/action_item.py"
+      ],
+      "routes": [
+        "GET /v1/staged-tasks",
+        "GET /v1/candidates/{candidate_id}"
+      ]
+    },
+    "staged-writes": {
+      "python_sources": [
+        "backend/routers/staged_tasks.py",
+        "backend/database/candidates.py",
+        "backend/database/staged_tasks.py",
+        "backend/utils/task_intelligence/candidate_service.py",
+        "backend/utils/task_intelligence/staged_migration.py",
+        "backend/database/staged_promote_cache.py"
+      ],
+      "routes": [
+        "POST /v1/staged-tasks",
+        "DELETE /v1/staged-tasks",
+        "DELETE /v1/staged-tasks/{task_id}",
+        "PATCH /v1/staged-tasks/batch-scores"
+      ]
+    },
+    "staged-promote": {
+      "python_sources": [
+        "backend/routers/staged_tasks.py",
+        "backend/database/candidates.py",
+        "backend/database/staged_tasks.py",
+        "backend/utils/task_intelligence/candidate_service.py",
+        "backend/utils/task_intelligence/staged_migration.py",
+        "backend/database/staged_promote_cache.py",
+        "backend/routers/candidates.py",
+        "backend/models/candidate.py"
+      ],
+      "routes": [
+        "POST /v1/staged-tasks/promote"
+      ]
+    },
+    "candidate-create": {
+      "python_sources": [
+        "backend/routers/candidates.py",
+        "backend/database/candidates.py",
+        "backend/models/candidate.py",
+        "backend/models/action_item.py",
+        "backend/utils/task_intelligence/candidate_service.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py"
+      ],
+      "routes": [
+        "POST /v1/candidates"
+      ]
+    },
+    "candidate-summary": {
+      "python_sources": [
+        "backend/routers/candidates.py",
+        "backend/database/candidates.py",
+        "backend/models/candidate.py",
+        "backend/models/action_item.py",
+        "backend/utils/task_intelligence/candidate_service.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py",
+        "backend/database/summary_task_links.py",
+        "backend/models/structured.py",
+        "backend/utils/task_intelligence/summary_tasks.py"
+      ],
+      "routes": [
+        "POST /v1/candidates/from-conversation"
+      ]
+    },
+    "candidate-accept": {
+      "python_sources": [
+        "backend/routers/candidates.py",
+        "backend/database/candidates.py",
+        "backend/models/candidate.py",
+        "backend/models/action_item.py",
+        "backend/utils/task_intelligence/candidate_service.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py",
+        "backend/database/summary_task_links.py",
+        "backend/models/structured.py",
+        "backend/utils/task_intelligence/summary_tasks.py",
+        "backend/database/workstreams.py",
+        "backend/database/action_items.py"
+      ],
+      "routes": [
+        "POST /v1/candidates/{candidate_id}/accept"
+      ]
+    },
+    "candidate-retry": {
+      "python_sources": [
+        "backend/routers/candidates.py",
+        "backend/database/candidates.py",
+        "backend/models/candidate.py",
+        "backend/models/action_item.py",
+        "backend/utils/task_intelligence/candidate_service.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py",
+        "backend/database/summary_task_links.py",
+        "backend/models/structured.py",
+        "backend/utils/task_intelligence/summary_tasks.py",
+        "backend/database/workstreams.py",
+        "backend/database/action_items.py"
+      ],
+      "routes": [
+        "POST /v1/candidates/{candidate_id}/accept",
+        "POST /v1/candidates/from-conversation"
+      ]
+    },
+    "candidate-validation": {
+      "python_sources": [
+        "backend/routers/candidates.py",
+        "backend/database/candidates.py",
+        "backend/models/candidate.py",
+        "backend/models/action_item.py",
+        "backend/utils/task_intelligence/candidate_service.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py",
+        "backend/models/action_item.py",
+        "backend/models/task_intelligence.py"
+      ],
+      "routes": [
+        "POST /v1/candidates"
+      ]
+    },
+    "pending-work": {
+      "python_sources": [
+        "backend/routers/pending_work.py",
+        "backend/database/processing_attention.py",
+        "backend/database/sync_jobs.py",
+        "backend/models/pending_work.py",
+        "backend/utils/conversations/home_step.py"
+      ],
+      "routes": [
+        "GET /v1/pending-work"
+      ]
+    },
+    "goal-reads": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/goals.py",
+        "backend/database/goals.py",
+        "backend/models/goal.py"
+      ],
+      "routes": [
+        "GET /v1/goals/{goal_id}",
+        "GET /v1/goals/{goal_id}/history"
+      ],
       "rules": []
+    },
+    "screen-summary": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/focus_sessions.py",
+        "backend/database/screen_activity.py",
+        "backend/models/screen_activity.py"
+      ],
+      "routes": [
+        "GET /v1/screen-activity/summary"
+      ],
+      "rules": []
+    },
+    "item-reads": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/action_items.py",
+        "backend/database/action_items.py",
+        "backend/models/action_item.py",
+        "backend/database/action_items_cache.py"
+      ],
+      "routes": [
+        "GET /v1/action-items/{action_item_id}"
+      ],
+      "rules": []
+    },
+    "mcp-speech": {
+      "kind": "http",
+      "python_sources": [
+        "backend/database/transcript_search.py",
+        "backend/utils/mcp_server/handlers/transcripts.py",
+        "backend/database/transcript_multipart.py",
+        "backend/routers/mcp_sse.py"
+      ],
+      "routes": [
+        "POST /v1/mcp"
+      ],
+      "rules": []
+    },
+    "shared-reads": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/conversations.py",
+        "backend/database/conversations.py",
+        "backend/database/transcript_multipart.py",
+        "backend/models/conversation.py",
+        "backend/utils/conversations/media_disclosure.py"
+      ],
+      "routes": [
+        "GET /v1/conversations/{conversation_id}/shared"
+      ],
+      "rules": []
+    },
+    "folder-reads": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/folders.py",
+        "backend/database/folders.py",
+        "backend/database/conversations.py",
+        "backend/models/conversation.py",
+        "backend/models/pre_pairing_quarantine.py",
+        "backend/utils/conversations/transcribing_hold.py",
+        "backend/models/folder.py"
+      ],
+      "routes": [
+        "GET /v1/folders/{folder_id}/conversations"
+      ],
+      "rules": []
+    },
+    "speakers": {
+      "python_sources": [
+        "backend/routers/speaker_tag_prompts.py",
+        "backend/routers/speech_profile.py",
+        "backend/database/voice_profiles.py",
+        "backend/utils/speaker_tag_prompts/service.py",
+        "backend/utils/other/storage.py",
+        "backend/database/conversations.py",
+        "backend/database/conversation_markers.py",
+        "backend/database/redis_db.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/speaker-tag-prompts/ignored-voices",
+        "GET /v1/users/voice-profile-settings",
+        "GET /v3/speech-profile",
+        "GET /v3/speech-profile/status",
+        "POST /v1/speaker-tag-prompts/dismiss"
+      ]
+    },
+    "owner-recaps": {
+      "python_sources": [
+        "backend/routers/users.py",
+        "backend/database/daily_summaries.py",
+        "backend/database/conversation_sources.py",
+        "backend/models/daily_summary.py",
+        "backend/utils/daily_summary_validation.py",
+        "backend/database/conversation_markers.py",
+        "backend/utils/memory/recap_review.py",
+        "backend/utils/daily_summary_search.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/users/daily-summaries",
+        "GET /v1/users/daily-summaries/search",
+        "GET /v1/users/daily-summaries/{summary_id}",
+        "GET /v1/daily-summaries/{summary_id}/shared"
+      ]
+    },
+    "owner-people": {
+      "python_sources": [
+        "backend/routers/users.py",
+        "backend/database/users.py",
+        "backend/models/other.py",
+        "backend/database/speaker_learning_jobs.py",
+        "backend/database/people_stats_cache.py",
+        "backend/database/conversation_scan.py",
+        "backend/utils/people_stats.py",
+        "backend/models/person_confidence.py",
+        "backend/utils/other/storage.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/users/people",
+        "GET /v1/users/people/{person_id}"
+      ]
+    },
+    "integration-callback": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/integrations.py",
+        "backend/templates/oauth_callback.html"
+      ],
+      "routes": [
+        "GET /v2/integrations/{app_key}/callback"
+      ]
+    },
+    "integration-url": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/integrations.py"
+      ],
+      "routes": [
+        "GET /v1/integrations/{app_key}/oauth-url"
+      ]
+    },
+    "integration-writes": {
+      "python_sources": [
+        "backend/routers/integrations.py",
+        "backend/utils/integrations_registry.py",
+        "backend/database/users.py",
+        "backend/database/live_account_writes.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "DELETE /v1/integrations/{app_key}",
+        "PUT /v1/integrations/apple-health/sync",
+        "PUT /v1/integrations/{app_key}"
+      ]
+    },
+    "task-asana": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/task_integrations.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/task_integrations_ops.py"
+      ],
+      "routes": [
+        "GET /v1/task-integrations/asana/projects/{workspace_gid}",
+        "GET /v1/task-integrations/asana/workspaces"
+      ]
+    },
+    "task-callback": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/task_integrations.py",
+        "backend/templates/oauth_callback.html"
+      ],
+      "routes": [
+        "GET /v2/integrations/asana/callback",
+        "GET /v2/integrations/clickup/callback",
+        "GET /v2/integrations/google-tasks/callback",
+        "GET /v2/integrations/todoist/callback"
+      ]
+    },
+    "task-clickup": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/task_integrations.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/task_integrations_ops.py"
+      ],
+      "routes": [
+        "GET /v1/task-integrations/clickup/lists/{space_id}",
+        "GET /v1/task-integrations/clickup/spaces/{team_id}",
+        "GET /v1/task-integrations/clickup/teams"
+      ]
+    },
+    "task-oauth": {
+      "python_sources": [
+        "backend/routers/task_integrations.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/task-integrations/{app_key}/oauth-url"
+      ]
+    },
+    "task-provider": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/task_integrations.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/task_integrations_ops.py"
+      ],
+      "routes": [
+        "POST /v1/task-integrations/{app_key}/tasks"
+      ]
+    },
+    "task-settings": {
+      "python_sources": [
+        "backend/routers/task_integrations.py",
+        "backend/database/users.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "DELETE /v1/task-integrations/{app_key}",
+        "PUT /v1/task-integrations/default",
+        "PUT /v1/task-integrations/{app_key}"
+      ]
+    },
+    "x-account": {
+      "python_sources": [
+        "backend/routers/x_connector.py",
+        "backend/utils/x_connector.py",
+        "backend/database/users.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/x/oauth-url",
+        "POST /v1/x/disconnect"
+      ]
+    },
+    "synchttp-audio-file": {
+      "python_sources": [
+        "backend/utils/conversations/history_gate.py",
+        "backend/routers/sync.py",
+        "backend/utils/sync/playback.py",
+        "backend/utils/other/storage.py",
+        "backend/utils/other/record_wal_readback.py",
+        "backend/utils/other/gcs_audio_discovery.py",
+        "backend/utils/other/raw_audio.py",
+        "backend/utils/cloud_tasks.py",
+        "backend/database/conversations.py",
+        "backend/database/conversation_disclosure.py",
+        "backend/utils/conversations/media_disclosure.py",
+        "backend/database/record_wal_handoff.py",
+        "backend/utils/conversations/v3/audio.py"
+      ],
+      "routes": [
+        "GET /v1/sync/audio/{conversation_id}/{audio_file_id}"
+      ]
+    },
+    "synchttp-audio-precache": {
+      "python_sources": [
+        "backend/utils/conversations/history_gate.py",
+        "backend/routers/sync.py",
+        "backend/utils/sync/playback.py",
+        "backend/utils/other/storage.py",
+        "backend/utils/cloud_tasks.py",
+        "backend/database/conversations.py",
+        "backend/database/conversation_disclosure.py",
+        "backend/utils/conversations/media_disclosure.py",
+        "backend/utils/conversations/v3/audio.py"
+      ],
+      "routes": [
+        "POST /v1/sync/audio/{conversation_id}/precache"
+      ]
+    },
+    "synchttp-audio-urls": {
+      "python_sources": [
+        "backend/utils/conversations/history_gate.py",
+        "backend/routers/sync.py",
+        "backend/utils/sync/playback.py",
+        "backend/utils/other/storage.py",
+        "backend/utils/cloud_tasks.py",
+        "backend/database/conversations.py",
+        "backend/database/conversation_disclosure.py",
+        "backend/utils/conversations/media_disclosure.py",
+        "backend/database/record_wal_handoff.py",
+        "backend/utils/conversations/v3/audio.py"
+      ],
+      "routes": [
+        "GET /v1/sync/audio/{conversation_id}/urls"
+      ]
+    },
+    "synchttp-capture-end": {
+      "python_sources": [
+        "backend/routers/sync.py",
+        "backend/models/sync_job_status.py",
+        "backend/database/capture_end.py",
+        "backend/utils/sync/capture_end.py",
+        "backend/database/pipeline_ledger.py"
+      ],
+      "routes": [
+        "POST /v2/sync-capture-end"
+      ]
+    },
+    "synchttp-capture-intake": {
+      "python_sources": [
+        "backend/routers/sync.py",
+        "backend/utils/other/raw_audio.py",
+        "backend/utils/capture/shared_receipt_http.py",
+        "backend/utils/capture/shared_receipts.py",
+        "backend/utils/capture/coverage_endpoint.py",
+        "backend/utils/other/audio_frame_table.py",
+        "backend/database/batch_pipeline_privacy.py"
+      ],
+      "routes": [
+        "POST /v2/sync-local-files"
+      ]
+    },
+    "synchttp-capture-manifest": {
+      "python_sources": [
+        "backend/routers/sync.py",
+        "backend/models/sync_job_status.py",
+        "backend/utils/sync/provenance.py",
+        "backend/utils/sync/capture_manifest.py",
+        "backend/database/sync_record_wait_cache.py"
+      ],
+      "routes": [
+        "POST /v2/sync-capture-manifest"
+      ]
+    },
+    "synchttp-capture-receipts": {
+      "python_sources": [
+        "backend/utils/capture/shared_receipt_http.py",
+        "backend/utils/capture/shared_receipts.py",
+        "backend/utils/capture/coverage_endpoint.py",
+        "backend/utils/other/audio_frame_table.py",
+        "backend/database/batch_pipeline_privacy.py"
+      ],
+      "routes": [
+        "POST /v2/capture-receipts"
+      ]
+    },
+    "synchttp-capture-upload": {
+      "python_sources": [
+        "backend/routers/sync.py",
+        "backend/utils/other/raw_audio.py",
+        "backend/utils/capture/shared_receipt_http.py",
+        "backend/utils/capture/shared_receipts.py",
+        "backend/utils/capture/coverage_endpoint.py",
+        "backend/utils/other/audio_frame_table.py",
+        "backend/database/batch_pipeline_privacy.py"
+      ],
+      "routes": [
+        "POST /v2/capture-receipts/upload"
+      ]
+    },
+    "developer-keys": {
+      "python_sources": [
+        "backend/routers/api_key_management.py",
+        "backend/database/api_key_metadata.py",
+        "backend/database/dev_api_key.py",
+        "backend/database/mcp_api_key.py",
+        "backend/config/mcp_scopes.py",
+        "backend/dependencies.py",
+        "backend/database/lead_agent.py",
+        "backend/models/connector_access.py",
+        "backend/models/dev_api_key.py",
+        "backend/models/mcp_api_key.py",
+        "backend/utils/mcp_scopes.py",
+        "backend/utils/scopes.py"
+      ],
+      "routes": [
+        "GET /v1/dev/keys",
+        "GET /v1/mcp/keys",
+        "GET /v1/mcp/keys/scopes"
+      ]
+    },
+    "searchtools": {
+      "python_sources": [
+        "backend/routers/search.py",
+        "backend/database/folders.py",
+        "backend/database/conversation_visibility_counts.py",
+        "backend/database/daily_summaries.py",
+        "backend/database/users.py",
+        "backend/database/memories.py"
+      ],
+      "routes": [
+        "GET /v1/search/overview"
+      ]
+    },
+    "import-jobs": {
+      "python_sources": [
+        "backend/routers/imports.py",
+        "backend/database/import_jobs.py",
+        "backend/models/import_job.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "DELETE /v1/import/jobs/{job_id}",
+        "POST /v1/import/jobs/{job_id}/cancel"
+      ]
+    },
+    "entity-pages": {
+      "kind": "http",
+      "python_sources": [
+        "backend/config/dream_agent.py",
+        "backend/database/action_item_codec.py",
+        "backend/database/conversation_markers.py",
+        "backend/database/conversation_sources.py",
+        "backend/database/conversations.py",
+        "backend/database/free_history.py",
+        "backend/database/knowledge_graph.py",
+        "backend/database/memories.py",
+        "backend/database/review_queries.py",
+        "backend/database/review_store.py",
+        "backend/database/task_intelligence_control.py",
+        "backend/database/users.py",
+        "backend/models/entity_pages.py",
+        "backend/models/memory_evidence.py",
+        "backend/models/product_memory.py",
+        "backend/models/review.py",
+        "backend/routers/review.py",
+        "backend/utils/action_item_visibility.py",
+        "backend/utils/conversations/history_gate.py",
+        "backend/utils/entity_pages.py",
+        "backend/utils/memory/canonical_memory_adapter.py",
+        "backend/utils/memory/canonical_visibility_filter.py",
+        "backend/utils/memory/memory_service.py",
+        "backend/utils/memory/product_memory_read_service.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/other/list_budget.py",
+        "backend/utils/review.py"
+      ],
+      "routes": [
+        "GET /v1/entities/{entity_id}/page"
+      ]
+    },
+    "developer-goals": {
+      "python_sources": [
+        "backend/routers/developer.py",
+        "backend/dependencies.py",
+        "backend/database/goals.py",
+        "backend/utils/goals_response.py"
+      ],
+      "routes": [
+        "GET /v1/dev/user/goals",
+        "GET /v1/dev/user/goals/{goal_id}",
+        "GET /v1/dev/user/goals/{goal_id}/history",
+        "PATCH /v1/dev/user/goals/{goal_id}",
+        "PATCH /v1/dev/user/goals/{goal_id}/progress"
+      ]
+    },
+    "conversation-entities": {
+      "kind": "http",
+      "python_sources": [
+        "backend/database/conversation_markers.py",
+        "backend/database/conversation_sources.py",
+        "backend/database/conversations.py",
+        "backend/database/free_history.py",
+        "backend/database/knowledge_graph.py",
+        "backend/database/memories.py",
+        "backend/database/review_queries.py",
+        "backend/database/review_store.py",
+        "backend/database/task_intelligence_control.py",
+        "backend/database/users.py",
+        "backend/models/entity_pages.py",
+        "backend/models/review.py",
+        "backend/routers/review.py",
+        "backend/utils/conversations/history_gate.py",
+        "backend/utils/entity_pages.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/other/list_budget.py",
+        "backend/utils/review.py"
+      ],
+      "routes": [
+        "GET /v1/conversations/{conversation_id}/entities"
+      ]
+    },
+    "review": {
+      "kind": "http",
+      "python_sources": [
+        "backend/config/open_loops.py",
+        "backend/config/spaces_sync_api.py",
+        "backend/database/notifications.py",
+        "backend/database/open_loops.py",
+        "backend/routers/review.py",
+        "backend/routers/spaces.py",
+        "backend/utils/open_loops/service.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/review/open-loops",
+        "GET /v1/spaces/{sid}/changes"
+      ]
+    },
+    "app-installs": {
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/models/app.py",
+        "backend/database/apps.py",
+        "backend/database/marketplace_drafts.py",
+        "backend/database/marketplace_installs.py",
+        "backend/database/redis_db.py",
+        "backend/utils/apps.py",
+        "backend/utils/plugin_transport.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "POST /v1/apps/disable",
+        "POST /v1/apps/enable"
+      ]
+    },
+    "app-keys": {
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/database/apps.py",
+        "backend/database/marketplace_drafts.py",
+        "backend/utils/apps.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "DELETE /v1/apps/{app_id}/keys/{key_id}",
+        "GET /v1/apps/{app_id}/keys",
+        "POST /v1/apps/{app_id}/keys"
+      ]
+    },
+    "app-notification": {
+      "python_sources": [
+        "backend/routers/integration.py",
+        "backend/models/app.py",
+        "backend/models/notification_message.py",
+        "backend/utils/apps.py",
+        "backend/utils/app_account_access.py",
+        "backend/database/apps.py",
+        "backend/database/redis_db.py",
+        "backend/database/account_deletion_marker.py",
+        "backend/utils/notification_dispatch.py",
+        "backend/utils/notifications.py",
+        "backend/database/notifications.py"
+      ],
+      "routes": [
+        "POST /v2/integrations/{app_id}/notification"
+      ]
+    },
+    "app-oauth": {
+      "python_sources": [
+        "backend/routers/oauth.py",
+        "backend/templates/oauth_authenticate.html",
+        "backend/templates/_oauth_shared_styles.html",
+        "backend/models/app.py",
+        "backend/database/apps.py",
+        "backend/database/marketplace_drafts.py",
+        "backend/utils/apps.py",
+        "backend/utils/request_validation.py"
+      ],
+      "routes": [
+        "GET /v1/oauth/authorize"
+      ]
+    },
+    "app-personas": {
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/database/apps.py",
+        "backend/utils/apps.py",
+        "backend/models/app.py",
+        "backend/models/persona_sources.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/apps/persona-sources",
+        "GET /v1/personas"
+      ]
+    },
+    "app-reauthorize": {
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/database/apps.py",
+        "backend/database/marketplace_drafts.py",
+        "backend/database/redis_db.py",
+        "backend/utils/mcp_client.py",
+        "backend/utils/apps.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "POST /v1/apps/{app_id}/mcp/authorize"
+      ]
+    },
+    "app-removal": {
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/database/apps.py",
+        "backend/database/marketplace_drafts.py",
+        "backend/utils/apps.py",
+        "backend/utils/other/endpoints.py",
+        "backend/database/redis_db.py",
+        "backend/database/apps_catalog_cache.py"
+      ],
+      "routes": [
+        "DELETE /v1/apps/{app_id}"
+      ]
+    },
+    "app-summary": {
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/database/redis_db.py",
+        "backend/utils/admin_key.py"
+      ],
+      "routes": [
+        "DELETE /v1/summary-app-ids/{app_id}",
+        "GET /v1/summary-app-ids",
+        "POST /v1/summary-app-ids/{app_id}"
+      ]
+    },
+    "app-tasks": {
+      "python_sources": [
+        "backend/routers/integration.py",
+        "backend/models/integrations.py",
+        "backend/utils/action_item_visibility.py",
+        "backend/utils/apps.py",
+        "backend/database/apps.py",
+        "backend/database/action_items.py",
+        "backend/database/redis_db.py",
+        "backend/database/conversation_markers.py",
+        "backend/utils/app_account_access.py",
+        "backend/database/account_deletion_marker.py"
+      ],
+      "routes": [
+        "GET /v2/integrations/{app_id}/tasks"
+      ]
+    },
+    "chat-data": {
+      "python_sources": [
+        "backend/routers/chat.py",
+        "backend/routers/chat_sessions.py",
+        "backend/models/chat_session.py",
+        "backend/database/helpers.py",
+        "backend/utils/feature_activity.py",
+        "backend/database/feature_activity.py",
+        "backend/utils/product_metrics.py",
+        "backend/routers/chat_first.py",
+        "backend/database/chat.py",
+        "backend/database/redis_db.py",
+        "backend/database/auth.py",
+        "backend/database/conversation_sources.py",
+        "backend/models/chat.py",
+        "backend/models/chat_first.py",
+        "backend/utils/chat_session_target.py",
+        "backend/utils/device_tools.py",
+        "backend/database/task_intelligence_control.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py"
+      ],
+      "routes": [
+        "GET /v2/desktop/messages",
+        "GET /v2/messages",
+        "GET /v2/messages/shared/{token}",
+        "POST /v1/chat-first/blocks/validate",
+        "POST /v1/chat/deferrals",
+        "POST /v1/chat/materialize-prompts",
+        "POST /v2/chat/materialize-prompts",
+        "POST /v2/desktop/messages",
+        "POST /v2/messages/device-tool/{call_id}/result",
+        "POST /v2/messages/share",
+        "POST /v2/messages/{message_id}/report"
+      ]
+    },
+    "messaging-proofs": {
+      "python_sources": [
+        "backend/routers/messaging.py",
+        "backend/database/messaging.py",
+        "backend/database/messaging_lines.py",
+        "backend/models/messaging.py",
+        "backend/utils/messaging/access.py",
+        "backend/utils/messaging/identity.py",
+        "backend/config/messaging.py",
+        "backend/config/rollout_cohorts.py",
+        "backend/config/subscription_promo.py",
+        "backend/database/users.py",
+        "backend/utils/subscription.py",
+        "backend/utils/rate_limit_config.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "POST /v1/messaging/link-proofs"
+      ]
+    },
+    "voice-inbox": {
+      "python_sources": [
+        "backend/routers/voice_inbox.py",
+        "backend/database/lead_agent.py",
+        "backend/database/button_agents.py",
+        "backend/database/mcp_oauth.py",
+        "backend/config/agent_handoff.py",
+        "backend/config/refactor_modes.py",
+        "backend/config/mcp_agents.py",
+        "backend/utils/voice_inbox_guide.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/mcp/voice-inbox/guide",
+        "GET /v1/users/lead-agent"
+      ]
+    },
+    "convwrite": {
+      "python_sources": [
+        "backend/config/app_channel.py",
+        "backend/config/conversations_v3.py",
+        "backend/config/firestore_read_levers.py",
+        "backend/config/monthly_usage.py",
+        "backend/config/support_credit.py",
+        "backend/database/auth.py",
+        "backend/database/conversation_search_index_jobs.py",
+        "backend/database/conversations.py",
+        "backend/database/conversations_v3_live.py",
+        "backend/database/fsr_read_cache.py",
+        "backend/database/home_feed_writer.py",
+        "backend/database/legal_holds.py",
+        "backend/database/monthly_usage_totals.py",
+        "backend/database/people_stats_cache.py",
+        "backend/database/redis_db.py",
+        "backend/database/user_usage.py",
+        "backend/models/conversation.py",
+        "backend/models/structured.py",
+        "backend/routers/conversations.py",
+        "backend/utils/conversations/analytics.py",
+        "backend/utils/conversations/beta_client_marker.py",
+        "backend/utils/conversations/history_gate.py",
+        "backend/utils/conversations/paid_lock_recovery.py",
+        "backend/utils/conversations/share_email.py",
+        "backend/utils/conversations/transcribing_hold.py",
+        "backend/utils/conversations/typesense_index.py",
+        "backend/utils/conversations/v3/capture_device.py",
+        "backend/utils/conversations/v3/client_capability.py",
+        "backend/utils/conversations/v3/live.py",
+        "backend/utils/conversations/v3/sync_offset.py",
+        "backend/utils/conversations/v3/sync_repeats.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/speakers/display.py",
+        "backend/utils/subscription.py",
+        "backend/utils/support_credit.py"
+      ],
+      "routes": [
+        "DELETE /v1/conversations/{conversation_id}/calendar-event",
+        "GET /v1/conversations/live",
+        "GET /v1/conversations/{conversation_id}/analytics",
+        "GET /v1/conversations/{conversation_id}/share-recipients",
+        "PATCH /v1/conversations/{conversation_id}/starred",
+        "PATCH /v1/conversations/{conversation_id}/title",
+        "PATCH /v1/conversations/{conversation_id}/visibility"
+      ]
+    },
+    "owner-people-writes": {
+      "python_sources": [
+        "backend/routers/users.py",
+        "backend/database/users.py",
+        "backend/database/people.py",
+        "backend/models/other.py",
+        "backend/utils/other/endpoints.py",
+        "backend/database/speaker_learning_jobs.py",
+        "backend/database/speaker_profile_authority.py",
+        "backend/utils/speaker_learning_policy.py",
+        "backend/utils/owner_voice_evidence.py",
+        "backend/utils/speakers/auto_enroll.py",
+        "backend/database/person_aliases.py"
+      ],
+      "routes": [
+        "PATCH /v1/users/people/{person_id}/name",
+        "POST /v1/users/people"
+      ]
+    },
+    "owner-recap-writes": {
+      "python_sources": [
+        "backend/routers/users.py",
+        "backend/database/daily_summaries.py",
+        "backend/database/redis_db.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "DELETE /v1/users/daily-summaries/{summary_id}",
+        "PATCH /v1/users/daily-summaries/{summary_id}/visibility"
+      ]
+    },
+    "speakers-delete": {
+      "python_sources": [
+        "backend/database/legal_holds.py",
+        "backend/database/people_generation.py",
+        "backend/database/recurring_voices.py",
+        "backend/database/speaker_auto_enroll.py",
+        "backend/database/users.py",
+        "backend/routers/users.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/other/storage.py",
+        "backend/utils/speakers/auto_enroll.py",
+        "backend/utils/speakers/recurring_voices.py"
+      ],
+      "routes": [
+        "DELETE /v1/users/people/{person_id}"
+      ]
+    },
+    "speakers-extra": {
+      "python_sources": [
+        "backend/routers/speech_profile.py",
+        "backend/routers/people.py",
+        "backend/routers/speaker_tag_prompts.py",
+        "backend/database/people.py",
+        "backend/database/users.py",
+        "backend/database/voice_profiles.py",
+        "backend/utils/speaker_tag_prompts/service.py",
+        "backend/utils/other/storage.py",
+        "backend/models/other.py",
+        "backend/models/speaker_tag_prompts.py",
+        "backend/utils/other/endpoints.py",
+        "backend/database/speaker_learning_jobs.py",
+        "backend/database/speaker_profile_authority.py",
+        "backend/utils/speaker_learning_policy.py",
+        "backend/utils/owner_voice_evidence.py",
+        "backend/utils/speakers/auto_enroll.py",
+        "backend/database/person_aliases.py"
+      ],
+      "routes": [
+        "GET /v3/speech-profile/expand",
+        "GET /v4/speech-profile",
+        "PATCH /v1/users/people/{person_id}/pinned",
+        "POST /v1/speaker-tag-prompts/shown"
+      ]
+    },
+    "speakers-restore": {
+      "python_sources": [
+        "backend/routers/speaker_tag_prompts.py",
+        "backend/database/conversations.py",
+        "backend/database/voice_profiles.py",
+        "backend/utils/speaker_tag_prompts/service.py",
+        "backend/utils/speaker_tag_prompts/selection.py",
+        "backend/models/speaker_tag_prompts.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "DELETE /v1/speaker-tag-prompts/ignored-voices/{conversation_id}/{speaker_id}"
+      ]
+    },
+    "speakers-sample": {
+      "python_sources": [
+        "backend/database/people.py",
+        "backend/database/people_generation.py",
+        "backend/database/person_aliases.py",
+        "backend/database/speaker_learning_jobs.py",
+        "backend/database/speaker_profile_authority.py",
+        "backend/database/users.py",
+        "backend/database/voice_profiles.py",
+        "backend/models/other.py",
+        "backend/models/speaker_tag_prompts.py",
+        "backend/routers/people.py",
+        "backend/routers/speaker_tag_prompts.py",
+        "backend/routers/speech_profile.py",
+        "backend/routers/users.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/other/storage.py",
+        "backend/utils/owner_voice_evidence.py",
+        "backend/utils/speaker_learning_policy.py",
+        "backend/utils/speaker_tag_prompts/service.py",
+        "backend/utils/speakers/auto_enroll.py",
+        "backend/utils/speakers/person_pool.py",
+        "backend/utils/speakers/refinement.py",
+        "backend/utils/stt/speaker_match.py"
+      ],
+      "routes": [
+        "DELETE /v1/users/people/{person_id}/speech-samples/{sample_index}"
+      ]
+    },
+    "speakers-shown": {
+      "python_sources": [
+        "backend/routers/speaker_tag_prompts.py",
+        "backend/database/conversations.py",
+        "backend/database/voice_profiles.py",
+        "backend/database/owner_confirmation.py",
+        "backend/utils/speaker_tag_prompts/service.py",
+        "backend/models/speaker_tag_prompts.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "POST /v1/speaker-tag-prompts/shown"
+      ]
+    },
+    "speakers-unexpand": {
+      "python_sources": [
+        "backend/database/people.py",
+        "backend/database/people_generation.py",
+        "backend/database/person_aliases.py",
+        "backend/database/speaker_learning_jobs.py",
+        "backend/database/speaker_profile_authority.py",
+        "backend/database/users.py",
+        "backend/database/voice_profiles.py",
+        "backend/models/other.py",
+        "backend/models/speaker_tag_prompts.py",
+        "backend/routers/people.py",
+        "backend/routers/speaker_tag_prompts.py",
+        "backend/routers/speech_profile.py",
+        "backend/routers/users.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/other/storage.py",
+        "backend/utils/owner_voice_evidence.py",
+        "backend/utils/speaker_learning_policy.py",
+        "backend/utils/speaker_tag_prompts/service.py",
+        "backend/utils/speakers/auto_enroll.py",
+        "backend/utils/speakers/person_pool.py",
+        "backend/utils/speakers/refinement.py",
+        "backend/utils/speech_profile_deletion.py",
+        "backend/utils/stt/speaker_match.py"
+      ],
+      "routes": [
+        "DELETE /v3/speech-profile/expand"
+      ]
+    },
+    "speakers-matches": {
+      "python_sources": [
+        "backend/routers/speaker_labels.py",
+        "backend/models/speaker_labels.py",
+        "backend/models/speaker_exclusion.py",
+        "backend/database/users.py",
+        "backend/database/people.py",
+        "backend/database/conversations.py",
+        "backend/database/voice_profiles.py",
+        "backend/utils/speaker_voice_matches.py",
+        "backend/utils/speaker_permissions.py",
+        "backend/utils/speakers/auto_enroll.py",
+        "backend/utils/speakers/policy.py",
+        "backend/utils/stt/speaker_match.py",
+        "backend/utils/stt/voiceprints.py",
+        "backend/utils/conversations/speaker_resolution.py",
+        "backend/utils/other/storage.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/users/people/{person_id}/voice-matches"
+      ]
+    },
+    "speakers-settings": {
+      "python_sources": [
+        "backend/routers/speaker_tag_prompts.py",
+        "backend/models/speaker_tag_prompts.py",
+        "backend/database/voice_profiles.py",
+        "backend/database/people.py",
+        "backend/database/speaker_auto_enroll.py",
+        "backend/database/recurring_voices.py",
+        "backend/database/recurring_voice_privacy.py",
+        "backend/database/conversations.py",
+        "backend/utils/speaker_tag_prompts/service.py",
+        "backend/utils/speakers/auto_enroll.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "PATCH /v1/users/voice-profile-settings"
+      ]
+    },
+    "speakers-picker": {
+      "python_sources": [
+        "backend/routers/recording_speakers.py",
+        "backend/config/recording_speakers.py",
+        "backend/models/recording_speakers.py",
+        "backend/models/transcript_segment.py",
+        "backend/models/speaker_label_provenance.py",
+        "backend/database/recording_speakers.py",
+        "backend/database/conversations.py",
+        "backend/database/conversation_markers.py",
+        "backend/utils/recording_speakers.py",
+        "backend/utils/manual_speaker_assignments.py",
+        "backend/utils/stt/speaker_identity.py",
+        "backend/utils/conversations/layer.py",
+        "backend/utils/conversations/fragment_visibility.py",
+        "backend/utils/conversations/history_gate.py",
+        "backend/utils/conversations/v3/sync_repeats.py",
+        "backend/utils/conversations/v3/sync_offset.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/conversations/{conversation_id}/recording-speakers"
+      ]
+    },
+    "device-diagnostics": {
+      "python_sources": [
+        "backend/routers/device_diagnostics.py",
+        "backend/utils/other/endpoints.py",
+        "backend/database/legal_holds.py",
+        "backend/utils/other/device_diagnostics_storage.py",
+        "backend/utils/other/storage.py"
+      ],
+      "routes": [
+        "POST /v1/mobile/device-diagnostics"
+      ]
+    },
+    "dream-cohort": {
+      "python_sources": [
+        "backend/routers/dream_cohort.py",
+        "backend/config/dream_agent.py",
+        "backend/config/dream_control.py",
+        "backend/database/conversation_effect_fence.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "PUT /v1/users/release-channel"
+      ]
+    },
+    "fair-use": {
+      "python_sources": [
+        "backend/routers/fair_use_admin.py",
+        "backend/database/fair_use.py",
+        "backend/database/serving_query_reads.py",
+        "backend/utils/fair_use.py",
+        "backend/utils/fair_use_disclosure.py",
+        "backend/utils/admin_key.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/admin/fair-use/case/{case_ref}",
+        "GET /v1/admin/fair-use/flagged",
+        "GET /v1/fair-use/status"
+      ]
+    },
+    "desktop-control": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/updates.py",
+        "backend/database/desktop_previews.py",
+        "backend/database/desktop_update_channels.py",
+        "backend/utils/beta_breakglass_evidence.py",
+        "backend/utils/beta_candidate_evidence.py"
+      ],
+      "routes": [
+        "DELETE /v2/desktop/previews/{slug}",
+        "POST /v2/desktop/beta/candidates/reserve",
+        "POST /v2/desktop/beta/promote-candidate",
+        "POST /v2/desktop/previews/publish"
+      ]
+    },
+    "voice-proxy": {
+      "python_sources": [
+        "backend/routers/desktop_core.py",
+        "backend/routers/tts.py",
+        "backend/models/tts.py",
+        "backend/database/voice_preferences.py",
+        "backend/config/assistant_voices.py",
+        "backend/database/live_account_writes.py"
+      ],
+      "routes": [
+        "GET /download",
+        "GET /updates/latest",
+        "GET /v1/config/api-keys",
+        "GET /v1/tts/voices",
+        "GET /v1/users/voice",
+        "PATCH /v1/users/voice"
+      ]
+    },
+    "screen-admission": {
+      "python_sources": [
+        "backend/routers/desktop_task_gate.py",
+        "backend/utils/llm/screen_task_admission.py",
+        "backend/utils/llm/screen_task_eligibility.py",
+        "backend/utils/llm/desktop_reservation_policy.py",
+        "backend/config/refactor_modes.py",
+        "backend/database/action_items.py"
+      ],
+      "routes": [
+        "GET /v1/screen-task/admission"
+      ]
     }
   },
   "version": 1

@@ -258,7 +258,14 @@ class _Stripe:
             error = self.collection_errors.pop(0)
             if error:
                 raise error
-        self.invoices[invoice_id] = dict(self.invoices[invoice_id], auto_advance=params['auto_advance'])
+        invoice = self.invoices[invoice_id]
+        metadata = dict(invoice.get('metadata', {}))
+        for key, value in params.get('metadata', {}).items():
+            if value == '':
+                metadata.pop(key, None)  # Stripe unsets individual keys sent as empty strings.
+            else:
+                metadata[key] = value
+        self.invoices[invoice_id] = dict(invoice, auto_advance=params['auto_advance'], metadata=metadata)
         return _Obj(self.invoices[invoice_id])
 
     def auto_advance(self):
@@ -320,6 +327,62 @@ def test_switch_charges_monthly_first_then_voids_the_unpaid_yearly_invoice(monke
     assert [call for call in fake.calls if call[0] == 'collection'] == [('collection', 'in_yearly', False)]
     assert ('void', 'in_yearly', 'omi-monthly-switch-void-in_yearly') in fake.calls
     assert fake.invoices['in_yearly']['status'] == 'void'
+
+
+@pytest.mark.parametrize('status', ['paid', 'void', 'uncollectible'])
+def test_yearly_invoice_closed_during_preview_stops_monthly_charge(monkeypatch, status):
+    fake = _Stripe(monkeypatch)
+
+    def preview(**params):
+        fake.invoices['in_yearly'].update(status=status, amount_remaining=0)
+        return fake.preview(**params)
+
+    monkeypatch.setattr(ms.stripe.Invoice, 'create_preview', preview)
+    with pytest.raises(ms.Refused, match='no_open_invoice'):
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+
+    assert 'modify' not in fake.names() and 'void' not in fake.names()
+    assert ('collection', 'in_yearly', True) not in fake.calls
+
+
+@pytest.mark.parametrize(
+    'failure, error',
+    [
+        ({'decline': True}, stripe.error.CardError),
+        ({'collection_errors': [stripe.error.APIConnectionError('timeout')]}, stripe.error.APIConnectionError),
+        ({'modify_error': stripe.error.APIConnectionError('timeout')}, stripe.error.APIConnectionError),
+    ],
+)
+@pytest.mark.parametrize('metadata', [{'support': 'hold'}, {ms.AUTO_ATTEMPT_KEY: str(int(time.time()) - 2 * 3600)}])
+def test_failed_switch_preserves_an_existing_yearly_collection_pause(monkeypatch, failure, error, metadata):
+    fake = _Stripe(monkeypatch, invoice=_invoice(auto_advance=False, metadata=metadata), **failure)
+
+    with pytest.raises(error):
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+
+    assert ('collection', 'in_yearly', True) not in fake.calls
+    assert fake.auto_advance() is False
+    assert fake.invoices['in_yearly']['metadata'] == metadata
+
+
+@pytest.mark.parametrize('interruption', ['crash_before_charge', 'failed_resume'])
+def test_declined_retry_resumes_a_previous_manual_pause(monkeypatch, lock, interruption):
+    fake = _Stripe(monkeypatch, invoice=_invoice(auto_advance=True, metadata={'other': 'keep'}), decline=True)
+    if interruption == 'crash_before_charge':
+        # Only the pause reached Stripe before the worker died.
+        ms._set_collection('in_yearly', paused=True)
+    else:
+        fake.collection_errors = [None, stripe.error.APIConnectionError('down')]
+        with pytest.raises(stripe.error.CardError):
+            ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+        lock.expire(ms.lock_key(UID), 0)  # the next tap comes after the first lock expired
+    assert fake.auto_advance() is False
+
+    with pytest.raises(stripe.error.CardError):
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-2')
+
+    assert fake.auto_advance() is True
+    assert fake.invoices['in_yearly']['metadata'] == {'other': 'keep'}
 
 
 def test_declined_monthly_charge_changes_nothing_and_never_voids(monkeypatch):
@@ -414,6 +477,7 @@ def test_another_price_than_the_plans_monthly_is_refused(monkeypatch):
 
 def test_a_repeated_request_replays_without_a_second_charge(monkeypatch):
     fake = _Stripe(monkeypatch)
+    ms._set_collection('in_yearly', paused=True)  # an earlier tap died before the charge
     ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
 
     for attempt in ('attempt-2', 'attempt-3'):
@@ -422,6 +486,45 @@ def test_a_repeated_request_replays_without_a_second_charge(monkeypatch):
 
     assert fake.names().count('modify') == 1
     assert fake.names().count('void') == 1  # the voided invoice is left alone afterwards
+
+
+def test_old_offer_is_not_confirmed_after_a_different_monthly_plan_takes_effect(monkeypatch):
+    fake = _Stripe(monkeypatch)
+    ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+    # A later plan change replaces the price but leaves the earlier switch metadata.
+    fake.sub['items']['data'][0]['price'] = dict(MONTHLY_PRICE, id='price_um', unit_amount=2999)
+
+    with pytest.raises(ms.Refused, match='price_changed'):
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-2')
+
+    assert fake.names().count('modify') == 1
+
+
+def test_retry_after_a_crash_before_void_only_finishes_the_void(monkeypatch, lock):
+    fake = _Stripe(monkeypatch, void_error=SystemExit())
+    with pytest.raises(SystemExit):
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+
+    assert fake.auto_advance() is False
+    lock.expire(ms.lock_key(UID), 0)  # the crashed worker never released its lock
+    fake.void_error = None
+    assert ms.try_acquire_lock(UID, 'attempt-2')
+    assert ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-2')['status'] == 'active'
+    assert fake.names().count('modify') == 1
+    assert fake.invoices['in_yearly']['status'] == 'void'
+
+
+def test_second_tap_cannot_acquire_the_lock_during_the_charge(monkeypatch):
+    fake = _Stripe(monkeypatch)
+
+    def charge(sub_id, **params):
+        assert not ms.try_acquire_lock(UID, 'attempt-2')
+        return fake.modify(sub_id, **params)
+
+    monkeypatch.setattr(ms.stripe.Subscription, 'modify', charge)
+    assert ms.try_acquire_lock(UID, 'attempt-1')
+    ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+    assert fake.names().count('modify') == 1
 
 
 def test_a_failed_void_still_reports_the_switch_and_the_replay_voids_it(monkeypatch):

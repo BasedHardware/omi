@@ -34,11 +34,14 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from redis.exceptions import ConnectionError as RedisConnectionError, TimeoutError as RedisTimeoutError
 
 from database import voice_chat_wake
 from routers import mcp as rest
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import action_items as action_items_handler
+
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
 
 UID = "uid-sync"
 NOW = datetime(2026, 6, 11, tzinfo=timezone.utc)
@@ -277,7 +280,7 @@ class TestActionItemsUpdatedSinceTool:
     def test_updated_since_routes_to_sync_page_and_emits_watermark(self, monkeypatch):
         seen = {}
 
-        def fake_page(uid, *, updated_since, after, limit):
+        def fake_page(uid, *, updated_since, after, limit, budget):
             seen.update(updated_since=updated_since, after=after, limit=limit)
             return ([{"id": "a1", "description": "task", "completed": False, "updated_at": NOW}], (NOW, "a1"))
 
@@ -291,7 +294,7 @@ class TestActionItemsUpdatedSinceTool:
         assert "deleted" not in item
         assert result["next_cursor"]
 
-        def empty_page(uid, *, updated_since, after, limit):
+        def empty_page(uid, *, updated_since, after, limit, budget):
             seen.update(after=after)
             return ([], None)
 
@@ -474,7 +477,8 @@ class TestRestListIncludeTranscript:
             calls.append({"after": after, "limit": limit})
             return (rows if after is None else [], resume if after is None else None)
 
-        def fake_fetch(uid, ids, *, include_transcript, include_discarded=False, budget=None):
+        def fake_fetch(uid, ids, *, include_transcript, include_discarded=False, budget=None, extra_field_paths=None):
+            assert 'apps_results' in extra_field_paths
             assert include_transcript is True and include_discarded is False
             return [docs[i] for i in ids if i in docs]
 
@@ -656,7 +660,7 @@ class TestRestListCursorContract:
         assert [m["id"] for m in resp2.json()] == ["m2", "m3"]
 
     def test_action_items_sync_feed(self, monkeypatch, client):
-        def fake_page(uid, *, updated_since, after, limit):
+        def fake_page(uid, *, updated_since, after, limit, budget):
             rows = [
                 {"id": "a1", "description": "live", "completed": False, "updated_at": NOW},
                 {
@@ -1140,7 +1144,7 @@ class TestRestDetailManualSpeakers:
         )
         import utils.conversations.render as render
 
-        monkeypatch.setattr(render, "get_user_name", lambda uid, use_default=True: "Me")
+        monkeypatch.setattr(render, "get_user_name", lambda uid, use_default=True, **kwargs: "Me")
         monkeypatch.setattr(
             render.users_db,
             "get_people_by_ids",
@@ -1475,17 +1479,35 @@ def test_chat_wait_honors_scope_after_wait(client, monkeypatch):
     assert client.get('/v1/mcp/chat/wait?after=other-account').status_code == 422
 
 
-def test_chat_wait_closed_redis_transport_returns_retryable_503(client, monkeypatch):
+@pytest.mark.parametrize(
+    'error, reason',
+    [
+        (
+            RuntimeError(
+                'unable to perform operation on <TCPTransport closed=True reading=False 0x1234>; the handler is closed'
+            ),
+            'closed_transport',
+        ),
+        (RedisConnectionError(f'{UID} secret-key {voice_chat_wake._stream(UID)} 9876-0 message-body'), 'redis_error'),
+        (RedisTimeoutError('secret-key'), 'redis_timeout'),
+        (TimeoutError('secret-key'), 'redis_timeout'),
+    ],
+)
+def test_chat_wait_returns_one_safe_reason_per_retryable_503(client, monkeypatch, caplog, error, reason):
     redis = MagicMock()
     connection_client = redis.client.return_value.__aenter__.return_value
     connection_client.connection = None
-    error = RuntimeError(
-        'unable to perform operation on <TCPTransport closed=True reading=False 0x1234>; the handler is closed'
-    )
     redis.eval = connection_client.eval = AsyncMock(side_effect=error)
     monkeypatch.setattr(voice_chat_wake, 'get_async_redis_client', AsyncMock(return_value=redis))
-    response = TestClient(client.app, raise_server_exceptions=False).get('/v1/mcp/chat/wait')
+    response = TestClient(client.app, raise_server_exceptions=False).get('/v1/mcp/chat/wait?after=9876-0')
 
     assert response.status_code == 503
     assert response.headers['Retry-After'] == '5'
     assert response.json() == {'detail': 'Voice wake temporarily unavailable'}
+
+    assert connection_client.eval.await_count == 2
+    records = [r for r in caplog.records if r.name == 'database.voice_chat_wake']
+    assert [r.getMessage() for r in records] == [
+        f'mcp_wait_unavailable route=chat reason={reason} exception={type(error).__name__}'
+    ]
+    assert records[0].exc_info is None

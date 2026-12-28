@@ -11,7 +11,7 @@ import (
 	"cloud.google.com/go/firestore"
 )
 
-// TenantReadTx is valid only inside ReadTenant. Paths are collection/id
+// TenantReadTx is valid only inside its read callback. Paths are collection/id
 // pairs below users/{tenant}. An empty path selects the tenant root.
 type TenantReadTx struct {
 	tx            *Tx
@@ -33,11 +33,44 @@ func (l tenantLive) AdmissionFenced() bool { return admittedAtGate(l.Live) }
 func (s *Store) ReadTenant(ctx context.Context, live Live, fn func(TenantReadTx) error) error {
 	owner := live.Tenant()
 	return s.FencedRead(ctx, tenantLive{Live: live, owner: owner}, owner, func(tx *Tx) error {
-		// Bind the aggregation to this read so callers cannot detach it from cancellation.
-		count := func(parent Ref, collection string, orders []ScanOrder, filters []Filter) (int64, error) {
-			return tx.countOrdered(ctx, parent, collection, orders, filters)
+		return fn(tx.tenantReader(ctx))
+	})
+}
+
+func (tx *Tx) tenantReader(ctx context.Context) TenantReadTx {
+	count := func(parent Ref, collection string, orders []ScanOrder, filters []Filter) (int64, error) {
+		return tx.countOrdered(ctx, parent, collection, orders, filters)
+	}
+	return TenantReadTx{tx: tx, countChildren: count}
+}
+
+// OfferWrite runs an independent owner-fenced transaction during ReadForOffer.
+type OfferWrite func(func(*Tx) error) error
+
+// ReadForOffer projects an admitted owner's page in a read-only snapshot.
+// The offer checks deletion in its own later write transaction. With no
+// offer, check the marker in the page snapshot before releasing the result.
+// Neither callback nor any page data may escape before a successful return.
+func (s *Store) ReadForOffer(ctx context.Context, live Live, project func(TenantReadTx, OfferWrite) error) error {
+	owner := live.Tenant()
+	marker, err := Doc(MarkerCollection, owner)
+	if err != nil {
+		return err
+	}
+	return s.admittedRead(ctx, live, owner, func(tx *Tx) error {
+		checked := false
+		write := func(offer func(*Tx) error) error {
+			writeErr := s.Fenced(ctx, live, owner, offer)
+			checked = writeErr == nil
+			return writeErr
 		}
-		return fn(TenantReadTx{tx: tx, countChildren: count})
+		if projectErr := project(tx.tenantReader(ctx), write); projectErr != nil {
+			return projectErr
+		}
+		if !checked {
+			return tx.checkOwner(marker)
+		}
+		return nil
 	})
 }
 
@@ -345,4 +378,17 @@ func (t TenantReadTx) RecentPendingAudio(stage string, since float64, limit int)
 		return false, nil
 	})
 	return rows, err
+}
+
+// HoldClear reads the legal hold in this same deletion-fenced snapshot.
+func (t TenantReadTx) HoldClear() (bool, error) {
+	ref, err := Doc("legal_holds", t.tx.owner)
+	if err != nil {
+		return false, err
+	}
+	var state DeletionState
+	if _, err = t.tx.Get(ref, &state.Hold); err != nil {
+		return false, err
+	}
+	return state.HoldClear(), nil
 }

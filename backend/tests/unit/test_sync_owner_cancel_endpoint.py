@@ -1,9 +1,11 @@
 """HTTP contract of DELETE /v2/sync-local-files/{job_id} over the real fence on a snapshot store."""
 
 from contextlib import contextmanager
+from copy import deepcopy
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from prometheus_client import REGISTRY
 import pytest
 
 import routers.sync as sync_router
@@ -120,11 +122,10 @@ def test_not_cancellable_upload_is_a_terminal_conflict(api):
     client, store, _, _, _ = api
     admit(store, ['a'])
     store.rows['intakes', JOB]['coalesce_group'] = 'group'
-    for job_id in (JOB, 'bp_go_' + 'a' * 64):
-        response = client.delete(f'/v2/sync-local-files/{job_id}')
-        assert response.status_code == 409
-        # The phone reads ``detail``: it tells the owner that the recording will still be processed.
-        assert response.json()['code'] == response.json()['detail'] == 'sync_job_not_cancellable'
+    response = client.delete(f'/v2/sync-local-files/{JOB}')
+    assert response.status_code == 409
+    # The phone reads ``detail``: it tells the owner that the recording will still be processed.
+    assert response.json()['code'] == response.json()['detail'] == 'sync_job_not_cancellable'
 
 
 def test_kill_switch_off_pauses_without_touching_the_gate_or_store(api, monkeypatch):
@@ -215,3 +216,28 @@ def test_legacy_hold_mid_recovery_is_a_retryable_conflict(api, monkeypatch):
     response = client.delete('/v2/sync-local-files/legacy-upload-1')
     assert response.status_code == 409 and response.json()['detail'] == 'sync_job_processing'
     assert legacy.rows[('hold', 'owner-synthetic', 'h1')]['state'] == 'held'
+
+
+def test_go_handle_is_kept_for_a_later_request(api):
+    client, store, eraser, caller, gates = api
+    admit(store, ['a'])
+
+    def counted():
+        return REGISTRY.get_sample_value('omi_sync_owner_cancel_total', {'queue': 'go', 'outcome': 'in_progress'}) or 0
+
+    before, rows, answers = counted(), deepcopy(store.rows), set()
+    for uid in (OWNER, OTHER):
+        caller['uid'] = uid
+        for tail in ('a' * 64, 'b' * 64, 'short'):
+            response = client.delete(f'/v2/sync-local-files/bp_go_{tail}')
+            assert response.json()['detail'] == 'sync_job_processing'
+            answers.add((response.status_code, response.headers['Retry-After'], response.text))
+    assert len(answers) == 1 and answers.pop()[:2] == (409, '300')
+    assert counted() == before + 6
+    assert gates == [] and store.rows == rows and eraser.deleted_uris == [] and eraser.archive_calls == []
+
+
+def test_go_handle_waits_with_the_other_queues_while_the_route_is_off(api, monkeypatch):
+    monkeypatch.setenv('SYNC_JOB_OWNER_CANCEL_ENABLED', 'off')
+    response = api[0].delete('/v2/sync-local-files/bp_go_' + 'a' * 64)
+    assert response.status_code == 503 and response.json()['detail'] == 'sync_job_cancel_disabled'

@@ -301,6 +301,7 @@ def _grants_to_revoke(payload: dict, rows: list[tuple[str, dict]]) -> list[tuple
     months. Other lines and shipping-only refunds keep every grant."""
     if payload.get('cancelled_at') or payload.get('financial_status') in FULL_REFUND_STATUSES:
         return [(grant_id, None) for grant_id, _ in rows]
+    grant_lines = {_grant_line(grant_id) for grant_id, _ in rows}
     chosen: dict[str, Optional[str]] = {}
     for refund in _refunds(payload):
         refund_id = str(refund['id']) if refund.get('id') is not None else None
@@ -311,7 +312,9 @@ def _grants_to_revoke(payload: dict, rows: list[tuple[str, dict]]) -> list[tuple
                 continue
             raw_line_item = entry.get('line_item')
             line_item: dict = raw_line_item if isinstance(raw_line_item, dict) else {}
-            line_id = entry.get('line_item_id', line_item.get('id'))
+            line_id = entry.get('line_item_id')
+            if line_id is None:
+                line_id = line_item.get('id')
             sku = (line_item.get('sku') or '').strip().lower()
             raw_variant = line_item.get('variant_id')
             variant_key = (
@@ -322,16 +325,17 @@ def _grants_to_revoke(payload: dict, rows: list[tuple[str, dict]]) -> list[tuple
             if sku == HARDWARE_SKU:
                 hardware += _quantity(entry)
                 continue
-            for grant_id, grant in rows:
-                grant_sku = (grant.get('sku') or '').strip().lower()
-                if (
-                    (line_id is not None and str(line_id) == _grant_line(grant_id))
-                    or (sku and sku == grant_sku)
-                    or (variant_key and variant_key == grant_sku)
-                ):
-                    line = _grant_line(grant_id) or grant_id
-                    per_line[line] = per_line.get(line, 0) + _quantity(entry)
-                    break
+            line = str(line_id) if line_id is not None else None
+            if line is None or line not in grant_lines:
+                keys = {sku, variant_key} - {''}
+                matches = [g for g, grant in rows if (grant.get('sku') or '').strip().lower() in keys]
+                if not matches:
+                    continue
+                # An explicit ID can only use a product match for an unambiguous grant without a line.
+                if line is not None and (len(matches) != 1 or _grant_line(matches[0]) is not None):
+                    continue
+                line = _grant_line(matches[0]) or matches[0]
+            per_line[line] = per_line.get(line, 0) + _quantity(entry)
         open_rows = [row for row in rows if row[0] not in chosen]
         for line, count in per_line.items():
             line_rows = [row for row in open_rows if (_grant_line(row[0]) or row[0]) == line]

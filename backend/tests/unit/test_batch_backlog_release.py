@@ -842,10 +842,38 @@ def test_the_shared_read_gives_the_reason_the_queue_alarm_watches(fields, reason
     assert gate.hint(store, owner_key('synthetic'), NOW) == reason
 
 
-def test_a_failed_shared_read_leaves_the_decision_to_the_transaction(monkeypatch):
-    store = Hinted()
-    monkeypatch.setattr(store, 'run_read_only', Mock(side_effect=ServiceUnavailable('synthetic')))
-    assert gate.hint(store, owner_key('synthetic'), NOW) is None
+class Unreadable(Hinted):
+    """The gate cannot be read, and a transaction opened to release something would fail too."""
+
+    namespace = 'unreadable'
+    down = True
+
+    def run_read_only(self, body, *, deadline=None):
+        row = super().run_read_only(body, deadline=deadline)
+        if self.down:
+            raise ServiceUnavailable('synthetic')
+        return row
+
+    def run(self, body):
+        if self.down and body.__name__ == 'commit_held':
+            raise ServiceUnavailable('synthetic')
+        return super().run(body)
+
+
+def test_a_failed_shared_read_is_remembered_and_costs_nobody_a_transaction(monkeypatch):
+    monkeypatch.setattr(gate, 'HINT_SECONDS', 60)
+    store = Unreadable()
+    ready(store, 'a')
+    opened(store)
+    assert [merge(store, owner=owner) for owner in ('synthetic', 'nobody', 'synthetic')] == [None] * 3
+    assert store.hints == 1 and gate.hint(store, owner_key('synthetic'), NOW) == 'error'
+    store.down = False
+    monkeypatch.setattr(gate, 'HINT_SECONDS', 0)  # The minute is over.
+    assert merge(store)['segment_id'] == 'a'
+
+
+def test_a_store_without_the_shared_read_leaves_the_decision_to_the_transaction():
+    assert gate.hint(MemoryStore(), owner_key('synthetic'), NOW) is None
 
 
 @pytest.mark.parametrize('trust', [None, 'trusted', 'untrusted'])

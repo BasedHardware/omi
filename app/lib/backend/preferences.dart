@@ -8,10 +8,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:math' show max;
 
 import 'package:collection/collection.dart';
+import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:crypto/crypto.dart' show sha256;
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier, debugPrint, visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -43,13 +45,92 @@ import 'package:omi/env/physical_qualification.dart';
 
 part 'preferences_memory_deletes.dart';
 part 'transcription_preference.dart';
+part 'preferences_people.dart';
 
 typedef CapturePolicyBridge = Future<Object?> Function(String method, Map<String, Object> arguments);
 
 /// See [SharedPreferencesUtil.savedDeviceOwnership].
 typedef SavedDeviceOwnership = ({String uid, String id, bool? paired, BtDevice? omi});
 
+const originalBatchDirectoryKey = 'originalBatchAudioDir';
+
 class SharedPreferencesUtil {
+  // The policy belongs to this phone's recordings, including while signed out.
+  static const recordingBoundaryKey = 'recordingsAtSignOut';
+  static const pendingRecordingBoundaryKey = 'pendingRecordingBoundary';
+  int _retiringThrough = 0;
+  int _latestRecordingTime = 0;
+  bool _boundaryWriteFailed = false;
+  DateTime Function()? _retirementClock;
+  bool get recordingBoundaryPending => _boundaryWriteFailed || getInt(pendingRecordingBoundaryKey) != 0;
+
+  // Observe even when cleanup is disabled. A clock adjustment before sign-out
+  // must not turn a recording already here into a post-sign-out recording.
+  bool observeRecordingTime(int now) {
+    _latestRecordingTime = max(_latestRecordingTime, now);
+    return now >= _latestRecordingTime && now >= recordingsAtSignOut;
+  }
+
+  int get recordingsAtSignOut =>
+      max(_retiringThrough, max(getInt(recordingBoundaryKey), getInt(pendingRecordingBoundaryKey)));
+
+  // Only one clear can consume a complete inventory. A context-free reset
+  // cannot certify the time of recordings it never loaded.
+  void retireRecordingsThrough(
+    int seconds, {
+    required int latestStart,
+    required bool incomplete,
+    required DateTime Function() clock,
+  }) {
+    _extendRecordingBoundary(max(seconds, latestStart));
+    _retirementClock = observeRecordingTime(seconds) && !incomplete ? clock : null;
+  }
+
+  void _extendRecordingBoundary(int seconds) {
+    _retiringThrough = max(recordingsAtSignOut, max(_latestRecordingTime, seconds));
+  }
+
+  Future<void> _saveRecordingBoundary(SharedPreferences prefs, DateTime Function()? clock) async {
+    final now = (clock ?? DateTime.now)().millisecondsSinceEpoch ~/ 1000;
+    _extendRecordingBoundary(now);
+    final reliable = observeRecordingTime(now) && clock != null;
+    final boundary = recordingsAtSignOut;
+    _boundaryWriteFailed = true;
+    // Write the intent first. A failed replacement must still be visible
+    // after a restart, even with an older receipt on disk.
+    Future<bool> write(String key) async {
+      try {
+        return await prefs.setInt(key, boundary);
+      } catch (_) {
+        return false; // Account data must be cleared even on storage errors.
+      }
+    }
+
+    final pending = await write(pendingRecordingBoundaryKey);
+    final saved = await write(recordingBoundaryKey) || await write(recordingBoundaryKey);
+    if (!saved || !reliable || !observeRecordingTime(clock().millisecondsSinceEpoch ~/ 1000)) {
+      // Only a subsequent sign-out with a reliable clock can resolve this.
+      if (!pending && !await write(pendingRecordingBoundaryKey)) {
+        debugPrint('Could not persist the pending recording boundary');
+      }
+      return;
+    }
+    try {
+      _boundaryWriteFailed = !await prefs.remove(pendingRecordingBoundaryKey);
+    } catch (_) {
+      // The durable intent remains in force.
+    }
+  }
+
+  static const phoneAudioRetentionKeys = {
+    'unlimitedLocalStorageEnabled',
+    'localAudioRetention',
+    'autoRemoveSyncedCopies',
+    'autoRemoveSyncedCopiesDays',
+    'autoRemoveSyncedCopiesDefaultMigrated',
+    'localAudioRetentionDefaultMigrated',
+  };
+
   static final SharedPreferencesUtil _instance = SharedPreferencesUtil._internal();
   static SharedPreferences? _preferences;
   static SharedPreferences? get rawPreferences => _preferences;
@@ -148,6 +229,10 @@ class SharedPreferencesUtil {
     _cachedConversationsGeneration++;
     _confirmedConversationDeletes.clear();
     _preferences = await SharedPreferences.getInstance();
+    _instance._retiringThrough = 0;
+    _instance._latestRecordingTime = 0;
+    _instance._boundaryWriteFailed = false;
+    _instance._retirementClock = null;
     if (!PhysicalQualification.enabled) await PreferenceQuarantine.restoreThenPrune(_preferences!);
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
@@ -394,6 +479,17 @@ class SharedPreferencesUtil {
   // contracts. Neither alias reads or writes a legacy preference key.
   bool get deviceMuted => capturePolicy.muted;
   bool get batchMuted => capturePolicy.muted;
+
+  /// When this phone first knew of the pause now in force; null when there is none. The pendant keeps
+  /// no time for its own pause, so one it reports counts from that report: never too early.
+  DateTime? get pausedSince {
+    final open = LegacyPauseWindowStore.loadWindows(_preferences).where((window) => window.end == null).lastOrNull;
+    if (open == null) return null;
+    return DateTime.fromMillisecondsSinceEpoch(max(open.start, _preferences?.getInt(_pauseLeftBehindKey) ?? 0) * 1000);
+  }
+
+  /// When [clear] last left a pause in force: the next account counts that pause from then.
+  static const _pauseLeftBehindKey = 'pauseLeftBehindAt';
 
   /// Persists a new capture authorization in revision order.
   ///
@@ -653,6 +749,21 @@ class SharedPreferencesUtil {
     return saved == null || omi == null || saved.paired != true ? null : (owner: saved.uid, device: omi);
   }
 
+  /// [btDevice] as the signed-in account sees it: empty when nobody is signed in or only another account is known to
+  /// have connected it. A pairing nobody's name is on (an older install) still counts as this account's. Anything
+  /// that speaks to a person about their Omi reads this or [accountSavedDevices], never the phone's own values.
+  BtDevice get accountSavedDevice {
+    final ownership = savedDeviceOwnership;
+    return ownership == null || ownership.paired == false ? BtDevice.empty() : btDevice;
+  }
+
+  /// [btDevices], by the same rule.
+  List<BtDevice> get accountSavedDevices {
+    final owner = uid;
+    if (owner.isEmpty) return const [];
+    return btDevices.where((device) => _everPaired(device.id, owner) != false).toList();
+  }
+
   /// The saved device's id as the signed-in account sees it. `paired`: whether that account ever connected it here;
   /// false when only others are known to have, null when nobody is. `omi`: the device, when it is one Connect can
   /// reach. Null when nobody is signed in or nothing usable is saved.
@@ -732,6 +843,49 @@ class SharedPreferencesUtil {
   static String _digest(String text) => sha256.convert(utf8.encode('paired-device:$text')).toString();
   static String _pairedReceipt(String id, String uid) =>
       '${_digest(id.toUpperCase())}:${_digest('${id.toUpperCase()}:$uid')}';
+
+  // Legacy logouts clear the login uid, but may leave paired-device receipts
+  // and account-scoped keys. An unrecognised receipt is not safe to ignore.
+  bool recordingHistoryMatches(String owner, Set<String> devices) {
+    final prefs = _preferences;
+    if (prefs == null || owner.isEmpty || owner == 'legacy' || uid != owner) return false;
+    for (final key in [ownerStampPendingKey, _cachedConversationsOwnerKey, 'unfinishedAccountDeletionUid']) {
+      if (prefs.containsKey(key) && prefs.getString(key) != owner) return false;
+    }
+    final absence = sha256.convert(utf8.encode('pendant-absence:$owner')).toString();
+    final questions = prefs.getStringList('pendant_stop_question_receipts');
+    if (questions != null && (questions.isEmpty || questions.any((id) => id != absence))) return false;
+    for (final key in prefs.getKeys()) {
+      for (final prefix in const ['pendant_last_connected_at:', 'pendant_absence_started_at:']) {
+        if (key.startsWith(prefix) && key.substring(prefix.length) != absence) return false;
+      }
+      for (final prefix in const [
+        _pairedHistoryPrefix,
+        'pendant_reconnect_nudge_last_enrolled_at:',
+        'readChatRepliesAloud:',
+        'pendingConversationCacheEvictions:',
+        'pendingMemories:',
+        'cachedMemories:',
+        'yourDaysCache:',
+        'goals_tracker_local_goals:',
+        'pendingPrimaryLanguage:',
+        'homeSampleConversationRetired:'
+      ]) {
+        if (key.startsWith(prefix) && key.substring(prefix.length) != owner) return false;
+      }
+    }
+    for (final key in ['deletedAccountUids', 'pendingDeletionOwnerUids']) {
+      final ids = prefs.getStringList(key);
+      if (ids != null && (ids.isEmpty || ids.any((id) => id != owner))) return false;
+    }
+    final paired = prefs.getStringList('$_pairedHistoryPrefix$owner');
+    if (paired != null && (paired.isEmpty || paired.any((id) => id.trim().isEmpty))) return false;
+    final receipts = prefs.getStringList(pairedDeviceReceiptsKey);
+    if (receipts == null) return true;
+    final known = {...?paired, ...devices};
+    final expected = {for (final id in known) _pairedReceipt(id, owner)};
+    return receipts.isNotEmpty && receipts.every(expected.contains);
+  }
 
   bool? _everPaired(String id, String uid) {
     final key = id.toUpperCase();
@@ -917,10 +1071,10 @@ class SharedPreferencesUtil {
   static Future<void> Function()? beforeSttRouteChange;
   late final _transcription = _TranscriptionPreference(this);
   CustomSttConfig get customSttConfig => _transcription.current;
-  bool get sttWritePending => _transcription.writePending;
+  bool get sttWritePending => sttWriting.value;
+  ValueListenable<bool> get sttWriting => _transcription.writing;
   int get sttRevision => _transcription.revision;
   Future<bool> saveCustomSttConfig(CustomSttConfig value) => _transcription.save(value);
-
   bool get useCustomStt => customSttConfig.isEnabled;
 
   /// The user chose on-device transcription (not another custom provider). Pendant audio
@@ -1159,10 +1313,6 @@ class SharedPreferencesUtil {
 
   bool get daySummaryToggled => getBool('daySummaryToggled');
 
-  bool get showSubmitAppConfirmation => getBool('showSubmitAppConfirmation', defaultValue: true);
-
-  set showSubmitAppConfirmation(bool value) => saveBool('showSubmitAppConfirmation', value);
-
   bool get showInstallAppConfirmation => getBool('showInstallAppConfirmation', defaultValue: true);
 
   set showInstallAppConfirmation(bool value) => saveBool('showInstallAppConfirmation', value);
@@ -1244,7 +1394,8 @@ class SharedPreferencesUtil {
   Future<void> migrateAutoRemoveSyncedCopiesDefault() async {
     const markerKey = 'autoRemoveSyncedCopiesDefaultMigrated';
     final prefs = _preferences;
-    if (prefs == null) return;
+    // Cleared onboarding on this phone is not a new install. Preserve even an absent choice.
+    if (prefs == null || recordingBoundaryPending || prefs.containsKey(recordingBoundaryKey)) return;
     if (prefs.getBool(markerKey) ?? false) return;
     if (!(prefs.getBool('onboardingCompleted') ?? false)) {
       await prefs.setBool(markerKey, true);
@@ -1280,7 +1431,8 @@ class SharedPreferencesUtil {
   Future<void> migrateLocalAudioRetentionDefault() async {
     const markerKey = 'localAudioRetentionDefaultMigrated';
     final prefs = _preferences;
-    if (prefs == null) return;
+    // Cleared onboarding on this phone is not a new install. Preserve even an absent choice.
+    if (prefs == null || recordingBoundaryPending || prefs.containsKey(recordingBoundaryKey)) return;
     if (prefs.getBool(markerKey) ?? false) return;
     if (!(prefs.getBool('onboardingCompleted') ?? false)) {
       // Policy first, marker second, so a crash re-runs instead of half-applying.
@@ -1773,10 +1925,6 @@ class SharedPreferencesUtil {
 
   List<Person> get cachedPeople => _decodeCachedList('cachedPeople', (json) => Person.fromJson(json));
 
-  Person? getPersonById(String id) {
-    return cachedPeople.firstWhereOrNull((element) => element.id == id);
-  }
-
   set cachedPeople(List<Person> value) {
     final List<String> people = value.map((e) => jsonEncode(e.toJson())).toList();
     saveStringList('cachedPeople', people);
@@ -1940,8 +2088,12 @@ class SharedPreferencesUtil {
     _preferences?.remove('cachedMemories');
     if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey('cachedMemories', ownerUid));
     if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey(_yourDaysCacheKey, ownerUid));
+    if (ownerUid.isNotEmpty) _preferences?.remove(leadAgentKey(ownerUid));
     _preferences?.remove(_cachedConversationsOwnerKey);
   }
+
+  /// Where `LeadAgentState` keeps who has [uid]'s pendant button.
+  static String leadAgentKey(String uid) => 'leadAgent/v1/keyId/$uid';
 
   static const String _yourDaysCacheKey = 'yourDaysCache';
 
@@ -2073,6 +2225,9 @@ class SharedPreferencesUtil {
 
   Future<bool> saveString(String key, String value) async {
     if (key == 'uid') {
+      if (_preferences?.get(key) != value && (uid.isNotEmpty || getString('batchAudioDir').contains('/.capture-'))) {
+        _detachRecordingDirectory();
+      }
       _appsListRevision++;
       if (value != uid) {
         _conversationCacheReadSession++;
@@ -2080,7 +2235,10 @@ class SharedPreferencesUtil {
       }
     }
     final changed = key == 'btDevice' && _preferences?.getString(key) != value;
+    final ownerChanged = key == 'uid' && _preferences?.get(key) != value;
     final write = _preferences?.setString(key, value);
+    if (ownerChanged) LocalSttCustody.accountChanged();
+    LocalSttCustody.preferenceChanged(key);
     if (changed) _deviceChanges.add(null);
     _noteAccountBtDevice(key);
     return await write ?? false;
@@ -2088,7 +2246,11 @@ class SharedPreferencesUtil {
 
   Future<bool> saveInt(String key, int value) async => await _preferences?.setInt(key, value) ?? false;
 
-  Future<bool> saveBool(String key, bool value) async => await _preferences?.setBool(key, value) ?? false;
+  Future<bool> saveBool(String key, bool value) async {
+    final write = _preferences?.setBool(key, value);
+    LocalSttCustody.preferenceChanged(key);
+    return await write ?? false;
+  }
 
   Future<bool> saveDouble(String key, double value) async => await _preferences?.setDouble(key, value) ?? false;
 
@@ -2099,20 +2261,38 @@ class SharedPreferencesUtil {
     return await write ?? false;
   }
 
+  // Stop new files entering the old account's directory before publishing a new uid.
+  void _detachRecordingDirectory() {
+    for (final key in const ['batchAudioDir', originalBatchDirectoryKey]) {
+      if (_preferences?.containsKey(key) == true) _preferences?.remove(key).ignore();
+    }
+  }
+
   Future<bool> remove(String key) async {
+    if (key == 'uid') _detachRecordingDirectory();
     if (key == 'appsList' || key == 'uid') _appsListRevision++;
     if (key == 'uid') _conversationCacheReadSession++;
     final removal = _preferences?.remove(key);
+    if (key == 'uid') LocalSttCustody.accountChanged();
+    LocalSttCustody.preferenceChanged(key);
     _noteAccountBtDevice(key);
     return await removal ?? false;
   }
 
   static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
 
+  /// Server cancels still owed for recordings already deleted here. Each row names its owner.
+  static const walServerCancelTombstonesKey = 'walServerCancelTombstones';
+
   /// [keep] (sign-out): those keys stay. The rest go one at a time, never a wipe and rewrite, so a
   /// process death part-way through never loses a kept key.
-  Future<bool> clear({Set<String> keep = const {}}) async {
+  Future<bool> clear({Set<String> keep = const {}}) => LocalSttCustody.clearAccount(() => _clear(keep));
+
+  Future<bool> _clear(Set<String> keep) async {
+    final retirementClock = _retirementClock;
+    _retirementClock = null;
     _conversationCacheReadSession++;
+    _detachRecordingDirectory();
     // Drop any in-flight background conversation cache write (sign-out, account deletion).
     _cachedConversationsGeneration++;
     _confirmedConversationDeletes.clear();
@@ -2122,13 +2302,18 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     final prefs = _preferences;
     if (prefs == null) return false;
+    await _saveRecordingBoundary(prefs, retirementClock);
     // "Use a Different Account" resets even device settings. The pending owner belongs to the
     // recording index and must survive until its stamp commits. The upload identity is the phone's,
     // not the account's: recordings still waiting here are refused under any other.
     // The reconnect display cap also belongs to this installation across accounts, and so does the
     // analytics choice: "off" stays off, also for the next account, until someone turns it on.
     final kept = {
+      walServerCancelTombstonesKey,
       ...keep,
+      ...phoneAudioRetentionKeys,
+      recordingBoundaryKey,
+      pendingRecordingBoundaryKey,
       ownerStampPendingKey,
       deviceIdHashKey,
       deviceIdHashPinnedKey,
@@ -2136,10 +2321,13 @@ class SharedPreferencesUtil {
       AnalyticsChoice.key,
     };
     for (final key in prefs.getKeys().difference(kept).difference(await recordingChoicesToKeep())) {
-      if (isRecordingWaitsKey(key)) continue;
+      if (isRecordingWaitsKey(key) || key == 'supportChatLogin') continue;
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);
       await removal;
+    }
+    if (pausedSince != null) {
+      await prefs.setInt(_pauseLeftBehindKey, LegacyPauseWindowStore.nowSeconds());
     }
     await retainRecordingParks(prefs);
     return true;

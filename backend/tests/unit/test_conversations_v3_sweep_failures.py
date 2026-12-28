@@ -98,10 +98,12 @@ def sweep(monkeypatch):
             raise WAKE_ERROR
         state.woken.append(uid)
 
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
     monkeypatch.setattr(service, 'run_blocking', inline)
+    monkeypatch.setattr(recovery_sweep, 'run_blocking', inline)
     monkeypatch.setattr(store, 'get_firestore_client', lambda: scans)
     monkeypatch.setattr(service, 'size_quarantine_filters', lambda: False)
-    monkeypatch.setattr(service, 'multipart_transcript_reclamation_enabled', lambda: False)
+    monkeypatch.setattr(recovery_sweep, 'multipart_transcript_reclamation_enabled', lambda: False)
     monkeypatch.setattr(handoff, 'step', lambda *_: None)
     monkeypatch.setattr(service, 'enqueue', enqueue)
     monkeypatch.setattr(service, 'purge_audio', lambda uid, rid: state.purged.append((uid, rid)))
@@ -110,17 +112,98 @@ def sweep(monkeypatch):
     return state
 
 
-async def post_sweep():
+PARTS = '/v1/conversations-v3/sweep-transcript-parts'
+
+
+async def post_sweep(path='/v1/conversations-v3/sweep'):
     app = FastAPI()
     app.include_router(route.router)
     app.dependency_overrides[route.verify_cloud_tasks_oidc] = lambda: 0
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url='http://test') as client:
-        return await client.post('/v1/conversations-v3/sweep')
+        return await client.post(path)
 
 
 def steps(phase, outcome):
     return metrics.SWEEP_STEPS.labels(phase, outcome)._value.get()
+
+
+@pytest.mark.asyncio
+async def test_parts_route_is_internal_and_requires_task_oidc():
+    app = FastAPI()
+    app.include_router(route.router)
+    assert PARTS not in app.openapi()['paths']
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+        assert (await client.post(PARTS)).status_code == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure', [None, 'client', 'disabled', 'retirement', 'timeout'])
+async def test_only_transcript_parts_run_even_on_failure(sweep, monkeypatch, failure):
+    def forbidden(*args, **kwargs):
+        pytest.fail('parts-only sweep reached unrelated work')
+
+    for module, names in (
+        (
+            service,
+            (
+                'sweep',
+                '_sweep_stale_owners',
+                '_sweep_processing',
+                '_sweep_audio_purges',
+                'purge_audio',
+                'enqueue',
+                'drain_backfill',
+            ),
+        ),
+        (memory, ('redrive_pending',)),
+        (backfill, ('start_planned', 'run_step', 'enqueue_step')),
+        (service.transcript_multipart, ('prepare_write',)),
+        (
+            service.models,
+            (
+                'outline',
+                'background_outline',
+                'live_title',
+                'short_tasks',
+                'notes_client',
+                'get_or_create_omi_gateway_llm',
+            ),
+        ),
+    ):
+        for name in names:
+            monkeypatch.setattr(module, name, forbidden)
+
+    client = Mock(return_value=sweep.scans, side_effect=OSError if failure == 'client' else None)
+    monkeypatch.setattr(recovery_sweep, 'get_data_plane_firestore_client', client)
+    monkeypatch.setattr(recovery_sweep, 'multipart_transcript_reclamation_enabled', lambda: failure != 'disabled')
+    retire = Mock(return_value=3, side_effect=OSError if failure == 'retirement' else None)
+    monkeypatch.setattr(recovery_sweep.transcript_part_retirement, 'sweep_due_parts', retire)
+    if failure == 'timeout':
+        monkeypatch.setitem(recovery_sweep.PHASE_SECONDS, 'transcript_parts', 0)
+        inline = recovery_sweep.run_blocking
+
+        async def stall(pool, fn, *args, **kwargs):
+            if fn is retire:
+                await asyncio.Event().wait()
+            return await inline(pool, fn, *args, **kwargs)
+
+        monkeypatch.setattr(recovery_sweep, 'run_blocking', stall)
+
+    phase = 'client' if failure == 'client' else 'transcript_parts'
+    failed, finished = steps(phase, 'failed'), steps('transcript_parts', 'finished')
+    response = await asyncio.wait_for(post_sweep(PARTS), timeout=2)
+    client.assert_called_once_with()
+    assert response.status_code == (500 if failure else 200)
+    assert steps(phase, 'failed') == failed + int(bool(failure))
+    assert steps('transcript_parts', 'finished') == finished + int(not failure)
+    if failure in (None, 'retirement'):
+        retire.assert_called_once()
+        assert retire.call_args.kwargs == {'firestore_client': sweep.scans, 'raise_on_error': True}
+    else:
+        retire.assert_not_called()
+    if not failure:
+        assert response.json() == {'outcome': 'finished'}
 
 
 @pytest.mark.asyncio
@@ -149,6 +232,42 @@ async def test_a_sweep_without_failures_still_answers_with_its_counts(sweep):
     response = await post_sweep()
     assert response.status_code == 200
     assert response.json() == {'enqueued': 2, 'backfill_started': 0}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('value', [None, 'true', 'nonsense'])
+async def test_paused_audio_purges_stay_owed_and_every_other_phase_runs(sweep, monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED')
+    else:
+        monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', value)
+    written = Mock()
+    monkeypatch.setattr(service.conversations_db, 'update_conversation', written)
+    sweep.scans.add('v3_pending', 'first', 'r')
+    sweep.scans.add('v3_process_pending', 'second', 'c')
+    sweep.scans.add('v3_audio_purge_pending', 'third', 'released')
+    # Not even the scan runs: it cannot fail or time out while paused.
+    sweep.scans.broken.add('v3_audio_purge_pending')
+    counts = {o: steps('audio_purges', o) for o in ('paused', 'finished', 'failed')}
+    parts, summaries = steps('transcript_parts', 'finished'), steps('memory', 'finished')
+
+    response = await post_sweep()
+
+    assert response.status_code == 200
+    assert response.json() == {'enqueued': 2, 'backfill_started': 0}
+    assert sweep.purged == []
+    written.assert_not_called()
+    assert steps('audio_purges', 'paused') == counts['paused'] + 1
+    assert [steps('audio_purges', o) for o in ('finished', 'failed')] == [counts['finished'], counts['failed']]
+    assert (steps('transcript_parts', 'finished'), steps('memory', 'finished')) == (parts + 1, summaries + 1)
+    sweep.redrive.assert_awaited_once()
+    sweep.backfills.assert_awaited_once()
+
+    # Resuming runs exactly what was left owed.
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
+    sweep.scans.broken.clear()
+    assert (await post_sweep()).status_code == 200
+    assert sweep.purged == [('third', 'released')]
 
 
 @pytest.mark.asyncio
@@ -223,8 +342,8 @@ async def test_stalled_stale_call_reports_failure_after_every_later_phase(sweep,
     sweep.scans.add('v3_process_pending', 'summary', 'c')
     sweep.scans.add('v3_audio_purge_pending', 'purge', 'r')
     retire = Mock()
-    monkeypatch.setattr(service, 'multipart_transcript_reclamation_enabled', lambda: True)
-    monkeypatch.setattr(service.transcript_part_retirement, 'sweep_due_parts', retire)
+    monkeypatch.setattr(recovery_sweep, 'multipart_transcript_reclamation_enabled', lambda: True)
+    monkeypatch.setattr(recovery_sweep.transcript_part_retirement, 'sweep_due_parts', retire)
     monkeypatch.setitem(recovery_sweep.PHASE_SECONDS, 'stale_owners', 0)
     inline = service.run_blocking
     stalled = []

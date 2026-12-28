@@ -4,7 +4,7 @@ Each write reads the account's deletion state in its own transaction and is refu
 longer be written.
 """
 
-from typing import Any
+from typing import Any, Callable
 
 from google.cloud.firestore_v1 import transactional
 
@@ -53,6 +53,23 @@ def merge_user_row(uid: str, fields: dict[str, Any], *, client: Any, merge: Any 
     set_for_account(
         uid, client.collection('users').document(uid), fields, client=client, merge=merge, attempts=attempts
     )
+
+
+def change_user_row(uid: str, change: Callable[[dict[str, Any]], dict[str, Any]], *, client: Any) -> None:
+    """Merge what ``change`` makes of the stored ``users/{uid}`` row, unless the account is in deletion.
+
+    The read and the write are one transaction, so ``change`` can run again. An empty result writes nothing.
+    """
+    ref = client.collection('users').document(uid)
+
+    @transactional
+    def write(transaction):
+        require_active_account(transaction, client, uid)
+        fields = change(ref.get(transaction=transaction).to_dict() or {})
+        if fields:
+            transaction.set(ref, fields, merge=True)
+
+    run_transactional(client, write, transient=True)
 
 
 def write_projected_user_row(client: Any, uid: str, patch: dict[str, Any], *, merge: bool | None = None) -> None:

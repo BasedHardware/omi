@@ -17,8 +17,8 @@ conversation are stopped and erased, and the owner is told that the request was 
   conversation: 409 `sync_job_processing` while a piece runs or erasure is unfinished, then `already_processed` with the
   conversation ids; a completed upload answers it at once and is not changed. A piece that waits for the text of an
   identical file, or that ended and has no receipt, counts as text in a conversation. 409 `sync_job_not_cancellable` for
-  coalesced uploads, live handoffs and `bp_go_` handles; nothing is recorded. Text in a conversation is not changed by
-  this route.
+  coalesced uploads and live handoffs, and 409 `sync_job_processing` for `bp_go_` handles, so the phone keeps the
+  request; nothing is recorded in either case. Text in a conversation is not changed by this route.
 - **Stopped, not erased.** Under a legal hold the request is recorded and the pieces are stopped, and the first request
   after the hold erases them. The same goes for an upload with a piece that has ever waited for the monthly allowance
   (`allowance_held_at`): the app cancels such uploads by itself once the phone has transcribed them, and its request

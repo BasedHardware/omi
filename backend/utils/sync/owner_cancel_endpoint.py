@@ -13,6 +13,8 @@ from database.batch_pipeline_store import FirestoreStore
 from database.legal_holds import destructive_operation_gate
 from models.sync_job_status import SyncJobCancelResponse
 from utils.batch_pipeline import owner_cancel
+from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX
+from utils.metrics import OMI_SYNC_OWNER_CANCEL_TOTAL
 from utils.sync.admission_responses import privacy_blocked_response
 from utils.other import endpoints as auth
 from utils.sync.poll_limit import SYNC_POLL_WINDOW_SECONDS, admit_sync_job_poll
@@ -66,6 +68,10 @@ def _disabled() -> JSONResponse:
     return _refusal(503, 'sync_job_cancel_disabled', 'Deleting server copies is paused; retry later', 3600)
 
 
+def _processing() -> JSONResponse:
+    return _refusal(409, 'sync_job_processing', 'The recording is being processed; retry later', 300)
+
+
 @router.delete('/v2/sync-local-files/{job_id}', response_model=SyncJobCancelResponse, response_model_exclude_none=True)
 def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Owner deletes an uploaded recording that has not been transcribed; its server copy is erased.
@@ -78,8 +84,9 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
     ``already_processed`` means that every other piece is stopped; a completed upload answers it at once and is
     not changed.
     Transcripts already in a conversation are never deleted here and are named by their conversations, and
-    original audio that may belong to one stays with it. Coalesced uploads, live handoffs and ``bp_go_``
-    handles answer 409 ``sync_job_not_cancellable`` and nothing is recorded.
+    original audio that may belong to one stays with it. Coalesced uploads and live handoffs answer
+    409 ``sync_job_not_cancellable`` and nothing is recorded. A ``bp_go_`` handle always answers 409
+    ``sync_job_processing``, and nothing is recorded either.
     Erasure runs under the account destructive-operation gate. Where the account's data may not be erased, the
     request is still recorded and the upload stopped; the answer is the same ``cancelled`` / ``pending``.
     """
@@ -91,6 +98,11 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
         )
     if not sync_owner_cancel.enabled():
         return _disabled()
+    if job_id.startswith(GO_STATUS_PREFIX):
+        # Workerd's queue holds these uploads. There is no lookup here, so the answer tells nothing about the
+        # handle. The phone keeps the request and repeats it.
+        OMI_SYNC_OWNER_CANCEL_TOTAL.labels(queue='go', outcome='in_progress').inc()
+        return _processing()
     try:
         try:
             with destructive_operation_gate(
@@ -112,7 +124,7 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
 
         raise account_gate_busy_http_exception() from error
     if result.outcome is owner_cancel.Outcome.IN_PROGRESS:
-        return _refusal(409, 'sync_job_processing', 'The recording is being processed; retry later', 300)
+        return _processing()
     if result.outcome is owner_cancel.Outcome.NOT_CANCELLABLE:
         message = 'This upload will be processed; delete its conversation afterwards'
         return _refusal(409, 'sync_job_not_cancellable', message)

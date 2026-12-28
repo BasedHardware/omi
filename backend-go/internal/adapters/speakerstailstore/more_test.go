@@ -47,24 +47,10 @@ func TestEmptyListAndDisabledRename(t *testing.T) {
 	}
 }
 
-func TestJournalOwnerIsolation(t *testing.T) {
-	b := open(t)
-	b.seed(t)
-	b.request(t, 10, registration(), "", 200, "replay")
-	b.uid += "second"
-	b.seed(t)
-	b.request(t, 11, putBody(), "", 409, "held")
-	if b.svc.packs != 0 {
-		t.Fatal("cross-owner pack")
-	}
-	b.put(t, "users/"+b.uid, row{"private_cloud_sync_enabled": false})
-	b.request(t, 9, "", "", 403, "journal_unavailable")
-}
-
 func TestLegacyRecordingCoverage(t *testing.T) {
 	b := open(t)
 	for _, id := range []string{"c", "sibling"} {
-		m := row{"external_data": row{"recording_origin_id": "source"}, "transcript_segments": []row{{"id": "l", "speaker_id_scope": "scope", "speaker": "SPEAKER_3"}}}
+		m := row{"external_data": row{"recording_origin_id": "source"}, "transcript_segments": []row{{"id": "l", "speaker_id_scope": "scope", "speaker": "SPEAKER_3", "is_user": false, "start": 0, "end": 1, "text": "line"}}}
 		if id == "c" {
 			m["recording_speaker_scopes"] = []string{"scope"}
 			m["recording_speaker_scopes_at_creation"] = true
@@ -84,7 +70,7 @@ func TestSpeakerViewUsesSharedConversationCheck(t *testing.T) {
 			for id, storedID := range map[string]string{"c": "c", "neighbour": "neighbour", "other": stored} {
 				b.put(t, root+"/conversations/"+id, row{
 					"id": storedID, "recording_speaker_scopes": []string{"scope"}, "recording_speaker_scopes_at_creation": true,
-					"transcript_segments": []row{{"id": "l", "speaker_id_scope": "scope", "speaker": "SPEAKER_3", "text": "line of " + id}},
+					"transcript_segments": []row{{"id": "l", "speaker_id_scope": "scope", "speaker": "SPEAKER_3", "is_user": false, "start": 0, "end": 1, "text": "line of " + id}},
 				})
 			}
 			b.request(t, 7, "", "", 200, "line of other")

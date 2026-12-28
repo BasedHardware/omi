@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/gen/assets.gen.dart';
+import 'package:omi/pages/settings/connection_row.dart';
 import 'package:omi/pages/settings/integrations_page.dart';
 import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/services/integrations/apple_health_service.dart';
@@ -114,21 +115,7 @@ class _AppleHealthDetailPageState extends State<AppleHealthDetailPage> {
                       Text(context.l10n.appleHealthConnectCta, style: OmiType.title2, textAlign: TextAlign.center),
                       if (isConnected) ...[
                         const SizedBox(height: 10),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(color: OmiColors.success, shape: BoxShape.circle),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              context.l10n.appleHealthConnectedBadge,
-                              style: OmiType.footnote.copyWith(color: OmiColors.success, fontWeight: FontWeight.w500),
-                            ),
-                          ],
-                        ),
+                        const ConnectionStatusLabel(ConnectionStatus.connected),
                       ],
                       const SizedBox(height: 48),
                       _buildFeatureRow(

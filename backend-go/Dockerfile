@@ -12,6 +12,7 @@ COPY cmd/batchshadowd ./cmd/batchshadowd
 RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
     go build -mod=readonly -trimpath -o /batchshadowd ./cmd/batchshadowd
 COPY cmd/pushd ./cmd/pushd
+COPY cmd/internal ./cmd/internal
 RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
     go build -mod=readonly -trimpath -o /pushd ./cmd/pushd
 COPY cmd/maintd ./cmd/maintd

@@ -60,6 +60,7 @@ from database.auth import get_user_name
 from database.conversations import get_closest_conversation_to_timestamps
 from database.sync_jobs import delete_sync_job_run_lock_epoch, fenced_mark_job_failed, mark_job_failed, try_mark_once
 from database.sync_ledger import release_sync_content_claim_after_job_retired, release_sync_content_claim
+from utils.stt import server_text
 from utils.stt.transcript_admission import admit_segments
 from models.conversation import Conversation, CreateConversation
 from models.conversation_enums import ConversationSource
@@ -99,7 +100,7 @@ from utils.stt_cap_dispatch import sync_allowed, funded_allowance, CapAllowanceD
 from utils.observability.stt_cap_dispatch import DispatchPath
 from utils.observability.stt_cap_dispatch import record_audio as record_cap_audio
 from utils.stt.pre_recorded import get_prerecorded_service, postprocess_words, prerecorded
-from utils.sync import empty_success_guard, minimal_redrive
+from utils.sync import empty_success_guard, held_audio, minimal_redrive
 from utils.stt.outcomes import (
     TranscriptionFailure,
     TranscriptionOutcome,
@@ -1054,11 +1055,10 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
         if ambiguous_binding_pending(uid, lineage_binding):
             phase = 'persistence'
             raise SyncAssignmentConflict('sync lineage ambiguous', subtype=Conflict.LINEAGE_OWNERSHIP_AMBIGUOUS)
-        if cap_enforced():
-            if not sync_allowed(uid, lane=cap_dispatch_lane):
-                return hold_for_cap()
-            # Queue-time locks do not survive execution-time authorization.
-            is_locked = False
+        if server_text.refused(uid) or cap_enforced() and not sync_allowed(uid, lane=cap_dispatch_lane):
+            return hold_for_cap()
+        # Queue-time locks do not survive execution-time authorization.
+        is_locked = is_locked and not cap_enforced()
         url = get_syncing_file_temporal_signed_url(path)
         # A signed URL is not a success receipt. Staging survives provider
         # failure/retry; the coordinator cleans only after durable completion.
@@ -1437,7 +1437,7 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
             language=language,
             audio_enabled=bool(private_cloud_sync_enabled and survivors),
             store_audio=partial(
-                _store_intake_audio,
+                partial(held_audio.store, cap_recovery_checkpoint, incoming) if cap_recovery else _store_intake_audio,
                 uid,
                 timestamp,
                 audio_bytes,
@@ -1582,7 +1582,7 @@ def _reprocess_merged_conversations(
 
     hold = processing_hold.scheduling_enabled()
     coalescing = (hold or coalesce_enabled() or demand_enabled(uid)) and not user_selected
-    end_tails = response.pop('_end_tails', set())
+    end_tails = response.pop('_end_tails', {})
     merged = response.pop('_merged', {})
     if coalescing:
         # Partial-result IDs survive a crash after append/checkpoint but before
@@ -1606,7 +1606,7 @@ def _reprocess_merged_conversations(
             if user_selected and not lifecycle_service.restore_discarded(uid, conversation_id):
                 raise SyncConversationPersistenceFenced('selected recording no longer exists')
             if conversation_id in end_tails and not user_selected:
-                mark(uid, conversation_id, language, end_tail=True)
+                mark(uid, conversation_id, language, end_tail=True, **end_tails[conversation_id])
             elif coalescing:
                 mark(uid, conversation_id, language, sync_hold=hold)
             else:

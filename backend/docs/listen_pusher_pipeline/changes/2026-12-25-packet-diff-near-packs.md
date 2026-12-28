@@ -15,7 +15,6 @@
 - Which packs are near comes from their metadata. If it is wrong, a second copy near the file can be missed; the file still
   counts only where the frame times of the manifest itself put its bytes within 10 s of its time.
 - The proofs that release older originals (signed, unsigned and retained) look at the whole record and still read all of it.
-  The check that only counts (`record_wal_rollover_shadow`) releases nothing and reads the near packs first too.
 - A record of more than 128 packs is over the limit as before, also when the near packs would be enough.
 - The log line has `near=True` when the near packs were enough.
 - Rollback: revert the change.

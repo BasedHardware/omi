@@ -1,18 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart' show CupertinoPageTransition, CupertinoRouteTransitionMixin;
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:provider/provider.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/backend/http/api/payment.dart' show paymentRefusalMessage, useGooglePlayCode;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/paywall/code_check_page.dart';
 import 'package:omi/pages/settings/payment_webview_page.dart';
 import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/services/billing/play_billing.dart';
-import 'package:omi/utils/analytics/lag_recorder.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' show CheckoutOpenedProvider, UpgradeBillingProviderStage;
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -53,6 +51,12 @@ abstract final class PaywallCheckout {
     void Function(String sessionId)? onCheckoutSession,
   }) async {
     final provider = context.read<UsageProvider>();
+    // A code sent earlier may be about to bring the plan this would pay for.
+    if (provider.codePending) {
+      final result = await CodeCheckPage.open(context, provider, overSuperwall: superwallPaywall);
+      if (result == CodeCheckResult.pro) return PaywallCheckoutOutcome.alreadyPaid;
+      if (result != CodeCheckResult.refused || !context.mounted) return PaywallCheckoutOutcome.cancelled;
+    }
     final l10n = context.l10n;
     final subscription = provider.subscription?.subscription;
     final previousPlan = subscription?.plan.wireName ?? 'basic';
@@ -152,14 +156,9 @@ abstract final class PaywallCheckout {
           provider: CheckoutOpenedProvider.stripe,
         ),
       );
-      final bool? completed;
-      if (superwallPaywall && defaultTargetPlatform == TargetPlatform.iOS) {
-        final route = _EmbeddedCheckoutRoute(payment);
-        lagRouteLabels[route] = payment.runtimeType.toString();
-        completed = await Navigator.of(context).push(route);
-      } else {
-        completed = await routeToPage(context, payment, fullWindow: true);
-      }
+      final bool? completed = await (superwallPaywall
+          ? routeOverSuperwall(context, payment)
+          : routeToPage(context, payment, fullWindow: true));
       if (completed != true) {
         PlatformManager.instance.analytics.upgradeCancelled();
         return PaywallCheckoutOutcome.cancelled;
@@ -194,6 +193,7 @@ abstract final class PaywallCheckout {
   /// What the reader is told about a refused checkout. An existing subscription, answered as a 409 or
   /// as [_pendingSyncDetail], is said in the app's language and is never a pending cancellation.
   static String refusalText(Map<String, dynamic> refusal, AppLocalizations l10n) {
+    if (refusal['code'] == 'monthly_only') return l10n.monthlyProCodeOnly;
     final message = paymentRefusalMessage(refusal);
     if (message != null) return message;
     final detail = refusal['detail'] as String?;
@@ -465,28 +465,4 @@ void showRestoreNoPlanFeedback(BuildContext context) {
           }
         : null,
   );
-}
-
-/// The iOS plugin reloads the paywall when its platform view leaves the window.
-/// Keep it mounted under the full-screen Stripe page so Back preserves the plan
-/// and the SDK does not count a second presentation.
-class _EmbeddedCheckoutRoute extends PageRoute<bool> with CupertinoRouteTransitionMixin<bool> {
-  _EmbeddedCheckoutRoute(this.page);
-
-  final PaymentWebViewPage page;
-
-  @override
-  String? get title => null;
-
-  @override
-  bool get maintainState => true;
-
-  @override
-  bool get opaque => false;
-
-  @override
-  Widget buildContent(BuildContext context) => page;
-
-  @override
-  DelegatedTransitionBuilder? get delegatedTransition => CupertinoPageTransition.delegatedTransition;
 }

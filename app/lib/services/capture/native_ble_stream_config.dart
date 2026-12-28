@@ -14,6 +14,7 @@ Map<String, dynamic> buildNativeBleStreamConfig({
   required String characteristicUuid,
   required String deviceType,
   Geolocation? geolocation,
+  String? recordingSessionId,
 }) {
   return {
     'uid': uid,
@@ -26,5 +27,6 @@ Map<String, dynamic> buildNativeBleStreamConfig({
     'characteristicUuid': characteristicUuid,
     'deviceType': deviceType,
     if (geolocation != null) 'geolocation': geolocation.toJson(),
+    if (recordingSessionId?.isNotEmpty == true) 'recordingSessionId': recordingSessionId,
   };
 }

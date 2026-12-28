@@ -334,7 +334,7 @@ def test_processing_run_external_raises_account_deletion_without_creating_lease(
     enqueue.assert_not_called()
 
 
-def test_run_external_boundaries_handle_account_deletion_cleanly(monkeypatch):
+def test_run_external_boundaries_handle_account_deletion_cleanly(monkeypatch, no_deletion_markers):
     from database import processing_attention as attention_db
 
     # 1. Interactive reprocess endpoint maps Conflict('account_deletion') to HTTP 403.

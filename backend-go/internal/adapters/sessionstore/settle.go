@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -34,6 +35,7 @@ func (s *Store) RecordVendorReceipt(ctx context.Context, a queue.Admitting, key 
 
 const replayReceiptSQL = `SELECT uid,chunk_key,reservation,result,speech_seconds,paid FROM session_chunks
 			WHERE state='reserved' AND authorized_at IS NOT NULL AND result IS NOT NULL
+			  AND ready_at<=statement_timestamp()
 			  AND (route=$1 OR ($1='' AND lease_until<=statement_timestamp()))
 			ORDER BY lease_until LIMIT 1 FOR UPDATE SKIP LOCKED`
 
@@ -42,12 +44,11 @@ const replayReceiptSQL = `SELECT uid,chunk_key,reservation,result,speech_seconds
 func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (bool, error) {
 	var changed bool
 	var actual session.Route
-	var uid, charged string
+	var uid, charged, token string
 	var key session.IdempotencyKey
 	var audio settledAudio
 	var result session.Result
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var token string
 		err := tx.QueryRow(ctx, replayReceiptSQL, route).
 			Scan(&uid, &key, &token, &result.Payload, &result.SpeechSeconds, &result.Paid)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -67,6 +68,13 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND object_uri IS NOT NULL`, uid, key, token)
 		return err
 	})
+	if err != nil && token != "" && ctx.Err() == nil {
+		// The settlement rolled back. Give other saved replies a turn without
+		// changing the grant or delaying a worker still settling directly.
+		_, deferErr := s.pool.Exec(ctx, `UPDATE session_chunks SET ready_at=statement_timestamp()+interval '1 minute'
+			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND result IS NOT NULL`, uid, key, token)
+		return false, errors.Join(err, deferErr)
+	}
 	if changed && err == nil && charged != "" {
 		s.releaseReplayed(ctx, uid, charged)
 	}
@@ -79,37 +87,7 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 	if changed && err == nil {
 		s.observeSettled(audio, result)
 	}
-	if changed && err == nil && s.KeepStagedAudio {
-		return true, s.purgeRevokedJournal(ctx, uid, key)
-	}
 	return changed && err == nil, err
-}
-
-// purgeRevokedJournal gives a recovered receipt the decision releaseStaged makes
-// for a live worker. It runs after the settlement commits, because the owner's
-// scope must never be taken while a chunk row is locked.
-func (s *Store) purgeRevokedJournal(ctx context.Context, uid string, key session.IdempotencyKey) error {
-	var generation *int64
-	err := s.pool.QueryRow(ctx, `SELECT (metadata->>'journal_generation')::bigint FROM session_chunks
-		WHERE uid=$1 AND chunk_key=$2`, uid, key).Scan(&generation)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && generation == nil {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	err = s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
-		if openErr := s.JournalOpen(ctx, sc.Admitting(), generation); !errors.Is(openErr, session.ErrDeleted) {
-			return openErr
-		}
-		_, purgeErr := s.pool.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=statement_timestamp()
-			WHERE uid=$1 AND chunk_key=$2 AND object_uri IS NOT NULL AND staging_purge_at IS NULL`, uid, key)
-		return purgeErr
-	})
-	if errors.Is(err, queue.ErrErased) {
-		return nil // The account purge owns every object.
-	}
-	return err
 }
 
 // Settle applies the result, dirty revision and accounting as one transaction.
@@ -158,8 +136,10 @@ const matchingSettlement = `state=$4 AND
 const keepNoAudio = `(c.object_uri IS NOT NULL AND EXISTS (SELECT FROM session_owner_privacy o WHERE o.uid=c.uid AND o.purge_staging))`
 
 const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
+		ready_at=CASE WHEN $10 AND ` + secondError + ` THEN statement_timestamp()+interval '24 hours' ELSE c.ready_at END,
 		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb
-			WHEN $9<>'' THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('failure_reason',$9::text) ELSE metadata END,
+			WHEN $9<>'' THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('failure_reason',$9::text)
+			|| CASE WHEN $10 AND ` + secondError + ` THEN '{"second_error_due":true}'::jsonb ELSE '{}'::jsonb END ELSE metadata END,
         lease_until=NULL,settled_at=clock_timestamp(),
 		staging_purge_at=CASE WHEN $4='complete' AND ` + keepNoAudio + ` THEN statement_timestamp() ELSE c.staging_purge_at END
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
@@ -169,7 +149,12 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		COALESCE(c.metadata->'fresh'='true'::jsonb,false),
 		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata->>'free_period',''),
 		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false),
-        ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),(c.kind='native_record' OR c.result IS NOT NULL)`
+        ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),(c.kind='native_record' OR c.result IS NOT NULL),` + finalTry
+
+// retriesVendor is true for a vendor failure that may get one more try a day later.
+func (s *Store) retriesVendor(result session.Result) bool {
+	return result.Failed && result.VendorError && s.SecondError
+}
 
 // settle also returns the month whose claim reserved the chunk's seconds, empty when none did.
 func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, charged *string, audio *settledAudio) (bool, error) {
@@ -181,7 +166,7 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 	var byok, ordinary, fresh, counted, dated, publish bool
 	var due bool
 	var period string
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason, s.retriesVendor(result)).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish, &audio.extra)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
@@ -258,7 +243,7 @@ func recordSpeech(ctx context.Context, tx pgx.Tx, uid, period string, seconds fl
 // settled for the owner, in all, in the fresh lane and under the monthly claim.
 // Erasing the owner removes it, so it can fall.
 func (s *Store) OwnerSpeech(ctx context.Context, uid string) (all, fresh, metered map[string]float64, err error) {
-	if resolveErr := s.resolveSpeech(ctx, uid); resolveErr != nil {
+	if resolveErr := s.resolveSpeech(ctx, uid, heldReleaseTime, &recordingLook{limit: recordedReads}); resolveErr != nil {
 		// A later publish retries. Always return the committed receipts.
 		if s.observeReleaseFailed != nil {
 			s.observeReleaseFailed()
@@ -287,6 +272,63 @@ func (s *Store) OwnerSpeech(ctx context.Context, uid string) (all, fresh, metere
 		}
 	}
 	return all, fresh, metered, rows.Err()
+}
+
+// waitingSQL counts each file in the month it is charged to. For these that month is not certain
+// yet, so they count in every month around now and in those of the decisions still current too:
+//   - a held one goes to the month of the decision that releases it, or to its own when the
+//     release is funded;
+//   - so does one whose hold ran out, while a covered release can still reopen it;
+//   - one that was over the cap is charged by Python, with its whole hold, to the latest month in it.
+const waitingSQL = `WITH files AS (
+ SELECT COALESCE(c.metadata->>'hold_period',c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')) AS period,
+ CASE WHEN c.state='complete' THEN c.speech_seconds ELSE c.capture_end_s-c.capture_start_s END AS seconds,
+ c.state='failed' OR c.metadata ? 'hold_content' OR (c.state='pending' AND ` + parkedChunk + `) AS open
+ FROM session_chunks c WHERE c.uid=$1 AND c.kind='external_upload' AND NOT ` + byokChunk + `
+ AND (c.state IN ('pending','reserved') OR (` + expiredHold + ` AND ` + copyKept + `)
+  OR (c.state='complete' AND (c.metadata ? 'speech_due' OR (c.metadata ? 'hold_content' AND c.settled_at>=to_timestamp($5)))))
+ ), months AS (
+ SELECT to_char(to_timestamp(at) AT TIME ZONE 'UTC','YYYY-MM') AS period FROM unnest(ARRAY[$3::float8,$4::float8]) AS at
+ UNION SELECT period FROM session_audio_reservations WHERE uid=$1 AND request_key=$2||period AND seconds>=$3::float8)
+ SELECT period,sum(seconds) FROM (SELECT period,seconds FROM files
+ UNION ALL SELECT m.period,f.seconds FROM files f JOIN months m ON m.period<>f.period WHERE f.open) AS waiting GROUP BY period`
+
+const (
+	// waitingKept is how long a caller may use an answer: a month that begins meanwhile is in it.
+	waitingKept = 5 * time.Minute
+	// waitingLate is how much later than expected a charge may come. An upload can bring a decision
+	// for the month its request began in, and a release can commit after its decision ran out.
+	waitingLate = time.Hour
+	// waitingHold is how long after its transcript a file that was over the cap stays in the answer.
+	// Python writes its reservation for the hold right after handing it over. When that fails, a
+	// later sweep does it, unless the plan or the month ended: then the file waits for its owner to
+	// ask again and is in neither.
+	waitingHold = 24 * time.Hour
+)
+
+// OwnerWaiting is the most the owner's files can still add to each month without a new file or a
+// failed one that is sent again. A caller that needs both reads this before OwnerSpeech: a file that
+// settles in between is then in both, never in neither.
+//
+// What was over the cap is charged by Python. Its reservation has it until then, so a caller has to
+// look there too, after this. The answer has such a file only for the time before the reservation.
+func (s *Store) OwnerWaiting(ctx context.Context, uid string, now time.Time) (map[string]float64, error) {
+	since := float64(now.Add(-waitingLate).Unix())
+	rows, err := s.pool.Query(ctx, waitingSQL, uid, claimAtKey, since, float64(now.Add(waitingKept).Unix()), float64(now.Add(-waitingHold).Unix()))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	waiting := map[string]float64{}
+	for rows.Next() {
+		var period string
+		var seconds float64
+		if err := rows.Scan(&period, &seconds); err != nil {
+			return nil, err
+		}
+		waiting[period] = seconds
+	}
+	return waiting, rows.Err()
 }
 
 func meterOwner(ctx context.Context, tx pgx.Tx, uid string, result session.Result) error {

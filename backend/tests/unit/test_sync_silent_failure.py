@@ -1524,6 +1524,7 @@ class TestVoiceMessageRuntimeErrorHandling:
     def isolated_imports(cls):
         fakes = {name: ModuleType(name) for name in _CHAT_STUB_MODULES}
         fakes['utils.chat'] = None
+        fakes['utils.agent_handoff'] = MagicMock()
         fakes['deepgram'].DeepgramClient = MagicMock()
         fakes['deepgram'].DeepgramClientOptions = MagicMock()
         fakes['utils.other.endpoints'].timeit = lambda f: f
@@ -1593,6 +1594,8 @@ class TestVoiceMessageRuntimeErrorHandling:
         fakes['utils.stt.vad'].VADProcessingError = type('VADProcessingError', (RuntimeError,), {})
         fakes['utils.stt.vad'].linear16_pcm_is_silent = MagicMock(return_value=False)
         fakes['utils.stt.vad'].vad_is_empty_strict = MagicMock(return_value=False)
+        fakes['utils.stt.vad'].linear16_speech_seconds = MagicMock(return_value=1.0)
+        fakes['utils.stt.vad'].strict_speech_seconds = MagicMock(return_value=1.0)
 
         # Usage tracker stub
         fakes['utils.llm.usage_tracker'].track_usage = MagicMock()

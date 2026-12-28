@@ -116,12 +116,12 @@ abstract final class ValueMomentPaywall {
     );
   }
 
-  /// Paired an Omi on this phone, or [conversation] was captured by one.
+  /// This account paired an Omi on this phone, or [conversation] was captured by one.
   static bool ownsOmi(ServerConversation conversation) => pairedOmi() || capturedByOmi(conversation);
 
-  /// An Omi is saved on this phone.
+  /// This account's saved device is an Omi.
   static bool pairedOmi() {
-    final device = SharedPreferencesUtil().btDevice;
+    final device = SharedPreferencesUtil().accountSavedDevice;
     return device.id.isNotEmpty && device.type.analyticsVendor == 'omi';
   }
 
@@ -261,6 +261,7 @@ abstract final class ValueMomentPaywall {
     }
     if (subscription.subscription.plan != PlanType.basic ||
         subscription.subscription.prepaid ||
+        usage.codePending ||
         !subscription.trialEligible) {
       return false;
     }
@@ -414,7 +415,7 @@ abstract final class ValueMomentPaywall {
   @visibleForTesting
   static bool eligible(UsageProvider usage, PaywallMoment moment) {
     final subscription = usage.subscription;
-    if (!usage.showSubscriptionUI || subscription == null) return false;
+    if (!usage.showSubscriptionUI || subscription == null || usage.codePending) return false;
     if (subscription.subscription.plan != PlanType.basic) return false;
     return moment == PaywallMoment.freeCap || subscription.trialEligible;
   }

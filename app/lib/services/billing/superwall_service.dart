@@ -48,12 +48,19 @@ abstract final class SuperwallService {
     return '';
   }
 
-  static bool get platformSupported => _key.isNotEmpty;
+  static bool get platformSupported => _ready || _key.isNotEmpty;
 
   static Completer<bool>? _configured;
   static bool _ready = false;
   static String? _identified;
   static bool? _paid;
+
+  /// The account asked for last, and a number that changes with it: a [start] whose turn is over touches nothing.
+  static String? _wanted;
+  static int _turn = 0;
+
+  /// The account the native SDK was last given, settled or not.
+  static String? _given;
 
   /// The SDK finished configuring in this process: a presentation question is answered locally.
   static bool get ready => _ready;
@@ -71,6 +78,9 @@ abstract final class SuperwallService {
     Duration timeout = const Duration(seconds: 5),
   }) async {
     if (!platformSupported || uid.isEmpty) return false;
+    if (_wanted != uid) _turn++;
+    _wanted = uid;
+    final turn = _turn;
     try {
       var configured = _configured;
       if (configured == null) {
@@ -96,16 +106,24 @@ abstract final class SuperwallService {
         Superwall.shared.setDelegate(SuperwallPaywallActions.delegate);
       }
       final ready = await configured.future.timeout(timeout, onTimeout: () => false);
-      if (!ready) return false;
+      if (!ready || turn != _turn) return false;
       if (_identified != uid) {
-        if (_identified != null) await Superwall.shared.reset();
+        // Nobody, until the new account is settled: no plan can go to the wrong one meanwhile.
+        _identified = null;
         _paid = null;
+        if (_given != null && _given != uid) {
+          await Superwall.shared.reset();
+          if (turn != _turn) return false;
+        }
+        _given = uid;
         await Superwall.shared.identify(uid);
+        if (turn != _turn) return false;
         _identified = uid;
       }
       if (attributes.isNotEmpty) await Superwall.shared.setUserAttributes(attributes);
+      if (turn != _turn) return false;
       if (paid != null) await setPaid(paid);
-      return true;
+      return turn == _turn;
     } catch (_) {
       return false;
     }
@@ -114,14 +132,25 @@ abstract final class SuperwallService {
   /// Superwall's subscription status for the identified account: a paid Omi plan is active with
   /// [entitlement], a free one inactive. Nothing happens before [start].
   static Future<void> setPaid(bool paid) async {
-    if (!_ready || _identified == null || _paid == paid) return;
+    final account = _identified;
+    if (!_ready || account == null || _paid == paid) return;
     _paid = paid;
     try {
       await Superwall.shared.setSubscriptionStatus(
           paid ? SubscriptionStatusActive(entitlements: {Entitlement(id: entitlement)}) : SubscriptionStatusInactive());
     } catch (_) {
-      _paid = null;
+      if (_identified == account) _paid = null; // A late failure says nothing about the next account.
     }
+  }
+
+  /// Binds an account without configuring the SDK, which a test host cannot do. Null forgets everything.
+  @visibleForTesting
+  static void debugIdentify(String? uid, {Completer<bool>? configured}) {
+    _configured = configured ?? (uid == null ? null : (Completer()..complete(true)));
+    _ready = _configured != null;
+    _identified = _given = _wanted = uid;
+    _turn++;
+    _paid = null;
   }
 
   static Future<void> setAttributes(Map<String, Object?> attributes) async {
@@ -140,15 +169,21 @@ abstract final class SuperwallService {
     } catch (_) {}
   }
 
-  /// The account signed out: Superwall forgets it. Nothing happens before [start].
+  /// The account signed out: Superwall forgets it, and a [start] still on its way for it stops. Nothing else happens
+  /// before [start].
   static Future<void> signedOut() async {
-    if (!_ready || _identified == null) return;
+    _turn++;
+    if (!_ready || _given == null) return;
+    _given = null;
     _identified = null;
     _paid = null;
     try {
       await Superwall.shared.reset();
     } catch (_) {}
   }
+
+  @visibleForTesting
+  static bool Function(String placement)? wouldPresentForTesting;
 
   /// Whether registering [placement] would show a paywall to this reader now, answered from the
   /// configuration the SDK holds. False (holdout, no audience match, unknown placement, paywall
@@ -158,6 +193,8 @@ abstract final class SuperwallService {
     Map<String, Object> params, {
     Duration timeout = const Duration(milliseconds: 1500),
   }) async {
+    final answer = wouldPresentForTesting;
+    if (answer != null) return answer(placement);
     if (!_ready) return false;
     try {
       final result = await Superwall.shared.getPresentationResult(placement, params: params).timeout(timeout);
@@ -292,11 +329,13 @@ class _OmiPurchaseController extends PurchaseController {
 /// Android only: superwallkit_flutter 2.9.0 refuses a custom store product in its Android bridge
 /// before the purchase reaches Dart, so an Android paywall's buy buttons fire these custom actions
 /// instead of a Purchase action. iOS paywalls use Purchase actions and ignore them.
+/// [redeemCode] works on both: a paywall's "Have a code?" opens the app's own code sheet.
 abstract final class SuperwallPaywallActions {
   static const buyYearly = 'omi_buy_yearly';
   static const buyMonthly = 'omi_buy_monthly';
+  static const redeemCode = 'omi_redeem_code';
 
-  static final List<void Function(bool yearly)> _handlers = [];
+  static final List<ValueChanged<String>> _handlers = [];
 
   static final SuperwallDelegate delegate = _Delegate();
 
@@ -304,20 +343,19 @@ abstract final class SuperwallPaywallActions {
 
   /// The page showing a paywall takes the actions; the page opened last answers, and when it
   /// closes the page under it (the paywall a decline offer was opened from) answers again.
-  static void attach(void Function(bool yearly) handler) => _handlers.add(handler);
+  static void attach(ValueChanged<String> handler) => _handlers.add(handler);
 
-  static void detach(void Function(bool yearly) handler) => _handlers.remove(handler);
+  static void detach(ValueChanged<String> handler) => _handlers.remove(handler);
 
   /// Unknown names are ignored: the paywall can only ask for the actions this build knows.
   @visibleForTesting
   static void dispatch(String name, {bool? platformUsesActions}) {
-    if (!(platformUsesActions ?? _platformUsesActions)) return;
-    final yearly = switch (name) {
-      buyYearly => true,
-      buyMonthly => false,
-      _ => null,
+    final known = switch (name) {
+      buyYearly || buyMonthly => platformUsesActions ?? _platformUsesActions,
+      redeemCode => true,
+      _ => false,
     };
-    if (yearly != null) _handlers.lastOrNull?.call(yearly);
+    if (known) _handlers.lastOrNull?.call(name);
   }
 }
 

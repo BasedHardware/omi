@@ -14,7 +14,11 @@ hashed `batch_pipeline_privacy` document per owner. Keep the
 `go_owner_key` single-field index enabled. Run the workerd migration before
 turning on the session listener.
 
-Purge processing targets completion within one hour. In Managed Prometheus,
+Purge processing targets completion within one hour. The alert
+`omi-go-session-staging-erase-overdue` opens a ticket when a staged copy has been
+due for longer than that for 15 minutes, and
+`omi-go-session-staging-erase-unmeasured` when workerd cannot read that age or
+exports none. In Managed Prometheus,
 alert when the oldest pending purge reaches 24 hours:
 
 ```promql
@@ -216,6 +220,11 @@ For bootstrap, privacy SQL (no ledger), or unsupported statements, use the separ
 approved `migrate-only:<rendered_sha256>` dispatch. Add the exact filename to
 `manualOnly` in `cmd/workerd/install_schema.go` for a reviewed exception to the Go lint.
 That entry always blocks automatic application while pending.
+
+The session privacy SQL has no ledger row. Its hash is a comment on `session_publication_targets`, and an
+unchanged hash skips the replay. A build older than #31041 replays its own SQL without updating that comment.
+After running `migrate` from such a build, clear the comment before migrating forward again:
+`COMMENT ON FUNCTION session_publication_targets(timestamptz,integer) IS NULL;`
 
 For manual rendering, run from the repository root with `PROD_GKE_CONTEXT` set to the verified prod context.
 Render and run only the migration Job before installing or updating the Deployment.

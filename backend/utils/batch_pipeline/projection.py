@@ -43,8 +43,11 @@ from config.record_latency import recent_native_record
 from config.reliability_experiments import enabled as experiment
 from database import batch_pipeline_projection_release as projection_release
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionReplay, ProjectionStore
+from database.batch_pipeline_projection_hold import note_deleted_output
+from database.batch_pipeline_projection_session import ProjectedOutputDeleted
 from database.batch_pipeline_projection_protocol import OwnerCancelRequested, ProjectionGenerationAmbiguous
 from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
+from utils.batch_pipeline.projection_receipts import followup_parts
 from utils.batch_pipeline.projection_delivery import assert_delivery_claim, publish_client_completion
 from utils.batch_pipeline import capture_latency, commit_to_text, frame_outcomes, tail_priority_metrics, wal_pair_sample
 from utils.batch_pipeline.projection_closing_retry import OwnerHints
@@ -706,11 +709,8 @@ class Projector:
         policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
         item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
         entry = self.store.ref('results', segment_id).get().to_dict() or {}
-        parts = entry.get('projection_parts')
-        for index, receipt in (
-            sorted(parts.items(), key=lambda pair: int(pair[0])) if parts else [(None, entry['projection'])]
-        ):
-            self.finish_part(item, binding, receipt, int(index) if index is not None else None, policy=policy)
+        for index, receipt in followup_parts(entry):
+            self.finish_part(item, binding, receipt, index, policy=policy)
         return self.complete_content(
             item.segment_id,
             binding,
@@ -752,7 +752,9 @@ class Projector:
                 else self.store.prepare_accounting(binding, self.clock())
             )
         if accounting is None:
-            self.store.hold_for_quarantine(segment_id, binding, self.clock(), policy=policy)
+            self.store.hold_for_quarantine(
+                segment_id, binding, self.clock(), policy=policy, settle_parked=self._settle_parked
+            )
             return None
         if not accounting.get('source_deleted'):
             with projection_phase('usage', policy, unit_key=segment_id):
@@ -799,6 +801,16 @@ class Projector:
                     # cannot count the same multipart unit again.
                     observe_full_completion(binding, result)
         return result
+
+    def _settle_parked(self, binding, held) -> bool:
+        try:
+            return self.complete_held(binding) is not None
+        except ProjectedOutputDeleted:
+            note_deleted_output(self.store.client, binding, held)
+            return False
+        except Exception as error:
+            logger.warning('event=batch_held_partial outcome=retry exception_type=%s', error_type(error))
+            return False
 
     def complete_held(self, binding):
         """Complete an upload as partial once its unprojected units are all held.
@@ -1043,7 +1055,7 @@ class Projector:
                 ambient_metrics.observe_text(job, session.entry, assigned[0], self.clock())
         except Exception as error:
             logger.warning('event=ambient_text_metric exception_type=%s', type(error).__name__)
-        if historical_tier.is_historical(assigned[0]):
+        if receipt.get('backlog_release') or historical_tier.is_historical(assigned[0]):
             return
         # SCA-3363: committed survivors reach realtime webhooks/apps; never raises.
         dispatch_batch_realtime_webhooks(
@@ -1271,7 +1283,10 @@ class Projector:
                             incoming.pop(v3_manual_cuts.ATTACH_KEY, None)
                             incoming.pop('_sync_discovered_target', None)
                             self._mirror_assignment(session)
-                        v3_triggers.committed_sync_assignment(binding.owner_id, assigned[0])
+                        receipt = receipt_box[0]
+                        # An unchanged live recording has no release content to reconcile.
+                        if not (receipt.get('backlog_release') and assigned[0].get('_sync_lineage_repeat_only')):
+                            v3_triggers.committed_sync_assignment(binding.owner_id, assigned[0])
                         incoming.pop('_sync_lineage_eligible', None)
                         record_projection(
                             binding.owner_id,
@@ -1281,7 +1296,6 @@ class Projector:
                             capture_at=item.capture_at,
                             survivors=assigned[2],
                         )
-                        receipt = receipt_box[0]
                         self._observe_committed_part(item, entry, binding, index, part, assigned, receipt, job, session)
                         wal_pair_sample.observe_commit(hint, context, session, manifest, receipt, assigned, entry)
                 if experiment('batch_frame_outcomes', binding.owner_id):

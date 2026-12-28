@@ -54,6 +54,9 @@ const (
 // convwire.Encode. A card with a part cut out goes to the wire as cut.
 func (s *Store) DetailBody(ctx context.Context, call apix.Call, q conversations.DetailRead) (json.RawMessage, error) {
 	body, err := s.detailBody(ctx, call, q)
+	if errors.Is(err, apix.ErrForwardDetail) {
+		return nil, err
+	}
 	err = classify(err)
 	if r, ok := errors.AsType[refusal](err); ok {
 		// The snapshot has closed. Only Python can reacquire the enrichment lease or ask
@@ -92,7 +95,42 @@ func (s *Store) detailBody(ctx context.Context, call apix.Call, q conversations.
 	if err != nil {
 		return nil, detailAnswer(err)
 	}
+	if q.CanForwardDetail && mayRepeatSync(row) {
+		return nil, apix.ErrForwardDetail
+	}
 	return convwire.Encode(readmodel.Served(row))
+}
+
+// mayRepeatSync reports a stored row whose device-sync lines sit beside live lines. Python hides what the copy
+// repeats (utils/conversations/v3/sync_repeats.py as_served), so it answers where the handoff is on; without the
+// handoff Go serves the row as stored. Scopes are as_served's own test for a row it may change.
+func mayRepeatSync(row readmodel.Row) bool {
+	if derived, ok := row["v3_derived"].(bool); ok && derived {
+		return false
+	}
+	segments, ok := row["transcript_segments"].([]any)
+	if !ok {
+		return false
+	}
+	synced, live := false, false
+	for _, item := range segments {
+		segment, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		scope, ok := segment["speaker_id_scope"].(string)
+		if !ok {
+			scope = "" // a line without a scope is a live line
+		}
+		switch {
+		case strings.HasPrefix(scope, "sync:"),
+			strings.HasPrefix(scope, "final:batch:") && !strings.HasPrefix(scope, "final:batch:conversation:"):
+			synced = true
+		case !strings.HasPrefix(scope, "legacy-conversation:"):
+			live = true
+		}
+	}
+	return synced && live
 }
 
 // historyRule is the free-history rule for one request.
@@ -110,8 +148,17 @@ func (s *Store) freeHistory(ctx context.Context, call apix.Call, q conversations
 	if !on {
 		return nil
 	}
+	return parseHistory(payload, q.Platform, q.AppVersion)
+}
+
+// ChatHistoryHidden applies the same client, age and account rules as conversation detail.
+func ChatHistoryHidden(tx docstore.TenantReadTx, row map[string]any, payload, platform, version string, now time.Time) bool {
+	return hiddenHistory(tx, parseHistory(payload, platform, version), row, now)
+}
+
+func parseHistory(payload, platform, version string) *historyRule {
 	settings, ok := historygate.ParseSettings(payload)
-	client := historygate.ClientOf(settings, q.Platform, q.AppVersion)
+	client := historygate.ClientOf(settings, platform, version)
 	if !ok || !settings.Hide || client == historygate.ClientOld {
 		return nil
 	}
@@ -120,26 +167,18 @@ func (s *Store) freeHistory(ctx context.Context, call apix.Call, q conversations
 
 // hiddenHistory reads the account only for an old conversation. A failed read shows it, as Python does.
 func hiddenHistory(tx docstore.TenantReadTx, history *historyRule, row map[string]any, now time.Time) bool {
-	if history == nil || !historygate.Old(history.Settings, row, now) {
+	return history != nil && historygate.Old(history.Settings, row, now) && historyApplies(tx, history, now)
+}
+
+func historyApplies(tx docstore.TenantReadTx, history *historyRule, now time.Time) bool {
+	if history == nil {
 		return false
 	}
 	var user map[string]any
 	if _, err := tx.Get(nil, &user); err != nil || !historygate.Applies(history.Settings, user, now) {
 		return false
 	}
-	return history.client == historygate.ClientReady || ownerHasApp(tx, history.Settings)
-}
-
-// ownerHasApp reports, for a reader that is not one of the apps, whether one of the owner's
-// devices has run an app version that can word a hidden note.
-func ownerHasApp(tx docstore.TenantReadTx, settings historygate.Settings) bool {
-	ready := false
-	devices := docstore.Stream{Collection: "client_devices", Fields: []string{"platform", "app_version"}, Limit: 200}
-	err := tx.StreamChildren(devices, func(row docstore.ScanRow) (bool, error) {
-		ready = historygate.ClientOf(settings, row.Fields["platform"], row.Fields["app_version"]) == historygate.ClientReady
-		return !ready, nil
-	})
-	return err == nil && ready
+	return history.client == historygate.ClientReady || historygate.OwnerHasApp(tx, history.Settings)
 }
 
 // detailRow is the read and projection inside one snapshot. Python's detail path has no read

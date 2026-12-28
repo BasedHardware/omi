@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 
+import 'package:omi/app_globals.dart';
 import 'package:omi/backend/http/api/action_items.dart' as api;
 import 'package:omi/backend/http/api/task_suggestions.dart';
 import 'package:omi/backend/http/api/task_projects.dart';
@@ -25,7 +26,9 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
 import 'package:omi/ui/feedback/omi_feedback.dart';
+import 'package:omi/providers/task_batch_saver.dart';
 import 'package:omi/providers/task_suggestions_controller.dart';
+import 'package:omi/utils/alerts/app_snackbar.dart';
 
 typedef ActionItemsFetcher = Future<ActionItemsResponse?> Function({
   int limit,
@@ -61,6 +64,7 @@ class ActionItemsProvider extends ChangeNotifier {
     BulkDeleteActionItemsRequest? bulkDeleteActionItemsRequest,
     CreateActionItemRequest? createActionItemRequest,
     UpdateDueDateRequest? updateDueDateRequest,
+    Future<bool> Function(List<Map<String, dynamic>> items)? batchUpdateRequest,
     api.ActionItemsApi? actionItemsApi,
     TaskSuggestionsApi? taskSuggestionsApi,
     TaskProjectsApi? projectsApi,
@@ -68,7 +72,8 @@ class ActionItemsProvider extends ChangeNotifier {
     Future<ExportResult> Function(ActionItemWithMetadata, TaskIntegrationApp)? exportActionItem,
     void Function(ActionItemWithMetadata item)? deleteLinkedReminder,
     TaskReminders? taskReminders,
-  })  : _deleteLinkedReminder = deleteLinkedReminder,
+  })  : _batchUpdateRequest = batchUpdateRequest ?? api.batchUpdateActionItems,
+        _deleteLinkedReminder = deleteLinkedReminder,
         _reminders = taskReminders ?? TaskReminders(),
         _getActionItems = getActionItems ?? api.tryGetActionItems,
         _deleteActionItemRequest = deleteActionItemRequest ?? api.deleteActionItem,
@@ -93,6 +98,7 @@ class ActionItemsProvider extends ChangeNotifier {
   final void Function(ActionItemWithMetadata item)? _deleteLinkedReminder;
 
   final TaskReminders _reminders;
+  final Future<bool> Function(List<Map<String, dynamic>> items) _batchUpdateRequest;
   final ActionItemsFetcher _getActionItems;
   final DeleteActionItemRequest _deleteActionItemRequest;
   final UpdateActionItemRequest _updateActionItemRequest;
@@ -112,6 +118,7 @@ class ActionItemsProvider extends ChangeNotifier {
   TaskCategorizationList _actionItems = TaskCategorizationList();
   int _sessionGeneration = 0;
   int _taskWriteRevision = 0;
+  int _taskEditRevision = 0;
   bool _disposed = false;
   // Only server-page identities advance pagination. Optimistic/point-read rows
   // may be visible (including after Undo) without occupying a loaded page slot.
@@ -138,10 +145,10 @@ class ActionItemsProvider extends ChangeNotifier {
   static const Duration _refreshCooldown = Duration(seconds: 30);
 
   // Debounced persistence for sort order and indent level
-  final Map<String, int> _pendingSortUpdates = {};
-  final Map<String, int> _pendingIndentUpdates = {};
-  Timer? _sortDebounce;
-  Timer? _indentDebounce;
+  late final _sortSaver = TaskBatchSaver(
+      field: 'sort_order', send: _batchUpdateRequest, onSaved: _orderSaved, onNotSaved: _reportUnsavedOrder);
+  late final _indentSaver = TaskBatchSaver(
+      field: 'indent_level', send: _batchUpdateRequest, onSaved: _orderSaved, onNotSaved: _reportUnsavedOrder);
 
   // Multi-selection state
   bool _isSelectionMode = false;
@@ -337,14 +344,15 @@ class ActionItemsProvider extends ChangeNotifier {
     final startOfTomorrow = DateTime(now.year, now.month, now.day + 1);
     final sevenDaysAgo = now.subtract(const Duration(days: 7));
     try {
-      final response = await _fetchActionItemsPage(
+      final result = await _fetchActionItemsPage(
         limit: 100,
         offset: 0,
         completed: false,
         dueStartDate: sevenDaysAgo,
         dueEndDate: startOfTomorrow.subtract(const Duration(microseconds: 1)),
       );
-      if (response != null && generation == _sessionGeneration && writeRevision == _taskWriteRevision) {
+      if (result case ApiSuccess(data: final response)
+          when generation == _sessionGeneration && writeRevision == _taskWriteRevision) {
         _homeDayItems = _pendingDeletionIds.isEmpty
             ? List.of(response.actionItems)
             : response.actionItems.where((item) => !_pendingDeletionIds.contains(item.id)).toList();
@@ -372,11 +380,8 @@ class ActionItemsProvider extends ChangeNotifier {
       }
     }
 
-    if (sortUpdates.isNotEmpty) {
-      batchUpdateSortOrders(sortUpdates);
-      // Clear old prefs after migration
-      SharedPreferencesUtil().taskCategoryOrder = {};
-    }
+    // [_orderSaved] drops the saved order once the server has it.
+    if (sortUpdates.isNotEmpty) batchUpdateSortOrders(sortUpdates);
   }
 
   void setLoading(bool value) {
@@ -392,52 +397,56 @@ class ActionItemsProvider extends ChangeNotifier {
   static bool shouldAutoRevealCompleted(List<ActionItemWithMetadata> items) =>
       items.isNotEmpty && items.every((item) => item.completed);
 
-  /// Shared list fetch. A typed outage returns null so Home today and
-  /// load-more keep existing rows instead of looking like an empty account.
-  Future<ActionItemsResponse?> _fetchActionItemsPage({
+  /// Tasks, Home and load-more share one definition of a usable page.
+  Future<ApiResult<ActionItemsResponse>> _fetchActionItemsPage({
     required int limit,
     required int offset,
     bool? completed,
-    String? conversationId,
     DateTime? startDate,
     DateTime? endDate,
     DateTime? dueStartDate,
     DateTime? dueEndDate,
-    void Function(ApiResult<ActionItemsResponse> typed)? onTyped,
   }) async {
     final typedApi = _actionItemsApi;
+    final ApiResult<ActionItemsResponse> result;
     if (typedApi != null) {
-      final typed = await typedApi.list(
+      result = await typedApi.list(
         limit: limit,
         offset: offset,
         completed: completed,
-        conversationId: conversationId,
         startDate: startDate,
         endDate: endDate,
         dueStartDate: dueStartDate,
         dueEndDate: dueEndDate,
       );
-      onTyped?.call(typed);
-      return switch (typed) {
-        ApiSuccess(:final data) => data,
-        ApiFailure() => null,
-      };
+    } else {
+      final page = await _getActionItems(
+        limit: limit,
+        offset: offset,
+        completed: completed,
+        startDate: startDate,
+        endDate: endDate,
+        dueStartDate: dueStartDate,
+        dueEndDate: dueEndDate,
+      );
+      if (page == null) return const ApiFailure(ApiProblem(ApiProblemKind.transport));
+      result = ApiSuccess(page);
     }
-    return _getActionItems(
-      limit: limit,
-      offset: offset,
-      completed: completed,
-      conversationId: conversationId,
-      startDate: startDate,
-      endDate: endDate,
-      dueStartDate: dueStartDate,
-      dueEndDate: dueEndDate,
-    );
+    // A cut-short response with no rows cannot advance a cursor or prove absence.
+    if (result case ApiSuccess(:final data, :final truncated, :final rejectedRows)
+        when data.actionItems.isEmpty && (data.hasMore || data.truncated || truncated || rejectedRows > 0)) {
+      return const ApiFailure(ApiProblem(ApiProblemKind.server));
+    }
+    return result;
   }
 
-  Future<bool> fetchActionItems({bool showShimmer = false}) async {
+  Future<bool> fetchActionItems({bool showShimmer = false}) =>
+      _fetchActionItems(showShimmer: showShimmer, retryAfterWrite: true);
+
+  Future<bool> _fetchActionItems({required bool showShimmer, required bool retryAfterWrite}) async {
     final generation = _sessionGeneration;
     final writeRevision = _taskWriteRevision;
+    final editRevision = _taskEditRevision;
     final readOrdinal = ++_listReadOrdinal;
     _latestTaskListRead = readOrdinal;
     _activeListReads.add(readOrdinal);
@@ -448,35 +457,28 @@ class ActionItemsProvider extends ChangeNotifier {
         readOrdinal == _latestTaskListRead &&
         writeRevision == _taskWriteRevision &&
         query == (includeCompleted: _includeCompleted, startDate: _startDate, endDate: _endDate);
-    var decodedPageIsComplete = true;
     var loaded = false;
     _isLoading = showShimmer || (!_initialLoadCompleted && _actionItems.isEmpty);
     _isFetching = !_isLoading;
     notifyListeners();
 
     try {
-      final response = await _fetchActionItemsPage(
+      final result = await _fetchActionItemsPage(
         limit: 100,
         offset: 0,
         completed: query.includeCompleted ? null : false,
         startDate: query.startDate,
         endDate: query.endDate,
-        onTyped: (result) {
-          if (!ownsQuery()) return;
-          _projectTypedList(result);
-          if (result case ApiSuccess(:final rejectedRows, :final truncated)) {
-            decodedPageIsComplete = rejectedRows == 0 && !truncated;
-          }
-        },
       );
-      if (response != null && ownsQuery()) {
-        _loadedPageSetComplete = decodedPageIsComplete && !response.truncated && _pendingDeletionIds.isEmpty;
-        await _applyFetchedActionItems(
-          response,
-          decodedPageIsComplete: decodedPageIsComplete,
-          readOrdinal: readOrdinal,
-        );
-        loaded = true;
+      if (ownsQuery()) {
+        _projectTypedList(result);
+        if (result case ApiSuccess(:final data, :final rejectedRows, :final truncated)) {
+          final cutShort = truncated || data.truncated;
+          final complete = rejectedRows == 0 && !cutShort;
+          _loadedPageSetComplete = complete && _pendingDeletionIds.isEmpty;
+          await _applyFetchedActionItems(data, complete, readOrdinal, cutShort: cutShort);
+          loaded = true;
+        }
       }
     } catch (e) {
       Logger.debug('Error fetching action items: $e');
@@ -492,12 +494,14 @@ class ActionItemsProvider extends ChangeNotifier {
     // A point-read receipt can invalidate the first snapshot before the Tasks
     // page opens. Retry that initial read so existing tasks are not stranded
     // behind the single acknowledged row. Outages do not cause retry loops.
-    if (!_disposed &&
+    // Retry once after a racing edit, even if another edit invalidates the retry.
+    if (retryAfterWrite &&
+        !_disposed &&
         generation == _sessionGeneration &&
         readOrdinal == _latestTaskListRead &&
         writeRevision != _taskWriteRevision &&
-        !_initialLoadCompleted) {
-      return fetchActionItems(showShimmer: showShimmer);
+        (!_initialLoadCompleted || editRevision != _taskEditRevision)) {
+      return _fetchActionItems(showShimmer: showShimmer, retryAfterWrite: false);
     }
     return loaded;
   }
@@ -514,20 +518,21 @@ class ActionItemsProvider extends ChangeNotifier {
     );
   }
 
-  Future<void> _applyFetchedActionItems(
-    ActionItemsResponse response, {
-    required bool decodedPageIsComplete,
-    required int readOrdinal,
-  }) async {
+  Future<void> _applyFetchedActionItems(ActionItemsResponse response, bool complete, int readOrdinal,
+      {required bool cutShort}) async {
     _loadMoreFailed = false; // a fresh first page restarts pagination (T1)
     // Snapshot server IDs before filtering so tombstone retirement is
     // based on the full server response, not the filtered subset.
     final serverIds = response.actionItems.map((e) => e.id).toSet();
-    // Filter into a new list rather than mutating response.actionItems
-    // in-place: the response list may be unmodifiable, and aliasing it
-    // would cause removeWhere to throw in deleteActionItem/deleteSelectedItems
-    // and retire tombstones prematurely.
-    _actionItems = TaskCategorizationList(response.actionItems.where((item) => !_pendingDeletionIds.contains(item.id)));
+    // Copy the server list so local deletes never mutate an immutable response.
+    // Only a cut-short read retains old rows. A malformed sibling must not pin deleted tasks.
+    final visible = response.actionItems.where((item) => !_pendingDeletionIds.contains(item.id));
+    _actionItems = TaskCategorizationList([
+      ...visible,
+      if (cutShort)
+        ..._actionItems.where((item) => !serverIds.contains(item.id) && !_pendingDeletionIds.contains(item.id)),
+    ]);
+    _reapplyUnsavedOrder();
     _loadedTaskPageIds
       ..clear()
       ..addAll(serverIds);
@@ -538,8 +543,7 @@ class ActionItemsProvider extends ChangeNotifier {
         !response.hasMore &&
         !hasActiveFilter &&
         _includeCompleted &&
-        decodedPageIsComplete &&
-        !response.truncated &&
+        complete &&
         !_activeListReads.any((ordinal) => ordinal < readOrdinal)) {
       _pendingDeletionIds.removeWhere((id) {
         final acknowledgedAt = _deletionAcknowledgedAtRead[id];
@@ -556,7 +560,7 @@ class ActionItemsProvider extends ChangeNotifier {
     _hasMore = response.hasMore;
     // A rejected wire row or a staged delete is still present on the server.
     // Neither can be interpreted as an authoritative absence in Spotlight.
-    if (!_hasMore && !hasActiveFilter && _loadedPageSetComplete && !response.truncated && _pendingDeletionIds.isEmpty) {
+    if (!_hasMore && !hasActiveFilter && _loadedPageSetComplete) {
       SiriIntegration.current.queueReconcileTasks(_actionItems, includeCompleted: _includeCompleted);
     } else {
       SiriIntegration.current.queueUpsertTasks(_actionItems);
@@ -594,30 +598,24 @@ class ActionItemsProvider extends ChangeNotifier {
     setFetching(true);
 
     try {
-      var decodedPageIsComplete = true;
-      final response = await _fetchActionItemsPage(
+      final result = await _fetchActionItemsPage(
         limit: 50,
         offset: _actionItems.where((item) => _loadedTaskPageIds.contains(item.id)).length,
         completed: _includeCompleted ? null : false,
         startDate: _startDate,
         endDate: _endDate,
-        onTyped: (result) {
-          if (result case ApiSuccess(:final rejectedRows, :final truncated)) {
-            decodedPageIsComplete = rejectedRows == 0 && !truncated;
-          }
-        },
       );
-
-      if (response == null && generation == _sessionGeneration && queryOwner == _latestTaskListRead) {
+      if (generation != _sessionGeneration || queryOwner != _latestTaskListRead) return;
+      if (result is ApiFailure<ActionItemsResponse>) {
         _loadMoreFailed = true;
-      }
-      if (response != null &&
-          generation == _sessionGeneration &&
-          writeRevision == _taskWriteRevision &&
-          queryOwner == _latestTaskListRead) {
+      } else if (result case ApiSuccess(data: final response, :final rejectedRows, :final truncated)
+          when writeRevision == _taskWriteRevision) {
         _loadedTaskPageIds.addAll(response.actionItems.map((item) => item.id));
-        _loadedPageSetComplete =
-            _loadedPageSetComplete && decodedPageIsComplete && !response.truncated && _pendingDeletionIds.isEmpty;
+        _loadedPageSetComplete = _loadedPageSetComplete &&
+            rejectedRows == 0 &&
+            !truncated &&
+            !response.truncated &&
+            _pendingDeletionIds.isEmpty;
         // An optimistic delete shortens the visible list before the server removes the row.
         // Its length can therefore request an overlapping page; keep each server ID once.
         final seenIds = _actionItems.map((item) => item.id).toSet();
@@ -628,11 +626,7 @@ class ActionItemsProvider extends ChangeNotifier {
         _reminders.sync(filtered);
         _revealNewIncompleteTasks();
         _hasMore = response.hasMore;
-        if (!_hasMore &&
-            !hasActiveFilter &&
-            _loadedPageSetComplete &&
-            !response.truncated &&
-            _pendingDeletionIds.isEmpty) {
+        if (!_hasMore && !hasActiveFilter && _loadedPageSetComplete) {
           SiriIntegration.current.queueReconcileTasks(_actionItems, includeCompleted: _includeCompleted);
         } else {
           SiriIntegration.current.queueUpsertTasks(filtered);
@@ -647,6 +641,12 @@ class ActionItemsProvider extends ChangeNotifier {
     }
   }
 
+  /// Called when an edit starts and when the server has it: a list read from before must not undo it.
+  void _noteTaskEdit() {
+    _taskWriteRevision++;
+    _taskEditRevision++;
+  }
+
   /// Returns whether the change reached the server; the caller decides what to tell the user.
   Future<bool> updateActionItemState(ActionItemWithMetadata item, bool newState) async {
     final generation = _sessionGeneration;
@@ -655,6 +655,7 @@ class ActionItemsProvider extends ChangeNotifier {
       surface: ProductSurface.tasks,
       objectId: RecordReference.fromId(item.id),
     );
+    _noteTaskEdit();
     try {
       final itemInList = _findAndUpdateItemState(item.id, newState);
       if (itemInList != null) {
@@ -674,6 +675,9 @@ class ActionItemsProvider extends ChangeNotifier {
         attempt.complete(ProductOutcome.failure, failure: ProductFailure.server);
         return false;
       }
+      _noteTaskEdit();
+      // A read that began during the request can have shown the old state again.
+      if (_findAndUpdateItemState(item.id, newState) != null) notifyListeners();
       SiriIntegration.current.queueUpsertTasks([success]);
       _reminders.sync([success]);
       _pushUpdateToAppleReminder(item, completed: newState);
@@ -729,6 +733,7 @@ class ActionItemsProvider extends ChangeNotifier {
   /// Returns whether the change reached the server; the caller decides what to tell the user.
   Future<bool> updateActionItemDescription(ActionItemWithMetadata item, String newDescription) async {
     final generation = _sessionGeneration;
+    _noteTaskEdit();
     try {
       final itemInList = _findAndUpdateItemDescription(item.id, newDescription);
       if (itemInList != null) {
@@ -745,6 +750,7 @@ class ActionItemsProvider extends ChangeNotifier {
         Logger.debug('Failed to update action item description on server');
         return false;
       }
+      _noteTaskEdit();
       // Update the local item with server response
       final index = _actionItems.indexWhere((i) => i.id == item.id);
       if (index != -1) {
@@ -767,6 +773,7 @@ class ActionItemsProvider extends ChangeNotifier {
   /// Returns whether the change reached the server; the caller decides what to tell the user.
   Future<bool> updateActionItemDueDate(ActionItemWithMetadata item, DateTime? dueDate) async {
     final generation = _sessionGeneration;
+    _noteTaskEdit();
     // Optimistic update: update locally first for instant UI feedback
     final index = _actionItems.indexWhere((i) => i.id == item.id);
     ActionItemWithMetadata? originalItem;
@@ -796,6 +803,7 @@ class ActionItemsProvider extends ChangeNotifier {
       if (generation != _sessionGeneration) return false;
 
       if (updatedItem != null) {
+        _noteTaskEdit();
         final idx = _actionItems.indexWhere((i) => i.id == item.id);
         if (idx != -1) {
           _actionItems[idx] = updatedItem;
@@ -803,7 +811,7 @@ class ActionItemsProvider extends ChangeNotifier {
         }
         SiriIntegration.current.queueUpsertTasks([updatedItem]);
         _reminders.sync([updatedItem]);
-        _pushUpdateToAppleReminder(item, dueDate: dueDate);
+        _pushUpdateToAppleReminder(item, dueDate: dueDate, clearDueDate: dueDate == null);
         return true;
       } else {
         // Revert on failure — re-find index in case list changed during await
@@ -985,11 +993,10 @@ class ActionItemsProvider extends ChangeNotifier {
     if (generation != _sessionGeneration) return false;
     if (!success) {
       _pendingDeletionIds.remove(id);
-      _restoreDeletedItem(staged.item, staged.index);
       if (staged.homeIndex != -1 && !_homeDayItems.any((i) => i.id == id)) {
         _homeDayItems.insert(staged.homeIndex.clamp(0, _homeDayItems.length), staged.item);
-        notifyListeners();
       }
+      _restoreDeletedItem(staged.item, staged.index);
     } else {
       _deleteAppleReminderIfLinked(staged.item);
       _reminders.cancel(id);
@@ -999,6 +1006,9 @@ class ActionItemsProvider extends ChangeNotifier {
     return success;
   }
 
+  /// Deleted on this phone, whether or not the server has answered yet.
+  bool isDeletePending(String id) => _pendingDeletionIds.contains(id);
+
   /// A deleted task can still be undone.
   bool get hasStagedDeletes => _stagedDeletes.isNotEmpty;
 
@@ -1006,10 +1016,11 @@ class ActionItemsProvider extends ChangeNotifier {
   bool isDeleteStaged(String id) => _stagedDeletes.containsKey(id);
 
   void _restoreDeletedItem(ActionItemWithMetadata item, int index) {
-    if (index == -1 || _actionItems.any((actionItem) => actionItem.id == item.id)) return;
-    _actionItems.insert(index.clamp(0, _actionItems.length), item);
-    _revealNewIncompleteTasks();
-    notifyListeners();
+    if (index != -1 && !_actionItems.any((actionItem) => actionItem.id == item.id)) {
+      _actionItems.insert(index.clamp(0, _actionItems.length), item);
+      _revealNewIncompleteTasks();
+    }
+    notifyListeners(); // Also for a task the list never held: a card in chat may show it.
   }
 
   final TaskProjectsApi? _projectsApi;
@@ -1214,7 +1225,8 @@ class ActionItemsProvider extends ChangeNotifier {
   }
 
   /// Push a field update to the linked Apple Reminder immediately.
-  void _pushUpdateToAppleReminder(ActionItemWithMetadata item, {bool? completed, String? title, DateTime? dueDate}) {
+  void _pushUpdateToAppleReminder(ActionItemWithMetadata item,
+      {bool? completed, String? title, DateTime? dueDate, bool clearDueDate = false}) {
     if (!PlatformService.isApple) return;
     if (item.appleReminderId == null || item.appleReminderId!.isEmpty) return;
 
@@ -1223,6 +1235,7 @@ class ActionItemsProvider extends ChangeNotifier {
       completed: completed,
       title: title,
       dueDate: dueDate,
+      clearDueDate: clearDueDate,
     );
   }
 
@@ -1247,46 +1260,44 @@ class ActionItemsProvider extends ChangeNotifier {
 
   void updateItemSortOrder(String id, int sortOrder) {
     _updateItemInPlace(id, sortOrder: sortOrder);
-    _pendingSortUpdates[id] = sortOrder;
+    _sortSaver.add({id: sortOrder});
     notifyListeners();
-    _sortDebounce?.cancel();
-    _sortDebounce = Timer(const Duration(milliseconds: 500), _flushSortUpdates);
   }
 
   void updateItemIndentLevel(String id, int indentLevel) {
     _updateItemInPlace(id, indentLevel: indentLevel);
-    _pendingIndentUpdates[id] = indentLevel;
+    _indentSaver.add({id: indentLevel});
     notifyListeners();
-    _indentDebounce?.cancel();
-    _indentDebounce = Timer(const Duration(milliseconds: 500), _flushIndentUpdates);
   }
 
   void batchUpdateSortOrders(Map<String, int> updates) {
     for (final entry in updates.entries) {
       _updateItemInPlace(entry.key, sortOrder: entry.value);
-      _pendingSortUpdates[entry.key] = entry.value;
     }
+    _sortSaver.add(updates);
     notifyListeners();
-    _sortDebounce?.cancel();
-    _sortDebounce = Timer(const Duration(milliseconds: 500), _flushSortUpdates);
   }
 
-  Future<void> _flushSortUpdates() async {
-    if (_pendingSortUpdates.isEmpty) return;
-    final updates = Map<String, int>.from(_pendingSortUpdates);
-    _pendingSortUpdates.clear();
-
-    final items = updates.entries.map((e) => {'id': e.key, 'sort_order': e.value}).toList();
-    await api.batchUpdateActionItems(items);
+  /// A list read from before the save would show the old places again. The order saved by old
+  /// versions goes once the server has all of it.
+  void _orderSaved() {
+    _noteTaskEdit();
+    if (_sortSaver.unsaved.isEmpty && SharedPreferencesUtil().taskCategoryOrder.isNotEmpty) {
+      SharedPreferencesUtil().taskCategoryOrder = {};
+    }
   }
 
-  Future<void> _flushIndentUpdates() async {
-    if (_pendingIndentUpdates.isEmpty) return;
-    final updates = Map<String, int>.from(_pendingIndentUpdates);
-    _pendingIndentUpdates.clear();
+  void _reportUnsavedOrder() {
+    final context = globalNavigatorKey.currentContext;
+    if (context != null) AppSnackbar.showSnackbarError(context.l10n.failedToUpdateActionItem);
+  }
 
-    final items = updates.entries.map((e) => {'id': e.key, 'indent_level': e.value}).toList();
-    await api.batchUpdateActionItems(items);
+  /// The order the person last left, over a list read that does not have it yet.
+  void _reapplyUnsavedOrder() {
+    _sortSaver.unsaved.forEach((id, order) => _updateItemInPlace(id, sortOrder: order));
+    _indentSaver.unsaved.forEach((id, level) => _updateItemInPlace(id, indentLevel: level));
+    _sortSaver.retry();
+    _indentSaver.retry();
   }
 
   ActionItemWithMetadata? _findAndUpdateItemState(String itemId, bool newState) {
@@ -1481,8 +1492,8 @@ class ActionItemsProvider extends ChangeNotifier {
     _pendingDeletionIds.clear();
     _deletionAcknowledgedAtRead.clear();
     _activeListReads.clear();
-    _pendingSortUpdates.clear();
-    _pendingIndentUpdates.clear();
+    _sortSaver.clear();
+    _indentSaver.clear();
     suggestions?.reset();
     notifyListeners();
   }
@@ -1747,10 +1758,8 @@ class ActionItemsProvider extends ChangeNotifier {
     suggestions?.removeListener(notifyListeners);
     suggestions?.dispose();
     _refreshDebounceTimer?.cancel();
-    _sortDebounce?.cancel();
-    _indentDebounce?.cancel();
-    _flushSortUpdates();
-    _flushIndentUpdates();
+    _sortSaver.close();
+    _indentSaver.close();
     super.dispose();
   }
 }

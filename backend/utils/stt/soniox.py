@@ -33,7 +33,7 @@ from utils.stt.provider_stream_end import (
 )
 from config.live_stt_replay import ReplayLimits
 from config.live_stt_recovery import recovery_enabled
-from utils.stt.socket import STTSocket
+from utils.stt.socket import STTSocket, close_supplier
 from config.soniox_idle import idle_close_seconds
 from config.audio_timeline import soniox_wire_ledger_enabled
 from utils.stt.soniox_wire_ledger import SonioxProviderClock, OrderedSonioxProviderClock, capture_spans, observed_audio
@@ -266,6 +266,7 @@ class SafeSonioxSocket(STTSocket):
         # Each response carries every current non-final token; any text there
         # is output the provider still owes for audio it already received.
         self._nonfinal_pending = False
+        self._text_delivered = False
         self._connection_cause: Optional[str] = None
         self._done_event = asyncio.Event()
         # Odd-length s16le frames would split a sample across messages; carry the
@@ -291,6 +292,14 @@ class SafeSonioxSocket(STTSocket):
     def connection_cause(self) -> Optional[str]:
         """Content-free transport cause behind an untyped death, if one was seen."""
         return self._connection_cause
+
+    @property
+    def refused_unheard(self) -> bool:
+        """Soniox counts a connection about a second after it opens, so its 429 can follow accepted audio.
+
+        True only when none of that audio became text, so sending it elsewhere cannot repeat words.
+        """
+        return self._typed_death_reason == PROVIDER_RATE_LIMITED and not self._text_delivered
 
     def has_pending_provider_output(self) -> bool:
         """Whether received audio still has non-final or unflushed final text."""
@@ -485,23 +494,25 @@ class SafeSonioxSocket(STTSocket):
             if self._audio_sent:
                 try:
                     await asyncio.wait_for(self._done_event.wait(), timeout=60)
-                except (asyncio.TimeoutError, asyncio.CancelledError):
+                except asyncio.TimeoutError:
                     logger.warning('Soniox drain timed out waiting for finished message')
                     self._done_timed_out = True
         except Exception:
             pass
-        self._closed = True
-        self._recv_task.cancel()
-        self._send_task.cancel()
-        # Receive cleanup flushes the last committed word. Complete that callback
-        # before the owner tears down its transcript consumer, including timeout.
-        await asyncio.gather(self._recv_task, self._send_task, return_exceptions=True)
-        try:
-            await self._ws.close()
-        except Exception:
-            pass
-        # Idempotent: covers a receive task cancelled before it ever started.
-        self._record_spend_close()
+        finally:  # Also when the owner is cancelled: nothing may keep running after it.
+            self._closed = True
+            self._recv_task.cancel()
+            self._send_task.cancel()
+            try:
+                # Receive cleanup flushes the last committed word. Complete that callback
+                # before the owner tears down its transcript consumer, including timeout.
+                await asyncio.gather(self._recv_task, self._send_task, return_exceptions=True)
+            finally:
+                try:
+                    await close_supplier(self._ws)
+                finally:
+                    # Idempotent: covers a receive task cancelled before it ever started.
+                    self._record_spend_close()
 
     def _record_spend_close(self) -> None:
         telemetry_call(self, '_connected_meter', 'flush', close=True)
@@ -801,6 +812,7 @@ class SafeSonioxSocket(STTSocket):
         segment = self._pending_segment
         self._pending_segment = None
         if segment is not None and segment['text'].strip():
+            self._text_delivered = True
             segment['text'] = segment['text'].strip()
             segment.pop('_language_mixed', None)
             if ready is not None:

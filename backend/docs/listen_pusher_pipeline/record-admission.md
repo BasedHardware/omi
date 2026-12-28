@@ -25,7 +25,9 @@ Capacity never bypasses funding/privacy or changes capture admission. The [worke
 contract](../batch-pipeline-worker.md#capacity-and-autoscaling) defines OD/Spot floors, rollout qualification, drain and rollback.
 
 `SERVER_BATCH_ONLY_ENABLED` defaults true; set false to restore live STT on
-new sessions. `SERVER_BATCH_ONLY_PLATFORMS` defaults `macos,windows` and may
+new sessions. Setting it to false does not immediately stop recordings already
+promoted from preview to batch, which continue until they finish.
+`SERVER_BATCH_ONLY_PLATFORMS` defaults `macos,windows` and may
 also name `linux`. An empty list disables desktop admission. Mobile uses
 `SERVER_BATCH_ONLY_MOBILE_PERCENT` (default 0); its unsalted owner hash is
 nested in the existing batch cohort, so selecting 50% while batch admits 25%
@@ -244,7 +246,28 @@ local-preview declaration is cleared and the session stays revoked. Owned captur
 attach visible restore; unowned captures resume their ordinary non-preview path.
 The custody promotion above applies only while the local-preview grant is active.
 
-A granted Flutter client whose engine settles unavailable (or exhausts its one
+With `DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED` (default on), eligible sessions also
+advertise `live_words_fallback: true` on ready and renewal. A pendant client pins
+the offer at ready. If its engine fails, it adds `fallback: "live_words"` to
+the unavailable report below. Listen counts the report and keeps the batch lease.
+The phone journals while VAD loads or is unavailable, sealing at the file cap or End.
+Frames held before ready remain in the safety WAL under the same recording ID.
+
+Outside the foreground experiment, `/v4/live-words` checks the switch, a limit of
+20 opens per uid in 300 seconds, a per-account atomic pre-paid daily Soniox budget of
+3600 seconds across all `/v4/live-words` sessions (`live_words:fallback_daily:{uid}:{YYYY-MM-DD}`,
+pre-reserving 10 s on connect only while `used + reserve <= 3600`, closing with 1008
+`daily_limit` or failing closed with 1013 on Redis errors, and refusing reconnects with
+1008 `Daily limit reached`), batch eligibility, cloud sync,
+managed STT credits and absence of custom STT or BYOK. The display stream opens for
+a visible transcript, closes after 15 seconds hidden in front or immediately in
+background, and stores nothing. Disabling `DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED`
+(`kubectl -n prod-omi-backend set env deploy/prod-omi-backend-listen -c backend-listen DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED=false`
+plus chart values for durability) closes fallback streams with 1008 while listen keeps
+its pinned lease; see [2026-12-27-lift-display-fallback-pause.md](changes/2026-12-27-lift-display-fallback-pause.md).
+Provider seconds carry `fallback_reason="display_only"`.
+
+Without the offer, a granted Flutter client whose engine settles unavailable (or exhausts its one
 runtime retry) sends `{"type":"local_preview_engine_unavailable","reason":"locale_asset_missing"}`
 before flushing held binary audio through the ordinary socket-refusal path. The
 reason is a closed engine-failure value; unknown/malformed reasons count as

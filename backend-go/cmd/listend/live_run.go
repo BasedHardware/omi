@@ -1,19 +1,24 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	jsonv2 "encoding/json/v2"
+	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/listenlive"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/opusdec"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/stream/listen/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/stream/listen/soniox"
 )
 
@@ -29,15 +34,38 @@ type liveRun struct {
 	disconnected     bool
 }
 
-// Mobile sends state on connect and periodically, and a reason before
-// stop. Neither advisory changes the replay policy, closes audio or gives
-// this harness authority to finalize a recording or acknowledge custody.
+// The loopback reader can skip the same malformed text and invalid End
+// requests as ListenReceiver. A valid checkpoint is a barrier: this replay
+// has no receipt writer, so it must still stop there.
 func replayAdvisory(data []byte) bool {
-	var message struct {
-		Type string `json:"type"`
+	var msg map[string]json.RawMessage
+	if json.Unmarshal(data, &msg) != nil {
+		// Python also reads NaN and Infinity, so those may still be a checkpoint.
+		return !bytes.Contains(data, []byte("NaN")) && !bytes.Contains(data, []byte("Infinity"))
 	}
-	return jsonv2.Unmarshal(data, &message) == nil &&
-		(message.Type == "client_state" || message.Type == "finalization_reason")
+	var kind string
+	if json.Unmarshal(msg["type"], &kind) != nil {
+		return true
+	}
+	switch kind {
+	case "", "client_state", "finalization_reason":
+		return true
+	case "end_checkpoint":
+		var version any
+		var id string
+		if json.Unmarshal(msg["version"], &version) != nil || version != float64(1) && version != true ||
+			json.Unmarshal(msg["end_id"], &id) != nil || len(id) != 36 {
+			return true
+		}
+		// Python's UUID accepts displaced hyphens after the length check.
+		hexID := strings.ReplaceAll(strings.Trim(strings.ReplaceAll(id, "urn:", ""), "{}"), "-", "")
+		if strings.ContainsFunc(hexID, func(r rune) bool { return r > unicode.MaxASCII || strings.ContainsRune("+_ \t\n\v\f\r", r) }) {
+			return false // Python's int() reads more than plain hex digits.
+		}
+		parsed, err := uuid.Parse(hexID)
+		return len(hexID) != 32 || err != nil || parsed.Version() != 4 || parsed.Variant() != uuid.RFC4122
+	}
+	return false
 }
 
 func readLive(ctx context.Context, wg *sync.WaitGroup, c *websocket.Conn, kind int) <-chan []byte {
@@ -80,6 +108,9 @@ func writeProvider(c *websocket.Conn, frame soniox.Frame) error {
 }
 
 func (r *liveRun) audio(data []byte) error {
+	if len(data) <= rules.MaxTinyBytes {
+		return nil
+	}
 	pcm, err := r.decoder.Decode(nil, data)
 	if err != nil {
 		return err

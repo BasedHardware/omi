@@ -184,7 +184,9 @@ async def get_mcp_api_key_auth(
     )
 
 
-def require_mcp_scope_auth(required_scope: str) -> Callable[..., Awaitable["ApiKeyAuth"]]:
+def require_mcp_scope_auth(
+    required_scope: str, *, policy_name: str = "mcp:read"
+) -> Callable[..., Awaitable["ApiKeyAuth"]]:
     """Build an ApiKeyAuth dependency using the hosted registry's scope requirement.
 
     Validate the verified credential context without normalizing its scopes here.
@@ -201,7 +203,7 @@ def require_mcp_scope_auth(required_scope: str) -> Callable[..., Awaitable["ApiK
             uid=auth.uid,
             app_id=auth.app_id,
             key_id=auth.key_id,
-            policy_name="mcp:read",
+            policy_name=policy_name,
         )
         return auth
 
