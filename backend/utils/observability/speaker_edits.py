@@ -13,7 +13,8 @@ EDITS = Counter(
     'Committed speaker edits per request. Mixed bulk edits prioritize removal of an owner label.',
     ['previous', 'replacement', 'prior_source', 'client', 'go_cohort'],
 )
-_current = ContextVar('speaker_edit', default=None)
+_Changes = set[tuple[str, str, str, str]]
+_current: ContextVar[_Changes | None] = ContextVar('speaker_edit', default=None)
 
 
 def _client(headers):
@@ -34,7 +35,7 @@ def _client(headers):
 
 async def observe_edit(request: Request):
     # Sync routes run in a copied context. Share only closed categories with the worker.
-    changes = set()
+    changes: _Changes = set()
     client = _client(request.headers)
     token = _current.set(changes if client else None)
     try:
