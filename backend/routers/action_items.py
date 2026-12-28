@@ -11,7 +11,13 @@ from typing import Annotated, Optional, List
 from datetime import datetime, timezone
 
 import database.action_items as action_items_db
-from utils.action_item_visibility import MARKER_RESERVE_SECONDS, removed_action_item_sources, visible_action_items
+from utils.action_item_visibility import (
+    MARKER_RESERVE_SECONDS,
+    TASK_SOURCE_FIELDS,
+    removed_action_item_sources,
+    source_refs,
+    visible_action_items,
+)
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.conversations as conversations_db
 import database.redis_db as redis_db
@@ -151,6 +157,11 @@ class SharedActionItemsResponse(BaseModel):
 class AcceptSharedActionItemsResponse(BaseModel):
     created: List[str]
     count: int
+
+
+def _without_provenance(rows: List[dict]) -> List[dict]:
+    """The list leaves evidence out; it is read only to check the sources."""
+    return [{**row, 'provenance': []} if row.get('provenance') else row for row in rows]
 
 
 def _safe_action_item_responses(items, *, uid: str = '', context: str = '') -> List[ActionItemResponse]:
@@ -481,9 +492,12 @@ def _action_items_list_cache_params(
     measured traffic was ``limit=500&offset=0&completed=true|false``). The
     action_items_page cohort also caches exact date/conversation predicates;
     every page shares the existing write-bumped invalidation version.
+    ``sources`` marks entries that keep source ids beside the page: a server from
+    before them must neither read these nor supply its own.
     """
     if uid and lever_enabled('action_items_page', uid):
         return {
+            'sources': 1,
             'limit': limit,
             'offset': offset,
             'completed': completed,
@@ -501,7 +515,7 @@ def _action_items_list_cache_params(
         or due_end_date is not None
     ):
         return None
-    return {"limit": limit, "offset": offset, "completed": completed}
+    return {"sources": 1, "limit": limit, "offset": offset, "completed": completed}
 
 
 def _serve_action_items_list_from_cache(
@@ -552,7 +566,7 @@ def _serve_action_items_list_from_cache(
         return None
     body = entry['body']
     rows = body['action_items']
-    visible = visible_action_items(uid, rows, budget=budget)
+    visible = _without_provenance(visible_action_items(uid, rows, budget=budget))
     if budget is not None and budget.truncated:
         # A partial recheck cannot validate the cached ETag, even for If-None-Match: *.
         partial = JSONResponse(
@@ -562,9 +576,9 @@ def _serve_action_items_list_from_cache(
         finish_list_budget(partial, budget)
         return partial
     etag = entry['etag']
+    body = {**body, 'action_items': visible}
     if len(visible) != len(rows):
         # A deletion marker can precede the task write that bumps the cache version.
-        body = {**body, 'action_items': visible}
         etag = compute_etag(body)
     inm = request.headers.get('if-none-match') if request is not None else None
     if if_none_match_matches(inm, etag):
@@ -693,7 +707,7 @@ def get_action_items(
     # the aggregate scan before the lookahead resolved.
     has_more = truncated or has_lookahead
 
-    response_items = _safe_action_item_responses(action_items, uid=uid)
+    response_items = _safe_action_item_responses(_without_provenance(action_items), uid=uid)
     finish_list_budget(response, budget)
 
     result = {"action_items": response_items, "has_more": has_more, "truncated": truncated}
@@ -711,9 +725,11 @@ def get_action_items(
         if response is not None:
             response.headers["ETag"] = etag
             response.headers["Cache-Control"] = "private, no-cache"
+        sources = {item.get('id'): source_refs(item) for item in action_items}
+        rows = [{**row, 'provenance': sources.get(row['id'], [])} for row in body['action_items']]
         _store_action_items_list_in_cache(
             uid,
-            body,
+            {**body, 'action_items': rows},
             etag=etag,
             expected_version=cache_version,
             limit=limit,
@@ -780,7 +796,9 @@ def list_action_item_ids(
     if completed is None:
         result = {"ids": action_items_db.get_action_item_ids(uid, budget=budget, product=True)}
     else:
-        refs = action_items_db.get_visible_action_item_refs(uid, completed=completed, budget=budget)
+        refs = action_items_db.get_visible_action_item_refs(
+            uid, completed=completed, budget=budget, extra_fields=TASK_SOURCE_FIELDS
+        )
         if not budget.truncated:
             refs = visible_action_items(uid, refs, budget=budget)
         result = {"ids": [ref['id'] for ref in refs], "completed_scope": completed}

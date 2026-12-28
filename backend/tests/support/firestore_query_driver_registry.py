@@ -330,7 +330,8 @@ BODY_DIGEST = {
     'database.proactivity.feed_query': '9426ea3253186857c638371d1bcebb7007b92a9430aaad1db5e49e96465ddb84',
     'database.action_items._apply_action_item_date_filters': 'b69dc9810414753e0b0715560b872121566b965f36bdefc5b91869587037336f',
     # Re-reviewed 2026-12-22: forwards preserve_missing_owner post-read default only; query shape unchanged.
-    'database.action_items._harvest_legacy_docs': 'b09848347932e079c0bde0db54a2748569a9ac086b1ae1b7bb05ac6c137ed9b5',
+    # Re-reviewed 2026-12-28: forwards extra_fields, which widens the select projection only; query shape unchanged.
+    'database.action_items._harvest_legacy_docs': 'bd675660b1345dfba7fd8562342a91af774b1c7b303fa6cfd1192931a3baf28d',
     'database.action_items._probe_legacy_completion_rows': '57a375ed6e56cdd9c6156ef4cee5944dbfb089a2477844c5b9c52de9a3214a30',
     'database.apps._fetch_public_approved_apps': 'dc2bc8f17ce102a65e8ab8a5f70e52914019e6bbd5528329c6a879aa85776ffd',
     # Re-reviewed: quiet admission uses the shared speech clock; query/read shapes are unchanged.
@@ -1183,7 +1184,7 @@ _add(
         'database.action_items.get_visible_action_item_refs',
         base={'uid': UID},
         domains={'completed': [False, True]},
-        neutrals={'budget': _BUDGET},
+        neutrals={'budget': _BUDGET, 'extra_fields': _EXTRA_FIELDS},
     )
 )
 _add(DriverEntry('database.action_items.iter_all_action_items', base={'uid': UID}))

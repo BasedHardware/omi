@@ -9,6 +9,8 @@ from utils.other.list_budget import ListReadBudget
 
 # Leave one marker RPC window after even a slow full-history scan.
 MARKER_RESERVE_SECONDS = conversation_markers.BATCH_READ_SECONDS
+# What task_sources reads besides conversation_id. List projections leave these out unless asked.
+TASK_SOURCE_FIELDS = ('source_conversation_id', 'provenance', 'evidence_refs')
 
 
 def task_sources(row: dict[str, Any]) -> list[str]:
@@ -24,6 +26,12 @@ def task_sources(row: dict[str, Any]) -> list[str]:
                 if isinstance(ref, dict) and ref.get('kind') == 'conversation' and isinstance(ref.get('id'), str)
             )
     return ids
+
+
+def source_refs(row: dict[str, Any]) -> list[dict[str, Any]]:
+    """A row's sources besides conversation_id, for a cache whose response leaves them out."""
+    keys = dict.fromkeys(task_sources({**row, 'conversation_id': None}))
+    return [{'kind': 'conversation', 'id': key} for key in keys]
 
 
 def removed_action_item_sources(uid: str, ids: list[str], *, budget: ListReadBudget | None = None) -> set[str]:
