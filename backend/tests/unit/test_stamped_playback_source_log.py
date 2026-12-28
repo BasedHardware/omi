@@ -221,6 +221,29 @@ def test_a_time_that_the_listing_has_no_object_for(bucket, caplog):
     assert caplog.messages == [f'{MESSAGE} failed=1 of=2 pieces=2:not_listed']
 
 
+def fragments(path, *samples):
+    """Neighbouring parts of one stored pack, each with its own number of samples."""
+    at = 0
+    for count in samples:
+        start = 1000.0 + at / 16000
+        span = dict(start=start, end=start + count / 16000, samples=count, sample_rate=16000)
+        yield listed(path, start, raw_offset_samples=at, span=span)
+        at += count
+
+
+@pytest.mark.parametrize('stored', [0, 16000, 31999])
+def test_a_pack_that_is_too_short_for_its_parts_is_not_called_unlisted(bucket, caplog, stored):
+    """It is in the listing and was read, so the line must not say that no object was there."""
+    path, single = PREFIX + '1000.000.bin', listed(PREFIX + '1003.000.bin', 1003.0)
+    parts = list(fragments(path, 16000, 16000))
+    bucket.objects = {path: b'\x01\x00' * 32000, single['path']: b'\x02\x00'}
+    assert merge(*parts, single).startswith(b'\x01\x00' * 32000), 'a whole pack is one piece with two parts'
+    bucket.objects[path] = b'\x01\x00' * stored
+    assert refused(caplog, *parts, single) == 'failed=1 of=2 pieces=1:other'
+    bucket.objects[path] = NotFound('secret')
+    assert refused(caplog, *parts, single) == 'failed=1 of=2 pieces=1:not_found'
+
+
 def test_other_builds_keep_their_own_messages(bucket, caplog):
     path = PREFIX + '1000.000.bin'
     with pytest.raises(FileNotFoundError):
