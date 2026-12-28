@@ -18513,4 +18513,20 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Actualitzar el mètode de pagament';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'L\'àudio sense una còpia de seguretat confirmada ($duration) es pot perdre permanentment.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi no ha pogut incloure totes les vostres dades. No s\'ha compartit cap fitxer.';
+
+  @override
+  String get exportSaveFailed =>
+      'No s\'ha pogut desar l\'exportació en aquest dispositiu. Comproveu l\'emmagatzematge disponible i torneu-ho a provar.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi no ha pogut pujar un fitxer en aquest format. Contacteu amb el suport per obtenir ajuda.';
 }
