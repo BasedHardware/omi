@@ -41,6 +41,7 @@ from assemble_spend_daily import assemble, read  # noqa: E402
 from assemble_unit_cost import COMPS  # noqa: E402
 import load_mercury  # noqa: E402
 import pull_vendor_balance  # noqa: E402
+import user_day_erasure  # noqa: E402
 from pull_stripe import RECOGNITION_FROM  # noqa: E402
 from settled_plan_costs import (  # noqa: E402
     ALL_IN_COMPONENT,
@@ -1348,7 +1349,7 @@ def refresh_settled_plan_allocations(dates: list[str], bq_fn, load_replace_fn) -
     return {"unit_cost_daily_ledger_allocations": count}
 
 
-def main() -> None:
+def main(*, erasure_authority: user_day_erasure.Authority | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--derived", default=None, help="required except with --book-only")
     ap.add_argument("--raw", required=True)
@@ -1459,6 +1460,8 @@ def main() -> None:
         if name == "unit_cost_daily":
             rows = rows + load_allocations(bq, PROJECT, DATASET, rows, a.run_id, computed_at)
         loaded[name] = load_replace(name, rows, dates)
+        if name == "unit_cost_user_day":
+            user_day_erasure.after_load(PROJECT, DATASET, LOCATION, authority=erasure_authority)
     if not a.spend_only:
         # This run allocated its own dates above; re-pin the other dates whose spend rows it
         # restated (the Mercury window), or their settlement_revision no longer matches.
