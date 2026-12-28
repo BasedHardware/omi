@@ -7,7 +7,7 @@ Run through scripts/with-firestore.sh and scripts/with-redis.sh with go test -ra
 `TestPromptsAndMatches`, `TestClipAccess` and `TestRecordingScope` exercise the speaker routes.
 `TestSpeakerMarkerFailure` and `TestRecordingMarker` check that an unavailable
 visibility check returns 503 with `Retry-After: 2` for clips, prompts, rejections,
-answers and recording speakers.
+answers and speaker renames. The recording picker answers 503 for its own marker check.
 
 ## Owner voice history and preferences
 
