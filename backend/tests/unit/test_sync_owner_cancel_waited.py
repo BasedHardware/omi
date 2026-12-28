@@ -82,8 +82,23 @@ def copy_of_an_identical_file(store):
     store.rows['jobs', 'a']['source_alias'] = {'segment_id': 'x'}
 
 
+def a_copy_follows_a_running_piece(store):
+    runs(store)
+    store.rows['jobs', 'b']['source_alias'] = {'segment_id': 'x'}
+
+
+def a_copy_stands_before_a_running_piece(store):
+    copy_of_an_identical_file(store)
+    store.rows['jobs', 'b'].update(state='leased', token='worker', lease_until=220.0)
+
+
 def left_an_identical_file(store):
     store.rows['jobs', 'a']['source_alias_fallback'] = {'source_segment_id': 'x'}
+
+
+def assignment_held_its_text_and_the_receipt_is_partial(store):
+    assignment_held_its_text(store)
+    receipt(store, **PARTIAL)
 
 
 def has_text(store):
@@ -146,7 +161,9 @@ BEFORE = [
     (has_text_and_a_broken_receipt, WAITS),
     (an_operator_stopped_the_rest, WAITS),
     (has_text_and_an_operator_stopped_the_rest, WAITS),
+    (a_copy_follows_a_running_piece, WAITS),
     (copy_of_an_identical_file, REFUSED),
+    (a_copy_stands_before_a_running_piece, REFUSED),
     (left_an_identical_file, REFUSED),
     (has_text_and_the_receipt_is_partial, DONE),
     (has_text_and_the_rest_ran_out_of_time, DONE),
@@ -216,3 +233,50 @@ def test_a_legal_hold_leaves_the_upload_as_it_is(files):
     assert ask(store, eraser, erase=False).outcome is owner_cancel.Outcome.IN_PROGRESS
     assert store.rows == rows
     assert ask(store, eraser, 200.0).erasure == 'complete'
+
+
+def without_the_piece_that_waited(text_row=None):
+    """One file in two pieces: ``b`` was let through and got its text, and its deleted conversation took its row."""
+    store = upload(1)
+    del store.rows['jobs', 'b']
+    if text_row:
+        store.rows['results', 'b'] = text_row
+    store.rows['intakes', JOB]['segment_ids'] = ['a']
+    store.rows['conversations', f'{OWNER}/conv-1'] = {'deleted': True}
+    return store
+
+
+@pytest.mark.parametrize(
+    'left, before',
+    [
+        (runs, WAITS),
+        (text_is_stored, WAITS),
+        (waits_for_a_provider, WAITS),
+        (was_silent, WAITS),
+        (assignment_held_its_text, WAITS),
+        (assignment_held_its_text_and_the_receipt_is_partial, DONE),
+        (copy_of_an_identical_file, REFUSED),
+    ],
+    ids=lambda value: getattr(value, '__name__', ''),
+)
+def test_what_would_have_stayed_stays_when_nothing_says_whether_a_piece_waited(left, before):
+    store = without_the_piece_that_waited()
+    left(store)
+    rows, eraser = deepcopy(store.rows), FakeEraser(store)
+    assert ask(store, eraser).outcome.value == before[0]
+    assert (store.rows, eraser.deleted_uris, eraser.archive_calls) == (rows, [], [])
+
+
+def test_the_row_of_an_erased_text_does_not_say_whether_its_piece_waited():
+    store = without_the_piece_that_waited({'segment_id': 'b', 'projection_state': 'erased'})
+    runs(store)
+    rows = deepcopy(store.rows)
+    assert ask(store, FakeEraser(store)).outcome is owner_cancel.Outcome.IN_PROGRESS and store.rows == rows
+
+
+def test_the_rest_goes_when_all_of_it_would_have_gone(caplog):
+    store = without_the_piece_that_waited()
+    eraser = FakeEraser(store)
+    with caplog.at_level('INFO'):
+        assert ask(store, eraser).outcome is owner_cancel.Outcome.ALREADY_PROCESSED
+    assert [uri[-1] for uri in eraser.deleted_uris] == ['a'] and ' asked_by=unknown ' in caplog.messages[-1]

@@ -20,10 +20,15 @@ conversation are stopped and erased, and the owner is told that the request was 
     list of originals, or neither the file of that piece nor an earlier file of the upload has a stored one.
 - **An upload of which a part has ever waited for the monthly allowance** is treated as before this change: the whole
   upload goes, or nothing is stopped or recorded. The app also asks by itself, once the phone has its own text of such a
-  recording, and the request does not say who asked. The upload goes when nothing works on any piece and none has ended,
-  with text or without. Otherwise the answer is 409 `sync_job_processing`, or `already_processed` once the receipt of
-  the upload is `partial`, or 409 `sync_job_not_cancellable` if a piece is or was a copy of an identical file. Under a
-  legal hold nothing is stopped either.
+  recording, and the request does not say who asked. The upload goes when nothing works on any piece and no piece has
+  ended, has a stored transcript, waits for a speech provider or was stopped by an operator. Otherwise the answer is 409
+  `sync_job_processing`, or `already_processed` once the receipt of the upload is `partial`, or 409
+  `sync_job_not_cancellable` if a piece is or was a copy of an identical file. Under a legal hold nothing is stopped
+  either. Two answers are new: when a piece went with its deleted conversation, the rest stays and the answer is 409,
+  and an upload of several files gets 409 instead of `cancelled` until its erasure is done.
+- **A piece whose row is gone** (it went with its conversation, or by its end date): nothing says whether it had waited.
+  Then the rest of an upload of one file is stopped only if all of it would go by the rule above. Otherwise the answer
+  is the one given there, and nothing is stopped or recorded.
 - **No new text.** Assignment (`ProjectionSession.persist`) reads that ledger row in the transaction that writes the
   words. Under the mark it closes the piece without text, so a running piece, a recovery, a redrive, a released hold
   or a reprojection cannot publish, and the owner's later recordings are not held up. Admission treats the mark like
@@ -52,7 +57,8 @@ conversation are stopped and erased, and the owner is told that the request was 
   another owner of it. So another recording of the upload that the phone sends again is transcribed once, whichever of
   the two copies the server takes first. A piece's id comes from its file, so the same file under a later upload has a
   piece of the same id, and it can have the same originals. An open request leaves both alone and stays open until the
-  rows of that later upload are gone.
+  rows of that later upload are gone. If the Go worker has the later upload, only the content ledger names it: then the
+  originals stay until that row says that the upload has ended.
 - **Originals.** A private-cloud original stays if a published piece came from it or may have: the file the piece
   starts with and every file joined into it. A piece that starts in the middle of a file also keeps the earlier files,
   and so does a piece whose own file has no stored original: it cannot be told from the middle of an earlier one.
@@ -89,7 +95,8 @@ conversation are stopped and erased, and the owner is told that the request was 
   privacy sweep of a recording setting leaves them alone (`recording_job_parked`), as it does with a quarantined piece;
   the sweep of a deleted account erases them.
 - **In the log.** The line `event=sync_owner_cancel` of a finished erasure says `asked_by=owner`, or `asked_by=unknown`
-  for an upload that waited for the allowance, for one whose request is older than this change, and for every legacy one.
+  for an upload that waited for the allowance or may have, for one whose request is older than this change, and for
+  every legacy one.
 
 No new switch: `SYNC_JOB_OWNER_CANCEL_ENABLED` still pauses the route. Rollback: stopped units stay stopped.
 

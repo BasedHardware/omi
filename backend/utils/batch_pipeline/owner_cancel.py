@@ -40,9 +40,11 @@ the answer is ``in_progress``, while a recording runs, while the text of one in 
 added a second time, or while nothing says which original it came from: what can still finish does.
 
 An upload of which a part has ever waited for the monthly allowance goes as a whole or not at all: the app may
-have asked by itself, and nothing says that anybody deleted a recording. It goes when every unit is detached and
-none has ended, with text or without. Otherwise nothing is stopped or recorded, and the answer is ``in_progress``,
-or ``already_processed`` once the receipt of the upload is partial.
+have asked by itself, and nothing says that anybody deleted a recording. It goes when nothing works on it and
+no unit has ended, has a stored transcript, waits for a speech provider or was stopped by an operator. Otherwise
+nothing is stopped or recorded, and the answer is ``in_progress``, or ``already_processed`` once the receipt of the
+upload is partial. When the row of a unit went with its conversation, nothing says whether that unit had waited: then
+the others are stopped only if they could go under the same rule.
 
 Under a legal hold (``erase=False``) an upload of one file is only stopped, and the next request after
 the hold erases it. One of several files is left alone: the others could not come back during the hold. So is one
@@ -135,7 +137,8 @@ class _Fenced:
     stopped: tuple[str, ...] = ()  # every unit of the upload that will never be published, erased ones included
     published: tuple[str, ...] = ()
     running: bool = False
-    came_again: frozenset[str] = frozenset()  # units of a later upload of the same file: its originals are in use
+    came_again: frozenset[str] = frozenset()  # units of a later upload of the same file
+    originals_in_use: bool = False  # that later upload may still need them
     texts: dict[str, list[str]] = field(default_factory=dict)  # each published unit's conversations
     own: tuple[str, ...] = ()  # every conversation the originals of this upload may be filed under
     spans: dict[str, tuple[float, float]] = field(default_factory=dict)
@@ -309,9 +312,9 @@ def _whole_upload_refused(tx, segments: tuple[str, ...], ledger: dict) -> Cancel
     if ledger.get('status') == BATCH_PARTIAL_STATUS and is_valid_partial_sync_content_result(ledger.get('result')):
         return CancelResult(Outcome.ALREADY_PROCESSED, conversation_ids(ledger.get('result')))
     jobs = [job for segment_id in segments if (job := tx.get('jobs', segment_id))]
-    if any(job.get('source_alias') or job.get('source_alias_fallback') for job in jobs):
-        return CancelResult(Outcome.NOT_CANCELLABLE)
     for job in jobs:
+        if job.get('source_alias') or job.get('source_alias_fallback'):
+            return CancelResult(Outcome.NOT_CANCELLABLE)
         if not _detached(job) or sync_owner_cancel.stopped_by_operator(job) or _parked_protected(tx, job):
             return CancelResult(Outcome.IN_PROGRESS)
     return None
@@ -486,6 +489,8 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
     paths = tuple(intake.get('raw_capture_paths') or ())
     texts = {sid: list(output_ids(entry) or known.get(sid) or ()) for sid, (_, entry) in published.items()} | partly
     several = intake.get('total_files', 0) > 1 or len(paths) > 1
+    # A unit's row went, with its conversation or by its end date: nothing says whether that unit had waited.
+    unseen = not requested and any(not job for job, _ in published.values())
     if waited and not requested:
         # Perhaps nobody deleted anything: the app asks like this by itself once the phone has the text. So nothing
         # goes that did not go before part of an upload could be erased: the whole upload, or none of it.
@@ -493,6 +498,8 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
         outside = any(job['segment_id'] not in segments for job in (*fence, *running))
         if refused or published or outside or not erase:
             return _Fenced(refused or CancelResult(Outcome.IN_PROGRESS), left_alone=True)
+    elif unseen and (refused := _whole_upload_refused(tx, segments, ledger)):
+        return _Fenced(refused, left_alone=True)
     elif several and not requested:
         # The request does not say which recording was deleted, so this stops all that wait. Each one but the
         # deleted one must be able to come back from the phone. Otherwise leave them alone; the phone asks again.
@@ -541,7 +548,7 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
     before = dict(intake)
     intake.pop('expires_at', None)
     if not requested:
-        intake.update({'owner_cancelled_at': now, WAITED_FIELD: waited})
+        intake.update({'owner_cancelled_at': now, WAITED_FIELD: waited or unseen})
         if paths:  # Erasure removes the rows that say where each unit was; a later call still needs it.
             intake['owner_cancel_spans'] = {segment_id: list(span) for segment_id, span in spans.items()}
     marks = {'owner_cancel_shared': settle_first, PUBLISHED_FIELD: texts}
@@ -565,6 +572,9 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
     else:
         result = CancelResult(Outcome.CANCELLED, erasure='pending', archive_paths=paths)
     busy = {job['segment_id'] for job in running}
+    # The Go worker has no unit rows here. Only the content row says that it is working on the same file now.
+    with_go = not own_ledger and ledger.get('engine') == 'go'
+    with_go = with_go and ledger.get('status') != LEDGER_STATUS and not _processed(ledger)
     recorded = {segment_id: tuple(span) for segment_id, span in (intake.get('owner_cancel_spans') or {}).items()}
     # A native recording's later units commit only past an earlier sibling whose row still says it stopped.
     waits_for_sibling = any((job.get('projection_binding') or {}).get('native_record') for job in running)
@@ -575,6 +585,7 @@ def _fence(tx, uid: str, job_id: str, now: float, erase: bool = True) -> _Fenced
         published=tuple(published),
         running=bool(running),
         came_again=frozenset(later),
+        originals_in_use=bool(later) or with_go,
         texts={segment_id: texts[segment_id] for segment_id in published},
         own=tuple(dict.fromkeys(cid for ids in texts.values() for cid in ids)),
         spans=recorded,
@@ -678,7 +689,7 @@ def cancel_owner_upload(
         if fenced.shared:
             own = tuple(segment_id for segment_id in fenced.published if segment_id not in fenced.came_again)
             eraser.settle_siblings(uid, fenced.stopped, () if fenced.running else own)
-        if not (fenced.running or fenced.came_again):
+        if not (fenced.running or fenced.originals_in_use):
             with_text = [sid for sid, ids in fenced.texts.items() if ids and not eraser.text_deleted(uid, ids)]
             paths = result.archive_paths
             kept: tuple[str, ...] | None = ()
@@ -710,7 +721,7 @@ def cancel_owner_upload(
     logger.info(
         'event=sync_owner_cancel outcome=%s erasure=%s asked_by=%s units=%d published=%d',
         result.outcome.value,
-        'pending' if fenced.running or fenced.came_again else 'complete',
+        'pending' if fenced.running or fenced.originals_in_use else 'complete',
         fenced.asked_by,
         len(fenced.segments),
         len(fenced.published),

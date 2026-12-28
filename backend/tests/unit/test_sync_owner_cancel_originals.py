@@ -301,6 +301,27 @@ def test_the_last_look_at_the_bucket_decides(bucket, monkeypatch, last, proven):
     assert isinstance(refused.value, storage.ArchiveOwnershipUnresolved) is not proven
 
 
+COMPLETED = {'errors': [], 'failed_segments': 0, 'total_segments': 1}
+
+
+@pytest.mark.parametrize('ended', [None, {'status': 'owner_cancelled'}, {'status': 'completed', 'result': COMPLETED}])
+def test_an_open_request_leaves_the_original_to_a_later_upload_that_go_works_on(bucket, ended):
+    """That upload has no units here. Only the content row names it."""
+    path = bucket.write('omi_opus_16000_1_10.bin', JOB)
+    store = MemoryStore()
+    admit(store, ['a'])
+    store.rows['intakes', JOB]['raw_capture_paths'] = [path]
+    del store.rows['content', f'{OWNER}/{CONTENT}']
+    assert cancel(store, StoredOriginals(store, fail_archives=1)).erasure == 'pending'
+    later = {'status': 'processing', 'job_id': 'bp_go_later', 'engine': 'go'}
+    store.rows['content', f'{OWNER}/{CONTENT}'] = dict(later)
+    result = cancel(store, StoredOriginals(store), now=400.0)
+    assert (result.outcome, result.erasure, list(bucket.tags)) == (Outcome.CANCELLED, 'pending', [path])
+    assert store.rows['content', f'{OWNER}/{CONTENT}'] == later
+    store.rows['content', f'{OWNER}/{CONTENT}'] = {**later, **ended} if ended else {}
+    assert cancel(store, StoredOriginals(store), now=500.0).erasure == 'complete' and not bucket.tags
+
+
 def after_the_end_dates(store):
     """Firestore removes every row whose ``expires_at`` has passed."""
     store.rows = {key: row for key, row in store.rows.items() if not row.get('expires_at')}
