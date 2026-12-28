@@ -119,7 +119,9 @@ func TestQuietVendorReply(t *testing.T) {
 						t.Fatal(err)
 					}
 				}}
-				_ = f.gpu.executeVendor(ctx, ctx, ctx, leases[0], v)
+				if execErr := f.gpu.executeVendor(ctx, ctx, ctx, leases[0], v); execErr != nil {
+					t.Fatal(execErr)
+				}
 				var safe bool
 				if err := f.pool.QueryRow(ctx, "SELECT state!='complete' AND result IS NULL FROM session_chunks WHERE uid='owner'").Scan(&safe); err != nil || !safe {
 					t.Fatal("deleted piece settled", err)
@@ -182,7 +184,8 @@ func TestQuietVendorExistingEdge(t *testing.T) {
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
 	objects := &memoryObjects{}
 	edge := sessionHTTP{queue: q, store: store, intake: session.Intake{Queue: q, Store: store, Objects: objects}, admitUpload: privacy.AdmitPrepared,
-		vendor: map[session.Route]sessionVendor{session.Modulate: blockingVendor{}}}
+		vendor: make(map[session.Route]sessionVendor)}
+	edge.vendor[session.Modulate] = blockingVendor{}
 	raw, err := json.Marshal(sessionAdmissionWire{Version: 1, Files: 1, Lane: "fresh", Chunks: []sessionAudioWire{
 		{Bytes: silentSessionWAV(), Capture: 100, Route: session.Modulate, Meta: session.Metadata{EngineEpoch: 1, VendorSkip: true}},
 		{Bytes: silentSessionWAV(), Capture: 101, Route: session.Modulate, Meta: session.Metadata{EngineEpoch: 1, VendorSkip: true, VendorSpans: []session.SpeechSpan{{End: 0.0001}}}},

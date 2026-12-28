@@ -52,8 +52,8 @@ func TestEmptyReplyDuration(t *testing.T) {
 				if r.Method != http.MethodGet || (r.URL.Path != path && r.URL.Path != path+"/transcript") {
 					t.Error("unexpected call")
 				}
-				if _, err := w.Write([]byte(body)); err != nil {
-					t.Error(err)
+				if _, writeErr := w.Write([]byte(body)); writeErr != nil {
+					t.Error(writeErr)
 				}
 			}))
 			defer server.Close()

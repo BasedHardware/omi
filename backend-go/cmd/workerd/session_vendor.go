@@ -161,39 +161,51 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 		if err != nil {
 			return s.failSend(ctx, a, held, err)
 		}
-		if len(transcript.Utterances) == 0 && s.observeEmpty != nil {
-			s.observeEmpty(c.Route, transcript.AudioDurationMS, transcript.CoversAudio(c.CaptureEnd-c.CaptureStart))
-		}
-		if ok, checkErr := s.replyAllowed(ctx, a, held, transcript); !ok {
-			return checkErr
-		}
-		if len(transcript.Utterances) == 0 && c.Kind == session.ExternalUpload &&
-			m.GPUHandover == nil && speechSeconds < emptyReplyLimitSeconds &&
-			transcript.CoversAudio(c.CaptureEnd-c.CaptureStart) {
-			switch m.VendorResend {
-			case "":
-				_, err := s.store.FailVendor(ctx, a, held, sessionstore.VendorEmpty, false)
-				if transcript.Release != nil {
-					transcript.Release()
-				}
-				return errors.Join(session.ErrInvalid, err)
-			case string(sessionstore.VendorEmpty):
-				if transcript.Release != nil {
-					defer transcript.Release()
-				}
-				changed, err := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true})
-				if err != nil {
-					return err
-				}
-				if changed && s.observeQuiet != nil {
-					s.observeQuiet(c.Route)
-				}
-				return s.releaseStaged(ctx, a, c)
-			}
+		if proceed, replyErr := s.checkVendorReply(ctx, a, held, m, transcript, speechSeconds); !proceed {
+			return replyErr
 		}
 		s.language.reply(c.Route, m.Language, transcript.Utterances)
 		return s.finishVendor(ctx, a, held, transcript, speechSeconds, spans)
 	})
+}
+
+// checkVendorReply counts clean empty replies before the deletion check. Only
+// replies that still need ordinary transcript processing return true.
+func (s sessionGPU) checkVendorReply(ctx context.Context, a queue.Admitting, held sessionstore.Lease, m session.Metadata, transcript speech.Transcript, speechSeconds float64) (bool, error) {
+	c := held.Chunk
+	empty := len(transcript.Utterances) == 0
+	if empty && s.observeEmpty != nil {
+		s.observeEmpty(c.Route, transcript.AudioDurationMS, transcript.CoversAudio(c.CaptureEnd-c.CaptureStart))
+	}
+	if ok, err := s.replyAllowed(ctx, a, held, transcript); !ok {
+		return false, err
+	}
+	quiet := empty && c.Kind == session.ExternalUpload && m.GPUHandover == nil &&
+		speechSeconds < emptyReplyLimitSeconds && transcript.CoversAudio(c.CaptureEnd-c.CaptureStart)
+	if !quiet {
+		return true, nil
+	}
+	switch m.VendorResend {
+	case "":
+		_, err := s.store.FailVendor(ctx, a, held, sessionstore.VendorEmpty, false)
+		if transcript.Release != nil {
+			transcript.Release()
+		}
+		return false, errors.Join(session.ErrInvalid, err)
+	case string(sessionstore.VendorEmpty):
+		if transcript.Release != nil {
+			defer transcript.Release()
+		}
+		changed, err := s.store.Settle(ctx, a, c.Key, held.Reservation(), session.Result{Paid: true})
+		if err != nil {
+			return false, err
+		}
+		if changed && s.observeQuiet != nil {
+			s.observeQuiet(c.Route)
+		}
+		return false, s.releaseStaged(ctx, a, c)
+	}
+	return true, nil
 }
 
 func (s sessionGPU) replyAllowed(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript) (bool, error) {

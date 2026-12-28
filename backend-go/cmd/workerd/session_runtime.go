@@ -183,6 +183,8 @@ func quietUploads(registry *prometheus.Registry) func(session.Route) {
 			modulateFirst.Inc()
 		case session.Modulate:
 			sonioxFirst.Inc()
+		case session.GPU:
+			return
 		}
 	}
 }

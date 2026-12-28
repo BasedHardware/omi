@@ -268,9 +268,9 @@ func (s *ReservedSoniox) readTranscript(call context.Context, path string, trans
 	for {
 		err := s.call(call, http.MethodGet, path+"/transcript", "", nil, &result)
 		if err == nil {
-			out, err := sonioxTranscript(result, language)
+			out, parseErr := sonioxTranscript(result, language)
 			out.AudioDurationMS = reportedDuration(transcription.Duration)
-			return out, err
+			return out, parseErr
 		}
 		if !pollAgain(err) {
 			return Transcript{}, err
