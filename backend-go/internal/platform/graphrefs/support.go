@@ -21,6 +21,9 @@ func LiveMemory(get getDoc, id string, legacyOnly bool) (bool, error) {
 		return false, err
 	}
 	if item != nil {
+		if legacyOnly {
+			return false, nil
+		}
 		if item["status"] == "superseded" {
 			next := stringField(item, "superseded_by")
 			if !docstore.StorableID(next) {
@@ -32,7 +35,7 @@ func LiveMemory(get getDoc, id string, legacyOnly bool) (bool, error) {
 		if item["status"] != "active" {
 			return item["status"] != "tombstoned", nil
 		}
-		return !legacyOnly && (item["source_state"] == "active" || item["source_state"] == "missing"), err
+		return item["source_state"] == "active" || item["source_state"] == "missing", nil
 	}
 	override, err := get("memory_historical_overrides", id)
 	if err != nil || override != nil {

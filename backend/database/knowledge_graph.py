@@ -573,7 +573,9 @@ def live_memory_ids(
     keys: set[str], read: Callable[[str, set[str]], Dict[str, Any]], *, legacy_graph: bool = False
 ) -> set[str]:
     """Check canonical ownership first. One correction hop can prove a tombstone."""
-    items = {key: _typed_doc(doc) for key, doc in read(memory_items_collection, keys).items()}
+    stored = read(memory_items_collection, keys)
+    # The legacy graph gets canonical content only from fenced assertions.
+    items = {} if legacy_graph else {key: _typed_doc(doc) for key, doc in stored.items()}
     successors = {key: item.get('superseded_by') for key, item in items.items() if item.get('status') == 'superseded'}
     targets = {key for key in successors.values() if valid_citation_id(key)}
     replacements = {key: _typed_doc(doc) for key, doc in read(memory_items_collection, targets - items.keys()).items()}
@@ -587,13 +589,12 @@ def live_memory_ids(
                 if replacement and replacement.get('status') == 'tombstoned':
                     continue
         elif status == 'active':
-            # Active canonical content on the graph comes from fenced assertions.
-            if legacy_graph or item.get('source_state') not in ('active', 'missing'):
+            if item.get('source_state') not in ('active', 'missing'):
                 continue
         elif status == 'tombstoned':
             continue
         live.add(key)
-    historical = keys - items.keys()
+    historical = keys - stored.keys()
     historical -= read('memory_historical_overrides', historical).keys()
     live.update(key for key, snap in read('memories', historical).items() if live_historical_citation(snap))
     return live

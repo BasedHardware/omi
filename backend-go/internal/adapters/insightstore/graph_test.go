@@ -144,3 +144,31 @@ func TestLegacyGraphChecksEachFirstCitation(t *testing.T) {
 	assertBody(t, res, `"node_count":2`)
 	assertBody(t, res, `"truncated":true`)
 }
+
+func TestLegacyGraphCanonicalCitations(t *testing.T) {
+	f := fixture(t)
+	f.put(t, "memory_state/apply_control", record{"exists": true})
+	f.put(t, "memory_items/new", record{"status": "active", "source_state": "active"})
+	f.put(t, "memory_items/hidden", record{"status": "hidden"})
+	f.put(t, "memory_items/replaced", record{"status": "superseded", "superseded_by": "new"})
+	f.put(t, "memory_items/pending", record{"status": "superseded", "superseded_by": "missing"})
+	ids := []string{"hidden", "replaced", "pending"}
+	for _, id := range ids {
+		f.put(t, "knowledge_nodes/"+id, record{"id": id, "label": id, "node_type": "organization", "memory_ids": []string{id}})
+	}
+	f.put(t, "memories/other", record{"id": "other"})
+	if _, err := f.b.Raw.Doc("users/" + testOwner + "/memories/other").Delete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	resp := f.request(t, testOwner, http.MethodGet, "/v1/knowledge-graph", "", 200)
+	assertBody(t, resp, `"node_count":0`)
+	for _, id := range ids {
+		node, err := f.b.Raw.Doc("users/" + testOwner + "/knowledge_nodes/" + id).Get(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := node.Data()["memory_ids"].([]any); !ok || len(got) != 1 || got[0] != id {
+			t.Fatalf("stored citations = %v, want [%s]", got, id)
+		}
+	}
+}

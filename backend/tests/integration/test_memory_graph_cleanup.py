@@ -252,16 +252,22 @@ def test_unknown_status_keeps_shared_name(account):
     assert entity_pages.resolve_entity(user.id, 'a')['name'] == 'a'
 
 
-@pytest.mark.parametrize('status', ['hidden', 'superseded'])
-def test_corrected_memory_supports_name(account, status):
+@pytest.mark.parametrize('status, replacement', [('hidden', True), ('superseded', False), ('superseded', True)])
+@pytest.mark.parametrize('control', [False, True])
+def test_corrected_memory_supports_name(account, status, replacement, control):
     user, memories = account
+    if control:
+        user.collection('memory_state').document('apply_control').set({**_control(), 'uid': user.id})
     user.collection('memory_items').document('old').set(dict(status=status, superseded_by='new'))
-    user.collection('memory_items').document('new').set(dict(status='active', source_state='active'))
-    user.collection('knowledge_nodes').document('a').update({'memory_ids': ['m', 'old']})
+    if replacement:
+        user.collection('memory_items').document('new').set(dict(status='active', source_state='active'))
+    node = user.collection('knowledge_nodes').document('a')
+    node.update({'memory_ids': ['m', 'old']})
     delete(account, 'delete')
+    assert node.get().to_dict()['memory_ids'] == ['old']
     assert entity_pages.resolve_entity(user.id, 'a')['name'] == 'a'
-    assert [row['id'] for row in graph.get_knowledge_graph(user.id, db_client=memories.db_client)['nodes']] == ['a']
-    if status == 'superseded':
+    assert not graph.get_knowledge_graph(user.id, db_client=memories.db_client)['nodes']
+    if status == 'superseded' and replacement:
         user.collection('memory_items').document('new').update(dict(status='tombstoned'))
         with pytest.raises(review_store.ReviewNotFound):
             entity_pages.resolve_entity(user.id, 'a')

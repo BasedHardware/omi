@@ -67,7 +67,7 @@ func (b *Batch) prepare(rows []document, depth int) error {
 		ids = append(ids, memories[:min(depth, len(memories))]...)
 		conversations = append(conversations, sources[:min(depth, len(sources))]...)
 	}
-	if err := b.prepareMemories(ids); err != nil {
+	if err := b.prepareMemories(ids, false); err != nil {
 		return err
 	}
 	if err := b.load("conversations", conversations); err != nil {
@@ -82,7 +82,7 @@ func (b *Batch) prepare(rows []document, depth int) error {
 	return b.load("deleted_conversations", markers)
 }
 
-func (b *Batch) prepareMemories(ids []string) error {
+func (b *Batch) prepareMemories(ids []string, legacyOnly bool) error {
 	var next, legacy []string
 	if err := b.load("memory_items", ids); err != nil {
 		return err
@@ -91,7 +91,7 @@ func (b *Batch) prepareMemories(ids []string) error {
 		item := b.docs["memory_items"][id]
 		if item == nil {
 			legacy = append(legacy, id)
-		} else if item["status"] == "superseded" {
+		} else if !legacyOnly && item["status"] == "superseded" {
 			key := stringField(item, "superseded_by")
 			next = append(next, key)
 		}
@@ -121,7 +121,7 @@ func (b *Batch) Supported(row document) (bool, error) {
 
 // Legacy returns the IDs to fence in the assertion-backed graph.
 func (b *Batch) Legacy(ids []string) (map[string]bool, error) {
-	if err := b.prepareMemories(ids); err != nil {
+	if err := b.prepareMemories(ids, true); err != nil {
 		return nil, err
 	}
 	blocked := map[string]bool{}
