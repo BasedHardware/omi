@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -351,3 +352,46 @@ def test_unreadable_conversation_alert_fires_on_one_omission():
     assert f'({metric} > 0) unless {metric} offset 15m' in expr
     assert b.evaluate(rule, {'A': {(): [0]}}) == {(): 0}
     assert b.evaluate(rule, {'A': {(): [1]}}) == {(): 1}
+
+
+def test_service_not_found_surge():
+    alert = b.rules()['omi-service-not-found-surge']
+    query = alert['data'][0]
+    assert query['datasourceUid'] == 'gmp-cloud-run'
+    assert not alert['isPaused'] and b.seconds(alert['for']) == 0
+    assert not re.search(r'\d|@', alert['title'] + ' '.join(alert['annotations'].values()))
+    limits = {}
+    for branch in query['model']['expr'].split(' or '):
+        # GMP includes both endpoints. Five minute-aligned DELTA samples, plus publication lag.
+        match = re.fullmatch(
+            r'\(sum by \(service_name\) \(sum_over_time\(run_googleapis_com:request_count'
+            r'\{monitored_resource="cloud_run_revision",project_id="based-hardware",response_code="404",'
+            r'service_name=~"([a-z|-]+)"\}\[4m59s\] offset 2m\)\) - (\d+)\)',
+            branch,
+        )
+        assert match
+        for service in match[1].split('|'):
+            assert service not in limits
+            limits[service] = int(match[2])
+    assert set(limits) == {
+        'backend',
+        'backend-integration',
+        'backend-sync',
+        'desktop-backend',
+        'omi-enterprise-backend',
+        'omi-web-app',
+        'frontend',
+        'omi-admin-dashboard',
+        'omi-affiliate-dashboard',
+    }
+    for service, limit in limits.items():
+        label = (('service_name', service),)
+
+        def fires(count):
+            return b.evaluate(alert, {'A': {label: [count - limit]}})[label]
+
+        assert not fires(limit) and fires(limit + 1)
+        normal = [limit // 10] * (24 * 60)
+        assert not any(fires(sum(normal[i - 5 : i])) for i in range(5, len(normal) + 1))
+        burst = [2000] * 5
+        assert next(i + 2 for i in range(1, 6) if fires(sum(burst[:i]))) <= 5

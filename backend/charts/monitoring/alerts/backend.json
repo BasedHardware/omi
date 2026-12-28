@@ -835,5 +835,113 @@
       ]
     },
     "record": null
+  },
+  {
+    "uid": "omi-service-not-found-surge",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Backend",
+    "title": "Backend - Unusual volume of missing routes",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "(sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"backend\"}[4m59s] offset 2m)) - 3800) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"omi-enterprise-backend\"}[4m59s] offset 2m)) - 5000) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"omi-admin-dashboard|omi-web-app\"}[4m59s] offset 2m)) - 1500) or (sum by (service_name) (sum_over_time(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\",project_id=\"based-hardware\",response_code=\"404\",service_name=~\"backend-integration|backend-sync|desktop-backend|frontend|omi-affiliate-dashboard\"}[4m59s] offset 2m)) - 1000)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "B"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "B",
+          "type": "threshold"
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "0s",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "Requests for missing routes exceeded the expected service baseline.",
+      "user_impact": "Clients may be requesting unavailable routes or generating unexpected load.",
+      "scope": "Cloud Run services grouped by service name. This signal does not identify a caller.",
+      "verification": "Compare missing route counts with service traffic and recent releases.",
+      "safe_next_action": "Check route changes and notify the security team if the increase is unexplained."
+    },
+    "labels": {
+      "alert_identity": "omi-service-not-found-surge",
+      "component": "api",
+      "impact": "product",
+      "instatus_component": "api",
+      "severity": "critical",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "observability"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "0s",
+      "group_interval": "5m",
+      "repeat_interval": "4h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
   }
 ]
