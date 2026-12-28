@@ -187,7 +187,7 @@ class _OmiSideRailState extends State<OmiSideRail> {
 class OmiStripEdgeFade extends StatelessWidget {
   const OmiStripEdgeFade({super.key, required this.child});
 
-  static const double width = 24;
+  static const double width = OmiSpacing.md;
 
   final Widget child;
 

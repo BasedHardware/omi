@@ -491,7 +491,13 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
         EpisodePresentation.canPause(c),
       ),
     );
-    return OmiSideRail(child: _episodePage(context, episodes, listening, hasCapture, canPause));
+    final (paused, callActive) = context.select<CaptureProvider, (bool, bool)>((c) => (c.isPaused, c.isCallActive));
+    return _sideRail(
+      _episodePage(context, episodes, listening, hasCapture, canPause),
+      canPause: canPause,
+      paused: paused || callActive,
+      onPause: _mutePending || callActive ? null : () => _toggleMute(context.read<CaptureProvider>()),
+    );
   }
 
   Widget _previewSetupRow(BuildContext context) {
@@ -500,6 +506,9 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
         !_finishing && _held == null && context.select<CaptureProvider, bool>((c) => c.livePreviewNeedsSetup);
     return LivePreviewSetupRow(active: active);
   }
+
+  /// Instead of the top bar beside a side rail: the conversation page's gap above its title.
+  static const _railGap = PreferredSize(preferredSize: Size.fromHeight(16), child: SizedBox.expand());
 
   // --------------------------------------------------------------------------- episodes off
 
@@ -631,7 +640,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
       extendBodyBehindAppBar: true,
       // In the side rail, the conversation page's gap above its title.
       appBar: rail
-          ? const PreferredSize(preferredSize: Size.fromHeight(16), child: SizedBox.expand())
+          ? _railGap
           : AppBar(
               automaticallyImplyLeading: false,
               // The conversation page's top bar: no background, Back on a glass circle.
@@ -855,28 +864,31 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     return Scaffold(
       key: const Key('live_episode_page'),
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        // Pinned and opaque in the page's own colour: the tabs' content scrolls beneath the
-        // header, never visibly under it, and no scrolled-under tint sets the bar apart.
-        backgroundColor: OmiColors.surface0,
-        surfaceTintColor: Colors.transparent,
-        scrolledUnderElevation: 0,
-        leading: const Center(child: OmiBackButton.circled()),
-        titleSpacing: 0,
-        actions: [
-          if (canPause)
-            Padding(
-              padding: const EdgeInsetsDirectional.only(end: OmiSpacing.xs),
-              child: OmiIconButton.filled(
-                key: const Key('live_episode_more'),
-                icon: const Icon(Icons.more_horiz_rounded, size: 20),
-                label: l10n.moreOptions,
-                onPressed: () => _openMenu(context, context.read<CaptureProvider>()),
-              ),
+      // Back and Pause, the menu's one action, are in the side rail when there is one.
+      appBar: OmiSideRail.shownIn(context)
+          ? _railGap
+          : AppBar(
+              automaticallyImplyLeading: false,
+              // Pinned and opaque in the page's own colour: the tabs' content scrolls beneath the
+              // header, never visibly under it, and no scrolled-under tint sets the bar apart.
+              backgroundColor: OmiColors.surface0,
+              surfaceTintColor: Colors.transparent,
+              scrolledUnderElevation: 0,
+              leading: const Center(child: OmiBackButton.circled()),
+              titleSpacing: 0,
+              actions: [
+                if (canPause)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: OmiSpacing.xs),
+                    child: OmiIconButton.filled(
+                      key: const Key('live_episode_more'),
+                      icon: const Icon(Icons.more_horiz_rounded, size: 20),
+                      label: l10n.moreOptions,
+                      onPressed: () => _openMenu(context, context.read<CaptureProvider>()),
+                    ),
+                  ),
+              ],
             ),
-        ],
-      ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -935,7 +947,9 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
         ],
       ),
       bottomNavigationBar: hasCapture || _finishing || _held != null
-          ? _wrapUpBar(context, episodes, paused: context.select<CaptureProvider, bool>((c) => c.isPaused))
+          ? _wrapUpBar(context, episodes,
+              paused: context.select<CaptureProvider, bool>((c) => c.isPaused),
+              resumeInRail: canPause && OmiSideRail.shownIn(context))
           : null,
     );
   }
@@ -1072,7 +1086,8 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
   }
 
   /// Wrap up, or while paused one tap to resume first, with Wrap up beneath it.
-  Widget _wrapUpBar(BuildContext context, EpisodeProvider episodes, {required bool paused}) {
+  Widget _wrapUpBar(BuildContext context, EpisodeProvider episodes,
+      {required bool paused, required bool resumeInRail}) {
     final l10n = context.l10n;
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -1092,7 +1107,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
                 style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
               ),
               const SizedBox(height: OmiSpacing.xs),
-              if (paused) ...[
+              if (paused && !resumeInRail) ...[
                 OmiButton(
                   key: const Key('episode_resume_button'),
                   label: l10n.resume,

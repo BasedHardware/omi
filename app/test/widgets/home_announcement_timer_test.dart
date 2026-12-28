@@ -34,6 +34,8 @@ import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/pages/home/home_navigation.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
+import 'package:omi/backend/schema/episode.dart';
+import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/pages/home/page.dart';
 import 'package:omi/pages/home/widgets/battery_info_widget.dart';
 import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
@@ -493,6 +495,37 @@ void main() {
         expect(tester.getRect(back).top, greaterThan(usual));
         expect(tester.getRect(back).top, greaterThan(230));
         OmiRailSpace.systemItemsEnd.value = null;
+      });
+    });
+
+    testWidgets('closed, a recording with episodes on uses the strip too, and keeps Wrap up in the page',
+        (tester) async {
+      final capture = HarnessLiveCapture();
+      addTearDown(capture.dispose);
+      await onDuo(tester, () async {
+        final episodes = EpisodeProvider(
+          fetchLive: () async => const ApiSuccess(EpisodeRead(enabled: true)),
+          lookup: (_) async => const ApiSuccess(EpisodeRead.disabled),
+        )..debugSetLive(null);
+        addTearDown(episodes.dispose);
+        capture.onSegmentReceived(_dinnerLines());
+        const page = LiveEpisodePage();
+        unawaited(globalNavigatorKey.currentState!.push(omiPageRoute<void>(
+          page: page,
+          builder: (_) => MultiProvider(providers: [
+            ChangeNotifierProvider<CaptureProvider>.value(value: capture),
+            ChangeNotifierProvider<EpisodeProvider?>.value(value: episodes),
+          ], child: page),
+        )));
+        await settleRenderFrames(tester, frames: 20);
+        final live = find.byKey(const Key('live_episode_page'));
+        expect(live, findsOneWidget);
+        expectInStrip(tester, find.descendant(of: find.byType(LiveEpisodePage), matching: find.byType(OmiBackButton)));
+        expectInStrip(tester, find.byKey(const Key('capture_pause_button')));
+        expectInStrip(tester, find.byKey(const Key('live_rail_ask_omi')));
+        expect(find.byKey(const Key('live_episode_more')), findsNothing);
+        expect(tester.getRect(find.byKey(const Key('episode_wrap_up_button'))).right, lessThan(closed.width - strip));
+        await captureRenderFrame(tester, 'rail-recording-episodes', boundaryKey: _panesBoundary);
       });
     });
 
