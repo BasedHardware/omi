@@ -100,7 +100,7 @@ func TestOweAudioSkips(t *testing.T) {
 		"purge":    "INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ($1,$1)",
 		"owner":    "INSERT INTO session_privacy_purges(uid) VALUES ($1)",
 		"refused":  "INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting) VALUES ($1,now(),2,'',true,false)",
-		"storage":  "INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting,purge_staging) VALUES ($1,now(),0,'',false,false,true)",
+		"storage":  "INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting,purge_staging) VALUES ($1,now(),2,'',false,false,true)",
 		"off":      "UPDATE session_chunks SET audio_state='sync_off' WHERE session_id=$1",
 		"row":      "UPDATE session_chunks SET audio_state='row_sync_off' WHERE session_id=$1",
 		"saved":    "UPDATE session_chunks SET audio_state='saved' WHERE session_id=$1",
