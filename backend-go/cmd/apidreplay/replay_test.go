@@ -133,6 +133,10 @@ func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 		t.Skip("no Firestore emulator: run through scripts/with-firestore.sh")
 	}
 	rdb := redistest.Open(t, os.Getenv)
+	if t.Name() == "TestChatSave" {
+		// Other packages write the same global activity marker on this server.
+		rdb = redistest.OpenDatabase(t, os.Getenv, "1")
+	}
 	files, err := filepath.Glob(filepath.Join(dir, "*-*.json"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no cases in %s: %v", dir, err)
