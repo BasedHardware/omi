@@ -555,8 +555,8 @@ def live_historical_citation(snapshot: Any) -> bool:
         snapshot.exists
         and not is_pre_pairing_quarantined(row)
         and not any(row.get(k) for k in ('deleted', 'is_deleted', 'deleted_at', 'hidden', 'suppressed'))
-        and row.get('status') not in {'tombstoned', 'deleted', 'purged', 'superseded'}
-        and row.get('source_state') not in {'tombstoned', 'purged'}
+        and row.get('status') not in ('tombstoned', 'deleted', 'purged', 'superseded')
+        and row.get('source_state') not in ('tombstoned', 'purged')
     )
 
 

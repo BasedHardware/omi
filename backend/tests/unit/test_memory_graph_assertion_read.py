@@ -615,3 +615,14 @@ def test_load_fenced_assertions_ignores_miskeyed_memory_item_documents():
         )
         == []
     )
+
+
+@pytest.mark.parametrize("field", ["status", "source_state"])
+def test_unrecognized_stored_state_is_readable(field):
+    class Stored:
+        exists = True
+
+        def to_dict(self):
+            return {field: ["unrecognized"]}
+
+    assert kg_db.live_historical_citation(Stored())
