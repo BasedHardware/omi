@@ -249,7 +249,9 @@ def test_a_stopped_unit_goes_on_at_its_place_and_gets_one_text(account):
     deletion_restart.restart_owner(account.uid)
     assert account.job(unit) == row
     queue = Scheduler(account.store)
-    assert queue.recover(time.time() + 1) == 1
+    # The tests share one namespace. A run that was killed can leave a unit there, and it would be counted too.
+    assert queue.recover(time.time() + 1) >= 1
+    assert account.job(unit)['state'] == 'ready'
     lease = next(lease for lease in queue.pull(time.time() + 2, limit=8) if lease.item.segment_id == unit)
     assert queue.complete(WorkResult(unit, 'gs://synthetic/result'), lease.token, time.time() + 3)
     done = account.job(unit)
@@ -642,7 +644,8 @@ def test_a_unit_that_waited_for_allowance_is_judged_again(account):
     account.restored()
     row = account.job(unit)
     assert row['state'] == 'retry' and row['compute_decision'] == {'outcome': 'unattempted'}
-    assert queue.recover(time.time() + 1) == 1
+    assert queue.recover(time.time() + 1) >= 1
+    assert account.job(unit)['state'] == 'ready'
     lease = next(lease for lease in queue.pull(time.time() + 2, limit=8) if lease.item.segment_id == unit)
     assert queue.defer(unit, lease.token, time.time() + 3, held_reason='allowance_exhausted', admission_refused=True)
     assert account.job(unit)['state'] == 'allowance_held'
