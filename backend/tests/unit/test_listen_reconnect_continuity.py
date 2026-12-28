@@ -1,5 +1,6 @@
 """Replays of the stable-client-ID reconnect shape, through real lifecycle decisions."""
 
+import asyncio
 from copy import deepcopy
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
@@ -128,6 +129,8 @@ class CaptureHarness:
             return deepcopy(self.rows.get(self.pointer or ''))
         if name == 'resolve_live_continuation':
             return fn(*args, **kwargs)
+        if name == 'close_server_batch_audio':
+            return True
         if name == 'delete_empty':
             return fn(*args, **kwargs)
         raise AssertionError(name)
@@ -895,9 +898,12 @@ async def test_a_rollover_that_adopts_another_generation_keeps_its_bound_loser(m
     await controller.prepare()
     winner = controller.host.state.current_conversation_id
     refused = []
+    attempted = asyncio.Event()
 
-    def refuse(uid, cid, sid):
+    def refuse(uid, cid, sid, *, allow_empty_server_batch, creator_only):
+        assert allow_empty_server_batch and creator_only
         refused.append(cid)
+        attempted.set()
         return False
 
     refuse.__name__ = 'delete_empty'
@@ -907,6 +913,7 @@ async def test_a_rollover_that_adopts_another_generation_keeps_its_bound_loser(m
     monkeypatch.setattr(controller, '_continuation', AsyncMock(side_effect=[None, adopted]))
     monkeypatch.setattr(controller, '_resume_continuation', AsyncMock(return_value=True))
     await controller.create_new_in_progress_conversation(rollover=True)
+    await asyncio.wait_for(attempted.wait(), timeout=2)
     (loser,) = refused
     assert loser != winner
     assert harness.rows[loser]['status'] == 'in_progress'

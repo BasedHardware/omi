@@ -18,9 +18,10 @@ func replayOwner(t *testing.T, route, id string, raw []byte) (string, []byte, bo
 	uid := redistest.Unique(t, caseUID+"-")
 	// Chat IDs, signed continuations, sealed transcripts and the synthetic Firebase identity bind the recorded owner.
 	firebaseRead := strings.HasPrefix(route, "/v1/conversations/") && (strings.HasSuffix(route, "/analytics") || strings.HasSuffix(route, "/share-recipients"))
-	if strings.HasPrefix(id, "chat-data-") || firebaseRead || route == "/v2/chat/completions" || route == "/v2/realtime/usage" ||
-		route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
-		id == "owner-people-people-encrypted-assignment" {
+	if strings.HasPrefix(id, "app-notification-") || strings.HasPrefix(id, "chat-data-") || firebaseRead || route == "/v2/chat/completions" || route == "/v2/realtime/usage" ||
+		strings.HasPrefix(route, "/v1/entities/") && strings.HasSuffix(route, "/page") || route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
+		id == "owner-people-people-encrypted-assignment" || strings.HasPrefix(id, "speakers-settings-") ||
+		strings.HasPrefix(id, "speakers-matches-") || strings.HasPrefix(id, "speakers-picker-") || strings.Contains(id, "-job-sealed-") {
 		uid = caseUID
 	}
 	// Task receipt IDs are derived from the exact synthetic owner.
@@ -136,4 +137,28 @@ func checkReplayResponse(t *testing.T, got *httptest.ResponseRecorder, want *out
 	if body := normal(t, in.mask(responseBody(got))); !same(t, body, normal(t, want.Body)) {
 		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
 	}
+}
+
+func seedAppKeys(t *testing.T, rdb *redisx.Client, uid string, c parityCase) []string {
+	t.Helper()
+	ctx := t.Context()
+	var globalKeys []string
+	switch {
+	case strings.HasPrefix(c.ID, "app-summary-"):
+		globalKeys = []string{seedAppSummary(t, rdb, c)}
+	case strings.HasPrefix(c.ID, "app-removal-"):
+		globalKeys = reserveCatalogKeys(t, rdb)
+	case strings.HasPrefix(c.ID, "app-notification-") || strings.HasPrefix(c.ID, "app-tasks-"):
+		globalKeys = reserveAppKeys(t, rdb, []string{"apps:projection:v2:consumer"})
+	case strings.HasPrefix(c.ID, "app-reauthorize-"):
+		globalKeys = reserveAppKeys(t, rdb, []string{"mcp_oauth_state:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"})
+	}
+	for key, members := range c.Given.RedisSets {
+		if namesOwner(key, uid) && len(members) > 0 {
+			if _, setErr := rdb.Do(ctx, append([]string{"SADD", key}, members...)...); setErr != nil {
+				t.Fatal(setErr)
+			}
+		}
+	}
+	return globalKeys
 }

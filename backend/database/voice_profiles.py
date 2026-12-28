@@ -5,7 +5,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from google.cloud import firestore
 
-from utils.owner_voice_evidence import owner_base, pooled_model_version
+from utils.owner_voice_evidence import owner_base, pooled_model_version, retract_owner_contributions
 from utils.speaker_tag_prompts.keys import ignored_voice_key
 from utils.speakers.auto_enroll import MODEL as SPEAKER_EMBEDDING_MODEL
 
@@ -228,6 +228,26 @@ def add_owner_voice_confirmation(
         return len(confirmations)
 
     return run_transactional(client, pool_in)
+
+
+def retract_owner_samples(client, uid: str, sources: set[str], *, retain: bool) -> None:
+    """Rebuild the active voiceprint and move held confirmations with it in one write."""
+    ref = client.collection('users').document(uid)
+
+    @firestore.transactional
+    def retract(transaction):
+        data = ref.get(transaction=transaction).to_dict() or {}
+        taken = [e for e in data.get('owner_voice_confirmations') or [] if e.get('conversation_id') in sources]
+        ids = [sid for entry in taken for sid in entry.get('segment_ids') or []]
+        update = retract_owner_contributions(data, list(sources), ids, datetime.now(timezone.utc))
+        held = data.get('held_owner_voice_confirmations') or []
+        remaining = held + taken if retain else [e for e in held if e.get('conversation_id') not in sources]
+        if remaining != held:
+            update['held_owner_voice_confirmations'] = remaining
+        if update:
+            transaction.update(ref, update)
+
+    run_transactional(client, retract)
 
 
 IGNORED_VOICES_LIMIT = 200

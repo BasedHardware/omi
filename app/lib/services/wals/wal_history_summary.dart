@@ -11,7 +11,8 @@ import 'package:omi/services/wals/wal_derived_views.dart';
 
 /// Rows the single-file Offline Sync page lists as synced or failed (its derived views' rules).
 bool walListedSynced(Wal w) =>
-    w.status == WalStatus.synced || (w.status == WalStatus.uploaded && w.serverHeld && !w.isSyncing);
+    !w.isRingMarker &&
+    (w.status == WalStatus.synced || (w.status == WalStatus.uploaded && w.serverHeld && !w.isSyncing));
 bool walListedFailed(Wal w) =>
     w.status == WalStatus.corrupted ||
     w.status == WalStatus.outsideRecoveryWindow ||

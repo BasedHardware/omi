@@ -45,7 +45,6 @@ BATCH_FOLLOWUP_PUSH_FLAG_KEY = 'batch_followup_push'
 RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
 MANUAL_END_LANDING_WAKE_FLAG_KEY = 'manual_end_landing_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
-TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
 STAGE_QUEUES_FLAG_KEY = 'stage_queues'
 FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
@@ -254,12 +253,6 @@ EXPERIMENTS = {
         'The open conversation also carries v3_capture_device_id, as under end_button_by_device, so the app can '
         'show the merged live words under a conversation this phone feeds. Off, the endpoint refuses every '
         'connection.'
-    ),
-    TITLE_AT_END_FLAG_KEY: (
-        'An open conversation is not named before it ends: the live-title step (one model call once an open '
-        'conversation holds three minutes of speech) is skipped, nothing is claimed or written for it, and the '
-        'conversation gets its title from the outline when it ends. A title already published on an open row is '
-        'left as it is. Off, CONVERSATIONS_V3_LIVE_TITLE alone decides, as on main.'
     ),
     LIVE_WORDS_CASCADE_FLAG_KEY: (
         'Needs vendor_recognizer_on_opened_app, and end_open_conversation for parts 2 and 3 (the tail is kept '

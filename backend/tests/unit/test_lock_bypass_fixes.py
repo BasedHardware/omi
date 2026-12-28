@@ -1661,6 +1661,7 @@ class TestConversationListRedaction:
 
         with patch('routers.conversations.auth') as mock_auth:
             mock_auth.get_current_user_uid = MagicMock(return_value='test-uid')
+            mock_auth.get_current_user_uid_readonly = mock_auth.get_current_user_uid
 
             from routers.conversations import get_conversations
 
