@@ -16,16 +16,15 @@ conversation of their own.
   conversation that began later does not change this.
 - **Older phones** (`client_session_id` begins with `held-live-`) count offsets from the first unit of their group and may
   send the start of a later one. A line can be earlier than the request says, but not earlier than its units. It is
-  kept only if it touches nothing deleted at either time. If all lines are in doubt, or the units have no capture time,
-  the answer is 409 and the units stay held.
+  kept only if it touches nothing deleted at either time, and left out only if one deleted interval touches it at both.
+  If any line is in doubt, or a unit has no capture time, the answer is 409 and all units of the request stay held.
 - **The sound was erased since.** The purge keeps the recording's deleted intervals and writes a mark of its own,
-  `by_audio_purge`. The time of that mark is not the time of a delete, so the rules above still decide. The store refuses
-  every write for such a recording, so `batch_pipeline_recovery.release_held_units_of_erased_recording` releases the units
-  once their text is stored.
+  `by_audio_purge`, also on the recordings whose sound it erased with this one. The time of that mark is not the time of a
+  delete, so the rules above still decide.
 - **Nothing is left of the request.** 404, and the units become `conversation_deleted`
   (`batch_pipeline_recovery.retire_deleted_held_units`), also when the recording is gone and the owner's mark is later than
-  the beginning of every line. They leave the held list, so the phone does not send them again. A late copy of the request
-  gets 409 `unit_not_held`.
+  the beginning of every line. A mark without a date counts from the moment it was written. The units leave the held list,
+  so the phone does not send them again. A late copy of the request gets 409 `unit_not_held`.
 - **Not the owner's delete.** `recording_cuts.written_by_merge` tells the mark of a merge. An interval whose conversation
   a merge took in is not cut, and units of a recording that a merge took away stay held (409). A backfill donor is never
   deleted whole, because undo can restore it.
@@ -36,9 +35,10 @@ conversation of their own.
 
 The new conversation begins with its first line and ends with its last. Its title and overview quote only its own lines.
 It is locked when the recording is locked. Its id comes from the owner, the recording and the units, so a repeat finds
-it, also from another phone or after a reinstall. It is stored first and the units are released after, so a failure in
-between loses nothing and the repeat stores nothing twice. The create reads the
-marks again in its own transaction: a delete that lands meanwhile gives 409, and so does one that lands during a join.
+it, also from another phone or after a reinstall. The transaction that creates it also releases the units
+(`batch_pipeline_recovery.stage_held_release`), all or none: a failure leaves the units held and no conversation, and
+words are never stored while their units can still be sent again. It reads the marks again: a delete that lands
+meanwhile gives 409, and so does one that lands during a join. A unit that is no longer held gives 409 `unit_not_held`.
 
 The answer names the recording the phone asked for, not the new conversation, because released phones accept nothing
 else. The new conversation reaches them with the next list.

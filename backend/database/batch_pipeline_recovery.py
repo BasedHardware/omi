@@ -180,54 +180,72 @@ def retire_deleted_held_units(
     return _close_held_units(client, namespace, uid, segment_ids, deleted_head_update(now), {conversation_id})
 
 
-def release_held_units_of_erased_recording(
-    client: Any, namespace: str, uid: str, conversation_id: str, segment_ids: Iterable[str], update: dict
-) -> int:
-    """Close the held units whose text was stored in a conversation of its own, their recording being erased; return
-    how many. ``update`` is what the store writes for a living recording. For this one ``Store.run`` refuses any write.
+def stage_held_release(
+    transaction: Any,
+    client: Any,
+    namespace: str,
+    uid: str,
+    conversation_id: str,
+    segment_ids: Iterable[str],
+    update: dict,
+) -> list[tuple[str, str]]:
+    """Close the held units whose text this transaction stores in a conversation of its own; return their rows.
+
+    All or none: if one of them is no longer held, nothing is staged and the caller refuses the whole write. ``update``
+    is what the store writes for a joined recording. It refuses any write for one that is erased, so this runs beside it.
+    Nothing may be read after this in the transaction.
     """
-    return _close_held_units(client, namespace, uid, segment_ids, update, {conversation_id, None})
+    keys = set(segment_ids)
+    held, hold = _read_held_units(transaction, client, namespace, uid, keys, {conversation_id, None})
+    return _stage_closed(transaction, held, hold, update) if len(held) == len(keys) else []
 
 
 def _close_held_units(
     client: Any, namespace: str, uid: str, segment_ids: Iterable[str], update: dict, recordings: set[str | None]
 ) -> int:
     """Make held units terminal and lower their owner's count. ``recordings``: whose units, None for those of none."""
-    jobs = client.collection(f'{namespace}_jobs')
-    hold_ref = client.collection(f'{namespace}_allowance_holds').document(privacy_owner_key(uid))
-    touched: list[tuple[str, str]] = []
 
     @track_queue_transaction(firestore.transactional)
     def retire(transaction):
-        touched.clear()
         try:
             _assert_active_account(client.collection('account_deletions').document(uid).get(transaction=transaction))
         except BatchPrivacyBlocked:
-            return 0
-        held = []
-        for snapshot in client.get_all([jobs.document(key) for key in segment_ids], transaction=transaction):
-            job = snapshot.to_dict() or {}
-            if (
-                job.get('owner_id') == uid
-                and job.get('state') == 'allowance_held'
-                and not job.get('local_replay_conversation_id')
-                and _recording_of(job) in recordings
-            ):
-                held.append((snapshot.reference, job))
-        hold = hold_ref.get(transaction=transaction)
-        for reference, job in held:
-            flow.stage_job(transaction, job, {**job, **update})
-            transaction.update(reference, update)
-            touched.append(('jobs', reference.id))
-        if held and hold.exists:
-            left = max(0, int((hold.to_dict() or {}).get('held_count') or 0) - len(held))
-            transaction.update(hold_ref, {'held_count': left, 'active': left > 0})
-        return len(held)
+            return []
+        held, hold = _read_held_units(transaction, client, namespace, uid, segment_ids, recordings)
+        return _stage_closed(transaction, held, hold, update)
 
-    retired = retire(client.transaction())
-    if retired:
+    touched = retire(client.transaction())
+    if touched:
         mirror_refresh(namespace, touched)  # A2 shadow: no-op unless shadow mode
-    return retired
+    return len(touched)
+
+
+def _read_held_units(
+    transaction: Any, client: Any, namespace: str, uid: str, segment_ids: Iterable[str], recordings: set[str | None]
+) -> tuple[list[tuple[Any, dict]], Any]:
+    jobs = client.collection(f'{namespace}_jobs')
+    held = []
+    for snapshot in client.get_all([jobs.document(key) for key in segment_ids], transaction=transaction):
+        job = snapshot.to_dict() or {}
+        if (
+            job.get('owner_id') == uid
+            and job.get('state') == 'allowance_held'
+            and not job.get('local_replay_conversation_id')
+            and _recording_of(job) in recordings
+        ):
+            held.append((snapshot.reference, job))
+    holds = client.collection(f'{namespace}_allowance_holds')
+    return held, holds.document(privacy_owner_key(uid)).get(transaction=transaction)
+
+
+def _stage_closed(transaction: Any, held: list[tuple[Any, dict]], hold: Any, update: dict) -> list[tuple[str, str]]:
+    for reference, job in held:
+        flow.stage_job(transaction, job, {**job, **update})
+        transaction.update(reference, update)
+    if held and hold.exists:
+        left = max(0, int((hold.to_dict() or {}).get('held_count') or 0) - len(held))
+        transaction.update(hold.reference, {'held_count': left, 'active': left > 0})
+    return [('jobs', reference.id) for reference, _ in held]
 
 
 # The ONLY fields a fence-exempt privacy defer may write, one field per defer, no user data:

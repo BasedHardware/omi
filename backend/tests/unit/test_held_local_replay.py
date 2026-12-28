@@ -739,7 +739,8 @@ def test_only_a_target_its_owner_deleted_closes_its_held_units(monkeypatch, gone
     if gone == 'soft_deleted':
         conversations.seed('owner', 'target', {'deleted': True, 'status': 'completed'})
     if mark is not None:
-        store.client.rows['users', 'owner', 'deleted_conversations', 'target'] = mark
+        later = datetime(2027, 1, 1, tzinfo=timezone.utc)
+        store.client.rows['users', 'owner', 'deleted_conversations', 'target'] = {'deleted_at': later, **mark}
     invalidated: list[str] = []
     client = _make_client(
         monkeypatch,

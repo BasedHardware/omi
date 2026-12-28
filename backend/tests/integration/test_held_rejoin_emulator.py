@@ -1,6 +1,5 @@
 """Run only with a loopback Firestore emulator and synthetic held units."""
 
-import contextlib
 from datetime import datetime, timedelta, timezone
 import os
 from uuid import uuid4
@@ -408,27 +407,52 @@ def test_a_deleted_part_does_not_return_and_the_rest_is_not_lost(recording, expl
     assert _counted('part_left_out') == counted + 1
 
 
-def test_an_older_phone_does_not_return_a_deleted_part_by_its_other_clock(recording):
-    """It counts from the first unit of the group, here 20 seconds before the unit it sends as the start."""
-    send, target, job, _ = recording
+@pytest.mark.parametrize(
+    'deleted, lines, stored',
+    [
+        # Really 0-1, 2-6, 4-4.5 and 6-8 seconds into the unit: two of them were deleted.
+        ([(3, 5)], [(20, 21), (22, 26), (24, 24.5), (26, 28)], None),
+        # Speech begins 30 seconds into the unit. The second line may lie before the deleted part, in it or after it.
+        ([(100, 130)], [(30, 31), (135, 140), (200, 205)], None),
+        ([(100, 130)], [(30, 31), (125, 126), (200, 205)], None),
+        ([(100, 130)], [(30, 31), (165, 170)], ['30 to 31', '165 to 170']),
+        # Deleted wherever it was spoken within those 30 seconds.
+        ([(100, 170)], [(30, 31), (135, 140), (200, 205)], ['30 to 31', '200 to 205']),
+        # One of two deleted parts at either end, and nothing deleted between them.
+        ([(100, 106), (130, 140)], [(30, 31), (133, 134), (200, 205)], None),
+    ],
+)
+def test_an_older_phone_keeps_its_units_while_a_line_is_in_doubt(recording, deleted, lines, stored):
+    """It counts from the first unit of the group and may send the start of a later one, and nothing says which."""
+    send, target, job, hold = recording
     _delete(target, 'card')
-    target.update({'deleted_spans': [_span(3, 5)], 'claims': [OTHER]})
-    lines = [(20, 21), (22, 26), (24, 24.5), (26, 28)]  # Really 0-1, 2-6, 4-4.5 and 6-8 seconds into the unit.
-    answer = send(*lines, session='held-live-old')
-    # The first line goes too: nothing says how much earlier than the request says it really was.
-    assert answer.outcome == 'committed' and answer.segment_count == 1 and _lines(*_apart(target)) == ['26 to 28']
-    assert job.get().get('local_replay_conversation_id') == _apart(target)[0].id
-
-
-def test_an_older_phone_without_a_time_for_its_units_keeps_them(recording):
-    send, target, job, _ = recording
-    _delete(target, 'card')
-    target.update({'deleted_spans': [_span(3, 5)], 'claims': [OTHER]})
-    job.update({'capture_at': 0})
+    target.update({'deleted_spans': [_span(*part) for part in deleted], 'claims': [OTHER]})
+    if stored:
+        assert send(*lines, session='held-live-old').outcome == 'committed'
+        assert [_lines(new) for new in _apart(target)] == [stored] and hold.get().get('held_count') == 0
+        return
     with pytest.raises(replay.HeldUnitConflict, match='replay_not_persisted'):
-        send((20, 21), session='held-live-old')
-    assert job.get().get('state') == 'allowance_held' and not _apart(target)
-    assert send((20, 21)).outcome == 'committed'  # The same request on the clock it states.
+        send(*lines, session='held-live-old')
+    assert job.get().get('state') == 'allowance_held' and hold.get().get('held_count') == 1 and not _apart(target)
+
+
+@pytest.mark.parametrize('gone', [False, True])
+@pytest.mark.parametrize('session', ['session', 'held-live-old'])
+@pytest.mark.parametrize('clock', [{'capture_at': 0}, {'invalid_capture_at': 0}, {'invalid_capture_at': None}])
+def test_units_without_a_time_of_their_own_wait_when_something_was_deleted(recording, clock, session, gone):
+    """A release writes its own time over one that is not valid, and the line then looks newer than the delete."""
+    send, target, job, hold = recording
+    _delete(target, target.id if gone else 'card', at=-10 if gone else 60)
+    if gone:
+        target.delete()
+    else:
+        target.update({'deleted_spans': [_span(3, 5)], 'claims': [OTHER]})
+    row = job.get().to_dict()
+    job.parent.document('two').set({**row, 'segment_id': 'two', **clock})
+    hold.update({'held_count': 2})
+    with pytest.raises(replay.HeldUnitConflict, match='replay_not_persisted'):
+        send((20, 21), units=['one', 'two'], session=session)
+    assert job.get().get('state') == 'allowance_held' and hold.get().get('held_count') == 2 and not _apart(target)
 
 
 @pytest.mark.parametrize('session', ['session', 'held-live-old'])
@@ -527,18 +551,56 @@ def test_locked_speech_stays_locked_when_it_is_stored_apart(recording, monkeypat
     assert new.get().get('is_locked') is locked and _shown(new) == (402 if locked else ['8 to 9'])
 
 
-@pytest.mark.parametrize('released', [True, False])
-def test_the_same_units_from_another_phone_make_no_second_conversation(recording, monkeypatch, released):
+def test_the_same_units_from_another_phone_make_no_second_conversation(recording):
     send, target, job, hold = recording
     _delete(target, 'card', at=-10)
     target.update({'deleted_spans': [_span(-100, -95)]})
-    with monkeypatch.context() as broken:
-        if not released:
-            broken.setattr(replay, '_current_target', _raise(RuntimeError, after=1))
-        with contextlib.nullcontext() if released else pytest.raises(RuntimeError):
-            send((0, 1))
+    send((0, 1))
     answer = send((0, 1), session='after a reinstall')
-    assert answer.outcome == ('already_committed' if released else 'committed') and answer.conversation_id == target.id
+    assert answer.outcome == 'already_committed' and answer.conversation_id == target.id
+    assert [_lines(new) for new in _apart(target)] == [['0 to 1']] and hold.get().get('held_count') == 0
+
+
+@pytest.mark.parametrize('deleted', [False, True])
+def test_words_already_stored_are_not_stored_again_with_other_units(recording, deleted):
+    """Another phone groups the units in another way. The owner may have deleted the new conversation meanwhile."""
+    send, target, job, hold = recording
+    job.parent.document('two').set({**job.get().to_dict(), 'segment_id': 'two', 'capture_at': PIECE.timestamp() + 30})
+    hold.update({'held_count': 2})
+    _delete(target, 'card', at=-10)
+    target.update({'deleted_spans': [_span(-100, -95)]})
+    send((0, 1))
+    if deleted:
+        (new,) = _apart(target)
+        _delete(target, new.id)
+        new.delete()
+    with pytest.raises(replay.HeldUnitConflict, match='unit_not_held'):
+        send((0, 1), (30, 31), units=['one', 'two'], session='another')
+    assert send((0, 1), units=['two'], session='another', at=PIECE + timedelta(seconds=30)).outcome == 'committed'
+    stored = [['0 to 1'], ['0 to 1']][deleted:]
+    assert [_lines(new) for new in _apart(target)] == stored and hold.get().get('held_count') == 0
+
+
+def test_a_unit_the_server_took_meanwhile_leaves_nothing_stored(recording, monkeypatch):
+    send, target, job, hold = recording
+    two = job.parent.document('two')
+    two.set({**job.get().to_dict(), 'segment_id': 'two', 'capture_at': PIECE.timestamp() + 30})
+    hold.update({'held_count': 2})
+    _delete(target, 'card', at=-10)
+    target.update({'deleted_spans': [_span(-100, -95)]})
+    original = replay._new_conversation
+
+    def taken(*args, **kwargs):
+        two.update({'state': 'ready'})
+        hold.update({'held_count': 1})
+        return original(*args, **kwargs)
+
+    with monkeypatch.context() as once:
+        once.setattr(replay, '_new_conversation', taken)
+        with pytest.raises(replay.HeldUnitConflict, match='unit_not_held'):
+            send((0, 1), (30, 31), units=['one', 'two'])
+    assert not _apart(target) and job.get().get('state') == 'allowance_held' and hold.get().get('held_count') == 1
+    assert send((0, 1)).outcome == 'committed'
     assert [_lines(new) for new in _apart(target)] == [['0 to 1']] and hold.get().get('held_count') == 0
 
 
@@ -553,23 +615,13 @@ def test_other_units_of_the_same_session_are_not_taken_for_stored(recording):
     assert [_lines(new) for new in _apart(target)] == [['0 to 1'], ['2 to 3']] and hold.get().get('held_count') == 0
 
 
-@pytest.mark.parametrize('how', ['joined into another', 'row gone', 'marked', 'the new conversation'])
-def test_a_merge_that_took_the_row_away_does_not_close_the_units(recording, monkeypatch, how):
+@pytest.mark.parametrize('how', ['joined into another', 'row gone', 'marked'])
+def test_a_merge_that_took_the_row_away_does_not_close_the_units(recording, how):
     """Nobody deleted these words. The units stay held, and the phone may ask again."""
     send, target, job, hold = recording
     if how == 'joined into another':
         target.update({'deleted': True, 'sync_merged_into': 'survivor'})
         target.parent.document('survivor').set({'id': 'survivor', 'status': 'completed'})
-    elif how == 'the new conversation':
-        _delete(target, 'card', at=-10)
-        target.update({'deleted_spans': [_span(-100, -95)]})
-        with monkeypatch.context() as broken:
-            broken.setattr(replay, '_current_target', _raise(RuntimeError, after=1))
-            with pytest.raises(RuntimeError):
-                send((0, 1))
-        (new,) = _apart(target)
-        _merge_away(target, new.id)
-        new.delete()
     else:
         if how == 'marked':
             _merge_away(target, target.id)
@@ -883,24 +935,23 @@ def test_an_older_phone_after_the_delete_of_the_whole_recording(deleted_whole):
     with pytest.raises(replay.HeldUnitConflict, match='replay_not_persisted'):
         send((5, 6), (40, 41), session='held-live-old')  # The second line can be from before that mark as well.
     marks.document(target.id).set(mark)
+    with pytest.raises(replay.HeldUnitConflict, match='replay_not_persisted'):
+        send((5, 6), (30, 31), session='held-live-old')  # The first line is still in doubt, and would be lost.
+    job.update({'capture_at': PIECE.timestamp() - 5})
     assert send((5, 6), (30, 31), session='held-live-old').outcome == 'committed'
-    assert [_lines(new) for new in _apart(target)] == [['30 to 31']]
+    assert [_lines(new) for new in _apart(target)] == [['5 to 6', '30 to 31']]
 
 
-@pytest.mark.parametrize('step', ['while it is stored', 'while the units are released'])
-def test_an_erasure_in_the_middle_loses_nothing(deleted_whole, monkeypatch, step):
+def test_an_erasure_in_the_middle_loses_nothing(deleted_whole, monkeypatch):
     send, target, job, hold = deleted_whole
-    name = '_new_conversation' if step == 'while it is stored' else '_current_target'
-    original, calls = getattr(replay, name), []
+    original = replay._new_conversation
 
     def meanwhile(*args, **kwargs):
-        calls.append(1)
-        if len(calls) == (1 if step == 'while it is stored' else 2):
-            _purge(target)
+        _purge(target)
         return original(*args, **kwargs)
 
     with monkeypatch.context() as once:
-        once.setattr(replay, name, meanwhile)
+        once.setattr(replay, '_new_conversation', meanwhile)
         try:
             send((0, 1))
         except replay.HeldUnitConflict as error:
@@ -966,10 +1017,13 @@ def test_lines_on_both_sides_of_the_delete_of_a_recording_that_is_gone_wait(reco
     assert job.get().get('state') == 'allowance_held'
 
 
-@pytest.mark.parametrize('at, closed', [(-10, False), (0, False), (0.001, True), (60, True)])
+@pytest.mark.parametrize('at, closed', [(-10, False), (0, False), (0.001, True), (60, True), (None, True)])
 def test_a_recording_that_is_gone_closes_only_what_began_before_its_delete(recording, at, closed):
     send, target, job, hold = recording
-    _delete(target, target.id, at=at)
+    _delete(target, target.id, at=at or 0)
+    if at is None:  # An old mark does not say when. It was written now, long after the speech.
+        marks = target.parent.parent.collection('deleted_conversations')
+        marks.document(target.id).update({'deleted_at': firestore.DELETE_FIELD})
     target.delete()
     refused = _counted('refused')
     with pytest.raises(replay.HeldUnitNotFound if closed else replay.HeldUnitConflict):
@@ -978,9 +1032,7 @@ def test_a_recording_that_is_gone_closes_only_what_began_before_its_delete(recor
     assert hold.get().get('held_count') == (0 if closed else 1) and _counted('refused') == refused + closed
 
 
-@pytest.mark.parametrize(
-    'when', ['before', 'only its mark is left', 'while it is stored', 'while the units are released']
-)
+@pytest.mark.parametrize('when', ['before', 'only its mark is left', 'while it is stored'])
 def test_units_of_a_recording_its_owner_deleted_later_are_closed(recording, monkeypatch, when):
     send, target, job, hold = recording
     _delete(target, 'card', at=-10)
@@ -997,19 +1049,13 @@ def test_units_of_a_recording_its_owner_deleted_later_are_closed(recording, monk
         target.update({'deleted_spans': [], 'v3_audio_purge_pending': False})
         _delete(target, target.id)
     else:
-        owner = replay if when == 'while it is stored' else replay.conversation_lifecycle
-        step = '_new_conversation' if when == 'while it is stored' else 'create_completed_conversation'
-        original = getattr(owner, step)
+        original = replay._new_conversation
 
         def meanwhile(*args, **kwargs):
-            if when == 'while it is stored':
-                erase()
-            result = original(*args, **kwargs)
-            if when != 'while it is stored':
-                erase()
-            return result
+            erase()
+            return original(*args, **kwargs)
 
-        monkeypatch.setattr(owner, step, meanwhile)
+        monkeypatch.setattr(replay, '_new_conversation', meanwhile)
     with pytest.raises(replay.HeldUnitNotFound, match='target_conversation_not_found'):
         send((0, 1))
     assert (
@@ -1017,8 +1063,7 @@ def test_units_of_a_recording_its_owner_deleted_later_are_closed(recording, monk
         and job.get().get('privacy_blocked_reason') == 'conversation_deleted'
     )
     assert hold.get().get('held_count') == 0 and _counted('refused') == refused + 1
-    # Speech from after the delete that reached its own conversation in time stays there.
-    assert [_lines(new) for new in _apart(target)] == ([['0 to 1']] if when == 'while the units are released' else [])
+    assert not _apart(target)
 
 
 @pytest.mark.parametrize('first', ['the conversation', 'the units', 'refused'])
@@ -1032,14 +1077,14 @@ def test_new_speech_is_not_lost_when_a_step_fails_at_first(recording, monkeypatc
 
     with monkeypatch.context() as broken:
         if first == 'the units':
-            broken.setattr(replay, '_current_target', _raise(Broken, after=1))
+            broken.setattr(replay, 'stage_held_release', _raise(Broken))
         else:
             create = _raise(Broken) if first == 'the conversation' else lambda *_, **__: False
             broken.setattr(conversations, 'create_conversation_if_absent_with_lifecycle', create)
         with pytest.raises(replay.HeldUnitConflict if first == 'refused' else Broken):
             send((0, 1))
     assert job.get().get('state') == 'allowance_held' and hold.get().get('held_count') == 1
-    assert len(_apart(target)) == (first == 'the units')
+    assert not _apart(target)
     for outcome in ('committed', 'already_committed', 'already_committed'):
         answer = send((0, 1))
         assert answer.outcome == outcome and answer.conversation_id == target.id
@@ -1047,14 +1092,9 @@ def test_new_speech_is_not_lost_when_a_step_fails_at_first(recording, monkeypatc
     assert job.get().get('state') == 'privacy_blocked' and hold.get().get('held_count') == 0
 
 
-def _raise(error, after=0):
-    calls, original = [], replay._current_target
-
-    def step(*args, **kwargs):
-        calls.append(args)
-        if len(calls) > after:
-            raise error
-        return original(*args, **kwargs)
+def _raise(error):
+    def step(*_, **__):
+        raise error
 
     return step
 
@@ -1089,25 +1129,18 @@ def test_a_receipt_of_a_conversation_that_is_not_ours_is_no_answer(recording, re
         send((0, 1))
 
 
-@pytest.mark.parametrize('released', [True, False])
-def test_a_new_conversation_its_owner_deleted_does_not_come_back(recording, monkeypatch, released):
+def test_a_new_conversation_its_owner_deleted_does_not_come_back(recording):
     send, target, job, hold = recording
     _delete(target, 'card', at=-10)
     target.update({'deleted_spans': [_span(-100, -95)]})
-    with monkeypatch.context() as broken:
-        if not released:
-            broken.setattr(replay, '_current_target', _raise(RuntimeError, after=1))
-            with pytest.raises(RuntimeError):
-                send((0, 1))
-        else:
-            send((0, 1))
+    send((0, 1))
     (new,) = _apart(target)
     _delete(target, new.id)
     new.delete()
     with pytest.raises(replay.HeldUnitNotFound):
         send((0, 1))
     assert not _apart(target) and hold.get().get('held_count') == 0
-    assert job.get().get('privacy_blocked_reason') == ('owner_cancelled' if released else 'conversation_deleted')
+    assert job.get().get('privacy_blocked_reason') == 'owner_cancelled'
 
 
 @pytest.mark.parametrize(
@@ -1137,35 +1170,55 @@ def test_only_held_units_of_that_recording_are_closed(recording, other):
     assert retire_deleted_held_units(*args) == 0 and hold.get().get('held_count') == 1
 
 
-def test_an_erased_recording_releases_its_units_and_those_of_none(recording):
-    from database.batch_pipeline_recovery import release_held_units_of_erased_recording
+def test_units_are_released_all_together_or_not_at_all(recording):
+    from database.batch_pipeline_recovery import stage_held_release
 
     _, target, job, hold = recording
     row = job.get().to_dict()
     job.parent.document('none').set({**row, 'segment_id': 'none', 'projection_binding': None, 'conversation_id': 'own'})
     job.parent.document('other').set({**row, 'segment_id': 'other', 'conversation_id': 'another recording'})
     hold.update({'held_count': 3})
-    args = get_firestore_client(), job.parent.id[: -len('_jobs')], target.parent.parent.id, target.id
+    client = get_firestore_client()
+    args = client, job.parent.id[: -len('_jobs')], target.parent.parent.id, target.id
     update = {'state': 'privacy_blocked', 'local_replay_conversation_id': 'new'}
-    assert release_held_units_of_erased_recording(*args, ['one', 'none', 'other'], update) == 2
-    states = {name: job.parent.document(name).get().get('state') for name in ('one', 'none', 'other')}
-    assert states == {'one': 'privacy_blocked', 'none': 'privacy_blocked', 'other': 'allowance_held'}
+
+    def release(names):
+        return firestore.transactional(lambda tx: stage_held_release(tx, *args, names, update))(client.transaction())
+
+    def states():
+        return {name: job.parent.document(name).get().get('state') for name in ('one', 'none', 'other')}
+
+    for names in (['one', 'none', 'other'], ['one', 'missing']):
+        assert release(names) == []
+        assert set(states().values()) == {'allowance_held'} and hold.get().get('held_count') == 3
+    assert sorted(release(['one', 'none', 'one'])) == [('jobs', 'none'), ('jobs', 'one')]
+    assert states() == {'one': 'privacy_blocked', 'none': 'privacy_blocked', 'other': 'allowance_held'}
     assert job.get().get('local_replay_conversation_id') == 'new' and hold.get().get('held_count') == 1
+
+
+def test_the_released_units_reach_the_mirror(recording, monkeypatch):
+    send, target, *_ = recording
+    _delete(target, 'card', at=-10)
+    target.update({'deleted_spans': [_span(-100, -95)]})
+    seen = []
+    monkeypatch.setattr(replay, 'mirror_refresh', lambda namespace, rows: seen.append((namespace, list(rows))))
+    send((0, 1))
+    assert seen == [('batch_pipeline_test_' + target.parent.parent.id, [('jobs', 'one')])]
 
 
 def test_a_unit_of_an_erased_recording_that_was_taken_meanwhile_is_a_conflict(deleted_whole, monkeypatch):
     send, target, job, _ = deleted_whole
     _purge(target)
-    release = replay.release_held_units_of_erased_recording
+    original = replay._new_conversation
 
-    def late(*args):
+    def late(*args, **kwargs):
         job.update({'state': 'committed'})
-        return release(*args)
+        return original(*args, **kwargs)
 
-    monkeypatch.setattr(replay, 'release_held_units_of_erased_recording', late)
+    monkeypatch.setattr(replay, '_new_conversation', late)
     with pytest.raises(replay.HeldUnitConflict, match='unit_not_held'):
         send((0, 1))
-    assert job.get().get('state') == 'committed'
+    assert job.get().get('state') == 'committed' and not _apart(target)
 
 
 def test_an_account_that_is_being_erased_keeps_its_units(recording):

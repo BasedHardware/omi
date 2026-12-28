@@ -555,7 +555,9 @@ def test_purge_hides_a_retained_donor_with_its_tombstone(strict):
     }
     strict.rows[donor] = {'sync_merged_into': 'r', 'v3_audio_erased': True}
     assert store.claim_audio_purge('synthetic', 'r', firestore_client=strict)
-    assert ('users', 'synthetic', 'deleted_conversations', 'donor') in strict.rows
+    # Both marks say that no owner deleted these words.
+    for cid in ('r', 'donor'):
+        assert strict.rows['users', 'synthetic', 'deleted_conversations', cid]['by_audio_purge'] is True
     assert strict.rows[donor]['deleted'] is True
 
 
