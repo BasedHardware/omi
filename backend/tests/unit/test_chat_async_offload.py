@@ -38,12 +38,18 @@ os.environ.setdefault('TYPESENSE_PROTOCOL', 'http')
 import utils.retrieval.graph as graph  # noqa: E402
 import utils.retrieval.agentic as agentic  # noqa: E402
 import utils.other.chat_file as chat_file  # noqa: E402
+from models.chat import Message  # noqa: E402
 from models.users import (  # noqa: E402
     LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
     LOCATION_CONTEXT_PURPOSE,
     LocationContextConsent,
     LocationContextConsentStatus,
 )
+
+
+def _message(text, sender='human', files_id=()):
+    created_at = datetime.now(timezone.utc)
+    return Message(id=text, text=text, created_at=created_at, sender=sender, type='text', files_id=list(files_id))
 
 
 async def _collect_agentic_chunks(producer, callback_data=None):
@@ -225,10 +231,7 @@ async def test_text_followup_with_old_session_attachment_keeps_agentic_history_a
 
 
 def test_agentic_history_marks_only_the_turn_that_carried_files():
-    messages = [
-        SimpleNamespace(sender='human', text='Look at this', files_id=['old-image']),
-        SimpleNamespace(sender='human', text='Where did you save this?', files_id=[]),
-    ]
+    messages = [_message('Look at this', files_id=['old-image']), _message('Where did you save this?')]
     history = agentic._messages_to_anthropic(messages)
     assert 'old-image' in history[0]['content']
     assert history[1]['content'] == 'Where did you save this?'
@@ -275,9 +278,9 @@ def test_continuation_contract_is_limited_to_unambiguous_followups_after_an_answ
 
 async def test_bare_continue_reaches_chat_agent_with_resume_contract():
     messages = [
-        SimpleNamespace(sender='human', text='Write a detailed report in several parts.', files_id=[]),
-        SimpleNamespace(sender='ai', text='Part one ends here.', files_id=[]),
-        SimpleNamespace(sender='human', text='Continue', files_id=[]),
+        _message('Write a detailed report in several parts.'),
+        _message('Part one ends here.', sender='ai'),
+        _message('Continue'),
     ]
     received = {}
 

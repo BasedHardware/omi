@@ -13675,13 +13675,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get connectChatGptTitle => 'اتصال ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Omi را در ChatGPT باز می‌کنیم';
-
-  @override
   String get connectChatGptStepApprove => 'روی «اتصال» بزنید، سپس وارد Omi شوید';
 
   @override
-  String get connectChatGptStepReturn => 'به Omi برگردید';
+  String get connectChatGptStepSend => 'پیامی را که برایتان نوشته‌ایم بفرستید';
 
   @override
   String get openChatGpt => 'باز کردن ChatGPT';
@@ -13730,11 +13727,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get copyPrompt => 'کپی پرامپت';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name وصل است';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'کلید $name لغو شود؟';
   }
@@ -13749,11 +13741,6 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'به دسترسی بیشتری نیاز دارد. برای رفع مشکل دوباره متصل شوید.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name هنوز وصل نشده است';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'هنوز خلاصه نشده است';
@@ -16272,9 +16259,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pairingHelpOtherDevices => 'از دستگاه دیگری استفاده می‌کنید؟ همهٔ دستگاه‌های پشتیبانی‌شده را ببینید';
 
   @override
-  String get connectAgentChatApps => 'برنامه‌های چت';
-
-  @override
   String get connectClaudeTitle => 'اتصال به Claude';
 
   @override
@@ -16285,6 +16269,30 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'روی «افزودن» و سپس «اتصال» بزنید و وارد Omi شوید';
+
+  @override
+  String get connectClaudeStepRoutine => 'نامش را Omi بگذارید و آنچه را کپی کرده‌ایم بچسبانید';
+
+  @override
+  String get connectClaudeStepApi => 'روی API و سپس «ایجاد» بزنید';
+
+  @override
+  String get connectClaudeStepToken => 'توکن را کپی کنید، برگردید و بچسبانید';
+
+  @override
+  String get connectClaudePasteEmpty => 'چیزی برای چسباندن نیست. ابتدا آن را در Claude کپی کنید.';
+
+  @override
+  String get connectClaudeTokenMissing => 'این توکن نیست. آن را در Claude کپی کنید و اینجا بچسبانید.';
+
+  @override
+  String get connectClaudeRejected => 'Claude این توکن را نپذیرفت. یک توکن جدید در Claude بسازید و بچسبانید.';
+
+  @override
+  String get connectClaudeStepLink => 'روی «انجام شد» بزنید، پیوند API را کپی کنید، برگردید و بچسبانید';
+
+  @override
+  String get connectClaudeLinkMissing => 'این پیوند API نیست. آن را در Claude کپی کنید و اینجا بچسبانید.';
 
   @override
   String get connectClaudeOpen => 'کپی پیوند و باز کردن Claude';
@@ -16761,9 +16769,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get connectAgentKeyWhat => 'کلید';
 
   @override
-  String get connectAgentYourAgents => 'ایجنت‌های دیگر';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'اتصال $name قطع شود؟';
   }
@@ -16791,6 +16796,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'سایر';
+
+  @override
+  String get moreAgents => 'ایجنت‌های بیشتر';
+
+  @override
+  String get moreApps => 'اپلیکیشن‌های بیشتر';
 
   @override
   String get connectAgentAgents => 'ایجنت‌ها';
@@ -17955,18 +17966,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'کپی پرامپت راه‌اندازی صدا';
 
   @override
-  String get leadAgentStatusListening => 'اصلی · در حال گوش دادن';
-
-  @override
-  String get leadAgentStatusWebhook => 'اصلی · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'اصلی · در صف آفلاین';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'صدا آماده است';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'ارسال‌شده به $name';
   }
@@ -18350,29 +18349,15 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pendantButtonTitle => 'دکمه آویز';
 
   @override
-  String get pendantButtonOmi => 'Omi (پیش‌فرض)';
-
-  @override
   String get pendantButtonOmiDetail => 'به دکمه آویز شما پاسخ می‌دهد';
 
   @override
-  String get pendantButtonLiveWebhook => 'زنده · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'زنده · در حال گوش دادن';
-
-  @override
-  String get pendantButtonQueuing => 'آماده · در صف آفلاین';
+  String pendantButtonPressOnce(String name) {
+    return 'برای صحبت با $name یک بار فشار دهید';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'نیاز به راه‌اندازی صدا دارد';
-
-  @override
-  String get pendantButtonSetUpAgent => 'راه‌اندازی یک ایجنت برای صدا…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'برای اتصال آن یا کپی پرامپت راه‌اندازی صدایش، روی یکی از ایجنت‌ها در این فهرست ضربه بزنید.';
 
   @override
   String get pendantButtonSendTest => 'ارسال تست';

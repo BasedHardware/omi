@@ -246,8 +246,9 @@ gist. It also carries the source speech revisions and landing times in recording
 One attempt per input, refunded only for a missing gateway lane. A crash after the claim
 waits for new words. A crash before the task exists is repaired by the builder's own redelivery:
 it plans the same open row and submits the same task name. If words landed that the card does not
-show yet, the task drops its wake, and the builder pass those words are owed plans the next one. Another 20 words trigger a rewrite. Shorter additions renew coverage
-after quiet without moving the paid word count.
+show yet, the task drops its wake, and the builder pass those words are owed plans the next one. A rewrite needs half as many
+words again as the last saved name read, and at least 20. Smaller additions renew coverage after quiet without
+moving that word count. A failed or refused call does not move it either, and waits for new words.
 
 `GET /v1/conversations/live` and `GET /v1/conversations/live/preview` expose the open title
 and project the current gist into `structured.overview` only for matching revisions.

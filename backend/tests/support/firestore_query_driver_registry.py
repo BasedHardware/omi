@@ -383,8 +383,8 @@ BODY_DIGEST = {
     # Reviewed 2026-11-15: bounded reconcile-page operator CLI, not a serving caller.
     'database.jobstore.reconcile._primary_keys': '47158c3d453cda1ca78ea73d191f342a72e677bb2012ac67ee0c172f4e673cc8',
     'database.jobstore.reconcile.process_page': '0a7c1c343f8a0397e152558629477f9d0127e9e10a73fa829c7863d7209a0eea',
-    'database.pinecone_partition_state._uncertain_mutations_allow_account_purge': '190362434ac85bbaadef2007c13692aaece20a2070acd1ec6e75ecc81e7382eb',
-    'database.pinecone_partition_state.uncertain_mutations_allow_account_purge': 'c37ffc7ae1271725c605d026e965aea4034837e6d12a67e978d03a02a62bc9a0',
+    'database.pinecone_partition_state._outstanding_mutations_allow_account_purge': '2a17f53589d700ef0a2c3cbe98728d6eba906673993bc90c74c75fbc39c218f0',
+    'database.pinecone_partition_state.outstanding_mutations_allow_account_purge': '9ba0665ebefe82a16aea9d03826c54d7791198ef7fc5ec037b714c0e51459b09',
 }
 
 # Retained application entry-point recipes. Their query bodies now belong to
@@ -1547,6 +1547,17 @@ _add(
         neutrals={'window': (timedelta(hours=1), 'shifts the created_at bound only; not shape-affecting')},
     )
 )
+_add(
+    DriverEntry(
+        'database.voice_inbox.list_recent_chat',
+        base={'uid': UID, 'until': T0},
+        neutrals={
+            'window': (timedelta(minutes=15), 'shifts the created_at bound only; not shape-affecting'),
+            'limit': _LIMIT,
+        },
+    )
+)
+_add(DriverEntry('database.lead_agent.find_listening_key', base={'uid': UID}))
 _add(DriverEntry('database.button_agents._rows', base={'uid': UID, 'firestore_client': None}))
 _add(DriverEntry('database.button_agents.list_receivers', base={'uid': UID}))
 _add(DriverEntry('database.button_agents.find_receiver', base={'uid': UID, 'agent': 'chatgpt'}))
@@ -4567,7 +4578,7 @@ _add(
         neutrals={'limit': (2, 'uncertain_count + 1 overflow bound; not filter-affecting')},
     )
 )
-for _name in ('_uncertain_mutations_allow_account_purge', 'uncertain_mutations_allow_account_purge'):
+for _name in ('_outstanding_mutations_allow_account_purge', 'outstanding_mutations_allow_account_purge'):
     _add(
         CoveredByEntry(
             f'database.pinecone_partition_state.{_name}',

@@ -36,6 +36,7 @@ abstract final class NewOwnerCloseOffer {
   }) async {
     if (!context.mounted) return null;
     final usage = context.read<UsageProvider>();
+    if (usage.codePending) return null;
     if (offer == null && !usage.mayOfferNewOwnerPrice) return null;
     NewOwnerOffer? known = offer ?? usage.newOwnerOffer;
     if (known == null) {
