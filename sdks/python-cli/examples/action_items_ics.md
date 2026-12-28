@@ -85,7 +85,8 @@ python action_items_to_ics.py action_items.json --calendar-name "Work Sprints" -
 
 ## Calendar Output Preview
 
-Here is an example of the generated iCalendar format:
+Here is the output of the converter for the sample items `act_01_done` and `act_02_open`
+(`DTSTAMP` is the time of the run):
 
 ```text
 BEGIN:VCALENDAR
@@ -95,12 +96,25 @@ CALSCALE:GREGORIAN
 METHOD:PUBLISH
 X-WR-CALNAME:Omi Action Items
 BEGIN:VEVENT
+UID:omi-action-act_01_done@omi-cli
+DTSTAMP:20261002T070000Z
+DTSTART:20260930T170000Z
+DTEND:20260930T173000Z
+SUMMARY:[Completed] Submit quarterly budget report\; review numbers\, & che
+ ck totals
+DESCRIPTION:Omi action item: act_01_done\nConversation: conv_991\nStatus: C
+ ompleted
+STATUS:CONFIRMED
+CATEGORIES:Omi
+CREATED:20260925T090000Z
+END:VEVENT
+BEGIN:VEVENT
 UID:omi-action-act_02_open@omi-cli
 DTSTAMP:20261002T070000Z
 DTSTART:20261001T100000Z
 DTEND:20261001T103000Z
-SUMMARY:Fix memory leak in background worker
-DESCRIPTION:Omi action item: act_02_open\nConversation: conv_991
+SUMMARY:Fix memory leak in background worker\nCheck logs first
+DESCRIPTION:Omi action item: act_02_open\nStatus: Needs Action
 STATUS:CONFIRMED
 CATEGORIES:Omi
 CREATED:20260928T090000Z
@@ -124,8 +138,9 @@ END:VCALENDAR
 1. In Outlook, navigate to **File > Open & Export > Open Calendar (.ics)**.
 2. In Thunderbird, select **Events and Tasks > Import...** and pick the `.ics` file.
 
-Because UIDs are deterministically derived from action item IDs, re-importing updated exports updates existing
-entries rather than creating duplicates.
+UIDs for action items that have an `id` are derived from that ID, so re-importing updated exports updates
+existing entries rather than creating duplicates in calendars that honour UIDs. Items without an `id` get a
+fresh random `auto_<uuid>` UID on every run, so those events are duplicated when you re-import.
 
 ---
 

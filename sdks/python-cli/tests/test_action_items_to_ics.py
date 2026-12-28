@@ -9,6 +9,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 RECIPE_PATH = Path(__file__).resolve().parent.parent / "examples" / "action_items_to_ics.py"
@@ -209,18 +210,71 @@ class TestActionItemsToICS(unittest.TestCase):
         dest = self.tmp / "err.ics"
         src.write_text(json.dumps(self.sample_items), encoding="utf-8")
 
-        real_open = Path.open
+        real_fdopen = os.fdopen
 
-        def failing_open(self_path, *args, **kwargs):
-            handle = real_open(self_path, *args, **kwargs)
-            mode = kwargs.get("mode", args[0] if args else "r")
-            if "xb" in mode and str(self_path) == str(dest):
-                handle.write = unittest.mock.Mock(side_effect=OSError("Disk full"))
+        def failing_fdopen(fd, *args, **kwargs):
+            handle = real_fdopen(fd, *args, **kwargs)
+            handle.write = unittest.mock.Mock(side_effect=OSError("Disk full"))
             return handle
 
-        with patch.object(Path, "open", autospec=True, side_effect=failing_open):
-            with self.assertRaises(OSError):
+        with patch.object(ai2ics.os, "fdopen", side_effect=failing_fdopen):
+            with self.assertRaises(OSError) as ctx:
                 ai2ics.convert([str(src)], destination=str(dest), overwrite=False)
+        self.assertEqual(str(ctx.exception), "Disk full")
+        self.assertFalse(dest.exists())
+
+    def test_exclusive_create_is_owner_only_and_refuses_existing(self):
+        src = self.tmp / "input_owner.json"
+        dest = self.tmp / "owner.ics"
+        src.write_text(json.dumps(self.sample_items), encoding="utf-8")
+
+        real_open = os.open
+        seen_modes = []
+
+        def recording_open(path, flags, mode=0o777, *args, **kwargs):
+            if str(path) == str(dest):
+                seen_modes.append(mode)
+                self.assertTrue(flags & os.O_EXCL)
+                self.assertTrue(flags & os.O_CREAT)
+            return real_open(path, flags, mode, *args, **kwargs)
+
+        with patch.object(ai2ics.os, "open", side_effect=recording_open):
+            ai2ics.convert([str(src)], destination=str(dest), overwrite=False)
+        self.assertEqual(seen_modes, [0o600])
+        if os.name != "nt":
+            self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+
+        with self.assertRaises(FileExistsError):
+            ai2ics.convert([str(src)], destination=str(dest), overwrite=False)
+
+    def test_exclusive_create_failure_closes_handle_before_unlink(self):
+        src = self.tmp / "input_close.json"
+        dest = self.tmp / "close.ics"
+        src.write_text(json.dumps(self.sample_items), encoding="utf-8")
+
+        real_fdopen = os.fdopen
+        handles = []
+
+        def failing_fdopen(fd, *args, **kwargs):
+            handle = real_fdopen(fd, *args, **kwargs)
+            handles.append(handle)
+            handle.write = unittest.mock.Mock(side_effect=PermissionError("write denied"))
+            return handle
+
+        real_unlink = Path.unlink
+        closed_at_unlink = []
+
+        def checking_unlink(self_path, *args, **kwargs):
+            if str(self_path) == str(dest):
+                closed_at_unlink.append(all(h.closed for h in handles))
+            return real_unlink(self_path, *args, **kwargs)
+
+        with patch.object(ai2ics.os, "fdopen", side_effect=failing_fdopen):
+            with patch.object(Path, "unlink", autospec=True, side_effect=checking_unlink):
+                with self.assertRaises(PermissionError) as ctx:
+                    ai2ics.convert([str(src)], destination=str(dest), overwrite=False)
+        self.assertEqual(str(ctx.exception), "write denied")
+        self.assertEqual(closed_at_unlink, [True])
         self.assertFalse(dest.exists())
 
     def test_main_cli_execution(self):

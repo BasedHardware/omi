@@ -269,16 +269,21 @@ def convert(
 
     if not overwrite:
         try:
-            output = output_path.open("xb")
+            # Create the file owner-only up front so no later chmod can fail while it is open.
+            fd = os.open(output_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
             raise FileExistsError(
                 f"Refusing to overwrite existing {output_path} (use --overwrite to replace)"
             ) from None
+        output = None
         try:
-            os.chmod(output_path, 0o600)
+            output = os.fdopen(fd, "wb")
             with output:
                 output.write(payload)
         except OSError:
+            if output is None:
+                os.close(fd)
+            # The handle is closed here, so the unlink also works on Windows.
             output_path.unlink(missing_ok=True)
             raise
     else:
