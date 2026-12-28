@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/hex"
+	"encoding/json"
+	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"testing"
@@ -65,5 +68,58 @@ func TestNativePublicationIntoParts(t *testing.T) {
 	}
 	if _, ok := b.children(t, row)[transcriptparts.MarkerID]; !ok {
 		t.Fatal("no retirement marker for the replaced part")
+	}
+}
+
+// The native replacement also starts parts, so it must refuse the same rows as a session does.
+func TestAudioCleanupKeepsANativeRecordingOutOfParts(t *testing.T) {
+	lines := make([]any, 620)
+	rng := rand.New(rand.NewPCG(7, 9))
+	for i := range lines {
+		text := make([]byte, 500)
+		for j := range text {
+			text[j] = byte(rng.UintN(256))
+		}
+		at := 10 + float64(i)/100
+		lines[i] = map[string]any{"id": strconv.Itoa(i), "start": at, "end": at + .005, "text": hex.EncodeToString(text), "speaker": "SPEAKER_00", "speaker_id": int64(0)}
+	}
+	raw, err := json.Marshal(lines)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mark := range []string{"", "v3_audio_purge_pending", "v3_audio_erased"} {
+		t.Run("mark "+mark, func(t *testing.T) {
+			f := openRecordFixture(t, nil)
+			ctx := t.Context()
+			f.runtime.records.writer.PartsEnabled = func(string) bool { return true }
+			if code := f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}); code != http.StatusOK {
+				t.Fatalf("native admission = %d", code)
+			}
+			f.settle()
+			stored := f.recording()
+			stored["data_protection_level"], stored["transcript_segments_compressed"] = "enhanced", true
+			var err error
+			if stored["transcript_segments"], err = f.codec.ProtectJSON(f.uid, raw, true); err != nil {
+				t.Fatal(err)
+			}
+			if mark != "" {
+				stored[mark] = true
+			}
+			if _, err := f.db.Raw.Doc("users/"+f.uid+"/conversations/recording").Set(ctx, stored); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 { // The first pass binds the session.
+				if err := f.runtime.publish(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b, row := partsBench{db: f.db, writer: f.runtime.writer}, session.Session{UID: f.uid, ConversationID: "recording"}
+			if got := b.read(t, row); len(got) != len(lines)+1 || as[map[string]any](t, got[0])["text"] != "Batch words." {
+				t.Fatalf("%d lines", len(got))
+			}
+			if inParts := transcriptparts.Is(f.recording()["transcript_segments"]); inParts != (mark == "") {
+				t.Fatalf("stored in parts = %v", inParts)
+			}
+		})
 	}
 }

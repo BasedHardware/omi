@@ -72,6 +72,7 @@ SAFE_FIELDS = frozenset(
         'external_data',
         'summary_due_at',
         'v3_live_title_state',
+        'v3_early_name',
         'demand_enrichment_applied_hash',
         'demand_memories',
         'demand_app',

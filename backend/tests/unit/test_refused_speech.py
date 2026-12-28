@@ -13,6 +13,7 @@ from time import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import fakeredis
 import numpy as np
 import pytest
 
@@ -101,10 +102,10 @@ def refused(rollover, client, monkeypatch):  # noqa: F811
     monkeypatch.setattr(measure, 'get_recording_generations', generations)
     monkeypatch.setattr(measure, '_plan_class', lambda uid, now: 'paid')
 
-    def claim(content_id):
+    def claim(content_id, *, phone_sums):
         new = content_id not in rollover.markers
         rollover.markers.add(content_id)
-        return new
+        return b'claim' if new and phone_sums else new
 
     def detector(pcm):
         rollover.seen.append(len(pcm) / 2 / RATE)
@@ -238,7 +239,7 @@ def test_redis_limits_distinct_samples_per_day(monkeypatch):
     monkeypatch.setattr(sync_record_wait_cache, '_marker_client', lambda: client)
     client.set.side_effect = [True, False, True]
     pipe = client.pipeline.return_value.__enter__.return_value
-    pipe.incr.return_value.expire.return_value.execute.side_effect = [(3000, True), (3001, True)]
+    pipe.execute.side_effect = [(3000, True), (3001, True)]
     assert sync_record_wait_cache.claim_refused_speech_marker('last')
     assert not sync_record_wait_cache.claim_refused_speech_marker('last')
     assert sync_record_wait_cache.claim_refused_speech_marker('over') is None
@@ -474,61 +475,58 @@ def test_a_go_account_outside_the_sample_costs_nothing(pinned, monkeypatch, case
     assert not pinned.markers and not pinned.dirs and not pinned.lines() and not added(before)
 
 
-class Redis:
-    """The few commands the account sums use, with real expiry times."""
-
-    def __init__(self):
-        self.rows, self.ends, self.due, self.out = {}, {}, True, []
-
-    def pipeline(self):
-        self.out = []
-        return self
-
-    __enter__ = lambda self: self
-    __exit__ = lambda self, *error: None
-
-    def _add(self, value):
-        self.out.append(value)
-        return self
-
-    def hincrbyfloat(self, key, field, value):
-        row = self.rows.setdefault(key, {})
-        row[field.encode()] = str(float(row.get(field.encode(), 0)) + value).encode()
-        return self._add(None)
-
-    def expireat(self, key, when):
-        self.ends.setdefault(key, set()).add(when)
-        return self._add(True)
-
-    def set(self, key, value, ex, nx):
-        return self._add(True if self.due else None)
-
-    def hgetall(self, key):
-        return self._add(self.rows.get(key, {}))
-
-    def execute(self):
-        return self.out
-
-
 def test_only_group_totals_leave_redis_and_their_end_never_moves(monkeypatch):
-    redis = Redis()
-    monkeypatch.setattr(sync_record_wait_cache, '_marker_client', lambda: redis)
+    redis = fakeredis.FakeRedis()
+    monkeypatch.setattr(sync_record_wait_cache, '_marker_redis', redis)
     monkeypatch.setattr(sync_record_wait_cache, 'GO_MIN_ACCOUNTS', 2)
-    add = sync_record_wait_cache.refused_speech_accounts
+    end = int(time()) + 86400
+    monkeypatch.setattr(sync_record_wait_cache, 'GO_ENDS_AT', end)
+    claim = sync_record_wait_cache.claim_refused_speech_marker('first', phone_sums=True)
+
+    def add(*args):
+        return sync_record_wait_cache.refused_speech_accounts(*args, claim)
+
     assert add('one', 'same', 60, 0) == {}  # one account is not a group
-    redis.due = False
     assert add('one', 'same', 30, 0) == {}  # reported within the last ten minutes
-    redis.due = True
+    redis.delete('sync:refused_speech:accounts:v1:same:reported')
     found = add('two', 'same', 10, 5)
     assert (found['accounts'], found['audio_seconds']) == (2, 100)
     assert (found['largest_share'], found['speech_share']) == (0.9, 0.05)
     # Residuals are -4.5 and 4.5 seconds: sqrt(2 * 40.5) / 100.
     assert found['error'] == pytest.approx(0.09)
-    assert not any(b'one' in account or b'two' in account for row in redis.rows.values() for account in row)
-    assert len(redis.ends) == 2 and all(ends == {config.GO_ENDS_AT} for ends in redis.ends.values())
+    for key in ('sync:refused_speech:accounts:v1:same:audio', 'sync:refused_speech:accounts:v1:same:speech'):
+        assert not any(b'one' in field or b'two' in field for field in redis.hkeys(key))
+        assert redis.expiretime(key) == end
     assert datetime.fromtimestamp(config.GO_ENDS_AT, timezone.utc) == datetime(2027, 1, 9, tzinfo=timezone.utc)
-    redis.execute = MagicMock(side_effect=ConnectionError)
+    monkeypatch.setattr(redis, 'eval', MagicMock(side_effect=ConnectionError))
     assert add('one', 'same', 1, 0) == {}
+
+
+def test_phone_sums_expire_within_a_week_without_renewal(monkeypatch):
+    redis = fakeredis.FakeRedis()
+    cache = sync_record_wait_cache
+    monkeypatch.setattr(cache, '_marker_redis', redis)
+    monkeypatch.setattr(cache, 'GO_ENDS_AT', int(time()) + 14 * 86400)
+    assert cache.claim_refused_speech_marker('no-account') is True
+    assert not redis.exists(cache.SPEECH_GENERATION)
+    claim = cache.claim_refused_speech_marker('first', phone_sums=True)
+    for phone in ('same', 'changed'):
+        cache.refused_speech_accounts('one', phone, 30, 2, claim)
+    for key in cache.SPEECH_SUMS:
+        assert 0 < redis.pttl(key) <= 7 * 86400 * 1000
+        redis.pexpire(key, 15000)
+    ends = [redis.pexpiretime(key) for key in cache.SPEECH_SUMS]
+    for phone in ('same', 'changed'):
+        cache.refused_speech_accounts('two', phone, 30, 2, claim)
+    assert [redis.pexpiretime(key) for key in cache.SPEECH_SUMS] == ends
+    assert all(redis.hlen(key) == 2 for key in cache.SPEECH_SUMS)
+
+
+def test_measurement_passes_its_original_claim_to_the_account_sums(pinned, monkeypatch):
+    add = MagicMock(return_value={})
+    monkeypatch.setattr(measure, 'refused_speech_accounts', add)
+    pinned.send()
+    add.assert_called_once_with(UID, 'same', 30, 1.5, b'claim')
 
 
 def test_speech_beyond_the_clock_edge_is_certain(refused):

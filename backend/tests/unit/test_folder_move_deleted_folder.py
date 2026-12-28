@@ -47,7 +47,9 @@ class _FakeDocRef:
         self._store = store
         self.id = doc_id
 
-    def get(self):
+    def get(self, transaction=None):
+        if isinstance(transaction, _FakeBatch) and transaction._writes:
+            raise AssertionError('Transaction reads must precede writes')
         return _FakeSnapshot(self.id, self._store.get(self.id), reference=self)
 
     def set(self, values):
@@ -66,7 +68,9 @@ class _FakeAggregate:
     def __init__(self, total):
         self._total = total
 
-    def get(self):
+    def get(self, transaction=None):
+        if isinstance(transaction, _FakeBatch) and transaction._writes:
+            raise AssertionError('Transaction reads must precede writes')
         return [[type('AggregationResult', (), {'value': self._total})()]]
 
 
@@ -97,7 +101,9 @@ class _FakeQuery:
             if all(data.get(field) == value for field, value in self._predicates)
         ]
 
-    def stream(self):
+    def stream(self, transaction=None):
+        if isinstance(transaction, _FakeBatch) and transaction._writes:
+            raise AssertionError('Transaction reads must precede writes')
         for doc_id, data in self._matching():
             yield _FakeSnapshot(doc_id, data, reference=_FakeDocRef(self._store, doc_id))
 
@@ -162,12 +168,22 @@ class _FakeDb:
         return self._strict.transaction()
 
     def get_all(self, references, *, field_paths=None, transaction=None):
+        if isinstance(transaction, _FakeBatch):
+            return [ref.get(transaction=transaction) for ref in references]
         if transaction is not None:
             strict_refs = [self._strict.document(f'conversations/{reference.id}') for reference in references]
             return self._strict.get_all(strict_refs, field_paths=field_paths, transaction=transaction)
         return [reference.get() for reference in references]
 
 
+def _move_transaction(client, body):
+    tx = client.batch()
+    result = body.to_wrap(tx)
+    tx.commit()
+    return result
+
+
+@patch.object(folders, 'run_transactional', _move_transaction)
 def test_move_off_a_deleted_folder_does_not_500():
     conversations = {'conv-1': {'folder_id': 'deleted-folder', 'discarded': False}}
     folders_store = {'work': {'conversation_count': 0}}
@@ -182,6 +198,7 @@ def test_move_off_a_deleted_folder_does_not_500():
     assert folders_store['work']['conversation_count'] == 1
 
 
+@patch.object(folders, 'run_transactional', _move_transaction)
 def test_bulk_move_off_a_deleted_folder_does_not_500():
     conversations = {
         'conv-1': {'folder_id': 'deleted-folder', 'discarded': False},
@@ -196,6 +213,7 @@ def test_bulk_move_off_a_deleted_folder_does_not_500():
     assert folders_store['work']['conversation_count'] == 2
 
 
+@patch.object(folders, 'run_transactional', _move_transaction)
 def test_a_folder_count_leaves_early_recordings_out():
     conversations = {
         'conv-1': {'folder_id': 'work', 'discarded': False},

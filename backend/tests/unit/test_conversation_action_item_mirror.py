@@ -89,6 +89,7 @@ def router():
 
     endpoints = ModuleType("utils.other.endpoints")
     endpoints.get_current_user_uid = lambda: "test-uid"
+    endpoints.get_current_user_uid_readonly = endpoints.get_current_user_uid
     endpoints.with_rate_limit = lambda dependency, _policy: dependency
     endpoints.get_user = MagicMock()
 

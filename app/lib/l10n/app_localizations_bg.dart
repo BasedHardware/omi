@@ -9239,6 +9239,9 @@ class AppLocalizationsBg extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Приложи към текущия план';
 
   @override
+  String get monthlyProCodeOnly => 'Този код е за месечния план на Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -16202,6 +16205,20 @@ class AppLocalizationsBg extends AppLocalizations {
   String get activityOnThisPhone => 'На този телефон';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Не успяхме да определим от кой профил са направени $count записа на този телефон. Те остават на телефона.',
+      many: 'Не успяхме да определим от кой профил са направени $count записа на този телефон. Те остават на телефона.',
+      few: 'Не успяхме да определим от кой профил са направени $count записа на този телефон. Те остават на телефона.',
+      one: 'Не успяхме да определим от кой профил е направен $count запис на този телефон. Той остава на телефона.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18470,4 +18487,19 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Актуализирай метода за плащане';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Аудиото без потвърдено резервно копие ($duration) може да бъде безвъзвратно загубено.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi не можа да включи всички ваши данни. Не беше споделен нито един файл.';
+
+  @override
+  String get exportSaveFailed =>
+      'Експортът не можа да бъде запазен на това устройство. Проверете наличното място и опитайте отново.';
+
+  @override
+  String get syncInvalidFile => 'Omi не можа да качи файл в този формат. Свържете се с поддръжката за помощ.';
 }

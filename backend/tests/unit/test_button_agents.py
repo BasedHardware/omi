@@ -7,6 +7,7 @@ import hmac
 import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 import pytest
@@ -18,6 +19,7 @@ from google.cloud import firestore
 import database.button_agents as button_agents_db
 import database.lead_agent as lead_agent_db
 import database.voice_inbox as voice_inbox_db
+from config.agent_handoff import BUTTON_TO_AGENT_ENV
 from routers import voice_inbox as routes
 from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from tests.unit.fixtures.generic_firestore_fake import FakeDocumentReference, FakeFirestore, FakeQuery
@@ -522,6 +524,20 @@ def test_the_person_chooses_between_agents_that_are_set_up(app, db, outside):
     assert state['lead_agent_key_id'] is None and not state['hosted_agents'][0]['ready']
 
 
+def test_the_kill_switch_gives_every_press_back_to_omi(app, db, monkeypatch):
+    lead_agent_db.set_lead_agent_key_id(UID, KEY)
+
+    def lead():
+        agent = voice_inbox.resolve_lead_agent(UID)
+        return app.get('/v1/users/lead-agent').json()['lead_agent_key_id'], agent and agent.key_id
+
+    assert lead() == (KEY, KEY)
+    monkeypatch.setenv(BUTTON_TO_AGENT_ENV, 'false')
+    assert lead() == (None, None)
+    monkeypatch.delenv(BUTTON_TO_AGENT_ENV)
+    assert lead() == (KEY, KEY)  # The person's choice is still there.
+
+
 def test_the_app_can_test_a_hosted_agent(app, db, outside):
     app.put('/v1/users/button-agents/claude', json={'pasted': PASTED})
     outside.answers = [429]
@@ -532,9 +548,11 @@ def test_the_app_can_test_a_hosted_agent(app, db, outside):
 
 def test_setup_steps_come_from_the_server(app):
     chatgpt = app.get('/v1/users/button-agents/chatgpt/setup').json()
-    assert 'button.pressed' in chatgpt['message'] and chatgpt['url'].startswith(
-        'https://chatgpt.com/?no_universal_links=1&surface=work&prompt=Use%20the%20omi'
-    )
+    login, chat = chatgpt['url'].split('&next=')
+    assert login == 'https://chatgpt.com/auth/login?no_universal_links=1'  # Signed out, the message reaches no plugin.
+    typed = parse_qs(urlsplit(unquote(chat)).query)
+    assert 'button.pressed' in chatgpt['message'] and typed['prompt'] == [chatgpt['message']]
+    assert (typed['surface'], typed['no_universal_links']) == (['work'], ['1'])  # An iPhone stays in the browser.
     claude = app.get('/v1/users/button-agents/claude/setup').json()
     assert 'routine-fire-payload' in claude['message'] and claude['url'].startswith(
         'https://claude.ai/code/routines/new'

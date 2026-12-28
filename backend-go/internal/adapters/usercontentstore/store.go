@@ -25,11 +25,19 @@ import (
 
 // Store connects the content routes to Firestore and Redis.
 type Store struct {
-	docs         *docstore.Store
-	cache        *redisx.Client
-	clock        clock.Clock
-	newID        func() string
-	profileCache ProfileCache
+	docs                *docstore.Store
+	cache               *redisx.Client
+	clock               clock.Clock
+	newID               func() string
+	profileCache        ProfileCache
+	PrepareSpeech       func(context.Context, docstore.TenantReadTx, string, string, record, *int, bool) error
+	DisableLearningRefs bool
+	RecapMaxDocuments   int
+	RecapReadBudget     time.Duration
+	LegacyLearning      func(docstore.TenantReadTx, string, string, record) (record, bool)
+	PersonView          func(record, string) (record, error)
+	SampleURLs          func(context.Context, apix.Call, string, []string) ([]string, error)
+	ProjectLearning     func(*docstore.Tx, string, record) (record, error)
 }
 
 type record = usercontent.Record
@@ -39,7 +47,8 @@ func New(docs *docstore.Store, cache *redisx.Client, now clock.Clock, newID func
 	if newID == nil {
 		newID = uuid.NewString
 	}
-	return &Store{docs: docs, cache: cache, clock: now, newID: newID, profileCache: ProfileCache{Enabled: cache != nil, GlobalVersion: "1"}}
+	return &Store{docs: docs, cache: cache, clock: now, newID: newID,
+		RecapMaxDocuments: 25_000, RecapReadBudget: 24 * time.Second, profileCache: ProfileCache{Enabled: cache != nil, GlobalVersion: "1"}}
 }
 
 // WithProfileCache returns a copy configured for the Python projection cache.
@@ -67,17 +76,6 @@ func get(tx *docstore.Tx, ref docstore.Ref) (record, error) {
 	if err == nil && !found {
 		return nil, usercontent.ErrMissing
 	}
-	return row, err
-}
-func (s *Store) readChild(ctx context.Context, c docstore.Live, collection, id string) (record, error) {
-	var row record
-	err := s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
-		found, e := tx.Get([]string{collection, id}, &row)
-		if errors.Is(e, docstore.ErrPath) || e == nil && !found {
-			return usercontent.ErrMissing
-		}
-		return e
-	})
 	return row, err
 }
 

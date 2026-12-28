@@ -15,7 +15,7 @@ import 'package:omi/utils/logger.dart';
 export 'package:omi/services/wals/wal_history_summary.dart';
 
 /// Rows the multi-file Offline Sync page lists under Synced.
-bool walDisplaySynced(Wal w) => w.syncDisplayState == WalSyncDisplayState.synced;
+bool walDisplaySynced(Wal w) => !w.isRingMarker && w.syncDisplayState == WalSyncDisplayState.synced;
 
 class SyncedHistoryPager {
   SyncedHistoryPager(this._onChanged);

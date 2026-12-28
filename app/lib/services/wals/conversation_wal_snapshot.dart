@@ -99,6 +99,7 @@ extension _ConversationWalSnapshots on LocalWalSyncImpl {
       snapshot._ownerUid == _currentWalOwnerUid();
 
   bool _canStampConversationWal(Wal wal) =>
+      !wal.isRingMarker &&
       !wal.playbackCopy &&
       wal.conversationId == null &&
       (wal.status == WalStatus.miss || (wal.status == WalStatus.synced && wal.syncedAt == 0));

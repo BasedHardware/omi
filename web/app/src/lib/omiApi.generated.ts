@@ -683,6 +683,7 @@ export interface AttentionItem {
 
 export interface AttentionItemsPage {
   enabled: boolean;
+  incomplete?: boolean;
   items: Array<AttentionItem>;
   unseen_count: number;
 }
@@ -3232,6 +3233,7 @@ export interface GoalDeleteResponse {
 export interface GoalDetailProjection {
   active_threads: Array<Workstream>;
   goal: GoalResponse;
+  incomplete?: boolean;
   progress_events: Array<GoalProgressEvent>;
   tasks: Array<ActionItemResponse>;
 }
@@ -3506,6 +3508,7 @@ export interface HomeFeedPreparationResponse {
 export interface HomeFeedResponse {
   generation: string;
   has_more?: boolean;
+  incomplete?: boolean;
   items?: Array<HomeFeedCard>;
   next_cursor?: string | null;
   truncated?: boolean;
@@ -4511,6 +4514,7 @@ export interface PendingWorkSnapshot {
   attention_unseen_count: number;
   enabled: boolean;
   home_processing_today?: boolean;
+  incomplete?: boolean;
   items: Array<PendingWorkItem>;
 }
 
@@ -5356,11 +5360,13 @@ export interface ReviewItemV2 {
 }
 
 export interface ReviewItemsResponse {
+  incomplete?: boolean;
   items: Array<ReviewItem>;
   remaining_today: number;
 }
 
 export interface ReviewItemsResponseV2 {
+  incomplete?: boolean;
   items: Array<ReviewItemV2>;
   remaining_today: number;
 }
@@ -6459,6 +6465,7 @@ export interface TaskConversationPageRequest {
 }
 
 export interface TaskConversationPageResponse {
+  incomplete?: boolean;
   items: Array<Conversation>;
   next_cursor?: string | null;
   partial?: boolean;
@@ -7203,6 +7210,7 @@ export interface WorkstreamCreateCandidate {
 export interface WorkstreamDetailProjection {
   artifacts: Array<ArtifactDescriptor>;
   checkpoints: Array<ContinuationCheckpoint>;
+  incomplete?: boolean;
   recent_events: Array<WorkstreamEvent>;
   tasks: Array<ActionItemResponse>;
   workstream: Workstream;
@@ -9396,6 +9404,16 @@ export interface OmiApiPaths {
   "/v1/conversations/live": {
     get: {
       operationId: "get_live_conversation_v1_conversations_live_get";
+      responses: {
+        "200": ConversationsLiveResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/conversations/live/preview": {
+    get: {
+      operationId: "get_live_preview_v1_conversations_live_preview_get";
       responses: {
         "200": ConversationsLiveResponse;
         "401": void;
@@ -16566,6 +16584,22 @@ export async function get_live_conversation_v1_conversations_live_get(header: { 
       ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function get_live_preview_v1_conversations_live_preview_get(header: { authorization?: string }, init?: OmiApiClientInit): Promise<ConversationsLiveResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/conversations/live/preview`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
     },
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);

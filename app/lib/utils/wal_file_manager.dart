@@ -153,10 +153,23 @@ class WalFileManager {
   @visibleForTesting
   static PersistentIsolate get sqliteReaderForTesting => _sqliteReader;
 
+  // Scope the final clock check to this ledger's asynchronous sweep. A purge
+  // from another caller, even on the same writer, has no retention deadline.
+  static final _retentionClock = Object();
+
+  static Future<int> duringRetention(Future<int> Function() sweep, {required bool Function() clockValid}) =>
+      runZoned(sweep, zoneValues: {_retentionClock: clockValid});
+
   /// The single entry point to the SQLite workers: [op] on [path] with plain-data
   /// [arguments] (see [WalSqliteOp]).
-  static Future<T> _sqliteIsolate<T>(WalSqliteOp op, String path, [List<Object?> arguments = const []]) =>
-      (op.readOnly ? _sqliteReader : _sqliteWorker).request<T>([op.index, path, ...arguments]);
+  static Future<T> _sqliteIsolate<T>(WalSqliteOp op, String path, [List<Object?> arguments = const []]) {
+    final message = [op.index, path, ...arguments];
+    final valid = op == WalSqliteOp.cleanupBatch ? Zone.current[_retentionClock] : null;
+    if (valid is bool Function()) {
+      return _sqliteWorker.request<T>(message, guard: (allowed: valid, otherwise: null as T));
+    }
+    return (op.readOnly ? _sqliteReader : _sqliteWorker).request<T>(message);
+  }
 
   static Future<bool> _projectFromWorkerLocked() async {
     final worker = _projectionSource;
@@ -713,6 +726,18 @@ class WalFileManager {
     return stamp;
   }
 
+  /// Inspect the authoritative index, including cold rows. Never fall back to
+  /// a backup or silently repair a damaged snapshot for an ownership decision.
+  static Future<bool> hasOnlyRecordingOwner(String uid) => _withIndex(() async {
+        if (_ownerStampFailed || uid.isEmpty || uid == 'legacy') return false;
+        final sqlite = _sqlitePath;
+        if (sqlite != null) return _sqliteIsolate<bool>(WalSqliteOp.singleOwner, sqlite, [uid]);
+        final result = await _readIndexFile(
+            _walFile!.path, (rows) => rows.isNotEmpty && rows.every((row) => row.ownerUid == uid),
+            includeBindings: false, strict: true);
+        return result.repair == null && result.value;
+      });
+
   /// Whether a stored row of any owner, cold history included, names [fileName].
   static Future<bool> fileIndexed(String fileName) {
     final sqlite = _sqlitePath;
@@ -978,11 +1003,12 @@ class WalFileManager {
   // Capture only sendable inputs in the isolate closure.
   static Future<({T value, List<Wal>? repair, RetirementBindings? bindings, String stamp})> _readIndexFile<T>(
       String path, T Function(List<Wal>) project,
-      {required bool includeBindings}) {
+      {required bool includeBindings, bool strict = false}) {
     indexReadsForTesting++;
     return offUiIsolate(() {
       // Journal first, snapshot second: see readWalJournalSync.
       final journal = readWalJournalSync(walIndexJournalPath(path));
+      if (strict && journal?.torn == true) throw const FormatException('Incomplete recording index');
       // The raw bytes are dropped before the text is decoded: the length and fingerprint bind the journal to the same bytes.
       final (text, byteLength, fingerprint) = (() {
         // omi-perf-allow: sync-file-io -- runs inside wal_index_decode with a zero threshold.

@@ -1,6 +1,7 @@
 package usercontentstore
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -30,12 +31,17 @@ func TestEarlyRecordingsGiveNoStatsAndNoRating(t *testing.T) {
 		put("analytics/"+legacyID("memory_summary"+id), record{"uid": "owner", "value": 1})
 	}
 	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	s := New(docs.Store, nil, clock.Fixed{}, nil)
+	// This test seeds already-decoded, uncorrected segments.
+	s.PrepareSpeech = func(context.Context, docstore.TenantReadTx, string, string, record, *int, bool) error { return nil }
 	person := record{"id": "p"}
-	err := docs.Store.ReadTenant(t.Context(), call, func(tx docstore.TenantReadTx) error { return attachStats(tx, []record{person}) })
-	if err != nil || person["conversation_count"] != 1 || person["last_heard_at"] != at {
+	err := docs.Store.ReadTenant(t.Context(), call, func(tx docstore.TenantReadTx) error {
+		_, readErr := s.attachStats(t.Context(), tx, "owner", []record{person}, map[string]*personStats{}, at)
+		return readErr
+	})
+	if err != nil || person["conversation_count"] != 1 || person["last_heard_at"] != at.Format(time.RFC3339) {
 		t.Fatal(person, err)
 	}
-	s := New(docs.Store, nil, clock.Fixed{}, nil)
 	for id, shown := range map[string]bool{"later": true, "early": false, "reason": false} {
 		if rating, err := s.SummaryRating(t.Context(), call, id); err != nil || (rating != nil) != shown {
 			t.Error(id, rating, err)

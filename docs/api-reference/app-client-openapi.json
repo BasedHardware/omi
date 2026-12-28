@@ -4620,6 +4620,11 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/AttentionItem"
@@ -20654,6 +20659,11 @@
           "goal": {
             "$ref": "#/components/schemas/GoalResponse"
           },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "progress_events": {
             "items": {
               "$ref": "#/components/schemas/GoalProgressEvent"
@@ -22311,6 +22321,11 @@
           "has_more": {
             "default": false,
             "title": "Has More",
+            "type": "boolean"
+          },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
             "type": "boolean"
           },
           "items": {
@@ -28499,6 +28514,11 @@
             "title": "Home Processing Today",
             "type": "boolean"
           },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/PendingWorkItem"
@@ -33637,6 +33657,11 @@
       },
       "ReviewItemsResponse": {
         "properties": {
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ReviewItem"
@@ -33661,6 +33686,11 @@
       },
       "ReviewItemsResponseV2": {
         "properties": {
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ReviewItemV2"
@@ -40176,6 +40206,11 @@
       },
       "TaskConversationPageResponse": {
         "properties": {
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/Conversation"
@@ -44936,6 +44971,11 @@
             },
             "title": "Checkpoints",
             "type": "array"
+          },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
           },
           "recent_events": {
             "items": {
@@ -56081,6 +56121,53 @@
           }
         ],
         "summary": "Get Live Conversation"
+      }
+    },
+    "/v1/conversations/live/preview": {
+      "get": {
+        "operationId": "get_live_preview_v1_conversations_live_preview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationsLiveResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Live Preview"
       }
     },
     "/v1/conversations/merge": {

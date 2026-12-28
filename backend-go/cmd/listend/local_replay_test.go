@@ -428,3 +428,51 @@ func TestLiveHandlerFencedAfterClaim(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalReplayContinuesAfterIgnoredPythonControls(t *testing.T) {
+	var trace struct {
+		Normal struct {
+			Controls []string `json:"controls"`
+		} `json:"normal"`
+	}
+	data, err := os.ReadFile("testdata/relay.json")
+	if err != nil || json.Unmarshal(data, &trace) != nil || len(trace.Normal.Controls) != 13 {
+		t.Fatal("missing recorded control sequence", err)
+	}
+	f := newReplayRig(t)
+	client, provider := f.connect(t, batchPath)
+	for _, text := range trace.Normal.Controls {
+		send(t, client, websocket.TextMessage, []byte(text))
+	}
+	pcm := bytes.Repeat([]byte{16, 0}, 16000)
+	send(t, client, websocket.BinaryMessage, pcm)
+	if !bytes.Equal(readReplay(t, provider, websocket.BinaryMessage), pcm) {
+		t.Fatal("provider did not receive the next audio unchanged")
+	}
+	closeQuietly(client)
+	if len(readReplay(t, provider, websocket.TextMessage)) != 0 {
+		t.Fatal("missing provider end marker")
+	}
+	send(t, provider, websocket.TextMessage, []byte(`{"finished":true}`))
+	expectClosed(t, provider, websocket.CloseNormalClosure)
+}
+
+func TestLocalReplayStillStopsAtValidCheckpoint(t *testing.T) {
+	t.Parallel()
+	for _, version := range []string{"1", "1.0", "true"} {
+		for _, id := range []string{"123e4567-e89b-42d3-a456-426614174000", "123E-4567E89B-42D3-A456-426614174000"} {
+			control := `{"extra":1e400,"type":"end_checkpoint","version":` + version + `,"end_id":"` + id + `"}`
+			if replayAdvisory([]byte(control)) {
+				t.Fatal("cannot skip a checkpoint that needs a receipt")
+			}
+		}
+	}
+	for _, control := range []string{
+		`{"type":"end_checkpoint","version":1,"end_id":"123e4567-e89b-42d3-a456-426614174000","through_s":NaN}`,
+		`{"type":"end_checkpoint","version":1,"end_id":"+23e4567-e89b-42d3-a456-426614174000"}`,
+	} {
+		if replayAdvisory([]byte(control)) {
+			t.Fatal("skipped a checkpoint that Python accepts", control)
+		}
+	}
+}

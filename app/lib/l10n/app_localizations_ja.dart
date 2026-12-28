@@ -9069,6 +9069,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get applyCodeToCurrentPlan => '現在のプランに適用';
 
   @override
+  String get monthlyProCodeOnly => 'このコードは Omi Pro の月額プラン用です。';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -15897,6 +15900,19 @@ class AppLocalizationsJa extends AppLocalizations {
   String get activityOnThisPhone => 'この端末のみ';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'このスマートフォンの録音$count件について、録音したアカウントを特定できませんでした。録音はこのスマートフォンに残ります。',
+      many: 'このスマートフォンの録音$count件について、録音したアカウントを特定できませんでした。録音はこのスマートフォンに残ります。',
+      few: 'このスマートフォンの録音$count件について、録音したアカウントを特定できませんでした。録音はこのスマートフォンに残ります。',
+      one: 'このスマートフォンの録音$count件について、録音したアカウントを特定できませんでした。録音はこのスマートフォンに残ります。',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -18111,4 +18127,18 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => '支払い方法を更新';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return '確認済みのバックアップがない音声（$duration）は永久に失われる可能性があります。';
+  }
+
+  @override
+  String get exportIncomplete => 'Omiですべてのデータを含めることができませんでした。ファイルは共有されませんでした。';
+
+  @override
+  String get exportSaveFailed => 'このデバイスにエクスポートを保存できませんでした。空き容量を確認して、もう一度お試しください。';
+
+  @override
+  String get syncInvalidFile => 'Omiではこの形式のファイルをアップロードできませんでした。サポートにお問い合わせください。';
 }

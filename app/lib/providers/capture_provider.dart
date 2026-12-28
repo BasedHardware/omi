@@ -108,6 +108,15 @@ class CaptureProvider extends CaptureController {
 }
 
 extension CaptureOwnership on CaptureController {
+  /// Listen can rotate its server recording before the client capture changes.
+  bool capturesLiveWindow(ServerConversation conversation) {
+    if (liveCaptureSource == null) return false;
+    final recording = verifiedLiveServerRecordingId ?? activeRecordingId;
+    return recording != null &&
+        !hasClosedServerRecording(recording) &&
+        conversation.v3?.recordingIds.contains(recording) == true;
+  }
+
   /// Whether a device's stream has the capture. A start during a phone recording or a call ends without: the
   /// device waits until that is over.
   bool get isStreamingDevice {

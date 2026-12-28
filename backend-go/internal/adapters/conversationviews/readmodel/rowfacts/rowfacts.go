@@ -22,9 +22,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// errOverlay is any failure Python raises inside the overlay read (ReviewNotFound,
+// ErrOverlay is a correction that was read but is missing or invalid, never a failed read: any failure Python raises inside the overlay read (ReviewNotFound,
 // ReviewConflict, a bad decrypt, bad JSON). transcripts.project swallows all of them alike.
-var errOverlay = errors.New("rowfacts: transcript correction overlay unavailable")
+var ErrOverlay = errors.New("rowfacts: transcript correction overlay unavailable")
 
 // zoneTTL is get_cached_user_time_zone's ttl=600; an entry expires once now - stamp > ttl.
 const zoneTTL = 600 * time.Second
@@ -126,6 +126,9 @@ func New(tx docstore.TenantReadTx, owner string, c crypt.Codec, clk clock.Clock,
 func newFacts(get getter, owner string, c crypt.Codec, clk clock.Clock, zones *ZoneCache,
 	b *readmodel.Budget,
 ) readmodel.OwnerFacts {
+	if zones == nil {
+		zones = NewZoneCache(1) // No shared cache configured: retain only this request's owner.
+	}
 	f := &facts{get: get, owner: owner, codec: c, clk: clk, zones: zones, b: b, overlays: map[string]overlayRead{}}
 	return readmodel.OwnerFacts{TimeZone: f.timeZone, Overlay: f.overlay}
 }
@@ -209,7 +212,7 @@ func (f *facts) overlay(id string, inline any) ([]any, error) {
 	if inline != nil {
 		doc, ok := inline.(map[string]any)
 		if !ok {
-			return nil, errOverlay // decode_doc calls .items()
+			return nil, ErrOverlay // decode_doc calls .items()
 		}
 		decoded, err := f.decodeDoc(doc)
 		if err != nil {
@@ -217,7 +220,7 @@ func (f *facts) overlay(id string, inline any) ([]any, error) {
 		}
 		source, ok := decoded["source"]
 		if !ok {
-			return nil, errOverlay // ['source'] raises KeyError
+			return nil, ErrOverlay // ['source'] raises KeyError
 		}
 		return iterable(source)
 	}
@@ -230,7 +233,7 @@ func (f *facts) overlay(id string, inline any) ([]any, error) {
 		return nil, read.err
 	}
 	if !read.found {
-		return nil, errOverlay // ReviewConflict: overlay unavailable
+		return nil, ErrOverlay // ReviewConflict: overlay unavailable
 	}
 	decoded, err := f.decodeDoc(read.fields)
 	if err != nil {
@@ -238,7 +241,7 @@ func (f *facts) overlay(id string, inline any) ([]any, error) {
 	}
 	rows, ok := decoded["source"].([]any)
 	if !ok || len(rows) > maxOverlayRows {
-		return nil, errOverlay // ReviewConflict: overlay invalid
+		return nil, ErrOverlay // ReviewConflict: overlay invalid
 	}
 	return rows, nil
 }
@@ -262,7 +265,7 @@ func iterable(source any) ([]any, error) {
 			return []any{}, nil
 		}
 	}
-	return nil, errOverlay
+	return nil, ErrOverlay
 }
 
 // contentFields is review_store._CONTENT_FIELDS.
@@ -290,15 +293,15 @@ func (f *facts) decodeDoc(doc map[string]any) (map[string]any, error) {
 		}
 		text, ok := envelope.(string)
 		if !ok {
-			return nil, errOverlay
+			return nil, ErrOverlay
 		}
 		plain, err := f.codec.Open(f.owner, text)
 		if err != nil {
-			return nil, errOverlay
+			return nil, ErrOverlay
 		}
 		parsed, err := parseReviewJSON(plain)
 		if err != nil {
-			return nil, errOverlay
+			return nil, ErrOverlay
 		}
 		decoded[key] = parsed
 	}
@@ -316,7 +319,7 @@ func parseReviewJSON(plain []byte) (any, error) {
 	}
 	// json.loads rejects anything after the value, including a stray ] or }.
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return nil, errOverlay
+		return nil, ErrOverlay
 	}
 	return hook(value)
 }
@@ -348,7 +351,7 @@ func hook(value any) (any, error) {
 		if stamp, ok := v["__review_datetime__"]; ok && len(v) == 1 {
 			text, ok := stamp.(string)
 			if !ok {
-				return nil, errOverlay
+				return nil, ErrOverlay
 			}
 			return fromISOFormat(text)
 		}
@@ -366,5 +369,5 @@ func fromISOFormat(text string) (time.Time, error) {
 			return stamp.UTC(), nil
 		}
 	}
-	return time.Time{}, errOverlay
+	return time.Time{}, ErrOverlay
 }

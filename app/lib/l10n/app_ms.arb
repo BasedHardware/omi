@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Audio anda disimpan pada telefon ini.",
     "unableToDetermineFirmwareVersion": "Tidak dapat menentukan versi perisian tegar semasa",
     "applyCodeToCurrentPlan": "Gunakan pada Pelan Semasa",
+    "monthlyProCodeOnly": "Kod ini untuk pelan bulanan Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Kod digunakan pada pelan semasa anda.} refused{Kod ini tidak boleh digunakan. Semak kod dan pelan yang diperlukan.} conflict{Kod sudah digunakan atau pelan anda sudah mempunyai diskaun.} rateLimited{Terlalu banyak percubaan. Tunggu dan cuba lagi kemudian.} other{Kod tidak dapat digunakan. Sila cuba lagi.}}",
     "promoCode": "Kod promo",
     "enterPromoCode": "Masukkan kod promo",
@@ -4791,6 +4792,7 @@
     "homeTakingLonger": "Mengambil masa lebih lama daripada biasa",
     "homeFinishingOpensWhenReady": "Akan dibuka sebaik sahaja siap",
     "activityOnThisPhone": "Pada telefon ini",
+    "activityUnlinkedRecordings": "{count, plural, one{Kami tidak dapat menentukan akaun yang membuat {count} rakaman pada telefon ini. Rakaman kekal pada telefon ini.} few{Kami tidak dapat menentukan akaun yang membuat {count} rakaman pada telefon ini. Rakaman kekal pada telefon ini.} many{Kami tidak dapat menentukan akaun yang membuat {count} rakaman pada telefon ini. Rakaman kekal pada telefon ini.} other{Kami tidak dapat menentukan akaun yang membuat {count} rakaman pada telefon ini. Rakaman kekal pada telefon ini.}}",
     "activityOnThisPhoneSummary": "{count, plural, =1{1 rakaman, disimpan hanya pada telefon ini} other{{count} rakaman, disimpan hanya pada telefon ini}}",
     "activityTranscribeAll": "Transkrip semua",
     "homeRowCouldNotFinish": "Tidak dapat menyelesaikan “{title}”",
@@ -5485,5 +5487,9 @@
     "pendantButtonTestStatus": "Webhook mengembalikan {code}",
     "pendantButtonTestRateLimited": "Terlalu banyak ujian. Tunggu seminit dan cuba lagi.",
     "pendantButtonTestFailed": "Tidak dapat menghantar ujian. Cuba lagi.",
-    "updatePaymentMethod": "Kemas kini kaedah pembayaran"
+    "updatePaymentMethod": "Kemas kini kaedah pembayaran",
+    "storageDeleteAllUnconfirmedNote": "Audio tanpa sandaran yang disahkan ({duration}) mungkin hilang secara kekal.",
+    "exportIncomplete": "Omi tidak dapat memasukkan semua data anda. Tiada fail dikongsi.",
+    "exportSaveFailed": "Eksport tidak dapat disimpan pada peranti ini. Semak ruang storan yang tersedia dan cuba lagi.",
+    "syncInvalidFile": "Omi tidak dapat memuat naik fail dalam format ini. Sila hubungi sokongan untuk bantuan."
 }

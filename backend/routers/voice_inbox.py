@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 import database.button_agents as button_agents_db
 import database.lead_agent as lead_agent_db
 import database.voice_inbox as voice_inbox_db
+from config.agent_handoff import button_to_agent_enabled
 from config.mcp_agents import (
     BUTTON_AGENT_NAMES,
     button_agent_for_id,
@@ -241,7 +242,7 @@ def _lead_agent_state(uid: str) -> LeadAgentResponse:
                 last_delivery_error=shown.get('last_delivery_error'),
             )
         )
-    lead_id = lead_agent_db.stored_lead_agent_id(uid)
+    lead_id = lead_agent_db.stored_lead_agent_id(uid) if button_to_agent_enabled() else None
     if button_agent_for_id(lead_id):
         works = any(agent.id == lead_id and agent.ready for agent in hosted)
     else:
@@ -467,8 +468,9 @@ async def wait_for_voice_prompts(
         )
     try:
         cursor, ids = await wait_for_voice_inbox(auth.uid, auth.key_id, after, wait_seconds)
-    except WaitUnavailable:
-        raise HTTPException(status_code=503, detail='Voice wake temporarily unavailable', headers={'Retry-After': '5'})
+    except WaitUnavailable as exc:
+        exc.log_refusal('voice-inbox')
+        raise HTTPException(503, 'Voice wake temporarily unavailable', headers={'Retry-After': '5'}) from None
     if ids:
         # Scope, key revocation, and deletion may change during the wait.
         current = await get_mcp_api_key_auth(request.headers.get('Authorization', ''), request, response)

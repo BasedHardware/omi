@@ -87,6 +87,31 @@ def available(context, source, patterns):
     return False
 
 
+def uncopied_imports(root, context, copied):
+    # COPY cmd/apid does not bring the cmd/internal packages it imports.
+    module = re.search(r"(?m)^module\s+(\S+)", (root / "go.mod").read_text())
+    if not module:
+        return
+    imports = re.compile(r'(?m)^\s*(?:import\s+)?(?:[\w.]+\s+)?"' + re.escape(module[1]) + r'/([^"]+)"')
+    copied = [context / source for source in copied]
+    commands = root / "cmd"
+    pending = sorted(path for path in copied if path.parent == commands and path.is_dir())
+    seen = set(pending)
+    while pending:
+        package = pending.pop()
+        for file in sorted(package.glob("*.go")):
+            if file.name.endswith("_test.go"):
+                continue
+            for name in imports.findall(file.read_text()):
+                target = root / name
+                if target in seen:
+                    continue
+                seen.add(target)
+                pending.append(target)
+                if not any(target.is_relative_to(path) for path in copied):
+                    yield file.relative_to(root), name
+
+
 def check(root):
     errors = 0
     for dockerfile in sorted(root.rglob("Dockerfile*")):
@@ -100,7 +125,9 @@ def check(root):
         if not ignore.exists():
             ignore = context / ".dockerignore"
         active = list(rules(ignore)) if ignore.exists() else []
+        copied = []
         for number, instruction, source in sources(dockerfile):
+            copied.append(source)
             if source == ".":
                 continue
             if not available(context, source, active):
@@ -109,6 +136,9 @@ def check(root):
                     file=sys.stderr,
                 )
                 errors += 1
+        for file, name in uncopied_imports(root, context, copied):
+            print(f"{dockerfile}: {file} imports {name}, which no COPY provides", file=sys.stderr)
+            errors += 1
     return int(errors != 0)
 
 

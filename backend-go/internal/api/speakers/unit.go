@@ -11,15 +11,18 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
+// ErrInvalidState marks a stored value that Python cannot interpret.
+var ErrInvalidState = errors.New("speakers: invalid state")
+
 // ErrPersonMissing indicates a missing or invalid stored person.
 var ErrPersonMissing = errors.New("speakers: person not found")
 
 // SpeechStatus is the consolidated profile status.
 type SpeechStatus struct {
-	HasProfile      bool    `json:"has_profile"`
-	DurationSeconds float64 `json:"duration_seconds"`
-	SampleCount     int     `json:"sample_count"`
-	URL             *string `json:"url"`
+	HasProfile      bool       `json:"has_profile"`
+	DurationSeconds apix.Float `json:"duration_seconds"`
+	SampleCount     int        `json:"sample_count"`
+	URL             *string    `json:"url"`
 }
 
 // VoiceSettings contains the two voice-profile preferences.
@@ -41,7 +44,7 @@ type IgnoredVoice struct {
 type Metadata interface {
 	MarkShown(context.Context, apix.Call, time.Time, []string, bool) (bool, error)
 	Dismiss(context.Context, apix.Call, time.Time) error
-	IgnoredVoices(context.Context, apix.Call, time.Time) ([]IgnoredVoice, error)
+	IgnoredVoices(context.Context, apix.Call, time.Time, string, string) ([]IgnoredVoice, error)
 	Settings(context.Context, apix.Call) (VoiceSettings, error)
 	Pin(context.Context, apix.Call, time.Time, string, bool) (map[string]any, error)
 }
@@ -61,6 +64,7 @@ func Unit(metadata Metadata, profile ProfileStatus, emit ProductEvent, clk clock
 	status := settings
 	status.Effect = apix.EffectReadWithCache
 	ignored := settings
+	ignored.Headers = []string{"X-App-Platform", "X-App-Version"}
 	ignored.DataDomain = apix.DomainConversations
 	mutation := settings
 	mutation.Effect = apix.EffectMutation
@@ -85,23 +89,23 @@ func jsonOutput[T any](body T) apix.Output { return apix.Output{Body: body} }
 func profileStatus(profile ProfileStatus) apix.HandlerFunc {
 	return apix.NoInputJSON(func(ctx context.Context, call apix.Call) (SpeechStatus, error) {
 		status, err := profile.Status(ctx, call)
-		if err == nil && !math.IsNaN(status.DurationSeconds) && !math.IsInf(status.DurationSeconds, 0) {
+		if err == nil && !math.IsNaN(float64(status.DurationSeconds)) && !math.IsInf(float64(status.DurationSeconds), 0) {
 			return status, nil
 		}
-		return SpeechStatus{}, &apix.Error{
-			Status: 500, Reason: "profile_unavailable", Raw: []byte("Internal Server Error"),
-			Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"},
-		}
+		return SpeechStatus{}, internalError("profile_unavailable")
 	})
 }
 
 func markShown(metadata Metadata, emit ProductEvent, clk clock.Clock) apix.HandlerFunc {
 	return apix.Typed(decodeShown, func(ctx context.Context, call apix.Call, req shownRequest) (map[string]bool, error) {
 		first, err := metadata.MarkShown(ctx, call, clk.Now().UTC(), req.ids, req.setShown)
+		if errors.Is(err, ErrInvalidState) {
+			return nil, internalError("invalid_state")
+		}
 		if err != nil {
 			return nil, err
 		}
-		if req.setShown {
+		if req.setShown && emit != nil {
 			emit(ctx, call, "Speaker Tag Prompts Shown", map[string]any{"prompt_count": len(req.ids), "first_time": first})
 		}
 		return map[string]bool{"first_time": req.setShown && first}, nil
@@ -110,15 +114,25 @@ func markShown(metadata Metadata, emit ProductEvent, clk clock.Clock) apix.Handl
 
 func dismiss(metadata Metadata, clk clock.Clock) apix.HandlerFunc {
 	return apix.Typed(empty, func(ctx context.Context, call apix.Call, _ struct{}) (struct{}, error) {
-		return struct{}{}, metadata.Dismiss(ctx, call, clk.Now().UTC())
+		err := metadata.Dismiss(ctx, call, clk.Now().UTC())
+		if errors.Is(err, ErrInvalidState) {
+			return struct{}{}, internalError("invalid_state")
+		}
+		return struct{}{}, err
 	}, func(struct{}) apix.Output { return apix.Output{Status: 204} })
 }
 
 func ignoredVoices(metadata Metadata, clk clock.Clock) apix.HandlerFunc {
-	return apix.NoInputJSON(func(ctx context.Context, call apix.Call) (map[string][]IgnoredVoice, error) {
-		voices, err := metadata.IgnoredVoices(ctx, call, clk.Now().UTC())
+	decode := func(in apix.Input) ([2]string, *apix.Error) {
+		return [2]string{in.Header("X-App-Platform"), in.Header("X-App-Version")}, nil
+	}
+	return apix.Typed(decode, func(ctx context.Context, call apix.Call, client [2]string) (map[string][]IgnoredVoice, error) {
+		voices, err := metadata.IgnoredVoices(ctx, call, clk.Now().UTC(), client[0], client[1])
+		if errors.Is(err, ErrInvalidState) {
+			return nil, internalError("invalid_state")
+		}
 		return map[string][]IgnoredVoice{"voices": voices}, err
-	})
+	}, jsonOutput[map[string][]IgnoredVoice])
 }
 
 func pin(metadata Metadata, clk clock.Clock) apix.HandlerFunc {

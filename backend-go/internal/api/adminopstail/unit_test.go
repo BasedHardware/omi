@@ -89,7 +89,12 @@ func TestValidation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := find(t, tt.name)
-			in := apix.Input{Header: func(string) string { return "operator" }, Path: func(string) string { return "owner" }, Body: []byte(tt.body),
+			in := apix.Input{Header: func(name string) string {
+				if name == "Content-Type" {
+					return "application/json"
+				}
+				return "operator"
+			}, Path: func(string) string { return "owner" }, Body: []byte(tt.body),
 				Query: func(key string) []string {
 					if key == "limit" && tt.name == "lifecycle" {
 						return nil
