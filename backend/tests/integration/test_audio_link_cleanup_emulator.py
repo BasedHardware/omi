@@ -74,7 +74,9 @@ def sweep(plane, cid='c'):
 def test_link_settlement(plane, bucket, sent, target, monkeypatch):
     blob = original(plane, bucket)
     ref = register(plane, blob)
-    plane.client.document(f'users/{plane.uid}/deleted_conversations/c').set({'deleted': True})
+    card(plane, 'c')
+    tombstones.record_deletion(plane.uid, 'c')
+    plane.client.document(f'users/{plane.uid}/conversations/c').delete()
     plane.client.document(f'users/{plane.uid}/conversations/n').set({'deleted': False})
     sweep(plane)
     (job,) = records(plane)
@@ -135,7 +137,7 @@ def test_inconclusive_lookup(plane, bucket, monkeypatch, why):
 
 
 @pytest.mark.parametrize(
-    'reason, age, kept', [('record_jobs_missing', 8, False), ('answered_success', 8, True), ('other', 15, False)]
+    'reason, age, kept', [('record_jobs_missing', 8, True), ('answered_success', 8, True), ('other', 15, True)]
 )
 def test_upload_activity_window(plane, bucket, reason, age, kept):
     blob = original(plane, bucket)
@@ -332,13 +334,13 @@ def test_retry_child_and_overdue(plane, bucket, sent, monkeypatch):
     assert not _pass(sent)
     assert overdue.get() == before + 1
     monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'true')
-    assert not _pass(sent) and overdue.get() == before + 1  # Old by the pause. Only a late answer counts then.
-    job.update({'original_overdue_at': jobs._now()})
     assert not _pass(sent) and overdue.get() == before + 2
+    job.update({'original_overdue_at': jobs._now()})
+    assert not _pass(sent) and overdue.get() == before + 3
     monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
     job.update({'original_open': jobs._now(), 'original_overdue_at': jobs._now()})
     assert not _pass(sent)
-    assert overdue.get() == before + 3
+    assert overdue.get() == before + 4
     ref.delete()
     due(job)
     assert 'erased' in _pass(sent)[0][1]

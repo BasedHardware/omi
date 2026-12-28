@@ -240,7 +240,8 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     tombstones.record_deletion('u', 'c')
     row = store.rows['users/u/deleted_conversations/c']
     times = {'deleted_at', 'created_at', 'started_at'}
-    assert set(row) == {'conversation_id', 'client_session_id', 'erases_voice_samples', *times}
+    assert set(row) == {'conversation_id', 'client_session_id', 'erases_voice_samples', 'recording_claimants', *times}
+    assert row['recording_claimants'] == []
     assert row['started_at'] == 'original-start'
     assert row['client_session_id'] == 'session'
     assert tombstones.is_deleted('u', 'c')
