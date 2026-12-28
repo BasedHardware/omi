@@ -1265,6 +1265,59 @@ static void test_dirty_batch_backoff(void)
     printf("dirty_batch_backoff: %d failures so far\n", failures);
 }
 
+/* AAD sleep is a single edge. A failed drain must not leave the rail on
+ * until another mic or BLE transition. */
+static void test_idle_power_off_after_backoff(void)
+{
+    disk_reset();
+    ram_reset();
+    omi_sd_power_fsm_init(&sd_power_fsm);
+    CHECK(sd_mount() == 0);
+    z_ops_record = true;
+    z_data_write_fail_remaining = 2;
+    push_records(RAW_PACKETS_PER_BATCH, 0x76, 0, 0);
+    sd_notify_mic_sleep(true);
+    run_worker_for(250);
+    CHECK(is_mounted && sd_enabled && current_batch_dirty && count_ops('D') == 1);
+    CHECK(k_msgq_num_used_get(&sd_prio_msgq) == 0);
+    run_worker_for(500);
+    CHECK(is_mounted && sd_enabled && current_batch_dirty && count_ops('D') == 2);
+    run_worker_for(250);
+    CHECK(count_ops('D') == 3 && count_ops('M') == 1);
+    CHECK(!current_batch_dirty && ring_state.write_seq == RAW_PACKETS_PER_BATCH);
+    CHECK(!is_mounted && !sd_enabled && sd_power_fsm.state == OMI_SD_IDLE_OFF);
+    z_ops_record = false;
+
+    /* The recovered batch is readable on wake. */
+    sd_notify_mic_sleep(false);
+    run_worker_for(500);
+    uint8_t buf[RAW_AUDIO_PACKET_BYTES];
+    uint32_t bytes = 0, packets = 0;
+    CHECK(read_packets_internal(0, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 1 && buf[4] == 0x76);
+
+    /* A wake during backoff cancels the idle power-off. */
+    z_sync_fail_remaining = 1;
+    int syncs = z_sync_call_count;
+    sd_notify_mic_sleep(true);
+    run_worker_for(250);
+    sd_notify_mic_sleep(false);
+    run_worker_for(500);
+    CHECK(is_mounted && sd_enabled && z_sync_call_count == syncs + 1);
+
+    /* No sync succeeded since wake, so the next clean unmount backs off for 500 ms. */
+    z_sync_fail_remaining = 1;
+    syncs = z_sync_call_count;
+    sd_notify_mic_sleep(true);
+    run_worker_for(500);
+    CHECK(is_mounted && sd_enabled && z_sync_call_count == syncs + 1);
+    run_worker_for(250);
+    CHECK(!is_mounted && !sd_enabled && z_sync_call_count == syncs + 2);
+    omi_sd_power_fsm_init(&sd_power_fsm);
+    atomic_set(&sd_boot_ready, 0);
+    printf("idle_power_off_after_backoff: %d failures so far\n", failures);
+}
+
 static void test_retry_during_power_off(void)
 {
     disk_reset();
@@ -1590,6 +1643,7 @@ int main(void)
     test_peek_info_never_writes();
     test_peek_info_clamps_to_capacity();
     test_dirty_batch_backoff();
+    test_idle_power_off_after_backoff();
     test_retry_during_power_off();
     test_ble_change_requests_flush();
     printf("sd_card harness: %d failures\n", failures);

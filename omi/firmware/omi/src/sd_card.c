@@ -1752,6 +1752,14 @@ static int get_packet_name_for_seq(uint64_t seq, char *buf, size_t buf_size)
     return 0;
 }
 
+static bool idle_power_off_due(void)
+{
+    k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
+    bool allow_off = omi_sd_power_should_sleep(&sd_power_fsm, k_msgq_num_used_get(&sd_msgq) > 0U);
+    k_spin_unlock(&sd_power_lock, key);
+    return allow_off;
+}
+
 void sd_worker_thread(void)
 {
     sd_req_t req;
@@ -1825,6 +1833,13 @@ void sd_worker_thread(void)
         if (pending_commit_valid || batch_blocks_writes()) {
             k_sleep(write_wait);
             continue;
+        }
+
+        /* AAD sleep may outlast a failed drain or unmount. Reconcile the
+         * current policy after backoff without waiting for another edge. */
+        if (is_mounted && !write_deferred() && idle_power_off_due()) {
+            req.type = REQ_POWER_OFF;
+            goto handle_req;
         }
 
         if (k_msgq_get(&sd_msgq, &req, write_wait) != 0) {
@@ -1962,13 +1977,7 @@ void sd_worker_thread(void)
                 }
                 /* Re-check the SD power FSM after draining: if BLE connected or
                  * the mic woke while we were flushing, stay mounted. */
-                bool allow_off;
-                {
-                    k_spinlock_key_t key = k_spin_lock(&sd_power_lock);
-                    allow_off = omi_sd_power_should_sleep(&sd_power_fsm, k_msgq_num_used_get(&sd_msgq) > 0U);
-                    k_spin_unlock(&sd_power_lock, key);
-                }
-                if (!allow_off) {
+                if (!idle_power_off_due()) {
                     break;
                 }
                 if (sd_unmount() != 0) {
