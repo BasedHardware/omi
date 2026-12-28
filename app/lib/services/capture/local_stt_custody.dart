@@ -18,9 +18,10 @@ abstract final class LocalSttCustody {
   static int _clears = 0;
   static bool get clearing => _clears > 0;
 
+  /// Retires what the previous sign-in could show. Its audio route stays: packets still arriving are
+  /// that account's, and the next recording selects its own route.
   static void accountChanged() {
     _generation++;
-    selectedLocalRoute = false;
     _changes.value++;
   }
 
