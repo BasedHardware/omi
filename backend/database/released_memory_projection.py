@@ -98,6 +98,17 @@ def _head(client: Any, uid: str, budget: Any) -> tuple[str, int, str] | None:
     return (token, generation, revision) if isinstance(revision, str) and revision else None
 
 
+def memory_cache_version(client: Any, uid: str, budget: Any = None) -> tuple[str, int, str] | None:
+    """Use the atomic source commit head even when raw query projections are disabled."""
+    try:
+        return _head(client, uid, budget)
+    except ListReadBudgetExhausted:
+        return None
+    except Exception:
+        _unavailable('memory_cache')
+        return None
+
+
 def _pack(snapshots: list[Any]) -> list[dict[str, Any]]:
     return [
         {

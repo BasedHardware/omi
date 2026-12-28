@@ -9,6 +9,7 @@ import pytest
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.testclient import TestClient
 from routers import metrics
+from database import released_memory_projection as projection
 from utils import external_list_reads as cache
 from utils.metrics import metrics_response
 from utils.other.timeout import TimeoutMiddleware
@@ -22,6 +23,7 @@ from utils.observability.external_lists import (
 
 @pytest.fixture(autouse=True)
 def isolate_flights(monkeypatch):
+    monkeypatch.setattr(projection, '_head', lambda client, uid, budget: ('stable', 1, 'stamp'))
     monkeypatch.setattr(cache, '_flights', {})
     monkeypatch.setenv('OMI_EXTERNAL_LIST_SINGLE_FLIGHT_ENABLED', 'false')
 

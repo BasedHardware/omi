@@ -18,6 +18,7 @@ from database import folders as folders_db
 from database.conversation_markers import ConversationMarkersUnavailable
 from dependencies import ApiKeyAuth
 from routers import developer, mcp
+from database import released_memory_projection as projection
 from utils import external_list_reads as cache
 from utils.conversations import media_disclosure, render
 from utils.mcp_server.cursors import encode_cursor
@@ -32,6 +33,7 @@ PATHS = ['/v1/dev/user/conversations', '/v1/dev/user/memories', '/v1/dev/user/ac
 
 @pytest.fixture
 def routes(monkeypatch):
+    monkeypatch.setattr(projection, '_head', lambda client, uid, budget: ('stable', 1, 'stamp'))
     monkeypatch.setattr(cache, 'has_markers', lambda uid, **kwargs: False)
     monkeypatch.setattr(developer, 'has_markers', lambda uid, **kwargs: False)
     monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: rows)
@@ -777,3 +779,26 @@ def test_cached_developer_tasks_recheck_every_source(routes, monkeypatch):
     removed.add('source')
     assert client.get(PATHS[2], headers=headers).json() == []
     assert calls.actions.call_count == 1
+
+
+@pytest.mark.parametrize('path,origin', [(PATHS[1], 'memories'), (PATHS[3], 'mcp_memories')])
+@pytest.mark.parametrize('change', ['commit', 'missing', 'offline'])
+def test_memory_page_rechecks_owner_version(routes, monkeypatch, path, origin, change):
+    client, state, calls, _ = routes
+    state.rows = [
+        {'id': 'synthetic', 'content': 'Offline fact', 'category': 'work', 'created_at': datetime.now(timezone.utc)}
+    ]
+    assert client.get(path).json()[0]['id'] == 'synthetic'
+    assert client.get(path).json()[0]['id'] == 'synthetic'
+    assert getattr(calls, origin).call_count == 1
+
+    def changed(client, uid, budget):
+        if change == 'offline':
+            raise TimeoutError
+        return None if change == 'missing' else ('stable', 2, 'stamp')
+
+    state.rows = []
+    monkeypatch.setattr(projection, '_head', changed)
+    assert client.get(path).json() == []
+    assert client.get(path).json() == []
+    assert getattr(calls, origin).call_count == (2 if change == 'commit' else 3)
