@@ -30,6 +30,8 @@ class TranscriptUnavailablePage extends StatefulWidget implements OmiPanePage {
   Object get paneGroup => ConversationDetailPage.group;
   @override
   Object get paneKey => id;
+  @override
+  bool get sideRail => false; // Keeps its top bar, also after a retry opens the conversation in place.
 
   @override
   State<TranscriptUnavailablePage> createState() => _TranscriptUnavailablePageState();
