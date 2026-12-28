@@ -16,12 +16,12 @@ conversation are stopped and erased, and the owner is told that the request was 
   `erasure` is `pending` until the server copy is gone, and the phone asks again later. After `cancelled` the phone
   sends the upload's other recordings again, and the same file gets the same private-cloud original. So an upload of
   several files answers 409 `sync_job_processing` until its originals are erased, whatever its list of originals says,
-  and so does every legacy upload, whose row does not say how many files it had. If some text is in a conversation: 409 `sync_job_processing` while a piece runs
-  or erasure is unfinished, then `already_processed` with the conversation ids; a completed upload answers it at once
-  and is not changed. A piece that waits for the text of an identical file, or that ended and has no receipt, counts as
-  text in a conversation. 409 `sync_job_not_cancellable` for coalesced uploads and live handoffs, and 409
-  `sync_job_processing` for `bp_go_` handles, so the phone keeps the request; nothing is recorded in either case. Text
-  in a conversation is not changed by this route.
+  and so does every legacy upload, whose row does not say how many files it had. If some text is in a conversation: 409
+  `sync_job_processing` while a piece runs or erasure is unfinished, then `already_processed` with the conversation ids;
+  a completed upload answers it at once and is not changed. A piece that waits for the text of an identical file, or
+  that ended and has no receipt, counts as text in a conversation. 409 `sync_job_not_cancellable` for coalesced uploads
+  and live handoffs, and 409 `sync_job_processing` for `bp_go_` handles, so the phone keeps the request; nothing is
+  recorded in either case. Text in a conversation is not changed by this route.
 - **409 has no time limit.** It lasts as long as its reason: a legal hold, a recovery that was prepared and never runs,
   a piece that waits for an identical file, or a `bp_go_` handle. So the request has no end date either: every request
   takes `expires_at` off the intake and the stopped pieces, and completion sets none on an intake with a request. The
@@ -47,11 +47,11 @@ conversation are stopped and erased, and the owner is told that the request was 
   If the owner has deleted every conversation of a published piece by the time of the erasure, its original goes with
   the others. A conversation that was merged into another one is not a deletion, so there the original stays.
 - **An upload without a list of originals** (older rows, and uploads whose files get none). The erasure takes every
-  unlinked original that names the upload, if none of its text is in a conversation; otherwise all of them stay. A file that an earlier upload stored first names that one, so nothing proves that none is left while the owner
-  has unlinked originals of other uploads: `erasure` stays `pending` until they are linked. The upload's other
-  recordings do not wait for it. No original names this upload any more (`owner_cancel_unproven` on the intake), so a
-  later erasure cannot take a file that was sent again. If an original of this upload cannot be read, the answer stays
-  409.
+  unlinked original that names the upload, if none of its text is in a conversation; otherwise all of them stay. A file
+  that an earlier upload stored first names that one, so nothing proves that none is left while the owner has unlinked
+  originals of other uploads: `erasure` stays `pending` until they are linked. The upload's other recordings do not wait
+  for it. No original names this upload any more (`owner_cancel_unproven` on the intake), so a later erasure cannot take
+  a file that was sent again. If an original of this upload cannot be read, the answer stays 409.
 - **Other recordings in the same upload.** After `cancelled` the status poll answers `failed` (`owner_cancelled`) and
   the phone uploads them again. While the answer is 409, the poll answers held `processing` (`batch_unit_held`), so the
   phone keeps their files; a legacy handle keeps its own status answer. After `already_processed` it answers `failed`,
