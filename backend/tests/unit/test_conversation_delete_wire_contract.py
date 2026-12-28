@@ -98,6 +98,7 @@ def _delete_client(monkeypatch) -> TestClient:
     monkeypatch.setattr(conversations.action_items_db, 'get_action_items_by_conversation', lambda *args, **kwargs: [])
     monkeypatch.setattr(conversations.action_items_db, 'get_action_items', lambda *a, **k: [])
     monkeypatch.setattr(conversations.action_items_db, 'delete_action_items_for_conversation', MagicMock())
+    monkeypatch.setattr(conversations.wider_delete, 'adds', lambda *args: False)
     app = FastAPI()
     register_account_gate_handlers(app)
     app.include_router(conversations.router)

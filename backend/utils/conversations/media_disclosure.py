@@ -14,6 +14,7 @@ from database.conversation_disclosure import disclose, project_intervals, record
 from database.conversation_markers import (
     BATCH_READ_SECONDS,
     ConversationMarkersUnavailable,
+    MarkerReadUnavailable,
     deleted_ids,
     has_markers,
 )
@@ -456,6 +457,12 @@ def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _S
     return {rid: (row, marker is not None and (marker.get('sync_merged_into') or True)) for rid, row, marker in found}
 
 
+class SourceBatchReadUnavailable(ConversationMarkersUnavailable):
+    """The combined BatchGet of source recordings and their markers failed."""
+
+    operation = 'source_batch_get'
+
+
 def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None) -> dict[str, _Source]:
     """A hundred ids at a time. Each batch has the time limit of a marker read and two attempts."""
     limits = dict(retry=None, timeout=BATCH_READ_SECONDS)
@@ -829,7 +836,10 @@ def visible_cards(
         # What was merged into a card or its recordings. The owner's view does not ask.
         wanted.update(*(_ids(_merged_from(row)) for row in rows if not owner))
         while wanted := wanted - sources.keys():
-            loaded = _load_page(client, user, [*wanted], budget)
+            try:
+                loaded = _load_page(client, user, [*wanted], budget)
+            except (*READ_ERRORS, KeyError) as exc:
+                raise SourceBatchReadUnavailable('Conversation visibility unavailable') from exc
             if owner:
                 # The plan is asked on the card. A locked recording under an open card takes nothing from its owner.
                 loaded = {
@@ -841,7 +851,11 @@ def visible_cards(
         found = [source for source, _ in sources.values() if source]
         cids = _ids(rows, 'id').union(*(_ids(source.get('claims'), 'conversation_id') for source in found))
         cids.update(*(_ids(item.get('sync_merged_from')) for item in [*rows, *found] if not owner))
-        deleted = deleted_ids(uid, cids, client=client, budget=budget)
+        try:
+            deleted = deleted_ids(uid, cids, client=client, budget=budget)
+        except MarkerReadUnavailable as exc:
+            exc.in_disclosure = True
+            raise
         if budget is not None:
             # Fill the same per-device cache used below under the search deadline.
             for item in [*rows, *found]:

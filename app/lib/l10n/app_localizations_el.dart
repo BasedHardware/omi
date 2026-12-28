@@ -1551,7 +1551,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Αποθηκεύεται σε αυτό το τηλέφωνο. Αποστέλλεται μόνο στον πάροχο μεταγραφής σας.';
+      'Το κλειδί API αποθηκεύεται σε αυτό το τηλέφωνο και αποστέλλεται στον πάροχο απομαγνητοφώνησής σας.';
 
   @override
   String get host => 'Διακομιστής';
@@ -14136,7 +14136,8 @@ class AppLocalizationsEl extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Και η περίληψη γράφτηκε σε αυτό το iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Κρατάτε τα πάντα σε αυτό το τηλέφωνο, οπότε δεν υπάρχει περίληψη.';
+  String get onDeviceWhyNoSummary =>
+      'Δεν υπάρχει περίληψη επειδή οι περιλήψεις για απομαγνητοφωνήσεις στη συσκευή είναι απενεργοποιημένες.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Γιατί το Omi Cloud έγραψε αυτή την περίληψη';
@@ -14156,10 +14157,11 @@ class AppLocalizationsEl extends AppLocalizations {
   String get onDeviceRedoHint => 'Αναβαθμίστε σε Omi Pro για διαχωρισμό ομιλητών και μεγαλύτερη ακρίβεια';
 
   @override
-  String get onDeviceKeepEverything => 'Διατήρηση όλων σε αυτό το τηλέφωνο';
+  String get onDeviceKeepEverything => 'Παράλειψη περιλήψεων για απομαγνητοφωνήσεις στη συσκευή';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Μόνο μεταγραφές, χωρίς περιλήψεις';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Δεν δημιουργείται αυτόματα περίληψη για απομαγνητοφωνήσεις στη συσκευή. Το Omi μπορεί ακόμα να λαμβάνει ήχο κατά τη ζωντανή απομαγνητοφώνηση και τον συγχρονισμό με το cloud, καθώς και κείμενο όταν συνομιλείτε, κάνετε αλλαγές ή απενεργοποιείτε αυτή τη ρύθμιση.';
 
   @override
   String get onDeviceAfterLiveHours => 'Όταν φτάσετε το όριό σας';

@@ -1548,7 +1548,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get enterApiKey => 'Introdu cheia API';
 
   @override
-  String get storedLocallyNeverShared => 'Salvat pe acest telefon. Trimis doar furnizorului de transcriere.';
+  String get storedLocallyNeverShared =>
+      'Cheia API este stocată pe acest telefon și trimisă furnizorului tău de transcriere.';
 
   @override
   String get host => 'Gazdă';
@@ -14105,7 +14106,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Rezumatul a fost scris tot pe acest iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Păstrezi totul pe acest telefon, deci nu există rezumat.';
+  String get onDeviceWhyNoSummary =>
+      'Nu există niciun rezumat deoarece rezumatele transcrierilor realizate pe dispozitiv sunt dezactivate.';
 
   @override
   String get onDeviceWhyCloudTitle => 'De ce a scris Omi Cloud acest rezumat';
@@ -14125,10 +14127,11 @@ class AppLocalizationsRo extends AppLocalizations {
   String get onDeviceRedoHint => 'Treci la Omi Pro pentru separarea vorbitorilor și o precizie mai mare';
 
   @override
-  String get onDeviceKeepEverything => 'Păstrează totul pe acest telefon';
+  String get onDeviceKeepEverything => 'Omite rezumatele transcrierilor realizate pe dispozitiv';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Doar transcrieri, fără rezumate';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Transcrierile realizate pe dispozitiv nu primesc un rezumat automat. Omi poate primi în continuare audio din transcrierea în timp real și sincronizarea în cloud, iar text când discuți pe chat, editezi sau dezactivezi această opțiune.';
 
   @override
   String get onDeviceAfterLiveHours => 'Când atingi limita';

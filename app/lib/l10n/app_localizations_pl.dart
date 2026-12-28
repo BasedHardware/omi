@@ -1541,7 +1541,8 @@ class AppLocalizationsPl extends AppLocalizations {
   String get enterApiKey => 'Wprowadź swój klucz API';
 
   @override
-  String get storedLocallyNeverShared => 'Zapisane w tym telefonie. Wysyłane tylko do dostawcy transkrypcji.';
+  String get storedLocallyNeverShared =>
+      'Klucz API jest przechowywany na tym telefonie i wysyłany do dostawcy usługi transkrypcji.';
 
   @override
   String get host => 'Host';
@@ -14085,7 +14086,8 @@ class AppLocalizationsPl extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Podsumowanie również powstało na tym iPhonie.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Przechowujesz wszystko na tym telefonie, więc nie ma podsumowania.';
+  String get onDeviceWhyNoSummary =>
+      'Nie ma podsumowania, bo podsumowania transkrypcji utworzonych na urządzeniu są wyłączone.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Dlaczego Omi Cloud napisało to podsumowanie';
@@ -14105,10 +14107,11 @@ class AppLocalizationsPl extends AppLocalizations {
   String get onDeviceRedoHint => 'Przejdź na Omi Pro, aby rozróżniać mówców i uzyskać większą dokładność';
 
   @override
-  String get onDeviceKeepEverything => 'Przechowuj wszystko na tym telefonie';
+  String get onDeviceKeepEverything => 'Pomiń podsumowania transkrypcji utworzonych na urządzeniu';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Tylko transkrypcje, bez podsumowań';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Transkrypcje na urządzeniu nie są automatycznie podsumowywane. Omi nadal może otrzymywać dźwięk podczas transkrypcji na żywo i synchronizacji z chmurą, a tekst podczas czatu, edycji lub po wyłączeniu tej opcji.';
 
   @override
   String get onDeviceAfterLiveHours => 'Gdy osiągniesz limit';

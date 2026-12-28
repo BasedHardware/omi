@@ -1620,6 +1620,8 @@ def get_conversations(
     uid = auth.uid
     status = 500
     returned_count = None
+    stage = 'admission'
+    budget = None
     try:
         if include_transcript:
             check_conversation_transcript_read_limit(auth, request=request)
@@ -1635,6 +1637,7 @@ def get_conversations(
             raise HTTPException(status_code=400, detail="Invalid category. Please provide a valid category.")
 
         budget = external_lists.developer_conversation_list_budget(request, response, auth)
+        stage = 'cache'
         history = history_gate.HistoryGate(uid)
         cached = (
             external_lists.cached_external_list(request, response, auth, locals())
@@ -1644,6 +1647,7 @@ def get_conversations(
         )
         if cached is not None:
             rows = json.loads(bytes(cached.body))
+            stage = 'cache_probe'
             # A nonempty cached body lacks the source ids needed to verify pairing and recording state.
             if not rows and not has_markers(uid, budget=budget):
                 status = 200
@@ -1654,6 +1658,7 @@ def get_conversations(
         next_cursor = None
         offset_advance = None
         if not include_transcript and folder_id is None and starred is None:
+            stage = 'cards'
             try:
                 conversations, next_cursor = conversation_cards_page_core(
                     uid,
@@ -1684,6 +1689,7 @@ def get_conversations(
                 )
             # Defined after cached_external_list(..., locals()) so the cache key is unchanged.
             page: dict = {}
+            stage = 'filtered_page'
             conversations = conversations_db.get_conversations_without_photos(
                 uid,
                 limit + 1,
@@ -1711,10 +1717,12 @@ def get_conversations(
             verification_budget = budget or list_read_budget_for_request(
                 request, route='developer-conversations', owner_uid=uid, context=auth
             )
+            stage = 'disclosure'
             conversations = media_disclosure.visible_cards(
                 uid, conversations[:limit], owner=True, budget=verification_budget
             )
             conversations = history.rows(conversations)
+            stage = 'filtered_page'
         if budget is not None and budget.truncated and not conversations and offset == 0:
             # An incomplete first window has no verified position to resume from.
             raise ListReadBudgetExhausted(budget.exhaustion_reason or 'deadline')
@@ -1741,9 +1749,11 @@ def get_conversations(
             for conv in unlocked_conversations:
                 conv.pop('transcript_segments', None)
         else:
+            stage = 'speakers'
             enrichment_budget = {'budget': budget} if budget is not None else {}
             populate_speaker_names(uid, unlocked_conversations, preserve_api_values=True, **enrichment_budget)
 
+        stage = 'folders'
         populate_folder_names(uid, unlocked_conversations, **({'budget': budget} if budget is not None else {}))
 
         # Validate each record individually so a single malformed/legacy doc doesn't fail the whole page
@@ -1788,6 +1798,9 @@ def get_conversations(
         returned_count = 0 if returned_count is None else returned_count
         raise
     finally:
+        if status == 503 and request is not None:
+            request.state.developer_list_stage = stage
+            request.state.developer_list_deadline = budget.firestore_deadline_operation if budget is not None else None
         _audit_developer_read(
             request=request,
             auth=auth,
@@ -2835,6 +2848,21 @@ def create_conversation_from_segments(
     )
 
 
+def _widen_delete(uid: str, conversation_id: str) -> bool:
+    """Owe the memories of a conversation that a delete without them removed. False if there is nothing to add."""
+    from utils.conversations import wider_delete
+
+    scope = conversation_tombstones.DeleteScope.WITH_MEMORIES
+    try:
+        if not wider_delete.adds(uid, conversation_id, scope):
+            return False
+        wider_delete.accept(uid, conversation_id, scope)
+        wider_delete.accept_sources(uid, conversation_id, scope)
+    except Exception as error:
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
+    return True
+
+
 @router.delete(
     "/v1/dev/user/conversations/{conversation_id}",
     tags=["Conversations"],
@@ -2888,6 +2916,8 @@ def delete_conversation_endpoint(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
             ) from error
     gone = is_pre_pairing_quarantined(conversation) or not conversation or (hidden and not repeated)
+    if conversation is None and repeated and cascade and _widen_delete(uid, conversation_id):
+        return {"success": True}
     if gone or conversation.get('sync_merged_into'):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
@@ -3035,6 +3065,8 @@ def delete_conversation_endpoint(
     vector_db.delete_vector(uid, conversation_id)
     vector_db.delete_transcript_chunk_vectors(uid, conversation_id)
     settle_interrupted_delete(uid, conversation_id, scope)
+    if repeated and cascade:
+        _widen_delete(uid, conversation_id)
     return {"success": True}
 
 
