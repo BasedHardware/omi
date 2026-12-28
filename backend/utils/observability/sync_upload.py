@@ -125,6 +125,9 @@ def log_ingest_failure(logger, error: Exception, intake_started: float) -> None:
             # Only the GAPIC wrapper closes over a method from the fixed Firestore method list.
             if frame.f_code.co_qualname == '_bounded_gapic.<locals>.bounded':
                 rpc = f" rpc={frame.f_locals['name']}"
+        elif module in ('database.firestore_document_probe', 'database.firestore_read_scope'):
+            # SDK read instrumentation wraps DocumentReference.get below the application caller.
+            continue
         elif module.startswith(('database.', 'utils.', 'routers.')):
             operation = f'{module}.{frame.f_code.co_name}:{line}'
     logger.error(

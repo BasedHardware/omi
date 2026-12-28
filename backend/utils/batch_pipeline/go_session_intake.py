@@ -29,6 +29,7 @@ from config.go_routing import Decision
 from config.policy import BatchUnitPolicy, kill_switch
 from config.record_audio import record_identity
 from config.rollout_cohorts import valid_uid
+from database import rpc_deadline
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_engine_pin import (
     EnginePin,
@@ -152,6 +153,7 @@ def owner_pin(uid, store=None):
 
     if store is None:
         store = _default_pin_store()
+    rpc_deadline.bind_firestore_client(store.client)
     snapshot = owner_reference(store, uid).get(timeout=2, retry=None)
     return read_pin(snapshot.to_dict() or {})
 
