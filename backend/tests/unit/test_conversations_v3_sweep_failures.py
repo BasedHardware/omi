@@ -70,7 +70,9 @@ class Scan:
         return self
 
     def start_after(self, cursor):
-        self.after = cursor if isinstance(cursor, list) else [cursor.to_dict()['v3_pending_since'], cursor.reference]
+        self.after = (
+            cursor if isinstance(cursor, (list, tuple)) else [cursor.to_dict()['v3_pending_since'], cursor.reference]
+        )
         return self
 
     def pending(self):

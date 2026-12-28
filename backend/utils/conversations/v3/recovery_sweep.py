@@ -140,7 +140,7 @@ def stale_position(client, key):
             if key == PROCESSING_CURSOR_KEY:
                 return [client.document(json.loads(raw))]
             cutoff, since, path = json.loads(raw)
-            return datetime.fromisoformat(cutoff), [datetime.fromisoformat(since), client.document(path)]
+            return datetime.fromisoformat(cutoff), (datetime.fromisoformat(since), client.document(path))
     except Exception:
         record_fallback(
             component='conversations_v3',
