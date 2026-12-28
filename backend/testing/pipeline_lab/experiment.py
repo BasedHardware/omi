@@ -28,7 +28,9 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from testing.pipeline_lab.store import atomic_write_json, lab_root, read_json, read_jsonl
+from testing.pipeline_lab.affected import CodeState
+from testing.pipeline_lab.keys import hash_json
+from testing.pipeline_lab.store import StoreRefused, atomic_write_json, lab_root, read_json, read_jsonl, safe_segment
 
 # Per-day numbers in print order. Recompute fragmentation over the combined speech hours.
 SCORECARD = (
@@ -94,16 +96,39 @@ def run_errors(run_dir: Path) -> int:
     return sum(non_200(call) for call in read_jsonl(run_dir / 'llm_calls.jsonl'))
 
 
+def _unique(labels: Iterable[str], what: str) -> list[str]:
+    normalized = [slug(label) for label in labels]
+    if len(set(normalized)) != len(normalized):
+        raise ExperimentError(f'duplicate {what} after normalization')
+    return normalized
+
+
+def _validate_days(days: Sequence[str]) -> None:
+    if not days:
+        raise ExperimentError('at least one day is required')
+    _unique(days, 'day')
+    try:
+        for day in days:
+            safe_segment(day, 'day')
+    except StoreRefused:
+        raise ExperimentError('invalid day') from None
+
+
 def load_plan(path: Path) -> dict[str, dict[str, Any]]:
-    plan = json.loads(Path(path).read_text(encoding='utf-8'))
+    def unique_keys(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ExperimentError('duplicate key in plan')
+        return obj
+
+    plan = json.loads(Path(path).read_text(encoding='utf-8'), object_pairs_hook=unique_keys)
     if not isinstance(plan, dict) or not plan:
         raise ExperimentError('plan must be a non-empty JSON object of arm -> {"worktree": ...}')
-    out = {}
+    arms = _unique(plan, 'arm')
     for arm, spec in plan.items():
         if not isinstance(spec, dict) or not spec.get('worktree'):
             raise ExperimentError(f'arm {slug(arm)}: "worktree" is required')
-        out[slug(arm)] = spec
-    return out
+    return dict(zip(arms, plan.values()))
 
 
 def build_overlay(backend: Path, spec: Mapping[str, Any]) -> dict[str, Any]:
@@ -199,21 +224,39 @@ def run_experiment(
 ) -> dict[str, Any]:
     """Run every (arm, day) in turn. Fail fast: a run that exits nonzero, or still has non-200 LLM calls after
     ``retries`` cache-preserving reruns, stops the experiment with ``status: failed``."""
+    _validate_days(days)
+    if not plan:
+        raise ExperimentError('at least one arm is required')
+    _unique(plan, 'arm')
     path = root / 'experiments' / f'{slug(name)}.json'
-    manifest = read_json(path) or {'name': slug(name), 'runs': {}}
+    manifest = read_json(path, {'name': slug(name), 'runs': {}})
+    if not isinstance(manifest, dict) or not isinstance(manifest.get('runs'), dict):
+        raise ExperimentError('invalid experiment manifest')
     # A later run adds arms or days; keep the earlier ones so the manifest still names every run it holds.
     manifest.update(
         status='running',
+        measurement_validity='invalid-test',
         days=list(dict.fromkeys([*manifest.get('days', []), *days])),
-        arms=list(dict.fromkeys([*manifest.get('arms', []), *plan])),
+        arms=list(dict.fromkeys(slug(a) for a in [*manifest.get('arms', []), *plan])),
     )
+    _validate_days(manifest['days'])
     for arm, spec in plan.items():
         arm = slug(arm)
         backend = Path(spec['worktree']).expanduser().resolve() / 'backend'
         overlay_config = build_overlay(backend, spec)
+        # Store only a digest. Paths, overlay contents and gateway URLs can be private.
+        tree = CodeState(backend.parent).tree_key()
         for day in days:
             key = f'{day}/{arm}'
-            if (manifest['runs'].get(key) or {}).get('status') == 'ok':
+            day_data = read_json(root / 'corpus' / day / 'day.json')
+            inputs = hash_json([key, day_data, str(backend), tree, overlay_config, llm_mode, llm_upstream, budget_usd])
+            accepted = manifest['runs'].get(key) or {}
+            if accepted.get('status') == 'ok':
+                if accepted.get('inputs') != inputs:
+                    raise ExperimentError(f'{key}: replay inputs changed or unknown; use a new arm label')
+                directory = _run_dir(root, manifest, day, arm)
+                if not _complete(directory, day) or run_errors(directory):
+                    raise ExperimentError(f'{key}: accepted run missing or no longer usable')
                 log(f'SKIP {key} (accepted earlier)')
                 continue
             attempts = []
@@ -222,6 +265,8 @@ def run_experiment(
                 if (root / 'runs' / run_id / 'run.json').exists():
                     raise ExperimentError(f'run {run_id} already exists; pick another experiment name or arm label')
                 overlay = root / 'overlays' / f'{run_id}.json'
+                if attempt == 0:
+                    atomic_write_json(path, manifest)
                 atomic_write_json(overlay, overlay_config)
                 started = time.monotonic()
                 code = launch(
@@ -234,15 +279,29 @@ def run_experiment(
                 if code != 0 or errors == 0:
                     break
             last = attempts[-1]
-            ok = last['exit_code'] == 0 and last['non_200_calls'] == 0
-            manifest['runs'][key] = {'status': 'ok' if ok else 'failed', 'run_id': last['run_id'], 'attempts': attempts}
+            ok = last['exit_code'] == 0 and last['non_200_calls'] == 0 and _complete(root / 'runs' / run_id, day)
+            manifest['runs'][key] = {
+                'status': 'ok' if ok else 'failed',
+                'run_id': run_id,
+                'attempts': attempts,
+                'inputs': inputs,
+            }
             if not ok:
                 manifest['status'] = 'failed'
                 atomic_write_json(path, manifest)
-                log(f'FAIL {key}: ' + ('non-200 LLM calls after retry' if last['exit_code'] == 0 else 'replay failed'))
+                log(
+                    f'FAIL {key}: '
+                    + ('non-200 LLM calls after retry' if last['non_200_calls'] else 'replay failed or incomplete')
+                )
                 return manifest
             atomic_write_json(path, manifest)
     manifest['status'] = 'ok'
+    if all(
+        manifest['runs'].get(f'{day}/{arm}', {}).get('status') == 'ok'
+        for day in manifest['days']
+        for arm in manifest['arms']
+    ):
+        manifest['measurement_validity'] = 'valid'
     atomic_write_json(path, manifest)
     return manifest
 
@@ -251,10 +310,29 @@ def run_experiment(
 
 
 def _run_dir(root: Path, manifest: Mapping[str, Any] | None, day: str, arm: str) -> Path:
-    accepted = ((manifest or {}).get('runs') or {}).get(f'{day}/{arm}') or {}
-    if accepted.get('status') not in (None, 'ok'):
-        raise ExperimentError(f'{day}/{arm} is recorded as {accepted["status"]}; rerun it before comparing')
-    return root / 'runs' / (accepted.get('run_id') or f'{slug(day)}-{arm}')
+    if manifest is None:
+        return root / 'runs' / f'{slug(day)}-{arm}'
+    runs = manifest.get('runs')
+    accepted = runs.get(f'{day}/{arm}') if isinstance(runs, dict) else None
+    if not isinstance(accepted, dict) or not accepted.get('run_id'):
+        raise ExperimentError(f'{day}/{arm}: no accepted run in manifest')
+    if accepted.get('status') != 'ok':
+        raise ExperimentError(f'{day}/{arm} is recorded as {accepted.get("status")}; rerun it before comparing')
+    try:
+        return root / 'runs' / safe_segment(accepted['run_id'], 'run id')
+    except StoreRefused:
+        raise ExperimentError('invalid run id') from None
+
+
+def _complete(directory: Path, day: str) -> bool:
+    record = read_json(directory / 'run.json')
+    return (
+        isinstance(record, dict)
+        and record.get('status') == 'complete'
+        and record.get('day_id') == day
+        and record.get('run_id') == directory.name
+        and (directory / 'conversations').is_dir()
+    )
 
 
 def read_ground_truth(path: Path) -> list[dict[str, Any]]:
@@ -275,8 +353,6 @@ def arm_totals(
 
     totals: dict[str, float] = {}
     for run_dir in run_dirs:
-        if not (run_dir / 'conversations').is_dir():
-            raise ExperimentError(f'missing run {run_dir.name}')
         values = {
             **day_metrics(run_dir),
             **experiment_metrics(run_dir, cache_root=cache_root, ground_truth=ground_truth),
@@ -302,15 +378,36 @@ def compare(
 ) -> dict[str, Any]:
     """Per-arm totals over ``days``, each arm's delta against ``baseline`` and the noise floor
     ``|noise_arm - baseline|``. Refuses any run with a non-200 LLM call."""
+    _validate_days(days)
     baseline = slug(baseline)
-    noise_arm = slug(noise_arm) if noise_arm else None
-    arms = list(dict.fromkeys([baseline, *filter(None, [noise_arm]), *(slug(arm) for arm in arms)]))
-    roots = {slug(arm): Path(value) for arm, value in (roots or {}).items()}
+    noise_arm = slug(noise_arm) if noise_arm is not None else None
+    if noise_arm == baseline:
+        raise ExperimentError('noise arm must differ from baseline')
+    arms = list(dict.fromkeys([baseline, *filter(None, [noise_arm]), *_unique(arms, 'arm')]))
+    roots = roots or {}
+    roots = dict(zip(_unique(roots, 'root arm'), map(Path, roots.values())))
     totals = {}
+    seen = set()
     for arm in arms:
         arm_root = roots.get(arm, root)
-        manifest = read_json(arm_root / 'experiments' / f'{slug(name)}.json') if name else None
-        dirs = [_run_dir(arm_root, manifest, day, arm) for day in days]
+        manifest = None
+        if name is not None:
+            path = arm_root / 'experiments' / f'{slug(name)}.json'
+            # Only an explicit cross-store arm may come from a store without this manifest.
+            if arm_root.resolve() == root.resolve() or path.exists():
+                manifest = read_json(path)
+                if not isinstance(manifest, dict):
+                    raise ExperimentError(f'{arm}: missing experiment manifest')
+        dirs = []
+        for day in days:
+            directory = _run_dir(arm_root, manifest, day, arm)
+            if not _complete(directory, day):
+                raise ExperimentError(f'missing or incomplete run {directory.name}')
+            resolved = directory.resolve()
+            if resolved in seen:
+                raise ExperimentError(f'{day}/{arm}: duplicate run')
+            seen.add(resolved)
+            dirs.append(directory)
         totals[arm] = arm_totals(dirs, cache_root=arm_root, ground_truth=ground_truth)
     poisoned = sorted(arm for arm, values in totals.items() if values.get('non_200_calls'))
     if poisoned:
@@ -330,8 +427,16 @@ def compare(
                 'pct': round(100 * delta / base[key], 1) if base.get(key) else None,
                 'beyond_noise': abs(delta) > noise[key] if noise_arm and arm != noise_arm else None,
             }
-    return {'days': list(days), 'baseline': baseline, 'noise_arm': noise_arm, 'metrics': keys, 'totals': totals,
-            'deltas': deltas, 'noise': noise}  # fmt: skip
+    return {
+        'measurement_validity': 'valid',
+        'days': list(days),
+        'baseline': baseline,
+        'noise_arm': noise_arm,
+        'metrics': keys,
+        'totals': totals,
+        'deltas': deltas,
+        'noise': noise,
+    }
 
 
 def format_markdown(card: Mapping[str, Any]) -> str:
@@ -384,7 +489,7 @@ def add_parser(sub: Any, common: Any) -> None:
 
 def main(args: Any, as_json: bool) -> int:
     root = lab_root(getattr(args, 'root', None))
-    days = [day.strip() for day in args.days.split(',') if day.strip()]
+    days = [day.strip() for day in args.days.split(',')]
     try:
         if args.experiment_command == 'run':
             token = args.token_file
@@ -402,9 +507,11 @@ def main(args: Any, as_json: bool) -> int:
             arm, _, value = item.partition('=')
             if not value:
                 raise ExperimentError('--root-for takes ARM=ROOT')
+            if arm in roots:
+                raise ExperimentError('duplicate root arm')
             roots[arm] = Path(value).expanduser()
         card = compare(
-            root=root, arms=[a for a in args.arms.split(',') if a.strip()], days=days, baseline=args.baseline,
+            root=root, arms=args.arms.split(','), days=days, baseline=args.baseline,
             noise_arm=args.noise_arm, roots=roots, name=args.name,
             ground_truth=read_ground_truth(args.ground_truth) if args.ground_truth else None,
         )  # fmt: skip
@@ -413,5 +520,8 @@ def main(args: Any, as_json: bool) -> int:
     except (ExperimentError, OSError, ValueError) as error:
         # Messages carry arm labels, days and run ids only.
         message = str(error) if isinstance(error, ExperimentError) else type(error).__name__
-        print(json.dumps({'error': message}) if as_json else f'error: {message}', file=sys.stderr)
+        print(
+            json.dumps({'error': message, 'measurement_validity': 'invalid-test'}) if as_json else f'error: {message}',
+            file=sys.stderr,
+        )
         return 2

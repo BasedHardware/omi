@@ -248,3 +248,29 @@ def test_record_repair_hold_requires_matching_serving_and_producer_pins(monkeypa
         check('')
     with pytest.raises(ValueError, match='Cloud Run'):
         check('8')
+
+
+def test_request_tracing_is_off_in_production():
+    names = {'LANGCHAIN_TRACING', 'LANGCHAIN_TRACING_V2', 'LANGSMITH_TRACING', 'LANGSMITH_TRACING_V2'}
+
+    def settings(node):
+        if isinstance(node, dict):
+            if node.get('name') in names:
+                yield node['name'], node.get('value')
+            for key, value in node.items():
+                if key in names:
+                    yield key, value.get('value') if isinstance(value, dict) else value
+                yield from settings(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from settings(value)
+
+    sources = [
+        yaml.load((ROOT / 'backend/deploy/runtime_env.yaml').read_text(), Loader=SAFE_LOADER)['environments']['prod']
+    ]
+    sources += [yaml.load((ROOT / 'backend/deploy/ops/prod.yaml').read_text(), Loader=SAFE_LOADER)]
+    charts = sorted((ROOT / 'backend/charts').glob('*/prod_*values.yaml'))
+    sources += [yaml.load(path.read_text(), Loader=SAFE_LOADER) for path in charts]
+    found = [setting for source in sources for setting in settings(source)]
+    assert len(found) >= 7
+    assert {value for _, value in found} == {'false'}

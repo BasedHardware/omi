@@ -1,6 +1,4 @@
-// Two reliability experiments for a conversation still in progress.
-// no_live_player: its page has no audio player (the audio is still arriving).
-// title_at_end: it reads "Listening" until it ends, whatever name the server holds for it.
+// Live conversations: the audio player experiment and the server title on Home.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -139,16 +137,9 @@ void main() {
     });
   });
 
-  group('title_at_end', () {
-    test('off: a conversation in progress shows the name the server gave it', () {
+  group('live title', () {
+    test('a conversation in progress shows the name the server gave it', () {
       expect(awaitsLiveTitle(_conversation(live: true)), isFalse);
-      expect(awaitsLiveTitle(_conversation(live: true, title: '')), isTrue);
-    });
-
-    test('on: a conversation in progress has no name, an ended one keeps its own', () {
-      ReliabilityExperiments.overrideForTesting({'title_at_end'});
-
-      expect(awaitsLiveTitle(_conversation(live: true)), isTrue);
       expect(awaitsLiveTitle(_conversation(live: true, title: '')), isTrue);
       expect(awaitsLiveTitle(_conversation(live: false)), isFalse);
     });
@@ -166,11 +157,9 @@ void main() {
       return title;
     }
 
-    testWidgets('Home row: Listening while in progress, the name once ended', (tester) async {
+    testWidgets('Home row: Listening until named, then the same name through completion', (tester) async {
+      expect(await rowTitle(tester, _conversation(live: true, title: '')), 'Listening');
       expect(await rowTitle(tester, _conversation(live: true)), 'Launch plan review');
-
-      ReliabilityExperiments.overrideForTesting({'title_at_end'});
-      expect(await rowTitle(tester, _conversation(live: true)), 'Listening');
       expect(await rowTitle(tester, _conversation(live: false)), 'Launch plan review');
     });
   });

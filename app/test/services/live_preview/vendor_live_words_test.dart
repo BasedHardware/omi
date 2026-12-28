@@ -260,6 +260,7 @@ void main() {
     speak(50 * 20); // 20 s of audio
     await pumpEventQueue();
     // Waits of 1, 2, 4, 8 s: five dials fit in 20 s, not one per frame.
+    expect(sockets, isNotEmpty);
     expect(sockets.length, lessThanOrEqualTo(5));
     expect(sockets.every((socket) => socket.sent.isEmpty), isTrue);
   });

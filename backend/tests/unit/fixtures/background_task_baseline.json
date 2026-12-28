@@ -510,6 +510,27 @@
       "kind": "start_background_task",
       "count": 1,
       "why": "SCA-10460 awaits the account-locked claim under asyncio.shield so a timed-out GET cannot release the lock mid-write. Before commit, a killed worker leaves the grant available. The transaction stores prepaid access and the original trial together. After commit, the next eligible lookup can retry the same trial stop idempotently before trial end. Without another lookup, a missed stop needs reconciliation before renewal."
+    },
+    {
+      "path": "utils/voice_inbox.py",
+      "function": "hand_off_voice_prompt",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Press sent to the agent the person connected (#31117): the prompt is stored before this starts, and an agent's webhook can take longer than the app should wait. Started with finish_on_shutdown, so a rolling deploy lets it end. Losing it at SIGKILL loses no words: they stay in the person's Omi chat, an agent that reads its inbox still finds them there, and a request without an answer can be sent again."
+    },
+    {
+      "path": "utils/agent_handoff.py",
+      "function": "hand_off_press",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Omi's line about that press (2026-12-27): waits for the delivery and then stores one chat row that says what came of it, also when the app hangs up first. Started with finish_on_shutdown. Losing it at SIGKILL only leaves the press without that line; the person's own message keeps the delivery state."
+    },
+    {
+      "path": "utils/agent_handoff.py",
+      "function": "agent_connected",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "The request that waited for an agent (2026-12-27): starts as the person connects one, and the page that connects it must not wait for a delivery. Started with finish_on_shutdown. Losing it at SIGKILL sends nothing twice: the request stays unsent under its own mark in the chat, and the person can send it from there."
     }
   ]
 }

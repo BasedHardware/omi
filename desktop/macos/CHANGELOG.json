@@ -2,6 +2,48 @@
   "unreleased": [],
   "releases": [
     {
+      "version": "0.12.617",
+      "date": "2026-12-28",
+      "changes": [
+        "Fixed undoing a deleted task so it stays linked to its conversation"
+      ]
+    },
+    {
+      "version": "0.12.616",
+      "date": "2026-12-28",
+      "changes": [
+        "Bug fixes and improvements"
+      ]
+    },
+    {
+      "version": "0.12.615",
+      "date": "2026-12-28",
+      "changes": [
+        "Bug fixes and improvements"
+      ]
+    },
+    {
+      "version": "0.12.614",
+      "date": "2026-12-28",
+      "changes": [
+        "Show a conversation’s title while Omi is still listening"
+      ]
+    },
+    {
+      "version": "0.12.613",
+      "date": "2026-12-27",
+      "changes": [
+        "Bug fixes and improvements"
+      ]
+    },
+    {
+      "version": "0.12.612",
+      "date": "2026-12-27",
+      "changes": [
+        "Bug fixes and improvements"
+      ]
+    },
+    {
       "version": "0.12.611",
       "date": "2026-12-27",
       "changes": [

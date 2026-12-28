@@ -48,7 +48,7 @@ func (p Ports) receive(ctx context.Context, c apix.Call, in apix.Input, shared b
 		return o
 	}
 	if shared {
-		if o = p.expand(ctx, c, in, files); o.Status != 0 {
+		if o = p.expand(ctx, c, in, files, p.Blobs.Recover); o.Status != 0 {
 			return o
 		}
 	}

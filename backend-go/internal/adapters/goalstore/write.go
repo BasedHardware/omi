@@ -236,7 +236,15 @@ func (m mutation) update(g, patch goals.Document) (goals.Document, error) {
 }
 
 func (m mutation) patch(g goals.Document) (goals.Document, error) {
-	patch := maps.Clone(m.w.Fields)
+	patch, err := goalPatch(g, m.w.Fields)
+	if err != nil {
+		return nil, err
+	}
+	return m.update(g, patch)
+}
+
+func goalPatch(g, fields goals.Document) (goals.Document, error) {
+	patch := maps.Clone(fields)
 	clearMetric := patch["clear_metric"] == true
 	delete(patch, "clear_metric")
 	raw, explicit := patch["metric"]
@@ -276,5 +284,5 @@ func (m mutation) patch(g goals.Document) (goals.Document, error) {
 		patch["metric"] = metric
 		aliases(patch, metric)
 	}
-	return m.update(g, patch)
+	return patch, nil
 }

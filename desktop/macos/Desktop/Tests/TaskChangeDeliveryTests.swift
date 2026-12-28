@@ -604,6 +604,21 @@ final class TaskChangeDeliveryTests: XCTestCase {
     XCTAssertEqual(open.map(\.id), ["plants"])
   }
 
+  func testUndoOfADeleteKeepsTheTaskOnItsConversation() async throws {
+    server.add("call", ["conversation_id": "conversation-1"])
+    let task = try await known("call", add: false)
+    await store.deleteTask(task)
+    XCTAssertNil(server.field("id", of: "call") as String?)
+
+    let restored = await store.restoreTask(task)
+
+    let id = try XCTUnwrap(restored?.id)
+    XCTAssertEqual(server.field("conversation_id", of: id), "conversation-1")
+    XCTAssertEqual(restored?.conversationId, "conversation-1")
+    let stored = try await row(id)
+    XCTAssertEqual(stored.conversationId, "conversation-1")
+  }
+
   // MARK: - Helpers
 
   /// A task both the server and this Mac have.

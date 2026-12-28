@@ -1,7 +1,7 @@
 """Conversation-lifetime frame evidence reads and deletion convergence."""
 
 from __future__ import annotations
-from utils.conversations.layer import read_product as read_product_conversation
+from utils.conversations.layer import read_live_product
 
 from collections.abc import Callable
 
@@ -19,7 +19,7 @@ def read_conversation_frame(
     conversation_id: str,
     photo_id: str,
 ) -> tuple[bytes, str]:
-    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
+    conversation = read_live_product(conversations_db.get_conversation, uid, conversation_id)
     if not conversation or conversations_db.is_soft_deleted(conversation):
         raise KeyError("conversation frame not found")
     photos = conversations_db.get_conversation_photos(uid, conversation_id) or []
@@ -78,7 +78,7 @@ def delete_conversation_and_frame_evidence(
     source_ids = merged_sources.claim(uid, conversation_id, merged_sources.named_by(conversation))
     lake_wipe.purge_conversation_lake_objects(uid, conversation_id, source_ids)
     if default_deleter is not None:
-        default_deleter(uid, conversation_id, conversation_row={**conversation, "sync_merged_from": source_ids})
+        default_deleter(uid, conversation_id, conversation_row=conversation, claimed_sources=source_ids)
     else:
         deleter(uid, conversation_id)
     for storage_id in storage_ids:

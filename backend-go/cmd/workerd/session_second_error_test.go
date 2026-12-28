@@ -191,7 +191,7 @@ func TestSecondErrorLiveFences(t *testing.T) {
 				f.exec("INSERT INTO session_engine_seals(uid,sealed_through) VALUES ('owner',1)")
 			},
 			"expired": func(f *handoverFixture) { f.exec("UPDATE session_chunks SET received_at=now()-interval '15 days'") },
-			"gone":    func(f *handoverFixture) { f.gpu.store.Copies = goneCopy{}; f.gone.Store(true) },
+			"gone":    func(f *handoverFixture) { f.gpu.store.Copies = oneCopy(session.NoCopy); f.gone.Store(true) },
 			"off":     func(f *handoverFixture) { f.gpu.store.SecondError = false },
 		} {
 			if after {

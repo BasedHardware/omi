@@ -11,16 +11,17 @@
 
 # BLE and offline sync. These carry recording data between the device and the backend, and a
 # change that looks local has repeatedly broken capture or stranded recordings on devices.
-/app/lib/services/devices/** @mdmohsin7
-/app/lib/services/wals/** @mdmohsin7
-/app/lib/services/bridges/** @mdmohsin7
-/app/lib/services/wals.dart @mdmohsin7
-/app/lib/services/devices.dart @mdmohsin7
-/app/lib/providers/sync_provider.dart @mdmohsin7
-/app/lib/providers/device_provider.dart @mdmohsin7
-/app/lib/providers/capture_provider.dart @mdmohsin7
-/app/android/app/src/main/kotlin/com/friend/ios/ble/** @mdmohsin7
-/app/ios/Runner/Ble/** @mdmohsin7
+/app/lib/services/devices/** @aryanorastar
+/app/lib/services/wals/** @aryanorastar @Git-on-my-level
+/app/lib/services/bridges/** @aryanorastar
+# The export-only entry point stays unassigned.
+/app/lib/services/wals.dart
+/app/lib/services/devices.dart @aryanorastar
+/app/lib/providers/sync_provider.dart @aryanorastar @Git-on-my-level
+/app/lib/providers/device_provider.dart @aryanorastar
+/app/lib/providers/capture_provider.dart @aryanorastar @Git-on-my-level
+/app/android/app/src/main/kotlin/com/friend/ios/ble/** @aryanorastar @Git-on-my-level
+/app/ios/Runner/Ble/** @aryanorastar @Git-on-my-level
 
 # Batch pipeline and job store. Firestore reads on these paths drive most of the unit cost, and
 # the 11-05 sweep showed that concurrency and discovery changes here multiply reads across every

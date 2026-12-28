@@ -21,7 +21,6 @@ abstract final class ReliabilityFlags {
     'receipt_long_poll': _ReceiptLongPoll.enabledFlag,
     'vendor_recognizer_on_opened_app': _VendorRecognizerOnOpenedApp.enabledFlag,
     'no_live_player': _NoLivePlayer.enabledFlag,
-    'title_at_end': _TitleAtEnd.enabledFlag,
     'live_words_cascade': _LiveWordsCascade.enabledFlag,
     'wal_index_journal': _WalIndexJournal.enabledFlag,
     'locked_uplink_park': _LockedUplinkPark.enabledFlag,
@@ -75,10 +74,6 @@ abstract final class _VendorRecognizerOnOpenedApp {
 
 abstract final class _NoLivePlayer {
   static const enabledFlag = 'no_live_player';
-}
-
-abstract final class _TitleAtEnd {
-  static const enabledFlag = 'title_at_end';
 }
 
 abstract final class _LiveWordsCascade {

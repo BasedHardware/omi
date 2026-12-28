@@ -89,7 +89,7 @@ func TestChangesDisabledBeforeAuthOrValidation(t *testing.T) {
 		`{"detail":"review_surface_disabled"}`)
 	wantJSON(t, requestChanges(t, kit.Handler(), "/v1/spaces/not-the-owner/changes?cursor=invalid", "", 503),
 		`{"detail":{"code":"spaces_sync_api_disabled","retryable":false}}`)
-	for _, route := range review.Unit(nil, true, true).Routes {
+	for _, route := range review.Unit(nil, true, func() bool { return true }).Routes {
 		if strings.HasSuffix(route.Pattern, "/changes") {
 			t.Fatalf("staging route in Slice A: %s", route.Pattern)
 		}
@@ -159,7 +159,7 @@ func TestSpaceDirectoryRefusals(t *testing.T) {
 
 func TestReviewDisabledBeforeAuthOrValidation(t *testing.T) {
 	t.Parallel()
-	kit := apitest.Open(t, review.Unit(nil, false, true), apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+	kit := apitest.Open(t, review.Unit(nil, false, func() bool { return true }), apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
 	for _, url := range []string{"/v1/entities", "/v1/review/open-loops?time_zone=" + strings.Repeat("a", 65)} {
 		wantJSON(t, requestChanges(t, kit.Handler(), url, "", 404), `{"detail":"review_surface_disabled"}`)
 	}

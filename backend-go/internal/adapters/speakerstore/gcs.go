@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -86,4 +87,34 @@ func escapeSegments(path string) string {
 		parts[i] = strings.ReplaceAll(url.QueryEscape(part), "+", "%20")
 	}
 	return strings.Join(parts, "/")
+}
+
+// Delete treats an already removed object as a successful retry.
+func (g GCSObjects) Delete(ctx context.Context, path string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for delay := time.Second; ; delay *= 2 {
+		attempt, stop := context.WithTimeout(ctx, 10*time.Second)
+		err := g.Storage.Objects.Delete(g.Bucket, path).Context(attempt).Do()
+		stop()
+		if err == nil {
+			return nil
+		}
+		if response, ok := errors.AsType[*googleapi.Error](err); ok {
+			switch response.Code {
+			case http.StatusNotFound:
+				return nil
+			case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			default:
+				return err
+			}
+		} else if _, ok := errors.AsType[net.Error](err); !ok {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-g.Clock.After(delay):
+		}
+	}
 }

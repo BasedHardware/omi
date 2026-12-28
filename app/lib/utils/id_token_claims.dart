@@ -19,7 +19,10 @@ bool idTokenOutlives(String stored, String next) {
   return a != null && b != null && a.sub == b.sub && a.exp > b.exp;
 }
 
-({String sub, int exp})? _claims(String token) {
+/// When the account of [token] signed in. The same for every token of one sign-in.
+int? idTokenSignInTime(String token) => _claims(token)?.signedIn;
+
+({String sub, int exp, int? signedIn})? _claims(String token) {
   final parts = token.split('.');
   if (parts.length != 3) return null;
   try {
@@ -27,7 +30,8 @@ bool idTokenOutlives(String stored, String next) {
     if (claims is! Map) return null;
     final sub = claims['sub'];
     final exp = claims['exp'];
-    return sub is String && exp is int ? (sub: sub, exp: exp) : null;
+    final signedIn = claims['auth_time'];
+    return sub is String && exp is int ? (sub: sub, exp: exp, signedIn: signedIn is int ? signedIn : null) : null;
   } on FormatException {
     return null;
   }

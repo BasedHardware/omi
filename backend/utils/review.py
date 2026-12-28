@@ -1,5 +1,7 @@
 """Unified Review orchestration; source lifecycles retain their existing owners."""
 
+from database import conversation_markers
+from utils.action_item_visibility import task_sources, task_visible
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timedelta, timezone
 from typing import Sequence
@@ -145,7 +147,7 @@ def _task_item(uid: str, candidate) -> ReviewItem:
     )
 
 
-def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
+def _sources(uid: str, *, status=None) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
     from database.task_intelligence_control import get_task_workflow_control
     from utils.task_intelligence.chat_first_eligibility import resolve_task_intelligence_for_user
 
@@ -163,6 +165,7 @@ def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
         records = candidates.list_candidates(
             uid, status=CandidateStatus.pending, account_generation=control.account_generation, limit=100, offset=0
         )
+        eligible = []
         for candidate in records:
             if (
                 candidate.subject_kind != CandidateSubjectKind.task
@@ -172,7 +175,19 @@ def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
             ):
                 continue
             source = candidate.model_dump(mode='python')
-            result.append((_task_item(uid, candidate), source, store.fingerprint(source)))
+            eligible.append((candidate, source, task_sources(source)))
+        merged = set()
+        removed, unchecked = conversation_markers.list_visibility(
+            uid, (key for _, _, group in eligible for key in group), merged=merged
+        )
+        if unchecked and status is not None:
+            status['incomplete'] = True
+        for candidate, source, group in eligible:
+            if unchecked.isdisjoint(group) and task_visible(source, removed, merged):
+                if not removed.isdisjoint(group):
+                    refs = [ref for ref in candidate.evidence_refs if ref.id not in removed]
+                    candidate = candidate.model_copy(update={'evidence_refs': refs})
+                result.append((_task_item(uid, candidate), source, store.fingerprint(source)))
     show_dream = dream_visible(uid)
     for proposal in store.list_proposals(uid):
         item = ReviewItemV2.model_validate(proposal['item'])
@@ -189,8 +204,9 @@ def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
 def get_items(uid: str, *, include_agent_proposals: bool = False):
     remaining = store.remaining_today(uid)
     eligible = []
+    status = {}
     if remaining:
-        for item, source, version in _sources(uid):
+        for item, source, version in _sources(uid, status=status):
             if item.kind == 'agent_proposal' and not include_agent_proposals:
                 continue
             item = enrich_spelling(
@@ -203,11 +219,14 @@ def get_items(uid: str, *, include_agent_proposals: bool = False):
     ranked = rank_review_items(eligible, remaining)
     if include_agent_proposals:
         return ReviewItemsResponseV2(
-            items=[ReviewItemV2.model_validate(item.model_dump()) for item in ranked], remaining_today=remaining
+            items=[ReviewItemV2.model_validate(item.model_dump()) for item in ranked],
+            remaining_today=remaining,
+            **status,
         )
     return ReviewItemsResponse(
         items=[ReviewItem.model_validate(item.model_dump(exclude={'agent_proposal'})) for item in ranked],
         remaining_today=remaining,
+        **status,
     )
 
 

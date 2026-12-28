@@ -6,6 +6,7 @@ there is no default response on either side of the harness.
 
 from __future__ import annotations
 
+import base64
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -120,10 +121,14 @@ class ProviderStub:
                 status, payload = stub.answer(
                     self.command, path, raw, tuple(parse_qsl(query, keep_blank_values=True)), self.headers, query
                 )
-                data = json.dumps(payload).encode('utf-8')
+                data = payload if isinstance(payload, bytes) else json.dumps(payload).encode('utf-8')
                 self.send_response(status)
                 self.send_header('content-type', 'application/json')
                 self.send_header('content-length', str(len(data)))
+                if path.endswith('.unavailable') and status == 200:
+                    generation = dict(parse_qsl(query)).get('ifGenerationMatch')
+                    if generation:
+                        self.send_header('x-goog-generation', generation)
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -167,9 +172,16 @@ class ProviderStub:
                         auth_sha256=sha256_hex(headers.get('Authorization', '').encode()),
                         content=headers.get('Content-Type', ''),
                     )
+                if lane == 'audio.task':
+                    task = json.loads(raw)['task']
+                    http = task['httpRequest']
+                    http['body'] = json.loads(base64.b64decode(http['body']))
+                    self.calls[-1]['task'] = task
                 if lane.startswith('llm.'):
                     self.prompt_bytes += prompt_bytes(raw)
                 respond = row.get('respond', {})
+                if 'base64' in respond:
+                    return int(respond.get('status', 200)), base64.b64decode(respond['base64'], validate=True)
                 return int(respond.get('status', 200)), respond.get('json', {})
             self.unmatched.append({'method': method, 'path': path})
         return 599, {'error': 'parity: no given.providers row matches this call'}

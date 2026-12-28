@@ -57,6 +57,8 @@ WriteUser = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'review:writ
 def _call(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
+    except ConversationMarkersUnavailable as error:
+        raise HTTPException(status_code=503, detail='Review temporarily unavailable') from error
     except (review_store.ReviewNotFound, candidates.CandidateNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (
@@ -69,8 +71,11 @@ def _call(fn, *args, **kwargs):
 
 
 @router.get('/v1/review/items', response_model=ReviewItemsResponse, tags=['review'])
-def get_review_items(uid: str = ReadUser):
-    return _call(review.get_items, uid)
+def get_review_items(response: Response, uid: str = ReadUser):
+    page = _call(review.get_items, uid)
+    if page.incomplete:
+        response.headers['Cache-Control'] = 'no-store'
+    return page
 
 
 @router.post('/v1/review/items/{item_id}/answer', response_model=ReviewAnswerReceipt, tags=['review'])
@@ -81,8 +86,11 @@ def answer_review_item(item_id: str, answer: ReviewAnswer, background_tasks: Bac
 
 
 @router.get('/v2/review/items', response_model=ReviewItemsResponseV2, tags=['review'])
-def get_review_items_v2(uid: str = ReadUser):
-    return _call(review.get_items, uid, include_agent_proposals=True)
+def get_review_items_v2(response: Response, uid: str = ReadUser):
+    page = _call(review.get_items, uid, include_agent_proposals=True)
+    if page.incomplete:
+        response.headers['Cache-Control'] = 'no-store'
+    return page
 
 
 @router.post('/v2/review/items/{item_id}/answer', response_model=ReviewAnswerReceipt, tags=['review'])

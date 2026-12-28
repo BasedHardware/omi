@@ -80,8 +80,9 @@ class Store:
     def erases_voice_samples(self, _uid, *marker_ids):
         return self.tapped and any(marker_id in self.tombstones for marker_id in marker_ids)
 
-    def hide(self, _uid, conversation_id, *, legal_hold_deferred, arm_erasure, voice_samples_too):
+    def hide(self, _uid, conversation_id, *, legal_hold_deferred, arm_erasure, voice_samples_too, follows):
         assert legal_hold_deferred and not arm_erasure and voice_samples_too is self.tapped
+        assert conversation_id in follows
         self.rows[conversation_id]['deleted'] = True
 
     def request_finalization(self, _uid, conversation_id, **kwargs):

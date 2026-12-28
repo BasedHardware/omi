@@ -34,6 +34,7 @@ class ProofResults:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--postgres', action='store_true')
+    parser.add_argument('--expected-count', type=int)
     parser.add_argument('file')
     args = parser.parse_args()
 
@@ -51,6 +52,9 @@ def main() -> int:
     status = pytest.main(['-q', '-p', 'no:cacheprovider', args.file], plugins=[results])
     if status != pytest.ExitCode.OK:
         return int(status)
+    if args.expected_count is not None and results.collected != args.expected_count:
+        print(f'Expected {args.expected_count} cases for {args.file}, collected {results.collected}')
+        return 1
     if results.skipped or results.deselected or not results.passed or results.passed != results.collected:
         print(
             f'Incomplete proof {args.file}: {results.passed}/{results.collected} passed, '
