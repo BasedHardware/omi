@@ -55,7 +55,7 @@ from utils.sync.stage import current_stage
 
 logger = logging.getLogger(__name__)
 
-CHECKED = Counter('omi_go_session_audio_checked', 'New playback files read back by the saver.', ['outcome'])
+CHECKED = Counter('omi_go_session_audio_checked', 'Playback file checks by the saver.', ['outcome'])
 PIECES = Counter(
     'omi_go_session_audio_chunks_total',
     'Transcribed Go Batch pieces by what a save did with their playable audio; stored is one object written',
@@ -412,20 +412,25 @@ class SaverGuard:
             written = blob
             created(blob)
 
-        def check(opus, skipped, beside):
+        def check(blob, opus, skipped, beside):
             nonlocal gone
-            if random() >= self.share:
+            if (written is None and not self.limit) or random() >= self.share:
                 return
             try:
+                # Older matches without a PCM hash were proven with the default encoder effort.
+                if written is None and not blob.metadata.get('pcm_sha256'):
+                    opus = storage.encode_pcm_to_opus(pcm[2 * skipped :])
                 try:
-                    outcome = _read_back(save, written, opus, wav, start, parts, index, skipped, beside)
+                    outcome = _read_back(save, blob, opus, wav, start, parts, index, skipped, beside)
                 except GoAdmissionUnavailable:
                     # A credit request to workerd failed before the GET. Retry the read, never the upload.
                     if not self.retry_credit or not self.retry_credit():
                         raise
-                    outcome = _read_back(save, written, opus, wav, start, parts, index, skipped, beside)
+                    outcome = _read_back(save, blob, opus, wav, start, parts, index, skipped, beside)
             except GoAdmissionUnavailable:
-                raise
+                if not self.limit:
+                    raise
+                outcome = 'unreadable'
             except Exception:
                 outcome = 'unreadable'
             try:
@@ -441,6 +446,7 @@ class SaverGuard:
                 outcome = 'unreadable'
             CHECKED.labels(outcome).inc()
             if outcome not in ('equal', 'gone'):
+                save.check_failed = True
                 with self.slots:
                     self.reason = 'check'
 
@@ -452,10 +458,10 @@ class SaverGuard:
                 pcm,
                 save.level,
                 remember,
-                on_stored=check,
+                on_match=check,
                 before_write=lambda: self.allow(save),
             )
-            return None if gone else result  # Do not write another cut after observing a deletion or sync off.
+            return None if gone or save.check_failed else result
         finally:
             with self.slots:
                 self.active -= 1
@@ -538,6 +544,7 @@ class Save:
 
     guard: SaverGuard | None = None
     allowed_until = 0.0
+    check_failed = False
 
     def __init__(self, client, uid, session, origin, target, row, level, dry_run, deadline, last_try=False):
         self.last_try = last_try
@@ -667,6 +674,8 @@ class Save:
             return moved
         if refusal:
             return refusal
+        if self.check_failed:
+            return 'failed'  # Keep the piece owed and leave the unchecked generation off the playback list.
         if self.obligation is not None and not self.counts['failed']:
             session_audio_purge_jobs.retire(self.obligation)
         published = self._publish()

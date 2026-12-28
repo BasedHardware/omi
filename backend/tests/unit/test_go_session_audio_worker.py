@@ -238,7 +238,7 @@ def test_parallel_sessions_cannot_pass_the_last_file(monkeypatch):
         return 'stored'
 
     def save(uid, session, *, guard, **kwargs):
-        work = SimpleNamespace(uid=uid, target=session, level='standard', unchecked=[])
+        work = SimpleNamespace(uid=uid, target=session, level='standard', unchecked=[], check_failed=False)
         for at in range(4):
             if guard.store(work, at, b'', work.unchecked.append, b'', 0, None, at) is None:
                 break
@@ -445,20 +445,40 @@ def test_read_back_out_of_credit_twice_stops_only_capped_runs(world, playback, m
     assert world.states == {} and world.finished == 0 and world.projected == []
 
 
-def test_capped_retry_samples_present_generation_and_rejects_corrupt_bytes(world, playback, monkeypatch):
+@pytest.mark.parametrize('limit,draw,checked', [(1, 0.49, True), (1, 0.5, False), (0, 0.49, False)])
+def test_retry_samples_present_generation_only_when_capped(world, playback, monkeypatch, limit, draw, checked):
     world.chunks = world.chunks[:1]
-    # Simulate a process that wrote the object but died before its check or settlement.
-    with monkeypatch.context() as patch:
-        patch.setattr(go_session_audio, 'random', lambda: (_ for _ in ()).throw(KeyboardInterrupt()))
-        with pytest.raises(KeyboardInterrupt):
-            save_world(guard=go_session_audio.SaverGuard(1, 1))
+    # The previous worker wrote the object but never checked or settled it.
+    pcm = piece_audio.slices(_wav(10), START, None)[0][1]
+    assert piece_audio.store(UID, CID, START, pcm, 'standard', lambda blob: None) == 'stored'
     (name,) = playback.payloads
     playback.payloads[name] += b'!'
-    monkeypatch.setattr(go_session_audio, 'random', lambda: 0.49)
-    guard = go_session_audio.SaverGuard(1, 0.5)
-    assert save_world(guard=guard) == {'failed': 1}
-    assert playback.reads == [name] and guard.reason == 'check' and guard.stored == 0
-    assert world.states == {} and world.finished == 0 and world.projected == []
+    monkeypatch.setattr(go_session_audio, 'random', lambda: draw)
+    guard = go_session_audio.SaverGuard(limit, 0.5)
+    result = save_world(guard=guard)
+    assert guard.stored == 0
+    if checked:
+        assert result == {'failed': 1}
+        assert playback.reads == [name] and guard.reason == 'check'
+        assert world.states == {} and world.finished == 0 and world.projected == []
+    else:
+        assert result == {'present': 1, 'saved': 1}
+        assert playback.reads == [] and not guard.reason
+
+
+def test_capped_retry_checks_legacy_encoding_after_protection_change(world, playback):
+    world.chunks = world.chunks[:1]
+    pcm = piece_audio.slices(_wav(10), START, None)[0][1]
+    assert piece_audio.store(UID, CID, START, pcm, 'standard', lambda blob: None) == 'stored'
+    (name,) = playback.payloads
+    playback.payloads[name] = storage.encode_pcm_to_opus(pcm)
+    metadata = world.bucket.metadata[name]
+    del metadata['pcm_sha256']
+    metadata['sha256'] = hashlib.sha256(playback.payloads[name]).hexdigest()
+    world.user['data_protection_level'] = 'enhanced'
+    guard = go_session_audio.SaverGuard(1, 1)
+    assert save_world(guard=guard) == {'present': 1, 'saved': 1}
+    assert guard.stored == 0 and not guard.reason and playback.reads == [name]
 
 
 @pytest.mark.parametrize('deleted', [True, False])
