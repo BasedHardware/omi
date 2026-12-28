@@ -319,7 +319,6 @@ two or more may favor one publication from the past 24 hours. Count seven days o
 window reaches January 11, 2027 at 18:00 UTC, fourteen before.
 
 Each process revisits old marks within an hour. Owners with storage off, deletion in progress or a
-pending staging purge keep their marks and receive no leases. A short or empty reply can include
-`"more": true` when the [age walk](changes/2026-12-28-playback-claim-order.md) has made progress
-or another cold walk is in progress. The saver then waits one second before its usual stop and budget
-checks. Without the field it keeps the usual 60–70 second wait for a short batch.
+pending staging purge keep their marks and get no leases. A reply with `"more": true` means the
+[age walk](changes/2026-12-28-playback-claim-order.md) has more to read: the saver asks again after one
+second instead of its usual 60–70.
