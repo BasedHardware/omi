@@ -141,7 +141,9 @@ def read_transcript_search_page(
             if owner_view:
                 # Only publish a cursor after the card, its sources and neighboring claims were checked.
                 candidates = [entry.conversation for entry in batch if entry.conversation]
-                visible = media_disclosure.visible_cards(uid, candidates, owner=True, budget=budget)
+                visible = media_disclosure.visible_cards(
+                    uid, candidates, owner=True, budget=budget, allow_claimed_sources=True
+                )
                 budget.check()
                 cards = {row['id']: row for row in visible}
                 rows.extend(

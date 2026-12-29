@@ -107,9 +107,7 @@ def _visible_cards(
 ) -> List[Dict[str, Any]]:
     """Apply the rule of the conversation page in the app, for its owner. ``listed`` rows were read without lines."""
     # Paging state of a read, not content: a cut card keeps it.
-    paging = {
-        row.get('id'): {k: v for k, v in row.items() if k == 'arrival_at' or k.startswith('_mcp_')} for row in rows
-    }
+    paging = {r.get('id'): {k: v for k, v in r.items() if k == 'arrival_at' or k.startswith('_mcp_')} for r in rows}
 
     def load(ids: List[str]) -> List[Dict[str, Any]]:
         with transcript_multipart.use_document_budget(budget):
@@ -123,7 +121,9 @@ def _visible_cards(
         budget = ListReadBudget.for_request(None, route='mcp_conversation_detail', owner_uid=uid)
     try:
         with _retry_if_unreadable(), search_timing.step('privacy_disclosure'):
-            cards = media_disclosure.visible_cards(uid, rows, owner=True, load=load if listed else None, budget=budget)
+            cards = media_disclosure.visible_cards(
+                uid, rows, owner=True, load=load if listed else None, budget=budget, allow_claimed_sources=True
+            )
     except ListReadBudgetExhausted as exc:
         if not standalone:
             raise
