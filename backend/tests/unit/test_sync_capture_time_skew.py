@@ -1152,7 +1152,7 @@ def test_skewed_private_cloud_chunk_persist_normalized_playback_start(
 def test_v2_empty_or_torn_header_is_noop_even_with_invalid_clock(client, payload):
     response = client.post('/v2/sync-local-files', files=[('files', (_filename(5 * 365 * 86400), payload))])
     assert response.status_code == 200
-    assert response.json() == {'new_memories': [], 'updated_memories': []}
+    assert response.json() == {'new_memories': [], 'updated_memories': [], 'audio_disposition': 'silence_proved'}
     router.create_sync_job.assert_not_called()
 
 

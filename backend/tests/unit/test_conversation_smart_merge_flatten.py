@@ -623,11 +623,17 @@ _REJECT_MUTATIONS = {
 @pytest.mark.parametrize('case', sorted(_REJECT_MUTATIONS))
 def test_rejected_flatten_absorb_writes_nothing(world, reads, case):
     _setup_pair(world)
-    if case == 'survivor_overlap':
-        world.add('old', 3, 2)
-    _REJECT_MUTATIONS[case](world)
-    before = _rows_without_decision(world)
+    before = {}
+
+    def change():
+        if case == 'survivor_overlap':
+            world.add('old', 3, 2)
+        _REJECT_MUTATIONS[case](world)
+        before.update(_rows_without_decision(world))
+
+    world.on_ask = change
     assert world.finish('n') is False
+    assert before
     assert _rows_without_decision(world) == before
     absorbs = _absorb_attempts(world, reads)
     assert absorbs
@@ -654,8 +660,10 @@ def test_stale_sync_revision_fences_the_absorb(world, reads):
 
 
 def test_union_over_budget_rejects_before_ancestor_reads(world, reads):
-    _setup_pair(world, ancestors=tuple(f'g{i}' for i in range(12)))
+    _setup_pair(world, ancestors=())
+    world.on_ask = lambda: world.raw('n').update(sync_merged_from=[f'g{i}' for i in range(12)])
     assert world.finish('n') is False
+    assert world.jev_calls
     absorbs = _absorb_attempts(world, reads)
     assert absorbs and all(not txn.has_written for txn in absorbs)
     assert not any(path[:3] == _path('x')[:3] and path[-1].startswith('g') for _, path in reads)

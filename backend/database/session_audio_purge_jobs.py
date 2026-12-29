@@ -404,6 +404,10 @@ def advance_shared(
     if (not more or not paged) and data.get('partial_count'):
         changes.update(partial_count=firestore.DELETE_FIELD, partial_oldest=firestore.DELETE_FIELD)
     since = data.get('original_owed_at')
+    if unknown and data.get('original_review_due_at'):
+        changes['original_review_due_at'] = firestore.DELETE_FIELD
+    elif since and not more and not unknown and data.get('original_review_due_at') != since:
+        changes['original_review_due_at'] = since
     if since and unresolved:
         changes['original_unresolved_at'] = since
     elif paged and not more and data.get('original_unresolved_at') and not data.get('partial_unresolved'):

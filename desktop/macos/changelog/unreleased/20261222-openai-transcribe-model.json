@@ -1,3 +1,0 @@
-{
-  "change": "Voice input now transcribes with OpenAI's current transcription model before the old one shuts down"
-}

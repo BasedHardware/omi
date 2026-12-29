@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/viewtest"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/reviewstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -67,7 +68,7 @@ func openJournal(t *testing.T) journalBench {
 	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
 	return journalBench{
 		docs:  docs,
-		store: reviewstore.NewChanges(docs, clock.Fixed{T: now}, journalTestSecret(), reviewstore.DreamAudience{}),
+		store: reviewstore.NewChanges(docs, clock.Fixed{T: now}, journalTestSecret(), reviewstore.DreamAudience{}, viewtest.Review(journalTestSecret())),
 		after: after, raw: raw, reads: reads, writes: writes, now: now,
 	}
 }
@@ -191,7 +192,8 @@ func TestJournalChangesDecodesEnvelopeAndRefusesCorruptLookahead(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.row(t, journalOwner, id, b.now, map[string]any{"change": map[string]any{"review_encrypted_v1": sealed}})
-	page, err := b.page(t, "", 4)
+	b.seed(t, journalRoot+"conversations/synthetic", map[string]any{"id": "synthetic"})
+	page, err := b.page(t, "", 5)
 	assertJournalPage(t, page, err, []string{id}, "")
 	got := page.Changes[0]
 	if got.CreatedAt != "2026-12-11T07:00:00.000123Z" || got.Diff == nil ||
@@ -238,10 +240,11 @@ func seal(t *testing.T, fields map[string]any) map[string]any {
 
 func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 	b := openJournal(t)
-	b.seed(t, "users/"+journalOwner+"/deleted_conversations/deleted", map[string]any{"deleted_at": b.now})
+	b.seed(t, "users/"+journalOwner+"/deleted_conversations/deleted", map[string]any{"deleted_at": b.now.Add(-48 * time.Hour)})
 	b.seed(t, "users/"+journalOwner+"/deleted_conversations/merged", map[string]any{"sync_merged_into": "live"})
-	b.seed(t, "users/"+journalOwner+"/deleted_conversations/only-memory", map[string]any{"deleted_at": b.now})
-	b.seed(t, "users/uid-test-foreign/deleted_conversations/live", map[string]any{"deleted_at": b.now})
+	b.seed(t, "users/"+journalOwner+"/deleted_conversations/only-memory", map[string]any{"deleted_at": b.now.Add(-48 * time.Hour)})
+	b.seed(t, "users/uid-test-foreign/deleted_conversations/live", map[string]any{"deleted_at": b.now.Add(-48 * time.Hour)})
+	b.seed(t, journalRoot+"conversations/live", map[string]any{"id": "live"})
 	refs := func(kind string, ids ...string) map[string]any {
 		var out []any
 		for _, id := range ids {
@@ -312,8 +315,8 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 		b.row(t, journalOwner, row.id, b.now.Add(-time.Duration(i)*time.Minute), row.fields)
 	}
 	b.seed(t, "users/"+journalOwner+"/action_items/deleted", map[string]any{"conversation_id": "live"})
-	// The journal rows, the account marker, one task, one marker per distinct conversation, and the marks of those left.
-	page, err := b.page(t, "", int64(len(rows)+1+1+4+1))
+	// The journal rows, the account marker, one task, one marker per distinct conversation, the marks of those left and the two dated markers.
+	page, err := b.page(t, "", int64(len(rows)+1+1+4+1+2))
 	assertJournalPage(t, page, err, []string{
 		"ref-live", "ref-task", "edit-live", "edit-task", "transcript-live", "cleanup-live",
 		"rewrite-mixed", "rewrite-source-live", "rewrite-other-source", "rewrite-no-source", "merge-mixed", "no-source",

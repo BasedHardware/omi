@@ -626,7 +626,20 @@ A record wait uses an HTTP-date plus per-recording `retry_after_seconds` so
 integer-only clients avoid an account-wide pause. One hour after capture end,
 existing authorized coverage and receipt paths still run. Unresolved ownership,
 missing prior receipts and unproven coverage return 409 `record_capture_conflict`
-with local retention. A [bounded exception](changes/2026-12-21-coverage-recovery-deadline.md)
+with local retention. On POST to `/v2/sync-local-files` or `/v2/capture-receipts/upload`,
+[older phones](changes/2026-12-29-legacy-conflict-wait.md) get a scoped wait for this conflict
+when `SYNC_LEGACY_CONFLICT_WAIT_ENABLED` is on (default). The request headers are
+`X-App-Platform` and `X-App-Build` (Android 1789, 1795, 1815, 1841, 1851 or
+iOS 1790, 1792, 1844, 1854, 1870, 1874). HTTP 503 carries
+`{"code":"record_capture_pending","detail":"Retain local audio","retry_after_seconds":1800}`,
+an HTTP-date `Retry-After` 30 minutes ahead and, with the standard retry mark enabled,
+`X-Omi-Record-Retry: missing-jobs-v1`. Keep every file pending and retry that recording
+after the wait. Other clients and flag-off keep HTTP 409
+`{"code":"record_capture_conflict","detail":"Retain local audio","retryable":false}`.
+Keep the originals and honor any existing daily retry. Neither response grants a
+receipt, changes the binding, or alters archive retention. Every retry rechecks admission.
+
+A [bounded exception](changes/2026-12-21-coverage-recovery-deadline.md)
 keeps a verified Python coverage miss retryable for recovery-capable uploads in
 a default-empty subset of the recovery cohort for up to three daily attempts.
 New canary custody stops before the oldest WAL or committed unit reaches 29 days.

@@ -25,6 +25,7 @@ from utils.executors import db_executor, run_blocking
 from utils.http_client import UnsafeWebhookURLError
 from utils.mcp_server.auth import MCPAuthContext
 from utils.mcp_server.versions import JsonRpcProtocolError
+from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable
 from utils.voice_inbox import HOSTED_AGENT_TIMEOUT_SECONDS, assert_webhook_url_allowed, post_checked
 
 logger = logging.getLogger(__name__)
@@ -125,7 +126,7 @@ async def _subscribe(
             FORBIDDEN, 'The user disconnected this chat in the Omi app. To connect again, they open Integrations there.'
         )
     if known is None:
-        await _verify_callback(subscription_id, url, secret)
+        await _verify_callback(auth.uid, subscription_id, url, secret)
     expires_at = _expires_at(ttl_ms)
     await run_blocking(
         db_executor,
@@ -152,14 +153,16 @@ async def _subscribe(
     }
 
 
-async def _verify_callback(subscription_id: str, url: str, secret: str) -> None:
+async def _verify_callback(uid: str, subscription_id: str, url: str, secret: str) -> None:
     """Prove the callback expects these events before it gets anything the person said."""
     challenge = secrets.token_urlsafe(32)
     event_id = f'msg_verification_{uuid.uuid4().hex}'
     body, headers = signed_event(secret, subscription_id, event_id, {'type': 'verification', 'challenge': challenge})
     reason = 'challenge_failed'
     try:
-        response = await post_checked(url, body, headers, HOSTED_AGENT_TIMEOUT_SECONDS)
+        response = await post_checked(
+            url, body, headers, HOSTED_AGENT_TIMEOUT_SECONDS, uid=uid, event_type='mcp_verification'
+        )
         if response.status_code >= 400:
             reason = 'http_4xx' if response.status_code < 500 else 'http_5xx'
         elif 200 <= response.status_code < 300:
@@ -167,6 +170,8 @@ async def _verify_callback(subscription_id: str, url: str, secret: str) -> None:
             echoed = answer.get('challenge') if isinstance(answer, dict) else None
             if isinstance(echoed, str) and hmac.compare_digest(echoed.encode(), challenge.encode()):
                 return
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        raise JsonRpcProtocolError(CALLBACK_ERROR, 'Callback verification temporarily unavailable') from None
     except (TimeoutError, httpx.TimeoutException):
         reason = 'timeout'
     except (httpx.TransportError, UnsafeWebhookURLError):  # The second: its name no longer resolves.

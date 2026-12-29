@@ -62,6 +62,12 @@ def entries():
             base={'owner_key': 'owner-hash', 'start': 2000000000.0, 'end': 2000001800.0},
         ),
         DriverEntry(
+            'utils.batch_pipeline.go_native_record._wal_bundles',
+            domains={'namespace': namespaces},
+            base={'uid': 'synthetic-owner', 'cid': 'conv-1'},
+            neutrals={'transaction': (None, 'transaction binding only')},
+        ),
+        DriverEntry(
             'utils.batch_pipeline.record_wal_cleanup._due',
             domains={'namespace': namespaces},
             neutrals={'now': (2000000000.0, 'single-field cleanup deadline only')},
@@ -277,6 +283,12 @@ def entries():
             reason='thin adapter forwards the client, namespace, cutoff, page bound and page cursor',
             expect_observed=False,
             body_digest='6abad08ce99a709aa262fa609c2c64274f92f2522a28585d3fb0dfab5633ebe4',
+        ),
+        DriverEntry(
+            'utils.batch_pipeline.zero_span_sample._latest_before',
+            domains={'recording': [True, False]},
+            base={'conversations': ref_collection('users/synthetic-owner/conversations'), 'end': 2000000000.0},
+            neutrals={'rpc': ({}, 'read-only transaction, RPC timeout and retry settings only')},
         ),
         DriverEntry(
             'utils.batch_pipeline.redrive_scope.owner_jobs',

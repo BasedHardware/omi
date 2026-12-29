@@ -20,8 +20,55 @@ from utils.batch_pipeline.route_selection import (
 )
 from utils.sync import capture_receipt_telemetry
 from utils.sync.clock_run import ESTIMATED_POLICY
+from utils.sync.deleted_conversation import CONVERSATION_DELETED_REASON_CODE
 from utils.sync.legacy_dark import LegacySyncMode
 from utils.sync.receipt_clock import POLICY as FUTURE_CLOCK_POLICY
+
+# Terminal receipt for measured silence and clips with no audio samples.
+SILENCE_PROVED = 'silence_proved'
+
+
+def completed_disposition(result: dict, jobs: list[dict]) -> str | None:
+    if result.get('reason_code') == CONVERSATION_DELETED_REASON_CODE:
+        return None
+    # A terminal empty transcript can include detected speech. Require positive
+    # silence evidence for every committed unit, never just expected_silence.
+    if result.get('held_audio') or result.get('failed_segments') or result.get('errors'):
+        return 'unproved'
+    if result.get('new_memories') or result.get('updated_memories'):
+        return None  # Preserve legacy transcript acknowledgement, without claiming byte storage.
+    if (
+        jobs
+        and not result.get('speech_detected_no_text')
+        and all(
+            job.get('state') == 'committed'
+            and job.get('intake_vad_speech_seconds') == 0
+            and (job.get('result') or {}).get('outcome') == 'silence'
+            for job in jobs
+        )
+    ):
+        return SILENCE_PROVED
+    return 'unproved'
+
+
+def empty_upload_response():
+    return JSONResponse(content={'new_memories': [], 'updated_memories': [], 'audio_disposition': SILENCE_PROVED})
+
+
+def status_receipt(status, jobs=None):
+    """Legacy and Go completion paths may have no per-unit audio evidence."""
+    if (
+        not isinstance(status, dict)
+        or status.get('status') != 'completed'
+        or status.get('reason_code') == CONVERSATION_DELETED_REASON_CODE
+        or 'audio_disposition' in status
+    ):
+        return status
+    result = status.get('result') or {}
+    if 'audio_disposition' in result:
+        return status
+    disposition = completed_disposition(result, jobs or [])
+    return {**status, 'audio_disposition': disposition} if disposition is not None else status
 
 
 def start_response(status: dict) -> JSONResponse:

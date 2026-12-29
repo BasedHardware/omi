@@ -84,7 +84,7 @@ from utils.notification_dispatch import (
 from utils import billing_recovery
 from utils import cancel_grace, cancel_grace_reads
 from utils import stripe_dunning_grace, stripe_subscription_replacement
-from utils import payment_recovery_push
+from utils import payment_action_recovery, payment_recovery_push
 from utils import local_currency
 from utils import subscription_schedule_discounts as schedule_discounts
 from utils import trial_reminder
@@ -1811,15 +1811,7 @@ async def _schedule_payment_recovery_notification(
     ):
         return
 
-    latest_invoice = subscription_obj.get('latest_invoice')
-    invoice = latest_invoice if isinstance(latest_invoice, Mapping) else None
-    if invoice is None and isinstance(latest_invoice, str) and latest_invoice:
-        invoice = await run_blocking(stripe_executor, lambda: stripe.Invoice.retrieve(latest_invoice).to_dict())
-    invoice_id = invoice.get('id') if invoice is not None else None
-    if not isinstance(invoice_id, str) or not invoice_id.strip():
-        invoice_id = latest_invoice if isinstance(latest_invoice, str) else None
-    if not isinstance(invoice_id, str) or not invoice_id.strip():
-        raise ValueError('Payment recovery notification requires a current invoice id')
+    invoice_id, invoice = await payment_action_recovery.notification_invoice(subscription_obj.get('latest_invoice'))
     issue = billing_recovery.payment_recovery_issue(uid, subscription_obj, previous_attributes, invoice)
     if issue is None:
         return
@@ -1829,7 +1821,10 @@ async def _schedule_payment_recovery_notification(
         issue, renewal_enabled, trial_mode
     ):
         return
-    if issue.kind == billing_recovery.TRIAL_CHARGE_DECLINED:
+    trial = issue.kind == billing_recovery.TRIAL_CHARGE_DECLINED
+    if await payment_action_recovery.replaces_decline(invoice_id, invoice, trial, _deletion_webhook_blocks_entitlement):
+        return
+    if trial:
         try:
             time_zone = await run_blocking(db_executor, notification_db.get_user_time_zone, uid)
         except Exception:
@@ -3000,14 +2995,17 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                     if webhook_ledger_enabled():
                         raise HTTPException(503, "Subscription schedule update must be retried") from None
 
-    if event['type'] == 'invoice.payment_failed':
-        # Test yearly-decline-step-down: the notice and the one automatic monthly charge follow a
-        # failed Stripe attempt. Without an active rule nothing is read and Stripe is not called.
-        if auto_monthly_runner.rule_active():
+    if event['type'] in ('invoice.payment_failed', 'invoice.payment_action_required'):
+        # Only a failed attempt can start the yearly-decline-step-down rule.
+        if event['type'] == 'invoice.payment_failed' and auto_monthly_runner.rule_active():
             # It may wait a minute for Stripe's next date: the answer and the event's other tasks do not.
             start_background_task(
                 auto_monthly_runner.follow_payment_failed(event['data']['object']), name='auto_monthly_payment_failed'
             )
+        explicit = event['type'] == 'invoice.payment_action_required'
+        await payment_action_recovery.handle(
+            event['data']['object'].get('id'), explicit, _deletion_webhook_blocks_entitlement
+        )
         return {"status": "success"}
 
     if event['type'] in ('invoice.voided', 'invoice.marked_uncollectible'):

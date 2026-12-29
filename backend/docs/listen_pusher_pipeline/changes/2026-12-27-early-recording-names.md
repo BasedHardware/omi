@@ -11,5 +11,5 @@ Compare the `omi_conversations_v3_early_name_` counters for calls, estimated USD
 with gateway accounting. In the tasks counter, `budget` counts work refused by the daily limit. Coverage is the share of rows with
 `v3_early_name.first_due` whose `first_at` came within 60 seconds of it. Check the delay histogram separately from finished title latency.
 
-A name reads the whole conversation. A rewrite therefore waits until the talk has grown by half since the last saved
-name, and by at least 20 words. The first name is unchanged. The `backend-sync` scrape keeps the `early_name` series.
+A name reads the whole conversation. A rewrite therefore waits until the talk has doubled since the last saved
+name, and grown by at least 20 words. The first name is unchanged. The `backend-sync` scrape keeps the `early_name` series.

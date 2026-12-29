@@ -63,6 +63,7 @@ overlay:
     backend-listen:
       env:
         GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
+        LISTEN_DRAIN_JITTER_SECONDS: {value: '80', category: reliability}
         CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
         LIVE_AUDIO_HOLD_ENABLED:
           config_map: {name: prod-omi-backend-config, key: LIVE_AUDIO_HOLD_ENABLED}
@@ -792,6 +793,8 @@ overlay:
             version: latest
         env:
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
+          # Restore 'true' on backend, backend-sync and backend-integration to reopen manual admission.
+          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
           CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # David 2026-12-14 & 2026-12-28 (#28603): enforce shared per-UID daily MCP/developer API caps (basic 100/d
           # with once-daily 80% nudge; legacy paid plans bypass). Rollback: set 'false' (never delete: Cloud Run carries omitted keys).
@@ -888,7 +891,7 @@ overlay:
           OMI_INDEXED_LIST_READS_ENABLED: {value: 'true', category: rollout}
           # SCA-7207 step 2b (same authority): stable owner percent 5 -> 25 -> 100, 60-min readback each step.
           # Rollback: delete this line (unset restores digest-only admission).
-          OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT: {value: '25', category: rollout}
+          OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT: {value: '100', category: rollout}
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
@@ -940,6 +943,7 @@ overlay:
           # SCA-3555: main reads an absent claimed-sibling skip as ON; the key stays explicit on every role.
           # Activated by David 2026-11-22 on every role (SCA-3544); rollback is 'false'.
           BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED: {value: 'false', category: ops_kill}
+          STRIPE_PAYMENT_ACTION_RECOVERY_ENABLED: {value: 'true', category: rollout}
           STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
@@ -1414,6 +1418,7 @@ overlay:
             version: latest
         env:
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
+          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
           CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # Nonempty pin binds the matching Secret Manager version during composition.
           RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
@@ -2531,6 +2536,7 @@ overlay:
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
+          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
           # SCA-11369: off after the one-hour CPU sampler run. Never delete the lines while a serving revision
           # has the sampler on: the deployer carries omitted keys over from it.
           OMI_CPU_SAMPLER: {value: '0', category: rollout}

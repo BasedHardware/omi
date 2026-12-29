@@ -427,7 +427,7 @@ func speechResult(raw []byte, duration float64, receipt *batch.ResultReceipt) (s
 		}
 	case rules.Silence:
 		if speech == 0 && len(payload.Words) == 0 {
-			return session.Result{}, nil
+			return session.Result{SilenceProved: true}, nil
 		}
 	case rules.NoRecoverableSpeech:
 		// Keep the acoustic observation in receipt validation. Empty recognition

@@ -2208,15 +2208,12 @@ def declared_drains(external_record, monkeypatch):
     monkeypatch.setattr(live, 'read_reference', lambda client, ref, *a, **k: reader()(ref))
     monkeypatch.setattr(live, 'admit_record_units', lambda *a, **k: pytest.fail('Python admission reached'))
 
-    def retained(*args, **kwargs):
-        yield from units()
-        if store.rows[TARGET]['record_upload_revision'] == 4:
-            yield (102.25, 0.5, [ref(SOURCE_B, 'b', 0, 0, 8000)])
-
-    monkeypatch.setattr(live, 'retained_record_units', retained)
+    monkeypatch.setattr(live, 'retained_record_units', lambda *a, **kw: pytest.fail('Python decoded retained audio'))
     run = SimpleNamespace(
         store=store, hourly=hourly, monthly=monthly, fair_use=fair_use, posts=[], polls=0, now=SEALED.timestamp()
     )
+
+    run.audio = 'original'
 
     def drain(status='completed'):
         run.now = max(run.now + 1, store.rows[JOB]['available_at'] + 1)
@@ -2235,9 +2232,18 @@ def declared_drains(external_record, monkeypatch):
                     'status': 'completed' if status == 'refused' else status,
                     'speech_seconds': 1.1,
                 }
+            wire = json.loads(body)
+            source = wire['record_source']
+            revision = source['revision']
+            if source.get('prepare'):
+                return {
+                    'chunk_keys': [hashlib.sha256(f'{revision}-{run.audio}'.encode()).hexdigest()],
+                    'record_ranges': [{'start': 100, 'end': 102, 'revision': revision}],
+                }
             if status == 'refused':
                 raise GoAdmissionRefused('403')
-            return workerd(run.posts)(method, path, uid, body)
+            run.posts.append(wire)
+            return {'version': 1, 'disposition': 'accepted', 'upload_id': go_session.upload_handle(wire['chunk_keys'])}
 
         monkeypatch.setattr(go_session, '_call', call)
         asyncio.run(live.drain_recordings(store))
@@ -2325,9 +2331,7 @@ def test_billed_retry_rechecks_current_authority_and_same_upload(declared_drains
     elif change == 'pin':
         store.rows[PIN]['batch_engine'] = 'to_python'
     else:
-        from utils.batch_pipeline import live
-
-        monkeypatch.setattr(live, 'retained_record_units', lambda *a, **k: (unit for unit in units()))
+        run.audio = 'replaced'
     run.drain()
     assert store.rows[FENCE] == original
     assert store.rows[JOB]['state'] == 'record_pending'
@@ -2646,3 +2650,75 @@ def test_a_claim_on_an_existing_go_pin_asks_with_go_owns(external_record, monkey
     monkeypatch.setattr(go_native_record, 'external_native_record_enabled', decision.external)
     external_submit(external_record)
     assert ('external', True) in decision.asked  # the non-enrolling claim of an owner already on Go
+
+
+@pytest.mark.parametrize('language', ['en', 'multi', 'auto'])
+@pytest.mark.parametrize('wal_first', [False, True])
+def test_retained_record_claim_orders(external_record, monkeypatch, language, wal_first):
+    from database.record_wal_handoff import python_owns_recording
+
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    store = external_record
+    store.rows[JOB]['record_snapshot'] = {'language': language, 'server_batch_only': True}
+    store.rows[TARGET].update(language=language, server_batch_only=True)
+    keys = [str(n) * 64 for n in (4, 3, 2, 1)]
+    posts = []
+
+    def workerd_call(method, path, uid, body=None, **kwargs):
+        if method == 'GET':
+            return {'version': 1, 'native_record': True, 'declared_server_batch': True}
+        wire = json.loads(body)
+        posts.append(wire)
+        assert 'chunks' not in wire
+        source = wire['record_source']
+        assert source['meta']['language'] == ('en' if language == 'en' else 'multi')
+        if source.get('prepare'):
+            assert FENCE not in store.rows
+            if wal_first:
+                store.rows[TARGET].update(record_upload_revision=4, record_wal_handoff_present=True)
+            return {
+                'chunk_keys': keys,
+                'record_ranges': [{'start': n * 1800, 'end': (n + 1) * 1800, 'revision': 3} for n in range(4)],
+            }
+        assert not store.run(lambda tx: python_owns_recording(tx, uid, CONTENT))
+        assert wire['total_files'] == 4
+        return {'version': 1, 'disposition': 'accepted', 'upload_id': go_session.upload_handle(sorted(keys))}
+
+    monkeypatch.setattr(go_session, '_call', workerd_call)
+    result = asyncio.run(
+        go_native_record.route(
+            store,
+            store.rows[JOB],
+            dict(store.rows[TARGET]),
+            None,
+            None,
+            retained_tail={'snapshot': 7200, 'current': 7200},
+            now=SEALED.timestamp() + 1,
+        )
+    )
+    if wal_first:
+        assert result is None and len(posts) == 1 and FENCE not in store.rows
+    else:
+        assert result and result['outcome'] == 'go' and len(posts) == 2
+
+
+@pytest.mark.parametrize('state,ready', [('preparing', False), ('accepted', True), ('settled', True)])
+def test_retained_wal_bundle_inventory(monkeypatch, state, ready):
+    from database import record_wal_handoff
+
+    transaction = object()
+
+    class Query:
+        def where(self, *args):
+            return self
+
+        def limit(self, count):
+            return self
+
+        def stream(self, **kwargs):
+            assert kwargs == {'transaction': transaction}
+            return [SimpleNamespace(to_dict=lambda: {'state': state, 'privacy_generation': 4, 'upload_revision': 3})]
+
+    monkeypatch.setattr(record_wal_handoff, 'intake_collection', lambda *args: Query())
+    tx = SimpleNamespace(client=None, namespace='test', transaction=transaction)
+    assert go_native_record._wal_ready(tx, OWNER, CID, 3, 4) is ready

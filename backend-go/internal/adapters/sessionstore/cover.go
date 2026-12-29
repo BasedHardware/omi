@@ -59,8 +59,9 @@ const notHandedBack = `NOT EXISTS (SELECT FROM session_engine_seals e WHERE e.ui
  AND e.sealed_through>=` + chunkEpoch + ` AND ` + drainedSeal + `)`
 const expiredFence = `(` + expiredCopy + ` AND ` + notHandedBack + `)`
 
-const coverAccess = `NOT ` + byokChunk + ` AND ` + visibleSession + `
- AND NOT EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
+const coverAccess = `NOT ` + byokChunk + ` AND ` + visibleSession + ` AND NOT ` + retained
+
+const retained = `EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
   AND r.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')))`
 
 const pendingCover = `(c.state='pending' AND ` + parkedChunk + `)`
@@ -84,8 +85,7 @@ const expiredSQL = `SELECT c.chunk_key,c.object_uri,c.object_generation,` + only
 
 const coveredSQL = `SELECT c.chunk_key,c.state='failed',` + canWait + `,c.capture_start_s,c.capture_end_s,COALESCE(c.object_generation,0),
  COALESCE(NULLIF(c.metadata->>'source',''),'omi'),COALESCE(c.metadata->>'client_device_id',''),
- c.kind='external_upload' AND ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)
- AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false)` +
+ ` + dated +
 	ownerCoverable + waitersLast
 
 // releaseCoveredSQL returns the picked chunks to work at their paced start. A
@@ -112,13 +112,20 @@ type stagedCopy struct {
 	generation int64
 }
 
+type checkedCopies map[stagedCopy]session.StagedCopy
+
+func (copies checkedCopies) available(c coveredChunk) bool {
+	status := copies[stagedCopy{c.key, c.generation}]
+	return !c.expired || status == session.CopyStored || status == session.CopyHeld
+}
+
 // expiredCopies looks up the stored copies of the owner's expired chunks, oldest
 // first, and maps each one it looked up to whether it exists. A row can name a
 // copy that is gone: a new upload replaced it and was then refused, or the bucket
 // deleted it early. A copy that needs its lock and has none is about to go too. The
 // calls run before the release takes any lock. It stops after the first batch that
 // found a copy, so missing ones never hide the rest.
-func (s *Store) expiredCopies(ctx context.Context, a queue.Admitting) (map[stagedCopy]bool, error) {
+func (s *Store) expiredCopies(ctx context.Context, a queue.Admitting) (checkedCopies, error) {
 	rows, err := s.pool.Query(ctx, expiredSQL, a.Tenant(), s.locked.From, s.locked.Until)
 	if err != nil {
 		return nil, err
@@ -133,7 +140,7 @@ func (s *Store) expiredCopies(ctx context.Context, a queue.Admitting) (map[stage
 	if err != nil {
 		return nil, err
 	}
-	copies := make(map[stagedCopy]bool)
+	copies := make(checkedCopies)
 	for batch := range slices.Chunk(chunks, copyChecks) {
 		stored, err := s.Copies.Stored(ctx, a, batch)
 		if err != nil {
@@ -141,9 +148,12 @@ func (s *Store) expiredCopies(ctx context.Context, a queue.Admitting) (map[stage
 		}
 		found := false
 		for i, c := range batch {
-			there := stored[i] == session.CopyHeld || stored[i] == session.CopyStored && !needsLock[c.Key]
-			copies[stagedCopy{c.Key, c.Object.Generation}] = there
-			found = found || there
+			status := stored[i]
+			if status == session.CopyStored && needsLock[c.Key] {
+				status = session.NoCopy
+			}
+			copies[stagedCopy{c.Key, c.Object.Generation}] = status
+			found = found || status == session.CopyStored || status == session.CopyHeld
 		}
 		if found {
 			break
@@ -165,7 +175,7 @@ type coverPick struct {
 // seconds of it. The rest is only counted. An expired chunk is picked only while
 // its row names a copy that copies found. One not looked up, there or in recorded,
 // waits for the next call.
-func (s *Store) pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies map[stagedCopy]bool, recorded map[session.IdempotencyKey]float64) (coverPick, PaidRelease, error) {
+func (s *Store) pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies checkedCopies, recorded map[session.IdempotencyKey]float64) (coverPick, PaidRelease, error) {
 	var pick coverPick
 	var out PaidRelease
 	rows, err := tx.Query(ctx, coveredSQL+` FOR UPDATE OF c`, uid, s.locked.From, s.locked.Until)
@@ -177,7 +187,9 @@ func (s *Store) pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit fl
 		stored, checked := copies[stagedCopy{c.key, c.generation}]
 		seconds, read := recorded[c.key]
 		switch {
-		case c.expired && checked && !stored:
+		case c.expired && stored == session.CopyBarred:
+			out.Barred++
+		case c.expired && checked && stored == session.NoCopy:
 			out.Gone++
 		case seconds > 0:
 			pick.aside, pick.recorded = append(pick.aside, string(c.key)), append(pick.recorded, seconds)
@@ -232,7 +244,7 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 }
 
 // releaseCoveredOnce answers a key that released something with its first state.
-func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key string, plan AudioPlan, copies map[stagedCopy]bool, recorded map[session.IdempotencyKey]float64) (PaidRelease, error) {
+func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key string, plan AudioPlan, copies checkedCopies, recorded map[session.IdempotencyKey]float64) (PaidRelease, error) {
 	var out PaidRelease
 	// Privacy before admission, as SeedRecording does. A refusal fences pending chunks, then
 	// schedules the cleanup of failed ones: a chunk reopened in between would miss both.
@@ -266,7 +278,7 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 	}
 	if out.Chunks == 0 {
 		out.State = "none"
-		if out.OverLimit > 0 {
+		if out.OverLimit > 0 || out.Barred > 0 {
 			out.State = "capped"
 		}
 		return out, nil

@@ -984,9 +984,11 @@ Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive
   is on, its default. `v3_audio_purge_pending` stays set, holds are untouched and
   `omi_conversations_v3_audio_purges_total{outcome="erased"}` stops growing. The same switch makes
   a conversation delete leave an upload original that names other conversations in its
-  `conversation_ids`; that list and the deletion tombstone say what is owed. Account erasure and
+  `conversation_ids`; that list and the deletion tombstone say what is owed. The cleanup of a merge
+  [records upload custody](../listen_pusher_pipeline/changes/2026-12-27-merge-keeps-originals.md)
+  for its source. Account erasure and
   operator erasures ignore the switch. To resume, set it to `false` on backend, backend-sync and
-  backend-integration. The next sweep runs every owed purge. Shared originals do not resume by themselves.
+  backend-integration. The next sweep runs every owed purge. The archive worker reviews shared originals by account.
 
 After rollout, check 24 hours of backend-sync request logs for HTTP 200 under 600 s,
 zero 504s and zero sweep 500s. Check for recurring `stale_owners` failures, especially

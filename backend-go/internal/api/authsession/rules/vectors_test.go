@@ -93,24 +93,10 @@ func deref(s *string) string {
 	return *s
 }
 
-// everyScheme allows each custom scheme in the vectors, so the comparison with Python is
-// about the grammar and not about the allow-list.
-func everyScheme(t *testing.T) rules.Schemes {
-	t.Helper()
-	s, err := rules.NewSchemes([]string{
-		"omi", "omi-computer", "omi-computer-dev", "com.omi.app", "omi-fix-rewind",
-		"example-unlisted", "omi+x-y.z",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
-}
-
 func TestRedirectNeverAcceptsWhatPythonRefuses(t *testing.T) {
 	t.Parallel()
 	for _, v := range load(t).Redirect {
-		got, refusal := rules.ParseRedirectURI(v.In, everyScheme(t))
+		got, refusal := rules.ParseRedirectURI(v.In, rules.DefaultSchemes())
 		if refusal == nil && !v.OK {
 			t.Errorf("%q: Go accepts, Python refuses (%s)", v.In, v.Detail)
 		}
@@ -123,7 +109,7 @@ func TestRedirectNeverAcceptsWhatPythonRefuses(t *testing.T) {
 func TestRedirectRefusalsCarryPythonsDetail(t *testing.T) {
 	t.Parallel()
 	for _, v := range load(t).Redirect {
-		_, refusal := rules.ParseRedirectURI(v.In, everyScheme(t))
+		_, refusal := rules.ParseRedirectURI(v.In, rules.DefaultSchemes())
 		if refusal == nil || v.OK || refusal.Detail == "redirect_uri is malformed" {
 			continue // accepted, or a departure with Go's own detail
 		}
@@ -141,7 +127,7 @@ func TestRedirectAcceptsEveryShapeTheClientsSend(t *testing.T) {
 		if !v.OK || strict {
 			continue
 		}
-		if _, refusal := rules.ParseRedirectURI(v.In, everyScheme(t)); refusal == nil {
+		if _, refusal := rules.ParseRedirectURI(v.In, rules.DefaultSchemes()); refusal == nil {
 			accepted++
 		}
 	}
@@ -192,7 +178,7 @@ func TestFlowIDMatchesPython(t *testing.T) {
 func TestCallbackURLMatchesPython(t *testing.T) {
 	t.Parallel()
 	for _, v := range load(t).CallbackURL {
-		redirect, refusal := rules.ParseRedirectURI(v.RedirectURI, everyScheme(t))
+		redirect, refusal := rules.ParseRedirectURI(v.RedirectURI, rules.DefaultSchemes())
 		if refusal != nil {
 			t.Errorf("%q refused: %s", v.RedirectURI, refusal.Detail)
 			continue

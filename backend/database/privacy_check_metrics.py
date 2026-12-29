@@ -230,6 +230,7 @@ def observe_session_audio_overdue(collection, now) -> None:
             ('waiting', 'original_open'),
             ('held', 'original_held'),
             ('unresolved', 'original_unresolved_at'),
+            ('merged', 'original_review_due_at'),
         ]:
             owed = collection.order_by(field)
             first = next(iter(owed.limit(1).stream(timeout=5, retry=None)), None)
