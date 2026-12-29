@@ -113,6 +113,7 @@ void main() {
             return SyncJobCancelResult(answer);
           });
       addTearDown(sync.stop);
+      await sync.loadForOnDeviceWorker();
       final first = await uploaded('first', jobId: 'bp_first')
         ..recordingSessionId = 'original'
         ..conversationId = 'first';

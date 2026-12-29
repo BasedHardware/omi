@@ -21,6 +21,7 @@ import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/synced_history_pager.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
@@ -31,6 +32,7 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
+import '../helpers/known_account_auth.dart';
 import '../support/capture/virtual_capture_time.dart';
 
 class _Listener implements IWalSyncListener {
@@ -54,6 +56,8 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'owner-a'});
     await SharedPreferencesUtil.init();
+    AuthService.installLocalHarnessTokenGateway(const KnownAccountGateway('owner-a'));
+    AuthService.instance.markAuthenticatedUser('owner-a');
     tempDir = await Directory.systemTemp.createTemp('conversation_wal_snapshot_');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
@@ -707,7 +711,7 @@ void main() {
           if (card) '/v1/conversations/second?cascade=true',
           if (cancel) '/v2/sync-local-files/bp_part_1',
         ]);
-        expect(await PreferencesWalServerCancelStore().load(), isEmpty);
+        expect((await SharedPreferences.getInstance()).getStringList(walServerCancelTombstonesKey) ?? [], isEmpty);
         expect(attempts, unorderedEquals([pairs.first, if (!deletion.endsWith('before')) pairs.last]));
         final first = sync.testWals.singleWhere((w) => w.conversationId == 'first');
         expect((first.status, first.jobId), (WalStatus.uploaded, 'bp_part_0'));
