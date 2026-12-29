@@ -371,7 +371,7 @@ async def trigger_external_integrations(
                     )
                 client = get_pinned_delivery_client() if transport else get_webhook_client()
                 try:
-                    await check_delivery(uid, event_type='app_conversation')
+                    await check_delivery(uid, event_type='app_conversation', again=True)
                     response = await client.post(
                         pinned_url,
                         json=payload,
