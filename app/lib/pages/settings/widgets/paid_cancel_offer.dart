@@ -1,3 +1,6 @@
+// Shared paid renewal step for both cancellation entry points.
+// Show only terms from a current Stripe preview and never delay cancellation to load them.
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
