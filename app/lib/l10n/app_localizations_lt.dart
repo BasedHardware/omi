@@ -18496,5 +18496,11 @@ class AppLocalizationsLt extends AppLocalizations {
       'Omi nepavyko įkelti šio formato failo. Jei reikia pagalbos, susisiekite su pagalbos centru.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Šiuo metu nepavyksta įkelti šios transkripcijos.';
+
+  @override
+  String get connectDotStepPaste => 'Įklijuokite nukopijuotą pranešimą į savo Dot';
+
+  @override
+  String get connectDotSetUp => 'Nustatyti programoje Dot';
 }

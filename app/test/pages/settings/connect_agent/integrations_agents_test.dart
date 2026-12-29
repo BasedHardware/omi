@@ -548,4 +548,67 @@ void main() {
     expect(backend.revokedKeys, ['key-new-1']);
     expect(copied, isEmpty);
   });
+
+  testWidgets('Dot and Duet rows show their own logos instead of ChatGPT and Claude', (tester) async {
+    await pumpPage(tester, FakeAgentBackend());
+    await openMore(tester);
+    String? logoAsset(String id) {
+      final image = tester.widget<Image>(find.descendant(of: row(id), matching: find.byType(Image)));
+      return (image.image as AssetImage).assetName;
+    }
+
+    expect(logoAsset('dot'), 'assets/agent_logos/dot.png');
+    expect(logoAsset('duet'), 'assets/agent_logos/duet.png');
+  });
+
+  testWidgets('Dot signs in via ChatGPT, then copies the prompt and opens Dots directly', (tester) async {
+    final copied = captureClipboard(tester);
+    final web = browser();
+    final backend = await pumpPage(tester, FakeAgentBackend());
+    await openMore(tester);
+    await tap(tester, row('dot'));
+    expect(find.text('Connect Dot'), findsOneWidget);
+    expect(find.text('Paste the copied message into your Dot'), findsOneWidget);
+    expect(find.text('Open ChatGPT'), findsOneWidget);
+
+    // Step 1 signs in through ChatGPT's Omi directory listing.
+    await tapKey(tester, 'connect_chatgpt_open');
+    expect(web.launches.single.$1, chatGptDirectoryUrl.toString());
+    expect(copied, isEmpty);
+
+    // Once signed in, Step 2 copies the subscribe prompt and opens chatgpt.com/dots instead of a blank Work chat.
+    backend.chatGptConnected = true;
+    await tester.pump(const Duration(seconds: 5));
+    await settle(tester);
+    expect(find.text('Open Dot'), findsOneWidget);
+    await tapKey(tester, 'connect_chatgpt_open');
+    expect(backend.setups, ['chatgpt']);
+    expect(copied.single, 'message for chatgpt');
+    expect(web.launches.last.$1, chatGptDotsUrl.toString());
+  });
+
+  testWidgets('Dot page lets someone already subscribed in ChatGPT re-open Dot setup without auto-closing',
+      (tester) async {
+    final copied = captureClipboard(tester);
+    final web = browser();
+    await pumpPage(
+      tester,
+      FakeAgentBackend(chatGptConnected: true, readyHosted: {HostedAgent.chatGpt}, leadAgentId: HostedAgent.chatGpt.id),
+    );
+    await openMore(tester);
+    await tap(tester, row('dot'));
+    expect(find.text('Dot'), findsWidgets);
+    expect(find.text('Try asking ChatGPT'), findsNothing);
+    expect(find.byKey(const ValueKey('dot_setup_button')), findsOneWidget);
+
+    await tapKey(tester, 'dot_setup_button');
+    expect(find.text('Connect Dot'), findsOneWidget);
+    await tapKey(tester, 'connect_chatgpt_open');
+    expect(copied.single, 'message for chatgpt');
+    expect(web.launches.last.$1, chatGptDotsUrl.toString());
+    // Polling after opening Dots does not dismiss the sheet while already subscribed.
+    await tester.pump(const Duration(seconds: 5));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('connect_chatgpt_open')), findsOneWidget);
+  });
 }

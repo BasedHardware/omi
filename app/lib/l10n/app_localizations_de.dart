@@ -18621,5 +18621,11 @@ class AppLocalizationsDe extends AppLocalizations {
       'Omi konnte eine Datei in diesem Format nicht hochladen. Wenden Sie sich für Hilfe an den Support.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Wir können dieses Transkript gerade nicht laden.';
+
+  @override
+  String get connectDotStepPaste => 'Fügen Sie die kopierte Nachricht in Ihren Dot ein.';
+
+  @override
+  String get connectDotSetUp => 'In Dot einrichten';
 }

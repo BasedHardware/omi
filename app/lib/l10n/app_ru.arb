@@ -5533,5 +5533,7 @@
     "exportIncomplete": "Omi не удалось включить все ваши данные. Ни один файл не был отправлен.",
     "exportSaveFailed": "Не удалось сохранить экспорт на этом устройстве. Проверьте доступное хранилище и попробуйте снова.",
     "syncInvalidFile": "Omi не удалось загрузить файл в этом формате. Обратитесь в службу поддержки за помощью.",
-    "transcriptReadUnavailable": "We can't load this transcript right now."
+    "transcriptReadUnavailable": "Не удалось загрузить эту расшифровку.",
+    "connectDotStepPaste": "Вставьте скопированное сообщение в свой Dot",
+    "connectDotSetUp": "Настроить в Dot"
 }

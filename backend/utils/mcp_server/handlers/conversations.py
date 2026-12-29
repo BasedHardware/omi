@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-from typing import Any, Callable, Dict, Iterator, List, Optional, cast
+from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, cast
 
 from fastapi import HTTPException
 from google.api_core.exceptions import DeadlineExceeded, FailedPrecondition
@@ -1261,7 +1261,7 @@ def search_conversations_core(
         end_dt=end_dt,
         extra_field_paths=extra_field_paths,
         include_transcript=include_transcript,
-        mcp_search=True,
+        mcp_search='rest',
     ).conversations
 
 
@@ -1296,7 +1296,7 @@ def search_conversation_hits(
     end_dt: Optional[Any],
     extra_field_paths: Optional[List[str]] = None,
     include_transcript: bool = True,
-    mcp_search: bool = False,
+    mcp_search: Literal['tool', 'rest'] | None = None,
 ) -> ConversationSearchHits:
     """Merge both indexes and hydrate. Keyword search gets one five-second attempt, without retries."""
     start_dt, end_dt = _utc_search_window(start_dt, end_dt)
@@ -1355,8 +1355,8 @@ def search_conversation_hits(
         keyword_ids, keyword_ok = [], False
     vector_ids = [str(cid) for cid in vector_ids or []]
     keyword_ids = [str(cid) for cid in keyword_ids or []]
-
-    budget = ListReadBudget(deadline_monotonic=started + LIST_READ_DEFAULT_BUDGET_SECONDS)
+    route = 'mcp-search-conversations' if mcp_search == 'tool' else ''
+    budget = ListReadBudget(route=route, deadline_monotonic=started + LIST_READ_DEFAULT_BUDGET_SECONDS)
 
     # Recheck hydrated dates so stale indexes cannot widen the authorized window.
     @search_timing.timed_hydration
@@ -1437,7 +1437,7 @@ def search_conversations(
         uid, start_date, end_date, arguments.get('timezone'), allow_datetime=True
     )
 
-    hits = search_conversation_hits(uid, query, limit=limit, start_dt=start_dt, end_dt=end_dt, mcp_search=True)
+    hits = search_conversation_hits(uid, query, limit=limit, start_dt=start_dt, end_dt=end_dt, mcp_search='tool')
     with search_timing.phase('result_work'):
         return _search_result(hits, arguments, query, zone)
 

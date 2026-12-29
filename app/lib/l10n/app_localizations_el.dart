@@ -18616,5 +18616,11 @@ class AppLocalizationsEl extends AppLocalizations {
       'Το Omi δεν μπόρεσε να ανεβάσει αρχείο σε αυτή τη μορφή. Επικοινωνήστε με την υποστήριξη για βοήθεια.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Δεν μπορούμε να φορτώσουμε αυτή την απομαγνητοφώνηση προς το παρόν.';
+
+  @override
+  String get connectDotStepPaste => 'Επικολλήστε το αντιγραμμένο μήνυμα στο Dot σας.';
+
+  @override
+  String get connectDotSetUp => 'Ρύθμιση στο Dot';
 }

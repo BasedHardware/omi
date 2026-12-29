@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-more-agents-dark.png",
+      "platform": "mobile-ios",
+      "description": "More Agents list in dark mode showing the new Dot and Duet logos instead of OpenAI and Claude logos (widget render, synthetic data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-more-agents-light.png",
+      "platform": "mobile-ios",
+      "description": "More Agents list in light mode showing the new Dot and Duet logos (widget render, synthetic data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-dot-sheet-dark.png",
+      "platform": "mobile-ios",
+      "description": "Dot page and Connect Dot sheet in dark mode: Dot logo, paste-into-Dot instruction, and Open Dot CTA (widget render, synthetic data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-dot-sheet-light.png",
+      "platform": "mobile-ios",
+      "description": "Dot page and Connect Dot sheet in light mode: Dot logo, paste-into-Dot instruction, and Open Dot CTA (widget render, synthetic data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -18625,5 +18625,11 @@ class AppLocalizationsTa extends AppLocalizations {
       'இந்த வடிவத்திலான கோப்பை Omi பதிவேற்ற முடியவில்லை. உதவிக்கு ஆதரவு அணியைத் தொடர்பு கொள்ளுங்கள்.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'இந்த உரைப் பதிவை இப்போது ஏற்ற முடியவில்லை.';
+
+  @override
+  String get connectDotStepPaste => 'நகலெடுக்கப்பட்ட செய்தியை உங்கள் Dot-இல் ஒட்டவும்';
+
+  @override
+  String get connectDotSetUp => 'Dot-இல் அமைக்கவும்';
 }

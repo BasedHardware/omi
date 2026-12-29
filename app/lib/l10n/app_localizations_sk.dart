@@ -18459,5 +18459,11 @@ class AppLocalizationsSk extends AppLocalizations {
   String get syncInvalidFile => 'Omi sa nepodarilo nahrať súbor v tomto formáte. Pre pomoc kontaktujte podporu.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Tento prepis momentálne nemôžeme načítať.';
+
+  @override
+  String get connectDotStepPaste => 'Prilepte skopírovanú správu do svojho Dotu';
+
+  @override
+  String get connectDotSetUp => 'Nastaviť v aplikácii Dot';
 }

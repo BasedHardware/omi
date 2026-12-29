@@ -5498,5 +5498,7 @@
     "exportIncomplete": "Omi kon niet al je gegevens meenemen. Er is geen bestand gedeeld.",
     "exportSaveFailed": "Kan de export niet opslaan op dit apparaat. Controleer de beschikbare opslag en probeer het opnieuw.",
     "syncInvalidFile": "Omi kon een bestand in dit formaat niet uploaden. Neem voor hulp contact op met de ondersteuning.",
-    "transcriptReadUnavailable": "We can't load this transcript right now."
+    "transcriptReadUnavailable": "We kunnen deze transcriptie nu niet laden.",
+    "connectDotStepPaste": "Plak het gekopieerde bericht in je Dot",
+    "connectDotSetUp": "Instellen in Dot"
 }

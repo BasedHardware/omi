@@ -5498,5 +5498,7 @@
     "exportIncomplete": "Omi не можа да включи всички ваши данни. Не беше споделен нито един файл.",
     "exportSaveFailed": "Експортът не можа да бъде запазен на това устройство. Проверете наличното място и опитайте отново.",
     "syncInvalidFile": "Omi не можа да качи файл в този формат. Свържете се с поддръжката за помощ.",
-    "transcriptReadUnavailable": "We can't load this transcript right now."
+    "transcriptReadUnavailable": "В момента не можем да заредим този транскрипт.",
+    "connectDotStepPaste": "Поставете копираното съобщение във вашия Dot.",
+    "connectDotSetUp": "Настройка в Dot"
 }

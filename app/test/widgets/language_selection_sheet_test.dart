@@ -52,6 +52,20 @@ void main() {
     return homeProvider;
   }
 
+  testWidgets('Japanese can be found by its native name and the iPhone locale tag', (tester) async {
+    final home = await pumpHost(tester);
+    home.userPrimaryLanguage = 'ja-JP';
+    await tester.tap(find.text('offer'));
+    await tester.pumpAndSettle();
+    for (final query in ['日本語', 'ja-JP']) {
+      await tester.enterText(find.byType(EditableText), query);
+      await tester.pumpAndSettle();
+      expect(find.text('Japanese'), findsOneWidget);
+      expect(tester.widget<ListTile>(find.widgetWithText(ListTile, 'Japanese')).selected, isTrue);
+    }
+    expect(home.userPrimaryLanguage, 'ja-JP');
+  });
+
   testWidgets('with no language saved the sheet still has a close button that dismisses it', (tester) async {
     final homeProvider = await pumpHost(tester);
     expect(homeProvider.hasSetPrimaryLanguage, isFalse);
