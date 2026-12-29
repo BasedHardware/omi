@@ -42,6 +42,7 @@ from database.firestore_index_registry import (
 from database.people_stats_cache import invalidate_people_stats_cache
 from config.record_wal_duplicate import has_device_original, has_retained_custody
 from config.sync_live_dedupe import sync_live_dedupe_active_for
+from utils.conversations.index_delete_reason import delete_for
 from utils.conversations.smart_merge_policy import rebase_donor_segments
 from utils.conversations.summary_delivery import rearm_on_revision_change
 from utils.sync.bridge_observation import log_bridge_observation
@@ -621,7 +622,12 @@ def absorb_conversation(
         invalidate_people_stats_cache(uid)
         # The same fail-open search-index hooks the conversation adapter runs after its writes.
         conversations_db._sync_conversation_search_index(uid, survivor_id)  # pyright: ignore[reportPrivateUsage]
-        conversations_db._delete_conversation_search_index(uid, donor_id)  # pyright: ignore[reportPrivateUsage]
+        delete_for(
+            "merge",
+            conversations_db._delete_conversation_search_index,  # pyright: ignore[reportPrivateUsage]
+            uid,
+            donor_id,
+        )
     return result
 
 
