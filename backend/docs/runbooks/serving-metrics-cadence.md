@@ -1,7 +1,7 @@
 # Listen/pusher managed metrics cadence
 
 Production GMP exports each application metric through exactly one of two
-PodMonitoring resources. The existing job retains 15s collection for privacy,
+PodMonitoring resources. The primary job uses 60s collection for privacy,
 audio custody/compression guards, record-token guards, freshness timestamps,
 WebSocket HPA gauges, Pusher's HTTP rollout guard, and application metrics read
 by GMP paging rules. Its
@@ -26,14 +26,23 @@ through Pusher's ClusterIP. Successful upgrades contribute `1xx`, denied
 handshakes contribute their HTTP status class, and errors before a response
 contribute `5xx`. Health, readiness, metrics scrapes, and the internal drain
 hook are excluded. The primary `prod-omi-pusher` job retains the counter and
-the unlabeled `omi_pusher_http_response_seconds` histogram at 15s. Query only
+the unlabeled `omi_pusher_http_response_seconds` histogram at 60s. Query only
 that job. The histogram measures time to successful response headers or
 upgrade, including 1xx–3xx responses.
 
 Release's `infra/rollout/bin/train.sh` invokes the full-chart Pusher workflow.
-Its postrollout guard (`backend/scripts/verify_pusher_http_guard.py`) starts
-a 15-minute evidence window after rollout completion and after recording the
-candidate template. It then allows two minutes for ingestion. Every Ready
+After rollout completion and recording the candidate template, the guard
+(`backend/scripts/verify_pusher_http_guard.py`) checks for HTTP counters
+from every serving pod. It checks once per minute at settled timestamps.
+Initial pods have five minutes to report. Pods created during the wait
+get five minutes from creation, checked at the next probe. A scale-up
+cannot extend an older pod's deadline. Missing counters block the rollout
+even if the pod scaled down during the wait. The guard retries temporary
+readiness failures within the current deadline.
+
+The start can move forward by at most ten minutes across all scale-ups.
+The first complete check starts a full 15-minute window. With two minutes
+for ingestion, the maximum scheduled wait is 27 minutes. Every Ready
 replica must match the candidate pod-template hash and exact image digest.
 The guard requires healthy scrapes and request counters for the live serving
 pods created by the start of the window. Pods added during the window are
@@ -194,7 +203,7 @@ family: unknown/future families are retained by the complementary filters.
 | Privacy shadow | `privacy-check-shadow.md`: all `privacy_*` counters, cycle histogram and cache-disabled gauge | Entire prefix stays 15s, including all buckets. |
 | Firestore cost attribution | Firestore read/spend runbooks and GMP cost queries: caller/collection/kind/service_name, origin, tier, document reads | All labels retained. Caller paging input remains 15s; origin, tier and other diagnostic/cost copies become 60s. No label coalescing. |
 | Episode and batch histograms | Episode composer docs, batch-worker runbook, batch HPA chain busy `_sum` and other batch rules | Listen/pusher copies become 60s; every bucket retained. Batch worker PodMonitoring and its short HPA freshness contract are untouched. |
-| FinOps and parity tools | `scripts/finops/pull_prometheus.py` uses local daily increases plus Cloud Run-only GMP; `scripts/parity/soak_check.py` uses long-window legacy-sync increases | No collector used by FinOps changes. Long-window managed diagnostic reads retain every family. |
+| FinOps tools | `scripts/finops/pull_prometheus.py` uses local daily increases plus Cloud Run-only GMP | No collector used by FinOps changes. Long-window managed diagnostic reads retain every family. |
 
 Read-only live inspection used **ro-prod**, no customer/account documents.
 The live HPAs, adapter ConfigMap/deployment arguments, Prometheus resource and

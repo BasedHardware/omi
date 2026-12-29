@@ -45,9 +45,8 @@ def rollout_template(identity):
     return uid, template, pod_hash
 
 
-def window_pods(identity, start):
-    """Require metrics from each serving pod that already existed at window start."""
-    pods = set()
+def pod_creation_times(identity):
+    created = {}
     for pod in identity["pods"]:
         try:
             created_at = datetime.fromisoformat(identity["pod_created_at"][pod["name"]])
@@ -55,8 +54,13 @@ def window_pods(identity, start):
                 raise ValueError("Missing time zone")
         except (KeyError, TypeError, ValueError) as error:
             raise PodCohortError("Pusher serving pod creation time is unavailable") from error
-        if created_at.timestamp() <= start:
-            pods.add(pod["name"])
+        created[pod["name"]] = created_at.timestamp()
+    return created
+
+
+def window_pods(identity, start):
+    """Require metrics from each serving pod that already existed at window start."""
+    pods = {pod for pod, created in pod_creation_times(identity).items() if created <= start}
     if not pods:
         raise PodCohortError("No serving Pusher pods span the HTTP evidence window")
     return pods
@@ -170,7 +174,7 @@ def pod_values(rows, pods):
     return values
 
 
-def status_counts(rows, pods):
+def status_counts_by_pod(rows):
     by_pod = {}
     for row in rows:
         pod = row["metric"]["pod"]
@@ -179,6 +183,11 @@ def status_counts(rows, pods):
         if status_class not in STATUS_CLASSES or status_class in counts:
             raise ValueError("Unexpected Pusher response status class")
         counts[status_class] = count(row["value"][1])
+    return by_pod
+
+
+def status_counts(rows, pods):
+    by_pod = status_counts_by_pod(rows)
     if by_pod.keys() != pods or any(counts.keys() != STATUS_CLASSES for counts in by_pod.values()):
         raise IncompletePodTelemetry("Pusher HTTP counters do not cover the serving pods and status classes")
     return {status: sum(counts[status] for counts in by_pod.values()) for status in STATUS_CLASSES}

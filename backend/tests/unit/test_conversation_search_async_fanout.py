@@ -59,7 +59,8 @@ def test_typesense_and_transcript_branches_run_concurrently(monkeypatch):
     first_call = {'done': False}
 
     async def gated_run_blocking(_executor, fn, *args, **kwargs):
-        if not first_call['done']:
+        # The free-history date floor is read before the two branches start.
+        if fn.__name__ != 'floor_timestamp' and not first_call['done']:
             first_call['done'] = True
             entered['typesense'].set()
             await release.wait()
@@ -521,6 +522,36 @@ def test_deadline_waiting_for_transcript_after_keyword_hit_does_not_publish_inde
     assert record.stage == 'transcript' and record.truncated
 
 
+@pytest.mark.parametrize('cut', ['deadline', 'stall'])
+def test_speaker_browse_cut_before_first_verified_match(monkeypatch, caplog, cut):
+    caplog.set_level('INFO', logger=conv.logger.name)
+    monkeypatch.setattr(conv, 'CONVERSATION_SEARCH_READ_BUDGET_SECONDS', 0.5)
+    entered = Event()
+    release = Event()
+
+    def scan(*args, **kwargs):
+        entered.set()
+        if cut == 'deadline':
+            raise conv.ListReadBudgetExhausted('deadline')
+        release.wait(3)
+        return iter(())
+
+    monkeypatch.setattr(conv.conversation_scan_db, 'speaker_browse_scan', scan)
+    started = time.monotonic()
+    try:
+        response = _post_search(monkeypatch, query='', speaker_id='user', page=2, per_page=1)
+        assert entered.is_set()
+        assert time.monotonic() - started < 2
+    finally:
+        release.set()
+    assert response.status_code == 200
+    assert response.headers[conv.OMI_LIST_TRUNCATED_HEADER] == 'true'
+    assert response.json() == {'items': [], 'current_page': 2, 'total_pages': 2, 'per_page': 1}
+    (record,) = [r for r in caplog.records if getattr(r, 'event', '') == 'conversation_search_read']
+    assert record.stage == 'speaker_browse' and record.truncated and not record.has_candidates
+    assert not any(getattr(r, 'event', '') == 'conversation_search_503' for r in caplog.records)
+
+
 def test_speaker_browse_skips_late_recovery_without_revealing_locked_page(monkeypatch):
     budget = ListReadBudget(deadline_monotonic=time.monotonic() + 5)
     monkeypatch.setattr(conv, 'list_read_budget_for_request', lambda *_args, **_kwargs: budget)
@@ -544,7 +575,10 @@ def test_speaker_browse_skips_late_recovery_without_revealing_locked_page(monkey
 def test_deadline_before_candidates_keeps_attributed_503(monkeypatch, caplog):
     monkeypatch.setattr(conv, 'CONVERSATION_SEARCH_READ_BUDGET_SECONDS', 0.5)
 
-    async def stalled(*args, **kwargs):
+    async def stalled(_executor, fn, *args, **kwargs):
+        # The free-history date floor is read before the search itself.
+        if fn.__name__ == 'floor_timestamp':
+            return fn(*args, **kwargs)
         await asyncio.sleep(3)
 
     monkeypatch.setattr(conv, 'run_blocking', stalled)

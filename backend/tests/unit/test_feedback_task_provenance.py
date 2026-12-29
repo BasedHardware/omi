@@ -134,14 +134,14 @@ def test_conversion_keeps_only_existing_cited_segments():
 
 
 def test_missing_automatic_source_preserves_existing_tasks(store, monkeypatch):
-    delete = MagicMock()
+    replace = MagicMock()
     refresh = MagicMock()
-    monkeypatch.setattr(pc.action_items_db, 'delete_action_items_for_conversation', delete)
+    monkeypatch.setattr(pc.action_item_refresh_db, 'replace', replace)
     monkeypatch.setattr(pc, 'preserve_refresh_tasks', refresh)
     conv = SimpleNamespace(id=None, structured=SimpleNamespace(action_items=[]))
     with pytest.raises(ValueError, match='provenance'):
         pc._write_action_items('owner', conv)
     refresh.assert_not_called()
-    delete.assert_not_called()
+    replace.assert_not_called()
     store[2].assert_not_called()
     store[3].assert_not_called()

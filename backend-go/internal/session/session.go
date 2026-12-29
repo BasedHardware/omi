@@ -91,6 +91,28 @@ type ObjectRef struct {
 	Generation int64
 }
 
+// StagedCopy says what the bucket has of the staged audio a chunk names.
+type StagedCopy int
+
+// A stored copy goes by its age. A hold keeps one whatever its age.
+const (
+	NoCopy StagedCopy = iota
+	CopyStored
+	CopyHeld
+)
+
+// LockedUploads is when the copies were written that an operator locks in the bucket
+// for up to 60 days, because audio that waits for minutes had no other copy.
+type LockedUploads struct{ From, Until time.Time }
+
+// LockedInDecember are the hours of the locks of December 2026.
+func LockedInDecember() LockedUploads {
+	return LockedUploads{
+		From:  time.Date(2026, 12, 23, 20, 45, 0, 0, time.UTC),
+		Until: time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC),
+	}
+}
+
 // Chunk capture clocks are seconds since Unix epoch. SpeechSeconds and Result
 // are populated at settlement. Result uses the existing batch worker JSON.
 type Chunk struct {
@@ -108,6 +130,8 @@ type Chunk struct {
 	SpeechSeconds float64
 	Paid          bool
 	Kind          Kind
+	// HeldCopy says that an upload reuses a stored copy under a hold.
+	HeldCopy bool
 	// ResultRevision is the session revision that added the result, zero when unknown.
 	ResultRevision int64
 }
@@ -158,13 +182,6 @@ func (s Session) MatchesDevice() bool {
 		s.Metadata.ConversationID == "" && s.Metadata.ClientDeviceID != ""
 }
 
-// OwnerUsage is incremented in the same transaction that settles a chunk.
-type OwnerUsage struct {
-	UID           string
-	SpeechSeconds float64
-	PaidCalls     int64
-}
-
 // Conversation identifies the document selected for a session.
 type Conversation struct {
 	ID         string
@@ -182,6 +199,8 @@ type Result struct {
 	Failed               bool
 	// FailureReason is a closed cause kept on a failed chunk.
 	FailureReason string
+	// VendorError identifies a transport error, rate limit or server failure independently of billing.
+	VendorError bool
 }
 
 // InitializationDeletionError identifies a witnessed deletion before SQL saved the binding.
@@ -213,6 +232,11 @@ var (
 	ErrLease = errors.New("session: reservation absent or superseded")
 	// ErrDeleted indicates that the target conversation was deleted.
 	ErrDeleted = errors.New("session: conversation deleted")
+	// ErrUnlinked is an ErrDeleted that may be the session's own empty cleanup, whose
+	// SQL commit was lost. Only recovery can tell it from an owner's deletion.
+	ErrUnlinked = fmt.Errorf("%w or unlinked", ErrDeleted)
+	// ErrCopyGone means that the bucket no longer has the staged copy a chunk names.
+	ErrCopyGone = errors.New("session: staged copy gone")
 	// ErrMissingBinding leaves an ambiguous initialization pending for recovery.
 	ErrMissingBinding = errors.New("session: missing initialization binding")
 	// ErrInitializeAbsent is a missing binding with no trace of a write. Once the
@@ -232,6 +256,7 @@ type Metadata struct {
 	HoldContent       string       `json:"hold_content,omitempty"`
 	HoldPeriod        string       `json:"hold_period,omitempty"`
 	HoldRelease       string       `json:"hold_release,omitempty"`
+	HoldAcceptedAt    *time.Time   `json:"hold_accepted_at,omitempty"` // When the server took the held audio in.
 	EngineEpoch       int64        `json:"engine_epoch"`
 	PrivacyGeneration int64        `json:"privacy_generation"`
 	Language          string       `json:"language"`
@@ -265,6 +290,9 @@ type Metadata struct {
 
 // ResendRecovered marks a chunk an old worker failed and the one-time rescue sent again.
 const ResendRecovered = "recovered"
+
+// ResendFinal marks the one delayed send after two vendor errors.
+const ResendFinal = "second_error"
 
 // StoreOnly reports a value that only the store may set, so no request carries it.
 func (m Metadata) StoreOnly() bool {

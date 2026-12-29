@@ -21,9 +21,11 @@ abstract final class OmiDuration {
     return '${l10n.timeCompactHoursAndMins(hours, minutes)} ${l10n.timeCompactSecs(total % 60)}';
   }
 
+  static num offsetSeconds(num seconds) => seconds.isFinite && seconds > 0 ? seconds : 0;
+
   /// A clock-style position: `m:ss` under an hour, `h:mm:ss` from an hour. Never drops the hours.
   static String offset(num seconds) {
-    final total = seconds.isFinite && seconds > 0 ? seconds.floor() : 0;
+    final total = offsetSeconds(seconds).floor();
     final hours = total ~/ 3600;
     final minutes = (total % 3600) ~/ 60;
     final secs = total % 60;

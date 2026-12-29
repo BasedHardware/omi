@@ -1,6 +1,6 @@
 """Cloud sync on a merge survivor of Go Batch recordings, and what a save still owed to it does."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -39,7 +39,8 @@ def listed(world, monkeypatch):
             float(name.split('/')[3].split('.opus')[0]) for name in world.bucket.names if f'/{cid}/' in name
         )
         file = {'id': 'file', 'uid': UID, 'conversation_id': cid, 'chunk_timestamps': stamps, 'duration': 20.0}
-        return [], [], [SimpleNamespace(model_dump=lambda: file)] if stamps else [], True
+        current = world.client.rows[('users', UID, 'conversations', cid)].get('audio_files') or []
+        return current, [], [SimpleNamespace(model_dump=lambda: file)] if stamps else [], True
 
     monkeypatch.setattr(go_session_audio, 'persist_sync_playback', record_projection_rebuild.persist_sync_playback)
     monkeypatch.setattr(record_projection_rebuild, 'discover', discover)
@@ -135,8 +136,11 @@ def test_the_owners_sync_off_is_final_also_for_a_survivor(listed, merged):
 
 def test_an_unmerged_row_with_sync_off_stores_nothing_and_can_be_looked_at_again(listed):
     listed.row.update(OFF)
+    pieces = go_session_audio.PIECES.labels('row_sync_off')._value
+    counted = pieces.get()
     before = _count('row_sync_off_joined')
     assert save() == {'row_sync_off_joined': 1, 'row_sync_off': 1} and _count('row_sync_off_joined') == before + 1
+    assert pieces.get() == counted + 2
     assert listed.bucket.names == set() and listed.states == dict.fromkeys(KEYS, 'row_sync_off')
     listed.row.update(ON)
     assert save() == {'stored': 2, 'saved': 1}
@@ -150,7 +154,12 @@ def test_a_merge_that_lands_during_the_save_is_refused_by_the_next_one(listed):
 
 def test_a_merged_v3_card_plays_audio_saved_after_the_merge(listed, monkeypatch):
     row = listed.row
-    row.update(recording=True, source='omi', finished_at=row['started_at'] + timedelta(seconds=20))
+    row.update(
+        recording=True,
+        source='omi',
+        v3_speech_landed_at=datetime.now(timezone.utc),
+        finished_at=row['started_at'] + timedelta(seconds=20),
+    )
     row.pop('private_cloud_sync_enabled')
     card = _card(row)
     claims = [{'conversation_id': card['id'], **span} for span in card.pop('_v3_claims')[CID]]

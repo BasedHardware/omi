@@ -10,6 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from config.open_loops import open_loops_enabled
 from database import candidates, notifications as notification_db, review_changes, review_store
 from database.canonical_apply_errors import CanonicalApplyStateUnavailable
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.open_loops import get_cards as get_open_loop_cards
 from models.entity_pages import EntitiesResponse, EntityCorrection, EntityPage
 from models.memory_apply import WriterAdmissionError
@@ -29,6 +30,7 @@ from models.review import (
     ReviewAnswerV2,
 )
 from utils import entity_pages, review
+from utils.observability.speaker_edits import observe_edit
 from utils.open_loops import service as open_loops_service
 from utils.other import endpoints as auth
 from utils.other.list_budget import (
@@ -56,6 +58,8 @@ WriteUser = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'review:writ
 def _call(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
+    except ConversationMarkersUnavailable as error:
+        raise HTTPException(status_code=503, detail='Review temporarily unavailable') from error
     except (review_store.ReviewNotFound, candidates.CandidateNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (
@@ -68,11 +72,19 @@ def _call(fn, *args, **kwargs):
 
 
 @router.get('/v1/review/items', response_model=ReviewItemsResponse, tags=['review'])
-def get_review_items(uid: str = ReadUser):
-    return _call(review.get_items, uid)
+def get_review_items(response: Response, uid: str = ReadUser):
+    page = _call(review.get_items, uid)
+    if page.incomplete:
+        response.headers['Cache-Control'] = 'no-store'
+    return page
 
 
-@router.post('/v1/review/items/{item_id}/answer', response_model=ReviewAnswerReceipt, tags=['review'])
+@router.post(
+    '/v1/review/items/{item_id}/answer',
+    response_model=ReviewAnswerReceipt,
+    tags=['review'],
+    dependencies=[Depends(observe_edit)],
+)
 def answer_review_item(item_id: str, answer: ReviewAnswer, background_tasks: BackgroundTasks, uid: str = WriteUser):
     if item_id.startswith('agent_proposal:'):
         raise HTTPException(status_code=409, detail='Agent proposals require Review v2')
@@ -80,11 +92,19 @@ def answer_review_item(item_id: str, answer: ReviewAnswer, background_tasks: Bac
 
 
 @router.get('/v2/review/items', response_model=ReviewItemsResponseV2, tags=['review'])
-def get_review_items_v2(uid: str = ReadUser):
-    return _call(review.get_items, uid, include_agent_proposals=True)
+def get_review_items_v2(response: Response, uid: str = ReadUser):
+    page = _call(review.get_items, uid, include_agent_proposals=True)
+    if page.incomplete:
+        response.headers['Cache-Control'] = 'no-store'
+    return page
 
 
-@router.post('/v2/review/items/{item_id}/answer', response_model=ReviewAnswerReceipt, tags=['review'])
+@router.post(
+    '/v2/review/items/{item_id}/answer',
+    response_model=ReviewAnswerReceipt,
+    tags=['review'],
+    dependencies=[Depends(observe_edit)],
+)
 def answer_review_item_v2(
     item_id: str, answer: ReviewAnswerV2, background_tasks: BackgroundTasks, uid: str = WriteUser
 ):
@@ -195,6 +215,8 @@ def _projection(request, response, uid, key, reader, ceiling):
             detail='entity_read_budget_exhausted',
             headers={OMI_LIST_TRUNCATED_HEADER: OMI_LIST_TRUNCATED_VALUE},
         ) from exc
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(status_code=503, detail='Conversation temporarily unavailable') from exc
     finish_list_budget(response, budget)
     return result
 

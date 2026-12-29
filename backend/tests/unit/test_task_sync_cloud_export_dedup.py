@@ -1,4 +1,5 @@
 import asyncio
+from datetime import date, datetime, timezone
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -179,3 +180,51 @@ def test_batch_cloud_sync_isolates_a_failing_item_from_the_rest(task_sync) -> No
     assert results[2]['synced'] is True
     assert harness.store['task-2'].get('exported') is True
     assert len(harness.create_calls) == 2
+
+
+def _export_one(task_sync, **due_fields: Any) -> dict[str, Any]:
+    module, harness = task_sync
+    item = {'id': 'task-due', 'description': 'Call the dentist', **due_fields}
+    harness.seed({'task-due': dict(item)})
+    result = asyncio.run(module.auto_sync_action_item('user-1', item))
+    assert result['synced'] is True
+    assert len(harness.create_calls) == 1
+    return harness.create_calls[0]
+
+
+def test_all_day_reminder_hands_its_day_to_the_provider(task_sync) -> None:
+    call = _export_one(
+        task_sync, due_at=None, due={'kind': 'date', 'date': '2027-01-15', 'timezone': 'Asia/Ho_Chi_Minh'}
+    )
+
+    assert call.get('due_day') == date(2027, 1, 15)
+    # The day must not become an instant: that would let a time zone move it.
+    assert call['due_date'] is None
+
+
+@pytest.mark.parametrize(
+    'due',
+    [
+        None,
+        {'kind': 'none'},
+        {'kind': 'unresolved', 'expression': 'soon', 'reason': 'unsupported'},
+        {'kind': 'date'},
+        {'kind': 'date', 'date': 'tomorrow'},
+        'tomorrow',
+    ],
+)
+def test_task_without_a_usable_day_is_exported_undated(task_sync, due) -> None:
+    call = _export_one(task_sync, due_at=None, due=due)
+
+    assert call['due_date'] is None
+    assert call.get('due_day') is None
+
+
+def test_task_with_an_exact_time_keeps_it(task_sync) -> None:
+    due_at = datetime(2027, 1, 15, 2, 0, tzinfo=timezone.utc)
+    call = _export_one(
+        task_sync, due_at=due_at, due={'kind': 'instant', 'instant': due_at, 'timezone': 'Asia/Ho_Chi_Minh'}
+    )
+
+    assert call['due_date'] == due_at
+    assert call.get('due_day') is None

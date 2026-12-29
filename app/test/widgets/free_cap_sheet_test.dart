@@ -272,6 +272,15 @@ void main() {
       expect(taps, 1);
     });
 
+    test('no price while a sent Omi Pro code has no answer', () {
+      final usage = _Usage(trialEligible: true)
+        ..debugSetAvailablePlans(_catalog())
+        ..addPendingCode('OMI-TEST-CODE');
+      expect(freeCapUpgradeOffer(usage), isNull);
+      usage.removePendingCode('OMI-TEST-CODE');
+      expect(freeCapUpgradeOffer(usage)?.price.priceId, 'price_year');
+    });
+
     test('freeCapUpgradeOffer and loadFreeCapPrices enforce eligibility, Play rail, and declined-trial guards', () {
       // Null / paid / unknown / cancelAtPeriodEnd / buysThroughPlay non-Play -> null offer.
       expect(freeCapUpgradeOffer(UsageProvider()), isNull);

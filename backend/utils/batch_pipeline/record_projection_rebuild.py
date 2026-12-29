@@ -79,6 +79,7 @@ def discover(
     diagnostics=None,
     reuse_manifest_bodies=False,
     on_listing=None,
+    chunks_only=False,
     unreadable: set | None = None,
 ):
     """Snapshot before LIST; share the full rebuild with pusher's live cache.
@@ -91,9 +92,12 @@ def discover(
     expected = owner.get('audio_files') or []
     if on_listing is not None:
         on_listing()
-        if audio_archive.admitted(uid, 'READ'):
+        if not chunks_only and audio_archive.admitted(uid, 'READ'):
             on_listing()  # The raw packs are a listing of their own.
     chunks = storage.list_audio_chunks(uid, cid, source_identity=True, include_archive=False)
+    if chunks_only:
+        files = conversations_db.create_audio_files_from_chunks(uid, cid, listed_chunks=chunks)
+        return expected, chunks, files, True
     raw_complete = True
     skipped = [] if unreadable is not None else None
     try:
@@ -215,7 +219,9 @@ def rebuild(
     raise RuntimeError('audio projection refresh exhausted')
 
 
-def project_sync_playback(uid: str, cid: str, *, recording: bool, on_listing=None) -> str:
+def project_sync_playback(
+    uid: str, cid: str, *, recording: bool, on_listing=None, chunks_only=False, guard=None
+) -> str:
     """Turn the chunks a batch sync upload stored into the row's ``audio_files``.
 
     Pusher does this for the live lane and the legacy sync finalizer did it for legacy sync; the batch
@@ -223,17 +229,27 @@ def project_sync_playback(uid: str, cid: str, *, recording: bool, on_listing=Non
     (``v3/planner.py`` reads ``recording.audio_files``). The prior-projection CAS keeps a concurrent
     pusher or an earlier part from being overwritten. The assignment's v3 wake ran before the chunks
     existed, so a changed recording is woken again under its own task name. Consent is checked before
-    any object is listed; a hold, a partial listing or a lost CAS leaves cold repair debt. Returns a
-    closed outcome label.
+    any object is listed. A hold, a partial listing or a lost CAS leaves cold repair debt
+    unless the saver supplies a quiet guard. Returns a closed outcome label.
     """
     from database.conversations import audio_files_revision
 
+    def defer():
+        # A quiet saver must never schedule a repair which can wake the builder.
+        if guard is None:
+            jobs.mark_due(uid, cid)
+
     if not jobs.preflight_projection(uid, cid):
         # Consent, privacy or deletion forbids even listing the owner's objects; cold repair rechecks later.
-        jobs.mark_due(uid, cid)
+        defer()
         return 'held'
     for _ in range(2):
-        discovery = discover(uid, cid, **({'on_listing': on_listing} if on_listing is not None else {}))
+        discovery = discover(
+            uid,
+            cid,
+            **({'on_listing': on_listing} if on_listing is not None else {}),
+            **({'chunks_only': True} if chunks_only else {}),
+        )
         if discovery is None:
             return 'gone'
         expected, _, files, raw_complete = discovery
@@ -241,7 +257,7 @@ def project_sync_playback(uid: str, cid: str, *, recording: bool, on_listing=Non
             return 'no_chunks'
         if not raw_complete:
             # A failed pack listing is partial coverage: never project it as the row's playback.
-            jobs.mark_due(uid, cid)
+            defer()
             return 'deferred'
         payload = [af.model_dump() for af in files]
         if audio_files_revision(payload) == audio_files_revision(expected):
@@ -249,7 +265,14 @@ def project_sync_playback(uid: str, cid: str, *, recording: bool, on_listing=Non
                 _wake_v3(uid, cid)  # A replay after a lost wake still owes the card its pieces.
             return 'unchanged'
         try:
-            applied = jobs.apply_projection(uid, cid, {'audio_files': payload}, expected_audio_files=expected)
+            applied = jobs.apply_projection(
+                uid,
+                cid,
+                {'audio_files': payload},
+                expected_audio_files=expected,
+                **({'guard': guard} if guard is not None else {}),
+                **({'chunks_only': True} if chunks_only else {}),
+            )
         except conversations_db.AudioFilesChanged:
             continue
         if applied is False:
@@ -260,11 +283,11 @@ def project_sync_playback(uid: str, cid: str, *, recording: bool, on_listing=Non
             return 'too_large'
         if applied is None:
             # A privacy hold wrote nothing, or the write committed while a live producer still holds the row.
-            jobs.mark_due(uid, cid)
+            defer()
         if recording:
             _wake_v3(uid, cid)
         return 'applied' if applied else 'deferred'
-    jobs.mark_due(uid, cid)
+    defer()
     return 'deferred'
 
 
@@ -282,12 +305,18 @@ def _wake_v3(uid: str, cid: str, *, attempts: int = 3) -> None:
             time.sleep(0.2 * (2**attempt))
 
 
-def persist_sync_playback(uid: str, cid: str, row: dict, *, on_listing=None) -> None:
-    """Best effort once the chunks are durable: a failure leaves cold repair debt and never fails the unit."""
+def persist_sync_playback(uid: str, cid: str, row: dict, *, on_listing=None, chunks_only=False) -> str | None:
+    """Best effort once the chunks are durable: a failure leaves cold repair debt and never raises.
+
+    Returns the outcome, None when nothing is to be listed. Nothing drains the debt in production, so a caller that
+    can ask again should do so on ``error``, ``deferred`` and ``held``.
+    """
     if not sync_playback_audio_files.enabled() or row.get('v3_derived'):
-        return
+        return None
     try:
-        outcome = project_sync_playback(uid, cid, recording=row.get('recording') is True, on_listing=on_listing)
+        outcome = project_sync_playback(
+            uid, cid, recording=row.get('recording') is True, on_listing=on_listing, chunks_only=chunks_only
+        )
     except Exception as error:
         outcome = 'error'
         logger.warning('event=sync_playback_audio_files outcome=error exception_type=%s', type(error).__name__)
@@ -298,3 +327,4 @@ def persist_sync_playback(uid: str, cid: str, row: dict, *, on_listing=None) -> 
     SYNC_PLAYBACK_AUDIO_FILES.labels(
         outcome=reason_label(ReasonFamily.SYNC_PLAYBACK_AUDIO_FILES, outcome, SyncPlaybackAudioFilesOutcome)
     ).inc()
+    return outcome

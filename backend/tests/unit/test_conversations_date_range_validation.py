@@ -52,6 +52,7 @@ def conv():
         return dependency
 
     endpoints_stub.get_current_user_uid = _fake_get_current_user_uid
+    endpoints_stub.get_current_user_uid_readonly = _fake_get_current_user_uid
     endpoints_stub.with_rate_limit = _fake_with_rate_limit
     endpoints_stub.get_user = MagicMock()
     endpoints_stub.timeit = lambda fn: fn
@@ -150,6 +151,7 @@ def conv():
         "utils.memory.canonical_activation": canonical_activation_stub,
         "utils.memory.retraction_scope": retraction_scope_stub,
         "utils.memory.canonical_memory_adapter": canonical_adapter_stub,
+        "utils.memory.short_term_lifecycle": AutoMockModule("utils.memory.short_term_lifecycle"),
         # utils.request_validation
         "utils.request_validation": request_validation_stub,
     }

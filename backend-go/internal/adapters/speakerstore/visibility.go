@@ -3,6 +3,8 @@ package speakerstore
 import (
 	"slices"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // These are the fields used by Python's default is_visible_conversation predicate.
@@ -10,10 +12,10 @@ import (
 const visibilityFields = "created_at started_at finished_at status deleted discarded recording dream_duplicate_of " +
 	"sync_bridge_pending relevance_decision summary_blocked_reason record_lane_owner record_projection_revision " +
 	"record_upload_failed record_audio_partial structured.title_provenance sync_relevance_user_kept has_photos photos " +
-	"user_title starred folder_user_set"
+	"user_title starred folder_user_set pre_pairing_quarantined home_hidden_reason"
 
 func (s *Store) visible(row fields, now time.Time) bool {
-	if len(row) == 0 || row["status"] == "failed" || anyTruthy(row, "recording", "deleted", "discarded", "dream_duplicate_of") {
+	if len(row) == 0 || row["status"] == "failed" || anyTruthy(row, "recording", "deleted", "discarded", "dream_duplicate_of") || playback.Quarantined(playback.Doc(row)) {
 		return false
 	}
 	if anyTruthy(row, "sync_relevance_user_kept", "has_photos", "photos", "user_title", "starred", "folder_user_set") {

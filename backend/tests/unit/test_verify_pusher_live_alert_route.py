@@ -26,6 +26,7 @@ def verifier() -> SimpleNamespace:
 def test_batch_delivery_and_queue_safety_rules_use_the_existing_import_and_live_gate(verifier):
     expected = {
         'omi-batch-unit-unpublished-2h',
+        'omi-go-batch-publication-waiting',
         'omi-batch-timeliness-sample-stale',
         'omi-batch-timeliness-scan-blind',
         'omi-batch-queue-safety-blind',

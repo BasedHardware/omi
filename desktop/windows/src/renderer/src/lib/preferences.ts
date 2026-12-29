@@ -75,8 +75,8 @@ export type Preferences = {
   // Set by the onboarding opt-in step; toggled in Settings → Rewind. Undefined =
   // off (opt-in), so existing users are unaffected until they enable it.
   continuousRecording?: boolean
-  // Auto-cleanup of short local recordings and junk cloud memories. 'dry-run' (default) logs
-  // what it WOULD delete without deleting; 'live' deletes (rate-limited); 'off'
+  // Auto-cleanup of short local recordings; memories are never touched. 'dry-run'
+  // (default) logs what it WOULD delete without deleting; 'live' deletes; 'off'
   // disables the sweep. Read with `?? 'dry-run'`.
   retentionMode?: 'off' | 'dry-run' | 'live'
   onboardingCompletedAt?: number

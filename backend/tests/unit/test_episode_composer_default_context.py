@@ -13,6 +13,7 @@ from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.auth.credentials import AnonymousCredentials
 from google.cloud.firestore_v1 import Client, DocumentReference, DocumentSnapshot, Query
 
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils import encryption
 from utils.summary_context import composer_default_context as context
 from utils.summary_context import composer_default_context_io as sources
@@ -48,6 +49,13 @@ def store():
 
     def snapshot(key, data):
         return DocumentSnapshot(client.document(key), data, data is not None, None, None, None)
+
+    def get_all(refs, *, field_paths, retry, timeout):
+        assert retry is FIRESTORE_NO_RETRY and 0 < timeout <= 8
+        assert field_paths == ['id', 'kept_by_merge', 'sync_merged_into']
+        return [snapshot(ref.path, rows.get(ref.path)) for ref in refs]
+
+    client.get_all = get_all
 
     def get(ref, field_paths=None, transaction=None, retry=None, timeout=None):
         assert timeout and timeout <= 8
@@ -156,6 +164,7 @@ def populate(rows):
     }
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_all_sections_present_with_stored_provenance_and_same_account(store, monkeypatch):
     client, rows, calls = store
     populate(rows)
@@ -244,6 +253,7 @@ def test_switch_defaults_on_and_is_read_at_call_time(monkeypatch):
     assert not context.enabled()
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_default_sections_survive_original_memory_failure(store, monkeypatch):
     client, rows, _ = store
     populate(rows)
@@ -302,6 +312,7 @@ def test_calendar_requires_real_overlap_and_excludes_deleted(store):
     assert sources.calendar(UID, MEMBERS, budget(), firestore_client=client) == []
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_prior_is_time_ordered_bounded_and_excludes_current_members(store):
     client, rows, _ = store
     for index in range(20):
@@ -315,6 +326,7 @@ def test_prior_is_time_ordered_bounded_and_excludes_current_members(store):
     assert all(len(row['existing_summary']) <= 700 for row in result)
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_prior_uses_manual_overrides_and_never_fetches_transcript_pointer(store):
     client, rows, calls = store
     rows[path('conversations', 'prior')] = {
@@ -486,6 +498,7 @@ def test_completed_section_survives_noncooperative_timeout_and_late_results(monk
     original_load.assert_called_once()
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_memory_keeps_full_budget_and_defaults_use_only_remaining_time(store, monkeypatch):
     from config.summary_context import COMPOSER_CONTEXT_MAX_READS
     from utils.other.list_budget import ListReadBudget
@@ -529,7 +542,7 @@ def test_real_stored_open_loop_statuses_match(store, status):
     assert any('open loop' in row['source'] for row in result)
 
 
-def test_current_and_prior_conversation_links_precede_unrelated_tasks(store):
+def test_current_and_prior_conversation_links_precede_unrelated_tasks(store, no_deletion_markers):
     client, rows, _ = store
     for i in range(20):
         rows[path('action_items', f'unrelated-{i}')] = {

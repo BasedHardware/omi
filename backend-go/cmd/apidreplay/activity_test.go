@@ -35,7 +35,7 @@ func TestActivityOnReadOnlyRoutes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		reviews := review.Unit(reviewstore.New(e.Docs, e.Clock, secret, nil), true, true)
+		reviews := review.Unit(reviewstore.New(e.Docs, e.Clock, secret, nil), true, func() bool { return true })
 		reviews.Reasons = review.Reasons() // as cmd/apid's review()
 		combined := apix.Unit{Name: "activity"}
 		for _, u := range []apix.Unit{chatsessions.Unit(chats, chats), deletion, reviews} {

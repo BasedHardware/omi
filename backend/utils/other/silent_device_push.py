@@ -78,6 +78,7 @@ import utils.other.skip_day_silence_push as skip_day
 import utils.other.wear_morning as morning
 from config.plan_catalog import PAID_PLAN_IDS
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from utils import mass_sends
 from utils.executors import db_executor, run_blocking
 from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification
 
@@ -471,6 +472,13 @@ async def run_silent_device_push(now: Optional[datetime] = None) -> Optional[Cou
             trial.append((uid, user))
         else:
             due.append((uid, user))
+    if trial or due:
+        # Covers the trial lessons as well as the usual reminder.
+        skip = await run_blocking(db_executor, mass_sends.skips)
+        if left_out := sum(skip(uid) for uid, _user in [*trial, *due]):
+            outcomes['mass_send_skipped'] = left_out
+        trial = [(uid, user) for uid, user in trial if not skip(uid)]
+        due = [(uid, user) for uid, user in due if not skip(uid)]
 
     async def consider(batch: List[Tuple[str, Mapping[str, Any]]]) -> int:
         """Run one batch; returns how many of the day's usual reminders it spent (the cap's worth when it hit the cap)."""

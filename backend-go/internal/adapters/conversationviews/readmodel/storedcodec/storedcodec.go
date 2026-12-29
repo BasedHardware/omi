@@ -96,11 +96,11 @@ func enhanced(c crypt.Codec, owner string, raw any, compressed bool) readmodel.T
 	case []byte:
 		form = formCompressed
 		if !compressed {
-			return readmodel.Transcript{Form: form, Outcome: outcomeUnavailable}
+			return readmodel.Transcript{Form: form, Outcome: outcomeUnavailable, NonList: raw}
 		}
 		parsed, err = zlibJSON(v)
 	default:
-		return readmodel.Transcript{Form: formInline, Outcome: outcomeUnavailable}
+		return readmodel.Transcript{Form: formInline, Outcome: outcomeUnavailable, NonList: raw}
 	}
 	if errors.Is(err, ErrUnprovable) {
 		return readmodel.Transcript{Form: form, Outcome: outcomeUnprovable}
@@ -110,7 +110,7 @@ func enhanced(c crypt.Codec, owner string, raw any, compressed bool) readmodel.T
 	}
 	list, ok := parsed.([]any)
 	if !ok {
-		return readmodel.Transcript{Form: form, Outcome: outcomeUnavailable}
+		return readmodel.Transcript{Form: form, Outcome: outcomeUnavailable, NonList: parsed}
 	}
 	return readmodel.Transcript{Form: form, Outcome: outcomeOK, Segments: list}
 }
@@ -122,7 +122,7 @@ func standard(raw any, compressed bool) readmodel.Transcript {
 		return readmodel.Transcript{Form: formInline, Outcome: outcomeOK, Segments: deepCopyList(v)}
 	case []byte:
 		if !compressed {
-			return readmodel.Transcript{Form: formCompressed, Outcome: outcomeUnavailable}
+			return readmodel.Transcript{Form: formCompressed, Outcome: outcomeUnavailable, NonList: raw}
 		}
 		parsed, err := zlibJSON(v)
 		if errors.Is(err, ErrUnprovable) {
@@ -134,9 +134,9 @@ func standard(raw any, compressed bool) readmodel.Transcript {
 		}
 		return readmodel.Transcript{Form: formCompressed, Outcome: outcomeOK, Segments: list}
 	case string:
-		return readmodel.Transcript{Form: formEncrypted, Outcome: outcomeUnavailable}
+		return readmodel.Transcript{Form: formEncrypted, Outcome: outcomeUnavailable, NonList: raw}
 	}
-	return readmodel.Transcript{Form: formInline, Outcome: outcomeUnavailable}
+	return readmodel.Transcript{Form: formInline, Outcome: outcomeUnavailable, NonList: raw}
 }
 
 // BlobAbsent reports whether Python's read path would answer None for this row because its

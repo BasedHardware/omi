@@ -102,9 +102,18 @@ final class WALService: ObservableObject {
     let mode: MetadataWriteMode
   }
 
-  // MARK: - Singleton
+  // MARK: - Owner
 
-  static let shared = WALService()
+  /// The account whose recordings this store keeps. Its audio is uploaded with
+  /// this account's session only.
+  let ownerID: String?
+
+  /// Whether new recordings may be kept here.
+  let acceptsRecordings: Bool
+
+  private var isOwnerSignedIn: Bool {
+    ownerID == nil || (RecordingOwnerScope.isAuthorized && RecordingOwnerScope.session?.ownerID == ownerID)
+  }
 
   // MARK: - Published Properties
 
@@ -252,12 +261,15 @@ final class WALService: ObservableObject {
     reconciler: WALSyncReconciler? = nil,
     frameWriter: FrameWriter? = nil,
     metadataWriter: MetadataWriter? = nil,
-    walDirectoryForTesting: URL? = nil,
-    walDirectoryUnavailableForTesting: Bool = false,
+    walDirectory: URL?,
+    ownerID: String? = nil,
+    acceptsRecordings: Bool = true,
     timestampProvider: TimestampProvider? = nil,
     frameWriteOverride: FrameWriteOverride? = nil,
     frameRetryScheduler: FrameRetryScheduler? = nil
   ) {
+    self.ownerID = ownerID
+    self.acceptsRecordings = acceptsRecordings
     self.apiClient = apiClient
     self.reconciler = reconciler ?? .shared
     self.frameWriteOverride = frameWriteOverride
@@ -277,23 +289,13 @@ final class WALService: ObservableObject {
           retry()
         }
       }
-    if walDirectoryUnavailableForTesting {
-      walDirectory = nil
-    } else if let walDirectoryForTesting {
-      attemptWalDirectorySetup(at: walDirectoryForTesting)
-    } else {
-      setupWalDirectory()
+    if let walDirectory {
+      attemptWalDirectorySetup(at: walDirectory)
     }
     loadWals()
   }
 
   // MARK: - Directory Setup
-
-  private func setupWalDirectory() {
-    let walDir = DesktopLocalProfile.applicationSupportURL()
-      .appendingPathComponent("wals", isDirectory: true)
-    attemptWalDirectorySetup(at: walDir)
-  }
 
   private func attemptWalDirectorySetup(at walDir: URL) {
     do {
@@ -548,6 +550,10 @@ final class WALService: ObservableObject {
 
   /// Start recording frames from a device
   func startRecording(device: String, codec: String) {
+    guard acceptsRecordings, isOwnerSignedIn else {
+      logger.warning("Not keeping device audio: no account is signed in")
+      return
+    }
     freezeActiveFrameBuffer()
     activeFrameBuffer = ActiveFrameBuffer(
       device: device,
@@ -562,7 +568,7 @@ final class WALService: ObservableObject {
 
   /// Add a frame to the current recording
   func addFrame(_ frame: Data, synced: Bool = false) {
-    guard activeFrameBuffer != nil else {
+    guard isOwnerSignedIn, activeFrameBuffer != nil else {
       logger.warning("Ignoring frame received without an active recording identity")
       return
     }
@@ -1186,8 +1192,17 @@ final class WALService: ObservableObject {
 
   // MARK: - Cloud Sync
 
-  /// Sync all pending WALs to cloud
+  /// Sync all pending WALs to cloud. Entries stay pending while their account is
+  /// not the signed-in one.
   func syncToCloud() async {
+    await RecordingOwnerScope.forCurrentSession { await syncOwnedAudio() }
+  }
+
+  private func syncOwnedAudio() async {
+    guard isOwnerSignedIn else {
+      logger.info("WAL cloud sync deferred: this store's account is not signed in")
+      return
+    }
     guard await AccountCutoverOfflineUploadAdmission.allowsUploadOffMainActor() else {
       logger.info("WAL cloud sync deferred: account cutover offline upload gate closed")
       return
@@ -1203,10 +1218,12 @@ final class WALService: ObservableObject {
     let toSync = wals.filter { $0.status == .miss && $0.storage == .disk }
 
     for wal in toSync {
+      guard isOwnerSignedIn else { break }
       guard await AccountCutoverOfflineUploadAdmission.allowsUploadOffMainActor() else {
         logger.info("WAL cloud sync interrupted by account cutover gate")
         break
       }
+      guard isOwnerSignedIn else { return }
       do {
         try await uploadWalToCloud(wal)
       } catch APIError.syncRateLimited {
@@ -1215,10 +1232,15 @@ final class WALService: ObservableObject {
       } catch APIError.accountCutoverOfflineQueueBlocked {
         logger.info("WAL upload blocked by account cutover gate")
         break
+      } catch AuthError.userChangedDuringRequest {
+        logger.info("WAL upload stopped: this store's account is no longer signed in")
+        break
       } catch {
         logger.error("Failed to sync WAL \(wal.id): \(error.localizedDescription)")
       }
     }
+
+    guard isOwnerSignedIn else { return }
 
     // Reconcile operates on a pre-await snapshot because it runs per-job network
     // awaits on the main actor; merge its id-keyed transitions back onto the live
@@ -1226,7 +1248,10 @@ final class WALService: ObservableObject {
     // WALCloudSyncLogic.mergeReconciledUploads).
     let snapshot = wals
     var workingWals = snapshot
-    if await reconciler.reconcileUploadedWals(wals: &workingWals, walDirectory: walDirectory) {
+    if await reconciler.reconcileUploadedWals(
+      wals: &workingWals, walDirectory: walDirectory, ownerID: ownerID)
+    {
+      guard isOwnerSignedIn else { return }
       wals = WALCloudSyncLogic.mergeReconciledUploads(live: wals, snapshot: snapshot, reconciled: workingWals)
       updatePendingWals()
       saveWals()
@@ -1235,6 +1260,7 @@ final class WALService: ObservableObject {
     // Reclaim already-synced audio past the retention window. Runs every sync
     // pass (not just launch) so the wals directory + metadata don't grow without
     // bound — cleanupOldWals was previously never invoked.
+    guard isOwnerSignedIn else { return }
     cleanupOldWals()
 
     // If jobs are still in-flight (.uploaded) after the immediate reconcile,
@@ -1270,6 +1296,9 @@ final class WALService: ObservableObject {
       if case APIError.syncRateLimited = error {
         throw error
       }
+      if case AuthError.userChangedDuringRequest = error {
+        throw error
+      }
       let reason = String(describing: error)
       log(
         "WALService: upload failed for \(wal.id) "
@@ -1302,7 +1331,7 @@ final class WALService: ObservableObject {
     if let handler = uploadLocalFilesHandler {
       result = try await handler(fileUrl)
     } else {
-      result = try await apiClient.uploadLocalFilesV2(fileURLs: [fileUrl])
+      result = try await apiClient.uploadLocalFilesV2(fileURLs: [fileUrl], expectedOwnerId: ownerID)
     }
 
     guard let index = wals.firstIndex(where: { $0.id == wal.id }) else {

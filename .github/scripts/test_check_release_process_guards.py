@@ -327,6 +327,12 @@ def test_codemagic_workflow_contract_accepts_current_production_configuration():
     assert GUARDS.check_codemagic_release_publishers() == []
 
 
+@pytest.mark.parametrize("replacement", ("", "--latest=true"))
+def test_desktop_release_must_opt_out_of_repository_latest(tmp_path, monkeypatch, replacement):
+    errors = _errors_after(tmp_path, monkeypatch, "--latest=false", replacement)
+    assert any("gh release create must pass --latest=false" in error for error in errors), errors
+
+
 def test_release_notes_require_verified_runtime_receipt():
     document = yaml.safe_load((REPO_ROOT / "codemagic.yaml").read_text())
     publication = next(step["script"] for step in document["workflows"]["omi-desktop-swift-release"]["scripts"] if step.get("name") == "Create GitHub release")

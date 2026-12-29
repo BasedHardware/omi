@@ -187,6 +187,8 @@ func TestConversationDelete(t *testing.T) {
 	f.run(t, actions, "c", "", "", 404)
 	f.seed(t, "conversations/c", doc{"deleted": true})
 	f.run(t, actions, "c", "", "", 404)
+	f.seed(t, "conversations/c", doc{"pre_pairing_quarantined": true})
+	f.run(t, actions, "c", "", "", 404)
 	f.seed(t, "conversations/c", doc{"is_locked": true})
 	f.run(t, actions, "c", "", "", 402)
 	f.seed(t, "conversations/c", doc{"deleted": false})

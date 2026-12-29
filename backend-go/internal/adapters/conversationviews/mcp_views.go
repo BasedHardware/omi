@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowprep"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
@@ -38,8 +39,7 @@ func (s *Store) prepareMCPDetail(tx docstore.TenantReadTx, uid string, q mcpoaut
 	if err = s.prepareMCPSpeech(tx, uid, q.ID, &row, r, budget); err != nil {
 		return storedDetail{}, nil, err
 	}
-	card, err := mcpCard(r, q.Zone)
-	return row, card, err
+	return s.projectMCPSpeech(tx, uid, q, r, budget, row)
 }
 
 func (s *Store) prepareMCPSpeech(tx docstore.TenantReadTx, uid, id string, row *storedDetail, r docstore.ScanRow, budget *viewBudget) error {
@@ -72,11 +72,11 @@ func (s *Store) prepareMCPSpeech(tx docstore.TenantReadTx, uid, id string, row *
 		facts := rowfacts.New(tx, uid, s.codec, budget.clk, nil, &budget.Budget)
 		entries, e := facts.Overlay(id, overlay)
 		if e != nil {
-			return mcpoauth.ReadError(503, "Transcript corrections unavailable.")
+			return correctionReadError(e)
 		}
 		data, err = rowprep.CorrectSegments(data, entries)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errBadCorrection, err)
 		}
 	}
 	// Python binds multipart pages to the manifest and its correction document.
@@ -96,77 +96,27 @@ func (s *Store) prepareMCPSpeech(tx docstore.TenantReadTx, uid, id string, row *
 	return nil
 }
 
+// errBadCorrection marks a correction that was read but cannot be used. A failed
+// read never carries it, so a list can retry that and pass over this.
+var errBadCorrection = errors.New("unreadable transcript correction")
+
+func correctionReadError(err error) error {
+	if errors.Is(err, readmodel.ErrBudgetExhausted) {
+		return err
+	}
+	unavailable := mcpoauth.ReadError(503, "Transcript corrections unavailable.")
+	if errors.Is(err, rowfacts.ErrOverlay) {
+		return fmt.Errorf("%w: %w", errBadCorrection, unavailable)
+	}
+	return unavailable
+}
+
 func mcpSize(v any) int {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return 120001
 	}
 	return len(raw) + strings.Count(string(raw), "\"") + strings.Count(string(raw), "\\")
-}
-
-func (s *Store) mcpCards(tx docstore.TenantReadTx, uid string, rows []docstore.ScanRow, q mcpoauth.ReadQuery, budget *viewBudget) ([]mcpDoc, error) {
-	out := make([]mcpDoc, 0, len(rows))
-	remaining := 55000
-	for _, r := range rows {
-		card, err := mcpCard(r, q.Zone)
-		if err != nil {
-			return nil, err
-		}
-		card, err = selectMCPFields(card, q.Fields)
-		if err != nil {
-			return nil, err
-		}
-		if q.IncludeTranscript {
-			if err = s.listSpeech(tx, uid, q, r, card, budget); err != nil {
-				return nil, err
-			}
-		}
-		remaining -= mcpSize(card) + 2
-		if remaining < 0 {
-			if len(out) == 0 {
-				return nil, mcpoauth.ReadError(400, "Request fewer card fields.")
-			}
-			break
-		}
-		out = append(out, card)
-	}
-	return out, nil
-}
-
-func (s *Store) listSpeech(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, r docstore.ScanRow, card mcpDoc, budget *viewBudget) error {
-	q.Cursor, q.Offset, q.ID = "", 0, mcpValue[string](card["id"])
-	q.Fields, q.FieldSelection, q.Participants, q.Summary = nil, nil, true, false
-	if !q.ExplicitFormat {
-		q.Format = "lines"
-	}
-	var data mcpDoc
-	found, err := tx.Get([]string{"conversations", q.ID}, &data)
-	if err != nil {
-		return err
-	}
-	if !found {
-		return ErrMissing
-	}
-	r.Fields = data
-	row, _, err := s.prepareMCPDetail(tx, uid, q, r, budget)
-	if errors.Is(err, ErrLocked) {
-		card["transcript_error"] = mcpDoc{"code": "paid_plan_required", "message": "A paid plan is required to access this conversation."}
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	page, err := s.mcpTranscript(uid, row, mcpDoc{}, q)
-	if err != nil {
-		return err
-	}
-	for _, key := range []string{"transcript", "transcript_segments", "transcript_range"} {
-		if v, ok := mcpValue[mcpDoc](page["conversation"])[key]; ok {
-			card[key] = v
-		}
-	}
-	card["total_segments"], card["transcript_truncated"], card["transcript_next_cursor"] = page["total_segments"], page["truncated"], page["next_cursor"]
-	return nil
 }
 
 func mcpOutline(row storedDetail, card mcpDoc, segments []mcpDoc, fields []string) (mcpDoc, error) {
@@ -278,24 +228,30 @@ func (s *Store) batchDetails(tx docstore.TenantReadTx, uid string, q mcpoauth.Re
 		if i < offset {
 			continue
 		}
-		if len(omitted) == 0 {
-			q.ID = id
-			item, err := s.batchDetail(tx, uid, q, r, budget)
-			if err != nil {
-				return nil, err
-			}
-			remaining -= mcpSize(item) + 2
-			if remaining >= 0 {
-				items = append(items, item)
-				out["truncated"] = out["truncated"] == true || item["truncated"] == true
-				continue
-			}
-			if len(items) == 0 {
-				return nil, mcpoauth.ReadError(400, "Request fewer fields or a smaller transcript.")
-			}
-			out["truncated"] = true
-			out["next_cursor"] = mcpoauth.ListCursor(uid, "get_conversations_by_ids", filters, mcpDoc{"offset": i})
+		if len(omitted) != 0 {
+			omitted = append(omitted, id)
+			continue
 		}
+		q.ID = id
+		item, err := s.batchDetail(tx, uid, q, r, budget)
+		if errors.Is(err, ErrMissing) {
+			missing = append(missing, id)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		remaining -= mcpSize(item) + 2
+		if remaining >= 0 {
+			items = append(items, item)
+			out["truncated"] = out["truncated"] == true || item["truncated"] == true
+			continue
+		}
+		if len(items) == 0 {
+			return nil, mcpoauth.ReadError(400, "Request fewer fields or a smaller transcript.")
+		}
+		out["truncated"] = true
+		out["next_cursor"] = mcpoauth.ListCursor(uid, "get_conversations_by_ids", filters, mcpDoc{"offset": i})
 		omitted = append(omitted, id)
 	}
 	out["conversations"], out["not_found"], out["omitted_ids"], out["next_ids"] = items, missing, omitted, omitted
@@ -332,8 +288,11 @@ func readCorrection(tx docstore.TenantReadTx, id string, budget *viewBudget) (mc
 	}
 	var raw mcpDoc
 	found, e := tx.Get([]string{"transcript_corrections", id}, &raw)
-	if e != nil || !found {
-		return nil, mcpoauth.ReadError(503, "Transcript corrections unavailable.")
+	if e == nil && !found {
+		e = rowfacts.ErrOverlay
+	}
+	if e != nil {
+		return nil, correctionReadError(e)
 	}
 	return raw, nil
 }

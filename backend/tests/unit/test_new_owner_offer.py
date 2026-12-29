@@ -140,7 +140,7 @@ def test_checkout_applies_the_coupon_and_offers_no_code_field():
     assert 'trial_period_days' not in captured.get('subscription_data', {})
 
 
-def _sweep(records, readers):
+def _sweep(records, readers, skip=lambda uid: False):
     calls = []
     sent, failed = offer.send_last_calls(
         records,
@@ -148,6 +148,7 @@ def _sweep(records, readers):
         mark_sent=lambda uid: calls.append(('marked', uid)),
         mark_redeemed=lambda uid: calls.append(('redeemed', uid)),
         send=lambda uid, title, body: calls.append(('push', uid)),
+        skip=skip,
         now=NOW,
     )
     return sent, failed, calls
@@ -168,6 +169,15 @@ def test_the_sweep_skips_a_reader_who_already_bought():
     assert calls == [('redeemed', 'a')]
 
 
+def test_the_sweep_leaves_out_who_a_mass_send_skips():
+    closing = offer.new_window(NOW - timedelta(days=6, hours=1))
+    records, readers = [('a', closing), ('b', closing)], {'a': NEW_OWNER, 'b': NEW_OWNER}
+    sent, failed, calls = _sweep(records, readers, skip={'a'}.__contains__)
+    assert (sent, failed) == (1, 0)
+    # Nothing is written either, so a later tick can still send it.
+    assert calls == [('marked', 'b'), ('push', 'b')]
+
+
 def test_one_failed_reader_does_not_stop_the_sweep():
     closing = offer.new_window(NOW - timedelta(days=6, hours=1))
 
@@ -183,6 +193,7 @@ def test_one_failed_reader_does_not_stop_the_sweep():
         mark_sent=lambda uid: None,
         mark_redeemed=lambda uid: None,
         send=lambda uid, title, body: pushed.append(uid),
+        skip=lambda uid: False,
         now=NOW,
     )
     assert (sent, failed) == (1, 1)

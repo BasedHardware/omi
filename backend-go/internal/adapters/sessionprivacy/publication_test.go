@@ -63,7 +63,7 @@ func TestPublicationPageBoundsDiscovery(t *testing.T) {
 	if err != nil || len(page) < 128 || len(page) > 512 {
 		t.Fatalf("discovery returned %d rows, %v", len(page), err)
 	}
-	rows, err := s.pool.Query(ctx, "EXPLAIN (ANALYZE,BUFFERS,COSTS OFF) "+publicationPageSQL, now, "", "", time.Time{}, now)
+	rows, err := s.pool.Query(ctx, "EXPLAIN (ANALYZE,BUFFERS,COSTS OFF) "+publicationPageSQL, PublicationCursor{}.args(now)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,5 +190,59 @@ func TestReopenedNotesDoNotCrowdOutNewSessions(t *testing.T) {
 	}
 	if len(page) != 100 || slices.ContainsFunc(page, func(row PublicationCandidate) bool { return row.UID != "z" }) {
 		t.Fatalf("first page has %d rows, want only the 100 new sessions", len(page))
+	}
+}
+
+func TestPublicationDirtySweepWrapsPastRefusalsAndTies(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	// Keep every dirty row outside the first few key and intake windows.
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('a'),('b'),('c');
+		INSERT INTO session_owner_privacy(uid,revision,generation,refused,deleting,memo_token)
+			VALUES ('b',now(),1,true,false,'token');
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed)
+			SELECT 'a',i::text,i::text,1,2,1,1 FROM generate_series(1,512) i;
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,revision,dirty_since,last_result_at,summary_at)
+			SELECT CASE WHEN i<=128 THEN 'b' ELSE 'c' END,i::text,1,2,1,now()-interval '1 hour',
+				now()-interval '1 hour'+i*interval '1 second',now() FROM generate_series(1,129) i;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	page, first, err := s.PublicationPage(ctx, now, PublicationCursor{})
+	if err != nil || len(page) != 0 || first.AfterResult == nil {
+		t.Fatalf("refused page returned %d rows, error %v", len(page), err)
+	}
+	if _, err = s.pool.Exec(ctx, `
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,revision,dirty_since,summary_at)
+			VALUES ('c','late',1,2,1,$1,now())`, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(time.Minute)
+	page, second, err := s.PublicationPage(ctx, later, first)
+	if err != nil || len(page) != 1 || page[0].ID != "129" || !second.ThroughDirty.IsZero() {
+		t.Fatalf("frozen sweep did not end after the tie: %v, %v", page, err)
+	}
+	_, third, err := s.PublicationPage(ctx, later, second)
+	if err != nil || third.AfterDirty != first.AfterDirty {
+		t.Fatalf("dirty sweep did not wrap: %v", err)
+	}
+	page, fourth, err := s.PublicationPage(ctx, later, third)
+	if err != nil || len(page) != 2 || page[1].ID != "late" {
+		t.Fatalf("next sweep missed a new dirty session: %v, %v", page, err)
+	}
+	// More than 128 identical pairs cannot be separated by session_flush_due.
+	// The key walk must still reach both eligible sessions beyond the tie.
+	if _, err = s.pool.Exec(ctx, `UPDATE sessions SET dirty_since=now(),last_result_at=NULL WHERE dirty_since IS NOT NULL`); err != nil {
+		t.Fatal(err)
+	}
+	_, fifth, err := s.PublicationPage(ctx, later, fourth)
+	if err != nil || fifth.AfterDirty.IsZero() || fifth.AfterResult != nil {
+		t.Fatalf("could not advance past a NULL result: %v", err)
+	}
+	page, _, err = s.PublicationPage(ctx, later, fifth)
+	if err != nil || len(page) != 2 || !page[0].Walk || !page[1].Walk {
+		t.Fatalf("key walk missed tied sessions: %v, %v", page, err)
 	}
 }

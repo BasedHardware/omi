@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 // State owns single-use PKCE state and owner-fenced X connections.
@@ -117,14 +118,33 @@ func (p Ports) callbackPage(ctx context.Context, c apix.Call, r callback) page {
 func (p Ports) disconnect(ctx context.Context, c apix.Call) (result, error) {
 	return result{"success": true}, p.State.Disconnect(ctx, c, p.Clock.Now().UTC())
 }
+
+// XAccount binds the two operations that need no provider calls.
+func XAccount(state State, c clock.Clock) apix.Unit {
+	p := Ports{State: state, Clock: c}
+	routes := []apix.Route{p.oauthURLRoute(), p.disconnectRoute()}
+	for i := range routes {
+		routes[i].Policy.AuthActivity = apix.AuthWithActivityHooks
+	}
+	return apix.Unit{Name: "x-account", Reasons: Reasons(), Routes: routes}
+}
+
 func (p Ports) xRoutes() []apix.Route {
 	cb := route("GET", "/v1/x/oauth/callback", apix.BodyNone, apix.Typed(callbackQuery, p.callback, render))
 	cb.Policy.Auth = []apix.AuthClass{apix.AuthNone}
 	cb.Policy.Deletion = apix.GateNone
 	cb.Policy.Surface = apix.SurfaceOAuth
 	return []apix.Route{
-		route("GET", "/v1/x/oauth-url", apix.BodyNone, apix.Typed(redirect, p.authorize, body[result])), cb,
+		p.oauthURLRoute(), cb,
 		route("POST", "/v1/x/sync", apix.BodyNone, apix.NoInputJSON(func(ctx context.Context, c apix.Call) (Sync, error) { return p.X.Sync(ctx, c) })),
-		route("POST", "/v1/x/disconnect", apix.BodyNone, apix.NoInputJSON(p.disconnect)),
+		p.disconnectRoute(),
 	}
+}
+
+func (p Ports) oauthURLRoute() apix.Route {
+	return route("GET", "/v1/x/oauth-url", apix.BodyNone, apix.Typed(redirect, p.authorize, body[result]))
+}
+
+func (p Ports) disconnectRoute() apix.Route {
+	return route("POST", "/v1/x/disconnect", apix.BodyNone, apix.NoInputJSON(p.disconnect))
 }

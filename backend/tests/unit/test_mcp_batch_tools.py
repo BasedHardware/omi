@@ -41,6 +41,8 @@ from utils.mcp_server.handlers import other as other_handler
 from utils.mcp_server.payloads import tool_response_serialized_chars
 from utils.mcp_server.registry import TOOLS_BY_NAME
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 UID = "uid-batch"
 ALLOWED = SimpleNamespace(allowed=True)
 

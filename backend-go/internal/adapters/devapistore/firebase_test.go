@@ -15,11 +15,13 @@ func TestFirebaseInventoryBearerRefusals(t *testing.T) {
 		header, detail string
 		status         int
 	}{
-		{"", "Not authenticated", 403},
-		{"Basic example", "Invalid authentication credentials", 403},
+		{"", "Not authenticated", 401},
+		{"Basic example", "Not authenticated", 401},
 		{"Bearer rejected", "Invalid authentication credentials", 401},
 		{"Bearer unavailable", "Authentication temporarily unavailable. Try again shortly.", 503},
 		{"bearer accepted", "", 200},
+		{"Bearer   accepted ", "", 200},
+		{"Bearer   ", "Not authenticated", 401},
 	} {
 		t.Run(tc.header, func(t *testing.T) {
 			t.Parallel()

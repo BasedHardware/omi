@@ -774,19 +774,8 @@ def test_multipart_standard_storage_survives_protection_migration_and_final_pass
         assert not parts.document(transcript_part_retirement.MARKER_ID).get().exists
 
         proposed = [full_rewrite[0], *segments[1:]]
+        # The switch only stops new promotions: every edit below runs on a transcript already in parts.
         monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'off')
-        assert not conversations.promote_final_pass_if_current(
-            uid, card.id, proposed, expected_updated_at=expected, clock_offset=0, firestore_client=client
-        )
-        assert (
-            conversations.update_conversation_segments(
-                uid, card.id, [segment.model_dump() for segment in proposed], firestore_client=client
-            )
-            is False
-        )
-        assert card.get().update_time == migrated.update_time
-        assert not parts.document(transcript_part_retirement.MARKER_ID).get().exists
-        monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'on')
         assert conversations.promote_final_pass_if_current(
             uid, card.id, proposed, expected_updated_at=expected, clock_offset=0, firestore_client=client
         )
@@ -953,11 +942,8 @@ def test_lifecycle_writers_preserve_or_commit_multipart_processing(store, monkey
         assert stable.get('transcript_segments') == manifest
         assert not marker.get().exists
         changed_speaker = [{**fresh[0], 'speaker_id': 8}, *fresh[1:]]
-        refuse('Changed speech while writer is off', changed_speaker)
-        assert card.get().update_time == stable.update_time
-        assert not marker.get().exists
 
-        monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'on')
+        # Still off: the switch only stops new promotions, so changed speech is refused or saved as with it on.
         deletion.set({'wipe_status': 'pending_deletion'})
         refuse('Cannot publish while account is deleting', changed_speaker)
         assert card.get().update_time == stable.update_time
@@ -1048,7 +1034,7 @@ def test_retirement_sweep_caps_deletes_and_preserves_live_or_renewed_parts(store
             extra = frozenset(f'{number + 1000:064x}' for number in range(retirement.MAX_QUEUED_PARTS))
             retirement.plan_marker(tx, card, extra).stage(tx)
 
-        with pytest.raises(transcript_multipart.InvalidMultipartTranscript, match='queue is full'):
+        with pytest.raises(retirement.TranscriptRetirementQueueFull):
             exceed_cap(client.transaction())
         assert marker.get().to_dict() == updated
 

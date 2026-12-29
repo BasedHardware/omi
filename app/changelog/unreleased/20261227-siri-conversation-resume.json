@@ -1,0 +1,4 @@
+{
+  "change": "Siri can keep indexing older conversations when a page of history loads only partially",
+  "platforms": ["ios"]
+}

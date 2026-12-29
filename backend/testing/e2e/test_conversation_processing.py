@@ -1,12 +1,14 @@
 """Hermetic conversation create/process/finalize lifecycle coverage."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from fakes.firestore import read_action_items, read_conversation, seed_conversation
-from database import conversations
+from database import conversations, home_feed
+from utils.conversations.processing_trigger import ProcessingTrigger
 from models.conversation import Conversation, CreateConversation
 from utils.conversations.factory import deserialize_conversation
 import utils.conversations.notes_task_context as notes_task_context_module
@@ -235,6 +237,146 @@ def test_quiet_repair_saves_memories_without_sending_anything(
     rows = [row.to_dict() for row in fake_firestore.collection('users/123/memory_items').stream()]
     assert [(row['tier'], row['status']) for row in rows] == [(tier, 'active')]
     sent.assert_not_called()
+
+
+def recording_of(row):
+    """The stored recording of a card. Without it no app could read the card."""
+    times = {'started_at': row['started_at'], 'finished_at': row['finished_at']}
+    claim = {'conversation_id': row['id'], 'start': row['started_at'], 'end': row['finished_at']}
+    return {'id': 'r', 'recording': True, 'source': 'omi', 'status': 'completed', 'claims': [claim], **times}
+
+
+@pytest.mark.parametrize(
+    'path, text_waited, quiet',
+    [
+        ('builder', timedelta(days=2), True),
+        ('pending', timedelta(days=2), True),
+        ('capture_end', timedelta(days=2), True),
+        ('automatic_retry', timedelta(days=2), True),
+        ('pending', timedelta(hours=1), False),
+    ],
+)
+def test_a_card_of_text_that_waited_over_a_day_sends_nothing(
+    client, auth_headers, monkeypatch, path, text_waited, quiet
+):
+    """First notes may come from the builder's drain or a separate finalization job."""
+    from database import conversations_v3_leases as leases
+    from utils import notifications, webhooks
+    from utils.conversations.v3 import created, quiet_late, service
+
+    _patch_process_conversation_boundaries(monkeypatch)
+    ways_out = {
+        name: Mock(name=name)
+        for name in ('push', 'webhook', 'apps on creation', 'apps on the summary', 'task push', 'task export')
+    }
+    for module, name, way in (
+        (notifications.messaging, 'send_each', 'push'),
+        (notifications, '_send_to_user', 'push'),
+        (notifications, '_send_to_user_async', 'push'),
+        (webhooks, '_post_dev_webhook', 'webhook'),
+        (process_module, 'conversation_created_webhook', 'webhook'),
+        (process_module, 'trigger_conversation_apps', 'apps on the summary'),
+        (process_module, 'send_action_item_data_message', 'task push'),
+        (process_module, 'auto_sync_action_items_batch', 'task export'),
+    ):
+        monkeypatch.setattr(module, name, ways_out[way])
+    monkeypatch.setattr(created, 'trigger_external_integrations', AsyncMock(side_effect=ways_out['apps on creation']))
+    monkeypatch.setattr(service, 'enqueue_memory', lambda uid: None)
+    usage = Mock()
+    monkeypatch.setattr(process_module, 'record_usage', usage)
+
+    # Two days old: inside the three days in which a conversation may still get tasks.
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    ended = now - timedelta(days=2, hours=1)
+    text = 'We should ship the plan this week and check every durable step of it together before the end. ' * 10
+    row = Conversation(
+        id='late-card',
+        created_at=ended - timedelta(minutes=5),
+        started_at=ended - timedelta(minutes=5),
+        finished_at=ended,
+        source='omi',
+        language='en',
+        kind='conversation',
+        v3_derived=True,
+        structured=Structured(title='Outline'),
+        transcript_segments=[
+            TranscriptSegment(id='s', text=text, speaker='SPEAKER_00', is_user=True, start=0.0, end=60.0)
+        ],
+    ).model_dump()
+    row.update(
+        v3_derived=True,
+        v3_recording_ids=['r'],
+        v3_process_pending=True,
+        status='processing',
+        home_hidden=False,
+        sync_content_revision=1,
+    )
+    row['v3_speech_landed_at'] = now - text_waited
+    if path == 'builder':
+        quiet_late.mark(row, None, {'r': {'v3_speech_landed_at': now - text_waited}}, now)
+    seed_conversation('123', row)
+    seed_conversation('123', recording_of(row))
+
+    def notes_then_deliveries():
+        token = leases.acquire('123', 'summary-late-card')
+        service._process(
+            '123',
+            {**read_conversation('123', 'late-card'), **conversations.get_conversation('123', 'late-card')},
+            token,
+        )
+        leases.release('123', 'summary-late-card', token)
+        asyncio.run(created.deliver('123'))
+
+    if path in ('capture_end', 'automatic_retry'):
+        automatic = path == 'automatic_retry'
+        disposition = []
+        result = process_module.process_conversation(
+            '123',
+            'en',
+            Conversation(**row),
+            trigger=ProcessingTrigger.USER_REPROCESS if automatic else ProcessingTrigger.CAPTURE_END,
+            automatic_retry=automatic,
+            defer_derived_effects=True,
+            finalization_fence=('job', 1, 1),
+            derived_effects_disposition_observer=disposition.append,
+        )
+        assert disposition[-1] == process_module.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
+        assert result.v3_quiet_repair
+        asyncio.run(created.deliver('123'))
+    else:
+        notes_then_deliveries()
+    stored = read_conversation('123', 'late-card')
+    assert home_feed.is_home_visible(stored)
+    assert bool(stored.get('v3_quiet_repair')) is quiet
+    assert not stored.get('task_capture_pending_job_id')
+    assert not stored.get('v3_created_pending')
+    assert stored['structured']['overview'] and stored['v3_notes_written'] and stored['tile_state'] == 'done'
+    # The person renames it, then the builder writes it again with late words.
+    renamed = client.patch('/v1/conversations/late-card/title', params={'title': 'Plan'}, headers=auth_headers)
+    assert renamed.status_code == 200, renamed.text
+    seed_conversation('123', {**read_conversation('123', 'late-card'), 'v3_process_pending': True, 'v3_rewrites': 1})
+    notes_then_deliveries()
+
+    updated = read_conversation('123', 'late-card')
+    assert home_feed.is_home_visible(updated) and updated['structured']['title'] == 'Plan'
+    assert bool(updated.get('v3_quiet_repair')) is quiet
+    # Its minutes were counted when the audio was recognized. Making the card counts none.
+    minutes = ('transcription_seconds', 'speech_seconds', 'words_transcribed')
+    assert not any(call.kwargs.get(name) for call in usage.call_args_list for name in minutes)
+    if quiet:
+        assert {way: sent.call_count for way, sent in ways_out.items() if sent.called} == {}
+        assert read_action_items('123') == []
+        # The person asks for it again: now its tasks are made. It is still no new conversation to anyone else.
+        asked = client.post('/v1/conversations/late-card/reprocess', headers=auth_headers)
+        assert asked.status_code == 200, asked.text
+        asyncio.run(created.deliver('123'))
+        assert read_action_items('123')
+        assert not any(ways_out[way].called for way in ('push', 'webhook', 'apps on creation'))
+        # Nothing was delivered, so no delivery time either: the End timing dashboard reads it.
+        assert not read_conversation('123', 'late-card').get('v3_created_delivered_at')
+    else:
+        assert ways_out['apps on creation'].called and ways_out['apps on the summary'].called
+        assert read_action_items('123')
 
 
 @pytest.mark.parametrize('existing_debt', [False, True])

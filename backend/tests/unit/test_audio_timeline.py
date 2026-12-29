@@ -23,6 +23,7 @@ from utils.audio_timeline import (
     ProviderEpochTranslator,
     SendMap,
     covered_window,
+    windows_covered,
     coverage_outcome,
     is_audio_timeline_v2,
     segment_wall_window,
@@ -386,6 +387,19 @@ class TestWallWindowAndCoverage:
         assert is_audio_timeline_v2({'audio_timeline': {'version': 2}})
         assert not is_audio_timeline_v2({'audio_timeline': {'version': 1}})
         assert not is_audio_timeline_v2({})
+
+    def test_windows_covered_gives_the_answer_of_covered_window(self):
+        spans = [(100.0, 130.0), (130.0005, 160.0), (163.0, 190.0), (190.05, 191.0)]
+        files = [{'chunk_spans': [{'start': start, 'end': end} for start, end in spans]}]
+        edges = sorted(
+            {edge + shift for span in spans for edge in span for shift in (-0.02, -0.0005, 0.0, 0.0005, 0.02)}
+        )
+        windows = [(start, end) for start in edges for end in edges]
+        answers = [covered_window(files, *window) for window in windows]
+        assert [windows_covered(files, [window]) for window in windows] == answers and len(set(answers)) == 2
+        held = [window for window, answer in zip(windows, answers) if answer]
+        assert windows_covered(files, held) is True and windows_covered(files, held + [(161.0, 162.0)]) is False
+        assert windows_covered([{'chunk_timestamps': [100.0]}], held) is None
 
     def test_covered_window_requires_validated_spans(self):
         files = [{'chunk_spans': [{'start': 100.0, 'end': 160.0}, {'start': 160.0, 'end': 220.0}]}]

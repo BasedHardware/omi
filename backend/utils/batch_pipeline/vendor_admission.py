@@ -8,15 +8,19 @@ import math
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from typing import Any
 from uuid import uuid4
 
 import httpx
 from prometheus_client import Gauge
 
 from config.batch_pipeline_vendor_health import settings
+from utils.stt.vendor_guard import QUOTA_HTTP_STATUSES
 
 MAXIMUM = {'modulate': 64, 'soniox': 20}
 DAY_MICROS = 100_000_000
+UNBILLED_STATUSES = QUOTA_HTTP_STATUSES | {429}
+NEVER_CONNECTED = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 PREFIX = 'vh:v1:paid:'
 CAP = Gauge('omi_batch_pipeline_vendor_effective_slots', 'Effective paid slot limit', ['provider'])
 DEMAND = Gauge('omi_batch_pipeline_vendor_capture_rate', 'Captured audio seconds per second')
@@ -172,7 +176,7 @@ class AudioDispatch(httpx.Auth):
         self.check, self.billable = _dispatch_check.get(), billable
         self.started = False
 
-    def options(self):
+    def options(self) -> dict[str, Any]:
         return {'auth': self} if self.check is not None else {}
 
     def _authorize(self):
@@ -180,17 +184,30 @@ class AudioDispatch(httpx.Auth):
             self.check(self.billable)
         self.started = True
 
+    def _unbilled(self):
+        unbilled = getattr(self.check, 'unbilled', None)
+        if unbilled is not None and self.started:
+            unbilled()
+
+    def _answered(self, response):
+        """A refusal over the key, credits or rate: the vendor processed nothing and charges nothing."""
+        if response.status_code in UNBILLED_STATUSES:
+            self._unbilled()
+
     def sync_auth_flow(self, request):
         self._authorize()
-        yield request
+        self._answered((yield request))
 
     async def async_auth_flow(self, request):
         from utils.executors import db_executor, run_blocking
 
         await run_blocking(db_executor, self._authorize)
-        yield request
+        self._answered((yield request))
 
-    def refused(self):
+    def refused(self, error):
+        """Whether the check stopped the request that raised ``error``."""
+        if isinstance(error, NEVER_CONNECTED):
+            self._unbilled()
         return self.check is not None and not self.started
 
 

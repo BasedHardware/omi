@@ -198,15 +198,15 @@ func TestProcessedSecondsComeOffOnce(t *testing.T) {
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	s.Plans.Clock = clock.System{}
 	month := thisMonth()
-	admitWithMetadata(t, s, "free", 1000, 6000, `{}`, &session.AllowanceClaim{Seconds: 0, Period: month}) // held
+	admitWithMetadata(t, s, "free", 1000, 6000, `{"fresh":true}`, &session.AllowanceClaim{Seconds: 0, Period: month}) // held
 	setDecision(t, s, "free", 18000)
 	if state, seconds := processFor(t, s, "free", "press", time.Now()); state != "processing" {
 		t.Fatalf("released %q %v", state, seconds)
 	}
 	settleNext(t, s, "free", session.Result{SpeechSeconds: 2000, Payload: []byte(`{"speech_seconds":1}`)})
-	all, _, tagged, err := s.OwnerSpeech(t.Context(), "free")
-	if err != nil || all[month] != 2000 || tagged[month] != 2000 {
-		t.Fatalf("published %v, added back %v: %v", all, tagged, err)
+	all, fresh, tagged, err := s.OwnerSpeech(t.Context(), "free")
+	if err != nil || all[month] != 2000 || tagged[month] != 2000 || len(fresh) != 0 {
+		t.Fatalf("published %v, added back %v, fresh %v: %v", all, tagged, fresh, err)
 	}
 	// The edge signs 18000 - 2000 published + 2000 added back.
 	admitWithMetadata(t, s, "free", 90000, 1, `{}`, &session.AllowanceClaim{Seconds: 18000, Period: month})
@@ -285,5 +285,83 @@ func TestHeldAudioWaitsForACurrentDecision(t *testing.T) {
 	admitWithMetadata(t, s, "free", 12000, 10, `{}`, claim(600)) // 480 left after this one
 	if got := chunkSeconds(t, s, "free", true); got != 0 {
 		t.Fatalf("held %v with 480 left, want 0", got)
+	}
+}
+
+// A failed file gives its seconds back. When the phone sends it again it takes them again, or other audio would
+// use them too, and its speech, which is published as used, would never be taken off what Go has left.
+func TestAFileThatSucceedsOnlyWhenSentAgainIsCharged(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"free": {}})
+	s.Plans.Clock, s.SecondTranscriber = clock.System{}, true
+	month := "monthly:" + thisMonth()
+	edge := &session.AllowanceClaim{Seconds: 600, Period: thisMonth()}
+	admitWithMetadata(t, s, "free", 1000, 100, `{}`, edge)
+	run := func(route session.Route, finish func(queue.Admitting, Lease) error) {
+		t.Helper()
+		leases, err := s.Claim(t.Context(), route, 1, 7200, time.Minute)
+		if err != nil || len(leases) != 1 {
+			t.Fatalf("claimed %d %s chunks: %v", len(leases), route, err)
+		}
+		if err := s.queue.Tenant(t.Context(), "free", func(sc *queue.Scope) error {
+			a, l := sc.Admitting(), leases[0]
+			if granted, err := s.Authorize(t.Context(), a, l.Chunk.Key, l.Reservation()); err != nil || !granted {
+				t.Fatalf("authorize = %t, %v", granted, err)
+			}
+			return finish(a, l)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(session.GPU, func(a queue.Admitting, l Lease) error {
+		_, err := s.FailGPU(t.Context(), a, l.Chunk.Key, l.Reservation(), 1, true)
+		return err
+	})
+	admitWithMetadata(t, s, "free", 3000, 1, `{}`, edge) // gives the 100 back
+	if got := reservedSeconds(t, s, "free", month); got != 1 {
+		t.Fatalf("reserved %v after the failure, want 1", got)
+	}
+	admitWithMetadata(t, s, "free", 1000, 100, `{}`, edge) // the phone's second try
+	if got := reservedSeconds(t, s, "free", month); got != 101 {
+		t.Fatalf("reserved %v for the second try, want 101", got)
+	}
+	run(session.Modulate, func(a queue.Admitting, l Lease) error {
+		_, err := s.Settle(t.Context(), a, l.Chunk.Key, l.Reservation(), session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":1}`)})
+		return err
+	})
+	admitWithMetadata(t, s, "free", 5000, 1, `{}`, edge) // gives back what the speech did not use
+	if used, got := speechOf(t, s, "free"), reservedSeconds(t, s, "free", month); used != 30 || got != 32 {
+		t.Fatalf("published %v and reserved %v, want 30 and 32", used, got)
+	}
+}
+
+func TestSilentGPUHandoverReleasesHeldAudio(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"free": {}})
+	s.Plans.Clock = clock.System{}
+	claim := &session.AllowanceClaim{Seconds: 600, Period: thisMonth()}
+	admitWithMetadata(t, s, "free", 1000, 600, `{}`, claim)
+	admitWithMetadata(t, s, "free", 5000, 300, `{}`, claim)
+	if held := chunkSeconds(t, s, "free", true); held != 300 {
+		t.Fatalf("held before handover = %v, want 300", held)
+	}
+	ctx := t.Context()
+	leases, err := s.Claim(ctx, session.GPU, 1, 7200, time.Minute)
+	if err != nil || len(leases) != 1 {
+		t.Fatalf("claim = %v, %v", leases, err)
+	}
+	key, token := leases[0].Chunk.Key, leases[0].Reservation()
+	if err := s.queue.Tenant(ctx, "free", func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		if ok, err := s.Authorize(ctx, a, key, token); err != nil || !ok {
+			t.Fatalf("authorize = %t, %v", ok, err)
+		}
+		if ok, err := s.HandoverGPU(ctx, a, key, token, DefaultMaxAttempts, true, nil); err != nil || !ok {
+			t.Fatalf("handover = %t, %v", ok, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if held, reserved := chunkSeconds(t, s, "free", true), reservedSeconds(t, s, "free", grantKey+claim.Period); held != 0 || reserved != 300 {
+		t.Fatalf("held %v, reserved %v; want 0 and 300", held, reserved)
 	}
 }

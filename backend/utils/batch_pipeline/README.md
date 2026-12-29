@@ -36,6 +36,8 @@ the minimal upload/status hooks. GPU runtime/model implementations live under
   multipart receipts. D owns privacy/deletion fences and retention.
 - Existing content follows its recorded protocol; batch admission failures never
   start a legacy twin. Admission rollback leaves accepted work draining.
+- A recording drainer may defer only its own claim. A newer claim keeps its
+  retry time and refusal evidence even after that worker has finished.
 - Late captures keep original clocks and append after the committed log tail;
   the capture high watermark never regresses. Historical dead heads are redriven.
 - Privacy-fenced recovery is isolated by `database/batch_pipeline_recovery.py`;

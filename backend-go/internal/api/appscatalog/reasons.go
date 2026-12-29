@@ -27,7 +27,7 @@ const (
 func Reasons() []apix.Reason {
 	return []apix.Reason{
 		ReasonAppNotFound, ReasonAppForbidden, ReasonCacheUnavailable, ReasonCountersUnavailable,
-		ReasonReviewMalformed,
+		ReasonReviewMalformed, reasonPersonaMalformed, reasonManagedMalformed,
 	}
 }
 

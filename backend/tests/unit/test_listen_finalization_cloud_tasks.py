@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from database import conversation_finalization_jobs as jobs_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.conversation_effect_fence import ConversationEffectSourceChanged, UndeletedConversation
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from database import action_item_versions, finalization_tasks
 from models.conversation import Conversation
@@ -1974,8 +1975,8 @@ def _stub_real_finalizer_over_failing_webhook(monkeypatch, status_code):
     )
     completed = MagicMock(return_value=True)
     monkeypatch.setattr(persisted_finalizer.lifecycle_service, 'complete_finalization_fanout', completed)
-    monkeypatch.setattr(app_integrations, 'deleted_ids', lambda uid, ids: set())
-    monkeypatch.setattr(app_integrations, 'get_available_apps', lambda uid: [app])
+    monkeypatch.setattr(app_integrations, 'as_sent', lambda uid, conversation, **_: conversation)
+    monkeypatch.setattr(app_integrations, 'get_available_apps', lambda uid, **kwargs: [app])
     monkeypatch.setattr(app_integrations, 'is_app_webhook_disabled', lambda app_id: False)
     monkeypatch.setattr(app_integrations, 'conversation_to_dict', lambda value: {})
     monkeypatch.setattr(app_integrations, 'safe_request_target', lambda url: (url, {'headers': {}, 'extensions': {}}))
@@ -2181,8 +2182,9 @@ async def test_finalizer_never_logs_a_provider_exception_body(monkeypatch, caplo
         ('desktop', {'conversation_role': 'meeting'}, True, None),
     ],
 )
+@pytest.mark.parametrize('quiet', [False, True])
 async def test_completed_conversation_replays_only_the_durable_fanout_boundary(
-    monkeypatch, source, external_data, discarded, expected_intent_kwargs
+    monkeypatch, quiet, source, external_data, discarded, expected_intent_kwargs
 ):
     async def inline_run_blocking(_executor, func, *args, **kwargs):
         return func(*args, **kwargs)
@@ -2208,6 +2210,7 @@ async def test_completed_conversation_replays_only_the_durable_fanout_boundary(
             'id': 'conversation-1',
             'status': ConversationStatus.completed.value,
             'discarded': False,
+            'v3_quiet_repair': quiet,
         },
     )
     monkeypatch.setattr(persisted_finalizer, 'deserialize_conversation', lambda value: conversation)
@@ -2233,17 +2236,20 @@ async def test_completed_conversation_replays_only_the_durable_fanout_boundary(
         lease_epoch=3,
     )
 
-    integrations.assert_awaited_once_with(
-        'uid-1',
-        conversation,
-        idempotency_key='conversation:conversation-1:finalization',
-        require_delivery=True,
-        last_delivery_attempt=False,
-    )
-    if discarded:
+    if quiet:
+        integrations.assert_not_awaited()
+    else:
+        integrations.assert_awaited_once_with(
+            'uid-1',
+            conversation,
+            idempotency_key='conversation:conversation-1:finalization',
+            require_delivery=True,
+            last_delivery_attempt=False,
+        )
+    if discarded or quiet:
         extracted.assert_not_called()
     else:
-        extracted.assert_called_once_with('uid-1', conversation)
+        extracted.assert_called_once_with('uid-1', conversation, effect_source=UndeletedConversation('conversation-1'))
     assert disposition == ConversationFinalizationDisposition.completed
     completed.assert_called_once_with('job-1', 2, 3)
     receipt_writer.assert_called_once_with('uid-1', conversation, finalization_job_id='job-1')
@@ -2591,7 +2597,7 @@ class TestFinalizationTaskCapture:
         (task,) = [path for path in capture.rows if path[:3] == _TASK_ROWS]
         del capture.rows[task]
         # An overlapping worker may still have the pending marker in its local snapshot.
-        assert finalization_tasks.commit_capture('uid', 'capture', 'job', [{'description': 'Book the room'}]) == []
+        assert finalization_tasks.commit_capture('uid', 'capture', 'job', [{'description': 'Book the room'}]).live == []
         assert not any(path[:3] == _TASK_ROWS for path in capture.rows)
 
     @pytest.mark.parametrize('pending', [None, 'earlier-job'])
@@ -2659,7 +2665,48 @@ async def test_finalizer_retries_canonical_memory_extraction_before_fanout(monke
     # a failing canonical extraction still raises for retry, and the fanout
     # lease is left for the next delivery to re-claim.
     claim_fanout.assert_called_once_with('job-1', 2, 3)
-    extract.assert_called_once_with('uid-1', conversation)
+    extract.assert_called_once_with('uid-1', conversation, effect_source=UndeletedConversation('conversation-1'))
+
+
+@pytest.mark.anyio
+async def test_replay_of_a_deleted_conversation_is_terminal(monkeypatch):
+    """The memory transaction refuses a deleted conversation: the job ends, and nothing after it is sent."""
+
+    async def inline_run_blocking(_executor, func, *args, **kwargs):
+        return func(*args, **kwargs)
+
+    row = {
+        'id': 'conversation-1',
+        'status': ConversationStatus.completed.value,
+        'discarded': False,
+        finalization_tasks.PENDING_JOB: 'job-1',
+    }
+    conversation = SimpleNamespace(
+        id='conversation-1', status=ConversationStatus.completed, language='en', discarded=False
+    )
+    tasks, integrations = MagicMock(), AsyncMock()
+    monkeypatch.setattr(persisted_finalizer, 'run_blocking', inline_run_blocking)
+    monkeypatch.setattr(persisted_finalizer.conversations_db, 'get_conversation', lambda *a, **k: dict(row))
+    monkeypatch.setattr(persisted_finalizer, 'deserialize_conversation', lambda value: conversation)
+    monkeypatch.setattr(persisted_finalizer, 'get_cached_user_geolocation', lambda uid: None)
+    monkeypatch.setattr(
+        persisted_finalizer, 'extract_memories', MagicMock(side_effect=ConversationEffectSourceChanged('deleted'))
+    )
+    monkeypatch.setattr(persisted_finalizer, 'replay_finalization_tasks', tasks)
+    monkeypatch.setattr(persisted_finalizer, 'trigger_external_integrations', integrations)
+    monkeypatch.setattr(
+        persisted_finalizer.lifecycle_service,
+        'claim_finalization_fanout',
+        lambda *args, **kwargs: {'status': 'claimed', 'fanout_key': 'conversation:conversation-1:finalization'},
+    )
+
+    disposition = await persisted_finalizer.finalize_persisted_conversation(
+        'uid-1', 'conversation-1', finalization_job_id='job-1', dispatch_generation=2, lease_epoch=3
+    )
+
+    assert disposition == ConversationFinalizationDisposition.fenced
+    tasks.assert_not_called()
+    integrations.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -2954,8 +3001,8 @@ async def test_finalizer_completes_when_an_app_permanently_rejects_the_delivery(
         )
     )
     monkeypatch.setattr(app_integrations, 'run_blocking', inline_run_blocking)
-    monkeypatch.setattr(app_integrations, 'deleted_ids', lambda uid, ids: set())
-    monkeypatch.setattr(app_integrations, 'get_available_apps', lambda uid: [app])
+    monkeypatch.setattr(app_integrations, 'as_sent', lambda uid, conversation, **_: conversation)
+    monkeypatch.setattr(app_integrations, 'get_available_apps', lambda uid, **kwargs: [app])
     monkeypatch.setattr(app_integrations, 'conversation_to_dict', lambda conv: {'id': conv.id})
     monkeypatch.setattr(app_integrations, 'get_webhook_client', lambda: webhook_client)
     monkeypatch.setattr(app_integrations, 'is_app_webhook_disabled', lambda app_id: False)

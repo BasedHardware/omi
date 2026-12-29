@@ -4,7 +4,7 @@ Go keeps one monotonic receipt per owner and month (``/internal/batch/session-us
 debits the difference from a per-month cursor, in one transaction with the hourly and monthly
 usage it feeds, so the fair-use limits, the usage screen and the free-minutes check see Go's
 work exactly once however often, and however concurrently, it runs. Audio Python already
-debits (journals, cap holds, Records) and BYOK are never in Go's number.
+debits (cap holds, Records) and BYOK are never in Go's number.
 
 The same step feeds the Redis fair-use meter, which Go never writes: fresh speech as
 ``sync_fresh`` (live enforcement reads it) and the rest as ``sync_backfill``. Only the current
@@ -26,6 +26,7 @@ import math
 import re
 from typing import Any
 
+from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 from prometheus_client import Counter
 
@@ -80,7 +81,14 @@ def _follow(client, uid: str, cursors, readings: dict, now: datetime) -> None:
     refs = {period: cursors.document(period) for period in readings}
 
     def behind(seen: dict, period: str) -> bool:
-        return readings[period][0] > _count(seen, 'seconds') or 'pending' in seen
+        # The three counters cross whole seconds independently.
+        total, fresh, metered = readings[period]
+        return (
+            total > _count(seen, 'seconds')
+            or fresh > _count(seen, 'fresh')
+            or metered > _count(seen, 'metered')
+            or 'pending' in seen
+        )
 
     if cursors.document(START).get().to_dict() and not any(
         behind(ref.get().to_dict() or {}, period) for period, ref in refs.items()
@@ -116,9 +124,9 @@ def _stamp(period: str, now: datetime) -> datetime:
     return datetime(year, month, calendar.monthrange(year, month)[1], 23, tzinfo=timezone.utc)
 
 
-def _record_fair_use(uid: str, cursor_ref, cursor: dict) -> None:
+def _record_fair_use(client, uid: str, cursor_ref, snapshot) -> None:
     """Replay a stored step into the Redis meter under its own keys, then clear it."""
-    pending = cursor.get('pending')
+    pending = (snapshot.to_dict() or {}).get('pending')
     if not isinstance(pending, dict) or type(pending.get('step')) is not int:
         return
     period = cursor_ref.id
@@ -132,7 +140,14 @@ def _record_fair_use(uid: str, cursor_ref, cursor: dict) -> None:
                 idempotency_key=f'go:{period}:{pending["step"]}:{name}',
                 raise_on_error=True,
             )
-    cursor_ref.set({'pending': firestore.DELETE_FIELD}, merge=True)
+
+    # A slow acknowledgement must never clear a newer delivery.
+    try:
+        cursor_ref.update(
+            {'pending': firestore.DELETE_FIELD}, option=client.write_option(last_update_time=snapshot.update_time)
+        )
+    except (FailedPrecondition, NotFound):
+        pass
 
 
 def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=None) -> int:
@@ -154,10 +169,11 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
     plan_read = False
     for period, (cumulative, fresh_cum, metered_cum) in readings.items():
         cursor_ref = cursors.document(period)
-        seen = cursor_ref.get().to_dict() or {}
+        snapshot = cursor_ref.get()
+        seen = snapshot.to_dict() or {}
         prior = _count(seen, 'seconds')
         if seen.get('pending') and period == now.strftime('%Y-%m'):
-            _record_fair_use(uid, cursor_ref, seen)
+            _record_fair_use(client, uid, cursor_ref, snapshot)
         if cumulative == prior:
             continue
         if cumulative < prior:
@@ -173,7 +189,12 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
         stamp = _stamp(period, now)
 
         def debit(tx, ref=cursor_ref, cumulative=cumulative, stamp=stamp, prior=prior):
-            seen = ref.get(transaction=tx).to_dict() or {}
+            snapshot = ref.get(transaction=tx)
+            seen = snapshot.to_dict() or {}
+            # Another delivery may have committed between the initial read and this transaction.
+            # Finish its meter step outside the transaction before replacing it.
+            if stamp is now and seen.get('pending'):
+                return snapshot
             done = _count(seen, 'seconds')
             metered_done = _count(seen, 'metered')
             added = _count(seen, 'added')  # what the edge adds back; less than metered after a followed step
@@ -195,6 +216,7 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
                             'fresh': fresh_cum,
                             'metered': metered_cum,
                             'added': min(added, metered_cum),
+                            'step': _count(seen, 'step'),  # Redis still remembers the earlier steps.
                             'updated_at': stamp,
                         },
                     )
@@ -227,10 +249,16 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
             tx.set(ref, cursor)
             return delta
 
-        moved = backfill_usage.publish(client, uid, debit) or 0
+        for _ in range(3):
+            moved = backfill_usage.publish(client, uid, debit) or 0
+            if isinstance(moved, int):
+                break
+            _record_fair_use(client, uid, cursor_ref, moved)
+        else:
+            raise RuntimeError('concurrent usage publication')
         debited += moved
         if moved and period == now.strftime('%Y-%m'):
-            _record_fair_use(uid, cursor_ref, cursor_ref.get().to_dict() or {})
+            _record_fair_use(client, uid, cursor_ref, cursor_ref.get())
     PUBLISHES.labels('debited' if debited else 'unchanged').inc()
     if debited:
         PUBLISHED_SECONDS.inc(debited)

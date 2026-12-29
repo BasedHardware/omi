@@ -39,7 +39,7 @@ def record_cloud_admission_refusal(reason: str, answer: str, scope: str) -> None
         CLOUD_ADMISSION_REFUSALS.labels(
             reason=reason_label(ReasonFamily.CLOUD_ADMISSION, reason, CloudAdmissionReason),
             answer=answer if answer in _REFUSAL_ANSWERS else 'unknown',
-            scope=scope if scope in ('named', 'percent') else 'unknown',
+            scope=scope if scope in ('named', 'percent', 'full') else 'unknown',
         ).inc()
     except Exception:
         logger.warning('event=cloud_admission_refusal outcome=metric_unavailable')
@@ -128,6 +128,8 @@ class DispatchReason(StrEnum):
     BUDGET_EXHAUSTED = 'budget_exhausted'
     ALLOWANCE_UNAVAILABLE = 'allowance_unavailable'
     ACCESS_DENIED = 'access_denied'
+    # The owner is on the no-server-text list (utils.stt.server_text).
+    SERVER_TEXT_OFF = 'server_text_off'
     ENTITLED = 'entitled'
     BYOK = 'byok'
     # Pre-rollover batch stock billed to its capture month (SCA-6157).

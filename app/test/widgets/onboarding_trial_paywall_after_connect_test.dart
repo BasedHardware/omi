@@ -1316,6 +1316,49 @@ void main() {
     });
   });
 
+  group('a sent code still has no answer when the reader leaves Connect', () {
+    // The second paywall exists only for a run in the `both` arm that left its first one.
+    for (final (name, uid, stored) in [
+      ('the paywall and its downsell', _afterConnectUid, _afterConnect),
+      ('the second paywall', _bothUid, {_placementKey: 'both', _paywallKey: 'closed', _upsellKey: true}),
+    ]) {
+      testWidgets('$name stay away, nothing is counted or used up, and the next launch asks again', (tester) async {
+        final world = await _launch(tester, uid: uid, step: _pairingStep, stored: stored);
+        final kept = await world.keys();
+        world.usage.addPendingCode('OMI-TEST-CODE');
+        await _skipPairing(tester);
+        expect(find.byType(TrialPaywallPage), findsNothing);
+        expect(find.byType(TrialUpsellContent), findsNothing);
+        expect(find.byKey(const ValueKey('code_check')), findsNothing, reason: 'setup goes on');
+        expect(find.byType(FoundOmiWidget), findsOneWidget);
+        expect((await world.keys())..remove(_bypassKey(world.uid)), kept);
+        await _deliver(tester);
+        for (final event in [
+          'Paywall Opened',
+          'Paywall Variant Shown',
+          'Trial Upsell Shown',
+          'Onboarding Second Paywall Shown',
+          'Onboarding Second Paywall Answered',
+        ]) {
+          expect(world.count(event), 0, reason: event);
+        }
+        await _relaunch(tester, world);
+        expect(find.byType(TrialPaywallPage), findsOneWidget);
+      });
+    }
+
+    testWidgets('no downsell follows a paywall that was left while a code has no answer', (tester) async {
+      final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
+      await _skipPairing(tester);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      world.usage.addPendingCode('OMI-TEST-CODE');
+      await _close(tester);
+      expect(find.byType(TrialUpsellContent), findsNothing);
+      expect(SharedPreferencesUtil().getBool(_upsellKey(world.uid)), isFalse);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+    });
+  });
+
   group('hard or soft, start or end', () {
     Map<String Function(String), Object> planned(OnboardingPaywallPlan plan) => {_planKey: plan.encode()};
     final close = find.byKey(const Key('trial_paywall_close'));
@@ -1388,6 +1431,19 @@ void main() {
       expect(world.stored(_paywallKey), 'purchased');
     });
 
+    testWidgets('a held paywall left while a code has no answer lets setup go on, and comes back at the next launch',
+        (tester) async {
+      final world = await _launch(tester, stored: planned(_hardStart));
+      world.usage.addPendingCode('OMI-TEST-CODE');
+      await _close(tester, false);
+      expect(find.byType(TrialPaywallPage), findsNothing);
+      expect(find.byType(TrialUpsellContent), findsNothing);
+      expect(find.byType(PocketOnboardingFlow), findsOneWidget);
+      expect(world.stored(_paywallKey), 'presented');
+      await _relaunch(tester, world);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+    });
+
     testWidgets('a held reader who still gets out without buying is not through: the paywall comes back',
         (tester) async {
       final world = await _launch(tester, stored: planned(_hardStart));
@@ -1399,6 +1455,114 @@ void main() {
       expect(world.count('Paywall Opened'), 1);
       await _close(tester, true);
       expect(find.byType(PocketOnboardingFlow), findsOneWidget);
+    });
+
+    /// What signing out and a finished deletion do: the auth screen replaces every page.
+    Future<void> leaveAccount(WidgetTester tester) async {
+      unawaited(globalNavigatorKey.currentState!
+          .pushAndRemoveUntil(MaterialPageRoute<void>(builder: (_) => const Text('sign in')), (_) => false));
+      await _settle(tester);
+      expect(find.text('sign in'), findsOneWidget);
+    }
+
+    testWidgets('Account is on a held paywall only, and leaving the account from it ends the run', (tester) async {
+      final world = await _launch(tester, stored: planned(_hardStart));
+      expect(find.byKey(const Key('held_account')), findsOneWidget);
+      await leaveAccount(tester);
+      expect(find.byType(TrialPaywallPage), findsNothing);
+      expect(find.byType(TrialUpsellContent), findsNothing);
+      expect(find.byType(PocketOnboardingFlow), findsNothing);
+      expect(world.stored(_paywallKey), 'presented'); // not an answer: the same account comes back to it
+      expect(world.count('Paywall Opened'), 1);
+    });
+
+    testWidgets('Account opened, sign-out and deletion are counted apart', (tester) async {
+      final world = await _launch(tester, stored: planned(_hardStart));
+      List<Object?> actions() => [
+            for (final e in world.flags.events)
+              if (e.$1 == 'Superwall Paywall Action') e.$2['action'],
+          ];
+      await tester.tap(find.byKey(const Key('held_account')));
+      await _settle(tester);
+      expect(actions(), ['account_opened']);
+      await tester.tap(find.byKey(const Key('held_account_sign_out')));
+      await _settle(tester);
+      expect(find.text(lookupAppLocalizations(const Locale('en')).signOutConfirmation), findsOneWidget);
+      expect(actions(), ['account_opened']); // asked, not answered
+      await tester.tap(find.text('Cancel'));
+      await _settle(tester);
+      await tester.tap(find.byKey(const Key('held_account')));
+      await _settle(tester);
+      await tester.tap(find.byKey(const Key('held_account_delete')));
+      await _settle(tester);
+      expect(actions(), ['account_opened', 'account_opened', 'account_delete']);
+    });
+
+    testWidgets('leaving the account from the end paywall does not finish onboarding', (tester) async {
+      final world = await _launch(tester, step: _lastStep, stored: planned(_hardEnd));
+      await leaveLastStep(tester);
+      expect(find.byKey(const Key('held_account')), findsOneWidget);
+      await leaveAccount(tester);
+      expect(SharedPreferencesUtil().onboardingCompleted, isFalse);
+      expect(world.stored(_paywallKey), 'presented');
+    });
+
+    group('signing out while held', () {
+      tearDown(() {
+        OnboardingWrapper.signOutForTesting = null;
+        OnboardingWrapper.reopenForTesting = null;
+      });
+
+      Future<void> confirmSignOut(WidgetTester tester) async {
+        await tester.tap(find.byKey(const Key('held_account')));
+        await _settle(tester);
+        await tester.tap(find.byKey(const Key('held_account_sign_out')));
+        await _settle(tester);
+        await tester.tap(find.text('Sign Out').last);
+        await _settle(tester);
+      }
+
+      testWidgets('stops the hold\'s reads, takes Account away and stores no answer, not even a purchase',
+          (tester) async {
+        final world = await _launch(tester, stored: planned(_hardStart));
+        final signedOut = Completer<void>();
+        OnboardingWrapper.signOutForTesting = () => signedOut.future;
+        await confirmSignOut(tester);
+        expect(find.byKey(const Key('held_account')), findsNothing);
+        final asked = world.server.asks.length;
+        await tester.pump(const Duration(minutes: 2));
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await _settle(tester);
+        expect(world.server.asks, hasLength(asked));
+        await _close(tester, true);
+        expect(world.stored(_paywallKey), 'presented');
+        signedOut.complete();
+        await _settle(tester);
+      });
+
+      testWidgets('a failed sign-out opens the app again instead of a page that can be closed', (tester) async {
+        final world = await _launch(tester, stored: planned(_hardStart));
+        var tries = 0;
+        OnboardingWrapper.signOutForTesting = () async => ++tries == 1 ? throw StateError('offline') : null;
+        OnboardingWrapper.reopenForTesting = () => unawaited(globalNavigatorKey.currentState!.pushAndRemoveUntil(
+            MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('opened again'))), (_) => false));
+        await confirmSignOut(tester);
+        expect(find.text('opened again'), findsOneWidget);
+        expect(find.byType(TrialPaywallPage), findsNothing);
+        expect(find.byType(TrialUpsellContent), findsNothing);
+        expect(world.stored(_paywallKey), 'presented');
+        await tester.tap(find.text('Try Again')); // signs out again, with the setup page long gone
+        await _settle(tester);
+        expect(tries, 2);
+        expect(tester.takeException(), isNull);
+        await tester.pump(const Duration(seconds: 10));
+      });
+    });
+
+    testWidgets('a paywall that can be closed has no Account', (tester) async {
+      await _launch(tester, stored: planned(_softStart));
+      expect(find.byKey(const Key('held_account')), findsNothing);
     });
 
     testWidgets('a held paywall that keeps closing at once stops holding instead of looping', (tester) async {

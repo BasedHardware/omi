@@ -24,6 +24,7 @@ import utils.other.wear_reactivation as push
 import utils.other.wear_sequence_config as config
 import utils.other.wear_sequence_preview as preview
 from database.wear_reactivation import Account, PendantHistory
+from tests.unit.fixtures.deletion_marks import DeletionMarks
 from utils.notification_dispatch import NotificationDispatchOutcome, NotificationDispatchStatus, NotificationKind
 from utils.omi_flags import FlagRule, Snapshot
 
@@ -181,6 +182,7 @@ class World:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.now = NOW
+        self.marks = DeletionMarks(monkeypatch)
         self.redis = FakeRedis(lambda: self.now.timestamp())
         self.users: Dict[str, Dict[str, Any]] = {}
         # End of each account's newest pendant-source row, whether the phone app relayed one of
@@ -1146,3 +1148,27 @@ def test_the_log_names_no_account(world: World, caplog) -> None:
         world.run()
     assert 'wear_reactivation pass mode=on' in caplog.text
     assert TEST_UID not in caplog.text and CONTROL_UID not in caplog.text
+
+
+# ------------------------------------------------------------------ accounts that asked for deletion
+
+
+def test_a_marked_account_gets_no_push_until_the_mark_is_cleared(world: World) -> None:
+    other = next(uid for uid in (f'other-{n}' for n in range(50)) if push.arm_for(uid) == push.TEST)
+    world.add(TEST_UID)
+    world.add(other)
+    world.marks.uids = {TEST_UID}
+    outcomes = world.run()
+    assert [intent.user_id for intent in world.sent] == [other]
+    assert outcomes['mass_send_skipped'] == 1 and world.marks.loads == 1
+    # Not counted in the experiment either.
+    assert TEST_UID not in {uid for uid, *_ in world.events}
+    world.marks.uids = set()
+    world.run()
+    assert [intent.user_id for intent in world.sent] == [other, TEST_UID]
+
+
+def test_no_push_goes_out_while_the_marks_cannot_be_read(world: World) -> None:
+    world.add(TEST_UID)
+    world.marks.readable = False
+    assert world.run()['mass_send_skipped'] == 1 and world.sent == []

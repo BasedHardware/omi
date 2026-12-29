@@ -25,17 +25,21 @@ enum AccountCutoverFetchKind {
 }
 
 class AccountCutoverFetchResult {
-  const AccountCutoverFetchResult._(this.kind, {this.control});
+  const AccountCutoverFetchResult._(this.kind, {this.control, this.busy = false});
 
   const AccountCutoverFetchResult.success(AccountCutoverControl control)
       : this._(AccountCutoverFetchKind.success, control: control);
 
-  const AccountCutoverFetchResult.unavailable() : this._(AccountCutoverFetchKind.unavailable);
+  const AccountCutoverFetchResult.unavailable({bool busy = false})
+      : this._(AccountCutoverFetchKind.unavailable, busy: busy);
 
   const AccountCutoverFetchResult.transportFailure() : this._(AccountCutoverFetchKind.transportFailure);
 
   final AccountCutoverFetchKind kind;
   final AccountCutoverControl? control;
+
+  /// Unavailable, but the server said nothing about the account itself: it was only too busy to answer.
+  final bool busy;
 }
 
 class AccountCutoverControlClient {
@@ -70,7 +74,8 @@ class AccountCutoverControlClient {
       return const AccountCutoverFetchResult.transportFailure();
     }
     if (response.statusCode == 503) {
-      return const AccountCutoverFetchResult.unavailable();
+      // The control route's own code: the account's record cannot be read.
+      return AccountCutoverFetchResult.unavailable(busy: !response.body.contains('account_cutover_state_unavailable'));
     }
     if (response.statusCode != 200) {
       return const AccountCutoverFetchResult.transportFailure();

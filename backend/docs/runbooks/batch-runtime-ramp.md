@@ -123,16 +123,19 @@ Deploy in this order:
    and `backend-sync-backfill` to 100%. `backend-sync` runs the save and erasure
    tasks; any of the first three can hold the purge lease and dispatch erasures.
    v3 purges of Go recordings wait from here until step 3.
-3. Install `workerd`. Saving is on by default.
+3. Install `workerd`. Production keeps saving off (`intake.saveSessionAudio`), so finished recordings stay owed until the
+   playback saver runs; steps 4 and 5 apply once saving is on.
 4. In the first hour read `omi_go_session_audio_sessions_total` (saves),
    `omi_go_session_audio_listings_total` (bucket listings) and
    `omi_go_session_audio_chunks_total{outcome="stored"}` (objects written).
-   `omi_go_session_audio_purge_passes_total{result="clear"}` rises about once a minute.
-5. Provision both `omi-go-session-audio-*` alerts. Recordings published before
+   `sum(rate(omi_go_session_audio_purge_passes_total[5m]))` should reflect about one pass per minute.
+   Check `result="incomplete"` for shared reviews in progress or at their lookup limit. The alert
+   selects `overdue` and `error` only.
+5. Provision the `omi-go-session-audio-*` alerts. Recordings published before
    this need a [backfill](../../../backend-go/deploy/workerd/README.md).
 
 `omi_go_session_audio_sessions_total{outcome=~"row_sync_off_.*"}` counts saves refused because the conversation's
-row has cloud sync off. Those recordings have no player, and their staged copies expire. Before it refuses, a save
+row has cloud sync off or is hidden. Those recordings have no player, and their staged copies expire. Before it refuses, a save
 corrects an off that only an old summary's default can have written, and saves as usual (`corrected_rows` in its log
 line). The label says why an off stayed:
 
@@ -143,15 +146,353 @@ line). The label says why an off stayed:
 | `other_speech`, `unattributed`, `no_words` | A line is not from this session's pieces, carries no piece, or there is none |
 | `unproven` | Some lines are from pieces that were settled earlier, and `workerd` is too old to confirm they are this session's. Install the new one; the next save looks again |
 | `disabled` | `GO_SESSION_AUDIO_CORRECT_SYNC_OFF_ENABLED` is false. That stops new corrections and undoes none |
+| `before_pairing` | The recording is hidden as from before pairing. No copy of its audio is kept, whatever its flag says. The alert on unsaved pieces does not count it |
 
 `unlisted_card` counts saves whose target is a manually merged v3 card. It lists no audio saved under itself, so
 nothing is stored there.
 
-To stop saving, install `workerd` with `intake.saveSessionAudio: "off"`
-(`GO_BATCH_SAVE_SESSION_AUDIO`). No new save starts, running ones finish, and
+### Pull playback saves on spare Batch CPU
+
+`go-playback-saver` claims owed sessions from `workerd` and saves them on idle CPU of the Batch nodes. Excess Pending
+pods are expected and carry no GPU request.
+
+**Daily stop.** The modeled fleet limit is $30 per UTC day through January 11, 2027, then $20. Workerd
+deducts six full pod-days of compute up front at the planning rate in `audio_saver_budget.POD_HOUR_USD`
+(two vCPUs on an existing Batch node). The remaining allowance is issued in nonrefundable milli-dollar
+grants through the existing signed claim route. A Postgres row serializes grants across restarts and pods.
+Unused grants expire by database UTC midnight. A failed grant leaves the work owed. Pod wall time and
+`audioSaver.replicas` affect pacing only. Monitor `sum(increase(omi_go_audio_saver_spent_usd_total[1d]))`
+for metered work and elapsed compute, which can be lower than the reserved amount.
+
+This bounds modeled admissions with the new saver and an authoritative database clock. A save prepays
+estimated Firestore use, each Storage request prepays its operation and upload bytes, and a hand-back prepays
+the dispatch. Actual billing, more than six running pods, the prior saver and other writers are outside this
+guarantee. Stop the old saver first and account for prior spend before starting on a partially spent day.
+Build the two partial indexes from sessionstore migration 026 with CREATE INDEX CONCURRENTLY on populated
+databases, apply the migration, then install workerd before starting the new saver. A rollback to one thread
+uses `audioSaver.parallel=1` and keeps the daily stop. Never reset the spend row during rollback.
+
+The [claim contract](../listen_pusher_pipeline/audio-custody-and-playback.md#playback-saver-claims)
+defines the expiry window and worker concurrency.
+
+**Access of its service account, and nothing wider:**
+
+| Access | Scope |
+| --- | --- |
+| Custom role: `storage.objects.get`, `.create`, `.delete` | `omi-private-cloud-sync`, only objects under `chunks/` |
+| Custom role: `storage.objects.list` | the same bucket, only for a list prefix under `chunks/` |
+| Custom role: `storage.objects.get` | the Batch staging bucket, only objects under `batch-pipeline/batch_pipeline_prod/session-staging/` |
+| `roles/datastore.user` | only the database `omi-uc1` |
+| Workload identity user | only the Kubernetes account `prod-omi-backend/go-playback-saver` |
+| Key `GO_BATCH_AUDIO_SAVER_KEY` | the claim route and the three audio routes of `workerd`; refused everywhere else |
+| `ENCRYPTION_SECRET` | from the Secret the Batch worker already uses, one key only |
+
+Never add `storage.objects.update` or a second bucket. It can't create Cloud Tasks.
+
+**Start.** Keep the Python purge dispatcher running.
+
+1. Check the identity, the key and each condition above. The account has no key file, no project-level role but
+   the database one, and no Secret Manager role. Every one of these must be refused, on made-up names or test objects,
+   never a customer's audio:
+   - in the audio bucket: get, create and delete outside `chunks/`; a list with no prefix or another prefix; a change to
+     an object's settings
+   - in staging: a get outside `session-staging/`, and any create or delete
+   - a read of any database but `omi-uc1`
+   - another Kubernetes account using this one
+   - the new key on any other `workerd` route, and a wrong key on the four allowed ones
+2. Install `workerd` with `intake.audioSaverSecret=go-playback-saver` (the install refuses any other Secret) and leave
+   `intake.saveSessionAudio` at `off`. Nothing is claimed.
+3. Trial: let the saver claim work by changing the running Deployment, not by an install. Without a saver nothing is
+   claimed, as with `off`. This rolls the pods: go on only when they are healthy.
+
+   ```bash
+   kubectl -n prod-omi-backend set env deployment/prod-omi-workerd GO_BATCH_SAVE_SESSION_AUDIO=pull
+   kubectl -n prod-omi-backend rollout status deployment/prod-omi-workerd --timeout=10m
+   ```
+
+   Install no `workerd` while it is `pull`: the chart says `off`, and Helm refuses a release that differs from a value
+   `kubectl set` owns. Then, from the merged commit in `backend/charts/batch-pipeline-worker`, with `DIGEST` the digest the
+   live `prod-omi-batch-pipeline-worker` runs, apply only the saver. Don't run a Helm install here either: the live workers
+   carry image and depth changes made outside Helm.
+
+   ```bash
+   helm template prod-omi-batch-pipeline-worker . -n prod-omi-backend -s templates/audio-saver.yaml \
+     -f prod_omi_batch-pipeline-worker_values.yaml -f prod_audio_saver_trial_values.yaml \
+     --set-string image.digest="$DIGEST" > saver.yaml
+   kubectl -n prod-omi-backend diff -f saver.yaml; kubectl -n prod-omi-backend create -f saver.yaml
+   ```
+
+   The saver is a Job with one pod. It ends once it has spent $2, after four hours, or when its pod stops for any other
+   reason, and nothing starts it again. `create` refuses a second Job of that name. To end it, or once it has ended, delete
+   it, set `off` again and read `off` back from the running pods:
+
+   ```bash
+   kubectl -n prod-omi-backend delete -f saver.yaml
+   kubectl -n prod-omi-backend set env deployment/prod-omi-workerd GO_BATCH_SAVE_SESSION_AUDIO=off
+   kubectl -n prod-omi-backend rollout status deployment/prod-omi-workerd --timeout=10m
+   kubectl -n prod-omi-backend get pods -l app.kubernetes.io/instance=prod-omi-workerd \
+     -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[*].env[?(@.name=="GO_BATCH_SAVE_SESSION_AUDIO")].value}{"\n"}{end}'
+   ```
+
+   The live worker must not have changed:
+   `kubectl -n prod-omi-backend get deploy prod-omi-batch-pipeline-worker -o jsonpath='{.spec.template}' | shasum -a 256`
+   gives the same hash before and after. Resuming a trial needs the Chief of Staff's go: delete the Job first,
+   and lower `stopUsd` by what was spent. Report the measured price per piece next to the list price.
+4. For the sustained run skip step 3 and follow the procedure below.
+
+### Standalone saver Deployment
+
+Release starts this manually, no earlier than 2026-12-29 18:00 UTC. Merging schedules nothing.
+The cost declaration ends 2027-01-10. Before 2027-01-10 12:00 UTC, merge a renewed one or scale the saver
+to zero with the stop steps below. The daily limit drops from $30 to $20 on 2027-01-12.
+Complete steps 1–2 above, including rechecking the trial account is enabled and still has only the listed
+access. Require migration 026, the two valid indexes, the Python purge dispatcher and two ready workerd
+pods built with #31072 or later. Check the staging retention window before starting. Serialize the switches
+with Release. No workerd install, migration or rollback may overlap them.
+
+**Prepare while off.** In Bash from the merged repo root, use the approved saver build commit
+(`SOURCE_SHA`), worker digest (`DIGEST`), workerd source (`WORKERD_SHA`) and workerd digest
+(`WORKERD_DIGEST`) from Release. The GPU Deployment may still run an older image.
+Use a private empty directory for the manifests. Stop on any failed check.
+
+```bash
+set -euo pipefail
+ns=prod-omi-backend
+worker=prod-omi-batch-pipeline-worker
+saver=go-playback-saver
+wd=prod-omi-workerd
+chart=backend/charts/batch-pipeline-worker
+d=$(mktemp -d)
+k() { kubectl -n "$ns" "$@"; }
+[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$WORKERD_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+git merge-base --is-ancestor 85c6ba773e59 "$SOURCE_SHA"
+git merge-base --is-ancestor "$SOURCE_SHA" origin/main
+git merge-base --is-ancestor 85c6ba773e59 "$WORKERD_SHA"
+git merge-base --is-ancestor "$WORKERD_SHA" origin/main
+bash backend-go/deploy/workerd/release-identity.sh --ref "$WORKERD_SHA" --digest "$WORKERD_DIGEST" \
+  --verify-image gcr.io/based-hardware/workerd >/dev/null
+image="gcr.io/based-hardware/batch-pipeline-worker@$DIGEST"
+docker buildx imagetools inspect "$image" --format '{{ json .Image.Config.Labels }}' > "$d/labels.json"
+python3 backend/scripts/check_release_tree.py image --sha "$SOURCE_SHA" --labels-json "$d/labels.json"
+for n in 1 6; do
+  settings="audioSaver.replicas=$n"
+  if [[ "$n" == 1 ]]; then settings+=",audioSaver.stopSaves=200,audioSaver.checkShare=1"; fi
+  helm template "$worker" "$chart" -n "$ns" -s templates/audio-saver.yaml \
+    -f "$chart/prod_omi_batch-pipeline-worker_values.yaml" -f "$chart/prod_audio_saver_values.yaml" \
+    --set-string "image.digest=$DIGEST" --set "$settings" > "$d/$n.yaml"
+done
+k get job/"$saver" deploy/"$saver" --ignore-not-found -o name > "$d/old"
+k get pods -l "app.kubernetes.io/name=$saver" -o name >> "$d/old"
+test ! -s "$d/old"
+k diff -f "$d/1.yaml" || test "$?" = 1
+```
+
+Require no old Job, Deployment or pods and exactly three additions (PriorityClass, Deployment,
+PodMonitoring). Keep the files for stop. Only create these standalone objects. Never upgrade the
+worker Helm release with the overlay. Its ordinary manifest owns none of them and its selectors
+exclude the saver. The saver startup import also fails before claims on a pre-credit image.
+
+**Switch workerd first.** Read the mode, Secret reference, image and readiness on both pods before and
+after the restart. The key alone enables no claims. Wait out any terminating replica and rerun the read.
+
+```bash
+check_mode() {
+  k rollout status deploy/"$wd" --timeout=10m
+  k get pods -l "app.kubernetes.io/instance=$wd" -o json |
+    jq -e --arg mode "$1" --arg digest "$WORKERD_DIGEST" '
+      (.items | length) == 2 and all(.items[];
+        .metadata.deletionTimestamp == null and .status.containerStatuses[0].ready and
+        (.status.containerStatuses[0].imageID | endswith($digest)) and
+        (.spec.containers[0].env |
+          [.[] | select(.name=="GO_BATCH_SAVE_SESSION_AUDIO").value] == [$mode] and
+          [.[] | select(.name=="GO_BATCH_AUDIO_SAVER_KEY").valueFrom.secretKeyRef.name] == ["go-playback-saver"]))'
+}
+check_mode off
+k set env deploy/"$wd" -c workerd GO_BATCH_SAVE_SESSION_AUDIO=pull
+check_mode pull
+```
+
+**Start one, then six.** Confirm the startup health checks and monitoring are live. Run the first block
+only. The capped Deployment starts disarmed on every process start. After verifying the single pod,
+send SIGUSR1 once to that process. Never automate or repeat this step. The HTTP readiness probe
+on `/metrics` only proves the process serves metrics. Without credit it stays ready, starts no new
+paid operation, reports errors and retries after 60–70 seconds. Never restart it to reset credit.
+
+```bash
+check_saver() {
+  k rollout status deploy/"$saver" --timeout=10m
+  k get pods -l "app.kubernetes.io/name=$saver" -o json |
+    jq -e --arg n "$1" --arg digest "$DIGEST" '
+      (.items | length) == ($n | tonumber) and all(.items[];
+        .metadata.deletionTimestamp == null and .status.containerStatuses[0].ready and
+        (.status.containerStatuses[0].imageID | endswith($digest)) and
+        (.spec.containers[0].env |
+          [.[] | select(.name=="GO_BATCH_AUDIO_SAVER_REPLICAS").value] == [$n] and
+          [.[] | select(.name=="GO_BATCH_AUDIO_SAVER_PARALLEL").value] == ["4"] and
+          [.[] | select(.name=="GO_BATCH_AUDIO_SAVER_STOP_SAVES").value] == [if $n=="1" then "200" else "0" end] and
+          [.[] | select(.name=="GO_BATCH_AUDIO_SAVER_CHECK_SHARE").value] == [if $n=="1" then "1" else "0.01" end]))'
+}
+k create -f "$d/1.yaml" --save-config
+check_saver 1
+pod=$(k get pods -l "app.kubernetes.io/name=$saver" -o name)
+k exec "$pod" -c saver -- python -c 'import os, signal; os.kill(1, signal.SIGUSR1)'
+```
+
+Check that claims advance after the initial minute. Expect `omi_go_audio_saver_stopped{reason="saves"}` at 200 new files. Check `omi_go_session_audio_checked_total`
+by outcome. Capped runs also sample matching existing files, because an earlier run may have stopped before
+checking them, so this count can exceed 200. The default share is 0.01; a cap of 0 means no cap. Investigate any `different`,
+`missing` or `unreadable`. If the capped saver cannot get read credit after retrying, it reports `unreadable`
+and stops with reason `check`. `gone` means deletion or sync off.
+
+Each sampled upload records its original start in `saver_check_start` at creation. The saver reads back
+that generation, including the exact start. If the check fails or read credit runs out, it attempts to
+delete only the generation it just created, leaving the staged source for retry. A replacement or
+a file found on a retry is never a cleanup target. If the pod dies or cleanup fails, every saver pod
+must check a matching marked file again before accepting it, even with no cap. The marker stays on
+successful files too. Older files have no marker, so do not resume an unresolved check from an older
+image without investigating that generation.
+
+A found file can differ from the requested start by up to one millisecond. A marked file still has to
+agree with its original upload start. When a longer piece reuses a shorter file, the saver applies the
+same sampling rule to each reused prefix before writing the remainder. A failed prefix check leaves
+the whole piece owed. `omi_go_session_audio_reused_prefix_total` counts piece attempts with any reuse
+once, even across several cuts or prefixes.
+
+A stopped Deployment stays ready and idle until SIGTERM. On replacement, leave the process disarmed and reconcile the prior count.
+The trial Job still exits. Only after the quality, privacy, cost and load checks pass, review the diff for the
+replica count, pacing, removal of the cap and return to 1% sampling. Recreate drains the old pod without surge.
+
+```bash
+check_mode pull
+k diff -f "$d/6.yaml" || test "$?" = 1
+k apply -f "$d/6.yaml"
+check_saver 6
+```
+
+Six distinct Batch nodes need 500m CPU and 1536Mi free each (3 CPU and 9Gi total requested,
+2 CPU and 2Gi limits per pod). Low priority, evictable, no PDB or HPA. Pending or interrupted pods
+reduce throughput. Check restarts, memory and GPU waits. No saver has a Postgres login.
+Six pods can lease 48 sessions and run 24 saves. Under `/internal/batch/session-audio`, the
+`-claim` endpoint grants credit or leases in workerd's session pool. The base, `-owned` and
+`-saved` endpoints also hold a queue tenant connection while using the session pool. With 47 main
+connections per workerd (4 workers + 31 vendor slots + 12 spare), even a balanced burst can use
+all 12 spare slots on both pods. Session pool size depends on the runtime DSN. Before scaling,
+check actual headroom, connection waits, locks, 503s and route latency. Do not assume even routing
+or raise connection limits. Stop for contention.
+
+**Stop immediately.** From any shell the emergency command is
+`kubectl -n prod-omi-backend scale deployment/go-playback-saver --replicas=0`, even during a rollout. SIGTERM stops new starts. Active
+saves drain within the 60-second grace period or are killed. Unsettled work stays owed and abandoned
+leases expire after 15 minutes. Already dispatched tasks can finish. Confirm zero pods, then return
+workerd to off and read it back. If drain stalls, still switch off to deny new leases and grants,
+and keep the incident open until every saver pod is gone.
+
+```bash
+k scale deploy/"$saver" --replicas=0
+k get deploy "$saver" -o jsonpath='{.spec.replicas}{"\n"}'
+if ! k wait --for=delete pod -l "app.kubernetes.io/name=$saver" --timeout=120s; then
+  echo "Check remaining pods and continue to off" >&2
+fi
+k get pods -l "app.kubernetes.io/name=$saver" -o name
+k set env deploy/"$wd" -c workerd GO_BATCH_SAVE_SESSION_AUDIO=off
+check_mode off
+k get pods -l "app.kubernetes.io/name=$saver" -o json | jq -e '.items | length == 0'
+k delete -f "$d/1.yaml" --wait=true
+k get -f "$d/1.yaml" --ignore-not-found -o name
+```
+
+Expect 0, true, true and no remaining names. Never clear the spend row. A workerd install or explicit
+rollback now refuses live pull or a pull target. The chart default is off. An older workflow or automatic
+restore may preserve externally owned pull over a different image. That does not stop the saver or
+recall its leases. A prior server may lack the key, routes or credit protocol. Stop before changing
+workerd, verify off and the digest again after rollback, and repeat all gates before resuming.
+
+**Watch.**
+
+- `sum(rate(omi_go_audio_saver_saves_total[5m]))`, `max(omi_go_audio_saver_last_success_seconds)`, and increases in
+  `omi_go_audio_saver_claim_errors_total` and `omi_go_audio_saver_save_errors_total`.
+- `omi_go_session_audio_chunks_total{outcome="erased"}`, the unsaved share, node count and vendor spend, against the
+  preceding comparable window.
+- In [Pipeline queues](https://monitor.omi.me/d/omi-batch-stuck-census), expand **Live conversations and playback**.
+  The hourly rate counts files written by the saver (`stored`) per second, alongside current Running and desired pods.
+  Running does not prove that saves are succeeding.
+- `omi-go-session-audio-slow` fires after an hour below 10 files/s (five-minute rates) while the Deployment requests
+  six replicas and workerd sees marked, eligible pieces in pull mode. Missing saver counters count as zero, so Pending
+  or lost pods cannot hide a stall. Keep the first review at one replica. For a deliberate stop, scale to zero
+  and switch off. The rule uses the desired replica count from kube-state-metrics, independent of saver readiness.
+- `omi-go-session-audio-unmarked` fires after one hour with a sampled gap in the last 14 days of publication.
+  `omi-go-session-audio-expiring` fires on any sampled unsettled file within 48 hours of expiry, marked or unmarked.
+  Check [the complete inventory](../../../backend-go/deploy/workerd/owe-audio.md) before taking action.
+  Every 15 minutes one workerd leader reads up to 16 raw age-index entries per UTC copy hour in the live window
+  (at most 337 hours, 5,392 entries). It checks eligibility after the limit and counts a session once for the gap.
+  Later entries in a busy hour can be missed, including waiting work for the speed rule. A zero is a lower bound.
+  Expiry uses the staging limit at both ends of the next 48 hours, including the planned return to seven days.
+  Pieces settled before 2026-12-23T04:29:00Z lost their copy at settlement despite the stored URI. They count
+  only in `copy_not_kept`. Check that the four `omi_go_batch_session_audio_` gauges
+  (`unmarked`, `expiring`, `pull_waiting`, `copy_not_kept`) are present.
+  A failed pass gets no new timestamp and the leader stops serving the sample after 30 minutes. The three alerts
+  above then read zero, so `omi-go-session-audio-unmeasured` fires when no sample completed for 45 minutes.
+- `omi-go-session-audio-overdue` uses `max(omi_go_batch_session_audio_oldest_owed_seconds)` above 86400 for 15 minutes in
+  every mode. It measures the oldest outstanding session by its latest result (fallback last chunk). It fires while paused
+  days are caught up.
+- If `omi-batch-gpu-fresh-wait-rising` fires, **scale the saver to 0 and set `intake.saveSessionAudio=off`**. In the trial, use the
+  commands that end step 3. That alert
+  measures fresh first-lease p95 over 30 minutes above 102 seconds for 15 minutes. Check
+  `omi_batch_pipeline_ready_age_seconds` separately for the oldest GPU-ready wait.
+
+**Never set `on` to get out of trouble.** It sends every save to Cloud Run, which cost about $72 a day on 2026-12-24.
+
+A pod claims up to eight sessions. It starts none after ten minutes and waits 60–70 seconds after
+a short batch or a failed claim. Migration 026 supplies the age and retry indexes.
+
+The saver stores every piece, but lists only recordings Go created and nothing was merged into. It hands any other, about
+half of all pieces on 2026-12-24, back to `workerd`, which sends its Cloud Task
+(`omi_go_session_audio_sessions_total{outcome="handed_back"}`). Cloud Run then only lists them. It never leaves a list to
+`record_projection_rebuild_jobs`, which nothing drained in production on 2026-12-24. The v3 sweep, every five minutes,
+picks up the recordings the saver listed once they have waited ten, so expect their player 10 to 15 minutes after the
+save.
+
+Before any Python rollback, scale the saver to zero and confirm its pods have exited, then set `off`. Abandoned leases
+expire after 15 minutes. Changing `workerd` alone does not recall leases or already queued tasks.
+
+With the saver stopped and `GO_BATCH_SAVE_SESSION_AUDIO=off`, no new dispatch starts and
 recordings stay owed with their staged copies until it is on again. Keep the new
 Python services: an older dispatcher does not read `session_audio_purge_jobs`, so
 its rows wait, and audio that landed after a delete waits with them.
+
+**Do not roll `workerd` back to stop saving.** An image without
+`/conversation-close` stalls every v3 audio purge of a Go recording: deleted
+audio stays stored until `workerd` rolls forward again. If another fault forces
+the rollback, keep it short. While it lasts, `go_waiting` rises with the stalled
+purges. After the roll forward they finish by themselves within minutes.
+
+A save ends after about 45 seconds and `workerd` asks for the next one at once, so
+one long recording counts as several saves.
+
+`omi-go-session-audio-unsaved-share` fires when more than 2% of the speech pieces
+handled in 6 hours ended as `no_retained_text`, `conflict`, `row_sync_off` or `staged_missing`, at
+least 100 of them, for 30 minutes. A fault that stops every piece fires within an
+hour or so. One that stays just above 2% fires within 7 hours, and staged copies
+last 7 days or more. A smaller share never fires: read `audio_state` for it. The
+2% is provisional; set it from the first full day of saves.
+
+The separate `omi-go-session-audio-conflict` ticket reports that a save found no free name for a piece in the last
+30 minutes, and clears when that window passes. The piece has no saved copy: check the
+[piece counts](../../../backend-go/deploy/workerd/README.md) before staging expires, and leave the stored
+objects intact. An upload that starts with the stored audio adds only the rest. Other audio from the same
+millisecond is saved whole, 1 to 5 ms further on. Neither counts.
+`omi_go_session_audio_sessions_total{outcome="gate_busy"}` counts saves refused by a busy deletion gate.
+They retry without acknowledging the save.
+
+`omi_go_session_audio_chunks_total{outcome="erased"}` counts pieces a save erased because the owner turned cloud
+sync off during their upload. If another save had just listed one, that recording does not play until its next save
+rebuilds the list. A list repair is requested too, but on 2026-12-24 nothing drained
+`record_projection_rebuild_jobs` in production. Expect 0. If it is ever above 0, check whether that recording plays,
+and rebuild its list by hand once the owner's sync is on again.
+
+`omi_go_session_audio_sessions_total{outcome="unlisted"}` counts saves that stored the audio but could not write the
+playback list, in ten tries or because it is over its size limit. The recording plays once its next save lists it.
+Expect only the few recordings over the limit.
 
 Accepted risk: a delete erases its audio at once, about 1 hour later and about 24
 hours later. A write that was allowed before the delete and lands after the last of

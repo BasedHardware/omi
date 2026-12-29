@@ -87,21 +87,9 @@ armed watchdog, normal sentence anchoring applies; POST pacing is unchanged. Emp
 the deadline and exact fallback replay. Rollback: set first-post seconds to `15`
 and first-text cut to `false`; neither setting changes the cost gate.
 
-`PARAKEET_WINDOW_DEADLINE_CUT_ENABLED` defaults to `false` in code and
-both listen manifests. Qualification must explicitly enable it in the target
-listen cohort. While enabled, a successful nonempty POST can release its held
-tail through the existing timestamp-preserving cut only when the remaining
-first-text/progress deadline is at most
-`PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS` (default `1.2`, approximately
-the observed POST p95; invalid/nonpositive values use the default). A normal
-progress POST after six seconds of capture retains sentence anchoring. Neither a
-full audio pace nor the next pacing wait increases the allowance.
-
 Emitted text advances the existing capture anchor and cancels the applicable
 deadline. Empty answers and stalled in-flight POSTs retain the original deadline
-and replay/failover behavior. This opt-in mitigation only rescues a nonempty
-answer returning near expiry; it does not extend the deadline or guarantee
-survival for a held answer returned earlier. Forced releases remain included in
+and replay/failover behavior. Forced releases remain included in
 `omi_stt_window_forced_cuts_total`.
 
 ## Pressure sampler recovery
@@ -127,6 +115,13 @@ published audio. The raw archive and PCM relay continue through the pause.
 Foreground demand starts a fresh live provider connection and capture epoch.
 See the [Stage 1 rollout](changes/2026-12-08-background-vendor-stt.md) and
 [exposure and custody checks](changes/2026-12-17-listen-stt-idle-and-custody.md).
+
+## Display-only stream for an open live page
+
+A batch-only phone session opens a display-only stream while its live page is on screen (`instant_live_text`). Closing
+it while the receive loop waits for it to reopen does not end the recording. For an account whose deletion is being
+enforced no such stream opens, and an open one closes within about a second; what was already queued can still go out
+until then. See [the note](changes/2026-12-26-display-stream-close.md).
 
 ## Demand-driven live provider lane
 
@@ -441,6 +436,11 @@ no-ops, so the first prompt cannot be emitted before the client is able to
 consume it. Subsequent answers or `{"type":"skip_question"}` advance the same
 server-owned question index.
 
+An account that has finished onboarding gets the questions only to re-record a
+profile it has stored. Apps before 1.0.552 do not send `speech_profile_redo`, so
+the stored profile alone admits them once the onboarding gate has refused.
+Reason and limits: [server fixes note](changes/2026-12-26-server-fixes.md).
+
 ### Custom STT without raw audio
 
 With `custom_stt=enabled` the app's composite socket forwards the custom
@@ -490,6 +490,10 @@ dropped. Capture initialization, observation, and persistence errors are
 isolated from the listen path.
 
 ### Terminal STT provider failure
+
+A burst after an outage that is longer than the live tail does not end the session: the tail drops its oldest waiting audio and
+the archive keeps all of it ([change note](changes/2026-12-25-outage-burst-tail.md)). An unread balance at connect does not count
+as used-up minutes ([change note](changes/2026-12-26-server-fixes.md)).
 
 Provider initialization failure, a latched dead provider socket, or an audio
 send failure is terminal for the current client WebSocket. The backend first
@@ -583,15 +587,21 @@ no durable job, not discarded/deleted/deferred, untouched for an hour (`update_t
 refusal leaves the row as it was and logs `close=<outcome>`. The closed row has no generated summary, memories or action items.
 
 The CURRENT session's legacy live persist loop (`TranscriptProcessor.process_loop`: flag-off, resumed, custom-STT and multi-channel drains)
-classifies each Firestore write failure (`_handle_oversized_legacy_persist`, `is_permanent_firestore_write_rejection`):
+takes one batch from the buffers and keeps it apart (`unsaved_segments`) until the store confirms it, also when the conversation cannot be
+read or its row is missing. It classifies each Firestore write failure (`is_permanent_firestore_write_rejection`):
 
-- **Transient** rejections keep the whole-batch retry and the generic `Live transcript persist failed; retained ...` error.
-- **Permanent** rejections (the document-size 400, `FAILED_PRECONDITION` or `PERMISSION_DENIED`) shrink the retried batch: above
-  `LEGACY_PERSIST_SHRINK_FLOOR` (4) segments the newest tail is dropped each attempt; at or below it the batch is kept whole.
-  `omi_fallback_total{component="other",from_mode="live_transcript_persist",reason="document_size_limit"}` counts each rejection.
-- The mid-session rollover (`create_new_in_progress_conversation(rollover=True)`) is probed at most once per 60 seconds when the batch is at
-  or below the floor, or when a full-cap backlog has survived a hundred rejections (`LEGACY_PERSIST_STALL_REJECTS`). The probe keeps the
-  speech queued so it lands on the fresh generation; a failed probe is absorbed, never fatal.
+- **Transient** rejections retry it and log the generic `Live transcript persist failed; retained ...` error.
+- **Permanent** rejections (a full row or field, `FAILED_PRECONDITION` or `PERMISSION_DENIED`) leave the row for a fresh one
+  (`rollover_unwritable_conversation`) on the first refusal, then at most once per 60 seconds; the batch lands there. The recording's live
+  pointer moves with it, the displaced row is finalized, and a failed rollover is absorbed, never fatal.
+  `omi_fallback_total{component="other",from_mode="live_transcript_persist",reason="document_size_limit"}` counts each size rejection.
+- `firestore_size_limit` in `config/firestore_size_limit.py` owns every Firestore size wording (document, property, entity, request). Add new ones there.
+- The segment buffer holds 1000 lines. When it fills while a batch is unsaved, the batch stays whole and the buffer gives up its oldest
+  line. Lines given up, or still unsaved when the session ends, are logged with a count.
+- **Usage** is owed in fixed intervals (`usage_intervals.py`): numbers, hour and key are set before the first write, so a repeated write
+  counts once. A failed one is tried again on the next flush, and for about a minute after close. When the balance cannot be read, a known one
+  is counted down locally; an unknown one is not used up. Failed allowance reads back off with jitter from one minute to the normal
+  refresh time; a plan change or purchase is read at once.
 - In pusher, when the account-deletion write fence (`DestructiveOperationInProgress`) refuses a private-cloud batch upload, the session
   latches on the first refusal: the backlog and later chunks drop, one
   `Private cloud sync stopped: account writes are fenced by a destructive operation` warning is logged,

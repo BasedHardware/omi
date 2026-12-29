@@ -234,7 +234,18 @@ class AnnouncementContent {
   final String? imageUrl;
   final AnnouncementCTA? cta;
 
-  AnnouncementContent({required this.title, required this.body, this.imageUrl, this.cta});
+  /// The day a notice speaks of, and its number of days (`free-history-notice-v1`).
+  final DateTime? startsOn;
+  final int? days;
+
+  AnnouncementContent({
+    required this.title,
+    required this.body,
+    this.imageUrl,
+    this.cta,
+    this.startsOn,
+    this.days,
+  });
 
   factory AnnouncementContent.fromJson(Map<String, dynamic> json) {
     return AnnouncementContent(
@@ -242,6 +253,8 @@ class AnnouncementContent {
       body: json['body'] as String,
       imageUrl: json['image_url'] as String?,
       cta: json['cta'] == null ? null : AnnouncementCTA.fromJson(json['cta'] as Map<String, dynamic>),
+      startsOn: json['starts_on'] is String ? DateTime.tryParse(json['starts_on'] as String) : null,
+      days: json['days'] is int ? json['days'] as int : null,
     );
   }
 

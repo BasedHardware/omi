@@ -371,7 +371,7 @@ def recovery_lane(monkeypatch):
         state.calls.append(('write', uid))
         state.current = Subscription.model_validate(payload)
 
-    def retrieve_invoice(invoice_id):
+    def retrieve_invoice(invoice_id, **options):
         state.calls.append(('invoice', invoice_id))
         if state.invoice_error:
             raise state.invoice_error
@@ -432,6 +432,40 @@ def recovery_lane(monkeypatch):
     return state
 
 
+@pytest.mark.parametrize(
+    'outcome',
+    [
+        'accepted',
+        'deferred',
+        'deleting',
+        'duplicate',
+        'undelivered',
+        'ineligible',
+        'not_owner',
+        'unavailable',
+        'unknown_zone',
+    ],
+)
+def test_monthly_authentication_reserves_or_preserves_decline(recovery_lane, monkeypatch, outcome):
+    recovery_lane.invoice['payment_intent'] = {'status': 'requires_action'}
+    routed = []
+
+    async def recover(invoice_id, explicit, guard):
+        routed.append((invoice_id, explicit, guard))
+        return outcome
+
+    monkeypatch.setattr(payment.payment_action_recovery, 'handle', recover)
+    tasks = BackgroundTasks()
+    asyncio.run(payment._handle_stripe_event(_recovery_event(), tasks))
+    asyncio.run(tasks())
+    assert routed == [('in-recovery', False, payment._deletion_webhook_blocks_entitlement)]
+    if outcome in ('unavailable', 'unknown_zone'):
+        assert recovery_lane.claims == {('user-fixture', 'in-recovery')}
+        assert [row['title'] for row in recovery_lane.notifications] == ['Payment declined']
+    else:
+        assert not recovery_lane.claims and not recovery_lane.notifications
+
+
 def test_payment_recovery_push_defaults_on_and_is_scheduled_after_persistence(recovery_lane):
     async def run():
         tasks = BackgroundTasks()
@@ -455,6 +489,21 @@ def test_payment_recovery_push_defaults_on_and_is_scheduled_after_persistence(re
         ]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('schedule, pushes', [('sched-fixture', 1), (None, 0)])
+def test_declined_scheduled_switch_sends_the_renewal_push(recovery_lane, schedule, pushes):
+    recovery_lane.invoice['billing_reason'] = 'subscription_update'
+    event = _recovery_event()
+    event['data']['object']['schedule'] = schedule
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(event, tasks)
+        await tasks()
+
+    asyncio.run(run())
+    assert [push['title'] for push in recovery_lane.notifications] == ['Payment declined'] * pushes
 
 
 def test_payment_recovery_push_off_preserves_persistence_without_invoice_retrieval(recovery_lane, monkeypatch):
@@ -546,7 +595,8 @@ def test_payment_recovery_claim_uses_atomic_bounded_redis_marker(monkeypatch):
     assert payment.claim_payment_recovery_notification('user-fixture', 'in-recovery') is False
     assert len(client.set.call_args_list) == 2
     for invocation in client.set.call_args_list:
-        assert invocation.args == ('users:user-fixture:payment_recovery_notification:in-recovery', '1')
+        key, _token = invocation.args
+        assert key == 'users:user-fixture:payment_recovery_notification:in-recovery'
         assert invocation.kwargs == {
             'nx': True,
             'ex': redis_db.PAYMENT_RECOVERY_NOTIFICATION_TTL_SECONDS,
@@ -783,6 +833,7 @@ def test_trial_decline_stamps_grace_even_with_both_pushes_off(trial_lane, monkey
 
 
 def test_trial_decline_dry_run_claims_and_sends_nothing(trial_lane, monkeypatch, caplog):
+    trial_lane.invoice['payment_intent'] = {'status': 'requires_action'}
     monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'dry_run')
 
     async def run():

@@ -52,6 +52,10 @@ type UploadDetails struct {
 	Finish       *Finish
 	// Keys lists the complete upload, including single-request native records.
 	Keys []IdempotencyKey
+	// Covered lists keys of Keys that name chunks Go already holds: the edge
+	// removed samples it proved identical to them (SCA-10803). The upload's
+	// receipt follows those chunks; no audio for them is sent or staged again.
+	Covered []IdempotencyKey
 	// AcceptBy, when set, is the last instant the admission may commit
 	// (SCA-9064): the store re-reads its clock inside the transaction, after
 	// every write and just before commit, and rolls back with ErrExpired after it.
@@ -87,7 +91,7 @@ type PlanObservation struct {
 // no record evidence, so a later request cannot supply it on their behalf.
 func (d UploadDetails) ValidManifest() bool {
 	if d.ContentID == "" {
-		return true
+		return len(d.Covered) == 0
 	}
 	kind, _ := d.Kind.Normalize()
 	return kind == ExternalUpload && len(d.RecordRanges) == 0 && d.Finish == nil
@@ -135,7 +139,12 @@ func (s Intake) admit(ctx context.Context, uid string, input []Audio, details Up
 	if !details.ValidManifest() {
 		return UploadReceipt{}, ErrIngestManifest
 	}
-	chunks, keys, err := prepareUpload(uid, input, details.Keys)
+	// An upload that repeats only audio Go holds sends no chunk of its own.
+	var chunks []Chunk
+	keys, err := details.Keys, error(nil)
+	if len(input) > 0 || len(details.Covered) == 0 {
+		chunks, keys, err = prepareUpload(uid, input, details.Keys)
+	}
 	if err != nil {
 		return UploadReceipt{}, err
 	}
@@ -254,7 +263,7 @@ func (s Intake) restage(ctx context.Context, a queue.Admitting, chunk *Chunk, of
 		return err
 	}
 	if replace {
-		if offered.Object, err = s.Objects.Restage(ctx, a, chunk.Key, chunk.Object, audio); err == nil {
+		if offered.Object, offered.HeldCopy, err = s.Objects.Restage(ctx, a, chunk.Key, chunk.Object, audio); err == nil {
 			err = store.Replaced(ctx, a, chunk.Key, chunk.Object, offered.Object)
 		}
 	} else {

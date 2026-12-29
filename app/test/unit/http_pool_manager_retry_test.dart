@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/action_items.dart' as action_items_api;
 import 'package:omi/backend/http/api/knowledge_graph_api.dart';
+import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
@@ -62,6 +63,22 @@ void main() {
       expect(response, isNull);
       expect(attempts, 1);
     });
+
+    for (final lost in [true, false]) {
+      test('a voice sample delete is sent once when ${lost ? 'the answer is lost' : 'the backend returns 504'}',
+          () async {
+        final requests = <String>[];
+        server.listen((request) async {
+          requests.add('${request.method} ${request.uri}');
+          if (lost) return (await request.response.detachSocket(writeHeaders: false)).destroy();
+          request.response.statusCode = HttpStatus.gatewayTimeout;
+          await request.response.close();
+        });
+
+        expect(await deletePersonSpeechSample('p1', 0, 'a b.wav'), isFalse);
+        expect(requests, ['DELETE /v1/users/people/p1/speech-samples/0?sample_id=a+b.wav']);
+      });
+    }
 
     test('getKnowledgeGraph makes one request when the backend returns 504', () async {
       var attempts = 0;

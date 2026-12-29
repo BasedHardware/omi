@@ -22,6 +22,9 @@ class _Sub(dict):
     id = property(lambda self: self['id'])
 
 
+CANCEL = {'cancel_at_period_end': True, 'proration_behavior': 'none'}
+
+
 @pytest.fixture
 def stripe_mock(monkeypatch):
     state = SimpleNamespace(
@@ -33,6 +36,7 @@ def stripe_mock(monkeypatch):
         queries=[],
         scheduled=set(),
         unconfirmed=set(),
+        fixed_end={},
     )
 
     def search(query, limit=None):
@@ -54,6 +58,7 @@ def stripe_mock(monkeypatch):
             'status': state.recorded_status.get(sub_id, 'active'),
             'metadata': {'uid': 'user-1', 'app_id': 'app-1'},
             'cancel_at_period_end': sub_id in state.scheduled,
+            'cancel_at': state.fixed_end.get(sub_id),
             'current_period_end': 1800000000 if sub_id == 'sub_1' else 1900000000,
         }
 
@@ -94,7 +99,7 @@ def test_every_live_subscription_for_the_app_is_cancelled(stripe_mock):
     result = payment.cancel_app_subscription('app-1', uid='user-1')
 
     assert [sid for sid, _ in stripe_mock.modified] == ['sub_1', 'sub_2', 'sub_3']
-    assert all(kw == {'cancel_at_period_end': True} for _, kw in stripe_mock.modified)
+    assert all(kw == CANCEL for _, kw in stripe_mock.modified)
     assert (
         "metadata['uid']:'user-1'" in stripe_mock.queries[0] and "metadata['app_id']:'app-1'" in stripe_mock.queries[0]
     )
@@ -138,13 +143,23 @@ def test_single_subscription_user_behaves_as_before(stripe_mock):
 
     result = payment.cancel_app_subscription('app-1', uid='user-1')
 
-    assert stripe_mock.modified == [('sub_1', {'cancel_at_period_end': True})]
+    assert stripe_mock.modified == [('sub_1', CANCEL)]
     assert result == {
         'status': 'success',
         'message': 'Subscription scheduled for cancellation at the end of the current billing period',
         'cancel_at_period_end': True,
         'current_period_end': 1800000000,
     }
+
+
+def test_app_subscription_that_already_ends_earlier_keeps_its_end(stripe_mock):
+    stripe_mock.primary = {'id': 'sub_1', 'status': 'active'}
+    stripe_mock.fixed_end = {'sub_1': 1800000000}
+
+    result = payment.cancel_app_subscription('app-1', uid='user-1')
+
+    assert stripe_mock.modified == []
+    assert result['cancel_at_period_end'] is True and result['current_period_end'] == 1800000000
 
 
 def test_no_live_subscription_is_404(stripe_mock):

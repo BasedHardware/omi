@@ -197,6 +197,14 @@ func (s *Store) claimWith(ctx context.Context, query string, route session.Route
 	return out, rows.Err()
 }
 
+// A grant can wait behind a writer until after the lease expires.
+// Lock the matching reservation before comparing its deadline to the database clock.
+const unexpiredLease = `(
+    SELECT lease_until FROM session_chunks
+    WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved'
+    FOR NO KEY UPDATE
+) > clock_timestamp()`
+
 // Heartbeat extends a current compute lease.
 func (s *Store) Heartbeat(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, lease time.Duration) (time.Time, error) {
 	if err := a.Err(); err != nil {
@@ -226,8 +234,10 @@ const activeComputeReservation = liveComputeReservation + `
           AND ((c.route<>'gpu' AND NOT ` + failedOnce + `) OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1 AND t.entitlement_check_at IS NULL))
           AND (NOT ` + failedOnce + ` OR (` + visibleSession + `))`
 
-const authorizeSQL = `UPDATE session_chunks c SET authorized_at=statement_timestamp()
-		FROM sessions s WHERE c.authorized_at IS NULL AND ` + activeComputeReservation
+const authorizeSQL = `UPDATE session_chunks c SET authorized_at=clock_timestamp()
+		FROM sessions s WHERE c.authorized_at IS NULL AND ` + unexpiredLease + ` AND ` + activeComputeReservation + `
+ AND (NOT ` + finalTry + ` OR ($4 AND EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1
+ AND NOT ` + keepNoAudio + ` AND ` + recoveryFences + ` AND ` + addsNothingNew + `)))`
 
 // Authorize is a one-shot grant. A repeated call, including a retry after an
 // ambiguous response, cannot return another grant.
@@ -235,19 +245,15 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	// Do not burn the one-shot grant on an unavailable Firestore read.
-	// Ordinary sessions retain the single-statement path.
-	tag, err := s.pool.Exec(ctx, authorizeSQL+" AND s.journal_generation IS NULL", a.Tenant(), key, token)
-	if err != nil || tag.RowsAffected() == 1 {
-		return tag.RowsAffected() == 1, err
+	var extra bool
+	err := s.pool.QueryRow(ctx, authorizeSQL+" AND s.journal_generation IS NULL RETURNING "+finalTry, a.Tenant(), key, token, s.SecondError).Scan(&extra)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
 	}
-	const probe = `SELECT s.journal_generation FROM session_chunks c,sessions s WHERE
-        c.authorized_at IS NULL AND s.journal_generation IS NOT NULL AND ` + activeComputeReservation
-	if open, checkErr := s.checkedGrant(ctx, a, probe, key, token); !open || checkErr != nil {
-		return false, checkErr
+	if err == nil && extra {
+		s.finalOutcome("granted", 1)
 	}
-	tag, err = s.pool.Exec(ctx, authorizeSQL+" AND s.journal_generation IS NOT NULL", a.Tenant(), key, token)
-	return tag.RowsAffected() == 1, err
+	return err == nil, err
 }
 
 const recheckGPUSQL = `SELECT s.journal_generation FROM session_chunks c, sessions s
@@ -259,38 +265,40 @@ func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.I
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	return s.checkedGrant(ctx, a, recheckGPUSQL, key, token)
-}
-
-func (s *Store) checkedGrant(ctx context.Context, a queue.Admitting, query string, key session.IdempotencyKey, token string) (bool, error) {
 	var generation *int64
-	err := s.pool.QueryRow(ctx, query, a.Tenant(), key, token).Scan(&generation)
+	err := s.pool.QueryRow(ctx, recheckGPUSQL, a.Tenant(), key, token).Scan(&generation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if err = s.JournalOpen(ctx, a, generation); err != nil {
-		return false, err
-	}
-	return true, nil
+	return generation == nil, nil
 }
 
 // Release can only reopen a reservation that never crossed the paid boundary.
 func (s *Store) Release(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration) (bool, error) {
+	return s.release(ctx, a, key, token, after, 0)
+}
+
+// Undeliver reopens a reservation that never reached a worker and gives its attempt back.
+func (s *Store) Undeliver(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration) (bool, error) {
+	return s.release(ctx, a, key, token, after, 1)
+}
+
+func (s *Store) release(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration, refund int) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET
 		state=CASE WHEN s.deleted_at IS NOT NULL THEN 'failed' ELSE 'pending' END,
-		reservation=NULL,reserved_at=NULL,lease_until=NULL,
+		reservation=NULL,reserved_at=NULL,lease_until=NULL,attempts=c.attempts-$5::int,
 		settled_at=CASE WHEN s.deleted_at IS NOT NULL THEN statement_timestamp() ELSE c.settled_at END,
 		ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
 		FROM sessions s
 		WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved' AND c.authorized_at IS NULL
 		  AND s.uid=c.uid AND s.session_id=c.session_id`,
-		a.Tenant(), key, token, after.Microseconds())
+		a.Tenant(), key, token, after.Microseconds(), refund)
 	return tag.RowsAffected() == 1, err
 }
 

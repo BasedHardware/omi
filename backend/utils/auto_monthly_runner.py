@@ -1,6 +1,9 @@
 """Runs the automatic move to monthly from Stripe's ``invoice.payment_failed`` event.
 
-``handle_payment_failed`` is called by the Stripe webhook after a failed automatic attempt.
+``follow_payment_failed`` is started by the Stripe webhook after a failed automatic attempt. Stripe
+sends that event before it dates its next attempt (``next_payment_attempt`` appears on the invoice about
+7 seconds after the charge), and neither the notice nor the move may run without that date, so an
+account in ``auto_monthly`` is asked again until the date is there. ``handle_payment_failed`` is one ask.
 Everything is decided again from Stripe's current objects, never from the event body:
 
 - no active ``yearly-decline-step-down`` rule: nothing is read and nothing happens;
@@ -27,6 +30,7 @@ import asyncio
 import logging
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional
 
@@ -57,9 +61,32 @@ _NOT_YET = frozenset(
         'retry_too_close',
     }
 )
+# The invoice has no next attempt yet: ask again.
+UNDATED = 'retry_not_dated_yet'
+# The invoice was tried again during the wait; that try has its own event.
+OVERTAKEN = 'overtaken'
+# Pauses between asks. Live, Dec 14-24 2026: the date came 1 to 13 seconds after the charge.
+RETRY_DATE_WAITS_SECONDS = (10, 20, 30)
 RECONCILE_INTERVAL_SECONDS = 300
 # How long the published rule state stands without a new pass of the backend's timer.
 RULE_STATE_TTL_SECONDS = 3600
+
+
+@dataclass
+class Wait:
+    """One failed automatic attempt while Stripe dates the next one: its number and the charge that failed.
+
+    The first undated ask takes the attempt (``seen_attempts``), so another event of the same count, such as
+    the customer's own failed try, never moves the account; ``attempt`` lets this wait alone go on.
+    """
+
+    attempt: Optional[int] = None
+    charge: Optional[str] = None
+    last_ask: bool = False
+
+    def overtaken(self, invoice: Mapping[str, Any]) -> bool:
+        return self.attempt is not None and (self.attempt, self.charge) != _latest_try(invoice)
+
 
 # The store holds an active rule for the test. No IO beyond the cached flag snapshot.
 rule_active = auto_monthly_rule.active
@@ -229,7 +256,23 @@ def _notice_matured(record: Mapping[str, str], now: int) -> bool:
     )
 
 
-def _move(uid: str, subscription_id: str, invoice_id: str, now: int) -> str:
+def _latest_try(invoice: Mapping[str, Any]) -> tuple[int, Optional[str]]:
+    """Stripe's count of its own attempts and the newest charge, which a customer's own try also changes."""
+    charge = (invoice.get('payment_intent') or {}).get('latest_charge')
+    return invoice.get('attempt_count') or 0, charge if isinstance(charge, str) else (charge or {}).get('id')
+
+
+def _take_attempt(uid: str, invoice: Mapping[str, Any], record: Mapping[str, str]) -> bool:
+    """Record this automatic attempt as seen. False when it was: Stripe counts only its own attempts, so a
+    count that did not grow is the customer's own try (or a repeated event), and the move never follows that."""
+    attempt, _ = _latest_try(invoice)
+    if attempt <= int(record.get('seen_attempts') or 0):
+        return False
+    store.note(uid, invoice['id'], seen_attempts=str(attempt))
+    return True
+
+
+def _move(uid: str, subscription_id: str, invoice_id: str, now: int, wait: Wait) -> str:
     # The safety stop reads up to 200 invoices from Stripe. It is about every account, not this one, so it
     # runs before the user's lock is taken: the lock is held only for this account's own reads and its charge.
     if _notice_matured(store.record(uid, invoice_id), now) and auto_monthly.safety_refusal(now):
@@ -243,13 +286,11 @@ def _move(uid: str, subscription_id: str, invoice_id: str, now: int) -> str:
         decision = _decide(uid, sub, invoice, now)
         if decision.arm != auto_monthly.AUTO_MONTHLY or decision.settings is None:
             return decision.reason if decision.arm is None else decision.arm
+        if wait.overtaken(invoice):
+            return OVERTAKEN
         record = store.record(uid, invoice_id)
-        # Stripe counts only its own automatic attempts. A count that did not grow means this failure
-        # was the customer's own try (or a repeated event): the move never follows that.
-        attempts = invoice.get('attempt_count') or 0
-        if attempts <= int(record.get('seen_attempts') or 0):
+        if wait.attempt is None and not _take_attempt(uid, invoice, record):
             return 'not_an_automatic_attempt'
-        store.note(uid, invoice_id, seen_attempts=str(attempts))
         early = auto_monthly.move_refusal(invoice, record, decision.settings, record.get('payment_method'), now=now)
         if early in _NOT_YET:
             return early  # an account without an accepted notice was counted when the notice failed
@@ -274,11 +315,58 @@ def _move(uid: str, subscription_id: str, invoice_id: str, now: int) -> str:
     return f'{outcome.status}:{outcome.reason}'
 
 
-def handle_payment_failed(event_invoice: Mapping[str, Any], now: Optional[int] = None) -> str:
-    """One failed automatic attempt on an invoice. Returns what was done, for the log and the tests.
+def _undated(invoice: Mapping[str, Any]) -> bool:
+    """Stripe still collects this invoice but has not said when it tries next.
 
-    Never raises: the webhook has already been answered, and each later failed attempt asks again.
+    After its last attempt Stripe closes collection instead, and a paused invoice has no date to wait for.
     """
+    return (
+        invoice.get('status') == 'open'
+        and invoice.get('auto_advance') is not False
+        and not invoice.get('next_payment_attempt')
+    )
+
+
+def _hold(uid: str, invoice: Mapping[str, Any], wait: Wait) -> Optional[str]:
+    """Why this ask must not decide yet, or None. The first undated ask takes the attempt for ``wait``."""
+    if wait.overtaken(invoice):
+        return OVERTAKEN
+    if wait.last_ask or not _undated(invoice):
+        return None
+    if wait.attempt is None:
+        record = store.record(uid, invoice['id'])
+        if record and not _take_attempt(uid, invoice, record):
+            return 'not_an_automatic_attempt'
+        wait.attempt, wait.charge = _latest_try(invoice)
+    return UNDATED
+
+
+async def follow_payment_failed(event_invoice: Mapping[str, Any]) -> str:
+    """Handle one failed automatic attempt, waiting for Stripe to date its next one.
+
+    No thread is held between asks. The last ask decides on whatever Stripe holds by then.
+    """
+    wait, outcome = Wait(), UNDATED
+    for seconds in (*RETRY_DATE_WAITS_SECONDS, None):
+        wait.last_ask = seconds is None
+        outcome = await run_blocking(stripe_executor, handle_payment_failed, event_invoice, wait=wait)
+        if seconds is None or outcome != UNDATED:
+            break
+        await asyncio.sleep(seconds)
+    logger.info('auto monthly failed attempt outcome=%s', outcome)
+    return outcome
+
+
+def handle_payment_failed(
+    event_invoice: Mapping[str, Any], now: Optional[int] = None, *, wait: Optional[Wait] = None
+) -> str:
+    """One ask about a failed automatic attempt. Returns what was done, for the log and the tests.
+
+    With ``wait``, an ``auto_monthly`` invoice whose next attempt Stripe has not dated yet returns
+    ``UNDATED`` before any notice or charge. Never raises: the webhook has already been answered, and each
+    later failed attempt asks again.
+    """
+    wait = wait or Wait(last_ask=True)
     now = int(now if now is not None else time.time())
     try:
         reconcile_interrupted(now)
@@ -303,9 +391,12 @@ def handle_payment_failed(event_invoice: Mapping[str, Any], now: Optional[int] =
         decision = _decide(uid, sub, invoice, now)
         if decision.arm != auto_monthly.AUTO_MONTHLY or decision.settings is None:
             return decision.reason if decision.arm is None else decision.arm
+        held = _hold(uid, invoice, wait)
+        if held:
+            return held
         if not store.record(uid, invoice_id):
             return _notice(uid, sub, invoice, decision.settings, now)
-        return _move(uid, subscription_id, invoice_id, now)
+        return _move(uid, subscription_id, invoice_id, now, wait)
     except Exception as error:  # noqa: BLE001 - nothing was charged unless move() recorded it
         logger.error('auto monthly handler failed error_type=%s', type(error).__name__)
         record_fallback(

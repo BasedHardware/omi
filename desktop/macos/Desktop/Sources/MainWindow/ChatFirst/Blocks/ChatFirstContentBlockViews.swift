@@ -536,12 +536,21 @@ struct GoalLinkView: View {
       defer { isOpening = false }
       // Validate through the root-owned canonical projection. The actual
       // destination remains a typed shell focus, never a display-string URL.
-      let detail = await goalsStore.loadDetail(goalID: goalID)
+      let load = await goalsStore.loadDetail(goalID: goalID)
       guard navigation.isCurrentGoalLinkResolution(resolutionGeneration) else { return }
-      guard detail != nil else {
+      switch load {
+      case .loaded:
+        break
+      case .gone:
         isUnavailable = true
         AnalyticsManager.shared.chatFirst(
           .richBlock(kind: .goalLink, outcome: .stalePlaceholder, action: .open)
+        )
+        return
+      case .failed:
+        ChatFirstConversationLinkPolicy.showRetryNotice("goal")
+        AnalyticsManager.shared.chatFirst(
+          .richBlock(kind: .goalLink, outcome: .rejected, action: .open)
         )
         return
       }
@@ -599,9 +608,11 @@ struct CaptureLinkView: View {
         )
         navigation.open(focus: .capture(id: conversationID, momentTs: moment))
       } catch {
-        isUnavailable = true
+        let isGone = ChatFirstConversationLinkPolicy.recordIsGone(error)
+        isUnavailable = isGone
+        if !isGone { ChatFirstConversationLinkPolicy.showRetryNotice("conversation") }
         AnalyticsManager.shared.chatFirst(
-          .richBlock(kind: .captureLink, outcome: .stalePlaceholder, action: .open)
+          .richBlock(kind: .captureLink, outcome: isGone ? .stalePlaceholder : .rejected, action: .open)
         )
       }
     }
@@ -776,9 +787,11 @@ struct ConversationLinkView: View {
           .richBlock(kind: .conversationLink, outcome: .acted, action: .open)
         )
       } catch {
-        isUnavailable = true
+        let isGone = ChatFirstConversationLinkPolicy.recordIsGone(error)
+        isUnavailable = isGone
+        if !isGone { ChatFirstConversationLinkPolicy.showRetryNotice("conversation") }
         AnalyticsManager.shared.chatFirst(
-          .richBlock(kind: .conversationLink, outcome: .stalePlaceholder, action: .open)
+          .richBlock(kind: .conversationLink, outcome: isGone ? .stalePlaceholder : .rejected, action: .open)
         )
       }
     }
@@ -790,6 +803,20 @@ struct ConversationLinkView: View {
 /// the same unavailable path as a failed request instead of opening a nearby
 /// paginated row.
 enum ChatFirstConversationLinkPolicy {
+  /// Whether a failed open proves the record is gone. The card then stays "no longer available" for
+  /// good, so a dropped connection or a server error must not count.
+  static func recordIsGone(_ error: Error) -> Bool {
+    if case APIError.httpError(let statusCode, _) = error { return statusCode == 404 || statusCode == 410 }
+    // A response for another record; see `validatedConversation`.
+    return (error as? URLError)?.code == .cannotParseResponse
+  }
+
+  @MainActor
+  static func showRetryNotice(_ entityName: String) {
+    OmiToastCenter.shared.notice(
+      "Couldn't open this \(entityName). Try again.", systemImage: "exclamationmark.triangle")
+  }
+
   static func validatedConversation(
     _ conversation: ServerConversation?,
     requestedID: String

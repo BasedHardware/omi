@@ -23,6 +23,7 @@ import {
   cacheKeys,
   getMemoryBackendScope,
   memoryCacheScopeKey,
+  cacheSession,
   type MemoryCacheScope,
 } from '@/lib/cache';
 import {
@@ -30,6 +31,7 @@ import {
   cacheMemories,
   invalidateCache as invalidateMemoryCache,
 } from '@/lib/indexeddb';
+import { withoutOwnerOnly } from '@/lib/ownerOnlyMemories';
 
 export interface UseMemoriesOptions {
   categories?: MemoryCategory[];
@@ -72,6 +74,8 @@ interface CacheEntry {
   nextCursor: string | null;
   hasMore: boolean;
   truncated: boolean;
+  // Owner-only rows may be missing here, so the list must be read again.
+  incomplete: boolean;
 }
 
 function getCacheKey(
@@ -94,10 +98,19 @@ function setToCache(
   nextCursor: string | null,
   hasMore: boolean,
   truncated: boolean,
+  incomplete = false,
 ): void {
+  const saved = withoutOwnerOnly(memories);
   setCache<CacheEntry>(
     key,
-    { memories, offset, nextCursor, hasMore, truncated },
+    {
+      memories: saved,
+      offset,
+      nextCursor,
+      hasMore,
+      truncated,
+      incomplete: incomplete || saved.length < memories.length,
+    },
     CACHE_TTL.MEDIUM,
   );
 }
@@ -113,15 +126,20 @@ function updateCacheMemories(
   key: string,
   updater: (memories: Memory[]) => Memory[],
 ): void {
-  updateCache<CacheEntry>(key, (entry) => ({
-    ...entry,
-    memories: updater(entry.memories),
-  }));
+  updateCache<CacheEntry>(key, (entry) => {
+    const updated = updater(entry.memories);
+    const saved = withoutOwnerOnly(updated);
+    return {
+      ...entry,
+      memories: saved,
+      incomplete: entry.incomplete || saved.length < updated.length,
+    };
+  });
 }
 
 function isCacheStale(key: string): boolean {
   const cached = getCache<CacheEntry>(key);
-  return cached ? cached.isStale : true;
+  return cached ? cached.isStale || cached.data.incomplete : true;
 }
 
 export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn {
@@ -177,7 +195,9 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
   const captureScopeGeneration = () => {
     const requestScopeKey = scopeKeyRef.current;
     const requestGeneration = scopeGenerationRef.current;
+    const isCurrentSession = cacheSession();
     return () =>
+      isCurrentSession() &&
       Boolean(requestScopeKey) &&
       scopeKeyRef.current === requestScopeKey &&
       scopeGenerationRef.current === requestGeneration;
@@ -225,6 +245,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
         offset: currentOffset,
         cursor: cursor || undefined,
         categories: categories.length > 0 ? categories : undefined,
+        includeOwnSensitive: true,
       });
     },
     [limit],
@@ -239,7 +260,9 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
     const requestScopeKey = scopeKey;
     const requestGeneration = scopeGenerationRef.current;
     const requestQuery = JSON.stringify(activeCategories);
+    const isCurrentSession = cacheSession();
     const isCurrentRequest = () =>
+      isCurrentSession() &&
       scopeKeyRef.current === requestScopeKey &&
       scopeGenerationRef.current === requestGeneration;
     // Fence by query as well as scope: a view/category change mid-request
@@ -301,6 +324,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
             null,
             indexedDBMemories.length >= limit,
             false,
+            true,
           );
           setLoading(false);
           // Continue to background refresh to get latest data
@@ -515,7 +539,15 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
         const updated = [...prev, ...newMemories];
         // Update cache with new memories
         const newOffset = offsetRef.current + page.memories.length;
-        setToCache(key, updated, newOffset, page.nextCursor, pageHasMore, page.truncated);
+        setToCache(
+          key,
+          updated,
+          newOffset,
+          page.nextCursor,
+          pageHasMore,
+          page.truncated,
+          getFromCache(key)?.incomplete,
+        );
         return updated;
       });
 
@@ -708,7 +740,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
       } catch (err) {
         suppressedIdsRef.current.delete(id);
         // A page that landed while the id was suppressed hid a row that still exists.
-        void refresh();
+        if (isCurrentRequest()) void refresh();
         setError(err instanceof Error ? err.message : 'Failed to delete memory');
         return false;
       }
@@ -739,7 +771,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
             await deleteMemoriesBatch(chunk);
           } catch (err) {
             chunk.forEach((id) => suppressedIdsRef.current.delete(id));
-            void refresh();
+            if (isCurrentRequest()) void refresh();
             throw err;
           }
           if (!isCurrentRequest()) return { success: false, deletedIds };

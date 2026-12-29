@@ -33,20 +33,7 @@ Future<FileStat?> _verifiedCopy(File file, Wal wal) async {
   }
 }
 
-/// Same switch for all SQLite mutation paths. The JSON store keeps its own
-/// deletion protocol. Never switch implementations partway through a pass.
 extension _WalCleanup on LocalWalSyncImpl {
-  static const killSwitchFlag = 'wal_worker_mutations_off';
-
-  bool get _workerCleanup {
-    if (!WalFileManager.sqliteIndexActive) return false;
-    try {
-      return !(_workerMutationsOff?.call() ?? AnalyticsManager().isBooleanFeatureEnabledCached(killSwitchFlag));
-    } catch (_) {
-      return true;
-    }
-  }
-
   /// Playback copies are never custody, so they age out (and rows whose file is gone are dropped)
   /// under every policy, including "Always" and the legacy sweep: a policy change never strands one.
   Future<int> _prunePlaybackCopies() async {
@@ -59,7 +46,7 @@ extension _WalCleanup on LocalWalSyncImpl {
     if (copies.isEmpty) return 0;
     final cutoff = _now().millisecondsSinceEpoch ~/ 1000 - LocalAudioRetention.defaultDays * Duration.secondsPerDay;
     final doomed = <Wal>[];
-    if (_workerCleanup && _playbackCopyPathOverride == null) {
+    if (_useSqliteWorker && _playbackCopyPathOverride == null) {
       final recent = copies.where((wal) => wal.timerStart + wal.seconds > cutoff).toList();
       final present = await _probeCopies(recent, generation, existenceOnly: true);
       if (!_isCurrent(generation)) return 0;
@@ -94,6 +81,15 @@ extension _WalCleanup on LocalWalSyncImpl {
   Future<Map<Wal, int>> _probeCopies(List<Wal> copies, int generation, {bool existenceOnly = false}) async {
     final sizes = HashMap<Wal, int>.identity();
     if (copies.isEmpty) return sizes;
+    if (!existenceOnly && (!_useSqliteWorker || _walFileLengthOverride != null)) {
+      for (var i = 0; i < copies.length && _isCurrent(generation); i++) {
+        if (i > 0 && i % 100 == 0) await Future<void>.delayed(Duration.zero);
+        final wal = copies[i];
+        final length = await (_walFileLengthOverride ?? _walFileLength)(wal);
+        if (length != null) sizes[wal] = length;
+      }
+      return sizes;
+    }
     final documents = (await getApplicationDocumentsDirectory()).path;
     String? cache;
     for (var start = 0; start < copies.length && _isCurrent(generation); start += 100) {
@@ -205,7 +201,7 @@ extension _WalCleanup on LocalWalSyncImpl {
               fileKey,
               wal.liveFileWriteId,
               authorized,
-              if (!purge && !wal.playbackCopy) wal.custodyDigest
+              if (!purge && !wal.playbackCopy) ...[wal.custodyDigest, DateTime.now().microsecondsSinceEpoch]
             ]);
             counts[fileKey] = refs;
           }

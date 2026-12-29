@@ -32,6 +32,16 @@ Daily outcomes are `healthy`, `audit_required`, `accounting_failure`, and
 `incomplete`. The reconcile workflow only reads billing and ledger logs; it
 does not turn on Firestore `DATA_READ` audit logging.
 
+The bill includes the entire App Engine `Cloud Firestore Read Ops%` family in
+requests, including named databases and regional variants. The daily JSON
+reports UTC hours with any project usage (`project_hours`) and with matching
+reads (`read_hours`). On this continuously active project, fewer than 24 project
+hours suggests `export_lag`. With full project coverage, `no_matching_reads`
+calls for checking the SKU, service and unit filters and per-service export
+timing. `partial_reads` means some read hours are missing. Hour coverage cannot
+prove all adjustments have arrived. Only `billing_status=ready` allows scoring.
+A failed request or malformed aggregate reports `query_failed`.
+
 The separate Prometheus counter is `omi_firestore_billed_reads_total`. Do not add
 `omi_firestore_document_reads_total`, `omi_firestore_query_operations_total`,
 `omi_firestore_documents_per_operation`, or
@@ -411,8 +421,7 @@ Production `firestore.Client(` construction is in `backend/database/_client.py`.
 There is no `firebase_admin.firestore.client(` and no product `AsyncClient(`.
 Operator and emulator scripts that call `firestore.Client(` without importing
 `database._client` are not covered. They are not the always-on fleet. Scripts
-that import a module which imports `_client` (for example
-`backend/scripts/enrich_historical_memory_graph.py`) are covered by the class
+that import a module which imports `_client` are covered by the class
 patch. Scripts that do not, including
 `backend/scripts/support/find_stripe_entitlement_mismatches.py` and
 `backend/scripts/scan_wake_word_variants.py`, are not.

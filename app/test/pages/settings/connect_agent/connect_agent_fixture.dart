@@ -3,19 +3,23 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 
+import 'package:omi/backend/http/api/integrations.dart';
+import 'package:omi/backend/http/api/mcp_api.dart';
 import 'package:omi/backend/schema/mcp_api_key.dart';
 import 'package:omi/backend/schema/connector_access.dart';
+import 'package:omi/backend/schema/lead_agent.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/services/agent_connect/zkr_share.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/app_channel.dart';
 
 const fakeAgentLink = 'https://zkr.scalingforever.com/a/AbCdEfGhIjKlMnOpQrStUv#v1.KEYKEYKEY.TOKENTOKEN';
 
-/// An in-memory backend for the Connect an Agent screens: grants, keys, and a zkr link that never
-/// leaves the process.
+/// An in-memory backend for the agent screens in Integrations: grants, keys, who has the pendant button,
+/// and a zkr link that never leaves the process.
 class FakeAgentBackend {
   FakeAgentBackend({
     this.chatGptConnected = false,
@@ -25,10 +29,11 @@ class FakeAgentBackend {
     Set<String> manualKeys = const {},
     this.failLoad = false,
     this.chatGptScopes,
-    this.channel = AppChannel.store,
-    this.leadKeyId,
+    this.leadAgentId,
+    Set<HostedAgent> readyHosted = const {},
     Map<String, Map<String, dynamic>> voiceInbox = const {},
-  }) : keys = {
+  })  : readyHosted = {...readyHosted},
+        keys = {
           for (final entry in keys.entries)
             'key-${entry.key}': McpApiKey.fromJson({
               'id': 'key-${entry.key}',
@@ -43,12 +48,31 @@ class FakeAgentBackend {
 
   bool chatGptConnected;
 
-  /// The build the screens run in; TestFlight ([AppChannel.beta]) shows the Lead Agent.
-  final AppChannel channel;
-  String? leadKeyId;
+  /// Who has the pendant button: a key's id or a hosted agent's. Null is Omi.
+  String? leadAgentId;
+
+  /// Hosted agents that take the button now.
+  final Set<HostedAgent> readyHosted;
   bool failLeadAgent = false;
-  int leadAgentReads = 0;
   final leadAgentWrites = <String?>[];
+
+  /// The hosted agents whose setup was asked for, and what the person pasted for Claude.
+  final setups = <String>[];
+  bool failSetup = false;
+
+  /// The page the setup message goes in, when it is not the agent's usual one.
+  String? setupUrl;
+
+  /// Opens the setup chat in the agent's own app.
+  String? setupAppUrl;
+  final claudePastes = <String>[];
+
+  /// Claude does not know the token that was pasted.
+  bool rejectClaudeRoutine = false;
+
+  /// Answers Send Test; each call is counted in [leadAgentTests].
+  Future<LeadAgentTestResult> Function() leadAgentTest = () async => const LeadAgentTestResult(ok: true);
+  int leadAgentTests = 0;
 
   /// A Claude custom connector, granted through Claude's metadata-document client id.
   bool claudeConnected;
@@ -56,6 +80,9 @@ class FakeAgentBackend {
   /// Muse signed in with the meta-muse client id.
   bool museConnected;
   bool failLoad;
+
+  /// How often the screens asked what is connected.
+  int loads = 0;
 
   /// Scopes on the ChatGPT grant; null leaves them off the record.
   List<String>? chatGptScopes;
@@ -70,8 +97,9 @@ class FakeAgentBackend {
   final revokedKeys = <String>[];
   final revokedGrants = <String>[];
 
-  /// The agent used [id] at [when], as the server records on its first authenticated call.
-  void useKey(String id, DateTime when) {
+  /// The agent used [id] at [when], as the server records on its first authenticated call. [voiceInbox] is
+  /// how it takes voice, once it has set that up.
+  void useKey(String id, DateTime when, {Map<String, dynamic>? voiceInbox}) {
     final key = keys[id]!;
     keys[id] = McpApiKey.fromJson({
       'id': key.id,
@@ -79,23 +107,74 @@ class FakeAgentBackend {
       'key_prefix': key.keyPrefix,
       'created_at': key.createdAt.toUtc().toIso8601String(),
       'last_used_at': when.toUtc().toIso8601String(),
+      if (voiceInbox != null) 'voice_inbox': voiceInbox,
     });
+    if (voiceInbox?['ready'] == true) _offerButton(id);
   }
+
+  /// ChatGPT subscribed to the button, or Claude's routine answered its first run.
+  void setUpHosted(HostedAgent agent) {
+    readyHosted.add(agent);
+    _offerButton(agent.id);
+  }
+
+  /// As on the server: an agent that is set up takes the button unless the person chose who has it.
+  void _offerButton(String id) {
+    if (leadAgentWrites.isEmpty) leadAgentId = id;
+  }
+
+  LeadAgentStatus get _leadAgent => LeadAgentStatus(
+        leadAgentKeyId: leadAgentId,
+        hostedAgents: [
+          for (final agent in HostedAgent.values)
+            HostedAgentStatus(
+              id: agent.id,
+              agent: agent.label,
+              name: agent.displayName,
+              ready: readyHosted.contains(agent),
+            ),
+        ],
+      );
 
   AgentConnectService service() => AgentConnectService(
         apiBase: 'https://api.omi.me/',
-        channel: () => channel,
         loadLeadAgent: () async {
-          leadAgentReads++;
           if (failLeadAgent) throw Exception('offline');
-          return leadKeyId;
+          return _leadAgent;
         },
-        saveLeadAgent: (keyId) async {
+        saveLeadAgent: (id) async {
           if (failLeadAgent) throw Exception('offline');
-          leadAgentWrites.add(keyId);
-          return leadKeyId = keyId;
+          leadAgentWrites.add(id);
+          leadAgentId = id;
+          return _leadAgent;
+        },
+        testLeadAgent: () {
+          leadAgentTests++;
+          return leadAgentTest();
+        },
+        buttonSetup: (agent) async {
+          if (failSetup) throw Exception('offline');
+          setups.add(agent);
+          final host = agent == 'claude' ? 'claude.ai' : 'chatgpt.com';
+          return ButtonAgentSetup(
+              message: 'message for $agent', url: setupUrl ?? 'https://$host/setup', appUrl: setupAppUrl);
+        },
+        connectClaudeRoutine: (pasted) async {
+          claudePastes.add(pasted);
+          if (!pasted.contains('sk-ant-oat01-')) throw const ButtonAgentException('routine_token_missing');
+          if (!pasted.contains('trig_')) throw const ButtonAgentException('routine_id_missing');
+          if (rejectClaudeRoutine) throw const ButtonAgentException('routine_rejected');
+          setUpHosted(HostedAgent.claude);
+          return _leadAgent;
+        },
+        disconnectButton: (label) async {
+          final agent = HostedAgent.values.firstWhere((agent) => agent.label == label);
+          readyHosted.remove(agent);
+          if (leadAgentId == agent.id) leadAgentId = null;
+          return _leadAgent;
         },
         loadGrants: () async {
+          loads++;
           if (failLoad) throw Exception('offline');
           return McpOauthGrants(grants: [
             if (chatGptConnected)
@@ -144,6 +223,7 @@ class FakeAgentBackend {
         deleteKey: (id) async {
           revokedKeys.add(id);
           keys.remove(id);
+          if (leadAgentId == id) leadAgentId = null;
         },
         share: (_) async {
           await holdShare?.future;
@@ -152,23 +232,33 @@ class FakeAgentBackend {
       );
 }
 
+/// The apps on a page where only agents matter: the calendar and Apple Health, neither connected.
+IntegrationProvider unconnectedApps() => IntegrationProvider(
+      fetchStatus: (key) async => IntegrationResponse(appKey: key, connected: false),
+      persistPref: (_, __) async {},
+    );
+
 Widget connectAgentHost(Widget home, {Brightness brightness = Brightness.dark}) {
   OmiColors.active = OmiColors.forBrightness(brightness);
-  return MaterialApp(
-    theme: buildOmiTheme(brightness: brightness),
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
-    home: home,
+  return ChangeNotifierProvider<IntegrationProvider>(
+    create: (_) => unconnectedApps(),
+    child: MaterialApp(
+      theme: buildOmiTheme(brightness: brightness),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: home,
+    ),
   );
 }
 
-/// Records what the screens put on the clipboard.
-List<String> captureClipboard(WidgetTester tester) {
+/// Records what the screens put on the clipboard. They paste [pasted], or what they last copied.
+List<String> captureClipboard(WidgetTester tester, {String? Function()? pasted}) {
   final copied = <String>[];
   OmiClipboard.debugSystemConfirmsCopy = false;
   addTearDown(() => OmiClipboard.debugSystemConfirmsCopy = null);
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
     if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+    if (call.method == 'Clipboard.getData') return {'text': pasted == null ? copied.lastOrNull : pasted()};
     return null;
   });
   addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
@@ -181,7 +271,7 @@ Future<void> settle(WidgetTester tester) async {
   }
 }
 
-/// A phone-width screen tall enough that every row of Connect an Agent is built and tappable.
+/// A phone-width screen tall enough that every row is built and tappable.
 void useTallViewport(WidgetTester tester) {
   tester.view.physicalSize = const Size(390, 1800);
   tester.view.devicePixelRatio = 1;
@@ -193,3 +283,34 @@ void usePhoneViewport(WidgetTester tester) {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
 }
+
+/// What the device-info plugin answers on an Android phone of version [sdk].
+Map<String, Object> androidDevice(int sdk) => {
+      'version': {
+        'codename': 'REL',
+        'incremental': '1',
+        'release': '$sdk',
+        'sdkInt': sdk,
+      },
+      for (final field in [
+        'board',
+        'bootloader',
+        'brand',
+        'device',
+        'display',
+        'fingerprint',
+        'hardware',
+        'host',
+        'id',
+        'manufacturer',
+        'model',
+        'product',
+        'tags',
+        'type',
+        'serialNumber',
+      ])
+        field: 'test',
+      'isPhysicalDevice': true,
+      'isLowRamDevice': false,
+      for (final size in ['freeDiskSize', 'totalDiskSize', 'physicalRamSize', 'availableRamSize']) size: 1,
+    };

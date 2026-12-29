@@ -704,7 +704,7 @@ class PostgresStore:
 
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Revoke a prepared/running recovery when privacy blocks; same fence recheck and revoke-only write as Firestore."""
-        from database.batch_pipeline_privacy import BatchPrivacyBlocked
+        from database.batch_pipeline_privacy import STRUCTURAL_REASONS, BatchPrivacyBlocked
         from database.batch_pipeline_projection_protocol import normalized_binding
 
         def cancel(tx: PostgresTransaction) -> bool:
@@ -722,7 +722,9 @@ class PostgresStore:
                     conversation_ids=ids,
                     expected_generation=binding.privacy_generation,
                 )
-            except BatchPrivacyBlocked:
+            except BatchPrivacyBlocked as error:
+                if error.reason in STRUCTURAL_REASONS:
+                    return False
                 cancelled = {**job, 'recovery_state': 'cancelled'}
                 tx.store.write_doc(tx.conn, 'jobs', segment_id, cancelled)
                 return True

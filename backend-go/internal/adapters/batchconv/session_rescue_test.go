@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
@@ -25,6 +26,7 @@ func TestRescuedWordsJoinOnlyAFinishedCard(t *testing.T) {
 		joins  bool
 	}{
 		"inside a finished card":    {claims: claim(90, 110), joins: true},
+		"without speaker turns":     {claims: claim(90, 110), joins: true},
 		"no card":                   {},
 		"beside the card":           {claims: claim(90, 101)},
 		"across the edge":           {claims: claim(90, 102)},
@@ -68,12 +70,23 @@ func TestRescuedWordsJoinOnlyAFinishedCard(t *testing.T) {
 			if !tc.joins {
 				return
 			}
+			if name == "without speaker turns" {
+				logical, err := decode(b.writer.Codec, testSessionOwner, b.fields(t, "live"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, line := range value[[]any](logical, transcriptField) {
+					row := asMap(line)
+					row["speaker_id_scope"] = rules.FallbackScope(value[string](row, "speaker_id_scope"))
+				}
+				b.set(t, "live", logical)
+			}
 			// Words already written stay when a later revision finds the card gone.
 			b.set(t, "card", map[string]any{"id": "card", "deleted": true})
 			b.row.Revision, b.row.FirstFlush = b.row.Revision+1, false
 			b.flush(t, first, late)
-			if text := b.text(t, "live"); !strings.Contains(text, "Late") {
-				t.Fatalf("a later write removed the words: %q", text)
+			if text := b.text(t, "live"); !strings.Contains(text, "Late") || ops["flush/rescue_left_out"] != 0 {
+				t.Fatalf("a later write left out the words: %q, %v", text, ops)
 			}
 		})
 	}

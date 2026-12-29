@@ -29,6 +29,7 @@ import pytest
 
 import database.auth as auth_db
 import database.conversations as conversations_db
+from database.conversation_effect_fence import AccountUnavailable
 from models.conversation_enums import ConversationSource
 from models.import_job import ImportJobStatus, ImportSourceType
 from utils.imports import transcript_files as tf
@@ -2543,6 +2544,19 @@ def test_failed_create_releases_the_byte_reservation(tmp_path, job, monkeypatch)
 
     release.assert_called_once_with(UID, 'byte', 'reservation')
     assert not job.store.docs
+
+
+def test_an_import_stops_without_a_notice_once_the_account_is_being_erased(tmp_path, job, monkeypatch):
+    save = MagicMock(side_effect=AccountUnavailable('erasing'))
+    release = MagicMock()
+    monkeypatch.setattr(tf.lifecycle_service, 'persist_imported_conversation', save)
+    monkeypatch.setattr(tf.import_quotas_db, 'release_import_quota', release)
+
+    upload = _run(tmp_path, 'export.zip', _zip({'a.srt': SRT, 'b.vtt': VTT}))
+
+    assert save.call_count == 1, 'the second file is not tried'
+    release.assert_called_once_with(UID, 'byte', 'reservation')
+    assert not job.notifications and not upload.exists()
 
 
 def test_duplicate_stays_skipped_when_releasing_its_byte_reservation_fails(tmp_path, job, monkeypatch):
