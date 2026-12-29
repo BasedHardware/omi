@@ -282,6 +282,7 @@ from utils.batch_pipeline.live_upload import (
     RecordUploadRoute,
     has_conversation_wait_hint,
     memoized_record_wait,
+    pace_legacy_conflict,
     record_wait_expired,
     registered_record_response,
 )
@@ -1304,7 +1305,7 @@ async def sync_local_files_v2(
     )
     if refusal is not None:
         record_wal_metrics.observe_phone_clock(measurement_clock)
-        return refusal
+        return pace_legacy_conflict(refusal, x_app_platform, x_app_build)
 
     # Create job_id early so we have it for the directory
     job_id = str(_uuid.uuid4())
@@ -1878,7 +1879,7 @@ async def sync_local_files_v2(
                     conversation_id,
                     audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                 )
-            return track_archive_answer(record_response)
+            return pace_legacy_conflict(track_archive_answer(record_response), x_app_platform, x_app_build)
 
         if intake_evidence.detached_record:
             # Keep the old target as a deletion fence only. The normal content
@@ -2045,7 +2046,7 @@ async def sync_local_files_v2(
                         conversation_id,
                         audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                     )
-                return track_archive_answer(batch_response)
+                return pace_legacy_conflict(track_archive_answer(batch_response), x_app_platform, x_app_build)
             if session_pin is not None:
                 raise sync_finalization_retrying()
             sequencer_registration_started = False
