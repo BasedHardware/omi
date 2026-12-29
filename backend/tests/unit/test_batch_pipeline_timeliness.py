@@ -28,9 +28,9 @@ class _Count:
 
 
 class _Doc:
-    def __init__(self, data):
+    def __init__(self, data, fields=None):
         self.id = data['id']
-        self._data = data
+        self._data = data if fields is None else {key: data[key] for key in fields if key in data}
 
     def to_dict(self):
         return dict(self._data)
@@ -42,22 +42,26 @@ class _Ref:
 
 
 class _Query:
-    """The slice of the Firestore query API the sample uses: where, order_by, limit, stream, count, document."""
+    """The slice of the Firestore query API the sample uses: where, select, order_by, limit, stream, count, document."""
 
-    def __init__(self, rows, filters=(), order=None, limit=None, after=None):
+    def __init__(self, rows, filters=(), order=None, limit=None, after=None, fields=None):
+        self.fields = fields
         self.rows, self.filters, self.order, self._limit, self.after = rows, filters, order, limit, after
 
     def where(self, field, op, value):
-        return _Query(self.rows, self.filters + ((field, op, value),), self.order, self._limit, self.after)
+        return _Query(self.rows, self.filters + ((field, op, value),), self.order, self._limit, self.after, self.fields)
+
+    def select(self, fields):
+        return _Query(self.rows, self.filters, self.order, self._limit, self.after, fields)
 
     def order_by(self, field):
-        return _Query(self.rows, self.filters, field, self._limit, self.after)
+        return _Query(self.rows, self.filters, field, self._limit, self.after, self.fields)
 
     def limit(self, n):
-        return _Query(self.rows, self.filters, self.order, n, self.after)
+        return _Query(self.rows, self.filters, self.order, n, self.after, self.fields)
 
     def start_after(self, doc):
-        return _Query(self.rows, self.filters, self.order, self._limit, doc.id)
+        return _Query(self.rows, self.filters, self.order, self._limit, doc.id, self.fields)
 
     def document(self, doc_id):
         return _Ref(self.rows, doc_id)
@@ -66,6 +70,8 @@ class _Query:
         ops = {
             '==': lambda a, b: a == b,
             'in': lambda a, b: a in b,
+            '>': lambda a, b: a is not None and a > b,
+            '<=': lambda a, b: a is not None and a <= b,
             '>=': lambda a, b: a is not None and a >= b,
             '<': lambda a, b: a is not None and a < b,
         }
@@ -87,8 +93,8 @@ class _Query:
             rows = rows[offset:]
         return rows[: self._limit] if self._limit is not None else rows
 
-    def stream(self):
-        return [_Doc(r) for r in self._selected()]
+    def stream(self, *, timeout=None, retry=None):
+        return [_Doc(r, self.fields) for r in self._selected()]
 
     def count(self):
         return Mock(get=lambda: [[_Count(len(self._selected()))]])
@@ -335,6 +341,25 @@ def test_gauges_counter_and_cadence(monkeypatch):
     assert store.timeliness.call_count == 1
     metrics.refresh_timeliness(store, NOW + 301)
     assert store.timeliness.call_count == 2
+
+
+def test_deferred_replay_gauges_count_only_held_jobs_in_the_window(monkeypatch):
+    monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
+    registry = CollectorRegistry()
+    metrics = QueueMetrics(registry, timeliness_leader=Mock())
+    job = {'state': 'allowance_held', 'enqueued_at': NOW, 'capture_at': NOW - 300, 'local_replay_refused_at': NOW}
+    client = _Client(
+        jobs=[
+            job,
+            {**job, 'state': 'ready'},
+            {**job, 'local_replay_refused_at': NOW - 86400},
+            {**job, 'local_replay_refused_at': NOW + 61},
+        ]
+    )
+    metrics.refresh_timeliness(Mock(client=client, namespace='ns'), NOW)
+    assert registry.get_sample_value('omi_batch_timeliness_held_replay_units') == 1
+    assert registry.get_sample_value('omi_batch_timeliness_held_replay_oldest_age_seconds') == 300
+    assert registry.get_sample_value('omi_batch_timeliness_held_replay_observed_at_seconds') == NOW
 
 
 def test_failed_sample_keeps_values_and_freshness(monkeypatch):

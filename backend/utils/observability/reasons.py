@@ -504,6 +504,14 @@ class HeldRecoverySkipOutcome(StrEnum):
     NOT_PAID = 'not_paid'
 
 
+class HeldReplayRefusalReason(StrEnum):
+    UNKNOWN = 'unknown'
+    CLAIM = 'claim'
+    CUT = 'cut'
+    TRANSFERRED = 'transferred'
+    ERASURE = 'erasure'
+
+
 class HeldLiveGapOutcome(StrEnum):
     """Whether the live lane that owns a refused held file already stored the same minutes."""
 
