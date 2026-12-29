@@ -75,9 +75,11 @@ class _ListenInterval {
         !_clearOf(from, (epoch, first))) {
       return false;
     }
-    final last = (epoch, first + wal.totalFrames), end = this.end;
+    final last = (epoch, first + wal.totalFrames), end = this.end, cut = this.cut;
     if (end != null && !_clearOf(last, end)) return false;
-    if (next == null) return true;
+    // Listen usually names the next card only after it closed this one. Until then the file that reaches
+    // the phone's cut may already hold the start of that card.
+    if (next == null) return cut != null && _clearOf(last, cut);
     // Named across a reconnect, the next card may have started any time before its event.
     final until = identical(next.previous, this) ? next._from : null;
     return until != null && _clearOf(last, until);

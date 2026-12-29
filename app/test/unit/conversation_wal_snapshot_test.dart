@@ -138,6 +138,16 @@ void main() {
     scheduler.clock.advanceTo(scheduler.clock.now().add(const Duration(seconds: 1)));
   }
 
+  /// Cuts the card two seconds after its last file. Those two seconds are its edge while Listen has not named
+  /// the next card; their file is removed so that a card keeps one file.
+  Future<ConversationWalSnapshot> cutPastEdge({String? recording = 'recording-1'}) async {
+    await seal();
+    filler();
+    final snapshot = await cut(recording: recording);
+    await sync.deleteWal(sync.testWals.last);
+    return snapshot;
+  }
+
   /// The first card. [split]: Listen names the second card's pair before the first card closes, as the server does.
   Future<void> firstWindow({bool split = false, bool Function()? current}) async {
     listen('recording-1', 'first');
@@ -244,7 +254,7 @@ void main() {
     tick();
     sync.setActiveRecordingSessionId(next);
     capture(3, 4);
-    await sync.stampConversationSnapshot(await cut(recording: next), 'second');
+    await sync.stampConversationSnapshot(await cutPastEdge(recording: next), 'second');
   }
 
   /// A deletion the server confirmed. It leaves the cache and takes its marker with it.
@@ -348,7 +358,7 @@ void main() {
       await firstWindow(split: named);
       tick();
       capture(3, 4);
-      final snapshot = await cut();
+      final snapshot = await cutPastEdge();
       await SharedPreferencesUtil().recordConfirmedConversationDelete('second');
       await SharedPreferencesUtil().evictCachedConversation('second');
       await sync.stampConversationSnapshot(snapshot, 'second');
@@ -444,7 +454,7 @@ void main() {
     capture(3, 2);
     listen('second-session', 'second');
     capture(5, 2);
-    final snapshot = await cut();
+    final snapshot = await cutPastEdge();
     final second = sync.testWals.last;
     final audio = File((await Wal.getFilePath(second.filePath))!);
     final bytes = await audio.readAsBytes();
@@ -477,7 +487,7 @@ void main() {
 
   test('switching accounts between the Listen event and the queued stamp cannot persist the pair', () async {
     await splitCapture();
-    final snapshot = await cut();
+    final snapshot = await cutPastEdge();
     final barrier = Completer<void>();
     final queued = sync.testQueueWalIo(barrier.future);
     final pending = sync.stampConversationSnapshot(snapshot, 'second');
@@ -499,7 +509,7 @@ void main() {
     await sync.deleteWal(old);
     expect(await File(path).exists(), isFalse);
     capture(3, 4);
-    await sync.stampConversationSnapshot(await cut(), 'second');
+    await sync.stampConversationSnapshot(await cutPastEdge(), 'second');
     final restored = (await WalFileManager.loadWals()).single;
     expect(restored.filePath, isNot(old.filePath));
     expect((restored.uploadSessionId, restored.conversationId), ('second-session', 'second'));
@@ -528,7 +538,7 @@ void main() {
         if (!split) sync.setActiveRecordingSessionId(source);
         listen('second-session', 'second', captureId: source);
         capture(3, 4);
-        await sync.stampConversationSnapshot(await cut(recording: source), 'second');
+        await sync.stampConversationSnapshot(await cutPastEdge(recording: source), 'second');
         final files = sync.testWals.toList();
         expect(files, hasLength(2));
         expect(files.every((w) => w.jobId == null && w.status == WalStatus.miss), isTrue);
@@ -731,7 +741,7 @@ void main() {
       filler();
       await seal();
       capture(7, 4);
-      await sync.stampConversationSnapshot(await cut(), 'second');
+      await sync.stampConversationSnapshot(await cutPastEdge(), 'second');
       // The stored high-water mark places the event, so the two seconds after it are the edge of the card.
       expect(pairs(), [s1c1, s1c2, s1c2, s2c2]);
       await sync.deleteWal(sync.testWals[2]);
@@ -787,7 +797,7 @@ void main() {
     await firstWindow(split: true);
     tick();
     capture(3, 3);
-    await sync.stampConversationSnapshot(await cut(), 'second');
+    await sync.stampConversationSnapshot(await cutPastEdge(), 'second');
     expect([for (final w in sync.testWals) (w.uploadSessionId, w.conversationId)], [s1c1, s2c2]);
     expect(sync.testWals.every(isAutoUploadEligible), isTrue);
   });
@@ -801,14 +811,14 @@ void main() {
     capture(7, 4);
     listen('second-session', 'second');
     capture(11, 4);
-    await sync.stampConversationSnapshot(await cut(), 'second');
+    await sync.stampConversationSnapshot(await cutPastEdge(), 'second');
     expect((sync.testWals.last.uploadSessionId, sync.testWals.last.conversationId), s2c2);
   });
 
   for (final removed in ['file', 'first card', 'second card', 'both cards', 'recording', 'account']) {
     test('removed before upload, never sent after the cache is evicted and the app restarts: $removed', () async {
       await splitCapture();
-      await sync.stampConversationSnapshot(await cut(), 'second');
+      await sync.stampConversationSnapshot(await cutPastEdge(), 'second');
       final rows = sync.testWals.toList();
       expect([for (final w in rows) (w.uploadSessionId, w.conversationId)], [s1c1, s2c2]);
       switch (removed) {
@@ -842,9 +852,9 @@ void main() {
   // closes and when Listen names the next one (null: never), in tenths of a second. [expected] counts
   // the files of the first card, those sent with their own later pair, and those left on the old path.
   for (final (name, cards, expected) in [
-    ('event 0.2 s after close', [(18673, 18675), (37604, 37606), (56009, 56011)], (187, 533, 3)),
-    ('event 3 s before close', [(18673, 18643), (37604, 37574), (56009, 55979)], (187, 532, 4)),
-    ('event 90 s late, then never', [(18673, 18675), (37604, 38504), (56009, null)], (187, 374, 162)),
+    ('event 0.2 s after close', [(18673, 18675), (37604, 37606), (56009, 56011)], (187, 528, 8)),
+    ('event 3 s before close', [(18673, 18643), (37604, 37574), (56009, 55979)], (187, 531, 5)),
+    ('event 90 s late, then never', [(18673, 18675), (37604, 38504), (56009, null)], (187, 370, 166)),
   ]) {
     test('two hours, three splits: $name', () async {
       const names = ['first', 'second', 'third', 'fourth'];
@@ -954,8 +964,44 @@ void main() {
         await sync.deleteWal(sync.testWals.last);
       }
       capture(7, 4);
-      await sync.stampConversationSnapshot(await cut(), 'second');
+      await sync.stampConversationSnapshot(await cutPastEdge(), 'second');
       expect(pairs(), expected);
+    });
+  }
+
+  // The server usually closes a card before it names the next one, so the start of that one can already
+  // be in the last file.
+  for (final tail in [0, 200, 500, 5900]) {
+    for (final named in [false, true]) {
+      test('the last file before the cut, $tail frames of it of the next card, named after the cut: $named', () async {
+        await firstWindow(split: true);
+        tick();
+        capture(3, 4);
+        await seal();
+        filler();
+        await seal();
+        capture(7, 4);
+        filler(tail);
+        final snapshot = await cut();
+        final waiting = sync.stampConversationSnapshot(snapshot, 'second');
+        if (named) listen('third-session', 'third');
+        await waiting;
+        expect(pairs(), [s1c1, s2c2, tail < 196 ? s1c2 : s2c2, s1c2]);
+        if (!named) listen('third-session', 'third');
+        expect(pairs().last, s1c2);
+      });
+    }
+  }
+
+  for (final (frames, expected) in [(199, s1c2), (200, s2c2)]) {
+    test('a file $frames frames before the cut of a card without a named next one', () async {
+      await firstWindow(split: true);
+      tick();
+      capture(3, 4);
+      await seal();
+      filler(frames);
+      await sync.stampConversationSnapshot(await cut(), 'second');
+      expect(pairs(), [s1c1, expected, s1c2]);
     });
   }
 
@@ -1001,7 +1047,7 @@ void main() {
       s1c3,
       s1c3,
       ('fourth-session', 'fourth'),
-      ('fourth-session', 'fourth'),
+      ('recording-1', 'fourth'),
     ]);
   });
 
@@ -1018,7 +1064,7 @@ void main() {
       await sync.stampConversationSnapshot(await cut(), card);
       tick();
     }
-    expect(pairs(), [s1c1, s1c3, s1c3, ('fourth-session', 'fourth'), ('fourth-session', 'fourth')]);
+    expect(pairs(), [s1c1, s1c3, s1c3, ('fourth-session', 'fourth'), ('recording-1', 'fourth')]);
   });
 
   for (final named in [false, true]) {
@@ -1027,7 +1073,7 @@ void main() {
       await firstWindow(split: true, current: () => connected);
       tick();
       capture(3, 4);
-      final snapshot = await cut();
+      final snapshot = await cutPastEdge();
       connected = false;
       filler();
       if (named) listen('third-session', 'third');
@@ -1057,8 +1103,7 @@ void main() {
       clockShift += Duration(seconds: seconds);
       tick();
       capture(7, 4);
-      await seal();
-      await sync.stampConversationSnapshot(await cut(), 'third');
+      await sync.stampConversationSnapshot(await cutPastEdge(), 'third');
       expect(pairs().last, s3c3);
       final stored = await WalFileManager.loadIndexedWals();
       expect(stored.map((w) => w.totalFrames).toList()..sort(), [4, 4, 200, 200, 203]);
@@ -1071,7 +1116,7 @@ void main() {
     tick();
     sync.setDeviceInfo('another-device', 'Omi');
     capture(3, 4);
-    await sync.stampConversationSnapshot(await cut(), 'second');
+    await sync.stampConversationSnapshot(await cutPastEdge(), 'second');
     expect(pairs(), [s1c1, s1c2]);
   });
 
@@ -1087,7 +1132,7 @@ void main() {
     sync.testWals.last.noteUploadStarted();
     capture(7, 4);
     listen('second-session', 'second');
-    await sync.stampConversationSnapshot(await cut(), 'second');
+    await sync.stampConversationSnapshot(await cutPastEdge(), 'second');
     expect(pairs(), [s1c1, s1c2, s1c2, s2c2]);
   });
 
@@ -1103,7 +1148,7 @@ void main() {
     await sync.stampConversationSnapshot(await cut(), 'second');
     tick();
     capture(7, 4);
-    await sync.stampConversationSnapshot(await cut(), 'third');
+    await sync.stampConversationSnapshot(await cutPastEdge(), 'third');
     expect(pairs(), [s1c1, s2c2, s1c2, s3c3]);
   }
 
@@ -1129,7 +1174,7 @@ void main() {
   for (final target in ['card', 'recording']) {
     test('a $target deleted while its upload waits its turn is not sent', () async {
       await splitCapture();
-      await sync.stampConversationSnapshot(await cut(), 'second');
+      await sync.stampConversationSnapshot(await cutPastEdge(), 'second');
       Future<void>? deletion;
       await reopen(dispatchHeld: () {
         deletion ??= target == 'card'
@@ -1163,7 +1208,7 @@ void main() {
       }
       if (scenario == 'stale') current = false;
       if (scenario == 'conflict') listen('contradiction', 'second');
-      final snapshot = await cut();
+      final snapshot = await cutPastEdge();
       final wal = sync.testWals.last;
       final card = scenario == 'wrong-card' ? 'other' : 'second';
       final ordinary = wal.toJson()..['conversation_id'] = card;
@@ -1217,7 +1262,7 @@ void main() {
   test('a failed pair write blocks both upload paths until the identical cut is durable', () async {
     await firstWindow(split: true);
     capture(3, 2);
-    final snapshot = await cut();
+    final snapshot = await cutPastEdge();
     final wal = sync.testWals.last;
     failuresRemaining = 1;
     await expectLater(sync.stampConversationSnapshot(snapshot, 'second'), throwsA(isA<FileSystemException>()));
@@ -1232,7 +1277,7 @@ void main() {
   test('a dispatched file cannot be regrouped when its outcome is unknown', () async {
     await firstWindow(split: true);
     capture(3, 2);
-    final snapshot = await cut();
+    final snapshot = await cutPastEdge();
     final waiting = sync.testWals.last..noteUploadStarted();
     final ordinary = waiting.toJson()..['conversation_id'] = 'second';
     await sync.stampConversationSnapshot(snapshot, 'second');

@@ -441,10 +441,11 @@ When Listen splits one capture into several cards, each `conversation_session` e
 and its card. A new file linked to that card is uploaded with that pair when it lies wholly inside the
 card and at least two seconds of frames from both edges. The card starts at its event or, when the
 event came late on the same connection, at the previous card's cut, and ends where the next named card
-starts. Frames are counted, so a clock change does not move an edge. The owner and the source device
-must be the ones at the event. The row keeps the capture session in `source_recording_session_id` and stores the upload
-session in `recording_session_id`, so an earlier version retries the same pair. Both upload paths wait
-until the pair is on disk. Any other file (near or across an edge, event missing, order of the cards or
+starts. Listen usually names that card only after it closed this one, so until then the edge is this
+card's own cut and its last file gets no pair. Frames are counted, so a clock change does not move an
+edge. The owner and the source device must be the ones at the event. The row keeps the capture session
+in `source_recording_session_id` and stores the upload session in `recording_session_id`, so an earlier
+version retries the same pair. Both upload paths wait until the pair is on disk. Any other file (near or across an edge, event missing, order of the cards or
 start of the next card unknown, reloaded or already offered for upload) keeps the capture session with
 its card, and the server decides. A saved pair is never changed afterwards.
 
