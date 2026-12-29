@@ -701,6 +701,9 @@ def _source_file_current(recordings, piece):
     return not current or piece.get('audio_file_id') in current
 
 
+PIECE_OVERLAP_SECONDS = 0.01  # Less is rounding between two stored times, not sound played twice.
+
+
 def nonoverlapping_pieces(pieces):
     result = []
     occupied = {}
@@ -711,6 +714,26 @@ def nonoverlapping_pieces(pieces):
             result.append({**piece, 'start': start, 'end': end})
             spans.append((start, end))
     return result
+
+
+def _joined_pieces(previous, built):
+    """What a finished card already plays joins the build's pieces, and no file plays the same second twice.
+
+    A stored piece can be narrower than its claim, for example after its file grew. Only a file whose pieces
+    really overlap changes; there the stored pieces stay, so the next build finds the same list.
+    """
+    joined = [*built, *(piece for piece in previous if piece not in built)]
+    ends, doubled = {}, set()
+    for piece in sorted(joined, key=lambda piece: piece['start']):
+        key = piece['recording_id'], piece['audio_file_id']
+        if piece['end'] > piece['start']:
+            if ends.get(key, piece['start']) - piece['start'] > PIECE_OVERLAP_SECONDS:
+                doubled.add(key)
+            ends[key] = max(ends.get(key, piece['end']), piece['end'])
+    in_doubled = lambda piece: (piece['recording_id'], piece['audio_file_id']) in doubled
+    return [piece for piece in joined if not in_doubled(piece)] + nonoverlapping_pieces(
+        [piece for piece in (*previous, *built) if in_doubled(piece)]
+    )
 
 
 def is_unlocked(row):
@@ -886,7 +909,7 @@ def playback(recordings, claims, existing=None, *, bounds=None, published=None):
         if bounds is None or existing.get('v3_refined'):
             pieces = nonoverlapping_pieces([*previous_pieces, *pieces])
         else:
-            pieces.extend(piece for piece in previous_pieces if piece not in pieces)
+            pieces = _joined_pieces(previous_pieces, pieces)
         known_files = {af['id'] for af in files}
         files.extend(
             af
