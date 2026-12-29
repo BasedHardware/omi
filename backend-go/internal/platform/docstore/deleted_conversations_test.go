@@ -106,28 +106,26 @@ func TestNewestDeletion(t *testing.T) {
 		return paths
 	}
 	day := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
-	mark := func(owner, id string, at any, fields ...any) {
+	mark := func(owner, id string, at time.Time, fields map[string]any) {
 		t.Helper()
 		row := map[string]any{"deleted_at": at}
-		for i := 0; i < len(fields); i += 2 {
-			row[fields[i].(string)] = fields[i+1]
-		}
+		maps.Copy(row, fields)
 		if _, err := b.Raw.Doc("users/"+owner+"/deleted_conversations/"+id).Set(t.Context(), row); err != nil {
 			t.Fatal(err)
 		}
 	}
-	mark("other", "foreign", day.Add(time.Hour))
+	mark("other", "foreign", day.Add(time.Hour), nil)
 	if got := newest(2); got != nil {
 		t.Errorf("no deletion: %v", got)
 	}
-	mark("owner", "merge", day.Add(time.Hour), "kept_by_merge", true)
-	mark("owner", "smart-merge", day.Add(time.Hour), "sync_merged_into", "target")
+	mark("owner", "merge", day.Add(time.Hour), map[string]any{"kept_by_merge": true})
+	mark("owner", "smart-merge", day.Add(time.Hour), map[string]any{"sync_merged_into": "target"})
 	if got := newest(3); got != nil {
 		t.Errorf("only merges: %v", got)
 	}
-	mark("owner", "a-newest", day)
-	mark("owner", "b-newest", day)
-	mark("owner", "z-older", day.Add(-time.Hour))
+	mark("owner", "a-newest", day, nil)
+	mark("owner", "b-newest", day, nil)
+	mark("owner", "z-older", day.Add(-time.Hour), nil)
 	// Equal times follow the field's direction, as the index of deleted_at alone stores them.
 	expect := func(reads int, id string) {
 		t.Helper()
@@ -137,12 +135,12 @@ func TestNewestDeletion(t *testing.T) {
 	}
 	expect(6, "b-newest")
 	// A field that cannot be read is no proof of a merge.
-	mark("owner", "odd-kept", day.Add(2*time.Hour), "kept_by_merge", "yes")
+	mark("owner", "odd-kept", day.Add(2*time.Hour), map[string]any{"kept_by_merge": "yes"})
 	expect(7, "odd-kept")
-	mark("owner", "odd-into", day.Add(3*time.Hour), "kept_by_merge", true, "sync_merged_into", 7)
+	mark("owner", "odd-into", day.Add(3*time.Hour), map[string]any{"kept_by_merge": true, "sync_merged_into": 7})
 	expect(8, "odd-into")
 	for i := range 10 {
-		mark("owner", fmt.Sprintf("later-%d", i), day.Add(time.Duration(4+i)*time.Hour), "sync_merged_into", "target")
+		mark("owner", fmt.Sprintf("later-%d", i), day.Add(time.Duration(4+i)*time.Hour), map[string]any{"sync_merged_into": "target"})
 		if i == 8 {
 			expect(11, "odd-into")
 		}
