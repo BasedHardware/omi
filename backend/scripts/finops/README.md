@@ -1047,8 +1047,20 @@ historical MRR rows. Remove the override after the run.
    `FINOPS_BACKFILL_FROM=2026-10-01` loops at most 45 dates, each with its existing
    lease; it is mutually exclusive with `FINOPS_DATE`. Existing successful
    leases remain valid for six hours: wait for expiry rather than removing
-   another execution's lock. Failures stop the loop and release that date's
-   lease. Retries skip still-owned dates only after verifying a matching settled
+   another execution's lock. Failures stop the loop. Before each serial
+   BigQuery submission, the loader reserves a job ID in
+   `locks/unit-cost/<date>.<generation>.pending` in the lock bucket. Success
+   clears the marker. On failure, the entrypoint stops the local group, requests
+   cancellation of any active job and waits for BigQuery to report `DONE`.
+   An unresolved marker blocks release, retry reclaim and stale takeover.
+   The daily book snapshot precedes date acquisition and uses
+   `locks/unit-cost/book-<date>.pending`. Only the snapshot that created this
+   marker may cancel its job. A pending snapshot blocks both a new snapshot
+   and a full load for that date until BigQuery confirms completion.
+   If submission was interrupted and the job cannot be found, the operator
+   must reconcile that ID in the US location before clearing the marker.
+
+   Retries skip still-owned dates only after verifying a matching settled
    billing-spend run and unit-cost total. An active lease without verified
    completion returns nonzero, including when completion discovery fails, so a
    contending backfill cannot report a hole as success.
