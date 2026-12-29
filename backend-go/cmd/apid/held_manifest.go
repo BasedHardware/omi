@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -35,5 +36,20 @@ func (b *batch) heldManifest() (apix.Unit, error) {
 		}
 		return jobs, nil
 	}
-	return synchttp.HeldManifest(stage, read, func(i, n int) { reasons[i].Add(float64(n)) }), nil
+	skipped := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_held_replay_deferred_units_total", Help: "Held units skipped across manifest requests, including repeats"})
+	oldest := prometheus.NewGauge(prometheus.GaugeOpts{Name: "omi_held_replay_deferred_oldest_age_seconds", Help: "Oldest capture age among deferred units in the last manifest request"})
+	capped := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_held_replay_scan_limit_total", Help: "Manifest requests reaching the deferred page limit"})
+	for _, metric := range []prometheus.Collector{skipped, oldest, capped} {
+		if err := b.metrics.Register(metric); err != nil {
+			return apix.Unit{}, err
+		}
+	}
+	available := synchttp.AvailableHeldPage(read, time.Now, func(n int, age float64, hit bool) {
+		skipped.Add(float64(n))
+		oldest.Set(age)
+		if hit {
+			capped.Inc()
+		}
+	})
+	return synchttp.HeldManifest(stage, available, func(i, n int) { reasons[i].Add(float64(n)) }), nil
 }
