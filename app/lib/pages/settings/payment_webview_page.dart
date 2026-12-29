@@ -140,7 +140,8 @@ class _PaymentWebViewPageState extends State<PaymentWebViewPage> {
     }
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
+        isStep: true,
         // A pushed page: back, not close. It reports "not completed" like the cancel URL does.
         leading: OmiBackButton(onPressed: () => Navigator.of(context).pop(false)),
         title: Text(widget.title ?? context.l10n.completeYourUpgrade),

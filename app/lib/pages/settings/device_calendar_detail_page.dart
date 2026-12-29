@@ -148,7 +148,7 @@ class _DeviceCalendarDetailPageState extends State<DeviceCalendarDetailPage> {
   Widget build(BuildContext context) {
     final connected = context.watch<IntegrationProvider>().isAppConnected(_app);
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton()),
+      appBar: const OmiPageBar(leading: OmiBackButton()),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, 0, OmiSpacing.lg, OmiSpacing.lg),

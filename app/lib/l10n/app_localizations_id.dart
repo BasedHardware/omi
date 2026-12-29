@@ -18491,4 +18491,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi tidak dapat mengunggah file dalam format ini. Hubungi dukungan untuk bantuan.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

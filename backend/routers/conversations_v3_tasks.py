@@ -16,6 +16,7 @@ from utils.conversations.v3 import (
     Conflict,
     backfill,
     bind_request_log_trace,
+    delivery_origin,
     card_trace,
     handoff,
     memory,
@@ -50,6 +51,7 @@ class ReconcileRequest(BaseModel):
     speech timestamp for a held End's post-commit wake."""
 
     uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+    origin: Literal['sweep'] | None = None
     trigger: Literal['native_manual_ready'] | None = None
     stage: Literal['summary', 'outline_open'] | None = None
     cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
@@ -244,7 +246,7 @@ async def _continue_now(
 async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen: dict):
     budget = None
     try:
-        with bind_request_log_trace(dict(request.headers.raw)), card_trace.delivery(
+        with delivery_origin(body.origin), bind_request_log_trace(dict(request.headers.raw)), card_trace.delivery(
             body.uid, request.headers, _retry, body.card_wake_ms
         ):
             if os.getenv('CONVERSATIONS_V3_PASS_BUDGET', 'on').strip().lower() == 'off':

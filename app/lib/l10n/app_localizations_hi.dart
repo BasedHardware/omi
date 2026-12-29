@@ -18444,4 +18444,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi इस फ़ॉर्मैट की फ़ाइल अपलोड नहीं कर सका। मदद के लिए सपोर्ट से संपर्क करें।';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

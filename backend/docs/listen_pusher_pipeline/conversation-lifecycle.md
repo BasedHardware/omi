@@ -905,6 +905,21 @@ immediately releases the rule. False restores the old wire.
 The [phase-1 change note](changes/2026-11-05-home-transcribing-hold.md)
 records rollback, surface coverage, telemetry gaps and unmeasured acceptance.
 
+### Resuming large conversation pages
+
+On `GET /v1/conversations` with `limit > 50`, sending `X-Omi-List-Resume: 1`
+opts into verified partial pages. A partial response carries `X-Omi-List-Truncated: true`,
+`X-Omi-Has-More: true` and a positive `X-Omi-Conversation-Page-Size`. Advance the
+offset by that storage count even when all consumed rows were hidden. Send
+`X-Omi-Next-Cursor` as `cursor` when present. A marker timeout resumes after the
+last prepared row. Keep the local index intact until traversal reaches a complete end.
+
+Without opt-in the server can scan one extra window of hidden rows under the
+same budget. If the page still cannot be filled or confirmed final, retry the
+same position on 429 after `Retry-After`. Budget exhaustion and a timeout before
+any verified checkpoint retain that retry for both clients. See the
+[change note](changes/2026-12-27-large-list-resume.md).
+
 ### Home processing presentation age
 
 `HOME_PROCESSING_MAX_AGE_SECONDS` defaults to 21600 seconds (6h): normal
@@ -1185,6 +1200,19 @@ A `GET /v1/conversations/{conversation_id}/summary/live-catchup/stream` requests
 Live flushes on a v3 recording row skip the search-index sync: [change note](changes/2026-12-17-recording-flush-skips-search-sync.md).
 
 ## Oversized conversations
+
+When `GET /v1/conversations/{conversation_id}` cannot verify a multipart transcript, the owner
+read checks access and visibility before returning HTTP 503 with `{"detail":"transcript_unavailable"}`.
+A client that sends `X-Omi-Transcript-Preview: 1` can also receive a `conversation` object on that
+[retryable failure](changes/2026-12-28-transcript-unavailable.md). It contains
+`transcript_unavailable: true` and only the normal detail projection's `id`, `created_at`, `started_at`,
+`finished_at`, `source`, `status`, `discarded`, `structured` and `apps_results`. Both `transcript_segments`
+and `transcript_segments_compressed` are absent. Display this preview read-only, never cache it or
+replace a full copy, and retry the same read for the transcript. Without a preview, keep the retry
+available. For a recording-backed note, every recording must confirm its claim and the claims
+must cover the card, allowing pauses between recordings. A deletion outside the card does not
+block it. Any overlapping deletion, withheld or uncertain source, or unverified merge origin
+leaves only the error code. Timeouts, deleted rows and access refusals retain their existing responses.
 
 When Firestore rejects the speaker-retraction source update of a delete for document size, retraction retries in a fresh transaction that requires the existing deletion tombstone and leaves the source for the hard-delete cascade. The tombstone already fences speaker publication.
 

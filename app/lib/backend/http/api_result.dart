@@ -123,7 +123,7 @@ ApiResult<T> _decodeSuccess<T>(String body, T Function(String) decode, {bool tru
 
 const monthlyProCodeDetail = 'This code is for the monthly Omi Pro plan.';
 
-String? _boundedDetail(String body) {
+String? apiProblemDetail(String body) {
   try {
     final decoded = jsonDecode(body);
     final detail = decoded is Map ? decoded['detail'] : null;
@@ -149,7 +149,7 @@ ApiResult<T> _classifyResponse<T>(http.Response response, T Function(String) dec
       retryAfter:
           kind == ApiProblemKind.rateLimited || response.statusCode == 503 ? parseApiRetryAfter(response, now) : null,
       // The lock's reason travels as a header, so the body stays the one released apps know.
-      detail: _boundedDetail(response.body) ??
+      detail: apiProblemDetail(response.body) ??
           (response.headers['x-omi-lock-reason'] == 'history' ? lockedByHistoryDetail : null),
     ),
   );
@@ -168,14 +168,20 @@ Future<ApiResult<T>> executeApi<T>({
   DateTime Function()? now,
   bool Function()? canSend,
   void Function(Map<String, String>)? onResponseHeaders,
+  void Function(http.Response)? onErrorResponse,
 }) async {
   final clock = now ?? DateTime.now;
+  ApiResult<T> classify(http.Response response) {
+    if (response.statusCode >= 400) onErrorResponse?.call(response);
+    return _classifyResponse(response, decode, clock);
+  }
+
   try {
     if (canSend != null && !canSend()) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     if (send != null) {
       final response = await send(request);
       onResponseHeaders?.call(response.headers);
-      return _classifyResponse(response, decode, clock);
+      return classify(response);
     }
     AuthTokenResult? observedRefresh;
     final response = await sendUncaughtApiCall(
@@ -191,7 +197,7 @@ Future<ApiResult<T>> executeApi<T>({
     if (response.statusCode == 401 && observedRefresh is AuthTokenTransientFailure) {
       return const ApiFailure(ApiProblem(ApiProblemKind.authTransient, statusCode: 401));
     }
-    return _classifyResponse(response, decode, clock);
+    return classify(response);
   } on AuthTokenUnavailableException catch (e) {
     return _authFailure(e.result);
   } on SocketException {
@@ -253,7 +259,7 @@ Future<ApiResult<Uint8List>> executeApiBytes({
         retryAfter: kind == ApiProblemKind.rateLimited || response.statusCode == 503
             ? parseApiRetryAfter(response, clock)
             : null,
-        detail: _boundedDetail(response.body),
+        detail: apiProblemDetail(response.body),
       ),
     );
   } on AuthTokenUnavailableException catch (e) {

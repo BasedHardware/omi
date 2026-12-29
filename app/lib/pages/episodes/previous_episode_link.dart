@@ -163,7 +163,7 @@ class _PreviousEpisodePageState extends State<PreviousEpisodePage> {
     final ids = {...episode.conversationIds, ...episode.moments.map((m) => m.conversationId)};
     return Scaffold(
       key: const Key('previous_episode_page'),
-      appBar: AppBar(
+      appBar: OmiPageBar(
         automaticallyImplyLeading: false,
         leading: const Center(child: OmiBackButton()),
         title: Text(context.l10n.episodePrevious),

@@ -34,6 +34,12 @@ void omi_diagnostics_pack(uint8_t out[OMI_DIAGNOSTICS_SIZE], const struct omi_di
     out[35] = (uint8_t) (snapshot->conn_timeout >> 8);
     out[36] = snapshot->tx_phy;
     out[37] = snapshot->rx_phy;
+    out[38] = (uint8_t) snapshot->imu_temp_c_x10;
+    out[39] = (uint8_t) ((uint16_t) snapshot->imu_temp_c_x10 >> 8);
+    out[40] = (uint8_t) snapshot->imu_temp_max_c_x10;
+    out[41] = (uint8_t) ((uint16_t) snapshot->imu_temp_max_c_x10 >> 8);
+    out[42] = (uint8_t) snapshot->soc_temp_c;
+    out[43] = (uint8_t) snapshot->soc_temp_max_c;
 }
 
 /* Appended recovery record and settings use the same explicit byte layout. */

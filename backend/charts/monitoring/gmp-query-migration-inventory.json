@@ -1645,6 +1645,98 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "max(omi_go_audio_saver_stopped{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",reason=~\"usd|check\"}) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_audio_saver_stopped"
+      ],
+      "owner_title": "A playback saver stopped on cost or a failed read-back",
+      "owner_uid": "omi-go-audio-saver-stopped",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(max(omi_go_batch_session_audio_oldest_owed_seconds{job=\"prod-omi-workerd\"}) > 86400 and sum(increase(omi_go_audio_saver_saves_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",pod=~\"go-playback-saver-[a-z0-9]+-[a-z0-9]+\"}[30m])) == 0 and count(omi_go_audio_saver_saves_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",pod=~\"go-playback-saver-[a-z0-9]+-[a-z0-9]+\"} and omi_go_audio_saver_saves_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",pod=~\"go-playback-saver-[a-z0-9]+-[a-z0-9]+\"} offset 30m) > 0) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_audio_saver_saves_total",
+        "omi_go_batch_session_audio_oldest_owed_seconds"
+      ],
+      "owner_title": "The playback saver has made no progress for 30 minutes with overdue audio",
+      "owner_uid": "omi-go-audio-saver-stalled",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(omi_go_batch_session_audio_unmarked{job=\"prod-omi-workerd\"}) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_batch_session_audio_unmarked"
+      ],
+      "owner_title": "Go Batch playback has unmarked sessions",
+      "owner_uid": "omi-go-session-audio-unmarked",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(omi_go_batch_session_audio_sample_age_seconds{job=\"prod-omi-workerd\"}) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_batch_session_audio_sample_age_seconds"
+      ],
+      "owner_title": "Go Batch playback is not measured",
+      "owner_uid": "omi-go-session-audio-unmeasured",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(omi_go_batch_session_audio_expiring{job=\"prod-omi-workerd\"}) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_batch_session_audio_expiring"
+      ],
+      "owner_title": "Go Batch playback has files within 48 hours of expiry",
+      "owner_uid": "omi-go-session-audio-expiring",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(rate(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=\"stored\"}[5m])) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_session_audio_chunks_total"
+      ],
+      "owner_title": "Go Batch playback saver is below ten files per second",
+      "owner_uid": "omi-go-session-audio-slow",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(omi_go_batch_session_audio_pull_waiting{job=\"prod-omi-workerd\"}) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_batch_session_audio_pull_waiting"
+      ],
+      "owner_title": "Go Batch playback saver is below ten files per second",
+      "owner_uid": "omi-go-session-audio-slow",
+      "panel": null,
+      "pointer": "/data/1/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "(((((sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=\"no_transcript\"}[1h])) or (sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=~\"transcribed|no_transcript\"}[1h])) * 0)) / sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=~\"transcribed|no_transcript\"}[1h]))) > bool 0.5) * (((sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=\"no_transcript\"}[5m])) or (sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=~\"transcribed|no_transcript\"}[5m])) * 0)) / sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=~\"transcribed|no_transcript\"}[5m]))) > bool 0.5) * (sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=~\"transcribed|no_transcript\"}[1h])) >= bool 20) * (sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=~\"transcribed|no_transcript\"}[5m])) >= bool 5)) > 0) or (((((sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=\"no_transcript\"}[6h])) or (sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=~\"transcribed|no_transcript\"}[6h])) * 0)) / sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=~\"transcribed|no_transcript\"}[6h]))) > bool 0.474) * (((sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=\"no_transcript\"}[30m])) or (sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=~\"transcribed|no_transcript\"}[30m])) * 0)) / sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=~\"transcribed|no_transcript\"}[30m]))) > bool 0.474) * (sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=~\"transcribed|no_transcript\"}[6h])) >= bool 20) * (sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=~\"transcribed|no_transcript\"}[30m])) >= bool 5)) > 0) or (sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=~\"transcribed|no_transcript\"}[6h])) * 0)",
       "file": "alerts/journey-slos.json",
       "issues": [],
@@ -4837,6 +4929,22 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum(rate(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=\"stored\"}[1h])) or vector(0)",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_session_audio_chunks_total"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 123,
+        "title": "Playback saver \u00b7 hourly rate and current pods"
+      },
+      "pointer": "/panels/22/panels/3/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "max(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"pending\"})",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [],
@@ -7983,7 +8091,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 517
+    "query_consumers": 527
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

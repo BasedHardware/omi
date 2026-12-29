@@ -279,10 +279,8 @@ def test_empty_page_sends_no_next_offset(api):
 @pytest.fixture(params=[False, True], ids=["budget-off", "budget-on"])
 def budgeted(request, api, monkeypatch):
     """Runs the test with the Developer list budget off (64-row hidden cap) and on (512)."""
-    _, _, developer = api
     if request.param:
-        budget = SimpleNamespace(truncated=False, observe=lambda *a, **k: None)
-        monkeypatch.setattr(developer.external_lists, "developer_conversation_list_budget", lambda *a, **k: budget)
+        monkeypatch.setenv("OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED", "true")
     return HIDDEN_CAP_BUDGETED if request.param else HIDDEN_CAP_UNBUDGETED
 
 

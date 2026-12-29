@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "Ljud utan en bekräftad säkerhetskopia ({duration}) kan gå förlorat för alltid.",
     "exportIncomplete": "Omi kunde inte inkludera alla dina data. Ingen fil delades.",
     "exportSaveFailed": "Det gick inte att spara exporten på den här enheten. Kontrollera tillgängligt lagringsutrymme och försök igen.",
-    "syncInvalidFile": "Omi kunde inte ladda upp en fil i det här formatet. Kontakta supporten för hjälp."
+    "syncInvalidFile": "Omi kunde inte ladda upp en fil i det här formatet. Kontakta supporten för hjälp.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

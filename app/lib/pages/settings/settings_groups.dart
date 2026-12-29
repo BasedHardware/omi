@@ -65,7 +65,7 @@ class _GroupPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       key: ValueKey(pageKey),
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(title)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(title)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, OmiSpacing.lg, OmiSpacing.lg, OmiSpacing.xxl),
         children: children,

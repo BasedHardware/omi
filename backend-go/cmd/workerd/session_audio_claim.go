@@ -72,18 +72,25 @@ func (s sessionHTTP) claimAudio(w http.ResponseWriter, r *http.Request) {
 		UID     string `json:"uid"`
 		Session string `json:"session"`
 	}
-	sessions := make([]claim, 0, request.Limit)
+	var reply struct {
+		Version  int     `json:"version"`
+		Sessions []claim `json:"sessions"`
+		More     bool    `json:"more,omitempty"`
+	}
+	reply.Version = 1
+	reply.Sessions = make([]claim, 0, request.Limit)
 	if s.pullAudio {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		targets, claimErr := s.store.ClaimAudio(ctx, now, request.Limit)
+		targets, more, claimErr := s.store.ClaimAudio(ctx, now, request.Limit)
 		if claimErr != nil {
 			batchComputeError(w, http.StatusServiceUnavailable)
 			return
 		}
+		reply.More = more
 		for _, target := range targets {
-			sessions = append(sessions, claim{target.UID, target.ID})
+			reply.Sessions = append(reply.Sessions, claim{target.UID, target.ID})
 		}
 	}
-	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "sessions": sessions})
+	writeBatchCompute(w, http.StatusOK, reply)
 }

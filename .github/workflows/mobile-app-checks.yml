@@ -1265,15 +1265,92 @@ jobs:
     # steps alone (16:12 manifest checks + 16:27 Xcode build, run 39634604539
     # attempt 1); the post-job Post Setup Flutter cache save (59 s on the
     # sibling success run 119312386446) then hit the 40-min ceiling and the
-    # job reported cancelled after every real step passed. 50 keeps the
-    # wedge-guard above that cold path; budget counts p50 (19), not the cap.
-    timeout-minutes: 50
+    # job reported cancelled after every real step passed. SCA-11555 adds a
+    # 10-minute checkout cap and a 10-minute recovery step, so 65 admits both
+    # plus that cold path (~60:25 worst case); budget counts p50 (19), not the cap.
+    timeout-minutes: 65
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Retried by the recovery step below: actions/checkout's three built-in
+        # attempts span about 4 minutes (Mobile PR Checks run 52372490935
+        # attempt 1, job 161994055745, died here on curl 28 "Operation too
+        # slow" then "Could not resolve host: github.com" and passed on
+        # attempt 2 of the same commit), shorter than a brief github.com
+        # outage (FC-checkout-retry-window-shorter-than-outage). Full history
+        # stays for run_checks --base origin/main; blob:none drops the blobs
+        # of every other branch and historical revision, which this job never
+        # reads (repo-checks runs the same manifest from the same checkout).
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
+          filter: blob:none
+
+      - name: Recover checkout after a truncated blob fetch
+        # A blobless checkout hydrates its working tree with on-demand blob
+        # fetches inside actions/checkout, and the action retries only its ref
+        # fetch, never that hydration. Keep the job alive and retry the fetch
+        # and checkout, verified against HEAD, rather than failing a clean
+        # commit on a transient github.com outage
+        # (FC-blobless-checkout-truncated-hydration).
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: |
+          hydrate() {
+            git checkout --progress --force "$TARGET_SHA" || return 1
+            # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+            # (errors) both retry rather than reading as complete.
+            git diff --quiet HEAD --
+          }
+          # Ride out a transient github.com outage inside the step ceiling
+          # (FC-checkout-retry-window-shorter-than-outage).
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout hydration attempt ${attempt}"
+            # A failed or timed-out checkout can leave its index lock or shallow
+            # fetch lock behind, blocking every retry until it is removed.
+            rm -f .git/index.lock .git/shallow.lock
+            # The SHA is its own refspec: a pull_request checkout targets the
+            # synthetic merge commit, which no branch or tag carries, while a
+            # failed ref fetch leaves even an ordinary SHA absent. The all-refs
+            # refspec keeps the full history run_checks diffs against.
+            if git -c protocol.version=2 fetch --no-tags --prune \
+                 --no-recurse-submodules --filter=blob:none origin \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$TARGET_SHA" \
+               && hydrate; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
+          done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
 
       - name: Inventory all nightly paths
         if: ${{ inputs.nightly_main_sha != '' }}

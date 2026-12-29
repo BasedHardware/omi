@@ -20,10 +20,11 @@ from itertools import chain
 import sys
 import threading
 from time import monotonic
-from typing import Any, Callable, List, Mapping
+from typing import Any, Callable, List, Mapping, cast
 import zlib
 
 from cachetools import TTLCache
+from prometheus_client import REGISTRY, Counter
 
 from config import object_lake as config
 from google.api_core.exceptions import DeadlineExceeded
@@ -38,6 +39,47 @@ logger = logging.getLogger(__name__)
 
 class TranscriptPointerError(Exception):
     """A lake transcript cannot be resolved safely."""
+
+
+class TranscriptReferenceMismatch(TranscriptPointerError):
+    """A stored reference must identify the conversation being written."""
+
+
+try:
+    reference_refusals = Counter(
+        'omi_transcript_reference_refusals_total', 'Unverifiable transcript writes', ['writer', 'kind']
+    )
+except ValueError:  # Test isolation reloads this module against the same registry.
+    collectors = REGISTRY._names_to_collectors  # pyright: ignore[reportPrivateUsage]
+    reference_refusals = cast(Counter, collectors['omi_transcript_reference_refusals_total'])
+
+
+def require_own_reference(uid: str, cid: str | None, row: Mapping[str, Any], writer: str) -> None:
+    if count_reference_mismatch(uid, cid, row, writer):
+        raise TranscriptReferenceMismatch('Transcript reference does not match the destination')
+
+
+def count_reference_mismatch(uid: str, cid: str | None, row: Mapping[str, Any], writer: str) -> bool:
+    """Validate locally. Firestore updates must not patch a reference one field at a time."""
+    value = row.get('transcript_segments')
+    if any(key.startswith(('transcript_segments.', '`transcript_segments`')) for key in row):
+        kind = 'partial'
+    elif not isinstance(value, Mapping):
+        return False
+    else:
+        kind = 'multipart' if transcript_multipart.is_multipart(value) else 'lake'
+        try:
+            if kind == 'multipart':
+                matches = transcript_multipart.Manifest.parse(value).conversation_id == cid
+            else:
+                ref = object_lake.LakeObjectRef.from_pointer_dict(dict(value))
+                matches = ref.key.split('/')[2:5] == [uid, 'transcript', cid]
+        except (object_lake.LakeObjectCorrupt, ValueError, TypeError):
+            matches = False
+        if matches:
+            return False
+    reference_refusals.labels(writer, kind).inc()
+    return True
 
 
 class TranscriptPointerFetchError(TranscriptPointerError):

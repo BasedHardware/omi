@@ -18454,4 +18454,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi nemohl nahrát soubor v tomto formátu. Pro pomoc kontaktujte podporu.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }
