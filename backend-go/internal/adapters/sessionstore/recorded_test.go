@@ -266,11 +266,12 @@ func TestDamagedRecordingHoldsOnlyOverlappingAudio(t *testing.T) {
 	f.conversation("damaged", bad(50000))
 	f.conversation("gone", with(bad(50100), "deleted", true))
 	f.conversation("recorded", recording(50200, span{50200, 50240}))
-	if got := f.release("one", fullCover, false); got.Chunks != 2 || got.Recorded != 1 || got.OverLimit != 1 {
+	if got := f.release("one", fullCover, false); got.Chunks != 1 || got.Recorded != 1 || got.OverLimit != 2 {
 		t.Fatalf("release = %+v", got)
 	}
 	f.conversation("damaged", recording(50000, span{50000, 50040}))
-	if got := f.release("two", fullCover, false); got.Recorded != 1 || got.OverLimit != 0 {
+	f.conversation("gone", with(recording(50100, span{50100, 50140}), "deleted", true))
+	if got := f.release("two", fullCover, false); got.Recorded != 2 || got.OverLimit != 0 {
 		t.Fatalf("after repair = %+v", got)
 	}
 }
@@ -319,5 +320,17 @@ func TestDamagedDerivedCardDoesNotHoldRecording(t *testing.T) {
 	f.conversation("card", card)
 	if got := f.release("one", fullCover, false); got.Chunks != 1 {
 		t.Fatalf("a card's damaged alias holds audio 8000 s away: %+v", got)
+	}
+}
+
+func TestDamagedSoundWithoutKeysOrDuration(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 50060, 40)
+	admitRecording(t, f.Store, "owner", 50100, 40)
+	row := damagedRangeRow(50000, 50040)
+	row["audio_files"] = []any{map[string]any{"started_at": moment(50000), "chunk_timestamps": []any{"bad"}, "duration": "bad", "chunk_spans": "z1:bad"}}
+	f.conversation("damaged", row)
+	if got := f.release("one", fullCover, false); got.Chunks != 1 || got.OverLimit != 1 {
+		t.Fatalf("only the minute after finish should wait: %+v", got)
 	}
 }

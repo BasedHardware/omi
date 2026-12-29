@@ -6,6 +6,8 @@ The saver decodes each packed file and compares the full file and both binary64 
 A mismatch stops the write, keeps repair debt and increments `omi_playback_span_roundtrip_failures_total`.
 Both size checks apply again to the candidate. A refusal leaves the previous list intact and reports `too_large`.
 Very fragmented recordings can still exceed the limit from the file maps and keys alone.
+The quiet saver compares unpacked card playback before trying the same limits. Summary writes
+measure the stored list when they have no authority to replace it.
 
 On v3 cards, the size check first measures the normal encoded document. Above the document planning limit
 it verifies and remeasures compact audio before considering transcript parts. Recording pieces stay plain.
@@ -70,7 +72,8 @@ readable, drops the dependent combined artifact and reports `audio_status` as `s
 A card with healthy windows returns one trimmed `conversation_audio` artifact with its timeline.
 Unavailable aliases have no URL. Webhooks and app payloads keep the healthy files.
 The Python and Go release checks hold only overlapping pieces of the same capture for a later check.
-Deleted damage does not create a hold. Independent deletion and privacy checks still apply.
+This includes damaged deleted recordings. When neither keys nor duration establish the extent,
+allow one minute past the recorded finish. Independent deletion and privacy checks still apply.
 
 The `omi-go-session-audio-damaged` ticket counts decode failures across readers, including retries.
 Stop new packing and check reader versions. For an authorized affected recording use the backend runtime
@@ -78,6 +81,7 @@ to run `python -c 'import sys; from database.record_projection_rebuild import ma
 Verify that durable debt is enabled and the consume job actually runs, or run
 `python scripts/record_projection_rebuild_job.py consume` in the authorized repair environment.
 It processes a bounded page of due markers. A pre-fix consumer may already have removed the original marker.
-A size refusal or failed write keeps the marker. Check the size limits, saved pieces, privacy fences and
-revision before retrying. A matching recording still owes a card wake, and a failed wake keeps the marker.
+A final size refusal retires the observed marker. Check the limits and saved pieces before requesting
+another repair. The commit rechecks storage consent and erasure state. A failed write retains debt.
+A matching recording still owes a card wake, and a failed wake keeps the marker.
 Verify the disposition, decoded list, wake and next release pass. There is no automatic historical scan.

@@ -205,7 +205,7 @@ func (look *recordingLook) record(row docstore.ScanRow) (bool, error) {
 		return true, nil
 	}
 	if err := audiospans.Expand(row.Fields); err != nil {
-		if row.Fields["deleted"] == true || row.Fields["v3_derived"] == true {
+		if row.Fields["v3_derived"] == true {
 			return false, nil
 		}
 		start, _ := epoch(row.Fields["started_at"])
@@ -220,8 +220,10 @@ func (look *recordingLook) record(row docstore.ScanRow) (bool, error) {
 		for _, raw := range as[[]any](row.Fields["audio_files"]) {
 			file := as[map[string]any](raw)
 			first, hasFirst := epoch(file["started_at"])
+			hasKey := false
 			for _, stamp := range as[[]any](file["chunk_timestamps"]) {
 				if at, ok := epoch(stamp); ok && at > 0 && !math.IsInf(at, 0) {
+					hasKey = true
 					start, end = min(start, at), max(end, at+60)
 					if !hasFirst || at < first {
 						first, hasFirst = at, true
@@ -230,6 +232,8 @@ func (look *recordingLook) record(row docstore.ScanRow) (bool, error) {
 			}
 			if duration, ok := epoch(file["duration"]); hasFirst && ok && duration > 0 && !math.IsInf(duration, 0) {
 				start, end = min(start, first), max(end, first+duration)
+			} else if !hasKey && finish > 0 {
+				end = max(end, finish+60)
 			}
 		}
 		if look.unknown == nil {

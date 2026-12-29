@@ -281,18 +281,19 @@ def already_recorded(facts: Any, uid: str, job: dict) -> bool | None:
         try:
             spans.extend(_spans(row))
         except InvalidPackedSpans:
-            if row.get('deleted'):
-                continue
             left = _epoch(row.get('started_at'))
-            right = max((_epoch(row.get(k)) or 0) for k in ('finished_at', 'server_batch_audio_end'))
+            finish = _epoch(row.get('finished_at'))
+            right = max(finish or 0, _epoch(row.get('server_batch_audio_end')) or 0)
             if right <= (left or 0):
                 right = left + LONGEST_RECORDING_SECONDS if left is not None else math.inf
             # Like sessionstore, include late keys plus a minute, and any longer projected extent.
             for file in row.get('audio_files') or ():
                 keys = file.get('chunk_timestamps')
                 first = _epoch(file.get('started_at'))
+                has_key = False
                 for key in keys if isinstance(keys, list) else ():
                     if (at := _epoch(key)) is not None:
+                        has_key = True
                         left = min(left, at) if left is not None else at
                         right = max(right, at + 60)
                         first = min(first, at) if first is not None else at
@@ -305,6 +306,8 @@ def already_recorded(facts: Any, uid: str, job: dict) -> bool | None:
                 ):
                     left = min(left, first) if left is not None else first
                     right = max(right, first + duration)
+                elif not has_key and finish is not None:
+                    right = max(right, finish + 60)
             if (left is None or left < end) and start < right:
                 return None
     return repeats(start, end, spans)
