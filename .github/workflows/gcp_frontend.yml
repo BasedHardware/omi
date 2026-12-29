@@ -2,7 +2,7 @@ name: Deploy Frontend to Cloud Run
 
 on:
   push:
-    branches: ["main", "development"]
+    branches: ["development"]
     paths:
       - 'web/frontend/**'
       - 'web/packages/note-shared/**'
@@ -21,6 +21,11 @@ on:
         default: 'prod'
         type: choice
         options: [development, prod]
+      product_source:
+        description: 'Optional approved full product SHA; carrier workflow remains at its dispatched main revision'
+        required: false
+        default: ''
+        type: string
       release_version:
         description: 'Release version (optional)'
         required: false
@@ -49,6 +54,23 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Materialize immutable frontend product source
+        id: product
+        env:
+          REQUESTED_SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.product_source || github.sha }}
+        run: |
+          set -euo pipefail
+          source_sha="${REQUESTED_SOURCE:-$GITHUB_SHA}"
+          [[ "$source_sha" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$source_sha" "$GITHUB_SHA"
+          product_dir="$RUNNER_TEMP/frontend-product-$GITHUB_RUN_ID"
+          mkdir -p "$product_dir"
+          git archive "$source_sha" | tar -x -C "$product_dir"
+          echo "sha=$source_sha" >> "$GITHUB_OUTPUT"
+          echo "context=$product_dir" >> "$GITHUB_OUTPUT"
 
       - name: Validate trusted frontend service identity contract
         env:
@@ -74,6 +96,8 @@ jobs:
         uses: ./.github/actions/deploy-public-build
         with:
           target: frontend
+          product_source: ${{ steps.product.outputs.sha }}
+          product_context: ${{ steps.product.outputs.context }}
           environment: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || (github.ref == 'refs/heads/development' && 'development') || 'prod' }}
           project_id: ${{ vars.GCP_PROJECT_ID }}
           # Prod: GitHub WIF (omi-gha-deploy-prod, pinned to this file on main +

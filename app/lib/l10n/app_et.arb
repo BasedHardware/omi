@@ -5497,5 +5497,8 @@
     "storageDeleteAllUnconfirmedNote": "Audio ilma kinnitatud varukoopiata ({duration}) võib jäädavalt kaduda.",
     "exportIncomplete": "Omi ei saanud kõiki andmeid kaasata. Ühtegi faili ei jagatud.",
     "exportSaveFailed": "Ekspordi salvestamine sellesse seadmesse ebaõnnestus. Kontrollige saadaolevat salvestusruumi ja proovige uuesti.",
-    "syncInvalidFile": "Omi ei saanud sellises vormingus faili üles laadida. Abi saamiseks võtke ühendust toega."
+    "syncInvalidFile": "Omi ei saanud sellises vormingus faili üles laadida. Abi saamiseks võtke ühendust toega.",
+    "transcriptReadUnavailable": "Seda transkriptsiooni ei saa praegu laadida.",
+    "connectDotStepPaste": "Kleepige kopeeritud sõnum oma Dot-i",
+    "connectDotSetUp": "Seadista Dot-is"
 }

@@ -155,6 +155,24 @@ def test_network_flags_still_required(monkeypatch):
         _MODULE['_render_flags']({'--network': {'env_var': 'CLOUD_RUN_VPC_NETWORK'}})
 
 
+def test_manual_merge_pause_only_closes_the_three_production_http_services():
+    from config.refactor_modes import default_on
+
+    key = 'MANUAL_CONVERSATION_MERGE_ENABLED'
+    endpoints = {'backend', 'backend-sync', 'backend-integration'}
+    for stage in ('dev', 'prod'):
+        services = _MANIFEST['environments'][stage]['cloud_run']['services']
+        assert endpoints <= services.keys()
+        for name, service in services.items():
+            env = service['env']
+            paused = stage == 'prod' and name in endpoints
+            assert (key in env) == paused
+            binding = {key: env[key]} if key in env else {}
+            rendered = dict(_MODULE['_parse_deploy_cloud_run_env_vars'](_MODULE['_render_env_vars'](binding)))
+            assert rendered == ({key: 'false'} if paused else {})
+            assert default_on(key, environ=rendered) is (not paused)
+
+
 def test_prod_record_token_lease_shadow_is_scoped_and_reversible(monkeypatch):
     mode = 'RECORD_TOKEN_LEASE_MODE'
     epoch = 'RECORD_TOKEN_LEASE_DEPLOYED_AT'

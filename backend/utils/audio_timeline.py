@@ -32,6 +32,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 # Pure span helpers live in the database-layer module (stdlib only) so
 # database/ can share them without importing utils/.
 from config.audio_timeline import capture_anchor_limit, capture_send_span_limit, live_capture_window_merge_union_enabled
+from models.playback_spans import unpack_audio_file
 from models.capture_window_proof import CaptureWindowProof
 from database.audio_timeline import COVERAGE_TOLERANCE_SECONDS, chunk_span_bounds
 from utils.stt.committed_words import (
@@ -122,7 +123,10 @@ def validated_chunk_spans(audio_files: Optional[Sequence]) -> Optional[List[Tupl
     for audio_file in audio_files or []:
         if not isinstance(audio_file, Mapping):
             return None
-        raw = audio_file.get('chunk_spans')
+        try:
+            raw = unpack_audio_file(audio_file).get('chunk_spans')
+        except ValueError:
+            return None
         if not raw:
             continue
         saw_any = True

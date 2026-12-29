@@ -114,7 +114,7 @@ func TestNativeEmptyRetry(t *testing.T) {
 				}
 			}
 			retryGPU(t, f, func(a queue.Admitting, k session.IdempotencyKey, token string) error {
-				result := session.Result{Paid: true, GPUHeard: tc.current}
+				result := session.Result{Paid: true, GPUHeard: tc.current, SilenceProved: !tc.current}
 				changed, got, err := f.store.SettleWithRetry(ctx, a, k, token, result)
 				if err != nil || !changed || got != tc.want {
 					t.Fatalf("settled %v, evidence %q, %v", changed, got, err)
@@ -125,6 +125,14 @@ func TestNativeEmptyRetry(t *testing.T) {
 				}
 				return nil
 			})
+			var silent bool
+			if err := f.pool.QueryRow(ctx, `SELECT COALESCE(metadata->'no_speech'='true'::jsonb,false)
+				FROM session_chunks WHERE uid=$1 AND session_id=$2`, f.uid, f.sid).Scan(&silent); err != nil {
+				t.Fatal(err)
+			}
+			if silent != (tc.want == "") {
+				t.Fatalf("no_speech=%t for evidence %q", silent, tc.want)
+			}
 			checkNativeCoverage(t, f)
 			if got := f.state(); got.dirty != (tc.want == "") {
 				t.Fatalf("unexpected publication state %+v", got)

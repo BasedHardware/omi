@@ -14,7 +14,15 @@ from utils.firestore_document_size import estimate_firestore_document_bytes
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreCollection, StrictFirestoreDocument
 from tests.unit.test_conversations_v3_derived_budget import claim, derived
 from tests.unit.test_conversations_v3_review import AT, MemoryQuery, source
-from tests.unit.test_conversations_v3_size_quarantine import C, LEASE, hold, lease, owner, pending  # noqa: F401
+from tests.unit.test_conversations_v3_size_quarantine import (
+    C,
+    LEASE,
+    hold,
+    lease,
+    owner,
+    pending,
+    set_sweep_clock,
+)  # noqa: F401
 from tests.unit.test_conversations_v3_sync_repeats import LIVE_LINE, NOW, T0, seg, shown
 from tests.unit.test_conversations_v3_transactions import (  # noqa: F401 -- fixtures
     AT as TX_AT,
@@ -802,6 +810,7 @@ async def test_the_sweep_wakes_an_owner_for_a_set_aside_head_only_with_the_switc
     rows[LEASE].update({**hold('a'), WHY: {'a': BUDGET}})
     rows[C + 'c']['v3_pending'] = False
     # On: the head is all that is left and it is held. Off (rollback): it is owed like any other at once.
+    set_sweep_clock(monkeypatch)
     assert await service.sweep() == (0 if switch == 'on' else 1)
     assert len(frozen.wakes) == (0 if switch == 'on' else 1)
     rows[C + 'c']['v3_pending'] = True

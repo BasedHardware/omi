@@ -18,7 +18,7 @@ from database import conversations_v3 as store
 from database.conversation_epoch import EpochWriter, bump_conversation_epochs
 from database import conversations_v3_backfill_runs as runs
 from database import conversations_v3_leases as leases
-from database import home_visibility_index
+from database import home_visibility_index, transcript_pointer
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.conversations import ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION, has_created_calendar_events
@@ -561,6 +561,7 @@ def undo_live_rederive(uid, held_leases, run_id, entries, *, firestore_client=No
         for entry in entries:
             if entry['id'] in ours and not entry.get('created'):
                 restore[entry['id']] = dict(entry['raw'])
+                transcript_pointer.require_own_reference(uid, entry['id'], restore[entry['id']], 'rederive_undo')
                 filter_processing_write(tx, user, restore[entry['id']])
         rids = {c['recording_id'] for e in entries if e['id'] in ours for c in e.get('claims') or []}
         rids.update(rid for cid in ours for rid in (current[cid] or {}).get('v3_recording_ids') or [])

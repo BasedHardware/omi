@@ -18544,4 +18544,13 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi nu a putut încărca un fișier în acest format. Contactează echipa de suport pentru ajutor.';
+
+  @override
+  String get transcriptReadUnavailable => 'Nu putem încărca această transcriere momentan.';
+
+  @override
+  String get connectDotStepPaste => 'Lipește mesajul copiat în Dot-ul tău';
+
+  @override
+  String get connectDotSetUp => 'Configurează în Dot';
 }

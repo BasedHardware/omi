@@ -43,7 +43,7 @@ workflows:
       vars:
         APP_ID: 6502156163
       flutter: 3.44.5
-      xcode: 27.0
+      xcode: 27.2
       cocoapods: 1.16.2
     cache:
       cache_paths:
@@ -485,7 +485,7 @@ workflows:
       vars:
         APP_ID: 6502156163
       flutter: 3.44.5
-      xcode: 27.0
+      xcode: 27.2
       cocoapods: 1.16.2
     cache:
       cache_paths:
@@ -1119,7 +1119,7 @@ workflows:
       vars:
         APP_ID: 6502156163
       flutter: 3.44.5
-      xcode: 27.0
+      xcode: 27.2
       cocoapods: 1.16.2
     cache:
       cache_paths:

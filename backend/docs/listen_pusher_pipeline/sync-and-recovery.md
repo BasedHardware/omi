@@ -155,6 +155,8 @@ an upload without a session id builds `CreateConversation`. Both summarize their
 transcript segments regardless of the source label. Only an
 `ExternalIntegrationCreateConversation` with integration provenance uses its
 `text`, `text_source`, and `text_source_spec` fields for text-based processing.
+Both routes reject `/` in `client_session_id` or its aliases with HTTP 422
+before deletion checks or writes. The raw ID must name a single tombstone document.
 Segment validation continues to return 422, and processing failures keep the
 existing privacy-safe 5xx / BYOK 429 contract.
 
@@ -1136,3 +1138,10 @@ An incomplete review retains these bounds until a full scan finishes.
 The [shared review](changes/2026-12-28-shared-review.md) uses
 `omi_go_session_audio_purge_passes_total{result="incomplete"}` while a page is pending or a lookup budget
 was reached. Overdue jobs and actual scan failures take priority and still match the overdue alert.
+
+### Audio disposition on upload and poll
+
+The optional string `audio_disposition` on a synchronous result or a completed job authorizes
+cleanup only for `stored` (retained originals), `covered` (committed coverage) or `silence_proved`
+(all units proven silent). An empty transcript alone is `unproved`. Missing, null and unknown
+values convey no authority to delete. Legacy transcript IDs can still acknowledge transcription.

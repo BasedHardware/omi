@@ -18533,4 +18533,13 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi no pudo subir un archivo en este formato. Contacta con soporte para obtener ayuda.';
+
+  @override
+  String get transcriptReadUnavailable => 'No podemos cargar esta transcripción en este momento.';
+
+  @override
+  String get connectDotStepPaste => 'Pega el mensaje copiado en tu Dot';
+
+  @override
+  String get connectDotSetUp => 'Configurar en Dot';
 }

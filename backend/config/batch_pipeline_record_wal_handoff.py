@@ -8,6 +8,11 @@ from config.batch_pipeline_refused_speech import go_account_selected
 _OFF = {'false', '0', 'off', 'no'}
 
 
+def park_after_seal_enabled() -> bool:
+    """Disable new park detachments without disabling receipt readers."""
+    return os.getenv('RECORD_WAL_PARK_AFTER_SEAL_ENABLED', 'true').strip().lower() not in _OFF
+
+
 def handoff_enabled():
     """Admission of exact originals. ``ops_kill``: on unless false/0/off/no (SCA-5807).
 

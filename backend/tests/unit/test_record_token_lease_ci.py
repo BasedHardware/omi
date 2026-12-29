@@ -46,6 +46,25 @@ def test_transaction_and_lifecycle_proofs_are_in_the_emulator_ci_lane():
     assert any('run-emulator-proofs.sh' in step.get('run', '') for step in steps)
 
 
+def test_lifecycle_cache_skips_both_snapshot_steps_but_always_verifies():
+    # Run 52401376840 timed out fetching the same pinned closure on a fresh queue ref.
+    steps = _workflow('backend-emulator-proofs.yml')['jobs']['emulator-proofs']['steps']
+    restore = next(step for step in steps if step.get('id') == 'lifecycle-cache')
+    save = next(step for step in steps if step.get('uses', '').startswith('actions/cache/save@'))
+    assert 'if' not in restore
+    assert save['with'] == restore['with']
+    assert "github.ref == 'refs/heads/main'" in save['if']
+    by_name = {step.get('name'): step for step in steps}
+    refresh = by_name['Refresh lifecycle package indexes']
+    download = by_name['Download lifecycle packages']
+    install = by_name['Install lifecycle local services']
+    verify = by_name['Verify lifecycle dependencies']
+    assert refresh['if'] == download['if'] == "steps.lifecycle-cache.outputs.cache-hit != 'true'"
+    assert 'if' not in install and 'if' not in verify
+    assert steps.index(restore) < steps.index(refresh) < steps.index(download) < steps.index(install)
+    assert steps.index(install) < steps.index(verify) < steps.index(save)
+
+
 @pytest.mark.parametrize('case', ['full', 'protected', 'affected', 'empty-deals'])
 def test_emulator_deals_run_every_proof_exactly_once(monkeypatch, case):
     monkeypatch.syspath_prepend(str(ROOT / 'backend/scripts'))

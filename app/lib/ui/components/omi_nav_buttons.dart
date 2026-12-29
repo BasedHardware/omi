@@ -15,7 +15,7 @@ import 'package:omi/ui/navigation/omi_panes.dart';
 /// swipe and the Android system back, and in the leading of two panes closes its own page.
 ///
 /// ```dart
-/// Scaffold(appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.dataPrivacy)))
+/// Scaffold(appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.dataPrivacy)))
 /// ```
 ///
 /// Use [OmiBackButton.circled] when the header floats over content (conversation detail, app

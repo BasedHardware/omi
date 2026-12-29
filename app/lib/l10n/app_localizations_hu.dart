@@ -18539,4 +18539,13 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi nem tudott ilyen formátumú fájlt feltölteni. Segítségért fordulj a támogatáshoz.';
+
+  @override
+  String get transcriptReadUnavailable => 'Az átiratot most nem tudjuk betölteni.';
+
+  @override
+  String get connectDotStepPaste => 'Illeszd be a másolt üzenetet a Dotodba';
+
+  @override
+  String get connectDotSetUp => 'Beállítás a Dotban';
 }

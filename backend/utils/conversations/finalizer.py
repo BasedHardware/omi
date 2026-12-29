@@ -776,7 +776,7 @@ async def _finalize_admitted_conversation(
         # receipt, keyframes, and arrival intent are not derived intelligence
         # (§1.7) and must still run so a free-tier desktop meeting wakes Chat.
         skip_derived_effects = (
-            bool(conversation_data.get('recording'))
+            bool(conversation_data.get('recording') or conversation_data.get('v3_quiet_repair'))
             or derived_disposition[0] == DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
         )
         stage = 'derived_effects'

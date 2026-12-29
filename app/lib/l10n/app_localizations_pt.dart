@@ -18510,4 +18510,13 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'O Omi não conseguiu enviar um arquivo neste formato. Entre em contato com o suporte para obter ajuda.';
+
+  @override
+  String get transcriptReadUnavailable => 'Não conseguimos carregar esta transcrição neste momento.';
+
+  @override
+  String get connectDotStepPaste => 'Cole a mensagem copiada no seu Dot';
+
+  @override
+  String get connectDotSetUp => 'Configurar no Dot';
 }

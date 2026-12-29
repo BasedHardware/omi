@@ -18523,4 +18523,13 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi ಈ ಫಾರ್ಮ್ಯಾಟ್‌ನ ಫೈಲ್ ಅಪ್‌ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಸಹಾಯಕ್ಕಾಗಿ ಬೆಂಬಲವನ್ನು ಸಂಪರ್ಕಿಸಿ.';
+
+  @override
+  String get transcriptReadUnavailable => 'ಈ ಪ್ರತಿಲಿಪಿಯನ್ನು ಪ್ರಸ್ತುತ ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ.';
+
+  @override
+  String get connectDotStepPaste => 'ನಕಲಿಸಿದ ಸಂದೇಶವನ್ನು ನಿಮ್ಮ Dot ಗೆ ಅಂಟಿಸಿ';
+
+  @override
+  String get connectDotSetUp => 'Dot ನಲ್ಲಿ ಸೆಟಪ್ ಮಾಡಿ';
 }

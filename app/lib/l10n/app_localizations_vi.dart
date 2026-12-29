@@ -18468,4 +18468,13 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi không thể tải lên tệp ở định dạng này. Hãy liên hệ bộ phận hỗ trợ để được trợ giúp.';
+
+  @override
+  String get transcriptReadUnavailable => 'Hiện tại chúng tôi không thể tải bản chép lời này.';
+
+  @override
+  String get connectDotStepPaste => 'Dán tin nhắn đã sao chép vào Dot của bạn';
+
+  @override
+  String get connectDotSetUp => 'Thiết lập trên Dot';
 }

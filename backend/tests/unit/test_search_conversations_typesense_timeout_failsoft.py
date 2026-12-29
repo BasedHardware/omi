@@ -7,8 +7,12 @@ os.environ.setdefault('TYPESENSE_HOST_PORT', '8108')
 from unittest.mock import patch
 
 import pytest
+from typesense.api_call import ApiCall
+from urllib3.exceptions import MaxRetryError, NewConnectionError, ReadTimeoutError
 
+from utils.conversations import search as conversation_search
 from utils.conversations.search import ConversationSearchUnavailableError, search_conversations
+from utils.other.list_budget import ListReadBudgetExhausted
 from utils.retrieval.lexical_recall import PLAIN_SEARCH_CUTOFF_MS
 
 
@@ -183,3 +187,55 @@ def test_empty_plain_search_without_filters_skips_index_and_counter():
         assert search_conversations('owner', '  ')['items'] == []
         client.collections.__getitem__.assert_not_called()
         counter.labels.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'failure, expected',
+    [
+        ({'search_cutoff': True}, 'search_cutoff'),
+        (ApiCall.get_exception(408)(408, 'secret-raw-detail'), 'http_408'),
+        (TimeoutError('secret-raw-detail'), 'timeout'),
+        (ListReadBudgetExhausted('deadline'), 'timeout'),
+        (MaxRetryError(None, '/', ReadTimeoutError(None, '/', 'secret-raw-detail')), 'timeout'),
+        (ConnectionResetError('secret-raw-detail'), 'connection'),
+        (MaxRetryError(None, '/', NewConnectionError(None, 'secret-raw-detail')), 'connection'),
+        (ApiCall.get_exception(503)(503, 'secret-raw-detail'), 'other'),
+        (RuntimeError('secret-raw-detail'), 'other'),
+    ],
+)
+def test_keyword_failure_logs_only_closed_class(monkeypatch, caplog, failure, expected):
+    monkeypatch.setattr(conversation_search, 'lexical_recall_enabled', lambda: False)
+    with patch.object(conversation_search, '_get_typesense_search_client') as get_client:
+        get_client.return_value.collections['conversations'].documents.search.side_effect = [failure, failure]
+        assert conversation_search.keyword_search_conversation_ids('secret-uid', 'secret-query') == []
+        with pytest.raises(ConversationSearchUnavailableError, match='^Keyword index unavailable$') as caught:
+            conversation_search.keyword_search_conversation_ids('secret-uid', 'secret-query', raise_on_error=True)
+
+    assert caught.value.error_class == expected
+    assert [r.message for r in caplog.records if r.levelname == 'WARNING'] == [
+        f'keyword_search_conversation_ids failed, falling back to vector-only: error_class={expected}'
+    ] * 2
+    assert 'secret-raw-detail' not in caplog.text
+    assert 'secret-query' not in caplog.text
+    assert 'secret-uid' not in caplog.text
+
+
+def test_ranked_cutoff_logs_only_closed_class(monkeypatch, caplog):
+    monkeypatch.setattr(conversation_search, 'lexical_recall_enabled', lambda: True)
+    with patch.object(conversation_search, '_get_typesense_search_client') as get_client:
+        get_client.return_value.multi_search.perform.return_value = {'results': [{'search_cutoff': True}]}
+        assert conversation_search.keyword_search_conversation_ids('secret-uid', 'Acme contract') == []
+    assert caplog.messages == ['ranked conversation keyword search failed error_class=search_cutoff']
+
+
+def test_ranked_per_search_408_logs_http_status_and_falls_back(monkeypatch, caplog):
+    monkeypatch.setattr(conversation_search, 'lexical_recall_enabled', lambda: True)
+    with patch.object(conversation_search, '_get_typesense_search_client') as get_client:
+        client = get_client.return_value
+        client.multi_search.perform.return_value = {'results': [{'code': 408, 'error': 'Request Timeout'}]}
+        plain = client.collections['conversations'].documents.search
+        plain.return_value = {'hits': []}
+        assert conversation_search.keyword_search_conversation_ids('secret-uid', 'Acme contract') == []
+        plain.assert_called_once()
+    assert 'ranked conversation keyword search failed error_class=http_408' in caplog.messages
+    assert 'Request Timeout' not in caplog.text

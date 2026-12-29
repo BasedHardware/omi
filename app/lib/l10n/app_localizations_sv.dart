@@ -18487,4 +18487,13 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi kunde inte ladda upp en fil i det här formatet. Kontakta supporten för hjälp.';
+
+  @override
+  String get transcriptReadUnavailable => 'Vi kan inte läsa in den här transkriptionen just nu.';
+
+  @override
+  String get connectDotStepPaste => 'Klistra in det kopierade meddelandet i din Dot';
+
+  @override
+  String get connectDotSetUp => 'Konfigurera i Dot';
 }

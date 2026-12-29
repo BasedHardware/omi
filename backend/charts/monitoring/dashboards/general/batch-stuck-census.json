@@ -4122,6 +4122,92 @@
               "values": false
             }
           }
+        },
+        {
+          "id": 123,
+          "type": "stat",
+          "title": "Playback saver \u00b7 hourly rate and current pods",
+          "description": "New files written per second over the last hour. Compare Running pods with the desired Deployment size. The full run requests six. One is the review step, zero is stopped.",
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Mixed --"
+          },
+          "gridPos": {
+            "x": 8,
+            "y": 93,
+            "w": 16,
+            "h": 5
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "legendFormat": "Files/s \u00b7 1h",
+              "expr": "sum(rate(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=\"stored\"}[1h])) or vector(0)",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "gmp-cloud-run"
+              },
+              "format": "time_series",
+              "instant": true,
+              "range": false
+            },
+            {
+              "refId": "B",
+              "legendFormat": "Running pods",
+              "expr": "sum(max by (pod) (kube_pod_status_phase{namespace=\"prod-omi-backend\",pod=~\"go-playback-saver-.*\",phase=\"Running\"})) or vector(0)",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "format": "time_series",
+              "instant": true,
+              "range": false
+            },
+            {
+              "refId": "C",
+              "legendFormat": "Desired pods",
+              "expr": "max(kube_deployment_spec_replicas{namespace=\"prod-omi-backend\",deployment=\"go-playback-saver\"}) or vector(0)",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "format": "time_series",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Files/s \u00b7 1h"
+                },
+                "properties": [
+                  {
+                    "id": "decimals",
+                    "value": 2
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value_and_name",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            }
+          }
         }
       ]
     },

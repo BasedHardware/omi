@@ -119,7 +119,7 @@ async def answer(
         logger.warning('event=pre_connection_gate outcome=retry exception_type=%s', type(error).__name__)
         return sync_unavailable_response('pre_connection_gate')
     if stored:
-        return covered_response()
+        return covered_response(disposition='stored')
     for file in files:
         file.file.seek(0)
     return None

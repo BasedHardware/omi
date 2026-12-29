@@ -29,6 +29,7 @@ from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
 from config.batch_conversation_speakers import BATCH_CONVERSATION_SCOPE
 from database import recording_cuts
+from models.playback_spans import unpack_audio_file
 from database.audio_timeline import COVERAGE_TOLERANCE_SECONDS, chunk_span_bounds
 from database.conversation_disclosure import instant
 from utils.audio_timeline import is_audio_timeline_v2
@@ -234,7 +235,10 @@ def manifest_inventory(audio_files: Any) -> Optional[List[Tuple[float, Optional[
         if not isinstance(audio_file, Mapping):
             return None
         timestamps: Any = audio_file.get('chunk_timestamps')
-        file_spans: Any = audio_file.get('chunk_spans')
+        try:
+            file_spans: Any = unpack_audio_file(audio_file).get('chunk_spans')
+        except ValueError:
+            return None
         if not isinstance(timestamps, Sequence) or isinstance(timestamps, (str, bytes)):
             continue
         if file_spans is None:
@@ -285,7 +289,10 @@ def prepare_audio_coverage(
             return PreparedAudioCoverage(validated=False)
         if not isinstance(audio_file, Mapping):
             return PreparedAudioCoverage(validated=False)
-        file_spans: Any = audio_file.get('chunk_spans')
+        try:
+            file_spans: Any = unpack_audio_file(audio_file).get('chunk_spans')
+        except ValueError:
+            return PreparedAudioCoverage(validated=False)
         timestamps: Any = audio_file.get('chunk_timestamps')
         for value in (file_spans, timestamps):
             if not isinstance(value, Sequence) or isinstance(value, (str, bytes)) or not value:

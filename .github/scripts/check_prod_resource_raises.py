@@ -316,6 +316,9 @@ def render(chart):
                 '--set',
                 'speakerLearning.readback=approved,speakerLearning.handlerUrl=https://sync.example/learn,'
                 'speakerLearning.invokerServiceAccount=learn@example.com',
+                # The chart refuses live developer webhooks. They change no resource request.
+                '--set',
+                'devWebhooks=shadow',
             ]
         output = subprocess.check_output(
             [

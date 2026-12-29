@@ -99,7 +99,8 @@ class _GoogleCalendarSelectionPageState extends State<GoogleCalendarSelectionPag
     final data = _loadedOwner == GoogleCalendarService.meetingCacheOwner ? _data : null;
     final primary = data?.calendars.where((row) => row.primary).firstOrNull;
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
+        isStep: true,
         leading: const OmiBackButton(),
         title: Text(context.l10n.calendarSettings),
         actions: [

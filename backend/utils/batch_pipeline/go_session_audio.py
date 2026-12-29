@@ -41,7 +41,7 @@ from database.go_conversation_purge import GO_SESSION_BINDING
 from database.record_projection_rebuild import go_only as _go_only
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import encryption
-from utils.batch_pipeline import go_session, piece_audio
+from utils.batch_pipeline import go_session, go_session_audio_listing, piece_audio
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
@@ -55,6 +55,7 @@ from utils.sync.stage import current_stage
 
 logger = logging.getLogger(__name__)
 
+REUSED = Counter('omi_go_session_audio_reused_prefix', 'Piece attempts that reused one or more shorter playback files.')
 CHECKED = Counter('omi_go_session_audio_checked', 'Playback file checks by the saver.', ['outcome'])
 PIECES = Counter(
     'omi_go_session_audio_chunks_total',
@@ -283,8 +284,13 @@ def _mark_synced(client, uid, session, conversation_id, keys=(), *, dry_run=Fals
 
 
 def _segments(uid, row) -> list[dict]:
+    # Revealing speaker sidecars mutates inline segments. Keep the stored
+    # snapshot intact for the quiet listing's transaction comparison.
+    raw = row.get('transcript_segments')
+    if isinstance(raw, list):
+        raw = [dict(segment) for segment in raw]
     segments = conversations_db.decode_transcript_segments_verified(
-        uid, row.get('transcript_segments'), bool(row.get('transcript_segments_compressed'))
+        uid, raw, bool(row.get('transcript_segments_compressed'))
     )
     derived = derived_piece_ids(segments)
     units = []
@@ -316,7 +322,7 @@ def _expected_span(wav, start, parts, index, skipped, beside):
     return at + skipped / 16000 + beside / 1000, samples - skipped
 
 
-def _read_back(save, blob, opus, wav, start, parts, index, skipped, beside):
+def _read_back(save, blob, opus, wav, start, parts, index, skipped, beside, prefix=None, created=True):
     try:
         if not blob.generation:
             return 'unreadable'
@@ -331,11 +337,16 @@ def _read_back(save, blob, opus, wav, start, parts, index, skipped, beside):
     pcm = storage.decode_opus_to_pcm(plain, sample_rate=16000)
     span = parse_span_blob_metadata(stored.metadata)
     at, samples = _expected_span(wav, start, parts, index, skipped, beside)
+    if prefix is not None:
+        if prefix >= samples:
+            return 'different'
+        samples = prefix
     if (
         plain != opus
         or not span
         or span['sample_rate'] != 16000
-        or span['start'] != at
+        or abs(span['start'] - at) > (0 if created else piece_audio.TOLERANCE)
+        or span['start'] != float(stored.metadata.get('saver_check_start', span['start']))
         or span['samples'] != samples
         or len(pcm) != 2 * samples
     ):
@@ -417,28 +428,56 @@ class SaverGuard:
             with self.slots:
                 self.reason = 'check'
 
-        def check(blob, opus, skipped, beside):
-            nonlocal gone
-            if (written is None and not self.limit) or random() >= self.share:
+        def discard():
+            if written is None or not written.generation or not written.metageneration:
                 return
             try:
+                with storage.audio_purge_gate(save.uid):
+                    audio_purge.delete_generation(written)
+            except NotFound:
+                pass
+            except Exception as error:
+                # The upload marker still requires a read on every saver pod.
+                logger.error('event=go_session_audio outcome=cleanup_failed exception_type=%s', type(error).__name__)
+
+        sampled = random() < self.share
+
+        def check(blob, opus, skipped, beside, prefix):
+            nonlocal gone
+            if prefix is not None and not save.reused_prefix:
+                save.reused_prefix = True
+                REUSED.inc()
+            if written is None:
+                if 'saver_check_start' not in blob.metadata and not (
+                    self.limit and (sampled if prefix is None else random() < self.share)
+                ):
+                    return True
+            elif not sampled:
+                return True
+            try:
+                if prefix is not None:
+                    opus = storage.encode_pcm_to_opus(
+                        pcm[2 * skipped : 2 * (skipped + prefix)], complexity=piece_audio.OPUS_COMPLEXITY
+                    )
                 # Older matches without a PCM hash were proven with the default encoder effort.
                 if written is None and not blob.metadata.get('pcm_sha256'):
                     opus = storage.encode_pcm_to_opus(pcm[2 * skipped :])
+                args = (save, blob, opus, wav, start, parts, index, skipped, beside, prefix, written is not None)
                 try:
-                    outcome = _read_back(save, blob, opus, wav, start, parts, index, skipped, beside)
+                    outcome = _read_back(*args)
                 except GoAdmissionUnavailable:
                     # A credit request to workerd failed before the GET. Retry the read, never the upload.
                     if not self.retry_credit or not self.retry_credit():
                         raise
-                    outcome = _read_back(save, blob, opus, wav, start, parts, index, skipped, beside)
+                    outcome = _read_back(*args)
             except GoAdmissionUnavailable:
+                discard()
                 if not self.limit:
                     raise
                 # No check ran. Stop now, even if the owner's settings changed during the credit wait.
                 CHECKED.labels('unreadable').inc()
                 fail_check()
-                return
+                return False
             except Exception:
                 outcome = 'unreadable'
             try:
@@ -455,6 +494,8 @@ class SaverGuard:
             CHECKED.labels(outcome).inc()
             if outcome not in ('equal', 'gone'):
                 fail_check()
+                discard()
+            return outcome == 'equal'
 
         try:
             result = piece_audio.store(
@@ -465,6 +506,7 @@ class SaverGuard:
                 save.level,
                 remember,
                 on_match=check,
+                check_upload=sampled,
                 before_write=lambda: self.allow(save),
             )
             return None if gone or save.check_failed else result
@@ -512,6 +554,7 @@ def _save_piece(save: 'Save', piece: dict) -> str | None:
         save.owe()
         created = lambda blob: save.unchecked.append((key, blob))
         results = []
+        save.reused_prefix = False
         for index, (at, pcm) in enumerate(cuts):
             if save.guard:
                 result = save.guard.store(save, at, pcm, created, wav, start, parts, index)
@@ -519,6 +562,8 @@ def _save_piece(save: 'Save', piece: dict) -> str | None:
                     return None  # A partial piece stays owed. A retry will recognize the cuts already stored.
             else:
                 result = save.store(at, pcm, created)
+                if result in REFUSED:
+                    return result
             results.append(result)
     except BatchPrivacyBlocked:
         raise
@@ -551,6 +596,7 @@ class Save:
     guard: SaverGuard | None = None
     allowed_until = 0.0
     check_failed = False
+    reused_prefix = False
 
     def __init__(self, client, uid, session, origin, target, row, level, dry_run, deadline, last_try=False):
         self.last_try = last_try
@@ -690,16 +736,29 @@ class Save:
     def _publish(self) -> str:
         """``saved``, or ``unlisted`` when the playback list stays unwritten: the audio is stored, and the recording
         plays once its next save lists it. ``handed_back`` when the saver may not list all of its audio."""
+        quiet = go_session_audio_listing.old_recording(self.row)
         if self.row.get(GO_SESSION_BINDING) == self.session and self.row.get('private_cloud_sync_enabled') is None:
-            # Before the wake below rebuilds a v3 card from the row.
-            _mark_synced(self.client, self.uid, self.session, self.target)
+            # Before the wake below rebuilds a v3 card from the row. The quiet listing compares the row it is given.
+            left, _ = _mark_synced(self.client, self.uid, self.session, self.target)
+            if left is None:
+                self.row = {**self.row, 'private_cloud_sync_enabled': True}
         # Also when nothing is left to write: an earlier save may have died before it listed its audio.
         chunks_only = saver_chunks_only()
         if chunks_only and not _go_only(self.target, self.row):
             return 'handed_back'
-        outcome = persist_sync_playback(
-            self.uid, self.target, self.row, on_listing=LISTINGS.inc, chunks_only=chunks_only
-        )
+        if quiet:
+            result = go_session_audio_listing.publish(
+                self.client, self.uid, self.target, self.row, LISTINGS.inc, chunks_only
+            )
+            if result in ('applied', 'unchanged', 'no_chunks'):
+                return 'saved'
+            if result not in go_session_audio_listing.RETRY:
+                return 'unlisted'
+            outcome = 'error'
+        else:
+            outcome = persist_sync_playback(
+                self.uid, self.target, self.row, on_listing=LISTINGS.inc, chunks_only=chunks_only
+            )
         if outcome not in ('error', 'deferred', 'held', 'too_large'):
             return 'saved'
         if chunks_only and outcome != 'too_large':
