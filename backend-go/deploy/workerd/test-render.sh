@@ -257,6 +257,15 @@ claims_ok '[]' "$saver_env" && claims_ok "$saver_env" '[]' ||
   { echo 'claims preflight refused the audio saver key' >&2; exit 1; }
 ! claims_ok '[]' "${saver_env/go-playback-saver/other-secret}" ||
   { echo 'claims preflight admitted the audio saver key from another Secret' >&2; exit 1; }
+# SCA-11601: fixed production retained-record buckets and GO_RECORDING_SHADOW may appear on a running worker.
+record_buckets='[{"name":"BUCKET_PRIVATE_CLOUD_SYNC","value":"omi-private-cloud-sync"},{"name":"BUCKET_AUDIO_CANONICAL_REGIONAL","value":"omi-audio-canonical-uc1"},{"name":"BUCKET_AUDIO_DERIVED","value":"omi-audio-derived-uc1"}]'
+claims_ok '[]' "$record_buckets" && claims_ok "$record_buckets" '[]' ||
+  { echo 'claims preflight refused the fixed production retained-record buckets' >&2; exit 1; }
+! claims_ok '[]' "${record_buckets/omi-audio-derived-uc1/other-bucket}" ||
+  { echo 'claims preflight admitted an unexpected retained-record bucket' >&2; exit 1; }
+shadow_env='[{"name":"GO_RECORDING_SHADOW","value":"false"}]'
+claims_ok '[]' "$shadow_env" && claims_ok "$shadow_env" '[]' && claims_ok "$shadow_env" "${shadow_env/false/true}" ||
+  { echo 'claims preflight refused GO_RECORDING_SHADOW' >&2; exit 1; }
 # SCA-10726: Release may set or clear the multipart transcript switch and cohort on a running worker.
 multipart_env='[{"name":"CONVERSATIONS_V3_MULTIPART_WRITES","value":"on"},{"name":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","value":"uid:fixture"}]'
 claims_ok '[]' "$multipart_env" && claims_ok "$multipart_env" '[]' ||
