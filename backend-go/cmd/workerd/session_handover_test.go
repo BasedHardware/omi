@@ -24,16 +24,19 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 type handoverFixture struct {
+	db      docstoretest.Bench
 	t       *testing.T
 	gpu     sessionGPU
 	pool    *pgxpool.Pool
 	privacy sessionprivacy.Store
 	deletes atomic.Int32
+	gone    atomic.Bool // the bucket no longer has the audio
 }
 
 // countingVendor answers every send with the same transcript.
@@ -59,12 +62,16 @@ func newHandoverFixture(t *testing.T) *handoverFixture {
 	t.Helper()
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
 	store.SecondTranscriber = true
-	f := &handoverFixture{t: t, pool: pool, privacy: privacy}
+	f := &handoverFixture{t: t, pool: pool, privacy: privacy, db: vendorDeletionDB(t, store)}
 	codec := crypt.New(strings.Repeat("a", 32))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete {
 			f.deletes.Add(1)
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if f.gone.Load() {
+			http.Error(w, "No such object", http.StatusNotFound)
 			return
 		}
 		parts := strings.Split(r.URL.Path, "/")

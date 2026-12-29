@@ -272,7 +272,7 @@ def test_byok_cache_invalidated_by_real_deactivation_writer(env, monkeypatch):
     assert len(env[0].reads) == 1
     users.clear_byok_active('u')
     assert not users.is_byok_active('u')
-    assert len(env[0].reads) == 2
+    assert env[0].reads == ['users/u', 'account_deletions/u', 'users/u']
 
 
 # Each uncached total also reads the month document for the seconds Go published.

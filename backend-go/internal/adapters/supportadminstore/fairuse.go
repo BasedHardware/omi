@@ -40,7 +40,9 @@ func (s *Store) Flagged(ctx context.Context, call apix.Call, stage string, limit
 		}
 		all = append(all, current...)
 	}
-	slices.SortStableFunc(all, compareFlagged)
+	if len(s.groups) > 1 {
+		slices.SortStableFunc(all, compareFlagged)
+	}
 	out := make([]map[string]any, min(limit, len(all)))
 	for i := range out {
 		out[i] = all[i].Fields
@@ -53,7 +55,7 @@ func (s *Store) currentRows(ctx context.Context, call apix.Call, docs *docstore.
 	all := rows[:0]
 	for _, row := range rows {
 		owner, id, ok := ownerPath(row.Path, fairState)
-		if !ok || id != "current" {
+		if !ok || (s.directory != nil && id != "current") {
 			continue
 		}
 		if len(s.groups) > 1 {

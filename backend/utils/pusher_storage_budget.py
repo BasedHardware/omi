@@ -3,6 +3,10 @@
 from dataclasses import dataclass
 import os
 import threading
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from utils.other.audio_outbox_metrics import LiveAudioWindow
 
 # ceil(20 MiB * 4/3): an enabled live lane must admit even the largest
 # protocol-valid socket window when otherwise idle. A contract test pins this
@@ -73,3 +77,4 @@ class RetainedPcmWindow:
     frames: list[dict]
     conversation_id: str | None
     start: float | None
+    observation: 'LiveAudioWindow'

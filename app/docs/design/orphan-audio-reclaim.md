@@ -12,7 +12,8 @@ emit **Offline Sync Coverage** under normal consent and sampling. Its three coun
 the files outside SQLite. A matching current-owner reference with no conflicting evidence
 counts as ambiguous. Missing, conflicting and foreign ownership evidence counts as unknown
 owner. The historical formats have no durable proof of non-submission, so the proven-unsent
-count is zero even when a phone may have unsent files. The local version marker prevents
+count is zero even when a phone may have unsent files. A fourth number, the rows in SQLite,
+suggests a lost list when it is near zero beside many files outside SQLite. The local version marker prevents
 repeated attempts across sign-out. Non-reporting installations remain unknown. Index recovery
 must never grant permission to release a pendant copy.
 

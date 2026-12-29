@@ -227,15 +227,18 @@ bool presentFinishOutcome(
   // A swipe back during the finish has already popped the live route; it only stays mounted while
   // it animates out, and a pop then would take Home with it and leave the navigator empty.
   final route = ModalRoute.of(context);
-  if (route == null || !route.isCurrent) return false;
+  if (route == null || !OmiPanes.isVisible(context)) return false;
   // Experimental design: Finish on the live page closes it and returns to Home, where the ended
   // conversation's row is; it does not slide the conversation's page in over the live one.
   // Reliability experiment fast_end_feedback: the conversation's page opens, as without the design:
   // its title and then its summary land there.
   if (page != null && (!ExperimentalDesign.enabled || ReliabilityExperiments.enabled('fast_end_feedback'))) {
-    unawaited(Navigator.of(context).pushReplacement(omiPageRoute(builder: (_) => page)));
+    omiReplace(
+      context,
+      omiPageRoute<dynamic>(builder: (_) => page, page: page is OmiPanePage ? page as OmiPanePage : null),
+    );
   } else {
-    Navigator.of(context).pop();
+    omiPop(context);
   }
   return false;
 }

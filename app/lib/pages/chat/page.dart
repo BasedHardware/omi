@@ -9,13 +9,16 @@
 import 'package:omi/pages/chat/widgets/chat_budget_pause.dart';
 import 'dart:async';
 
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'package:collection/collection.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:pull_down_button/pull_down_button.dart';
 import 'package:uuid/uuid.dart';
@@ -77,6 +80,10 @@ class ChatPage extends StatefulWidget {
   final bool autoStartVoice;
   final ChatPageContext? initialChatContext;
 
+  /// Beside Home with nothing opened yet. It has no close control, and nothing happens on its own
+  /// that the reader would only expect after opening chat: no health sync, no plans sheet.
+  final bool resting;
+
   const ChatPage({
     super.key,
     this.isPivotBottom = false,
@@ -84,6 +91,7 @@ class ChatPage extends StatefulWidget {
     this.initialDraft,
     this.autoStartVoice = false,
     this.initialChatContext,
+    this.resting = false,
   });
 
   @override
@@ -91,6 +99,10 @@ class ChatPage extends StatefulWidget {
 }
 
 class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
+  /// The chat that owns read-aloud. A closing chat outlives the one that takes over while it slides
+  /// away, and must not switch the new one's off.
+  static ChatPageState? _reader;
+
   TextEditingController textController = TextEditingController();
   late ScrollController scrollController;
   late FocusNode textFieldFocusNode;
@@ -148,6 +160,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     textFieldFocusNode = FocusNode();
     textFieldFocusNode.addListener(() {
       if (textFieldFocusNode.hasFocus) {
+        if (widget.resting) _syncHealthOnce();
         // Keep the live edge visible when the keyboard opens only if the reader is following.
         _scheduleModeAwareScroll(delayMs: 300, animated: true);
       }
@@ -158,6 +171,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
       if (!mounted) return;
       var provider = context.read<MessageProvider>();
       _messageProvider = provider;
+      _reader = this;
       provider.readAloud.active = true;
       // Listen for quota exceeded from any send path (text or voice)
       provider.addListener(_onMessageProviderChanged);
@@ -172,7 +186,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
         setState(() => _chatScope = widget.initialChatContext);
       }
       // Sync Apple Health data if connected (ensures fresh data for health queries)
-      _syncAppleHealthIfConnected();
+      if (!widget.resting) _syncHealthOnce();
       // Auto-start voice recording if requested (e.g., from home chat bar mic button)
       if (widget.autoStartVoice && _isInitialLoad) {
         _runLater(const Duration(milliseconds: 300), () {
@@ -217,6 +231,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   void _onMessageProviderChanged() {
     final provider = context.read<MessageProvider>();
     _observeMessagesForAutoScroll(provider);
+    // At rest a limit reached earlier waits until the reader sends something here.
+    if (widget.resting && _sendTurn == 0) return;
     if (mounted && provider.isChatQuotaExceeded && !_quotaSheetShown) {
       _quotaSheetShown = true;
       if (provider.chatAtCap == null) _showPlansSheetOnQuotaExceeded();
@@ -254,14 +270,17 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final readAloud = _messageProvider?.readAloud;
-    if (readAloud == null) return;
+    if (readAloud == null || _reader != this) return;
     readAloud.active = state == AppLifecycleState.resumed;
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _messageProvider?.readAloud.active = false;
+    if (_reader == this) {
+      _reader = null;
+      _messageProvider?.readAloud.active = false;
+    }
     _messageProvider?.removeListener(_onMessageProviderChanged);
     _cancelOwnedLifecycleTimers();
     _latestJumpIdleTimer?.cancel();
@@ -304,6 +323,14 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     _ownedLifecycleTimers.clear();
   }
 
+  bool _healthSynced = false;
+
+  void _syncHealthOnce() {
+    if (_healthSynced) return;
+    _healthSynced = true;
+    _syncAppleHealthIfConnected();
+  }
+
   void _syncAppleHealthIfConnected() async {
     final appleHealthService = AppleHealthService();
     if (appleHealthService.isAvailable) {
@@ -321,6 +348,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final docked = widget.resting || OmiPanes.isDocked(context);
+    final rail = OmiSideRail.shownIn(context);
 
     return ChatEntrance(
       child: Selector2<MessageProvider, ConnectivityProvider, Object>(
@@ -355,87 +384,144 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
           // Empty, the sheet is glass over the blurred page underneath (chat_route.dart); once there
           // is a transcript it turns solid so long answers stay readable.
           final isGlass = provider.messages.isEmpty && !provider.isLoadingMessages && !provider.isClearingChat;
+          final historyFailed = provider.historyProblem != null && !provider.isLoadingMessages;
+          final historyError =
+              OmiErrorState(message: context.l10n.somethingWentWrong, onRetry: provider.refreshMessages);
+          final greeting = ChatGreeting(isConnected: connectivityProvider.isConnected, name: prefs.givenName);
           return AnimatedContainer(
             duration: const Duration(milliseconds: 260),
             curve: Curves.easeOut,
-            color: isGlass ? Colors.transparent : OmiColors.surface0,
-            child: Scaffold(
-              key: scaffoldKey,
-              backgroundColor: Colors.transparent,
-              appBar: ChatHeader(provider: provider),
-              endDrawer: ChatAppsDrawer(
-                onSelectApp: (id) => _handleAppSelection(id, context.read<AppProvider>()),
-                onEnableApps: _navigateToChatAppsPage,
-                onDisableApp: _disableChatApp,
-                onClearChat: _showClearChatDialog,
-              ),
-              onEndDrawerChanged: (isOpened) {
-                if (isOpened) {
-                  // Unfocus text field when drawer opens
-                  textFieldFocusNode.unfocus();
-                }
-              },
-              // Toasts float above the composer instead of covering it (ux-contract §6).
-              body: ValueListenableBuilder<double>(
-                valueListenable: _composerHeight,
-                builder: (context, composerHeight, child) {
-                  // A toast already sits above the safe area, which the composer's height includes.
-                  final clearance = composerHeight - MediaQuery.paddingOf(context).bottom;
-                  return OmiFeedbackClearance(bottom: clearance > 0 ? clearance : 0, child: child!);
+            // Docked there is no page underneath to look through to.
+            color: isGlass && !docked ? Colors.transparent : OmiColors.surface0,
+            child: _sideRail(_ShortWindow(
+              child: Scaffold(
+                key: scaffoldKey,
+                backgroundColor: Colors.transparent,
+                appBar: ChatHeader(provider: provider, docked: docked, closable: !widget.resting, rail: rail),
+                endDrawer: ChatAppsDrawer(
+                  onSelectApp: (id) => _handleAppSelection(id, context.read<AppProvider>()),
+                  onEnableApps: _navigateToChatAppsPage,
+                  onDisableApp: _disableChatApp,
+                  onClearChat: _showClearChatDialog,
+                ),
+                onEndDrawerChanged: (isOpened) {
+                  if (isOpened) {
+                    // Unfocus text field when drawer opens
+                    textFieldFocusNode.unfocus();
+                  }
                 },
-                child: GestureDetector(
-                  onTap: () {
-                    // Hide keyboard when tapping outside textfield
-                    FocusScope.of(context).unfocus();
+                // Toasts float above the composer instead of covering it (ux-contract §6).
+                body: ValueListenableBuilder<double>(
+                  valueListenable: _composerHeight,
+                  builder: (context, composerHeight, child) {
+                    // A toast already sits above the safe area, which the composer's height includes.
+                    final clearance = composerHeight - MediaQuery.paddingOf(context).bottom;
+                    return OmiFeedbackClearance(bottom: clearance > 0 ? clearance : 0, child: child!);
                   },
-                  child: Column(
-                    children: [
-                      // Hidden while its retry runs: the loading state below is the one indicator.
-                      if (provider.historyProblem != null && !provider.isLoadingMessages)
-                        OmiErrorState(message: context.l10n.somethingWentWrong, onRetry: provider.refreshMessages),
-                      if (provider.hasOlderMessages)
-                        TextButton(
-                          key: const Key('chat_load_older'),
-                          onPressed: provider.loadingOlderMessages || !provider.canSwitchChat
-                              ? null
-                              : () => _loadOlderMessages(provider),
-                          child: provider.loadingOlderMessages
-                              ? const OmiSpinner(size: OmiSpinnerSize.small)
-                              : Text(context.l10n.showMore),
+                  child: GestureDetector(
+                    onTap: () {
+                      // Hide keyboard when tapping outside textfield
+                      FocusScope.of(context).unfocus();
+                    },
+                    child: Column(
+                      children: [
+                        // Hidden while its retry runs: the loading state below is the one indicator.
+                        if (historyFailed && provider.messages.isNotEmpty)
+                          _HiddenWhenShort(tight: true, child: historyError),
+                        if (provider.hasOlderMessages)
+                          _HiddenWhenShort(
+                            child: TextButton(
+                              key: const Key('chat_load_older'),
+                              onPressed: provider.loadingOlderMessages || !provider.canSwitchChat
+                                  ? null
+                                  : () => _loadOlderMessages(provider),
+                              child: provider.loadingOlderMessages
+                                  ? const OmiSpinner(size: OmiSpinnerSize.small)
+                                  : Text(context.l10n.showMore),
+                            ),
+                          ),
+                        // Messages area - takes up remaining space
+                        Expanded(
+                          child: provider.isLoadingMessages && !provider.hasCachedMessages
+                              ? OmiLoadingState(label: provider.firstTimeLoadingText)
+                              : provider.isClearingChat
+                                  ? OmiLoadingState(label: context.l10n.deletingMessages)
+                                  : (provider.messages.isEmpty)
+                                      ? historyFailed
+                                          // One scroll view: at the largest text the two do not fit together.
+                                          ? SingleChildScrollView(child: Column(children: [historyError, greeting]))
+                                          : greeting
+                                      : _buildTranscript(provider),
                         ),
-                      // Messages area - takes up remaining space
-                      Expanded(
-                        child: provider.isLoadingMessages && !provider.hasCachedMessages
-                            ? OmiLoadingState(label: provider.firstTimeLoadingText)
-                            : provider.isClearingChat
-                                ? OmiLoadingState(label: context.l10n.deletingMessages)
-                                : (provider.messages.isEmpty)
-                                    ? ChatGreeting(isConnected: connectivityProvider.isConnected, name: prefs.givenName)
-                                    : _buildTranscript(provider),
-                      ),
-                      const ChatBudgetPause(),
-                      // Measured on every size change (a longer draft, an attachment, a chip).
-                      NotificationListener<SizeChangedLayoutNotification>(
-                        onNotification: (_) {
-                          _measureComposer();
-                          return true;
-                        },
-                        child: SizeChangedLayoutNotifier(
-                          child: KeyedSubtree(
-                            key: _composerKey,
-                            child: _buildComposer(context, provider, connectivityProvider),
+                        const ChatBudgetPause(),
+                        // Measured on every size change (a longer draft, an attachment, a chip).
+                        NotificationListener<SizeChangedLayoutNotification>(
+                          onNotification: (_) {
+                            _measureComposer();
+                            return true;
+                          },
+                          child: SizeChangedLayoutNotifier(
+                            child: KeyedSubtree(
+                              key: _composerKey,
+                              child: _ComposerRoom(
+                                headerHeight: ChatHeader(provider: provider, rail: rail).preferredSize.height,
+                                child: _buildComposer(context, provider, connectivityProvider),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
+            )),
           );
         },
       ),
     );
+  }
+
+  /// iPhone Duo's side strip: Close at the top and the mic at the foot. The chat resting beside Home
+  /// has nothing to close.
+  Widget _sideRail(Widget child) => OmiSideRail(
+        leave: widget.resting ? null : const OmiCloseButton.circled(key: Key('chat_close'), diameter: kOmiMinTapTarget),
+        foot: [if (OmiSideRail.shownIn(context)) _railMic()],
+        child: child,
+      );
+
+  /// Whether the mic stands at the foot of the side rail instead of in the composer: until something
+  /// is typed, said or being answered, and while no keyboard covers the rail's foot.
+  bool _micInRail(BuildContext context, MessageProvider provider, {required bool voiceActive, required String draft}) =>
+      OmiSideRail.shownIn(context) &&
+      MediaQuery.viewInsetsOf(context).bottom == 0 &&
+      provider.chatAtCap == null &&
+      !provider.canStopReply &&
+      !voiceActive &&
+      draft.isEmpty;
+
+  Widget _railMic() => Consumer<VoiceRecorderProvider>(
+        builder: (context, voice, _) => ValueListenableBuilder<TextEditingValue>(
+          valueListenable: textController,
+          builder: (context, value, _) {
+            final provider = context.read<MessageProvider>();
+            if (!_micInRail(context, provider, voiceActive: voice.isActive, draft: value.text)) {
+              return const SizedBox.shrink();
+            }
+            return OmiRailPrimaryButton(
+              key: const Key('chat_rail_mic'),
+              icon: const FaIcon(FontAwesomeIcons.microphone, size: 22),
+              label: context.l10n.startVoiceRecording,
+              onPressed: () => _startVoice(voice),
+            );
+          },
+        ),
+      );
+
+  void _startVoice(VoiceRecorderProvider voice) {
+    OmiHaptics.light();
+    FocusScope.of(context).unfocus();
+    voice.startRecording();
   }
 
   Future<void> _loadOlderMessages(MessageProvider provider) async {
@@ -540,6 +626,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
         final recording = voiceRecorderProvider.state == VoiceRecorderState.recording;
         return Column(
           mainAxisSize: MainAxisSize.min,
+          // Painted from the card up, so its shadow dims the transcript but not the chips above it.
+          verticalDirection: VerticalDirection.up,
           children: [
             // Selected images display above the composer
             const ChatSelectedFilesStrip(),
@@ -556,34 +644,33 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                 final l10n = context.l10n;
                 return Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _ComposerChip(
-                          label: l10n.chatScopeAbout(scope!.title ?? l10n.conversationTab),
-                          onRemove: () => setState(() => _chatScope = null),
-                        ),
-                      ],
+                  // Never wider than the page: a long title ends in an ellipsis, before the remove control.
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: _ComposerChip(
+                      label: l10n.chatScopeAbout(scope!.title ?? l10n.conversationTab),
+                      onRemove: () => setState(() => _chatScope = null),
                     ),
                   ),
                 );
               },
             ),
             if (provider.messages.isEmpty && !provider.isLoadingMessages && !provider.isClearingChat)
-              ChatSuggestions(
-                isConnected: connectivityProvider.isConnected,
-                hasExistingData: _chatScope != null ||
-                    (context.watch<ConversationProvider?>()?.conversations.isNotEmpty ?? false) ||
-                    (context.watch<MemoriesProvider?>()?.memories.isNotEmpty ?? false),
-                onSelected: (prompt) {
-                  textController.value = TextEditingValue(
-                    text: prompt,
-                    selection: TextSelection.collapsed(offset: prompt.length),
-                  );
-                  textFieldFocusNode.requestFocus();
-                  OmiHaptics.selection();
-                },
+              _HiddenWhenShort(
+                child: ChatSuggestions(
+                  isConnected: connectivityProvider.isConnected,
+                  hasExistingData: _chatScope != null ||
+                      (context.watch<ConversationProvider?>()?.conversations.isNotEmpty ?? false) ||
+                      (context.watch<MemoriesProvider?>()?.memories.isNotEmpty ?? false),
+                  onSelected: (prompt) {
+                    textController.value = TextEditingValue(
+                      text: prompt,
+                      selection: TextSelection.collapsed(offset: prompt.length),
+                    );
+                    textFieldFocusNode.requestFocus();
+                    OmiHaptics.selection();
+                  },
+                ),
               ),
             ChatComposerEntrance(
               bottom: true,
@@ -611,10 +698,13 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                         padding: const EdgeInsets.only(right: 10, top: 4),
                         child: VoiceRecorderWidget(
                           onTranscriptReady: (transcript, autoSend) {
-                            textController.text = transcript;
+                            // Home's mic opens chat with the saved draft already in the box: keep it, and
+                            // never send words the person has not seen beside the dictation.
+                            final typed = textController.text;
+                            textController.text = VoiceRecorderProvider.appendDictation(typed, transcript);
                             voiceRecorderProvider.close();
                             context.read<MessageProvider>().setNextMessageOriginIsVoice(true);
-                            if (autoSend && transcript.trim().isNotEmpty) {
+                            if (autoSend && typed.trim().isEmpty && transcript.trim().isNotEmpty) {
                               _sendMessageUtil(transcript.trim());
                             }
                           },
@@ -631,27 +721,29 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                             selectionHandleColor: OmiColors.textPrimary,
                           ),
                         ),
-                        child: TextField(
-                          key: const ValueKey('omi.chat.input'),
-                          enabled: true,
-                          controller: textController,
-                          focusNode: textFieldFocusNode,
-                          obscureText: false,
-                          textAlign: TextAlign.start,
-                          decoration: InputDecoration(
-                            hintText: context.l10n.askAnything,
-                            hintStyle: OmiType.callout.copyWith(color: OmiColors.textTertiary),
-                            border: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            contentPadding: const EdgeInsets.only(top: 6, bottom: 4, right: 10),
-                            isDense: true,
+                        child: Builder(
+                          builder: (context) => TextField(
+                            key: const ValueKey('omi.chat.input'),
+                            enabled: true,
+                            controller: textController,
+                            focusNode: textFieldFocusNode,
+                            obscureText: false,
+                            textAlign: TextAlign.start,
+                            decoration: InputDecoration(
+                              hintText: context.l10n.askAnything,
+                              hintStyle: OmiType.callout.copyWith(color: OmiColors.textTertiary),
+                              border: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              contentPadding: const EdgeInsets.only(top: 6, bottom: 4, right: 10),
+                              isDense: true,
+                            ),
+                            minLines: 1,
+                            maxLines: _ShortWindow.of(context) == null && !isLargeText(context) ? 8 : 3,
+                            keyboardType: TextInputType.multiline,
+                            textCapitalization: TextCapitalization.sentences,
+                            style: OmiType.callout.copyWith(height: 1.3),
                           ),
-                          minLines: 1,
-                          maxLines: 8,
-                          keyboardType: TextInputType.multiline,
-                          textCapitalization: TextCapitalization.sentences,
-                          style: OmiType.callout.copyWith(height: 1.3),
                         ),
                       ),
                     Row(
@@ -714,15 +806,14 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                                   },
                                 );
                               }
+                              if (_micInRail(context, provider, voiceActive: voiceActive, draft: value.text)) {
+                                return const SizedBox.shrink();
+                              }
                               if (value.text.isEmpty) {
                                 return ChatComposerRoundButton(
                                   icon: const FaIcon(FontAwesomeIcons.microphone),
                                   label: context.l10n.startVoiceRecording,
-                                  onPressed: () {
-                                    OmiHaptics.light();
-                                    FocusScope.of(context).unfocus();
-                                    voiceRecorderProvider.startRecording();
-                                  },
+                                  onPressed: () => _startVoice(voiceRecorderProvider),
                                 );
                               }
                               final hasText = value.text.trim().isNotEmpty;
@@ -752,10 +843,22 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                 ),
               ),
             ),
-          ],
+          ].reversed.toList(),
         );
       },
     );
+  }
+
+  /// [needs] is the iOS permission [pick] asks for; the photo and file pickers and Android need none.
+  Future<void> _attach(void Function(MessageProvider messages) pick, {Permission? needs}) async {
+    if (!mounted) return;
+    // Refused by the phone: [pick] only says so.
+    final refused = needs != null &&
+        defaultTargetPlatform == TargetPlatform.iOS &&
+        ValueMomentPaywall.mayReachPro(context, ProMoment.chatAttachment) &&
+        await ValueMomentPaywall.refused(needs);
+    if (!mounted || !refused && !await ValueMomentPaywall.proMoment(context, ProMoment.chatAttachment)) return;
+    if (mounted) pick(context.read<MessageProvider>());
   }
 
   Widget _buildAttachButton(BuildContext context, MessageProvider provider) {
@@ -766,7 +869,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
           iconWidget: const FaIcon(FontAwesomeIcons.camera, size: 16),
           onTap: () {
             OmiHaptics.selection();
-            if (mounted) this.context.read<MessageProvider>().captureImage();
+            unawaited(_attach((messages) => messages.captureImage(), needs: Permission.camera));
           },
         ),
         PullDownMenuItem(
@@ -774,7 +877,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
           iconWidget: const FaIcon(FontAwesomeIcons.images, size: 16),
           onTap: () {
             OmiHaptics.selection();
-            if (mounted) this.context.read<MessageProvider>().selectImage();
+            unawaited(_attach((messages) => messages.selectImage()));
           },
         ),
         PullDownMenuItem(
@@ -782,7 +885,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
           iconWidget: const FaIcon(FontAwesomeIcons.folder, size: 16),
           onTap: () {
             OmiHaptics.selection();
-            if (mounted) this.context.read<MessageProvider>().selectFile();
+            unawaited(_attach((messages) => messages.selectFile()));
           },
         ),
       ],
@@ -1162,7 +1265,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   /// Disables a chat app everywhere, with Undo (the same action as Disable on its detail page).
   Future<void> _disableChatApp(App app) async {
     final messageProvider = context.read<MessageProvider>();
-    Navigator.of(context).maybePop(); // close the drawer so the Undo toast is visible
+    scaffoldKey.currentState?.closeEndDrawer(); // close the drawer so the Undo toast is visible
     await disableAppWithUndo(
       context,
       app,
@@ -1216,9 +1319,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
 
     // Get the selected app and send initial message if needed
     var app = appProvider.getSelectedApp();
-    if (messageProvider.messages.isEmpty) {
-      messageProvider.sendInitialAppMessage(app);
-    }
+    messageProvider.greetIfEmpty(app);
   }
 }
 
@@ -1519,4 +1620,83 @@ int _chatMessageSignature(MessageProvider provider, int index) {
     provider.canRetryReply(message),
     last,
   ]);
+}
+
+/// How much height the page has above the keyboard, when that is little: an unfolded phone held
+/// sideways keeps about 300pt while typing. Null when there is plenty. It sits above the [Scaffold],
+/// which hides the keyboard's height from its body, and only what reads it follows the keyboard.
+class _ShortWindow extends StatelessWidget {
+  const _ShortWindow({required this.child});
+
+  static const double _plenty = 400;
+
+  /// Below this, over a keyboard, an error above the transcript and a full composer do not both fit.
+  static const double _plentyForError = 560;
+
+  final Widget child;
+
+  static bool _isTight(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ShortWindowHeight>()?.tight ?? false;
+
+  static double? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_ShortWindowHeight>()?.height;
+
+  @override
+  Widget build(BuildContext context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final height = MediaQuery.sizeOf(context).height - keyboard - MediaQuery.paddingOf(context).top;
+    return _ShortWindowHeight(
+        height: height < _plenty ? height : null,
+        // Without a keyboard the error stays: its Try Again must not be lost in a window that is always tight.
+        tight: height < _plenty || keyboard > 0 && height < _plentyForError,
+        child: child);
+  }
+}
+
+class _ShortWindowHeight extends InheritedWidget {
+  const _ShortWindowHeight({required this.height, required this.tight, required super.child});
+
+  final double? height;
+  final bool tight;
+
+  @override
+  bool updateShouldNotify(_ShortWindowHeight oldWidget) => height != oldWidget.height || tight != oldWidget.tight;
+}
+
+/// Gives its space to the composer while the window is short; it is back when the keyboard closes.
+class _HiddenWhenShort extends StatelessWidget {
+  const _HiddenWhenShort({this.tight = false, required this.child});
+
+  /// Also hidden over a keyboard that leaves the window only tight.
+  final bool tight;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      (tight ? _ShortWindow._isTight(context) : _ShortWindow.of(context) != null) ? const SizedBox.shrink() : child;
+}
+
+/// Keeps the composer inside a short window: attachments and chips above the field scroll, and the
+/// field with its Send button stays at the bottom.
+class _ComposerRoom extends StatelessWidget {
+  const _ComposerRoom({required this.headerHeight, required this.child});
+
+  final double headerHeight;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final height = _ShortWindow.of(context);
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: height == null ? double.infinity : (height - headerHeight).clamp(0.0, double.infinity),
+      ),
+      child: SingleChildScrollView(
+        reverse: true,
+        primary: false,
+        physics: height == null ? const NeverScrollableScrollPhysics() : null,
+        clipBehavior: height == null ? Clip.none : Clip.hardEdge,
+        child: child,
+      ),
+    );
+  }
 }

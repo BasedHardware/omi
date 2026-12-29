@@ -70,7 +70,11 @@ func (a *archive) reserve(ctx context.Context, w pack) (route, error) {
 				return errCustody
 			}
 		}
-		return tx.Create(ref, row{"bucket": r.bucket, "path": media, "conversation_id": b.Conversation})
+		created := row{"bucket": r.bucket, "path": media, "conversation_id": b.Conversation}
+		if r.bucket != a.svc.Bucket {
+			created["pending_for"] = b.Conversation // A manual merge must wait for regional publication.
+		}
+		return tx.Create(ref, created)
 	})
 	return r, err
 }
@@ -232,7 +236,7 @@ func publishRoute(tx *docstore.Tx, r route, existing, receipt row, cid string) e
 	if r.prior != nil || existing["published_for"] != nil {
 		return errCustody
 	}
-	return tx.Update(r.ref, row{"receipt": receipt, "published_for": cid})
+	return tx.Update(r.ref, row{"receipt": receipt, "published_for": cid, "pending_for": docstore.DeleteField})
 }
 
 func (a *archive) create(ctx context.Context, bucket, path string, raw []byte, metadata row, manifest bool) (int64, error) {

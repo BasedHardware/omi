@@ -59,6 +59,10 @@ class PocketOnboardingFlow extends StatefulWidget {
     return saved > _PocketOnboardingFlowState.kPairingPage && _PocketOnboardingFlowState.isResumable(saved);
   }
 
+  /// A relaunch that resumes at any step.
+  static bool resumes(String uid) => _PocketOnboardingFlowState.isResumable(
+      SharedPreferencesUtil().getInt(_PocketOnboardingFlowState.resumeKey(uid), defaultValue: -1));
+
   @override
   State<PocketOnboardingFlow> createState() => _PocketOnboardingFlowState();
 }

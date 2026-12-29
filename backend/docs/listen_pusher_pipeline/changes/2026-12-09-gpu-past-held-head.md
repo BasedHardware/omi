@@ -11,7 +11,7 @@ head after revalidation). Serving detail: `backend/docs/batch-pipeline-serving.m
 priority".
 
 **Why.** In the week of Dec 7, 10 of 13 accounts in the "recordings waiting on the server" support stage were blocked
-server-side (32% of 110 random active payers). 71% of those accounts' held minutes were ready GPU results waiting
+server-side, against a third of a random control group. 71% of those accounts' held minutes were ready GPU results waiting
 behind a held vendor-route head (37% in the control group). The dead-head bypass did not fire for any of 132 sampled
 accounts, because none had a dead head.
 

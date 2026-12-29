@@ -1,6 +1,7 @@
 package listen
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/stream/listen/lep"
@@ -38,9 +39,14 @@ func (a *edgeAudio) receive(session Session, upstream Socket, msg incoming) erro
 		if err := a.flush(session, upstream, a.policy.Barrier(msg.at)); err != nil {
 			return err
 		}
-		// A forwarded claim is a Python-side pairing decision. It supersedes
-		// any folded claim that has not yet been paired.
-		if rules.IsCaptureClaim(msg.Data) {
+		// Python accepts non-finite JSON numbers. When only Python can
+		// decide whether text replaces a claim, give it both in order.
+		if a.claim != nil && !json.Valid(msg.Data) {
+			if err := upstream.Send(session, Message{Text: true, Data: a.claim}); err != nil {
+				return err
+			}
+			a.claim = nil
+		} else if rules.IsCaptureClaim(msg.Data) {
 			a.claim = nil
 		}
 		return upstream.Send(session, msg.Message)

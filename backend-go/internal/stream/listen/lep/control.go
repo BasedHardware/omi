@@ -27,9 +27,6 @@ const (
 	UpstreamControl
 )
 
-// Upstreams lists every Upstream.
-func Upstreams() []Upstream { return []Upstream{UpstreamForward, UpstreamControl} }
-
 // Control is a valid edge_control v1.
 type Control struct {
 	// Coalesce is the duration trigger from now on, MinCoalesce to MaxCoalesce.
@@ -55,11 +52,6 @@ const (
 	// ControlUnknownField means a field v1 does not define is present.
 	ControlUnknownField
 )
-
-// ControlFaults lists every ControlFault.
-func ControlFaults() []ControlFault {
-	return []ControlFault{ControlUnknownVersion, ControlMissingField, ControlBadField, ControlUnknownField}
-}
 
 // String is the error class name the golden vectors use.
 func (f ControlFault) String() string {

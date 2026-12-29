@@ -44,10 +44,15 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
   /// upgrade releases them, a new month does not). The runner still transcribes the unlinked ones.
   /// With [maxSeconds], newest first, those whose recorded length still fits. Each goes once per
   /// process, so a server that keeps one again is not asked on every plan read.
-  Future<int> releaseLinkedAudioForUpgrade({int? maxSeconds}) async {
+  /// [includeUnlinked]: this phone can no longer transcribe anything (an OS update can do that), so
+  /// the plan takes the rest of what it kept too.
+  Future<int> releaseLinkedAudioForUpgrade({int? maxSeconds, bool includeUnlinked = false}) async {
     final prefs = SharedPreferencesUtil.rawPreferences;
     if (prefs == null || _cloudUploadNeedsHold(prefs)) return 0;
-    var rows = _wals.where((wal) => wal.isLinkedAudioKept && _upgradeReleases[wal] != true).toList()
+    var rows = _wals
+        .where((wal) =>
+            (wal.isLinkedAudioKept || includeUnlinked && isPhoneKeptWaiting(wal)) && _upgradeReleases[wal] != true)
+        .toList()
       ..sort((a, b) => b.timerStart.compareTo(a.timerStart));
     if (maxSeconds != null) {
       var left = maxSeconds;
@@ -80,28 +85,29 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
     return true;
   }
 
-  /// Reclaims uploaded WALs parked behind the monthly allowance (`allowanceHeldUntil > 0`) for
+  /// Reclaims uploaded WALs parked behind the monthly allowance ([Wal.allowanceHeldByServer]) for
   /// local on-device transcription when the owner chooses local processing.
   ///
   /// Preserves local bytes on disk and saves each WAL's server `jobId` in
   /// [Wal.reclaimedServerJobId] without cancelling the server job yet: server copies stay intact
-  /// until every sibling WAL of that `jobId` commits a confirmed local transcript. Cross-account
-  /// rows (`_foreignWals`, mismatched `ownerUid`) and linked live safety copies (`conversationId`,
-  /// `keptForTranscriptRecovery`, `recordWaitCopy`) are excluded. Idempotent on repeat calls.
+  /// until every sibling WAL of that `jobId` commits a confirmed local transcript. Only rows whose
+  /// recorded owner is the signed-in account are taken: others, unowned ones included, and
+  /// linked live safety copies (`conversationId`, `keptForTranscriptRecovery`, `recordWaitCopy`) are
+  /// left as they are. Idempotent on repeat calls.
   Future<int> reclaimAllowanceHeldForOnDevice({int? generation}) async {
     final gen = generation ?? _sessionGeneration;
     if (!_isCurrent(gen)) return 0;
-    final owner = _currentWalOwnerUid();
+    // The remembered uid outlives its session. Until sign-in is settled the rows stay held for the next pass.
+    final owner = AuthService.instance.cachedAccountSession?.ownerUid;
+    if (owner == null) return 0;
     final eligible = <Wal>[];
     for (final wal in _wals) {
       if (wal.storage != WalStorage.disk) continue;
       if (wal.status != WalStatus.uploaded) continue;
-      if (wal.allowanceHeldUntil <= 0 || wal.serverHeld || wal.isSyncing) continue;
+      if (!wal.allowanceHeldByServer || wal.serverHeld || wal.isSyncing) continue;
       if (wal.onDeviceConversation != null) continue;
       if (wal.conversationId != null || wal.keptForTranscriptRecovery || wal.recordWaitCopy) continue;
-      if (owner.isNotEmpty && wal.ownerUid != null && wal.ownerUid != 'legacy' && wal.ownerUid != owner) {
-        continue;
-      }
+      if (wal.ownerUid != owner) continue;
       eligible.add(wal);
     }
     if (eligible.isEmpty) return 0;

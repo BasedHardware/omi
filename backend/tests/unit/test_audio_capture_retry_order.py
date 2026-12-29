@@ -45,7 +45,7 @@ def test_live_translation_frames_never_carry_capture_fields(monkeypatch, gated):
     async def get(*a, **k):
         return deepcopy(conversation)
 
-    processor.cache = SimpleNamespace(get=get, protection_level='standard', update_segments=lambda s: None)
+    processor.cache = SimpleNamespace(get=get, protection_level='standard', update_segments=lambda cid, s: None)
     monkeypatch.setattr(
         transcripts, 'resolve_ondemand_config', lambda: SimpleNamespace(gate_enabled=gated, admits=lambda uid: True)
     )

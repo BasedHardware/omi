@@ -1,10 +1,17 @@
 """Execute the batch adapter with synthetic provider replies, without network."""
 
+import json
+from pathlib import Path
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 
 from utils.stt import pre_recorded as stt
+
+RECORDINGS = json.loads((Path(__file__).parents[1] / 'fixtures/language_text_rules.json').read_text(encoding='utf-8'))[
+    'recordings'
+]
 
 
 def utterance(text, language, duration=1000):
@@ -57,6 +64,13 @@ def test_word_majority_duration_ties_and_short_noise(reply, utterances, expected
     assert language == expected
     assert len(words) == len(utterances)
     assert words[0]['speaker'] == 'SPEAKER_00'
+
+
+@pytest.mark.parametrize('row', RECORDINGS, ids=lambda row: row['id'])
+def test_unspaced_speech_wins_only_as_the_larger_part(reply, row):
+    reply.json.return_value = {'utterances': row['utterances']}
+    _, language = stt.modulate_prerecorded_from_bytes(b'wave', return_language=True)
+    assert language == row['language']
 
 
 @pytest.mark.parametrize('utterances', [[], [utterance('  ', 'en')], [utterance('words without detection', None)]])
@@ -174,3 +188,18 @@ def test_well_formed_silence_is_still_no_speech(http, reply, body):
 def test_non_empty_utterances_need_no_sibling_field(reply):
     reply.json.return_value = {'utterances': [utterance('one two three', 'en')]}
     assert [word['text'] for word in stt.modulate_prerecorded_from_bytes(b'wave')] == ['one two three']
+
+
+def test_only_the_connection_is_cut_short(monkeypatch):
+    """A long recording may take minutes to answer, but a vendor that does not pick up is left after 10 s."""
+    monkeypatch.setenv('MODULATE_API_KEY', 'synthetic-test-key')
+    seen = []
+
+    def answer(request):
+        seen.append(request.extensions['timeout'])
+        return httpx.Response(200, json=silence())
+
+    real = httpx.Client
+    monkeypatch.setattr(stt.httpx, 'Client', lambda **kwargs: real(transport=httpx.MockTransport(answer), **kwargs))
+    stt.modulate_prerecorded_from_bytes(b'wave')
+    assert seen == [{'connect': 10, 'read': 300, 'write': 300, 'pool': 300}]

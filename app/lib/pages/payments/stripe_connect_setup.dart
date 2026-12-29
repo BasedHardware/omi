@@ -292,7 +292,7 @@ class _StripeConnectSetupState extends State<StripeConnectSetup> with SingleTick
         onPressed: () {
           PlatformManager.instance.analytics.track('Stripe Connect Later');
           provider.stopStripePolling();
-          Navigator.pop(context);
+          omiPop(context);
         },
       ),
     ];
@@ -346,7 +346,7 @@ class _StripeConnectSetupState extends State<StripeConnectSetup> with SingleTick
         expand: true,
         onPressed: () {
           provider.stopStripePolling();
-          Navigator.pop(context);
+          omiPop(context);
         },
       ),
     ];

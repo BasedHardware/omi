@@ -4,6 +4,8 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:omi/providers/synced_history_pager.dart' show walDisplaySynced;
+import 'package:omi/services/wals/wal_history_summary.dart' show countColdHistory;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -318,6 +320,87 @@ void main() {
       expect(rows['unknown']!.status, WalStatus.uploadRejected);
       expect(rows['recent']!.status, WalStatus.miss);
     });
+  });
+
+  for (final raw in [false, true]) {
+    test('ring receipt stays out of conversation repair and retries across restart (raw=$raw)', () async {
+      final start = clock.now().millisecondsSinceEpoch ~/ 1000 - 120;
+      await seedUpload();
+      final marker = await ledger.persistEmptyRingRecords(
+          source: Wal(timerStart: start, codec: BleAudioCodec.opusFS320, seconds: 1, device: 'omi'),
+          ringId: 7,
+          start: 5,
+          end: 6,
+          admittedGeneration: ledger.sessionGeneration,
+          raw: {
+            if (raw) 5: Uint8List.fromList([1, 2, 3])
+          });
+      final stored = File('${dir.path}/${marker.filePath}');
+      final original = await stored.readAsBytes();
+      final cut = await ledger.finalizeAndSnapshotSession(sessionStartSeconds: start, recordingSessionId: 'session');
+      await ledger.stampConversationSnapshot(cut!, 'conversation');
+      expect(marker.conversationId, isNull);
+      await ledger.stampConversationId(start, 'conversation');
+      expect(marker.conversationId, isNull);
+
+      // A previous version may already have stamped the marker before the close.
+      marker.conversationId = 'conversation';
+      final outcome = await ledger.confirmSessionTranscription(start, 'conversation');
+      expect(outcome.kept, 1, reason: 'only the actual audio needs repair');
+      expect(marker.status, WalStatus.synced);
+      expect(marker.keptForTranscriptRecovery, isFalse);
+
+      // Replay the old broken state, both as a live row and through the persisted index.
+      marker
+        ..status = WalStatus.miss
+        ..keptForTranscriptRecovery = true;
+      expect(ledger.getSessionWals(start), hasLength(1));
+      expect(ledger.getSessionUnsyncedWals(start), hasLength(1));
+      expect(isAutoUploadEligible(marker), isFalse);
+      expect(await ledger.syncWal(wal: marker), isNull);
+      expect(posts, isEmpty);
+      await ledger.persistRetryMetadata(marker);
+      await restart();
+      final restored = ledger.testWals.singleWhere((w) => w.filePath == marker.filePath);
+      expect(restored.status, WalStatus.synced);
+      expect(restored.syncedAt, 0);
+      expect(restored.conversationId, isNull);
+      expect(restored.keptForTranscriptRecovery, isFalse);
+      expect(restored.fileSha256, marker.fileSha256);
+      expect(restored.needsAudioProofForCleanup, isTrue);
+      expect(await ledger.getMissingWals(), hasLength(1));
+      await ledger.syncAll();
+      expect(posts, [bytes]);
+      expect(await ledger.hasDurableWal(restored, admittedGeneration: ledger.sessionGeneration), isTrue);
+      expect(await stored.readAsBytes(), original);
+    });
+  }
+
+  test('only Delete everything clears a raw receipt that an old close marked missing', () async {
+    final marker = await ledger.persistEmptyRingRecords(
+        source: Wal(timerStart: 1000, codec: BleAudioCodec.opusFS320, seconds: 1, device: 'omi'),
+        ringId: 7,
+        start: 5,
+        end: 6,
+        admittedGeneration: ledger.sessionGeneration,
+        raw: {
+          5: Uint8List.fromList([1, 2, 3])
+        });
+    final stored = File('${dir.path}/${marker.filePath}');
+    final history = countColdHistory([marker]);
+    expect(history.syncedRows, 0);
+    expect(history.amounts.unconfirmedCount, 1);
+    expect(walDisplaySynced(marker), isFalse);
+    await ledger.deleteWal(marker);
+    expect(stored.existsSync(), isTrue);
+    marker.status = WalStatus.miss;
+    await ledger.deleteAllPendingWals();
+    await ledger.deleteAllSyncedWals();
+    expect(ledger.testWals, [marker]);
+    expect(stored.existsSync(), isTrue);
+    await ledger.deleteAllSyncedWals(includeUnconfirmed: true);
+    expect(ledger.testWals, isEmpty);
+    expect(stored.existsSync(), isFalse);
   });
 
   test('a raw pendant record outlives every cleanup and sign-out, and goes with the account', () async {

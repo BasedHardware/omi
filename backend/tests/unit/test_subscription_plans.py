@@ -11,6 +11,7 @@ backend/docs/test_isolation.md and testing/import_isolation.py.
 
 import logging
 import os
+import time
 from pathlib import Path
 from types import ModuleType
 from types import SimpleNamespace
@@ -31,6 +32,9 @@ def subscription_module():
     announcements_stub.compare_versions = lambda a, b: 0
     client_stub = ModuleType("database._client")
     client_stub.get_customer_firestore_client = MagicMock()
+    client_stub.get_data_plane_firestore_client = MagicMock()
+    client_stub.get_firestore_client = MagicMock()
+    client_stub.run_transactional = MagicMock()
 
     fakes = {
         "database.announcements": announcements_stub,
@@ -509,6 +513,65 @@ def test_basic_features_show_one_listening_allowance(subscription_module):
         'Unlimited insights',
         'Unlimited memories',
     ]
+
+
+def test_free_plan_features_without_monthly_cloud_minutes_name_phone_transcription(subscription_module):
+    features = subscription_module.get_plan_features(PlanType.basic, monthly_cloud_minutes=False)
+    assert features == [
+        'Unlimited transcription on your phone',
+        'Cloud transcription on paid plans',
+        'Unlimited insights',
+        'Unlimited memories',
+    ]
+    assert not any('per month' in feature for feature in features)
+    # Paid plans never change with the flag.
+    assert subscription_module.get_plan_features(
+        PlanType.unlimited, monthly_cloud_minutes=False
+    ) == subscription_module.get_plan_features(PlanType.unlimited)
+
+
+def _uploads_use_cloud(module, uid, plan, mode='managed', reason='plan_within_allowance', window_ends_at=None):
+    return module.free_plan_uploads_use_cloud(uid, plan, module.TranscriptionAllowance(mode, 0, reason), window_ends_at)
+
+
+def test_a_free_account_something_else_pays_for_still_uploads(subscription_module, monkeypatch):
+    """Panel F3: support credit, grace and BYOK are admitted under the gate, so uploads are not "refused"."""
+    monkeypatch.setattr(subscription_module, 'cloud_admission_upload_scope', lambda uid, phone_first: 'percent')
+    for reason in ('support_credit', 'trial_charge_declined', 'byok'):
+        assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, reason=reason) is True
+    assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic) is False
+    for reason in ('plan_allowance_exhausted', 'allowance_unavailable'):
+        assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, 'on_device', reason) is False
+    # A percentage account keeps its monthly minutes, but its first week pays for uploads until it ends.
+    now = int(time.time())
+    assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, window_ends_at=now + 60) is True
+    assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, window_ends_at=now - 60) is False
+
+
+@pytest.mark.parametrize('uid,live,uploads', [('named', False, False), ('percent', True, False), ('other', True, True)])
+def test_the_per_account_gate_is_asked_with_the_uid(subscription_module, monkeypatch, uid, live, uploads):
+    """The gate is per account, and a percentage stage refuses uploads while live minutes stay."""
+
+    def enabled(uid: str) -> bool:
+        return uid == 'named'
+
+    def upload_scope(uid: str, phone_first: bool):
+        assert phone_first is True
+        return uid if uid in ('named', 'percent') else None
+
+    monkeypatch.setattr(subscription_module, 'cloud_admission_enabled', enabled)
+    monkeypatch.setattr(subscription_module, 'cloud_admission_upload_scope', upload_scope)
+    assert subscription_module.free_plan_has_monthly_minutes(uid, PlanType.basic) is live
+    assert _uploads_use_cloud(subscription_module, uid, PlanType.basic) is uploads
+    assert _uploads_use_cloud(subscription_module, uid, PlanType.unlimited) is True
+
+
+def test_the_pairing_window_end_is_sent_only_when_known():
+    from models.users import TranscriptionAllowanceSnapshot
+
+    assert 'pairing_cloud_window_ends_at' not in TranscriptionAllowanceSnapshot(mode='managed').model_dump()
+    known = TranscriptionAllowanceSnapshot(mode='managed', pairing_cloud_window_ends_at=1_800_000_000)
+    assert known.model_dump()['pairing_cloud_window_ends_at'] == 1_800_000_000
 
 
 @pytest.mark.parametrize(

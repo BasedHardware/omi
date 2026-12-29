@@ -245,7 +245,7 @@ async def test_concurrent_retries_return_a_parked_owner_once_and_resent_files_st
         admitted.append((content_id, pin))
         return intake.start_response(status(uid, 'bp_go_' + content_id))
 
-    def status(subject, handle):
+    def status(subject, handle, *, replay=False):
         return {
             'job_id': handle,
             'status': 'queued',
@@ -368,7 +368,7 @@ def test_external_privacy_projection_survives_account_writer_rollback(plane, mon
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setattr(batch_account_authority, 'account_authority_writer_enabled', lambda: False)
     notices = []
-    monkeypatch.setattr(batch_go_privacy, '_send', lambda target, notice: notices.append(notice))
+    monkeypatch.setattr(batch_go_privacy, '_send', lambda target, notice, **_: notices.append(notice))
     owner = client.collection(batch_go_privacy.PRIVACY_COLLECTION).document(privacy_owner_key(uid))
     owner.set({batch_go_privacy.GO_BATCH_CUSTODY: True}, merge=True)
 

@@ -16,6 +16,7 @@ from google.cloud import firestore
 from config.capture_retention import RETAINED_AT
 from config.refactor_modes import batch_live_orphan_repair_enabled
 from config.server_batch import owned, proven_empty
+from database.record_repair_hold import is_held
 from database._client import run_transactional
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database import conversation_finalization_jobs as jobs_db
@@ -392,6 +393,8 @@ def apply_repair(store, plan, approved_digest, storage_client, artifacts):
                 @firestore.transactional
                 def commit(raw):
                     tx = guard(raw, row)
+                    if is_held(uid, cid):
+                        return 'repair_hold'
                     patch = window_patch(entry['proof'])
                     job = registration(
                         RegistrationReads(tx, uid, cid), uid, cid, {**row, **patch}, plan['server_flags']

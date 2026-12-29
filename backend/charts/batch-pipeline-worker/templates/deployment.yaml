@@ -106,8 +106,11 @@ kind: Deployment
 metadata:
   name: {{ .instance.name }}
   {{- $hasCompanion := and .Values.autoscaling.balancedPools.enabled (eq .instance.name .Release.Name) }}
-  {{- if or $hasCompanion $privateBinding }}
+  {{- if or $hasCompanion $privateBinding .Values.chartSourceCommit }}
   annotations:
+    {{- with .Values.chartSourceCommit }}
+    omi.ai/chart-source-commit: {{ . | quote }}
+    {{- end }}
     {{- if $hasCompanion }}
     # The existing deployment reporter verifies the required Spot sibling too.
     omi.ai/required-companion-deployment: {{ printf "%s-spot" .Release.Name | quote }}
@@ -176,6 +179,10 @@ spec:
       app.kubernetes.io/instance: {{ .instance.name }}
   template:
     metadata:
+      {{- with $.Values.chartSourceCommit }}
+      annotations:
+        omi.ai/chart-source-commit: {{ . | quote }}
+      {{- end }}
       labels:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
@@ -241,6 +248,39 @@ spec:
             - {name: embedding, containerPort: {{ int .Values.liveEmbedding.port }}}
             {{- end }}
           env:
+            {{- $env := include "batch-pipeline-worker.workerEnv" (dict
+                "Values" .Values "Release" .Release "instance" .instance
+                "processes" $processes "liveEmbedding" $liveEmbedding
+                "preserveLiveEnv" $preserveLiveEnv "liveSource" $liveSource
+                "privateBinding" $privateBinding "liveAllowlist" $liveAllowlist "configuredAllowlist" $configuredAllowlist) }}
+            {{- if and (eq .Values.stage "prod") $liveSource }}
+            {{- include "batch-pipeline-worker.keepReferences" (dict "env" ($env | fromYamlArray) "deployment" $liveSource) | nindent 12 }}
+            {{- else }}
+            {{- $env }}
+            {{- end }}
+          startupProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 10
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            {{- toYaml $resources | nindent 12 }}
+          volumeMounts:
+            - {name: model-cache, mountPath: /cache}
+      volumes:
+        - name: model-cache
+          emptyDir: {sizeLimit: 30Gi}
+{{- end }}
+{{- end }}
+
+{{- define "batch-pipeline-worker.workerEnv" -}}
+{{- $preserveLiveEnv := .preserveLiveEnv }}
             {{- if hasKey .Values.worker "CONVERSATIONS_V3_WAKE_COALESCE" }}
             - {name: CONVERSATIONS_V3_WAKE_COALESCE, value: {{ .Values.worker.CONVERSATIONS_V3_WAKE_COALESCE | quote }}}
             - {name: CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT, value: {{ .Values.worker.CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT | quote }}}
@@ -282,7 +322,9 @@ spec:
             {{- end }}
             - {name: CLOUD_ADMISSION_GATE_ENABLED, value: {{ .Values.worker.cloudAdmissionGateEnabled | quote }}}
             - {name: STT_CAP_DISPATCH_ENFORCEMENT, value: {{ .Values.worker.capDispatchEnforcement | quote }}}
+            {{- if ne .Values.stage "prod" }}
             - {name: STT_CAP_DISPATCH_COHORT, value: {{ .Values.worker.capDispatchCohort | quote }}}
+            {{- end }}
             - {name: STT_CAP_DISPATCH_LANES, value: {{ .Values.worker.capDispatchLanes | quote }}}
             {{- if not (has "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED" $preserveLiveEnv) }}
             - {name: UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED, value: {{ .Values.worker.unlimitedV2BackfillHoursCapEnabled | default false | quote }}}
@@ -356,12 +398,12 @@ spec:
             # An instance may pin its own depth (the T4 fallback stays at 2); otherwise worker.pipelineDepth.
             - {name: BATCH_PIPELINE_WORKER_PIPELINE_DEPTH, value: {{ ternary .instance.pipelineDepth (.Values.worker.pipelineDepth | default 2) (hasKey .instance "pipelineDepth") | quote }}}
             # Pump processes sharing this pod's GPU; "1" is the single-process kill switch.
-            - {name: BATCH_PIPELINE_WORKER_PROCESSES, value: {{ $processes | quote }}}
+            - {name: BATCH_PIPELINE_WORKER_PROCESSES, value: {{ .processes | quote }}}
             - {name: BATCH_PIPELINE_WORKER_IO_CONCURRENCY, value: {{ .Values.worker.ioConcurrency | default 5 | quote }}}
             {{- with .Values.worker.mpsClientMemoryLimit }}
             - {name: BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT, value: {{ . | quote }}}
             {{- end }}
-            {{- if $liveEmbedding }}
+            {{- if .liveEmbedding }}
             # SCA-5987: the supervisor runs the live /v2/embedding server as one more MPS client.
             - {name: BATCH_PIPELINE_LIVE_EMBEDDING_PORT, value: {{ int .Values.liveEmbedding.port | quote }}}
             - {name: BATCH_PIPELINE_LIVE_EMBEDDING_MEMORY_LIMIT, value: {{ upper (toString .Values.liveEmbedding.mpsMemoryLimit) | quote }}}
@@ -392,17 +434,17 @@ spec:
             {{- if and (hasKey .Values.worker "shadowLanguageOnly") (not (has "BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY" $preserveLiveEnv)) }}
             - {name: BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY, value: {{ .Values.worker.shadowLanguageOnly | quote }}}
             {{- end }}
-            {{- if not $privateBinding }}
+            {{- if not .privateBinding }}
             - name: BATCH_PIPELINE_UID_ALLOWLIST
-              {{- if $configuredAllowlist.valueFrom }}
+              {{- if .configuredAllowlist.valueFrom }}
               valueFrom:
-                {{- toYaml $configuredAllowlist.valueFrom | nindent 16 }}
+                {{- toYaml .configuredAllowlist.valueFrom | nindent 16 }}
               {{- else }}
               value: ""
               {{- end }}
-            {{- else if $liveAllowlist }}
+            {{- else if .liveAllowlist }}
             # Preserve the live Secret reference or empty entry exactly as stored.
-            {{- toYaml $liveAllowlist | nindent 12 }}
+            {{- toYaml .liveAllowlist | nindent 12 }}
             {{- end }}
             - {name: BATCH_PIPELINE_POOL_KIND, value: dedicated_batch}
             - {name: BATCH_PIPELINE_WORDS_PROVIDER, value: parakeet}
@@ -420,6 +462,9 @@ spec:
             - {name: OMI_ENV_STAGE, value: {{ .Values.stage | quote }}}
             - {name: BATCH_PIPELINE_NAMESPACE, value: {{ .Values.namespace | quote }}}
             - {name: BUCKET_BATCH_PIPELINE, value: {{ required "dedicated staging bucket required" .Values.bucket | quote }}}
+            {{- if .Values.privateCloudSyncBucket }}
+            - {name: BUCKET_PRIVATE_CLOUD_SYNC, value: {{ .Values.privateCloudSyncBucket | quote }}}
+            {{- end }}
 {{- include "batch-pipeline-worker.canonicalAudioEnv" $ | nindent 12 }}
             # Retained-audio references may name the regional chunk bucket; empty admits only the private bucket.
             - {name: BUCKET_AUDIO_DERIVED, value: {{ .Values.audioDerivedBucket | quote }}}
@@ -464,30 +509,11 @@ spec:
             {{- end }}
             {{- end }}
             {{- if $preserveLiveEnv }}
-            {{- $liveEnv := include "batch-pipeline-worker.liveEnv" (dict "deployment" $liveSource "container" "worker" "names" $preserveLiveEnv) | fromYamlArray }}
+            {{- $liveEnv := include "batch-pipeline-worker.liveEnv" (dict "deployment" .liveSource "container" "worker" "names" $preserveLiveEnv) | fromYamlArray }}
             {{- with $liveEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
             {{- end }}
-          startupProbe:
-            httpGet: {path: /ready, port: http}
-            periodSeconds: 10
-            failureThreshold: 120
-          readinessProbe:
-            httpGet: {path: /ready, port: http}
-            periodSeconds: 10
-          livenessProbe:
-            httpGet: {path: /health, port: http}
-            periodSeconds: 20
-            failureThreshold: 3
-          resources:
-            {{- toYaml $resources | nindent 12 }}
-          volumeMounts:
-            - {name: model-cache, mountPath: /cache}
-      volumes:
-        - name: model-cache
-          emptyDir: {sizeLimit: 30Gi}
-{{- end }}
 {{- end }}
 {{- if and .Values.enabled (not (.Values.rollout | default dict).primaryOnlyPreview) }}
 {{- $root := . }}

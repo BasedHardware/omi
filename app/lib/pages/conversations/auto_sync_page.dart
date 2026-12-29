@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/conversations/widgets/sync_error_card.dart';
 import 'package:omi/pages/conversations/wal_server_delete_copy.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/sync_state.dart';
@@ -32,6 +33,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/providers/connectivity_provider.dart';
+import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
@@ -41,6 +43,8 @@ import 'wal_item_detail/wal_item_detail_page.dart';
 import 'widgets/too_old_recording_help.dart';
 import 'package:omi/pages/conversations/widgets/status_action_pill.dart';
 import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
+import 'package:omi/pages/held_audio/held_audio_views.dart';
 
 class AutoSyncPage extends StatefulWidget {
   const AutoSyncPage({super.key});
@@ -266,6 +270,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       // A pause, not a fault: primary text, which also reads at 4.5:1 on a light card.
       title = syncCooldownTitle(p.rateLimitReason, l);
       subtitle = syncCooldownHint(p.rateLimitReason, l, pending: p.derivedWals.pendingWork);
+      if (p.rateLimitReason == RateLimitReason.planRefused && canUpgradePlan(context.read<UsageProvider?>())) {
+        action = pill(l.upgrade, OmiColors.accent, () => openHeldAudioPlans(context));
+      }
     } else if (isActive && step == null) {
       title = l.syncCardSyncingTitle;
       action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
@@ -316,13 +323,13 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       subtitle = l.heldAudioKeptNotice;
     } else if (p.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
+      titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
       // The card's permanent Sync details link below opens the same sheet.
     } else {
       // Backup copies of saved conversations alone are internal custody, not user work, so they
       // never hold back the synced claim (ruling David 2026-12-14). They stay on disk and upload.
       title = idleSyncTitle(p, l, held: _held);
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
+      titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
     // Independent of the branch above: a sync that created conversations can
     // still leave jobs processing or a recording that needs the user.
@@ -341,7 +348,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
               final spinner = showSpinner && barStep == null;
               final titleWidth = constraints.maxWidth - (spinner ? 32 : 0) - 10;
               final stacked =
-                  actionLabel != null && !_fitsBesideAction(context, title, titleStyle, actionLabel!, titleWidth);
+                  actionLabel != null && !titleFitsBesideAction(context, title, titleStyle, actionLabel!, titleWidth);
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
@@ -409,27 +416,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     );
   }
 
-  /// Whether [title] keeps its words whole next to the action. Otherwise the action goes under it,
-  /// as it always does at the accessibility text sizes.
-  bool _fitsBesideAction(BuildContext context, String title, TextStyle titleStyle, String actionLabel, double width) {
-    final textScaler = MediaQuery.textScalerOf(context);
-    if (textScaler.scale(1) > 1.6) return false;
-    final painter = TextPainter(
-      text: TextSpan(
-        text: title,
-        style: DefaultTextStyle.of(context)
-            .style
-            .merge(titleStyle)
-            .copyWith(fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.bold : null),
-      ),
-      textDirection: Directionality.of(context),
-      textScaler: textScaler,
-    )..layout();
-    final longestWord = painter.minIntrinsicWidth;
-    painter.dispose();
-    return longestWord + statusActionPillWidth(context, actionLabel) <= width;
-  }
-
   Widget _cardLink(String label, VoidCallback onTap) {
     return InkWell(
       onTap: onTap,
@@ -450,42 +436,14 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   // ─────────────────────────────────────────
 
   Widget _buildErrorCard(SyncState syncState, SyncProvider syncProvider) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: OmiColors.danger.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: OmiColors.danger.withValues(alpha: 0.2)),
-      ),
-      child: Row(
-        children: [
-          FaIcon(FontAwesomeIcons.circleExclamation, color: OmiColors.danger, size: 16),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              SyncProvider.isPendingUploadError(syncState.errorMessage)
-                  ? context.l10n.syncStatusFailed
-                  : syncState.errorMessage ?? context.l10n.syncFailed,
-              style: TextStyle(color: OmiColors.danger, fontSize: 13),
-            ),
-          ),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: () => syncProvider.retrySync(),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              decoration: BoxDecoration(
-                color: OmiColors.danger.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(100),
-              ),
-              child: Text(
-                context.l10n.retry,
-                style: TextStyle(color: OmiColors.danger, fontSize: 13, fontWeight: FontWeight.w500),
-              ),
-            ),
-          ),
-        ],
-      ),
+    final invalid = syncState.errorMessage == SyncProvider.invalidSyncFileCode;
+    return SyncErrorCard(
+      message: invalid
+          ? context.l10n.syncInvalidFile
+          : SyncProvider.isPendingUploadError(syncState.errorMessage)
+              ? context.l10n.syncStatusFailed
+              : syncState.errorMessage ?? context.l10n.syncFailed,
+      onRetry: invalid ? null : () => syncProvider.retrySync(),
     );
   }
 

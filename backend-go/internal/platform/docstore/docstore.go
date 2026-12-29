@@ -114,12 +114,24 @@ func (s *Store) OnPrivacyCommits(fn PrivacyCommits) { s.privacyCommits = fn }
 
 // Open connects to the database.
 func Open(ctx context.Context, cfg Config, accounting ...Accounting) (*Store, error) {
-	if cfg.Project == "" {
-		return nil, errors.New("docstore: a project is required")
-	}
 	database := cfg.Database
 	if database == "" {
 		database = firestore.DefaultDatabaseID
+	}
+	opts, err := cfg.options(accounting)
+	if err != nil {
+		return nil, err
+	}
+	client, err := firestore.NewClientWithDatabase(ctx, cfg.Project, database, opts...)
+	if err != nil {
+		return nil, classify(err)
+	}
+	return &Store{client: client}, nil
+}
+
+func (cfg Config) options(accounting []Accounting) ([]option.ClientOption, error) {
+	if cfg.Project == "" {
+		return nil, errors.New("docstore: a project is required")
 	}
 	var opts []option.ClientOption
 	if cfg.Emulator != "" {
@@ -134,11 +146,7 @@ func Open(ctx context.Context, cfg Config, accounting ...Accounting) (*Store, er
 			option.WithGRPCDialOption(grpc.WithChainUnaryInterceptor(probe.unary)),
 			option.WithGRPCDialOption(grpc.WithChainStreamInterceptor(probe.stream)))
 	}
-	client, err := firestore.NewClientWithDatabase(ctx, cfg.Project, database, opts...)
-	if err != nil {
-		return nil, classify(err)
-	}
-	return &Store{client: client}, nil
+	return opts, nil
 }
 
 // Close releases the connection.
@@ -301,13 +309,8 @@ func (s *Store) fencedTo(ctx context.Context, live Live, owner string, fn func(*
 		attempts++
 		fenced := &Tx{store: s, tx: tx, owner: owner}
 		rotated = nil
-		var fields map[string]any
-		exists, getErr := fenced.Get(marker, &fields)
-		if getErr != nil {
-			return getErr
-		}
-		if Blocks(exists, fields[markerStatusField]) {
-			return ErrOwnerDeleting
+		if checkErr := fenced.checkOwner(marker); checkErr != nil {
+			return checkErr
 		}
 		if fnErr := fn(fenced); fnErr != nil {
 			return fnErr
@@ -322,6 +325,18 @@ func (s *Store) fencedTo(ctx context.Context, live Live, owner string, fn func(*
 		s.notifyPrivacyCommits(ctx, rotated, response)
 	}
 	return attempts, classify(err)
+}
+
+func (t *Tx) checkOwner(marker Ref) error {
+	var fields map[string]any
+	exists, err := t.Get(marker, &fields)
+	if err != nil {
+		return err
+	}
+	if Blocks(exists, fields[markerStatusField]) {
+		return ErrOwnerDeleting
+	}
+	return nil
 }
 
 func (s *Store) notifyPrivacyCommits(ctx context.Context, rotated map[string]struct{}, response *firestore.CommitResponse) {

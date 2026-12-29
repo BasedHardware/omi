@@ -42,6 +42,10 @@ with `action_id` and `apply` added.
 | `GET /credits/{uid}` | `transcription-credit status` | Needs `OMI_ENV_STAGE=prod` for the parked-batch scan |
 | `POST /credits/{uid}/grant` | `transcription-credit grant` | Body `{"hours"\|"seconds", "expires_days", "allow_partial", "apply", "approval_id"}` |
 | `POST /credits/{uid}/revoke` | `transcription-credit revoke` | Body `{"grant_id", "apply", "approval_id"}` |
+| `GET /early-recordings/{uid}` | `early-recordings status` | How many recordings are closed or opened |
+| `POST /early-recordings/{uid}/open` | `early-recordings open` | Body `{"recordings": [ids], "sha256", "apply", "approval_id"}`. Opens the listed recordings, after Support checked that they are the owner's. The dry run returns `sha256`; the applied call must send the same one |
+| `POST /early-recordings/{uid}/undo` | `early-recordings undo` | Body `{"apply"}`; closes the same recordings again, so no approval is required |
+| `GET /uploads/{uid}` | `uploads status` | [Receipt counts and UTC dates](support-operator-cli.md#upload-status). Read only, requires `OMI_ENV_STAGE`. |
 | `GET /held-uploads/{uid}` | `held_uploads.status` | The account's legacy (cap-hold) held uploads: job id, holds, remaining held seconds; at most 200 ledger rows |
 | `POST /held-uploads/{uid}/cancel` | `held_uploads.cancel` | Body `{"job_ids": [...]}` or `{"all_legacy": true, "expected_count": N}`, plus `apply`, `approval_id`. Approver-gated exception (David Zhang, 2026-12-09): support admins approve; refused while the account has an active legal hold; runs the owner's own cancel (`owner_cancel.cancel_owner_upload`, legacy store) under the account destructive-operation gate and the `SYNC_JOB_OWNER_CANCEL_ENABLED` kill switch |
 | `POST /dsar/{uid}/export` | `dsar export` | Body `{"approval_note_id", "audio", "url_days", "apply", "approval_id"}`; applied, it returns the object, `zip_sha256` and a V4 signed URL valid for `url_days` (at most 7). The bot wraps that URL in a self-expiring secret link. Refused (409) unless the default, customer and data-plane Firestore clients target `based-hardware` / `omi-uc1` and `REDIS_DB_HOST` / `REDIS_DB_PORT` target production shared Redis |
@@ -50,6 +54,9 @@ Errors: 401 bad token, 403 caller not allowed or no consent, 422 missing operato
 context, approval or bad input, 409 the shared handler refused (its message is
 content-free), 503 audit or configuration unavailable, 500 anything else (detail
 carries only `action_id`; the audit document has the error type).
+
+The applied `early-recordings open` is always refused (409) until the rule for proving that a
+recording is the owner's own is approved.
 
 ## Legal holds and the staging bucket
 
@@ -66,9 +73,12 @@ deleters do not read Firestore holds. `hold place` therefore also sets `temporar
 (no 50,000-object cap) across the account's batch staging prefixes
 (`batch-pipeline/<ns>/session-staging/owners/<sha256(uid)>/` and
 `batch-pipeline/<ns>/owners/<sha256(uid)>/`, both namespaces) and temporal sync
-prefixes (`syncing/<uid>/`, `_incident-hold-1022/syncing/<uid>/`, and `/tmp/<uid>_`
-in `BUCKET_TEMPORAL_SYNC_LOCAL` / `syncing-local`, prioritizing objects with
-`custom_time` set before `session-staging/`, then remaining objects). The
+prefixes (`syncing/<uid>/`, `_incident-hold-1022/syncing/<uid>/`, `imports/<uid>/`
+and `/tmp/<uid>_` in `BUCKET_TEMPORAL_SYNC_LOCAL` / `syncing-local`, prioritizing
+objects with `custom_time` set before `session-staging/`, then remaining objects).
+`syncing-local` keeps versions: a delete without a generation only hides a file, and
+the age rule erases the hidden version later. `place` and `release` therefore also
+cover hidden versions that have a `custom_time`. The
 account-wipe path already treats those markers as a protected legal hold.
 `hold release` clears only objects carrying this marker for this uid and restores
 an operational temporary hold that was there before.
@@ -77,8 +87,15 @@ an operational temporary hold that was there before.
   with `apply: true` for each uid that `GET /holds` lists as active. It is
   idempotent: objects already held are skipped and the Firestore hold only gets
   its audit fields refreshed.
-- **New objects:** objects staged after a placement are not covered until `place`
-  runs again. Re-run it for each active hold before day 60 of any new staging.
+- **New objects:** chat voice messages (`/tmp/<uid>_` and `syncing/<uid>/`) and import
+  archives (`imports/<uid>/`) protect themselves: the upload and the delete both check
+  the hold (`utils/other/temporary_files.py`). If the hold cannot be read, the file gets
+  `owner_check=pending` and a `custom_time` seven days ahead, and nothing is erased
+  meanwhile. Watch `omi_temporary_files_total{reason}`: `unverified` and `unprotected`
+  should stay near zero. Every other object staged after a placement is not covered
+  until `place` runs again. An operations job outside this repository protects new
+  objects of every active hold each six hours and checks the pending marks. Without it,
+  re-run `place` for each active hold before day 6 of any new staging.
 - A partial failure or a capped scan answers 409 after the account hold is
   written; re-run the same call. `release` can be re-run after the account hold
   is already released, to finish clearing staging markers.

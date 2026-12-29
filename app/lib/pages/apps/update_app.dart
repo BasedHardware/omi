@@ -43,7 +43,7 @@ class _UpdateAppPageState extends State<UpdateAppPage> {
     );
     if (!confirmed || !context.mounted) return;
     final ok = await provider.updateApp();
-    if (ok && context.mounted) Navigator.pop(context);
+    if (ok && context.mounted) omiPop(context);
   }
 
   @override
@@ -94,6 +94,12 @@ class _UpdateAppPageState extends State<UpdateAppPage> {
                     }
                     if (provider.isLoading) {
                       return OmiLoadingState(label: l10n.fetchingYourAppDetails);
+                    }
+                    if (provider.prepareFailed) {
+                      return OmiErrorState(
+                        message: l10n.checkConnectionTryAgain,
+                        onRetry: () => provider.prepareUpdate(widget.app),
+                      );
                     }
                     return SingleChildScrollView(
                       child: Padding(

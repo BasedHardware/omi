@@ -163,6 +163,8 @@ func known(err error) error {
 		return nil
 	case errors.Is(err, ErrContention):
 		return errContention()
+	case errors.Is(err, ErrMarkersUnavailable):
+		return &apix.Error{Status: 503, Reason: ReasonSourceUnavailable, Detail: "Action items temporarily unavailable"}
 	case errors.Is(err, ErrSourceUnavailable):
 		return errSourceUnavailable()
 	case errors.Is(err, ErrLinksUnavailable):

@@ -13,6 +13,8 @@ const (
 	ReasonMapCacheHit apix.Reason = "map_cache_hit"
 	ReasonMapRendered apix.Reason = "map_rendered"
 	// The reasons a map could not be rendered. Each is the same 502 to the client.
+	ReasonMapLockUnavailable     apix.Reason = "map_lock_unavailable"
+	ReasonMapLockTimeout         apix.Reason = "map_lock_timeout"
 	ReasonMapKeyMissing          apix.Reason = "map_key_missing"
 	ReasonMapPinsDoNotFit        apix.Reason = "map_pins_do_not_fit"
 	ReasonMapProviderUnreachable apix.Reason = "map_provider_unreachable"
@@ -33,7 +35,7 @@ const (
 func Reasons() []apix.Reason {
 	return []apix.Reason{
 		ReasonFeatureRetired, ReasonMapPinsMalformed, ReasonMapCacheHit, ReasonMapRendered,
-		ReasonMapKeyMissing, ReasonMapPinsDoNotFit, ReasonMapProviderUnreachable,
+		ReasonMapLockUnavailable, ReasonMapLockTimeout, ReasonMapKeyMissing, ReasonMapPinsDoNotFit, ReasonMapProviderUnreachable,
 		ReasonMapProviderRejected, ReasonMapProviderDegraded, ReasonMapRenderInvalid,
 		ReasonFlagsUnconfigured, ReasonFlagsUnreadable, ReasonFlagsStale,
 		ReasonTrendsUnreadable, ReasonMetricsUnreadable,

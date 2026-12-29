@@ -73,6 +73,7 @@ def real_sync(world, monkeypatch):
             world.store.rows[task_path(task_id)]['sync_requested'] = True
 
     monkeypatch.setattr(task_sync, 'run_blocking', blocking)
+    monkeypatch.setattr('database.conversation_markers.deleted_ids', lambda *args, **kwargs: set())
     monkeypatch.setattr(task_sync.users_db, 'get_default_task_integration', lambda uid: 'todoist')
     monkeypatch.setattr(task_sync.users_db, 'get_task_integration', lambda *args: {'connected': True})
     monkeypatch.setattr(
@@ -126,9 +127,10 @@ def test_executor_failure_after_claim_is_at_most_once_but_can_lose_delivery(worl
 
 
 @pytest.mark.parametrize('bound', ['documents', 'hashes', 'aliases'])
-def test_each_bound_aborts_without_blocking_another_conversation(world, bound):
+def test_each_bound_aborts_without_blocking_another_conversation(world, monkeypatch, bound):
     from database.action_item_refresh_policy import RECEIPT, key
 
+    monkeypatch.setattr('database.action_item_refresh_policy.LIMIT', 200)
     if bound == 'documents':
         for index in range(200):
             world.store.rows[task_path(f'stored-{index}')] = item('Same description')

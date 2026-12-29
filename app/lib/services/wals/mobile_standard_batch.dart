@@ -15,11 +15,11 @@ import 'package:omi/utils/hot_path.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
 /// Journals pendant or phone mic audio on a local-preview socket. A missing
-/// grant, model, or disk admission leaves audio on the ordinary capture path.
+/// grant or disk admission leaves audio on the ordinary capture path.
 class MobileStandardBatch {
   MobileStandardBatch({
     required this.buffer,
-    required this.loadVad,
+    this.loadVad,
     required this.freeDiskBytes,
     required this.visibility,
     required this.ownerUid,
@@ -29,13 +29,14 @@ class MobileStandardBatch {
     this.hasCommittedIndexedEndPrefix,
     PendantRingCustody? custody,
     bool Function()? sealOnOpen,
-  })  : custody = custody ?? PendantRingCustody.shared,
+  })  : _foreground = visibility.value.foreground,
+        custody = custody ?? PendantRingCustody.shared,
         _sealOnOpen = sealOnOpen ?? (() => ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app'));
 
   final MobileBatchBuffer buffer;
   final bool Function(Wal)? hasCommittedIndexedEndPrefix;
   final PendantRingCustody custody;
-  final Future<MobileBatchVad> Function() loadVad;
+  final Future<MobileBatchVad> Function()? loadVad;
   final Future<int?> Function() freeDiskBytes;
   final ValueListenable<ListenClientStateSnapshot> visibility;
   final String Function() ownerUid;
@@ -53,6 +54,7 @@ class MobileStandardBatch {
   MobileBatchVad? _vad;
   bool _serverAllowed = false;
   String? _authorizedUid;
+  bool _foreground;
   bool _ready = false;
   bool _closed = false;
   int _queued = 0;
@@ -70,7 +72,7 @@ class MobileStandardBatch {
 
   bool _bufferReady = false;
 
-  /// Authorized, but the journal is still loading its model/disk check. Frames
+  /// Authorized, but the journal is still completing the disk check. Frames
   /// arriving now are refused (today's WAL path) only until it is ready.
   bool get warmingUp => !_closed && _serverAllowed && !_ready && _initializing;
 
@@ -131,47 +133,88 @@ class MobileStandardBatch {
 
   /// The local-preview authorization is connection-scoped and expires.
   void authorize(bool allowed) {
+    final uid = ownerUid();
+    if (_authorizedUid != null && _authorizedUid != uid) {
+      _ready = false;
+      _loadingVad = false;
+      _generation++;
+      _disableVad();
+    }
     _serverAllowed = allowed;
-    _authorizedUid = ownerUid();
+    _authorizedUid = uid;
     _authorizedAt = now();
     if (!allowed) buffer.seal();
-    if (allowed) _startIfNeeded();
+    if (allowed) _startIfNeeded('grant');
   }
 
   // A reconnect can grant a fresh socket while iOS is parked. Keep a
-  // healthy model, but leave cold/failed lanes on the ordinary WAL path
-  // until resume. A grant must still be current after each async wait.
+  // healthy model. Cold journals wait on the ordinary WAL path until resume.
+  // An admitted journal keeps audio even if its optional VAD fails.
   bool get _canInitialize => _hasGrant && (defaultTargetPlatform != TargetPlatform.iOS || visibility.value.foreground);
 
-  void _startIfNeeded() {
-    if (!_ready && !_initializing && _canInitialize) _initialization = _initialize();
+  void _startIfNeeded(String trigger) {
+    if (_initializing || !_canInitialize) return;
+    if (!_ready) {
+      _initialization = _initialize(trigger);
+    } else if (trigger == 'resume' && _vad == null && !_loadingVad) {
+      unawaited(_loadVadAsync(trigger));
+    }
   }
 
-  Future<void> _initialize() async {
+  Future<void> _initialize(String trigger) async {
     _initializing = true;
     try {
       await buffer.initialize(now: now(), background: !visibility.value.foreground);
       _bufferReady = true;
       if (!_canInitialize) return;
       final bytes = await freeDiskBytes();
-      if (bytes == null || bytes < 512 * 1024 * 1024) return;
-      await _inference;
-      await _vad?.close();
-      _vad = null;
-      if (!_canInitialize) return;
-      final model = await loadVad();
-      if (_closed) {
-        await model.close();
-        return;
-      }
-      _vad = model;
+      if (bytes == null || bytes < 512 * 1024 * 1024 || !_canInitialize) return;
       _ready = true;
       _lastSpaceCheck = now();
+      if (_vad == null && !_loadingVad) unawaited(_loadVadAsync(trigger));
     } catch (_) {
       // Initialization failure retains today's live/WAL path.
       _ready = false;
     } finally {
       _initializing = false;
+    }
+  }
+
+  bool _loadingVad = false;
+
+  Future<void> _loadVadAsync(String trigger) async {
+    _loadingVad = true;
+    final generation = ++_generation;
+    try {
+      final model = await (loadVad?.call() ??
+          SileroMobileBatchVad.load(
+            canStart: () => generation == _generation && _canInitialize && _ready,
+            trigger: trigger,
+          ));
+      if (_closed || generation != _generation || !_ready) {
+        await model.close();
+        return;
+      }
+      _vad = model;
+    } catch (_) {
+      if (!_closed && generation == _generation) _disableVad();
+    } finally {
+      if (generation == _generation) _loadingVad = false;
+    }
+  }
+
+  int _generation = 0;
+
+  void _disableVad() {
+    final vad = _vad;
+    _vad = null;
+    _lastSpeech = null;
+    final recording = _speechRecording;
+    if (recording != null) onSilenceChanged?.call(recording, null);
+    _speechRecording = null;
+    buffer.seal();
+    if (vad != null) {
+      _inference = _inference.then((_) => vad.close()).catchError((Object _) {});
     }
   }
 
@@ -233,14 +276,17 @@ class MobileStandardBatch {
     // Bound the inference queue. Overload is treated as speech/unknown; its
     // original frames are already safe, and max chunk latency stays at the
     // buffer's file cap (60s by default).
+    final vad = _vad;
+    if (vad == null) return true;
     if (_queued < 32) {
       _queued++;
-      final vad = _vad!;
       final samples = codec.getFrameSize();
       _inference = _inference.then((_) async {
         inferenceTime.start();
         try {
+          if (_vad != vad) return;
           final probability = await vad.probability(payload);
+          if (_vad != vad) return;
           vadAudioSamples += samples;
           if (probability >= 0.35) {
             if (recordingSessionId != null && (_lastSpeech == null || _speechRecording != recordingSessionId)) {
@@ -252,20 +298,14 @@ class MobileStandardBatch {
           }
           _closeSilenceEdge(clock, recordingSessionId);
         } catch (_) {
-          _ready = false;
-          buffer.seal();
-          // An unscored packet is not speech, and two seconds since the last
-          // speech still close the edge, as the next scored packet would have.
-          _closeSilenceEdge(clock, recordingSessionId);
+          if (_vad == vad) _disableVad();
         } finally {
           inferenceTime.stop();
           _queued--;
         }
       });
     } else {
-      // A VAD unable to keep pace returns subsequent packets to live capture.
-      _ready = false;
-      buffer.seal();
+      _disableVad();
     }
     return true;
   }
@@ -294,7 +334,9 @@ class MobileStandardBatch {
   }
 
   void visibilityChanged() {
-    if (visibility.value.foreground) _startIfNeeded();
+    final resumed = !_foreground && visibility.value.foreground;
+    _foreground = visibility.value.foreground;
+    if (resumed) _startIfNeeded('resume');
     // Reliability experiment vendor_recognizer_on_opened_app: opening a transcript page seals the phone
     // file so the stored text behind the live words arrives sooner.
     if (visibility.value.transcriptVisible && _sealOnOpen()) buffer.seal();

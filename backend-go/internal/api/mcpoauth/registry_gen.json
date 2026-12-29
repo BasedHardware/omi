@@ -918,7 +918,7 @@
    "entry": {
     "name": "get_conversations",
     "title": "Get conversations",
-    "description": "First choice for recency questions such as today, yesterday, or last week: pass start_date and end_date. Returns conversation cards, newest first, as Home shows them: cards Home hides (junk, fragments, media, background) need include_hidden=true or kind. A card's title and overview are summaries Omi wrote, not what was said. To answer a question, deep-read a few relevant ids with get_conversations_by_ids. To copy or sync the user's conversations verbatim (into notes, a repo, another system), pass include_transcript=true (format=lines by default; segments is 3x larger): each card then carries its transcript; page with next_cursor until has_more is false, continue a card whose transcript_truncated is true with get_conversation_by_id(cursor=transcript_next_cursor), and remove deletions listed by get_deleted_conversations. Conversations are listed only once complete, ordered by created_at, so a long or late-synced one can appear behind cards you hold: each pass, re-read a few days back from your newest card and dedupe by id. A page may hold fewer cards than limit. Follow next_cursor. For new cards, pass ingested_since and follow next_cursor with the same ingested_since until next_ingested_since appears. Pass that UTC watermark as the next ingested_since, and dedupe by id because the feed overlaps. It lists new cards rather than edits (compare revision to catch rewrites). An unfinished card holds next_ingested_since back only while it is still being written; one with no write for 30 minutes is listed in pending_ids instead and is not redelivered, so re-check those ids with get_conversations_by_ids and reconcile with a date-window list. started_at is capture time and is estimated when clock is estimated_device. arrival_at is first server storage, or a later reprocess for conversations recorded before 2026-10-29.",
+    "description": "First choice for recency questions such as today, yesterday, or last week: pass start_date and end_date. Returns conversation cards, newest first, as Home shows them: cards Home hides (junk, fragments, media, background) need include_hidden=true or kind. A card's title and overview are summaries Omi wrote, not what was said. To answer a question, deep-read a few relevant ids with get_conversations_by_ids. To copy or sync the user's conversations verbatim (into notes, a repo, another system), pass include_transcript=true (format=lines by default; segments is 3x larger): each card then carries its transcript; page with next_cursor until has_more is false, continue a card whose transcript_truncated is true with get_conversation_by_id(cursor=transcript_next_cursor), and remove deletions listed by get_deleted_conversations. Conversations are listed only once complete, ordered by created_at, so a long or late-synced one can appear behind cards you hold: each pass, re-read a few days back from your newest card and dedupe by id. A page may hold fewer cards than limit. Follow next_cursor. If partial=true, retry the same page before advancing. For new cards, pass ingested_since and follow next_cursor with the same ingested_since until next_ingested_since appears. Pass that UTC watermark as the next ingested_since, and dedupe by id because the feed overlaps. It lists new cards rather than edits (compare revision to catch rewrites). An unfinished card holds next_ingested_since back only while it is still being written; one with no write for 30 minutes is listed in pending_ids instead and is not redelivered, so re-check those ids with get_conversations_by_ids and reconcile with a date-window list. started_at is capture time and is estimated when clock is estimated_device. arrival_at is first server storage, or a later reprocess for conversations recorded before 2026-10-29.",
     "annotations": {
      "title": "Get conversations",
      "readOnlyHint": true,
@@ -1302,6 +1302,12 @@
         "next_ingested_since": {
          "type": "string",
          "format": "date-time"
+        },
+        "partial": {
+         "type": "boolean"
+        },
+        "warning": {
+         "type": "string"
         },
         "effective_limit": {
          "type": "integer",
@@ -2439,7 +2445,7 @@
    "entry": {
     "name": "search_conversations",
     "title": "Search conversations",
-    "description": "Search for a topic inside the user's conversations; put dates in start_date and end_date, not in query. Ranks titles and overviews by query words and common synonyms, not by meaning; match_basis says what matched, unmatched_query_words what no result contains, and only match_snippets quote the transcript. If empty or off-topic, retry with synonyms, a name, or the spoken language. Cards are Omi-written summaries; read a few ids with get_conversation_by_id, from a snippet's segment_index as offset. For a detail said in passing, use search_transcripts. Empty results do not establish absence: list a date window for unindexed content.",
+    "description": "Search for a topic inside the user's conversations; put dates in start_date and end_date, not in query. Ranks titles and overviews by query words and common synonyms, not by meaning; match_basis says what matched, unmatched_query_words which words no result holds (named only when half or more are missing, or a name is), and only match_snippets quote the transcript. If empty or off-topic, retry with synonyms, a name, or the spoken language. Cards are Omi-written summaries; read a few ids with get_conversation_by_id, from a snippet's segment_index as offset. For a detail said in passing, use search_transcripts. Empty results do not establish absence: list a date window for unindexed content.",
     "annotations": {
      "title": "Search conversations",
      "readOnlyHint": true,
@@ -2783,7 +2789,7 @@
          "items": {
           "type": "string"
          },
-         "description": "Query words that no returned conversation contains in its title, overview or transcript. If the question depends on one, confirm the match or search again with a different word"
+         "description": "Query words that no returned conversation contains in its title, overview or transcript, named only when half or more of the words are missing or a missing one is a name. If the question depends on one, confirm the match or search again with a different word"
         },
         "_guidance": {
          "type": "object",

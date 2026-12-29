@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/detailread"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/historygate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowprep"
@@ -46,14 +49,20 @@ const (
 
 // DetailBody serves GET /v1/conversations/{id} on the shapes the unit admits, as
 // routers/conversations.py get_conversation_by_id answers them: detailread.Resolve, then
-// preparation, the source check and detail visibility, then detailread.LiveSummary,
-// homeproject.DetailHold, detailread.PresentNoteSections and convwire.Encode.
+// preparation, disclosure.Project, the source check and detail visibility, then
+// detailread.LiveSummary, homeproject.DetailHold, detailread.PresentNoteSections and
+// convwire.Encode. A card with a part cut out goes to the wire as cut.
 func (s *Store) DetailBody(ctx context.Context, call apix.Call, q conversations.DetailRead) (json.RawMessage, error) {
 	body, err := s.detailBody(ctx, call, q)
+	if errors.Is(err, apix.ErrForwardDetail) {
+		return nil, err
+	}
 	err = classify(err)
 	if r, ok := errors.AsType[refusal](err); ok {
-		// The snapshot has closed. Only Python can reacquire the enrichment lease.
-		if r.reason == reasonEnrichmentOwed && q.CanForwardDetail {
+		// The snapshot has closed. Only Python can reacquire the enrichment lease or ask
+		// Firebase Auth when the account was created. A status poll never owes enrichment.
+		if q.CanForwardDetail && slices.Contains(forwardedReasons(), r.reason) {
+			s.list.metrics.forwarded(r)
 			return nil, apix.ErrForwardDetail
 		}
 		s.list.metrics.refused(routeDetail, r)
@@ -76,21 +85,114 @@ func (s *Store) detailBody(ctx context.Context, call apix.Call, q conversations.
 		}
 	}
 	query := readmodel.DetailQuery{ID: q.ID, Source: q.Source, IncludeDiscarded: q.IncludeDiscarded, StatusPoll: q.StatusPoll}
+	history := s.freeHistory(ctx, call, q)
 	var row readmodel.Row
+	var unreadable bool
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
-		row, err = s.detailRow(ctx, tx, owner, query)
+		row, unreadable, err = s.detailRow(ctx, tx, owner, query, history, q.TranscriptPreview)
 		return err
 	})
 	if err != nil {
 		return nil, detailAnswer(err)
 	}
+	if unreadable {
+		// Only emit a preview after the tenant read and all disclosure checks succeeded.
+		preview, err := convwire.EncodePreview(readmodel.Served(row))
+		if err != nil {
+			return nil, refusal{reasonTranscript, conversations.TranscriptUnavailableError{}}
+		}
+		return nil, refusal{reasonTranscript, conversations.TranscriptUnavailableError{Preview: preview}}
+	}
+	if q.CanForwardDetail && mayRepeatSync(row) {
+		return nil, apix.ErrForwardDetail
+	}
 	return convwire.Encode(readmodel.Served(row))
+}
+
+// mayRepeatSync reports a stored row whose device-sync lines sit beside live lines. Python hides what the copy
+// repeats (utils/conversations/v3/sync_repeats.py as_served), so it answers where the handoff is on; without the
+// handoff Go serves the row as stored. Scopes are as_served's own test for a row it may change.
+func mayRepeatSync(row readmodel.Row) bool {
+	if derived, ok := row["v3_derived"].(bool); ok && derived {
+		return false
+	}
+	segments, ok := row["transcript_segments"].([]any)
+	if !ok {
+		return false
+	}
+	synced, live := false, false
+	for _, item := range segments {
+		segment, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		scope, ok := segment["speaker_id_scope"].(string)
+		if !ok {
+			scope = "" // a line without a scope is a live line
+		}
+		switch {
+		case strings.HasPrefix(scope, "sync:"),
+			strings.HasPrefix(scope, "final:batch:") && !strings.HasPrefix(scope, "final:batch:conversation:"):
+			synced = true
+		case !strings.HasPrefix(scope, "legacy-conversation:"):
+			live = true
+		}
+	}
+	return synced && live
+}
+
+// historyRule is the free-history rule for one request.
+type historyRule struct {
+	historygate.Settings
+	client historygate.Client
+}
+
+// freeHistory is the free-history rule for this owner on this client, or nil when it hides nothing.
+func (s *Store) freeHistory(ctx context.Context, call apix.Call, q conversations.DetailRead) *historyRule {
+	if s.list.cfg.FreeHistory == nil {
+		return nil
+	}
+	payload, on := s.list.cfg.FreeHistory(ctx, call)
+	if !on {
+		return nil
+	}
+	return parseHistory(payload, q.Platform, q.AppVersion)
+}
+
+// ChatHistoryHidden applies the same client, age and account rules as conversation detail.
+func ChatHistoryHidden(tx docstore.TenantReadTx, row map[string]any, payload, platform, version string, now time.Time) bool {
+	return hiddenHistory(tx, parseHistory(payload, platform, version), row, now)
+}
+
+func parseHistory(payload, platform, version string) *historyRule {
+	settings, ok := historygate.ParseSettings(payload)
+	client := historygate.ClientOf(settings, platform, version)
+	if !ok || !settings.Hide || client == historygate.ClientOld {
+		return nil
+	}
+	return &historyRule{settings, client}
+}
+
+// hiddenHistory reads the account only for an old conversation. A failed read shows it, as Python does.
+func hiddenHistory(tx docstore.TenantReadTx, history *historyRule, row map[string]any, now time.Time) bool {
+	return history != nil && historygate.Old(history.Settings, row, now) && historyApplies(tx, history, now)
+}
+
+func historyApplies(tx docstore.TenantReadTx, history *historyRule, now time.Time) bool {
+	if history == nil {
+		return false
+	}
+	var user map[string]any
+	if _, err := tx.Get(nil, &user); err != nil || !historygate.Applies(history.Settings, user, now) {
+		return false
+	}
+	return history.client == historygate.ClientReady || historygate.OwnerHasApp(tx, history.Settings)
 }
 
 // detailRow is the read and projection inside one snapshot. Python's detail path has no read
 // budget, so its budget cannot run out and rowfacts and voicefacts get none.
-func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner string, q readmodel.DetailQuery) (readmodel.Row, error) {
+func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner string, q readmodel.DetailQuery, history *historyRule, preview bool) (readmodel.Row, bool, error) {
 	l := s.list
 	now := l.clk.Now()
 	b := &readmodel.Budget{MaxDocuments: math.MaxInt}
@@ -103,14 +205,24 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	if l.blobAbsent != nil {
 		blobAbsent = l.blobAbsent
 	}
-	stored, err := detailread.Resolve(sub, owner, q, now, blobAbsent)
+	cards := disclosure.New(tx, owner)
+	stored, err := detailread.Resolve(sub, owner, q, now, blobAbsent, cards.Allowed)
 	if err != nil {
-		return nil, sub.lockAnswer(err)
+		return nil, false, sub.lockAnswer(err)
 	}
-	t := storedcodec.Transcript(s.codec, owner, stored.Fields, s.parts(ctx, tx, stored.ID, b, new(error)))
-	if t.Outcome == "unavailable" {
-		// Python raises here (a multipart part missing or corrupt, a lake pointer): 500.
-		return nil, raise(reasonTranscript)
+	if hiddenHistory(tx, history, stored.Fields, now) {
+		return nil, false, conversations.ErrHistory
+	}
+	var readErr error
+	t := storedcodec.Transcript(s.codec, owner, stored.Fields, s.parts(ctx, tx, stored.ID, b, &readErr))
+	unreadable := t.Outcome == "unavailable"
+	if unreadable {
+		// A storage failure says nothing about the parts. Only failed multipart
+		// verification can continue through normal presentation without the pointer.
+		if t.Form != "multipart" || readErr != nil {
+			return nil, false, raise(reasonTranscript)
+		}
+		t = readmodel.Transcript{Outcome: "dropped"}
 	}
 	facts := rowfacts.New(tx, owner, s.codec, l.clk, l.cfg.Zones, nil)
 	facts.SuggestableVoices = voicefacts.New(tx, owner, s.codec, l.clk, nil)
@@ -125,33 +237,68 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	row, ok, err := rowprep.Prepare(stored, t, owner, s.codec, reveal, facts, now)
 	switch {
 	case err != nil && !errors.Is(err, readmodel.ErrUnprovable):
-		return nil, raise(reasonRowprepRaises)
+		return nil, false, raise(reasonRowprepRaises)
 	case err != nil:
-		return nil, err
+		return nil, false, err
 	case !ok:
-		return nil, conversations.ErrMissing
+		return nil, false, conversations.ErrMissing
 	}
-	if err := detailread.CheckSource(row, q); err != nil {
-		return nil, err
+	card, reduced, err := shownCard(cards, row, q, now, unreadable)
+	if err != nil {
+		return nil, false, err
 	}
-	if visible, err := rowvisible.DetailVisible(row, q.IncludeDiscarded, now); err != nil || !visible {
-		return nil, orMissing(err)
+	if unreadable && (!preview || stored.ID != q.ID || row["id"] != any(q.ID) || !cards.PreviewAllowed(row)) {
+		return nil, false, refusal{reasonTranscript, conversations.TranscriptUnavailableError{}}
 	}
-	if detailread.OwesEnrichment(row, q) {
-		return nil, refusal{reasonEnrichmentOwed, conversations.ErrUnsupported}
+	if reduced {
+		return card, false, nil
 	}
+	if !unreadable && detailread.OwesEnrichment(row, q) {
+		return nil, false, refusal{reasonEnrichmentOwed, conversations.ErrUnsupported}
+	}
+	return s.presentDetail(tx, owner, q, row, now, unreadable)
+}
+
+func (s *Store) presentDetail(tx docstore.TenantReadTx, owner string, q readmodel.DetailQuery, row readmodel.Row, now time.Time, unreadable bool) (readmodel.Row, bool, error) {
+	l := s.list
 	recap := row["id"] == any(q.ID) && detailread.LiveRecap(owner, l.cfg.LiveRecapCohort)
 	if !l.cfg.LiveRecapSet && row["id"] == any(q.ID) && cohortDecides(row, s.codec, owner) {
-		return nil, refuse(reasonLiveRecapUnset)
+		return nil, false, refuse(reasonLiveRecapUnset)
 	}
 	var admit func(readmodel.Row) (readmodel.Admission, error)
 	// read_admissions reads jobs only on the prod and dev stages (utils/sync/stage.py, OMI_ENV_STAGE).
 	if s.batchStage == "prod" || s.batchStage == "dev" {
 		admit = func(r readmodel.Row) (readmodel.Admission, error) { return s.readAdmission(tx, r, now, l.cfg.Home) }
 	}
-	return detailTail(row, s.codec, owner, recap, admit, func(r readmodel.Row, a *readmodel.Admission) (readmodel.Row, error) {
+	row, err := detailTail(row, s.codec, owner, recap, admit, func(r readmodel.Row, a *readmodel.Admission) (readmodel.Row, error) {
 		return homeproject.DetailHold(r, a, now, l.cfg.Home)
 	})
+	return row, unreadable, err
+}
+
+// shownCard is what the row may still show, past the source check and detail visibility: the row
+// itself, or a reduced card, which goes to the wire with nothing stored about the whole card added.
+func shownCard(cards *disclosure.Cards, row readmodel.Row, q readmodel.DetailQuery, now time.Time, unreadable bool) (card readmodel.Row, reduced bool, err error) {
+	// Without lines the caller must prove the whole span before using any of the row.
+	card = row
+	if !unreadable {
+		if card, reduced, err = cards.Project(row); err != nil {
+			return nil, false, err
+		}
+	}
+	if reduced {
+		// Python asks whether the whole row is shown before it returns the reduced one.
+		if visible, err := rowvisible.DetailVisible(row, nil, now); err != nil || !visible {
+			return nil, false, orMissing(err)
+		}
+	}
+	if err := detailread.CheckSource(card, q); err != nil {
+		return nil, false, err
+	}
+	if visible, err := rowvisible.DetailVisible(card, q.IncludeDiscarded, now); err != nil || !visible {
+		return nil, false, orMissing(err)
+	}
+	return card, reduced, nil
 }
 
 // detailTail is the end of get_conversation_by_id (routers/conversations.py 1916-1928): the
@@ -273,6 +420,8 @@ func detailAnswer(err error) error {
 		return conversations.ErrLocked
 	case errors.As(err, &answer) && answer.Status == http.StatusBadRequest:
 		return conversations.ErrSource
+	case errors.Is(err, disclosure.ErrHidden):
+		return conversations.ErrMissing
 	case errors.Is(err, docstore.ErrPath):
 		return refuse(reasonIDUnaddressable)
 	}

@@ -242,3 +242,15 @@ def test_combine_segments_normalization_matches_the_canonical_backend_pass():
         )
         combined = TranscriptSegment.combine_segments([], [seg])
         assert combined[0].text == _canonical_punctuation_normalization(text), text
+
+
+def test_speech_before_the_recording_starts_at_zero_in_exports():
+    from omi_plugin_sdk.models import TranscriptSegment
+
+    segment = TranscriptSegment(text="Ready?", speaker="SPEAKER_01", is_user=False, start=-5, end=3)
+
+    assert segment.get_timestamp_string() == "0:00:00 - 0:00:03"
+    assert TranscriptSegment.segments_as_string([segment], include_timestamps=True) == (
+        "[0:00:00 - 0:00:03] Speaker 1: Ready?"
+    )
+    assert (segment.start, segment.end) == (-5, 3)

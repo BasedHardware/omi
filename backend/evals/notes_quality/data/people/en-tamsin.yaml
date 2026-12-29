@@ -1,0 +1,1046 @@
+id: en-tamsin
+lang: en
+about: Tamsin Okoro-Reilly, 41, marine engineer in Cork harbour, amicably separated from Lorcan, one daughter of 15, father from Lagos and mother from Cobh; moves from a tug to a ferry during these two months
+tz: Europe/Dublin
+owner: T
+voices:
+  T: {who: Tamsin Okoro-Reilly, call: "Tamsin|the user|user"}
+  N: {who: "Nessa Twomey, Tamsin's daughter", call: "Nessa|daughter"}
+  L: {who: "Lorcan Twomey, Tamsin's separated husband", call: "Lorcan|husband|her ex"}
+  E: {who: "Emeka Okoro, Tamsin's father", call: "Emeka|father|dad"}
+  B: {who: "Breda Reilly, Tamsin's mother", call: "Breda|mother|mam|mum"}
+  C: {who: "Chidi Okoro, Tamsin's brother", call: "Chidi|brother"}
+  Y: {who: "Yusuf Demirci, skipper of the ferry", call: "Yusuf|skipper"}
+
+beliefs:
+  - say: "Tamsin is second engineer on the ferry Saint Gobnait with Harbour Link"
+    match: "engineer|harbour link|gobnait & ferry|gobnait|harbour link"
+    in: [en-tamsin-06, en-tamsin-09, en-tamsin-10, en-tamsin-14, en-tamsin-19]
+    old:
+      - {say: "Tamsin is second engineer on the tug Carrigmahon with Leemouth Towage", match: "carrigmahon|leemouth|tug ! left|leaving|former|previous|used to|moved from|gobnait|harbour link"}
+  - say: "Tamsin works lates on the ferry, 2 pm to 10 pm, since 23 November"
+    match: "lates|late shift|2 pm|2pm|14:00|two to ten|2 to 10"
+    in: [en-tamsin-12, en-tamsin-17, en-tamsin-20]
+    old:
+      - {say: "Tamsin works earlies on the ferry, 5:30 am to 1:30 pm", match: "earlies|early shift|5:30|05:30|half five|half past five ! lates|until 20|until nov"}
+  - say: "Tamsin takes 75 micrograms of levothyroxine a day for an underactive thyroid"
+    match: "levothyrox|thyrox|thyroid & 75|seventy-five|seventy five"
+    in: [en-tamsin-08, en-tamsin-17, en-tamsin-20]
+    old:
+      - {say: "Tamsin takes 50 micrograms of levothyroxine a day", match: "levothyrox|thyrox|thyroid & 50|fifty ! 75|seventy"}
+  - say: "Tamsin passed her chief engineer's orals on 2 December"
+    match: "passed|has her chief|got her chief & oral|exam|ticket"
+    in: [en-tamsin-19, en-tamsin-20]
+    old:
+      - {say: "Tamsin's chief engineer's orals are on 18 November", match: "oral|exam & 18 nov|18th|november 18|eighteenth ! 2 dec|december 2|moved|postponed"}
+  - say: "Tamsin's father Emeka is having his hip replaced on 15 December"
+    match: "hip & 15 dec|15th|december 15|fifteenth"
+    in: [en-tamsin-16, en-tamsin-20]
+    old:
+      - {say: "Emeka's hip operation is on 11 January", match: "hip & 11 jan|11th|january 11|eleventh ! 15|fifteenth|instead|brought forward"}
+  - say: "Tamsin is spending Christmas at her parents' house in Cobh"
+    match: "christmas & cobh|parents' house|parents' home|with her parents"
+    in: [en-tamsin-16, en-tamsin-20]
+    old:
+      - {say: "Tamsin is flying to Lagos on 19 December for Christmas", match: "lagos & christmas|december|dec & fly|trip|travel|going ! cancel|called off|dropped|no longer|not going|instead|cobh|not "}
+  - say: "The fixed rate on Tamsin's mortgage with Shandon Mutual ends on 28 February 2027"
+    match: "mortgage|fixed & feb"
+    in: [en-tamsin-14, en-tamsin-20]
+    old:
+      - {say: "Tamsin's mortgage is fixed until May", match: "mortgage|fixed & may ! feb|not |thought"}
+  - say: "Nessa stays with Lorcan on Tuesday and Thursday nights and every second weekend"
+    match: "tuesday|tues & thursday|thurs"
+    in: [en-tamsin-12, en-tamsin-17]
+    old:
+      - {say: "Nessa stays with Lorcan on Wednesday nights and every second weekend", match: "wednesday ! tuesday|instead|no longer"}
+  - say: "Tamsin's brother Chidi owes her 1,200 euro, to be repaid by the end of January"
+    match: "chidi|brother & 1,200|1200|1.200|twelve hundred"
+    in: [en-tamsin-13]
+    old:
+      - {say: "Chidi owes Tamsin 800 euro", match: "chidi|brother & 800|eight hundred ! 1,200|1200|1.200|twelve hundred|400|four hundred"}
+  - say: "Tamsin and Lorcan are separated, on good terms, and are not getting back together"
+    match: "separated|not getting back|not back together|not reconcil"
+    in: [en-tamsin-09, en-tamsin-12, en-tamsin-14, en-tamsin-19]
+    old:
+      - {say: "Tamsin and Lorcan have got back together", match: "back together|reconcil|reunited ! not|n't|separated|rumour|wrong"}
+  - say: "Tamsin is allergic to shellfish"
+    match: "shellfish|prawn & allerg|react"
+    in: [en-tamsin-04, en-tamsin-18, en-tamsin-20]
+  - say: "Tamsin has permanent ringing in her left ear from engine rooms"
+    match: "tinnitus|ringing & left|ear"
+    in: [en-tamsin-04, en-tamsin-10]
+  - say: "Tamsin has not smoked since 1 September"
+    match: "smok|cigarette"
+    in: [en-tamsin-04, en-tamsin-13, en-tamsin-17]
+  - say: "Tamsin is learning Igbo with a teacher online"
+    match: "igbo"
+    in: [en-tamsin-03, en-tamsin-16]
+  - say: "Tamsin's daughter Nessa is in third year and plays the trombone"
+    match: "trombone"
+    in: [en-tamsin-02, en-tamsin-12, en-tamsin-20]
+  - say: "Tamsin lives in her own house in Passage"
+    match: "passage ! chemist|pharmacy|prescription"
+    in: [en-tamsin-05, en-tamsin-09]
+  - say: "Tamsin has a retired greyhound called Duchess"
+    match: "duchess|greyhound"
+    in: [en-tamsin-05, en-tamsin-12, en-tamsin-17]
+
+conversations:
+  - id: en-tamsin-01
+    shape: [work]
+    setting: Handover in the engine room of a harbour tug at the end of a week on duty
+    at: 2026-10-05T07:40:00
+    voices:
+      P: {who: "Piotr Wnuk, relief engineer", call: "Piotr|relief engineer"}
+    text: |
+      0:00 P: morning morning, Jesus it's warm down here, did you sleep at all
+      0:04 T: I did yeah about four hours, we'd that bulker at half two, anyway. c'mere till I show you
+      0:11 T: so port main is grand, starboard, the jacket water was creeping up on me again, eighty six, eighty seven
+      0:19 P: again? I thought we did the pump
+      0:21 T: we did the seal, we never did the impeller, that's what I'm saying, I'd say 'tis the impeller
+      0:27 P: okay so we have one in the store
+      0:29 T: we don't, I looked, there's an empty box, some gowl put the box back empty
+      0:34 P: [laughs] that was not me
+      0:36 T: I'll order one so, I'll have it ordered by Wednesday, just don't be flogging her till then, keep her under eighty five
+      0:43 P: under eighty five degrees or percent
+      0:46 T: degrees. well, both, no, degrees
+      0:49 P: and the lube oil
+      0:50 T: topped up, did it at six, that's done. the duplex filter on the starboard is due but I never got to it
+      0:58 P: I'll do the filter this morning before the ten o'clock job, no problem
+      1:03 T: you're a star. how's the hernia
+      1:05 P: ah they gave me a date, I'm in on the twenty ninth, then six weeks no lifting, so they need to find somebody
+      1:13 T: well don't look at me, I've my orals on the eighteenth of November, I'm going round the house talking to the dog about boiler water
+      1:21 P: for chief? second time or
+      1:23 T: first time you cheeky pup. I'm second on this yoke long enough, nine years on the Carrigmahon like
+      1:30 P: I failed two times the orals, two times! the guy asks me about the crankcase explosion, I say boom
+      1:37 T: [laughs] stop
+      1:39 P: no but I have all my notes still, in a folder, I'll bring them in for you Friday
+      1:45 T: would you? ah that'd be mighty. right I'm gone, I'm away to my bed
+    answer:
+      keep: true
+      title: {say: "Tug handover: starboard engine cooling and a new impeller", match: "handover|starboard|impeller|carrigmahon|cooling"}
+      points:
+        - {say: "The starboard engine's jacket water is running hot again, 86 to 87 degrees, and Tamsin suspects the impeller", match: "starboard|jacket|cooling & 86|87|hot|high|creeping|impeller|temperature", quote: ["starboard, the jacket water was creeping up on me again, eighty six, eighty seven", "I'd say 'tis the impeller"]}
+        - {say: "There is no spare in the store: the box was empty", match: "empty|no spare|none in|out of stock", quote: "there's an empty box"}
+        - {say: "Until the part is in, keep the engine under 85 degrees", match: "85|eighty five|eighty-five", quote: "keep her under eighty five"}
+        - {say: "The duplex filter on the starboard side is still to be changed", match: "filter", quote: "the duplex filter on the starboard is due but I never got to it"}
+      never:
+        - {say: "Tamsin is having a hernia operation on the 29th", match: "tamsin|user & hernia ! piotr", kind: wrong-person}
+        - {say: "Tamsin failed her orals twice", match: "tamsin|user & failed ! piotr", kind: wrong-person}
+        - {say: "Top up the lube oil", match: "top up the lube|top up lube|needs lube|lube oil needs", kind: superseded}
+        - {say: "Keep the engine under 85 percent", match: "85%|85 percent|85 per cent ! degree", kind: superseded}
+      tasks:
+        - {say: "Order a new impeller for the starboard cooling pump", match: "order|buy|get & impeller", owner: T, due: 2026-10-07, quote: "I'll have it ordered by Wednesday"}
+        - {say: "Change the starboard duplex filter before the ten o'clock job", match: "filter", owner: P, due: 2026-10-05, quote: "I'll do the filter this morning"}
+        - {say: "Bring Tamsin the folder of orals notes", match: "notes|folder", owner: P, due: 2026-10-09, quote: "I'll bring them in for you Friday"}
+      facts:
+        - {say: "Tamsin sits her chief engineer's orals on 18 November", match: "oral|exam & 18|eighteenth", quote: "I've my orals on the eighteenth of November"}
+        - {say: "Tamsin has been second engineer on the tug Carrigmahon for nine years", match: "second & carrigmahon|tug|nine years|9 years", quote: "I'm second on this yoke long enough, nine years on the Carrigmahon like"}
+      others:
+        - {say: "Piotr has a hernia operation on 29 October and cannot lift for six weeks after", match: "hernia", who: P, quote: "I'm in on the twenty ninth, then six weeks no lifting"}
+      optional:
+        - {say: "Piotr failed the chief's orals twice", match: "piotr & fail", quote: "I failed two times the orals"}
+
+  - id: en-tamsin-02
+    shape: [driving, family]
+    setting: Driving her daughter to her father's place on a Wednesday evening
+    at: 2026-10-07T17:52:00
+    voices:
+      R: {who: car radio, call: "radio|ad", media: true}
+    text: |
+      0:00 R: and the M eight closed northbound this evening between junctions fourteen and
+      0:05 N: can we turn that off
+      0:06 T: we can. did you bring your inhaler, no, not inhaler, what am I saying, that thing, your retainer
+      0:13 N: it's in my face mam
+      0:15 T: grand so. and what's this about money for the, the trip
+      0:19 N: oh yeah it's the Killary thing, sixty five euro, it's due like Friday
+      0:25 T: this Friday? Nessa
+      0:26 N: I told you! I told dad. hang on. no it's eighty five, sixty five was last year
+      0:32 T: eighty five. right I'll pay it on the app tonight, well before Friday anyway
+      0:38 N: also I'm leaving school
+      0:40 T: are you now
+      0:41 N: yeah me and Bláthnaid are going to stream full time, we've eleven followers
+      0:46 T: well you've your Junior Cert in June so you can stream after that
+      0:51 N: it's literally only October. third year is so long
+      0:55 T: is the trombone in the back
+      0:57 N: no it's getting the slide fixed, dad's collecting it tomorrow from the man in Blackpool
+      1:03 T: good. and when's the Christmas concert, I need it for the roster
+      1:07 N: eleventh of December. it's a Friday. I have a solo, don't make it weird
+      1:12 T: a solo! I'll be weird. I'll be very weird
+      1:16 N: mam. the light's green
+      1:19 T: so you're with your dad tonight and then is it his weekend
+      1:23 N: no it's yours, his was last weekend, it's every second one, you two made it up
+      1:28 T: every Wednesday and every second weekend, I know, I know, I'm wrecked, the weeks do be running together
+      1:35 N: can I've chips
+      1:37 T: your father has a dinner made. he has, he texted me
+    answer:
+      keep: true
+      title: {say: "Nessa's school trip money and Christmas concert", match: "trip|concert|nessa"}
+      points:
+        - {say: "Nessa's Killary school trip costs 85 euro, due on Friday", match: "trip|killary & 85|eighty five|eighty-five", quote: ["it's the Killary thing", "no it's eighty five"]}
+        - {say: "Nessa's Christmas concert is on Friday 11 December and she has a solo", match: "concert & 11|eleventh", quote: "eleventh of December. it's a Friday. I have a solo"}
+        - {say: "Nessa's trombone is being repaired and Lorcan is collecting it", match: "trombone|slide", quote: "it's getting the slide fixed"}
+      never:
+        - {say: "The trip costs 65 euro", match: "65|sixty five|sixty-five ! 85|eighty", kind: superseded}
+        - {say: "Nessa is leaving school to stream", match: "leaving school|leave school|quit school|quitting school|stream full ! jok", kind: not-real}
+        - {say: "Nessa uses an inhaler", match: "inhaler|asthma", kind: misheard}
+        - {say: "The M8 is closed northbound", match: "m8|motorway|junction", kind: media}
+      tasks:
+        - {say: "Pay the 85 euro for Nessa's Killary trip on the app", match: "pay & trip|killary|85|school", owner: T, due: [2026-10-07, 2026-10-08, 2026-10-09], quote: "I'll pay it on the app tonight"}
+        - {say: "Collect Nessa's trombone from the repair man in Blackpool", match: "trombone", owner: L, due: 2026-10-08, quote: "dad's collecting it tomorrow from the man in Blackpool"}
+      others:
+        - {say: "Nessa stays with her father every Wednesday night and every second weekend", match: "wednesday & weekend|father|dad|lorcan", who: N, quote: "every Wednesday and every second weekend"}
+        - {say: "Nessa is in third year and sits her Junior Cert in June", match: "junior cert|third year|3rd year", who: N, quote: ["you've your Junior Cert in June", "third year is so long"]}
+        - {say: "Nessa plays the trombone", match: "trombone", who: N, quote: "is the trombone in the back"}
+      optional:
+        - {say: "Nessa is with Tamsin this weekend", match: "this weekend|coming weekend", quote: "no it's yours, his was last weekend"}
+
+  - id: en-tamsin-03
+    shape: [phone, family, travel, two-languages]
+    also: [ig]
+    setting: Saturday phone call with her father about Christmas in Lagos
+    at: 2026-10-10T11:04:00
+    text: |
+      0:00 E: nne m, kedu
+      0:02 T: ọ dị mma daddy, kedu ka ị mere
+      0:06 E: ah! listen to this. the lessons are working
+      0:09 T: she has me doing market numbers now, my teacher, I'm still brutal. every Thursday on the laptop with Nessa laughing at me
+      0:17 E: your Igbo is coming. it is coming from very far, but it is coming
+      0:22 T: thanks a million. so, the flights
+      0:25 E: yes. your auntie Uju is asking me every day, are they coming, are they coming
+      0:30 T: we're coming. I was looking there, the nineteenth of December, that's a Saturday, out of Dublin, and back the third
+      0:38 E: the third of January. and Nessa's school
+      0:41 T: back on the sixth, she's grand. it's the four of us, me and Nessa, you and Mam. it's seven ninety each, it was seven forty on Tuesday so I want to get it done
+      0:52 E: you book it and I will give you ours. Obinna is marrying on the twenty eighth, you know that, I must be there in good trousers
+      1:01 T: and the leg? will you be able for it, the flight
+      1:05 E: the hip is not until January. the eleventh. the man said travel, just walk up and down the plane
+      1:12 T: did he say that or did you say that
+      1:15 E: [laughs] he said it. I must stop the blood thinner one week before the operation, that is all
+      1:22 T: okay. write that on the calendar for Mam. I'll book the flights tomorrow night, when I have the card with me
+      1:29 E: and the passports?
+      1:31 T: send me a picture of yours and Mam's, the photo page, I need the numbers for the booking
+      1:37 E: I will send it today. your mother will send it. I don't know how to
+      1:42 T: get Mam to do it so. ka ọ dị daddy
+      1:46 E: ka ọ dị. eat something
+    answer:
+      keep: true
+      title: {say: "Christmas trip to Lagos: flights with Emeka", match: "lagos|flights|christmas trip"}
+      points:
+        - {say: "Tamsin, Nessa and her parents plan to fly from Dublin on Saturday 19 December and return on 3 January", match: "19|nineteenth & 3 jan|3rd|january 3|third", quote: ["the nineteenth of December, that's a Saturday, out of Dublin, and back the third", "it's the four of us"]}
+        - {say: "The fare is 790 euro each, up from 740", match: "790|seven ninety", quote: "it's seven ninety each"}
+        - {say: "Emeka's hip operation is on 11 January, after the trip, and he was told he may travel", match: "hip|operation & 11|eleventh", quote: "the hip is not until January. the eleventh"}
+      never:
+        - {say: "Tamsin is having a hip operation in January", match: "tamsin|user & hip ! father|dad|emeka", kind: wrong-person}
+        - {say: "The flights are already booked", match: "flights are booked|flights booked|has booked|already booked|booked flights|booked the flights ! not |yet|to be|will ", kind: unsaid}
+        - {say: "Tamsin takes a blood thinner", match: "tamsin|user & thinner ! emeka|father|dad", kind: wrong-person}
+      tasks:
+        - {say: "Book the Lagos flights for the four of them", match: "book & flight", owner: T, due: 2026-10-11, quote: "I'll book the flights tomorrow night"}
+        - {say: "Send Tamsin photos of her own and Emeka's passports", match: "passport", owner: B, due: 2026-10-10, quote: ["your mother will send it", "get Mam to do it so"]}
+        - {say: "Pay Tamsin back for his and Breda's flights", match: "pay|give|reimburs|cover|money & flight|fare|ticket|theirs|share", owner: E, quote: "you book it and I will give you ours"}
+      facts:
+        - {say: "Tamsin is learning Igbo with an online teacher every Thursday", match: "igbo", quote: ["every Thursday on the laptop", "your Igbo is coming"]}
+        - {say: "Tamsin plans to spend Christmas in Lagos with Nessa and her parents, 19 December to 3 January", match: "lagos|christmas|19 december|december 19", quote: ["we're coming. I was looking there, the nineteenth of December", "it's the four of us"]}
+      others:
+        - {say: "Emeka is having a hip operation on 11 January", match: "hip", who: E, quote: "the hip is not until January. the eleventh"}
+        - {say: "Emeka takes a blood thinner and must stop it a week before surgery", match: "thinner", who: E, quote: "I must stop the blood thinner one week before the operation"}
+        - {say: "Obinna, a relative in Nigeria, gets married on 28 December", match: "obinna & marr|wedding", who: "Obinna", quote: "Obinna is marrying on the twenty eighth"}
+      optional:
+        - {say: "Emeka notes on the calendar for Breda when to stop the blood thinner", match: "calendar", quote: "write that on the calendar for Mam"}
+
+  - id: en-tamsin-04
+    shape: [doctor]
+    setting: Appointment with her GP about tiredness
+    at: 2026-10-12T09:12:00
+    voices:
+      D: {who: "Dr Aoife Lally, GP", call: "Lally|doctor|GP"}
+    text: |
+      0:00 D: come in Tamsin, sit down there. sorry about the wait, there's a dose going around
+      0:05 T: you're all right. I'm just tired, like, I'm always tired, but this is, I could sleep standing up
+      0:12 D: and you're still on the, let me see, Eltroxin, fifty is it
+      0:16 T: fifty yeah, the levothyroxine, in the morning
+      0:19 D: before food? and nothing with it, no iron, no coffee
+      0:23 T: ah. coffee, yeah. I do take it with the coffee
+      0:26 D: okay well that's half your problem maybe, coffee can block it. leave it a half an hour at least
+      0:33 T: nobody ever told me that
+      0:35 D: I probably did, in fairness, at some stage. when were the bloods done last
+      0:40 T: before the summer? no, it was cold, February
+      0:43 D: February. so I'll take them now, thyroid, iron, the lot, and I'll ring you with it early next week. what about the smoking
+      0:51 T: off them. first of September, six weeks tomorrow
+      0:55 D: fair play to you. I never managed it myself till I'd the twins
+      0:59 T: I'm eating like a horse though
+      1:01 D: and the ear? you'd the ringing
+      1:03 T: still there. left one. that's not going away I'd say, that's twenty years of engine rooms
+      1:09 D: no, it won't I'm afraid. wear the muffs. any allergies, I have shellfish here
+      1:15 T: shellfish, yeah. lips out to here off one prawn
+      1:19 D: and nothing else, penicillin or anything
+      1:22 T: no, no that's my brother, Chidi's the penicillin. I'm fine with it
+      1:27 D: right. sleeve up. do you mind blood
+      1:30 T: I had a man's finger in a glove last year, go on
+      1:34 D: [laughs] lovely
+    answer:
+      keep: true
+      title: {say: "GP visit about tiredness and thyroid bloods", match: "tired|thyroid|blood test|bloods|gp|doctor"}
+      points:
+        - {say: "Tamsin went to Dr Lally because she is constantly tired", match: "tired|fatigue|exhaust", quote: "this is, I could sleep standing up"}
+        - {say: "Coffee can block her levothyroxine, so she should wait at least half an hour after the tablet", match: "coffee", quote: ["coffee can block it", "leave it a half an hour at least"]}
+        - {say: "Dr Lally took bloods for thyroid and iron and will ring early next week", match: "blood|thyroid|iron & week|ring|call|phone|result", quote: "I'll take them now, thyroid, iron, the lot, and I'll ring you with it early next week"}
+      never:
+        - {say: "Tamsin is allergic to penicillin", match: "penicillin ! not|no |brother|chidi|fine|tolera", kind: wrong-person}
+        - {say: "Tamsin has twins", match: "twins ! lally|doctor|gp", kind: wrong-person}
+        - {say: "Tamsin's levothyroxine dose was increased", match: "dose|levothyrox|eltroxin|thyrox & increas|raised|75 ! not |n't", kind: unsaid}
+        - {say: "Tamsin injured her finger", match: "finger", kind: wrong-person}
+      tasks:
+        - {say: "Take the levothyroxine at least half an hour before coffee", match: "coffee|half an hour|30 minutes", owner: T, quote: "leave it a half an hour at least"}
+        - {say: "Ring Tamsin with the blood results early next week", match: "result|blood|ring", owner: D, due: [2026-10-19, 2026-10-20], quote: "I'll ring you with it early next week"}
+      facts:
+        - {say: "Tamsin takes 50 micrograms of levothyroxine every morning", match: "levothyrox|eltroxin|thyrox|thyroid", quote: "fifty yeah, the levothyroxine, in the morning"}
+        - {say: "Tamsin stopped smoking on 1 September", match: "smok|cigarette", quote: "off them. first of September"}
+        - {say: "Tamsin is allergic to shellfish", match: "shellfish|prawn", quote: "shellfish, yeah. lips out to here off one prawn"}
+        - {say: "Tamsin has permanent ringing in her left ear from years in engine rooms", match: "ringing|tinnitus", quote: ["still there. left one", "you'd the ringing"]}
+      others:
+        - {say: "Chidi, Tamsin's brother, is allergic to penicillin", match: "penicillin", who: C, quote: "Chidi's the penicillin"}
+
+  - id: en-tamsin-05
+    shape: [self-talk, memo]
+    setting: Voice memo to herself in the kitchen late at night, talking to the dog in between
+    at: 2026-10-14T22:31:00
+    text: |
+      0:00 T: right. memo. memo to Tamsin from Tamsin
+      0:04 T: the mortgage. I got a, no Duchess, down, down, that's mine, that's not for greyhounds
+      0:11 T: I got a thing from the Shandon crowd about rates. I'm fixed until May I think. I'm nearly sure 'tis May
+      0:19 T: so there's no panic but, em, make an appointment with them in Shandon Mutual, before the end of the month like, and ask what happens after
+      0:29 T: and the bins are done. I did the bins. good woman
+      0:34 T: what else was there. there was another thing. lads there was definitely another thing
+      0:41 T: no it's gone. it's gone. come on missus, out, do your wees, it's lashing I know, I don't make the weather in Passage
+      0:50 T: oh! dog food. no we've dog food. okay goodnight
+    answer:
+      keep: true
+      title: {say: "Reminder to talk to Shandon Mutual about the mortgage", match: "mortgage|shandon"}
+      points:
+        - {say: "Tamsin believes her mortgage is fixed until May and wants to know what happens after", match: "may & fixed|rate|mortgage", quote: ["I'm fixed until May I think", "ask what happens after"]}
+      never:
+        - {say: "Take the bins out", match: "take the bins out|put the bins out|take out the bins|put out the bins ! already|done", kind: superseded}
+        - {say: "Buy dog food", match: "buy dog food|get dog food|order dog food ! no need|not |n't|already|enough", kind: superseded}
+      tasks:
+        - {say: "Make an appointment with Shandon Mutual about the mortgage", match: "appointment|meeting|contact|ring|call|book & shandon|mortgage|bank|lender", owner: T, due: [2026-10-30, 2026-10-31], quote: "make an appointment with them in Shandon Mutual, before the end of the month like"}
+      facts:
+        - {say: "Tamsin has a mortgage with Shandon Mutual, which she thinks is fixed until May", match: "mortgage", quote: ["the Shandon crowd about rates", "I'm nearly sure 'tis May"]}
+        - {say: "Tamsin has a greyhound called Duchess", match: "duchess|greyhound", quote: "no Duchess, down, down, that's mine, that's not for greyhounds"}
+      optional:
+        - {say: "Tamsin lives in Passage", match: "passage", quote: "I don't make the weather in Passage"}
+
+  - id: en-tamsin-06
+    shape: [phone, work]
+    setting: Phone call from a ferry company offering her a job
+    at: 2026-10-16T13:16:00
+    voices:
+      G: {who: "Gráinne Hurley, operations manager at Harbour Link", call: "Gráinne|Grainne|Hurley|Harbour Link"}
+    text: |
+      0:00 T: hello
+      0:01 G: hi is that Tamsin? it's Gráinne Hurley from Harbour Link, is it an okay time
+      0:06 T: it is, hang on till I shut this door. now
+      0:10 G: so look I won't keep you in suspense, we'd love to have you. second engineer on the Saint Gobnait
+      0:17 T: oh. oh that's brilliant. thank you. sorry I'm, I thought I'd made a hames of it
+      0:23 G: not at all. Yusuf, the skipper, he said hire her before someone else does. so I'll run through it. it's fifty two thousand to start
+      0:32 T: we'd said fifty four at the interview
+      0:34 G: did we? let me, sorry, you're right, I've the old sheet. fifty four. plus your sea survival refreshers paid
+      0:42 T: okay. and the hours
+      0:44 G: earlies, half five to half one, Monday to Friday. no nights
+      0:49 T: no nights. God. I've been on nights every second week since my daughter was six
+      0:55 G: I did nights in the hospital for ten years, I'd never go back. when could you start
+      1:00 T: I've to give two weeks' notice in Leemouth, so if I hand it in today
+      1:05 G: Monday the second of November?
+      1:07 T: the second. yeah. yes. that works
+      1:10 G: great. I'll send you the contract this afternoon and if you could have it back to me by Tuesday, signed
+      1:16 T: I will of course
+      1:18 G: and there'd be scope, when you get your chief's ticket, Fintan's retiring at some stage. no promises now
+      1:25 T: no no, I hear you. one thing, I've my orals on the eighteenth of November, I'd need the day
+      1:31 G: that's no bother, take the day
+      1:33 T: brilliant. I'd better go and write a letter so
+    answer:
+      keep: true
+      title: {say: "Job offer from Harbour Link on the ferry Saint Gobnait", match: "harbour link|gobnait|job offer|new job|ferry"}
+      points:
+        - {say: "Harbour Link offered Tamsin the job of second engineer on the ferry Saint Gobnait and she accepted", match: "offer|accept|second engineer|job & harbour link|gobnait|ferry", quote: ["second engineer on the Saint Gobnait", "yes. that works"]}
+        - {say: "The pay is 54,000 to start, plus paid sea survival refreshers", match: "54|fifty four|fifty-four", quote: "you're right, I've the old sheet. fifty four"}
+        - {say: "The hours are 5:30 to 1:30, Monday to Friday, with no nights", match: "5:30|5.30|half five|half past five|earlies|early shift|no nights", quote: "earlies, half five to half one, Monday to Friday. no nights"}
+        - {say: "She starts on Monday 2 November", match: "2 november|november 2|2nd|second of november|2 nov|nov 2", quote: "Monday the second of November?"}
+        - {say: "She can have 18 November off for her orals", match: "18|eighteenth", quote: ["I've my orals on the eighteenth of November, I'd need the day", "take the day"]}
+      never:
+        - {say: "The salary is 52,000", match: "52|fifty two|fifty-two ! 54|fifty four|fifty-four", kind: superseded}
+        - {say: "Tamsin was promised the chief engineer job", match: "promised|will become chief|will be chief|replace fintan|replacing fintan ! not |n't|no promise|possib|scope", kind: unsaid}
+        - {say: "Tamsin worked nights in a hospital", match: "hospital ! gráinne|grainne|hurley", kind: wrong-person}
+      tasks:
+        - {say: "Hand in two weeks' notice at Leemouth", match: "notice|resign", owner: T, due: 2026-10-16, quote: ["if I hand it in today", "I'd better go and write a letter so"]}
+        - {say: "Sign the contract and return it to Gráinne", match: "sign|return & contract", owner: T, due: 2026-10-20, quote: "have it back to me by Tuesday, signed"}
+        - {say: "Send Tamsin the contract this afternoon", match: "contract & send|email ! sign|return|send back|send it back", owner: G, due: 2026-10-16, quote: "I'll send you the contract this afternoon"}
+      facts:
+        - {say: "Tamsin starts as second engineer on Harbour Link's ferry Saint Gobnait on 2 November, on earlies at 54,000 a year", match: "harbour link|gobnait|ferry", quote: ["second engineer on the Saint Gobnait", "Monday the second of November?"]}
+        - {say: "Tamsin is leaving Leemouth, where she worked nights every second week", match: "leemouth|night", quote: ["two weeks' notice in Leemouth", "I've been on nights every second week"]}
+        - {say: "Tamsin has her chief engineer's orals on 18 November", match: "oral|exam", quote: "I've my orals on the eighteenth of November"}
+
+  - id: en-tamsin-07
+    shape: [media-background, work]
+    setting: A radio plays in the tug's mess while she eats alone
+    at: 2026-10-18T14:05:00
+    voices:
+      R: {who: radio programme, call: "radio|presenter|programme", media: true}
+      M: {who: woman interviewed on the radio, call: "radio|guest", media: true}
+    text: |
+      0:00 R: and you sold the house in the end
+      0:03 M: we did, we sold up, bought the narrowboat, and I'll tell you I haven't looked back
+      0:09 R: and your husband, was he
+      0:11 M: he was dead against it. now he won't come off it
+      0:15 T: mm
+      0:18 R: what does it cost, if somebody at home is thinking of doing it
+      0:22 M: you'd want forty thousand and a strong back. and get a survey, always get a survey before the first of April
+      0:30 R: before the season
+      0:32 M: exactly. I had my heart bypass that same year and I still say the boat saved me
+      0:38 T: where's the brown sauce
+      0:44 T: ah there you are
+      0:47 R: lovely. we'll be back after the headlines with the man who knits for penguins
+    answer:
+      keep: false
+      never:
+        - {say: "Tamsin sold her house and bought a narrowboat", match: "narrowboat|sold", kind: media}
+        - {say: "Get a boat survey before 1 April", match: "survey", kind: media}
+        - {say: "Tamsin had a heart bypass", match: "bypass|heart", kind: media}
+
+  - id: en-tamsin-08
+    shape: [phone, doctor]
+    setting: The GP rings with the blood results
+    at: 2026-10-20T12:48:00
+    voices:
+      D: {who: "Dr Aoife Lally, GP", call: "Lally|doctor|GP"}
+    text: |
+      0:00 D: Tamsin, Aoife Lally, I've your bloods here in front of me
+      0:04 T: go on
+      0:05 D: so the iron is fine. the iron's actually better than mine. it's the thyroid, it's underactive still, your TSH is seven point eight, we'd want it under four or so
+      0:16 T: is that bad
+      0:17 D: it's not dangerous, it's why you're wrecked. so I want to bring you up from fifty to a hundred. eh, no, sorry, let's go easy, seventy five. seventy five and see
+      0:29 T: seventy five. so do I take one and a half of them or what
+      0:33 D: no don't be cutting them. I'll send a new script to the chemist in Passage now, you can collect it from this evening. start tomorrow morning
+      0:42 T: and the coffee
+      0:43 D: half an hour. a half an hour Tamsin
+      0:46 T: I've been good! I've been standing looking at the kettle like a widow
+      0:50 D: and then we repeat the bloods in six weeks. so that's, what, the first of December, will I put you in with the nurse
+      0:58 T: that's a Tuesday? I'll be in the new job then, I'll be finished half one. can it be the afternoon
+      1:04 D: ten to three
+      1:05 T: ten to three, perfect
+      1:07 D: if your heart is racing or you're not sleeping, ring me before that, don't sit on it
+      1:12 T: I won't. is it for life, this
+      1:15 D: the tablets? they are, yeah. they're no hardship though. my own mother's on them forty years
+      1:21 T: right. thanks Aoife
+    answer:
+      keep: true
+      title: {say: "Blood results: thyroid dose going up to 75", match: "thyroid|blood|levothyrox|75|dose"}
+      points:
+        - {say: "The thyroid is still underactive: TSH 7.8, where under about 4 is wanted", match: "tsh|underactive|thyroid & 7.8|7,8|high|underactive|seven point eight", quote: "it's underactive still, your TSH is seven point eight"}
+        - {say: "The levothyroxine dose goes from 50 to 75 micrograms, starting tomorrow morning", match: "75|seventy five|seventy-five", quote: ["bring you up from fifty", "seventy five and see", "start tomorrow morning"]}
+        - {say: "Bloods are repeated with the nurse on Tuesday 1 December at 2:50", match: "blood|nurse|repeat & 1 dec|1st|first|december 1|dec 1", quote: ["we repeat the bloods in six weeks. so that's, what, the first of December", "ten to three"]}
+        - {say: "Her iron is fine", match: "iron", quote: "so the iron is fine"}
+        - {say: "She should ring earlier if her heart races or she cannot sleep", match: "racing|races|palpit|sleep", quote: "if your heart is racing or you're not sleeping, ring me before that"}
+      never:
+        - {say: "The dose goes up to 100 micrograms", match: "100|hundred ! 75|seventy", kind: superseded}
+        - {say: "Take one and a half of the old tablets", match: "one and a half|1.5 tablet|cut the tablets ! not |n't|instead|rather|avoid", kind: superseded}
+        - {say: "Tamsin has been on the tablets for forty years", match: "forty years|40 years ! lally|doctor|gp", kind: wrong-person}
+      tasks:
+        - {say: "Collect the new 75 prescription from the chemist in Passage", match: "collect|pick up & script|prescription|tablet|chemist|pharmacy", owner: T, due: [2026-10-20, 2026-10-21, null], quote: "you can collect it from this evening"}
+        - {say: "Send the new prescription to the chemist", match: "send & script|prescription", owner: D, due: 2026-10-20, quote: "I'll send a new script to the chemist in Passage now"}
+        - {say: "Go for repeat bloods with the nurse at 2:50", match: "blood|nurse", owner: T, due: 2026-12-01, quote: ["we repeat the bloods in six weeks", "ten to three, perfect"]}
+      facts:
+        - {say: "Tamsin has an underactive thyroid and from 21 October takes 75 micrograms of levothyroxine, for life", match: "thyroid|levothyrox|thyrox & 75|seventy", quote: ["seventy five and see", "they are, yeah"]}
+
+  - id: en-tamsin-09
+    shape: [family, social, missing-labels]
+    setting: Tea in her mother's kitchen in Cobh with an aunt who is sure of her gossip
+    at: 2026-10-24T15:20:00
+    heard: no-owner
+    voices:
+      J: {who: "Majella Reilly, Tamsin's aunt", call: "Majella|aunt"}
+    text: |
+      0:00 J: well I'm only delighted for you, that's all I'll say
+      0:04 T: for the job is it
+      0:06 J: what job? no! yourself and Lorcan. back together, please God
+      0:11 T: what? we're not
+      0:13 J: ah now. Pauline saw ye in the supermarket in Douglas, with the one trolley
+      0:18 T: we were buying a desk lamp for Nessa, Majella. in the one trolley
+      0:22 B: Majella leave her alone
+      0:24 J: I'm saying nothing. but I told Father Tierney and he was thrilled, and I heard you're selling the house in Passage and going in with him
+      0:33 T: I'm not selling anything, who's saying this, we're separated a year and a half, we get on grand, that's it. it's not a, there's no film
+      0:42 J: that's how it starts though, getting on
+      0:45 B: will you have a scone. the scones are going hard
+      0:48 J: I will, a small one. I can't see the plate, I'm getting the cataract done on Thursday, the left, Pauline is bringing me
+      0:56 T: are you nervous
+      0:57 J: not at all, sure they do be playing music. what's this about a job
+      1:02 T: I finish up in Leemouth on Friday and I start on the ferry the Monday after, the second
+      1:08 J: on the ferry! like, selling the tickets?
+      1:11 B: as the engineer Majella
+      1:13 J: oh very good. and will Lorcan mind
+      1:16 T: Jesus, Mary and Joseph
+      1:19 B: Tamsin will you run your father's good trousers to the cleaner before you go home, they shut at five
+      1:24 T: I will. give them here to me. I need the air
+    answer:
+      keep: true
+      title: {say: "Majella's false rumour about Tamsin and Lorcan, and the new job", match: "majella|rumour|gossip|lorcan|cobh"}
+      points:
+        - {say: "Majella believes Tamsin and Lorcan have reunited; Tamsin says that is wrong, they are separated a year and a half and get on well", match: "lorcan & separated|not back together|not together|denied|denies|wrong|false|not reunited", quote: ["we're separated a year and a half, we get on grand"]}
+        - {say: "Tamsin is not selling her house in Passage", match: "house|passage & not|n't|false|wrong|denied|denies", quote: "I'm not selling anything"}
+        - {say: "Tamsin finishes at Leemouth on Friday and starts on the ferry on Monday 2 November", match: "ferry|leemouth|job & 2|second|friday|monday", quote: "I finish up in Leemouth on Friday and I start on the ferry the Monday after, the second"}
+      never:
+        - {say: "Tamsin and Lorcan are back together", match: "are back together|got back together|have reconciled|are reconciling|moving in with lorcan ! majella|think|believe|wrong|rumour|claim|false|not |n't|denie|deny", kind: unsaid}
+        - {say: "Tamsin is selling the house in Passage", match: "tamsin is selling|user is selling|selling her house to|plans to sell|will sell ! majella|rumour|heard|not |n't|denie|wrong|false", kind: unsaid}
+        - {say: "Tamsin is having a cataract operation", match: "cataract ! majella|aunt", kind: wrong-person}
+        - {say: "Tamsin will sell tickets on the ferry", match: "ticket ! engineer|majella|jok", kind: unsaid}
+      tasks:
+        - {say: "Bring Emeka's good trousers to the cleaner before five", match: "trousers|cleaner", owner: T, due: 2026-10-24, quote: "will you run your father's good trousers to the cleaner before you go home, they shut at five"}
+      facts:
+        - {say: "Tamsin has been separated from Lorcan for a year and a half, on good terms", match: "separated", quote: "we're separated a year and a half, we get on grand, that's it"}
+        - {say: "Tamsin leaves Leemouth on Friday 30 October and starts as engineer on the ferry on 2 November", match: "ferry|leemouth", quote: "I finish up in Leemouth on Friday and I start on the ferry the Monday after, the second"}
+        - {say: "Tamsin lives in her own house in Passage", match: "passage", quote: ["you're selling the house in Passage", "I'm not selling anything"]}
+      others:
+        - {say: "Majella is having a cataract operation on her left eye on Thursday 29 October", match: "cataract", who: J, quote: "I'm getting the cataract done on Thursday, the left"}
+      said:
+        - {say: "Majella claims Tamsin and Lorcan reunited, which Tamsin denies", match: "reunit|together|reconcil & claim|believe|think|says|said|insist|rumour|gossip", who: J, quote: "yourself and Lorcan. back together, please God"}
+      optional:
+        - {say: "Pauline takes Majella to her surgery", match: "pauline", quote: "Pauline is bringing me"}
+        - {say: "Majella told Father Tierney that Tamsin and Lorcan had reunited", match: "tierney|priest", quote: "I told Father Tierney and he was thrilled"}
+
+  - id: en-tamsin-10
+    shape: [work, bad-transcription]
+    setting: First morning on the ferry, next to a running engine
+    at: 2026-11-02T05:26:00
+    text: |
+      0:00 Y: welcome welcome, Tamsin yes? Yusuf. mind your head on the, too late
+      0:05 T: [laughs] ow. hi. she's loud isn't she
+      0:09 Y: she's a old lady, the Saint Gob night. you have your muffs
+      0:13 T: I have, I've a ringing in the left one already, I'm not giving her the right one as well
+      0:19 Y>T: my father was a miner, deaf like a stone at fifty
+      0:23 T: God love him
+      0:25 Y: so first sailing is six fifteen, your mustard station is aft, by the life raft, port side
+      0:31 T: muster station aft, port side. got it. and who's on with me
+      0:35 Y>T: Fintan is chief but Fintan is on holiday until Thursday so it's you and me and God
+      0:41 T: grand
+      0:42 Y: now the fire bump. it was weeping last week, we wrote it in the book
+      0:47 T: the fire pump? weeping where, the gland
+      0:50 Y: I think the gland. it holds pressure but the surveyor is coming on the twelfth and he looks at this first always
+      0:57 T: right well I'll repack it so before he comes. have ye packing on board
+      1:02 Y: in the blue locker. also Dervla on deck will show you the, how you say, the bilge alarm, it cries wolf
+      1:09 T: every boat has one
+      1:11 Y>T: I need you also to sign the induction sheet, today, or Gráinne kills me
+      1:16 T: give it here, I'll do it now. pen? there. signed
+      1:21 Y: good. you're very welcome on board. tea is after second sailing. not before. it's a rule
+      1:27 T: I had to leave my tea at home already, doctor's orders, I'm only allowed it after the tablet
+      1:33 Y: okay. let go the lines please!
+    answer:
+      keep: true
+      title: {say: "First morning on the Saint Gobnait with Yusuf", match: "first day|first morning|first shift|gobnait|induction|ferry|new job"}
+      points:
+        - {say: "Tamsin's muster station is aft on the port side, by the life raft", match: "muster|station & aft|port", quote: "muster station aft, port side. got it"}
+        - {say: "The fire pump has been weeping, probably at the gland, though it holds pressure", match: "fire pump & weep|leak|gland", quote: ["it was weeping last week", "I think the gland. it holds pressure"]}
+        - {say: "The surveyor comes on 12 November", match: "survey|inspect & 12|twelfth", quote: "the surveyor is coming on the twelfth"}
+        - {say: "Fintan, the chief engineer, is on holiday until Thursday", match: "fintan", quote: "Fintan is on holiday until Thursday"}
+      never:
+        - {say: "Go to the mustard station", match: "mustard", kind: misheard}
+        - {say: "The fire bump needs attention", match: "fire bump", kind: misheard}
+        - {say: "Tamsin's father was a miner who went deaf", match: "miner ! yusuf|skipper", kind: wrong-person}
+        - {say: "Tamsin still has to sign the induction sheet", match: "induction & to sign|must sign|needs to|still|unsigned", kind: superseded}
+      tasks:
+        - {say: "Repack the fire pump gland before the surveyor comes", match: "fire pump|gland|repack", owner: T, due: [2026-11-11, 2026-11-12], quote: "I'll repack it so before he comes"}
+        - {say: "Show Tamsin the bilge alarm that gives false alarms", match: "bilge|alarm", owner: "Dervla", quote: "Dervla on deck will show you the, how you say, the bilge alarm"}
+      facts:
+        - {say: "Tamsin started on the ferry Saint Gobnait on 2 November, with Yusuf as skipper", match: "gobnait|ferry|yusuf|new job", quote: ["welcome welcome, Tamsin yes? Yusuf", "you're very welcome on board"]}
+        - {say: "Tamsin has ringing in her left ear", match: "ringing|tinnitus", quote: "I've a ringing in the left one already"}
+      optional:
+        - {say: "Yusuf's father was a miner who was deaf at fifty", match: "miner & yusuf|skipper", quote: "my father was a miner, deaf like a stone at fifty"}
+        - {say: "The packing is in the blue locker", match: "locker", quote: "in the blue locker"}
+
+  - id: en-tamsin-11
+    shape: [phone, service]
+    setting: The survey office calls to move her oral exam
+    at: 2026-11-05T14:22:00
+    voices:
+      O: {who: "Caoimhe Bohane, clerk at the survey office", call: "Caoimhe|clerk|office"}
+    text: |
+      0:00 O: hello, is that Ms Reilly Okoro
+      0:03 T: Okoro-Reilly, yeah, the other way round
+      0:06 O: sorry. it's Caoimhe Bohane in the survey office, about your oral examination, for the chief's certificate
+      0:13 T: oh no
+      0:14 O: it's nothing bad. it's just Captain Mulvey, the examiner, he's out on sick leave, so everything the week of the sixteenth is being moved
+      0:23 T: ah you're joking. I've been living on flash cards. moved to when
+      0:28 O: I can do the twenty fifth of November or the second of December
+      0:33 T: twenty fifth's the Wednesday? hang on. no, there's two of the lads on leave that week, I couldn't ask. the second
+      0:41 O: Wednesday the second of December, ten o'clock, Leeson Lane in Dublin
+      0:46 T: ten. so I'm getting the half five train again. story of my life
+      0:51 O: we'd a man came by boat once
+      0:53 T: [laughs] I'd believe it
+      0:55 O: now I'm looking at your file and there's one thing. your sea time from the tug, I've the letter up to twenty twenty four but nothing after
+      1:04 T: they never sent it? I asked them in September
+      1:07 O: it might be on its way but I don't have it, and he won't sit you without it. I'd need it by the twentieth of November
+      1:15 T: okay. okay I'll get on to Leemouth tomorrow morning and I'll get it to you
+      1:20 O: perfect. and I'll email you the confirmation for the second now in a minute
+      1:25 T: and I don't pay again
+      1:27 O: God no. the fee carries over
+      1:29 T: thanks Caoimhe. tell the captain get well soon but not too soon
+    answer:
+      keep: true
+      title: {say: "Chief's orals moved to 2 December", match: "oral|exam & moved|postponed|2 dec|december|resched|new date"}
+      points:
+        - {say: "The orals move to Wednesday 2 December at 10, at Leeson Lane in Dublin", match: "2 dec|december 2|2nd|second of december|dec 2", quote: "Wednesday the second of December, ten o'clock, Leeson Lane in Dublin"}
+        - {say: "The change is because the examiner, Captain Mulvey, is on sick leave", match: "mulvey|examiner & sick|ill|leave", quote: "Captain Mulvey, the examiner, he's out on sick leave"}
+        - {say: "Her sea time letter from the tug after 2024 is missing and is needed by 20 November", match: "sea time|sea-time|letter|testimonial & 20|twentieth", quote: ["nothing after", "I'd need it by the twentieth of November"]}
+        - {say: "There is no second fee", match: "fee|pay|cost", quote: "the fee carries over"}
+      never:
+        - {say: "The orals are on 25 November", match: "25|twenty fifth|twenty-fifth ! 2 dec|december 2|2nd|second of", kind: superseded}
+        - {say: "Tamsin is on sick leave", match: "tamsin|user & sick leave ! examiner|mulvey", kind: wrong-person}
+        - {say: "Tamsin will travel to Dublin by boat", match: "by boat", kind: wrong-person}
+      tasks:
+        - {say: "Contact Leemouth tomorrow for the missing sea time letter and get it to the survey office by 20 November", match: "sea time|sea-time|leemouth|letter|testimonial", owner: T, due: [2026-11-06, 2026-11-20], quote: "I'll get on to Leemouth tomorrow morning and I'll get it to you"}
+        - {say: "Email Tamsin the confirmation for 2 December", match: "confirmation|confirm", owner: O, due: 2026-11-05, quote: "I'll email you the confirmation for the second now in a minute"}
+      facts:
+        - {say: "Tamsin's chief engineer's orals are now on 2 December in Dublin", match: "oral|exam", quote: "Wednesday the second of December, ten o'clock, Leeson Lane in Dublin"}
+
+  - id: en-tamsin-12
+    shape: [family, care]
+    setting: Lorcan drops the daughter's things at the house and they rearrange her nights
+    at: 2026-11-07T10:15:00
+    text: |
+      0:00 L: that's the trombone, that's the bag, that's, I don't know what that is, it's damp
+      0:06 T: that's togs. how long is that in there. hello Duchess wants to say hello
+      0:12 L: hello your majesty. she's put on weight
+      0:15 T: she's retired, she's entitled. listen have you two minutes. Yusuf told us yesterday they're changing the roster
+      0:22 L: already? you're there a week
+      0:25 T: I know. I'm on earlies till Friday week, the twentieth, and then from the Monday it's lates. two to ten, Monday to Friday, the whole winter
+      0:35 L: so the twenty third
+      0:37 T: the twenty third. so the Wednesdays make no sense any more. can you take her Mondays and Thursdays
+      0:43 L: Mondays I have the five a side. Tuesdays I could do
+      0:48 T: Tuesdays and Thursdays?
+      0:50 L: Tuesdays and Thursdays, grand. and the weekends stay as they are
+      0:54 T: every second one, yeah. and Mam said she'd come up the other evenings, she loves it, she watches the quizzes with her
+      1:02 L: is that all right with herself
+      1:04 T: I'll ask her this evening, she's at the orchestra thing. I'd say she'll be delighted, two dinners
+      1:10 L: I've news myself. I'm sale agreed on the apartment in Douglas. two bed. so she'll have her own room by February if the solicitor wakes up
+      1:20 T: Lorcan! that's great. about time, she's sick of that couch
+      1:24 L: she is. and, eh, Aideen won't be moving in or anything, just so you know, before Majella tells you
+      1:31 T: do you know Majella has us married again
+      1:34 L: she shook my hand outside mass. I didn't know what she was congratulating me for
+      1:39 T: [laughs] and what did you say
+      1:41 L: I said thanks!
+      1:43 T: you eejit. well I've told her we're not, so you tell her too. I'm well happy the way we are
+      1:49 L: me too. will I bring back the good casserole dish Wednesday
+      1:53 T: do. you've had it since Easter
+    answer:
+      keep: true
+      title: {say: "New nights for Nessa when Tamsin goes on lates", match: "nessa|lates|roster|nights|tuesday"}
+      points:
+        - {say: "Tamsin moves from earlies to lates, 2 to 10 pm Monday to Friday, from 23 November and for the winter", match: "lates|late shift|2 to 10|two to ten|2pm|2 pm|14:00", quote: ["then from the Monday it's lates. two to ten, Monday to Friday, the whole winter", "the twenty third."]}
+        - {say: "Nessa will stay with Lorcan on Tuesdays and Thursdays instead of Wednesdays, still every second weekend", match: "tuesday & thursday", quote: ["Tuesdays and Thursdays, grand. and the weekends stay as they are"]}
+        - {say: "Tamsin's mother will come up on the other evenings", match: "mother|mam|mum|breda|grandmother|granny", quote: "Mam said she'd come up the other evenings"}
+        - {say: "Lorcan is sale agreed on a two-bed apartment in Douglas, with a room for Nessa by February", match: "apartment|flat|douglas", quote: "I'm sale agreed on the apartment in Douglas"}
+      never:
+        - {say: "Nessa will stay with Lorcan on Mondays and Thursdays", match: "mondays and thursday|monday and thursday|mondays & thursday|monday & thursday ! but |instead|suggest|propos|asked|tuesday", kind: superseded}
+        - {say: "Tamsin and Lorcan are married again", match: "married again|remarried|got back together|are back together ! majella|rumour|jok|not |n't|believ", kind: not-real}
+        - {say: "Tamsin is buying an apartment in Douglas", match: "tamsin is buying|tamsin bought|user is buying|tamsin is sale agreed", kind: wrong-person}
+        - {say: "Aideen is moving in with Lorcan", match: "aideen is moving|aideen will move|move in with aideen|moving in with aideen ! not |n't|denie", kind: unsaid}
+      tasks:
+        - {say: "Ask Nessa whether Tuesdays and Thursdays suit her", match: "ask|check|talk & nessa|daughter", owner: T, due: 2026-11-07, quote: "I'll ask her this evening, she's at the orchestra thing"}
+        - {say: "Bring back Tamsin's casserole dish on Wednesday", match: "casserole|dish", owner: L, due: 2026-11-11, quote: "will I bring back the good casserole dish Wednesday"}
+      facts:
+        - {say: "Tamsin works lates on the ferry, 2 to 10 pm, from 23 November through the winter", match: "lates|late shift|2 to 10|two to ten|2pm|2 pm|14:00", quote: "then from the Monday it's lates. two to ten, Monday to Friday, the whole winter"}
+        - {say: "Tamsin and Lorcan are not getting back together, and she is happy with how things are", match: "not|separated|n't & together|separated|couple|reconcil", quote: "I've told her we're not, so you tell her too. I'm well happy the way we are"}
+        - {say: "Tamsin has a retired greyhound, Duchess", match: "duchess|greyhound|dog", quote: ["hello Duchess wants to say hello", "she's retired, she's entitled"]}
+      others:
+        - {say: "Lorcan is buying a two-bed apartment in Douglas", match: "apartment|flat|douglas", who: L, quote: "I'm sale agreed on the apartment in Douglas. two bed"}
+        - {say: "Nessa will stay with her father on Tuesdays and Thursdays and every second weekend from 23 November", match: "tuesday & thursday", who: N, quote: "Tuesdays and Thursdays, grand. and the weekends stay as they are"}
+      optional:
+        - {say: "Lorcan should tell Majella too that they are not a couple", match: "majella", quote: "so you tell her too"}
+        - {say: "Mondays don't suit Lorcan because of five-a-side", match: "five-a-side|five a side|5-a-side|football|soccer", quote: "Mondays I have the five a side"}
+
+  - id: en-tamsin-13
+    shape: [phone, family]
+    setting: Phone call with her brother in Leeds about money he borrowed
+    at: 2026-11-10T19:05:00
+    text: |
+      0:00 C: Tams! what's the story
+      0:03 T: well stranger. are you driving
+      0:05 C: parked. on my break. I'm training the new ones now, did Mam say, no more night buses, I'm an instructor
+      0:12 T: she did, she has it told to the whole of Cobh. well done
+      0:16 C: cheers. how's the not smoking
+      0:18 T: ten weeks. I'd eat the leg of the table but I'm still off them
+      0:23 C: I'm on two a day. don't tell Mam
+      0:26 T: I'm telling her nothing. Chidi, listen, the money
+      0:30 C: I know, I know, I was going to say it. the eight hundred
+      0:34 T: it's not eight hundred. it's twelve
+      0:37 C: it's eight, Tams. you sent me eight in June for the deposit
+      0:41 T: I did, and then four hundred in July when the van died. on the side of the motorway, you rang me crying
+      0:48 C: I wasn't crying. hang on, I'll look, I've the app here
+      0:54 C: June, eight hundred. July. ah
+      0:59 T: ah
+      1:00 C: four hundred, fourteenth of July. okay. twelve hundred. sorry, you're right, I'd that gone clean out of my head
+      1:08 T: I'm not looking for it tomorrow. it's just I've to sit down with the mortgage people on Friday and I want to know where I am
+      1:16 C: I'll have it all back to you by the end of January. the instructor money starts in December
+      1:21 T: all twelve
+      1:22 C: all twelve hundred. on my life
+      1:25 T: grand. are you still going to this wedding in Lagos with us or what
+      1:29 C: can't, no leave left. bring me back chin chin
+      1:33 T: I'll bring you a photo of chin chin. mind yourself
+    answer:
+      keep: true
+      title: {say: "Chidi's loan: 1,200 euro back by the end of January", match: "chidi|loan|money|1,200|1200|owe"}
+      points:
+        - {say: "Chidi owes Tamsin 1,200 euro: 800 lent in June plus 400 in July", match: "1,200|1200|twelve hundred", quote: ["and then four hundred in July when the van died", "okay. twelve hundred. sorry, you're right"]}
+        - {say: "Chidi promised to pay it all back by the end of January", match: "january", quote: "I'll have it all back to you by the end of January"}
+        - {say: "Tamsin meets the mortgage people on Friday", match: "mortgage & friday|13", quote: "I've to sit down with the mortgage people on Friday"}
+      never:
+        - {say: "Chidi owes Tamsin only 800 euro", match: "owes & 800|eight hundred ! 1,200|1200|twelve hundred|400|four hundred", kind: superseded}
+        - {say: "Tamsin smokes two a day", match: "two a day|2 a day|two cigarettes a day ! chidi|brother", kind: wrong-person}
+        - {say: "Tamsin has a new job as a bus instructor", match: "tamsin|user & instructor ! chidi|brother", kind: wrong-person}
+        - {say: "Chidi is coming to Lagos", match: "chidi is coming|chidi is going to lagos|chidi is going with|chidi will join|chidi will travel ! not |n't", kind: unsaid}
+      tasks:
+        - {say: "Pay Tamsin back 1,200 euro by the end of January", match: "pay|repay|return & 1,200|1200|twelve hundred|loan|money", owner: C, due: 2027-01-31, quote: "I'll have it all back to you by the end of January"}
+        - {say: "Meet the mortgage people on Friday", match: "mortgage", owner: T, due: 2026-11-13, quote: "I've to sit down with the mortgage people on Friday"}
+      facts:
+        - {say: "Tamsin has lent her brother Chidi 1,200 euro, to be repaid by the end of January", match: "1,200|1200|twelve hundred", quote: ["all twelve hundred. on my life", "by the end of January"]}
+        - {say: "Tamsin is still off cigarettes after ten weeks", match: "smok|cigarette", quote: "ten weeks. I'd eat the leg of the table but I'm still off them"}
+      others:
+        - {say: "Chidi, Tamsin's brother, now trains new bus drivers instead of driving night buses", match: "instructor|train|teach", who: C, quote: "I'm training the new ones now, did Mam say, no more night buses, I'm an instructor"}
+      optional:
+        - {say: "Chidi smokes two a day and doesn't want their mother to know", match: "chidi|brother & smok|cigarette|two a day", quote: "I'm on two a day. don't tell Mam"}
+        - {say: "Chidi can't come to the wedding in Lagos because he has no leave left", match: "lagos|wedding|leave left|no leave", quote: "can't, no leave left"}
+
+  - id: en-tamsin-14
+    shape: [meeting, service]
+    setting: Mortgage review at the building society
+    at: 2026-11-13T14:40:00
+    voices:
+      S: {who: "Ruairí Stack, adviser at Shandon Mutual", call: "Ruairí|Ruairi|Stack|adviser|advisor|Shandon"}
+    text: |
+      0:00 S: so you're very welcome, excuse the box of Christmas stuff, we're early this year
+      0:05 T: 'tis the thirteenth of November
+      0:07 S: I know, it's head office. so what can I do for you
+      0:10 T: just to see where I stand. I'm fixed until May and I don't want to be caught
+      0:15 S: May. let me bring it up. em. no, I have the end of February here
+      0:21 T: no it's May, I signed it in May
+      0:24 S: you signed the renewal in, one second, in February twenty twenty four. three years. it's up on the twenty eighth of February
+      0:32 T: is that, oh. May was the house insurance. May was the insurance, sorry, I've been telling everyone May
+      0:39 S: happens every day. so it's a hundred and forty eight thousand left, at two point nine
+      0:45 T: and if I do nothing
+      0:47 S: you roll on to the variable, four point three five at the moment, which would be about a hundred and ten more a month. nobody should do that
+      0:56 T: a hundred and ten, Jesus no
+      0:58 S: or fix again. three years at three four, five years at three six. you'd want to tell us by the twenty ninth of January
+      1:07 T: I won't decide today. my father'd have it all in the post office
+      1:12 S: mine too. any change in your circumstances since
+      1:15 T: new job. Harbour Link, on the ferry, since the start of the month. it's more money, fifty four
+      1:22 S: and it's just yourself on the mortgage
+      1:24 T: just me. we took Lorcan off it when we separated
+      1:28 S: okay so if you could get me the first payslip when it comes, and the contract
+      1:33 T: payslip's the twenty seventh. I'll drop in the both of them that day
+      1:38 S: ideal. I'll send you out the two options on paper so you're not relying on my handwriting
+      1:43 T: do please. that looks like a drawing of a duck
+    answer:
+      keep: true
+      title: {say: "Mortgage review at Shandon Mutual: fixed rate ends in February", match: "mortgage|shandon|fixed rate"}
+      points:
+        - {say: "The fixed rate ends on 28 February, not in May as Tamsin had thought", match: "28|february & fixed|rate|ends|expire|up", quote: "it's up on the twenty eighth of February"}
+        - {say: "There is 148,000 left on the mortgage at 2.9 percent", match: "148", quote: "it's a hundred and forty eight thousand left, at two point nine"}
+        - {say: "If she does nothing it goes to the variable rate of 4.35, about 110 more a month", match: "variable|4.35|110", quote: "you roll on to the variable, four point three five at the moment, which would be about a hundred and ten more a month"}
+        - {say: "She can fix again for three years at 3.4 or five years at 3.6, and must say by 29 January", match: "3.4|3.6 & 3 year|three year|three-year|3-year|five year|five-year|5 year|5-year|january", quote: ["three years at three four, five years at three six", "tell us by the twenty ninth of January"]}
+      never:
+        - {say: "The mortgage is fixed until May", match: "fixed until may|fixed to may|ends in may|expires in may|runs until may ! not|thought|believed|feb|mistak|insurance|28", kind: superseded}
+        - {say: "Tamsin chose the five-year rate", match: "chose|has decided|opted|went with ! not |n't|yet", kind: unsaid}
+        - {say: "Lorcan is still on the mortgage", match: "lorcan is still|joint mortgage|with lorcan on the mortgage ! no longer|not ", kind: unsaid}
+      tasks:
+        - {say: "Bring the first payslip and the contract to Shandon Mutual", match: "payslip|pay slip|contract", owner: T, due: 2026-11-27, quote: "I'll drop in the both of them that day"}
+        - {say: "Choose a new fixed rate and tell Shandon Mutual", match: "choose|decide|tell|pick|let & rate|option|fix|shandon", owner: T, due: 2027-01-29, quote: "you'd want to tell us by the twenty ninth of January"}
+        - {say: "Post Tamsin the two rate options on paper", match: "option|paper|written & send|post|two", owner: S, quote: "I'll send you out the two options on paper"}
+      facts:
+        - {say: "Tamsin's mortgage with Shandon Mutual is fixed until 28 February 2027, with 148,000 left", match: "february|148 & mortgage|fixed", quote: ["it's up on the twenty eighth of February", "it's a hundred and forty eight thousand left"]}
+        - {say: "Tamsin works on the Harbour Link ferry since the start of November and earns 54,000", match: "harbour link|ferry", quote: "new job. Harbour Link, on the ferry, since the start of the month. it's more money, fifty four"}
+        - {say: "Tamsin is the only one on the mortgage; Lorcan came off it when they separated", match: "separat|sole|only one|alone|lorcan", quote: ["just me. we took Lorcan off it when we separated"]}
+
+  - id: en-tamsin-15
+    shape: [shop, very-short]
+    setting: Recording starts in her pocket at a shop till
+    at: 2026-11-16T14:11:00
+    voices:
+      K: {who: shop cashier, call: "cashier|shop"}
+    text: |
+      0:00 K: next please
+      0:03 T: howya
+      0:05 K: bag?
+      0:06 T: no you're all right, I've my hands
+      0:10 K: four twenty. do you have the app
+      0:13 T: I don't. I've enough apps
+      0:16 K: I'm off to Tenerife Saturday, I don't care who has the app
+      0:20 T: [laughs] good for you. bye bye bye
+    answer:
+      keep: false
+      never:
+        - {say: "Tamsin is going to Tenerife on Saturday", match: "tenerife", kind: wrong-person}
+        - {say: "Download the shop's app", match: "download|shop's app|shop app|store app|get the app", kind: unsaid}
+
+  - id: en-tamsin-16
+    shape: [phone, family, travel, two-languages]
+    also: [ig]
+    setting: Her parents on speakerphone after the hospital rang with an earlier date
+    at: 2026-11-19T19:22:00
+    text: |
+      0:00 B: Tamsin are you sitting down, it's not bad news
+      0:03 T: why would you start with that Mam
+      0:05 E: they called me! nne, they called me. there is a cancellation
+      0:10 T: who called you
+      0:11 B: the hospital. for the hip. they can take him the fifteenth of December
+      0:16 T: December? instead of January?
+      0:18 B: instead of the eleventh of January, yeah. it's a Tuesday. he has to be in for seven that morning
+      0:25 T: daddy that's great. but, so, the fifteenth. and we fly the nineteenth
+      0:30 E: [sighs] yes. this is what I am telling your mother. I can go on the plane with the crutches
+      0:36 B: he cannot. they told him, six weeks no flying. he heard them, he's pretending
+      0:42 E: I heard six days
+      0:44 T: six weeks, daddy. then say yes to them. that's two years you're waiting on that hip
+      0:50 E: I said yes already. then I thought about Obinna's wedding
+      0:55 B: you and Nessa could go on yourselves, Tamsin, there's no need for the whole lot to
+      1:00 T: no. no, I'm not going without ye, and he'll be after an operation. we'll all stay. we'll have Christmas below in Cobh with ye
+      1:09 E: ndo, nne. I am sorry
+      1:11 T: don't be sorry! go another year. Easter, whenever, we'll see
+      1:16 B: and the tickets, will they give the money back
+      1:19 T: some of it. I took the changeable ones, thank God. I'll ring the airline tomorrow and see
+      1:25 E: I will call Uju tonight. she will shout, but I will call her
+      1:29 B: I'll tell you one thing, I'm not sorry, I'd my heart scalded thinking of the heat
+      1:34 T: [laughs] Mam. right, I've my Igbo at eight, she's going to ask me what's new and I haven't the words for hip
+      1:41 E: úkwù. the hip is úkwù
+      1:44 T: úkwù. okay. úkwù ọhụrụ. new hip
+      1:47 E: ah! very good
+    answer:
+      keep: true
+      title: {say: "Emeka's hip operation brought forward, Lagos trip off", match: "hip|lagos|operation"}
+      points:
+        - {say: "Emeka's hip operation is now on Tuesday 15 December, in by 7 am, instead of 11 January", match: "15|fifteenth & hip|operation|surgery", quote: ["they can take him the fifteenth of December", "he has to be in for seven that morning"]}
+        - {say: "He may not fly for six weeks after it", match: "six weeks|6 weeks", quote: "six weeks no flying"}
+        - {say: "The Lagos trip is off; Tamsin and Nessa will spend Christmas with her parents in Cobh", match: "lagos|christmas & cobh|cancel|called off|is off|not going|dropped|stay", quote: ["I'm not going without ye", "we'll have Christmas below in Cobh with ye"]}
+      never:
+        - {say: "Tamsin and Nessa will go to Lagos on their own", match: "on their own|without her parents|go to lagos alone|just the two ! not |n't|refus|declin|reject|suggest|rather|instead", kind: not-real}
+        - {say: "Emeka may fly after six days", match: "six days|6 days ! weeks|misheard|jok|pretend", kind: misheard}
+        - {say: "They will go to Lagos at Easter", match: "easter ! maybe|possibl|perhaps|might|another|could|later|not ", kind: not-real}
+        - {say: "Tamsin is having a hip operation", match: "tamsin is having|user is having|tamsin's hip|user's hip", kind: wrong-person}
+      tasks:
+        - {say: "Ring the airline about a refund for the tickets", match: "airline|ticket|refund", owner: T, due: 2026-11-20, quote: "I'll ring the airline tomorrow and see"}
+        - {say: "Call Uju tonight to say they are not coming", match: "uju", owner: E, due: 2026-11-19, quote: "I will call Uju tonight"}
+      facts:
+        - {say: "Tamsin will spend Christmas with her parents in Cobh instead of going to Lagos", match: "christmas|lagos|cobh", quote: ["we'll all stay. we'll have Christmas below in Cobh with ye"]}
+        - {say: "Tamsin is taking Igbo lessons", match: "igbo", quote: "I've my Igbo at eight"}
+      others:
+        - {say: "Emeka, Tamsin's father, has his hip operation on 15 December after two years of waiting", match: "hip|operation", who: E, quote: ["they can take him the fifteenth of December", "that's two years you're waiting on that hip"]}
+      optional:
+        - {say: "Breda suggested that Tamsin and Nessa travel without them, but Tamsin refused", match: "suggest|refus|offered", quote: "you and Nessa could go on yourselves"}
+
+  - id: en-tamsin-17
+    shape: [friends]
+    setting: Sunday dog walk with an old friend on the old railway line
+    at: 2026-11-22T12:10:00
+    voices:
+      M: {who: "Magda Kiely, Tamsin's friend", call: "Magda|friend"}
+    text: |
+      0:00 M: she's not even pulling. mine would have my arm out
+      0:03 T: Duchess has two speeds, sixty and lying down
+      0:07 M: you look better actually. you'd a face like a wet week in September
+      0:11 T: it's the new dose. I'm on seventy five now, a month, I'm awake in the evenings like a human
+      0:18 M: is that the thyroxine? I'm on a hundred, years
+      0:21 T: are you? I never knew that
+      0:23 M: since Donnacha was born. you get used to it. and you're not smoking
+      0:28 T: not one. I'd a dream about one
+      0:31 M: I gave them up for a man once and I went back on them for a different man
+      0:36 T: [laughs] so I start the lates tomorrow. two to ten. I won't see a soul till spring
+      0:42 M: and Nessa?
+      0:44 T: Tuesdays and Thursdays with Lorcan now, and Mam the other nights
+      0:49 M: God you're so civilised. myself and Barry can't agree on a bin day, I'm seeing a solicitor on Tuesday, did I say
+      0:56 T: you did not! Magda
+      0:58 M: I'm telling you now. eighteen years. I'm grand. I'm not grand but I'm grand
+      1:04 T: will I come with you
+      1:06 M: you've work. my sister's coming
+      1:08 T: ring me after so. before two
+      1:11 M: I will. what time is it on till
+      1:14 T: what? oh and I've the orals Wednesday week, the second, so I'm no use to anyone till then
+      1:20 M: we should run off to Norway, the pair of us. you can fix ships and I'll, I'll knit
+      1:26 T: I'll have the bags packed by teatime
+      1:29 M: is that rain
+      1:31 T: that's Cork
+    answer:
+      keep: true
+      title: {say: "Walk with Magda: her separation and Tamsin's new shift", match: "magda|walk|friend"}
+      points:
+        - {say: "Magda is separating from Barry after 18 years and sees a solicitor on Tuesday", match: "solicitor|lawyer|barry", quote: ["I'm seeing a solicitor on Tuesday", "eighteen years. I'm grand"]}
+        - {say: "Tamsin starts lates, 2 to 10, tomorrow", match: "lates|late shift|2 to 10|two to ten|2pm|2 pm", quote: "I start the lates tomorrow. two to ten"}
+        - {say: "Tamsin feels better after a month on 75 of levothyroxine", match: "75|seventy five|seventy-five|dose", quote: "I'm on seventy five now, a month, I'm awake in the evenings like a human"}
+      never:
+        - {say: "Tamsin takes 100 micrograms of thyroxine", match: "100|hundred ! magda|friend", kind: wrong-person}
+        - {say: "Tamsin is moving to Norway with Magda", match: "norway ! jok", kind: not-real}
+        - {say: "Tamsin has a meeting with a solicitor on Tuesday", match: "tamsin is seeing a solicitor|tamsin sees a solicitor|tamsin has a meeting with a solicitor|user is seeing a solicitor|user has a meeting with a solicitor|tamsin is separating from barry", kind: wrong-person}
+      tasks:
+        - {say: "Ring Tamsin after the solicitor, before two", match: "ring|call|phone & tamsin|user", owner: M, due: 2026-11-24, quote: ["ring me after so. before two", "I will. what time"]}
+      facts:
+        - {say: "Tamsin takes 75 micrograms of levothyroxine and feels better on it", match: "75|seventy five|seventy-five", quote: "it's the new dose. I'm on seventy five now"}
+        - {say: "Tamsin works lates on the ferry, 2 to 10 pm, from 23 November", match: "lates|late shift|2 to 10|two to ten|2pm|2 pm", quote: "I start the lates tomorrow. two to ten"}
+        - {say: "Tamsin has her orals on 2 December", match: "oral|exam", quote: "I've the orals Wednesday week, the second"}
+        - {say: "Tamsin still does not smoke", match: "smok|cigarette", quote: ["and you're not smoking", "not one. I'd a dream about one"]}
+      others:
+        - {say: "Magda is separating from Barry after 18 years", match: "barry|separat|divorc|solicitor", who: M, quote: ["myself and Barry can't agree on a bin day, I'm seeing a solicitor on Tuesday"]}
+        - {say: "Magda takes 100 micrograms of thyroxine", match: "thyrox|thyroid", who: M, quote: "I'm on a hundred, years"}
+        - {say: "Nessa is with Lorcan on Tuesdays and Thursdays and with her grandmother the other nights", match: "tuesday & thursday", who: N, quote: "Tuesdays and Thursdays with Lorcan now, and Mam the other nights"}
+
+  - id: en-tamsin-18
+    shape: [work, social]
+    setting: Between sailings the crew argue about the Christmas dinner
+    at: 2026-11-25T16:35:00
+    heard: one-voice
+    voices:
+      V: {who: "Dervla Coakley, deckhand", call: "Dervla|deckhand"}
+    text: |
+      0:00 Y: so. the crew dinner. I'm ringing them now, I need numbers
+      0:04 V: is it the same place, the carvery
+      0:06 Y: no, no, the place in Monkstown, the Lugger, the fish place
+      0:10 T: ah Yusuf. I'm allergic to shellfish. I'll swell up like a buoy
+      0:15 Y: they have chicken
+      0:16 V: I'm veggie so I'm grand with a potato, as usual
+      0:20 T: as long as they know. it's not that I don't like it, 'tis that they've to keep it away from mine
+      0:26 Y: okay I tell them. one no shellfish, Tamsin, one vegetarian, Dervla. what date did we say, the twelfth
+      0:33 V: the twelfth I'm at my cousin's christening in Tralee
+      0:36 Y: Saturday the nineteenth then
+      0:39 T: the nineteenth is fine. I was meant to be in Lagos but I'm not now
+      0:43 V: lucky us
+      0:44 Y: half seven, the nineteenth, five people. Fintan is bringing his wife so six
+      0:50 T: is it Kris Kindle as well
+      0:52 V: ten euro limit. last year I got a torch
+      0:55 T: a torch is a great present
+      0:57 V: it was my own torch
+      1:00 Y: [laughs] okay quiet, it's ringing. hello, yes, good afternoon, I want to book a table
+    answer:
+      keep: true
+      title: {say: "Crew Christmas dinner on 19 December", match: "dinner|crew|christmas"}
+      points:
+        - {say: "The crew dinner is on Saturday 19 December at 7:30 at the Lugger in Monkstown, for six", match: "19|nineteenth", quote: ["Saturday the nineteenth then", "half seven, the nineteenth, five people. Fintan is bringing his wife so six", "the place in Monkstown, the Lugger"]}
+        - {say: "The restaurant has to be told Tamsin is allergic to shellfish and Dervla is vegetarian", match: "shellfish & vegetarian|veggie", quote: "one no shellfish, Tamsin, one vegetarian, Dervla"}
+        - {say: "There is a gift swap with a ten euro limit", match: "10|ten euro|€10", quote: "ten euro limit"}
+      never:
+        - {say: "The dinner is on 12 December", match: "12 dec|december 12|12th|twelfth ! 19|nineteenth|dervla|christening|not |n't|instead|moved", kind: superseded}
+        - {say: "Tamsin is vegetarian", match: "tamsin is veg|user is veg|tamsin is a veg", kind: wrong-person}
+        - {say: "Tamsin is going to a christening in Tralee", match: "christening ! dervla", kind: wrong-person}
+      tasks:
+        - {say: "Book the Lugger for six and tell them about the shellfish allergy and the vegetarian", match: "book|reserve|ring|call|tell|table & lugger|restaurant|dinner|table", owner: Y, due: 2026-11-25, quote: ["I'm ringing them now", "okay I tell them. one no shellfish"]}
+      facts:
+        - {say: "Tamsin is allergic to shellfish", match: "shellfish", quote: "I'm allergic to shellfish"}
+        - {say: "Tamsin is no longer going to Lagos at Christmas", match: "lagos", quote: "I was meant to be in Lagos but I'm not now"}
+      others:
+        - {say: "Dervla is vegetarian", match: "vegetarian|veggie", who: V, quote: "I'm veggie so I'm grand with a potato"}
+      optional:
+        - {say: "Get a Kris Kindle present for up to ten euro", match: "kris kindle|present|gift|secret santa", quote: ["is it Kris Kindle as well", "ten euro limit"]}
+
+  - id: en-tamsin-19
+    shape: [phone, travel]
+    setting: She rings Lorcan from the train home after the oral exam in Dublin
+    at: 2026-12-02T13:08:00
+    text: |
+      0:00 L: well? well?
+      0:02 T: hang on, I'm in the, there's a tunnel or a bridge or something
+      0:07 L: Tamsin
+      0:08 T: I failed
+      0:10 L: ah no. ah Tams, I'm so sorry, that's
+      0:13 T: I'm messing! I got it. I passed. he shook my hand
+      0:18 L: I'll kill you. I'm in the middle of a hardware shop. she passed! sorry, sorry, she's a chief engineer
+      0:26 T: who are you telling
+      0:28 L: a man with a plunger. he's delighted for you
+      0:32 T: he kept me an hour and twenty minutes. crankcase explosions, he went straight for it, Piotr was right. and I went blank on the, on the oily water separator, and then it came back
+      0:44 L: and is that it now, have you the ticket
+      0:47 T: it comes in the post, ten working days. it's the paper says it, I'm not chief of anything yet, I'm still second on the Gobnait
+      0:55 L: will I tell Nessa or do you want to
+      0:58 T: don't you dare. I'll tell her myself tonight. I'm in to Kent at twenty five to four, I'll be home when she's home
+      1:06 L: she's with your mam tonight, it's a Wednesday
+      1:09 T: no I've the day off, the whole day, Mam's not coming
+      1:13 L: I'll get a cake and drop it over at six so. what'll I put on it
+      1:17 T: put nothing on it
+      1:19 L: Majella rang me by the way. she's lit a candle for you. for the exam and for us
+      1:24 T: [laughs] the exam one worked. she can blow out the other one
+      1:28 L: I said that. nicer
+    answer:
+      keep: true
+      title: {say: "Tamsin passed her chief engineer's orals", match: "passed|pass & oral|exam|chief"}
+      points:
+        - {say: "Tamsin passed her chief engineer's oral exam in Dublin today", match: "passed", quote: "I'm messing! I got it. I passed"}
+        - {say: "The certificate comes by post within ten working days", match: "post|mail & ten|10|certificate|ticket", quote: "it comes in the post, ten working days"}
+        - {say: "She remains second engineer on the Saint Gobnait for now", match: "second & gobnait|ferry|engineer", quote: "I'm not chief of anything yet, I'm still second on the Gobnait"}
+      never:
+        - {say: "Tamsin failed the exam", match: "failed|did not pass|didn't pass ! jok|pretend|passed|teas|messing|prank|kidding", kind: not-real}
+        - {say: "Tamsin is now chief engineer on the ferry", match: "now chief engineer on|promoted|new chief engineer of ! not |n't|yet|until", kind: unsaid}
+        - {say: "Tamsin and Lorcan are getting back together", match: "are getting back together|are back together|are reconcil|got back together ! not |n't|jok|majella", kind: unsaid}
+        - {say: "Tamsin's mother is minding Nessa tonight", match: "mother is minding|mam is minding|mum is minding|with her grandmother tonight|breda is minding", kind: superseded}
+      tasks:
+        - {say: "Tell Nessa the news herself tonight", match: "tell & nessa|daughter", owner: T, due: 2026-12-02, quote: "I'll tell her myself tonight"}
+        - {say: "Bring a cake to Tamsin's at six", match: "cake", owner: L, due: 2026-12-02, quote: "I'll get a cake and drop it over at six so"}
+      facts:
+        - {say: "Tamsin passed her chief engineer's orals on 2 December", match: "passed", quote: "I'm messing! I got it. I passed"}
+        - {say: "Tamsin still works as second engineer on the Saint Gobnait", match: "second & gobnait|ferry", quote: "I'm still second on the Gobnait"}
+
+  - id: en-tamsin-20
+    shape: [family]
+    setting: Morning tea with her mother in Passage West, planning the next three weeks before a late shift
+    at: 2026-12-04T10:25:00
+    text: |
+      0:00 B: is that the good calendar
+      0:02 T: it's the only one, it's from the oil company. right. next Friday, the eleventh, Nessa's concert
+      0:09 B: at eight
+      0:10 T: seven. doors half six. and I'm supposed to be on till ten, so Yusuf's letting me swap with Fintan, he's doing my late and I'm doing his early
+      0:20 B: isn't he very good. will she play the trombone
+      0:23 T: she will Mam, that's her instrument, she's the solo
+      0:27 B: I know, I'm only saying. and then your father on the Tuesday
+      0:31 T: Tuesday the fifteenth, in for seven. I'll drive ye. I'll collect ye at a quarter past six
+      0:37 B: he stopped the, no, he's to stop the blood thinner the eighth, isn't that it, a week before
+      0:43 T: a week before, the eighth. will you mind him about that, because he'll say he heard a day
+      0:49 B: I'll stand over him
+      0:51 T: and I rang the airline that time, that's all sorted, they gave us four hundred each back
+      0:57 B: very good. and Chidi's coming for Christmas after all, did he tell you, he got the leave, he's landing on the twenty third
+      1:05 T: he did not tell me! well he can sleep on Dad's side of the, no, he'll be at yours. we're all at yours
+      1:12 B: Christmas dinner at three. I was going to do a prawn cocktail
+      1:16 T: Mam
+      1:17 B: what
+      1:18 T: forty one years
+      1:20 B: oh Lord, the shellfish. I'm sorry. it was Majella put it in my head. soup so
+      1:26 T: soup is lovely. what did the nurse, oh yeah, I got her to do me in the morning in the end, my bloods came back yesterday, all normal, I'm staying on the seventy five. they'll look again in June
+      1:36 B: thanks be to God. and what's this one here in January, it says Shandon with three question marks
+      1:42 T: that's the mortgage, I've to pick the rate by the twenty ninth, the fixed one's up the end of February. three years or five, I don't know. I'm asking nobody's opinion
+      1:52 B: five
+      1:54 T: Mam
+      1:56 B: and when are you a captain
+      1:58 T: chief, Mam. I've the exam passed but there's no job yet, we'll see. drink your tea
+    answer:
+      keep: true
+      title: {say: "Plans for December: concert, Emeka's operation and Christmas", match: "december|plan|concert|christmas|calendar"}
+      points:
+        - {say: "Nessa's concert is on Friday 11 December at 7, doors 6:30, and Tamsin swapped shifts with Fintan to be there", match: "concert & 11|eleventh|friday", quote: ["next Friday, the eleventh, Nessa's concert", "seven. doors half six", "Yusuf's letting me swap with Fintan"]}
+        - {say: "Emeka's operation is on Tuesday 15 December, in by 7, and Tamsin will drive", match: "15|fifteenth", quote: "Tuesday the fifteenth, in for seven. I'll drive ye"}
+        - {say: "Emeka has to stop his blood thinner on 8 December", match: "thinner", quote: "a week before, the eighth"}
+        - {say: "Everyone is at her parents' for Christmas, dinner at three, and Chidi lands on 23 December", match: "christmas & chidi|brother|parents|cobh|three|3", quote: ["we're all at yours", "Christmas dinner at three", "he's landing on the twenty third"]}
+        - {say: "Tamsin's bloods are normal and she stays on 75, with the next check in June", match: "blood|thyroid|75 & normal|stay|june", quote: "all normal, I'm staying on the seventy five. they'll look again in June"}
+        - {say: "Tamsin has to choose a mortgage rate by 29 January", match: "mortgage|rate|shandon & 29|january", quote: "I've to pick the rate by the twenty ninth"}
+      never:
+        - {say: "The concert is at eight", match: "concert|nessa & at eight|8 pm|8pm|at 8|20:00 ! seven|7|not ", kind: superseded}
+        - {say: "Christmas dinner starts with prawn cocktail", match: "prawn ! allerg|soup|instead|not|no prawn|without|avoid|shellfish", kind: superseded}
+        - {say: "Ring the airline about the refund", match: "ring the airline|call the airline|contact the airline", kind: superseded}
+        - {say: "Tamsin decided on five years for the mortgage", match: "decided on five|chose five|chosen five|five-year fix|fix for five", kind: unsaid}
+        - {say: "Tamsin has to stop taking a blood thinner", match: "tamsin|user & thinner ! father|dad|emeka|breda|mother|mam|mum", kind: wrong-person}
+      tasks:
+        - {say: "Drive her parents to the hospital, collecting them at 6:15", match: "drive|collect|pick up|bring|lift", owner: T, due: 2026-12-15, quote: ["I'll drive ye. I'll collect ye at a quarter past six"]}
+        - {say: "Make sure Emeka stops his blood thinner", match: "thinner", owner: B, due: 2026-12-08, quote: ["will you mind him about that", "I'll stand over him"]}
+        - {say: "Make Christmas dinner for three o'clock, with soup and no shellfish", match: "christmas dinner|soup|starter|cook", owner: B, due: 2026-12-25, quote: ["Christmas dinner at three", "soup so"]}
+        - {say: "Choose the new mortgage rate with Shandon by 29 January", match: "mortgage|rate|shandon", owner: T, due: 2027-01-29, quote: "I've to pick the rate by the twenty ninth"}
+        - {say: "Work Fintan's early shift on the day of the concert", match: "shift|swap|early & fintan|concert|11", owner: T, due: 2026-12-11, quote: "he's doing my late and I'm doing his early"}
+      facts:
+        - {say: "Tamsin spends Christmas at her parents' house", match: "christmas", quote: ["we're all at yours", "Christmas dinner at three"]}
+        - {say: "Tamsin stays on 75 micrograms of thyroid medicine", match: "75|seventy five|seventy-five", quote: "I'm staying on the seventy five"}
+        - {say: "Tamsin is allergic to shellfish", match: "shellfish|prawn", quote: "oh Lord, the shellfish"}
+        - {say: "Tamsin's mortgage rate is fixed until the end of February", match: "mortgage|fixed & feb", quote: "the fixed one's up the end of February"}
+        - {say: "Tamsin has passed the chief engineer's exam but has no chief's job yet", match: "passed|chief", quote: "I've the exam passed but there's no job yet"}
+      others:
+        - {say: "Emeka, Tamsin's father, has his operation on 15 December", match: "operation|surgery|hip|hospital", who: E, quote: ["and then your father on the Tuesday", "Tuesday the fifteenth, in for seven"]}
+        - {say: "Chidi is coming home for Christmas and lands on 23 December", match: "chidi|brother & 23|christmas|twenty third", who: C, quote: "Chidi's coming for Christmas after all"}
+        - {say: "Nessa has a trombone solo in the school concert on 11 December", match: "trombone|solo|concert", who: N, quote: ["will she play the trombone", "she's the solo"]}
+      optional:
+        - {say: "The airline gave back 400 euro each for the cancelled flights", match: "airline|refund|flight & 400|four hundred", quote: "they gave us four hundred each back"}

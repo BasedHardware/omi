@@ -85,7 +85,8 @@ async def refresh_google_token(
         integration_key: Stored integration key to update after refresh.
 
     Returns:
-        New access token or None if refresh failed
+        New access token or None if refresh failed. ``integration['reauth_required']`` is then set
+        only when the person has to sign in again; see ``model_text.sign_in_failed``.
     """
     refresh_token = integration.get('refresh_token')
     telemetry_context = IntegrationTelemetryContext(
@@ -95,6 +96,7 @@ async def refresh_google_token(
     )
     emit_auth_refresh_attempted(telemetry_context)
     if not refresh_token:
+        integration['reauth_required'] = True
         logger.warning(f"🔄 No refresh_token stored for uid={uid}, cannot refresh")
         emit_auth_refresh_failed(telemetry_context, 'missing_token')
         await _mark_google_integration_reauth_required(uid, integration, integration_key, 'missing_refresh_token')
@@ -137,6 +139,7 @@ async def refresh_google_token(
         # Detect token revocation (invalid_grant) — user revoked access in Google settings
         error_body = sanitize(response.text[:200]) if response.text else "No error body"
         if response.status_code == 400 and 'invalid_grant' in (response.text or '').lower():
+            integration['reauth_required'] = True
             logger.error(
                 f"🔄 Google refresh token revoked for uid={uid} (invalid_grant). "
                 f"User needs to reconnect. Response: {error_body}"

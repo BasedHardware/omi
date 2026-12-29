@@ -5,6 +5,7 @@ import time
 
 from prometheus_client import Counter, Gauge, Histogram
 
+from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
 from database.record_wal_capacity import pending_sample, sample as capacity_sample
 
 _fresh_until = 0.0
@@ -84,9 +85,28 @@ packet_diff_fetch_bytes_hist = Histogram(
     'Manifest bytes fetched per packet-hash diff check',
     buckets=(65536, 262144, 1048576, 4194304, 16777216, 33554432, 50331648),
 )
+# The Python client leaves the sum out of a histogram with negative buckets, so the direction is a label.
+phone_clock_seconds = Histogram(
+    'omi_record_wal_handoff_phone_clock_seconds',
+    'Between the phone sending an upload refused with session_mismatch, by its own clock, and the arrival here',
+    ['arrival'],
+    buckets=(0.5, 1, 2, 5, 10, 30),
+)
+for _side in ('after', 'before'):
+    phone_clock_seconds.labels(_side)
 age = _SampleGauge('omi_record_wal_handoff_oldest_age_seconds', 'Age of oldest unsettled original')
 sampled_at = Gauge('omi_record_wal_handoff_sampled_at_seconds', 'Last successful durable backlog sample')
 sample_errors = Counter('omi_record_wal_handoff_sample_errors_total', 'Unavailable durable backlog samples')
+
+
+def observe_phone_clock(clock):
+    """Measure ``(send time header, arrival)``. A header that is missing or no time at all is not counted."""
+    try:
+        late = clock[1] - float(clock[0])
+    except (TypeError, ValueError):
+        return
+    if math.isfinite(late):
+        phone_clock_seconds.labels('after' if late >= 0 else 'before').observe(min(abs(late), CLOCK_SKEW_SECONDS))
 
 
 def refresh(store, now, *, expires_at=None):

@@ -409,3 +409,30 @@ func BenchmarkEncodeLongTranscript(b *testing.B) {
 		}
 	}
 }
+
+func TestPackedAudioDetail(t *testing.T) {
+	for _, c := range loadOracle(t) {
+		if c.Name != "every-nested-field" {
+			continue
+		}
+		rows := decodeRows(t, c)
+		f := asMap(asList(rows[0]["audio_files"])[0])
+		f["chunk_timestamps"] = []any{10.1249, 12.5}
+		f["chunk_spans"] = []any{map[string]any{"start": 10.125, "end": 11.875}, map[string]any{"start": 12.5, "end": 13.75}}
+		want, err := run(c, rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f["chunk_spans"] = "z1:eJxzUHFgAAEH9QMQWpMBQms3gGkAOpEDIA=="
+		got, err := run(c, rows)
+		if err != nil || !bytes.Equal(want, got) {
+			t.Fatalf("packed detail changed: %v", err)
+		}
+		f["chunk_timestamps"] = []any{10.1249}
+		if _, err := run(c, rows); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("wrong count: %v", err)
+		}
+		return
+	}
+	t.Fatal("missing audio fixture")
+}

@@ -16,12 +16,13 @@ const h = vi.hoisted(() => {
     binaryType = ''
     bufferedAmount = 0
     sent: Buffer[] = []
+    controls: string[] = []
     /** Set to hold frames unwritten, as a stalled connection does. */
     stalled = false
     private listeners = new Map<string, Listener[]>()
     constructor(
       public url: string,
-      public options: { handshakeTimeout?: number }
+      public options: { handshakeTimeout?: number; headers: Record<string, string> }
     ) {
       FakeWebSocket.instances.push(this)
     }
@@ -31,9 +32,10 @@ const h = vi.hoisted(() => {
     private fire(ev: string, ...args: unknown[]): void {
       for (const fn of this.listeners.get(ev) ?? []) fn(...args)
     }
-    send(data: Buffer, cb?: SendCb): void {
+    send(data: Buffer | string, cb?: SendCb): void {
       if (this.stalled) return
-      this.sent.push(data)
+      if (typeof data === 'string') this.controls.push(data)
+      else this.sent.push(data)
       cb?.()
     }
     close(): void {
@@ -45,6 +47,10 @@ const h = vi.hoisted(() => {
     open(): void {
       this.readyState = FakeWebSocket.OPEN
       this.fire('open')
+    }
+    ready(version?: string): void {
+      const payload = { type: 'service_status', status: 'ready', idle_heartbeat: version }
+      this.fire('message', JSON.stringify(payload), false)
     }
     ping(): void {
       if (this.readyState === FakeWebSocket.OPEN) this.fire('message', 'ping', false)
@@ -127,6 +133,44 @@ afterEach(() => {
 })
 
 describe('conversation audio across an outage', () => {
+  it('negotiates text only for this socket and keeps real digital silence binary', () => {
+    const ws = connect()
+    expect(ws.options.headers).toMatchObject({ Authorization: 'Bearer t', 'X-Listen-Idle': 'v1' })
+    ws.open()
+    ws.ready('v1')
+    vi.advanceTimersByTime(29_999)
+    expect(ws.controls).toEqual([])
+    for (let tick = 1; tick <= 9; tick++) {
+      ws.ping()
+      vi.advanceTimersByTime(tick === 1 ? 1 : 15_000)
+      expect(ws.controls).toHaveLength(tick)
+    }
+    expect(ws.controls).toEqual(Array(9).fill('{"type":"listen_idle_v1"}'))
+    expect(ws.sent).toEqual([])
+    h.ipc.get('omi-listen:feed')!({ sender }, ID, new ArrayBuffer(320))
+    expect(ws.sent).toEqual([Buffer.alloc(320)])
+    vi.advanceTimersByTime(15_000)
+    expect(ws.controls).toHaveLength(9)
+    ws.drop()
+    const resumed = connect()
+    resumed.open()
+    resumed.ready()
+    ws.ready('v1') // stale grant cannot affect the replacement socket
+    vi.advanceTimersByTime(30_000)
+    expect(resumed.controls).toEqual([])
+    expect(resumed.sent).toEqual([Buffer.alloc(320)])
+  })
+
+  it('preserves the legacy heartbeat for an unknown version and still reaps a stale socket', () => {
+    const ws = connect()
+    ws.open()
+    ws.ready('v2')
+    vi.advanceTimersByTime(60_000)
+    expect(ws.sent).toEqual([Buffer.alloc(320), Buffer.alloc(320)])
+    expect(ws.controls).toEqual([])
+    expect(ws.readyState).toBe(h.FakeWebSocket.CLOSED)
+  })
+
   it('bounds each handshake', () => {
     expect(connect().options.handshakeTimeout).toBe(LISTEN_HANDSHAKE_TIMEOUT_MS)
   })

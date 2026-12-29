@@ -5,7 +5,7 @@ import type { RewindCaptureDirective } from '../../shared/types'
  * Runtime capture directive, owned by the main process and pushed to the renderer
  * capture host, SEPARATE from the user's persisted Rewind settings. It encodes the
  * things the OS tells us that the renderer can't see: whether capture should be
- * paused (sleep/lock) and how fast to sample (base cadence, slowed 3× on battery).
+ * paused (sleep/lock/signed out) and how fast to sample (base cadence, slowed 3× on battery).
  *
  * When the renderer unpauses it acquires a FRESH getUserMedia stream, so an unpause
  * naturally reinitializes the capture source — the Windows analog of macOS's "reinit
@@ -28,6 +28,8 @@ export type CaptureDirectiveState = {
   suspended: boolean
   /** Screen is locked (screenIsLocked → screenIsUnlocked). */
   locked: boolean
+  /** An account is signed in (see rewindAccount.ts). */
+  signedIn: boolean
   /** Running on battery power (slows cadence). */
   onBattery: boolean
   /** Base sample interval from the user's Rewind settings (ms). */
@@ -65,7 +67,7 @@ export function reduceCaptureState(
 
 /** Derive the directive the renderer acts on from the current state (pure). */
 export function computeCaptureDirective(s: CaptureDirectiveState): RewindCaptureDirective {
-  const paused = s.suspended || s.locked
+  const paused = s.suspended || s.locked || !s.signedIn
   const intervalMs = s.baseIntervalMs * (s.onBattery ? BATTERY_CAPTURE_INTERVAL_MULTIPLIER : 1)
   return { paused, intervalMs }
 }
@@ -100,6 +102,7 @@ export function shouldApplyLockTransition(
 let state: CaptureDirectiveState = {
   suspended: false,
   locked: false,
+  signedIn: false,
   onBattery: false,
   baseIntervalMs: 1000
 }
@@ -150,6 +153,15 @@ export function getCaptureDirective(): RewindCaptureDirective {
 export function setBaseCaptureInterval(baseIntervalMs: number): void {
   if (state.baseIntervalMs === baseIntervalMs) return
   state = { ...state, baseIntervalMs }
+  pushDirective()
+}
+
+/** Pause capture while nobody is signed in, and re-push. */
+export function setCaptureSignedIn(signedIn: boolean): void {
+  if (state.signedIn === signedIn) return
+  state = { ...state, signedIn }
+  // A wake that is still settling pushes the new state itself.
+  if (signedIn && pendingPush) return
   pushDirective()
 }
 

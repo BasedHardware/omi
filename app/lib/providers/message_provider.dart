@@ -28,8 +28,10 @@ import 'package:omi/backend/http/api/messages.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/streaming_error.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
 import 'package:omi/services/app_review_service.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/chat_video_sampler.dart';
 import 'package:omi/services/voice_playback/chat_reply_read_aloud.dart';
 import 'package:omi/services/voice_playback/omi_voice_playback_service.dart';
@@ -40,6 +42,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/gen/apps_wire.g.dart' as wire;
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/providers/app_provider.dart';
+import 'package:omi/providers/agent_handoff_state.dart';
 import 'package:omi/providers/chat_history_state.dart';
 import 'package:omi/backend/http/api/chat_sessions.dart';
 import 'package:omi/app_globals.dart';
@@ -90,7 +93,7 @@ class _FailedReply {
   bool get canRetry => text != null;
 }
 
-class MessageProvider extends ChangeNotifier with ChatHistoryState {
+class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoffState {
   MessageProvider({
     ChatFilesUploader? filesUploader,
     ChatSessionsApi? sessionsApi,
@@ -558,6 +561,8 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     _chatAtCap = null;
     _chatQuotaExceeded = false;
     _readAloud.revoke();
+    forgetSelectedSession();
+    _failedReplies.clear();
     messages = [];
     chatApps = [];
     selectedFiles = [];
@@ -722,6 +727,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     _readAloud.newQuery();
     final readAloudGeneration = _readAloud.generation;
     var readAloudDelivered = false;
+    final owner = SharedPreferencesUtil().uid;
     var currentAppId = appProvider?.selectedChatAppId;
     if (currentAppId == 'no_selected') {
       currentAppId = null;
@@ -764,6 +770,13 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     // chat would overcount; only the typed path honors the selection today.
     const bool isPersonaChat = false;
 
+    // The question is sent only for the account that asked it.
+    if (SharedPreferencesUtil().uid != owner || (AuthService.instance.signingUid ?? owner) != owner) {
+      _voiceSendInFlight = false;
+      chatAttempt.complete(ProductOutcome.cancelled);
+      return const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
+    }
+
     PlatformManager.instance.analytics.chatVoiceInputUsed(chatTargetId: chatTargetId, isPersonaChat: isPersonaChat);
 
     if (visibleVoice) setShowTypingIndicator(true);
@@ -800,13 +813,14 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       }
       bool firstChunkRecieved = false;
       await for (var chunk in _voiceReplyWithDeadline(file, source)) {
+        // A question for the Lead Agent gets no Omi reply; its confirmation is the routed result.
         if (!firstChunkRecieved &&
+            chunk.message?.routedToAgentName == null &&
             [
               MessageChunkType.message,
               MessageChunkType.data,
               MessageChunkType.done,
               MessageChunkType.think,
-              MessageChunkType.routedToAgent,
             ].contains(chunk.type)) {
           firstChunkRecieved = true;
           if (onFirstChunkRecived != null) {
@@ -863,8 +877,15 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
         }
 
         if (chunk.type == MessageChunkType.routedToAgent) {
-          // The agent replies in its own chat: take back the row held for Omi's answer.
-          voiceMessages.remove(message);
+          // The agent replies in its own chat. The row held for Omi's answer becomes Omi's line about it.
+          final line = chunk.message;
+          if (line != null && !voiceMessages.any((shown) => shown.id == line.id)) {
+            voiceMessages[aiIndex] = line;
+          } else {
+            voiceMessages.remove(message);
+          }
+          recordDelivery(chunk.messageId, chunk.delivery);
+          if (line == null) followHandoff(chunk.messageId);
           stopPlayback(VoiceReplyPlaybackInterruptSource.none);
           // Complete it here: no answer will ever be laid out to do so.
           chatAttemptCompleted = true;
@@ -1204,6 +1225,12 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       }
     } catch (_) {}
     return false;
+  }
+
+  /// Greets in a chat that has no messages. A history that could not be read is not an empty one:
+  /// the server would add the greeting to a conversation that is already there.
+  Future<void> greetIfEmpty(App? app) async {
+    if (messages.isEmpty && historyProblem == null) await sendInitialAppMessage(app);
   }
 
   Future sendInitialAppMessage(App? app) async {

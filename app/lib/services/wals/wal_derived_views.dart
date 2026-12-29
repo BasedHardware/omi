@@ -32,6 +32,7 @@ List<Wal> pendingSyncRows(Iterable<Wal> wals) {
   final hidden = <String>{};
   final pending = <Wal>[];
   for (final w in wals) {
+    if (w.isRingMarker) continue;
     if (!_onDevice(w) && (w.status == WalStatus.uploaded || w.status == WalStatus.synced)) hidden.add(w.id);
     if (_moving(w)) pending.add(w);
   }
@@ -41,7 +42,7 @@ List<Wal> pendingSyncRows(Iterable<Wal> wals) {
 /// One display inventory for every pending-work amount. A completed phone
 /// twin suppresses its device row even when its server handle has expired.
 List<Wal> pendingWorkRows(Iterable<Wal> wals, {int? nowSeconds}) {
-  final rows = wals.toList(growable: false);
+  final rows = wals.where((w) => !w.isRingMarker).toList(growable: false);
   final hidden = {
     for (final w in rows)
       if (!_onDevice(w) && (w.status == WalStatus.uploaded || w.status == WalStatus.synced)) w.id,
@@ -95,8 +96,10 @@ Object walRecordingKey(Wal w) => (
 class WalDerivedViews {
   WalDerivedViews(Iterable<Wal> wals, {this.onPendingWorkExpired, DateTime Function()? clock})
       : _clock = clock ?? DateTime.now {
+    // A marker shares the device row's id. It must neither hide that row nor appear as a recording.
     var order = 0;
     for (final w in wals) {
+      if (w.isRingMarker) continue;
       _order[w] = order++;
       w.addViewChangeListener(_changed);
       _apply(w);
@@ -136,6 +139,7 @@ class WalDerivedViews {
         // Append-only: retained rows keep their positions and order.
         for (var i = previous.length; i < rows.length; i++) {
           final w = rows[i];
+          if (w.isRingMarker) continue;
           if (_entries.containsKey(w)) {
             _syncAll(rows);
             return;
@@ -159,6 +163,7 @@ class WalDerivedViews {
     var reordered = false;
     var distinct = 0;
     for (final w in wals) {
+      if (w.isRingMarker) continue;
       final previous = _order[w];
       _order[w] = position++;
       if (_seen[w] == epoch) {
@@ -342,12 +347,16 @@ class WalDerivedViews {
   // Incremental even for a large local backlog. Zero-duration tails still
   // prevent a claim that everything was synced.
   int _phoneCount = 0, _keptCount = 0, _reviewCount = 0, _backupCount = 0;
-  int _phoneSeconds = 0, _keptSeconds = 0, _backupSeconds = 0;
+  int _phoneSeconds = 0, _keptSeconds = 0, _backupSeconds = 0, _linkedKeptSeconds = 0;
   bool get hasPhoneOnlyPending => _phoneCount > 0;
   bool get hasPhoneKeptWaiting => _keptCount > 0;
   bool get hasReviewCandidates => _reviewCount > 0;
   int get phoneOnlyPendingSeconds => _phoneSeconds;
   int get phoneKeptSeconds => _keptSeconds;
+
+  /// Linked recordings the free allowance kept here ([WalProcessingPolicy.isLinkedAudioKept]). Only
+  /// an upgrade can send them; the phone never transcribes them.
+  int get linkedKeptSeconds => _linkedKeptSeconds;
 
   /// Phone-only copies linked to a saved conversation ([WalProcessing.phoneBackup]). They wait
   /// for transcript coverage, not for transcription, so they are backups, never audio waiting.
@@ -365,6 +374,7 @@ class WalDerivedViews {
     } else if (entry.processing == WalProcessing.phoneBackup) {
       _backupCount += delta;
       _backupSeconds += seconds;
+      if (entry.linkedKept) _linkedKeptSeconds += seconds;
     } else {
       _phoneCount += delta;
       _phoneSeconds += seconds;
@@ -674,6 +684,7 @@ class _ViewEntry {
   _ViewEntry._(Wal w, this.display, bool moving)
       : processing = w.processing,
         reviewable = w.canReviewPhoneAudio,
+        linkedKept = w.isLinkedAudioKept,
         id = w.id,
         status = w.status,
         start = w.timerStart,
@@ -707,6 +718,7 @@ class _ViewEntry {
         ];
   final WalProcessing processing;
   final bool reviewable;
+  final bool linkedKept;
   final String id;
   final WalStatus status;
   final WalSyncDisplayState display;

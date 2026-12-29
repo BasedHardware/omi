@@ -259,6 +259,73 @@ void main() {
     });
   }
 
+  test('an expired locked grant cannot cold-start VAD on unlock', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    final state = ListenClientState.instance;
+    state.resetForTest(foreground: false);
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      state.resetForTest();
+    });
+    var loads = 0;
+    final lane = MobileStandardBatch(
+      buffer: MobileBatchBuffer(directory: directory, publish: (_) async {}),
+      loadVad: () async {
+        loads++;
+        return _NoopVad();
+      },
+      freeDiskBytes: () async => 1 << 40,
+      visibility: state,
+      ownerUid: () => 'owner',
+      now: () => clock,
+    );
+    addTearDown(lane.close);
+    lane.authorize(true);
+    clock = clock.add(const Duration(minutes: 2));
+    state.resetForTest();
+    lane.visibilityChanged();
+    await lane.pendingInitialization;
+    expect(lane.eligible, isFalse);
+    expect(loads, 0);
+  });
+
+  test('failed optional VAD keeps journal custody through a locked bounce and retries once on resume', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    final state = ListenClientState.instance;
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      state.resetForTest();
+    });
+    var loads = 0;
+    final lane = MobileStandardBatch(
+      buffer: MobileBatchBuffer(directory: directory, publish: (_) async {}),
+      loadVad: () async {
+        if (++loads == 1) throw StateError('model unavailable');
+        return _NoopVad();
+      },
+      freeDiskBytes: () async => 1 << 40,
+      visibility: state,
+      ownerUid: () => 'owner',
+      now: () => clock,
+    );
+    addTearDown(lane.close);
+    state.addListener(lane.visibilityChanged);
+    addTearDown(() => state.removeListener(lane.visibilityChanged));
+    lane.authorize(true);
+    await lane.pendingInitialization;
+    await pumpEventQueue();
+    state.capturePageOpened();
+    state.resetForTest(foreground: false);
+    lane.authorize(false);
+    lane.authorize(true);
+    expect(lane.route([1], codec: BleAudioCodec.opus, realtimeConsumer: false), isTrue);
+    expect(loads, 1);
+    state.resetForTest();
+    await pumpEventQueue();
+    expect(loads, 2);
+    expect(lane.eligible, isTrue);
+  });
+
   test('near-budget rescans are throttled by rescanMinInterval and resume once elapsed', () async {
     final retained = File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin')
       ..writeAsBytesSync(List.filled(10, 1));
@@ -443,19 +510,19 @@ void main() {
     expect(fileCapped.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse,
         reason: 'exactly 2 retained batch files fill maxFiles=2');
 
-    // Budget of 10 files and 15 bytes: 10 retained bytes leave room for one 5-byte frame, not two.
+    // Budget of 10 files and 17 bytes: 10 retained audio bytes plus the 2-byte journal leave room for one 5-byte frame, not two.
     final byteCapped = MobileBatchBuffer(
       directory: directory,
       maxFiles: 10,
-      maxBytes: 15,
+      maxBytes: 17,
       publish: (_) async {},
     );
     addTearDown(byteCapped.close);
     await byteCapped.initialize();
     expect(byteCapped.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue,
-        reason: '10 existing + 5 new = 15 <= maxBytes');
+        reason: '10 audio + 2 journal + 5 new = 17 <= maxBytes');
     expect(byteCapped.append([2], uid: 'u', codec: BleAudioCodec.opus, now: clock), isFalse,
-        reason: '15 + 5 = 20 > maxBytes');
+        reason: '17 + 5 = 22 > maxBytes');
   });
 
   // SCA-9445 (M7 trace): the budget counted every batch file in Documents, so a heavy user's synced copies,

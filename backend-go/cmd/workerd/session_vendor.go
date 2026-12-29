@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -17,6 +18,9 @@ import (
 )
 
 const (
+	// Independent of the admission minimum. Only two clean empty replies qualify.
+	emptyReplyLimitSeconds = 2
+
 	vendorTimeout = 6 * time.Minute
 	vendorLease   = vendorTimeout + 30*time.Second
 	// serve waits at least 25 s for vendor calls after shutdown starts. A call still
@@ -131,10 +135,14 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 		if err != nil {
 			return err
 		}
-		if err = s.store.JournalOpen(call, a, m.JournalGeneration); err != nil {
-			return err
+		if m.JournalGeneration != nil {
+			return session.ErrInvalid
 		}
 		audio, err := s.objects.Open(call, a, c.Key, c.Object)
+		if errors.Is(err, session.ErrCopyGone) {
+			_, closeErr := s.store.CloseCopyGone(ctx, a, held)
+			return errors.Join(err, closeErr)
+		}
 		if err != nil {
 			return err
 		}
@@ -144,21 +152,116 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 		if err != nil {
 			return err
 		}
-		if serving.Err() != nil {
-			_, err = s.store.Release(ctx, a, c.Key, token, 0)
-			return errors.Join(serving.Err(), err)
-		}
-		granted, err := s.store.Authorize(call, a, c.Key, token)
+		granted, err := s.authorizeVendor(serving, ctx, call, a, held)
 		if !granted || err != nil {
 			return err
 		}
 		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language, LanguageHint: hint,
-			Job: m.VendorJob, ChunkKey: string(c.Key), Reservation: token})
+			FinalTry: m.VendorResend == session.ResendFinal, Job: m.VendorJob, ChunkKey: string(c.Key), Reservation: token})
 		if err != nil {
 			return s.failSend(ctx, a, held, err)
 		}
+		if proceed, replyErr := s.checkVendorReply(ctx, a, held, m, transcript, speechSeconds); !proceed {
+			return replyErr
+		}
+		s.language.reply(c.Route, m.Language, transcript.Utterances)
 		return s.finishVendor(ctx, a, held, transcript, speechSeconds, spans)
 	})
+}
+
+// checkVendorReply counts clean empty replies before the deletion check. Only
+// replies that still need ordinary transcript processing return true.
+func (s sessionGPU) checkVendorReply(ctx context.Context, a queue.Admitting, held sessionstore.Lease, m session.Metadata, transcript speech.Transcript, speechSeconds float64) (bool, error) {
+	c := held.Chunk
+	empty := len(transcript.Utterances) == 0
+	if empty && s.observeEmpty != nil {
+		s.observeEmpty(c.Route, transcript.AudioDurationMS, transcript.CoversAudio(c.CaptureEnd-c.CaptureStart))
+	}
+	if ok, err := s.replyAllowed(ctx, a, held, transcript); !ok {
+		return false, err
+	}
+	quiet := empty && c.Kind == session.ExternalUpload && m.GPUHandover == nil &&
+		speechSeconds < emptyReplyLimitSeconds && transcript.CoversAudio(c.CaptureEnd-c.CaptureStart)
+	if !quiet {
+		return true, nil
+	}
+	switch m.VendorResend {
+	case "":
+		_, err := s.store.FailVendor(ctx, a, held, sessionstore.VendorEmpty, false)
+		// Either failed write can leave a saved Soniox job for lease recovery.
+		if err == nil && transcript.Release != nil {
+			transcript.Release()
+		}
+		return false, errors.Join(session.ErrInvalid, err)
+	case string(sessionstore.VendorEmpty):
+		changed, err := s.store.Settle(ctx, a, c.Key, held.Reservation(), session.Result{Paid: true})
+		if err != nil {
+			return false, err
+		}
+		if transcript.Release != nil {
+			defer transcript.Release()
+		}
+		if changed && s.observeQuiet != nil {
+			s.observeQuiet(c.Route)
+		}
+		return false, s.releaseStaged(ctx, a, c)
+	}
+	return true, nil
+}
+
+func (s sessionGPU) replyAllowed(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript) (bool, error) {
+	ok, err := s.vendorAllowed(ctx, ctx, a, held, sessionstore.AfterReply)
+	// Without the refusal on record the row still names this job. Leave the
+	// remote copy to its next pass or the staging sweep.
+	if !ok && err == nil && transcript.Release != nil {
+		transcript.Release()
+	}
+	return ok, err
+}
+
+func (s sessionGPU) authorizeVendor(serving, ctx, call context.Context, a queue.Admitting, held sessionstore.Lease) (bool, error) {
+	if ok, err := s.vendorAllowed(ctx, call, a, held, sessionstore.BeforeGrant); !ok {
+		return false, err
+	}
+	if serving.Err() != nil {
+		_, err := s.store.Release(ctx, a, held.Chunk.Key, held.Reservation(), 0)
+		return false, errors.Join(serving.Err(), err)
+	}
+	return s.store.Authorize(call, a, held.Chunk.Key, held.Reservation())
+}
+
+// Retry a failed post-send read with the reply in memory, never by issuing
+// another paid call. A cut made during the call frees the slot at once. A pre-send failure gives the slot and attempt back.
+func (s sessionGPU) vendorAllowed(ctx, check context.Context, a queue.Admitting, held sessionstore.Lease, stage sessionstore.VendorStage) (bool, error) {
+	if stage == sessionstore.AfterReply {
+		// Leave time to refund the grant before the lease expiry sweep.
+		if !held.Until.IsZero() {
+			bounded, cancel := context.WithDeadline(check, held.Until.Add(-5*time.Second))
+			defer cancel()
+			check = bounded
+		}
+	}
+	delay := 2 * time.Second
+	for {
+		err := s.store.CheckVendorSend(check, a, held.Chunk.Key, stage)
+		deleted := errors.Is(err, session.ErrDeleted)
+		if err == nil {
+			return true, nil
+		}
+		if stage == sessionstore.AfterReply && !deleted && !sessionstore.UnsettledDeletion(err) && check.Err() == nil {
+			var jitter [1]byte
+			rand.Read(jitter[:])
+			select {
+			case <-time.After(delay + delay*time.Duration(jitter[0])/512):
+				delay = min(2*delay, 30*time.Second)
+				continue
+			case <-check.Done():
+			}
+		}
+		write, cancel := pg.Cleanup(ctx, 5*time.Second)
+		defer cancel()
+		return false, s.store.RefuseVendor(write, a, held, err, stage)
+	}
 }
 
 // vendorSpeech is the speech a vendor chunk may be sent for.
@@ -168,13 +271,18 @@ func vendorSpeech(m session.Metadata, duration float64) ([]session.SpeechSpan, f
 		spans = m.GPUHandover
 	}
 	seconds, err := session.SpeechLength(spans, duration)
-	if err != nil || seconds <= 0 || m.VendorSkip {
+	if err != nil || seconds <= 0 || (m.VendorSkip && m.VendorResend != session.ResendFinal) {
 		return nil, 0, session.ErrInvalid
 	}
 	return spans, seconds, nil
 }
 
 func (s sessionGPU) failSend(ctx context.Context, a queue.Admitting, held sessionstore.Lease, sendErr error) error {
+	if errors.Is(sendErr, session.ErrPrivacyPending) || errors.Is(sendErr, session.ErrDeleted) {
+		write, cancel := pg.Cleanup(ctx, 5*time.Second)
+		defer cancel()
+		return s.store.RefuseVendor(write, a, held, sendErr, sessionstore.BeforeSonioxPost)
+	}
 	cause := sessionstore.VendorRefused
 	switch {
 	case errors.Is(sendErr, speech.ErrJobPending):
@@ -183,7 +291,7 @@ func (s sessionGPU) failSend(ctx context.Context, a queue.Admitting, held sessio
 		cause = sessionstore.VendorUnresolved
 	}
 	// The send may have used up the call's own deadline, not the pass's.
-	_, err := s.store.FailVendor(ctx, a, held, cause)
+	_, err := s.store.FailVendor(ctx, a, held, cause, speech.ReservedSendError(sendErr))
 	return errors.Join(sendErr, err)
 }
 
@@ -195,12 +303,12 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	}
 	if err != nil && len(transcript.Utterances) == 0 {
 		var m session.Metadata
-		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover != nil {
+		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover != nil && m.VendorResend != session.ResendFinal {
 			return s.emptyHandover(ctx, a, held, transcript, speechSeconds)
 		}
 	}
 	if err != nil {
-		_, settleErr := s.store.FailVendor(ctx, a, held, sessionstore.VendorNoWords)
+		_, settleErr := s.store.FailVendor(ctx, a, held, sessionstore.VendorNoWords, false)
 		if transcript.Release != nil {
 			transcript.Release()
 		}
@@ -274,8 +382,9 @@ func vendorResult(transcript speech.Transcript, duration, speechSeconds float64,
 	lines := slices.Clone(transcript.Utterances)
 	slices.SortStableFunc(lines, func(a, b speech.Utterance) int { return cmp.Compare(a.Start, b.Start) })
 	for _, line := range lines {
-		start, end := min(line.Start, duration), min(line.End, duration)
-		if !(start >= 0 && end > start) {
+		// A point word carries text but contributes no voice time.
+		start, end := line.Start, min(line.End, duration)
+		if !(start >= 0 && end >= start) {
 			continue
 		}
 		words = append(words, vendorWord{line.Text, line.Speaker, [2]float64{start, end}})

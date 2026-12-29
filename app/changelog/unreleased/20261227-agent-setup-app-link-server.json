@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Generated client type for a new optional link in the agent setup reply. No screen reads it yet; the app change that does carries its own note."
+}

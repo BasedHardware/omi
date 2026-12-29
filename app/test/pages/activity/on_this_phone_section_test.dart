@@ -114,6 +114,21 @@ Future<void> _frames(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('an unlinked first recording has only a count and no actions', (tester) async {
+    final provider = _Recordings([]);
+    await tester.pumpWidget(_app(provider, const OnThisPhoneSection(unlinked: 1)));
+    await _frames(tester);
+    expect(find.textContaining('1 recording on this phone'), findsOneWidget);
+    expect(find.byKey(const Key('activity_save_all')), findsNothing);
+    expect(find.byKey(const Key('activity_transcribe_all')), findsNothing);
+    expect(find.byType(OmiButton), findsNothing);
+    expect(provider.sent, isEmpty);
+    expect(provider.savedAll, isEmpty);
+    await tester.pumpWidget(_app(provider, const OnThisPhoneSection()));
+    await _frames(tester);
+    expect(find.byKey(const Key('activity_on_this_phone')), findsNothing);
+  });
+
   test('lists every recording not being sent or processed, in the provider\'s newest-first order', () {
     final listed = onThisPhoneRecordings([
       _rec('new', LocalRecordingState.failed, minutesAgo: 5),

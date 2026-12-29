@@ -22,10 +22,14 @@ from utils.executors import (
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
+from google.api_core.exceptions import DeadlineExceeded
 from pydantic import BaseModel, Field, ValidationError
 
 import database.users as users_db
+import dependencies
+from database import voice_chat_wake
 from database._client import db
+from database.conversation_markers import ConversationMarkersUnavailable
 import database.phone_calls as phone_calls_db
 from firebase_admin import auth as firebase_auth
 
@@ -37,6 +41,7 @@ from models.conversation_enums import CategoryEnum
 from models.conversation import AppResult
 from models.screen_activity import ScreenActivityCoverage
 from utils.conversations.render import populate_speaker_names
+from utils.observability import transcript_omissions
 from utils.conversations.mcp_transcript_search import attach_match_snippets_to_conversations
 from utils.apps import update_personas_async
 from utils.llm.memories import identify_category_for_memory
@@ -52,6 +57,7 @@ from dependencies import (
 from database.person_aliases import normalized_person_alias
 from utils.other.endpoints import with_rate_limit, with_rate_limit_context
 from utils.log_sanitizer import sanitize_pii
+from utils.scopes import has_scope
 from utils.memory.product_authorization import (
     ProductAuthorizationContext,
     authorize_memory_external_default_memory_read,
@@ -626,8 +632,8 @@ class ListedConversationWithTranscript(FullConversation):
     tags=["mcp"],
     description=(
         "Newest-first conversation cards. A page cut by the request read budget returns 200 with "
-        "X-Omi-List-Truncated: true and X-Next-Cursor for the next position; an empty truncated page "
-        "means the caller should retry the same position."
+        "X-Omi-List-Truncated: true and X-Next-Cursor. Retry the same position on an empty truncated page. "
+        "A failed visibility check returns 503 with Retry-After and a JSON detail message."
     ),
 )
 async def get_conversations(
@@ -657,10 +663,7 @@ async def get_conversations(
             "page this endpoint with the opaque X-Next-Cursor cursor (created_at DESC, id keyset); "
             "deletions are served by GET /v1/mcp/conversations/deleted?deleted_since=",
         )
-    # Clamp pagination so a negative value cannot reach Firestore .limit()/.offset() (which
-    # raises -> HTTP 500) and an oversized value cannot stream/skip the whole collection.
-    # Mirrors the sibling MCP tool (routers/mcp_sse.py get_conversations) and every other
-    # paginated list endpoint in this file (get_action_items, get_chat_messages, etc.).
+    # Keep negative and unbounded limits and offsets out of Firestore.
     limit = max(1, min(limit, MCP_REST_CONVERSATION_LIST_TRANSCRIPT_MAX_LIMIT if include_transcript else 1000))
     offset = max(0, min(offset, 100000))
     try:
@@ -710,17 +713,16 @@ async def get_conversations(
         payload, next_cursor = await _read_within_budget(read_page, budget)
     except ToolExecutionError as e:
         raise _http_error_from_tool_error(e)
+    except (ConversationMarkersUnavailable, DeadlineExceeded):
+        raise _http_error_from_tool_error(
+            ToolExecutionError("Conversation list temporarily unavailable. Retry shortly.", code=-32009)
+        ) from None
     except ListReadBudgetExhausted:
-        # The budget was already spent (or the bulkhead could not start the
-        # page) before a single card was admitted. The contract for that case
-        # is the same as an empty truncated page, never the middleware's
-        # bodyless 504: 200, the truncation header, and the caller's position.
-        finish_list_budget(response, budget)
-        retry_cursor = cursor or mcp_conversation_handlers.rest_conversation_retry_cursor(
+        # No cards were admitted. Return a truncated 200 at the caller's position.
+        payload = []
+        next_cursor = cursor or mcp_conversation_handlers.rest_conversation_retry_cursor(
             uid, offset, start_dt, end_dt, category_list
         )
-        _next_cursor_header(response, retry_cursor)
-        return []
     if isinstance(payload, JSONResponse):
         return payload
     _next_cursor_header(response, next_cursor)
@@ -737,7 +739,7 @@ def _card_list_payload(page: List[Dict[str, Any]], zone: Any) -> List[SimpleConv
         try:
             valid_conversations.append(SimpleConversation.model_validate(card))
         except Exception as e:  # noqa: BLE001 - one bad record must not 500 the page
-            logger.warning(f"Skipping malformed conversation {conv.get('id', 'unknown')} in MCP list: {e}")
+            transcript_omissions.record_invalid_row('mcp_rest_list', e)
     return [
         SimpleConversation.model_validate(localize_timestamps(conv.model_dump(), zone)) for conv in valid_conversations
     ]
@@ -804,18 +806,24 @@ def _conversations_with_transcripts(
             populate_speaker_names(uid, readable, budget=budget)
 
     transcripts = mcp_conversation_handlers.CardTranscripts(
-        uid, page, chunk=_REST_LIST_TRANSCRIPT_READ_CHUNK, on_batch=name_speakers, budget=budget
+        uid,
+        page,
+        chunk=_REST_LIST_TRANSCRIPT_READ_CHUNK,
+        on_batch=name_speakers,
+        site='mcp_rest_list',
+        budget=budget,
+        extra_field_paths=_REST_CONVERSATION_EXTRA_FIELD_PATHS,
     )
     items: List[dict] = []
     used_chars = 0
     last_returned = None
     for index, conv in enumerate(page):
-        card = conversation_card(transcribing_hold.project(conv))
-        card["apps_results"] = conv.get("apps_results") or []
         # The card page may already have spent the shared budget. Its cards were
         # admitted, so return them with an explicit transcript error and keep the
         # page's post-card cursor instead of discarding them at the request cursor.
         if budget.truncated:
+            card = conversation_card(transcribing_hold.project(conv))
+            card["apps_results"] = conv.get("apps_results") or []
             card["transcript_error"] = "read_budget_exhausted"
         else:
             try:
@@ -840,7 +848,10 @@ def _conversations_with_transcripts(
                 break
             if full is None:
                 continue
-            elif full.get("is_locked", False):
+            # The second read can revoke metadata along with transcript lines.
+            card = conversation_card(full)
+            card["apps_results"] = full.get("apps_results") or []
+            if full.get("is_locked", False):
                 card["transcript_error"] = "paid_plan_required"
             else:
                 segments, truncated = bounded_transcript_segments(
@@ -866,7 +877,7 @@ def _conversations_with_transcripts(
         try:
             model = ListedConversationWithTranscript.model_validate(card)
         except Exception as e:  # noqa: BLE001 - one malformed record must not 500 the page
-            logger.warning(f"Skipping malformed conversation {conv.get('id', 'unknown')} in MCP list: {e}")
+            transcript_omissions.record_invalid_row('mcp_rest_list', e)
             continue
         # Same localize-then-revalidate step as the card list, then pydantic's JSON form,
         # so timestamps serialize exactly as they do without include_transcript.
@@ -957,7 +968,7 @@ def search_conversations(
         try:
             valid.append(SimpleConversation.model_validate(card))
         except Exception as e:  # noqa: BLE001 - one malformed record must not 500 the page
-            logger.warning(f"Skipping malformed conversation {card.get('id', 'unknown')} in MCP search: {e}")
+            transcript_omissions.record_invalid_row('mcp_rest_search', e)
     return [SimpleConversation.model_validate(localize_timestamps(conv.model_dump(), zone)) for conv in valid]
 
 
@@ -1092,46 +1103,42 @@ def get_action_items(
     cursor: Optional[str] = None,
     updated_since: Optional[str] = None,
     uid: str = Depends(get_uid_with_mcp_action_items_read),
+    request: Request = None,
 ):
     logger.info(f"get_action_items {uid} completed={completed} limit={limit} offset={offset}")
     limit = max(1, min(limit, 500))
     offset = max(0, offset)
 
-    if updated_since is not None:
-        sync_since = _parse_updated_since(updated_since)
+    sync_since = _parse_updated_since(updated_since)
+    if sync_since is not None:
         if completed is not None or due_start_date is not None or due_end_date is not None:
             raise HTTPException(
-                status_code=400,
-                detail="completed/due-date filters are not supported with updated_since.",
+                status_code=400, detail="completed/due-date filters are not supported with updated_since."
             )
         if offset != 0:
             raise HTTPException(status_code=400, detail="offset is not supported with updated_since; use cursor.")
-        try:
-            items, next_cursor = mcp_action_item_handlers.action_items_sync_page_core(
-                uid,
-                updated_since=sync_since,
-                limit=limit,
-                cursor_token=cursor,
-                cursor_kind="rest_get_action_items",
-            )
-        except ToolExecutionError as e:
-            raise _http_error_from_tool_error(e)
-        _next_cursor_header(response, next_cursor)
-        return _validate_simple_action_items(items, uid)
 
+    budget = list_read_budget_for_request(request, route='mcp_action_items', owner_uid=uid)
+    page = dict(limit=limit, cursor_token=cursor, cursor_kind="rest_get_action_items", budget=budget)
     try:
-        items, next_cursor = mcp_action_item_handlers.action_items_list_page_core(
-            uid,
-            completed=completed,
-            due_start=due_start_date,
-            due_end=due_end_date,
-            limit=limit,
-            offset=offset,
-            cursor_token=cursor,
-            cursor_kind="rest_get_action_items",
-        )
+        if sync_since is not None:
+            items, next_cursor = mcp_action_item_handlers.action_items_sync_page_core(
+                uid, updated_since=sync_since, **page
+            )
+        else:
+            items, next_cursor = mcp_action_item_handlers.action_items_list_page_core(
+                uid, completed=completed, due_start=due_start_date, due_end=due_end_date, offset=offset, **page
+            )
+    except (DeadlineExceeded, ListReadBudgetExhausted, ConversationMarkersUnavailable):
+        budget.mark_partial()
+        raise _http_error_from_tool_error(mcp_action_item_handlers.action_items_unavailable()) from None
     except ToolExecutionError as e:
-        raise _http_error_from_tool_error(e)
+        error = _http_error_from_tool_error(e)
+        if error.status_code == 503:
+            budget.mark_partial()
+        raise error from e
+    finally:
+        finish_list_budget(response, budget)
     _next_cursor_header(response, next_cursor)
     return _validate_simple_action_items(items, uid)
 
@@ -1309,18 +1316,15 @@ async def wait_for_voice_chat_messages(
     uid: str = Depends(get_uid_with_mcp_chat_read),
 ):
     """Wait for recent voice uploads on this account. Read message bodies through GET /v1/mcp/chat."""
-    from database.voice_chat_wake import WaitUnavailable, wait_for_voice
-    from dependencies import get_mcp_api_key_auth
-    from utils.scopes import has_scope
-
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        cursor, ids = await wait_for_voice(uid, after, wait_seconds)
-    except WaitUnavailable:
-        raise HTTPException(status_code=503, detail="Voice wake temporarily unavailable", headers={"Retry-After": "5"})
+        cursor, ids = await voice_chat_wake.wait_for_voice(uid, after, wait_seconds)
+    except voice_chat_wake.WaitUnavailable as exc:
+        exc.log_refusal('chat')
+        raise HTTPException(503, "Voice wake temporarily unavailable", headers={"Retry-After": "5"}) from None
     if ids:
         # Scope, key revocation, and deletion may change during the wait.
-        auth = await get_mcp_api_key_auth(request.headers.get("Authorization", ""), request, response)
+        auth = await dependencies.get_mcp_api_key_auth(request.headers.get("Authorization", ""), request, response)
         if auth.uid != uid or not has_scope(auth.scopes, TOOL_REQUIRED_SCOPE["get_chat_messages"]):
             raise HTTPException(status_code=403, detail="Chat access is no longer available")
     return VoiceChatWake(cursor=cursor, message_ids=ids)

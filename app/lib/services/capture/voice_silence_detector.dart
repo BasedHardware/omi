@@ -18,8 +18,8 @@ class VoiceSilenceDetector {
   /// How far above the room's own noise speech sits.
   static const speechMarginDb = 9.0;
 
-  /// Loud audio needed before it counts as speech. The pendant buzzes for 100 ms to confirm the tap;
-  /// that, and the tap itself, must not count.
+  /// Loud audio needed before it counts as speech. The tap itself must not count;
+  /// [LeadAgentVoiceCapture] leaves out the pendant's longer start buzz.
   static const speechToStart = Duration(milliseconds: 250);
 
   /// Loud audio that ends a pause. A shorter click does not.

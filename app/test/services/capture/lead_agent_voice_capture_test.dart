@@ -8,17 +8,18 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/models/voice_question_result.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/lead_agent_voice_capture.dart';
-import 'package:omi/utils/app_channel.dart';
 
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
 
 class _Pendant extends ScriptedDeviceConnection {
   final pulses = <int>[];
+  int? failingLevel;
 
   @override
   Future<bool> performPlayToSpeakerHaptic(int level) async {
     pulses.add(level);
+    if (level == failingLevel) throw StateError('Bluetooth write failed');
     return true;
   }
 }
@@ -26,6 +27,7 @@ class _Pendant extends ScriptedDeviceConnection {
 class _Asked extends NoopCaptureExternalActions {
   final sources = <String?>[];
   void Function()? firstChunk;
+  VoiceQuestionResult result = const VoiceQuestionResult.routed();
 
   @override
   Future<VoiceQuestionResult> sendVoiceMessageStreamToServer(
@@ -38,7 +40,8 @@ class _Asked extends NoopCaptureExternalActions {
   }) async {
     sources.add(source);
     firstChunk = onFirstChunkRecived;
-    return const VoiceQuestionResult.routed();
+    if (result.failure == VoiceQuestionFailure.noSpeech) await onNoSpeech();
+    return result;
   }
 }
 
@@ -66,10 +69,9 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
-  Future<void> connect({AppChannel channel = AppChannel.beta, bool lead = true}) async {
+  Future<void> connect({bool lead = true}) async {
     world.controller.leadAgentVoice = LeadAgentVoiceCapture(
       leadAgentActive: () => lead,
-      channel: () => channel,
       // Each packet stands for 100 ms, loud or silent by its first byte.
       decode: (frame, _) => Int16List(1600)..fillRange(0, 1600, frame.first == loud ? 3000 : 0),
     );
@@ -87,6 +89,15 @@ void main() {
   bool asking() => world.controller.hasVoiceCommandSessionForTesting;
   void tap() => world.controller.handleButtonEventForTesting(device.id, 1);
 
+  /// Start, stop, then two ticks far enough apart for the motor to rest.
+  Future<void> expectSentToAgentTicks() async {
+    expect(pendant.pulses, [2, 1, 1]);
+    await world.elapse(const Duration(milliseconds: 199));
+    expect(pendant.pulses, [2, 1, 1]);
+    await world.elapse(const Duration(milliseconds: 1));
+    expect(pendant.pulses, [2, 1, 1, 1]);
+  }
+
   test('with a Lead Agent, a question ends by itself 2.5 s after the person stops', () async {
     await connect();
     tap();
@@ -98,23 +109,62 @@ void main() {
     await talk(silent, const Duration(seconds: 1));
     expect(asking(), isFalse);
     expect(asked.sources, ['pendant']);
-    expect(pendant.pulses, [1, 1], reason: 'the stop buzzes as a second tap would');
-    asked.firstChunk!();
-    await world.settle();
-    expect(pendant.pulses, [1, 1, 2], reason: 'then the server confirms it was sent');
+    await expectSentToAgentTicks();
   });
 
-  test('a second tap still ends it at once, with no extra buzz', () async {
+  test('the start buzz in the microphone is not speech, so thinking after it is fine', () async {
+    await connect();
+    tap();
+    await talk(silent, const Duration(milliseconds: 100));
+    await talk(loud, const Duration(milliseconds: 300));
+    await talk(silent, const Duration(seconds: 5));
+    expect(asking(), isTrue);
+    await talk(loud, const Duration(seconds: 1));
+    await talk(silent, const Duration(seconds: 3));
+    expect(asking(), isFalse);
+  });
+
+  test('an Omi answer after a silence stop keeps its one long buzz', () async {
+    asked.result = const VoiceQuestionResult.answered('Done');
+    await connect();
+    tap();
+    await talk(loud, const Duration(seconds: 1));
+    await talk(silent, const Duration(seconds: 3));
+    asked.firstChunk!();
+    await world.elapse(const Duration(seconds: 1));
+    expect(pendant.pulses, [2, 1, 2]);
+  });
+
+  test('a question nobody could hear ends in one heavy buzz', () async {
+    asked.result = const VoiceQuestionResult.failed(VoiceQuestionFailure.noSpeech);
+    await connect();
+    tap();
+    await talk(silent, const Duration(seconds: 1));
+    tap();
+    await world.elapse(const Duration(seconds: 1));
+    expect(pendant.pulses, [2, 1, 3]);
+  });
+
+  test('a failed no-speech buzz is contained', () async {
+    asked.result = const VoiceQuestionResult.failed(VoiceQuestionFailure.noSpeech);
+    await connect();
+    pendant.failingLevel = 3;
+    tap();
+    await talk(silent, const Duration(seconds: 1));
+    tap();
+    await world.elapse(const Duration(seconds: 1));
+    expect(pendant.pulses, [2, 1, 3]);
+  });
+
+  test('a second tap still ends it at once, with the same confirmation', () async {
     await connect();
     tap();
     await talk(loud, const Duration(seconds: 1));
     tap();
     await world.settle();
     expect(asking(), isFalse);
-    asked.firstChunk!();
-    await world.settle();
     expect(asked.sources, ['pendant']);
-    expect(pendant.pulses, [1, 1]);
+    await expectSentToAgentTicks();
   });
 
   test('with a Lead Agent a question may run 60 s', () async {
@@ -128,28 +178,24 @@ void main() {
     expect(asked.sources, ['pendant']);
   });
 
-  for (final (name, channel, lead, source) in [
-    ('TestFlight without a Lead Agent', AppChannel.beta, false, 'pendant'),
-    ('the App Store build', AppChannel.store, true, null),
-  ]) {
-    test('$name keeps 15 s and never stops on silence', () async {
-      await connect(channel: channel, lead: lead);
-      tap();
-      await talk(loud, const Duration(seconds: 1));
-      await talk(silent, const Duration(seconds: 5));
-      expect(asking(), isTrue);
-      await world.elapse(const Duration(seconds: 14));
-      expect(asking(), isTrue);
-      await world.elapse(const Duration(seconds: 1));
-      expect(asking(), isFalse);
-      expect(asked.sources, [source]);
-      expect(pendant.pulses, [1]);
-    });
-  }
+  test('without a Lead Agent a question keeps 15 s and never stops on silence', () async {
+    asked.result = const VoiceQuestionResult.answered('Done');
+    await connect(lead: false);
+    tap();
+    await talk(loud, const Duration(seconds: 1));
+    await talk(silent, const Duration(seconds: 5));
+    expect(asking(), isTrue);
+    await world.elapse(const Duration(seconds: 14));
+    expect(asking(), isTrue);
+    await world.elapse(const Duration(seconds: 1));
+    expect(asking(), isFalse);
+    expect(asked.sources, ['pendant']);
+    expect(pendant.pulses, [2]);
+  });
 
   group('LeadAgentVoiceCapture', () {
     LeadAgentVoiceCapture capture({VoiceFrameDecoder? decode}) =>
-        LeadAgentVoiceCapture(leadAgentActive: () => true, channel: () => AppChannel.beta, decode: decode);
+        LeadAgentVoiceCapture(leadAgentActive: () => true, decode: decode);
 
     test('a tutorial question keeps 15 s; a held button gets 60 s but ends on release', () {
       Int16List noise(Uint8List frame, BleAudioCodec _) => Int16List(16000)..fillRange(0, 16000, frame.first * 3000);

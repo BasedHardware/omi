@@ -567,8 +567,6 @@ def test_a_walk_that_raises_is_counted_and_swallowed_by_the_coalescer(on, wake_c
     assert commit_wake._busy == {}
 
 
-# Reads product source: runs in the slow-guardrail lane (tests/slow_guardrail_manifest.txt).
-@pytest.mark.slow
 def test_a_wake_lost_with_its_process_changes_nothing_durable(on, wake_counts, monkeypatch):
     # The hint lives in memory only: an accepted wake whose task never ran left no state to repair.
     class Lost:
@@ -723,8 +721,6 @@ def test_a_maintenance_commit_asks_nothing_with_the_owner_drain_switched_off(on,
     assert projector.drains == [] and wake_counts() == {}
 
 
-# Reads product source: runs in the slow-guardrail lane (tests/slow_guardrail_manifest.txt).
-@pytest.mark.slow
 def test_every_maintenance_commit_site_goes_through_the_hand_over():
     source = (BACKEND / 'utils/batch_pipeline/serving.py').read_text()
     maintain = source[source.index('    def _maintain(') : source.index('_serving_lock = Lock()')]
@@ -780,8 +776,6 @@ def test_a_failing_counter_never_reaches_the_commit_loop(on):
     assert hook.flush() == 1
 
 
-# Reads product source: runs in the slow-guardrail lane (tests/slow_guardrail_manifest.txt).
-@pytest.mark.slow
 def test_the_worker_registers_its_counter_and_passes_it_to_the_hook():
     runtime = (BACKEND / 'diarizer/batch_pipeline_runtime.py').read_text()
     assert 'on_committed=commit_wake_sender_from_env(count=commit_wake_count)' in runtime
@@ -794,8 +788,6 @@ def test_the_worker_registers_its_counter_and_passes_it_to_the_hook():
     assert 'prometheus_client' not in sender
 
 
-# Reads product source: runs in the slow-guardrail lane (tests/slow_guardrail_manifest.txt).
-@pytest.mark.slow
 def test_the_hook_runs_only_after_the_commit_returned():
     # "Wake ahead of the row" cannot happen: the pump calls the hook with the entry the commit returned.
     pump = (BACKEND / 'utils/batch_pipeline/pump.py').read_text()
@@ -919,8 +911,6 @@ def test_the_series_exist_for_every_path_and_cohort_before_the_first_write():
         assert set(histogram._metrics) == {(path, cohort) for path in commit_to_text.PATHS for cohort in ('on', 'off')}
 
 
-# Reads product source: runs in the slow-guardrail lane (tests/slow_guardrail_manifest.txt).
-@pytest.mark.slow
 def test_the_projector_names_each_walk_and_observes_once_after_the_committed_write():
     source = (BACKEND / 'utils/batch_pipeline/projection.py').read_text()
     call = 'commit_to_text.observe(entry, job, binding.owner_id, self.clock())'

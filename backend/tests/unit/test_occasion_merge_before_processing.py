@@ -5,10 +5,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 
 from config import merge_before_processing as switch
 from database import conversations as conversations_db
 from database import smart_merge as merge_db
+from models.structured import Structured
 from utils.conversations import merge_before_processing as boundary
 from utils.conversations import process_conversation as process_module
 from utils.conversations import smart_merge, finalizer, sync_hold_completion
@@ -102,6 +104,49 @@ def test_v3_owned_survivor_kill_switch_restores_absorb(world, monkeypatch):
     assert world.raw('n')['sync_merged_into'] == 'p'
 
 
+def mark_deleted(world, cid):
+    """A delete's first commit: the marker exists while the row still looks live."""
+    world.store.rows[('users', UID, 'deleted_conversations', cid)] = {'conversation_id': cid}
+
+
+@pytest.mark.parametrize('side', ['p', 'n'])
+def test_a_deleted_half_is_kept_apart_before_any_refresh_or_model_call(world, monkeypatch, side):
+    mark_deleted(world, side)
+    monkeypatch.setattr(smart_merge, 'refresh_owed', lambda *a, **kw: True)
+    refresh = Mock()
+    monkeypatch.setattr(smart_merge, 'refresh_survivor', refresh)
+    before = {cid: dict(world.raw(cid)) for cid in 'pn'}
+    invoke(world)  # returns, so the caller goes on to this conversation's own notes
+    assert {cid: world.raw(cid) for cid in 'pn'} == before
+    assert not refresh.called and not world.jev_calls and not world.marks
+
+
+@pytest.mark.parametrize('side', ['p', 'n'])
+def test_a_half_deleted_after_the_decision_is_refused_inside_the_absorb(world, side):
+    before = {cid: world.transcript(cid) for cid in 'pn'}
+    world.on_ask = lambda: mark_deleted(world, side)
+    invoke(world)
+    assert {cid: world.transcript(cid) for cid in 'pn'} == before
+    assert not world.raw('n').get('deleted') and not world.raw('p').get('smart_merge')
+    assert world.raw('n')['smart_merge_decision']['decision'] == 'kept' and not world.marks
+
+
+@pytest.mark.parametrize('stage', ['decide', 'absorb'])
+def test_an_unreadable_marker_means_no_merge_and_the_conversation_goes_on(world, monkeypatch, stage):
+    unreadable = Mock(side_effect=ServiceUnavailable('synthetic'))
+    if stage == 'decide':
+        monkeypatch.setattr(smart_merge, 'deleted_ids', unreadable)
+    else:
+        monkeypatch.setattr(merge_db, 'require_conversation_not_tombstoned', unreadable)
+    invoke(world)
+    assert unreadable.called
+    assert not world.raw('n').get('deleted') and not world.raw('p').get('smart_merge')
+    monkeypatch.setattr(smart_merge, 'deleted_ids', world.marked)
+    monkeypatch.setattr(merge_db, 'require_conversation_not_tombstoned', lambda *a: None)
+    with pytest.raises(ConversationAbsorbed):  # nothing is remembered against the pair: a retry merges
+        invoke(world)
+
+
 def test_v3_exclusion_kill_switch_restores_absorb(world, monkeypatch):
     world.raw('n')['v3_derived'] = True
     monkeypatch.setenv('CONVERSATION_MERGE_BEFORE_PROCESSING_V3_EXCLUSION', 'false')
@@ -163,6 +208,31 @@ def test_real_structuring_gate_runs_relevance_before_merge_and_no_notes_for_dono
             pc._get_structured(UID, 'en', conversation)
         assert order == ['relevance', 'merge']
     notes.assert_not_called()
+
+
+def test_a_conversation_whose_parent_was_deleted_gets_its_own_notes(world, monkeypatch):
+    pc = process_module
+    mark_deleted(world, 'p')
+    for name, value in {
+        'content_minimum': None,
+        'quiet_minimum': None,
+        'conversation_transcripts_for_llm': ('speech', 'speech', {}),
+        '_proposes_task_candidates': False,
+        'jev_tier_applies': False,
+        'rich_notes_inputs': (None, None, False, [], 0),
+        'conversation_known_spellings': [],
+        '_fetch_dedup_candidates_for_query': [],
+        'decide_relevance': RelevanceDecision('keep', 'rule', 'synthetic', ProcessingTrigger.CAPTURE_END),
+    }.items():
+        monkeypatch.setattr(pc, name, lambda *a, _value=value, **kw: _value)
+    monkeypatch.setattr(pc.notification_db, 'get_user_time_zone', lambda _: 'UTC')
+    monkeypatch.setattr(pc.users_db, 'get_user_language_preference', lambda _: 'en')
+    monkeypatch.setattr(
+        pc, 'get_conversation_notes', lambda *a, **kw: Structured(title='Own title', overview='Own notes')
+    )
+    structured, discarded = pc._get_structured(UID, 'en', deserialize_conversation(world.get(UID, 'n')))
+    assert (structured.overview, discarded) == ('Own notes', False)
+    assert 'sync_merged_into' not in world.raw('n') and not world.jev_calls
 
 
 @pytest.mark.parametrize(

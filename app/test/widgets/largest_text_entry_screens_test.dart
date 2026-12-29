@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -20,7 +19,7 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 
-import '../helpers/sfpro_font_fixtures.dart';
+import '../helpers/real_fonts.dart';
 
 /// The largest iOS accessibility text size (AX5) on an iPhone 17 Pro.
 const _maxText = TextScaler.linear(3.1);
@@ -124,10 +123,7 @@ void main() {
   });
 
   group('localized sign-in headline', () {
-    setUpAll(() async {
-      final loader = FontLoader('Manrope')..addFont(sfProFont('SFPRODISPLAYBOLD.OTF'));
-      await loader.load();
-    });
+    setUpAll(loadFonts);
     for (final (language, width, scale) in [('ru', 360, 1.0), ('ru', 320, 2.0), ('de', 320, 2.0), ('en', 390, 1.0)]) {
       testWidgets('sign-in keeps $language headline words intact at width $width and scale $scale', (tester) async {
         _usePhone(tester, Size(width.toDouble(), 760));
@@ -152,7 +148,7 @@ void main() {
     }
   });
 
-  testWidgets('consent: both button labels wrap instead of cutting off, on screen', (tester) async {
+  testWidgets('consent: both button labels wrap instead of cutting off, and both can be scrolled to', (tester) async {
     _usePhone(tester);
     final auth = AuthenticationProvider(initializeListeners: false);
     addTearDown(auth.dispose);
@@ -166,8 +162,13 @@ void main() {
       final paragraph = tester.renderObject<RenderParagraph>(find.text(label));
       expect(paragraph.didExceedMaxLines, isFalse, reason: '"$label" is cut off');
     }
-    _expectOnScreen(tester, find.byKey(const Key('ai_consent_agree')));
-    _expectOnScreen(tester, find.byKey(const Key('ai_consent_use_different_account')));
+    // At the accessibility sizes the buttons scroll with the page (OmiFreshPage).
+    for (final key in const [Key('ai_consent_agree'), Key('ai_consent_use_different_account')]) {
+      await tester.scrollUntilVisible(find.byKey(key), 200, scrollable: find.byType(Scrollable).first);
+      await tester.ensureVisible(find.byKey(key));
+      await tester.pump();
+      _expectOnScreen(tester, find.byKey(key));
+    }
     _expectLabelPadded(tester, find.byKey(const Key('ai_consent_agree')), 'Agree & Continue');
     _expectLabelPadded(tester, find.byKey(const Key('ai_consent_use_different_account')), 'Use a Different Account');
   });

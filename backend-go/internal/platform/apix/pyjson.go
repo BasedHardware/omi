@@ -23,7 +23,11 @@ type pyScanError struct {
 	pos int
 }
 
-type pyScanner struct{ s []rune }
+type pyScanner struct {
+	s     []rune
+	depth int
+	field *pyNumberField
+}
 
 func (p pyScanner) ws(i int) int {
 	for i < len(p.s) && (p.s[i] == ' ' || p.s[i] == '\t' || p.s[i] == '\n' || p.s[i] == '\r') {
@@ -46,6 +50,11 @@ func (p pyScanner) literal(i int, word string) bool {
 
 // value is scan_once: a StopIteration there is "Expecting value" at the value's start.
 func (p pyScanner) value(i int) (int, *pyScanError) {
+	p.depth++
+	if p.field != nil && p.depth > 1000 {
+		p.field.limit = true
+		return 0, &pyScanError{ErrPythonJSONLimit.Error(), i}
+	}
 	switch c := p.at(i); {
 	case c == '"':
 		return p.str(i + 1)
@@ -84,6 +93,7 @@ func (p pyScanner) number(start int) (int, *pyScanError) {
 	if p.at(i) == '-' {
 		i++
 	}
+	digitsStart := i
 	switch c := p.at(i); {
 	case c >= '1' && c <= '9':
 		i = p.digits(i + 1)
@@ -92,6 +102,7 @@ func (p pyScanner) number(start int) (int, *pyScanError) {
 	default:
 		return 0, &pyScanError{"Expecting value", start}
 	}
+	integerEnd := i
 	if p.at(i) == '.' && digit(p.at(i+1)) {
 		i = p.digits(i + 2)
 	}
@@ -103,6 +114,11 @@ func (p pyScanner) number(start int) (int, *pyScanError) {
 		if digit(p.at(j)) {
 			i = p.digits(j + 1)
 		}
+	}
+	// CPython 3.11 limits decimal integers, but not the mantissa of a float.
+	if p.field != nil && i == integerEnd && i-digitsStart > 4300 {
+		p.field.limit = true
+		return 0, &pyScanError{ErrPythonJSONLimit.Error(), start}
 	}
 	return i, nil
 }
@@ -189,6 +205,7 @@ func (p pyScanner) object(i int) (int, *pyScanError) {
 		if p.at(i) != '"' {
 			return 0, &pyScanError{name, i}
 		}
+		keyStart := i
 		next, e := p.str(i + 1)
 		if e != nil {
 			return 0, e
@@ -196,8 +213,12 @@ func (p pyScanner) object(i int) (int, *pyScanError) {
 		if i = p.ws(next); p.at(i) != ':' {
 			return 0, &pyScanError{"Expecting ':' delimiter", i}
 		}
-		if next, e = p.value(p.ws(i + 1)); e != nil {
+		keyEnd, valueStart := next, p.ws(i+1)
+		if next, e = p.value(valueStart); e != nil {
 			return 0, e
+		}
+		if p.depth == 1 && p.field != nil {
+			p.field.capture(p.s[keyStart:keyEnd], p.s[valueStart:next])
 		}
 		switch i = p.ws(next); p.at(i) {
 		case '}':

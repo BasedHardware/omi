@@ -7,6 +7,8 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:omi/services/on_device/android_onnx_compatibility.dart';
 import 'package:omi/utils/isolate_parent_exit.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:flutter/services.dart';
 import 'package:onnxruntime_v2/onnxruntime_v2.dart';
 import 'package:opus_dart/opus_dart.dart';
@@ -37,7 +39,7 @@ class SileroMobileBatchVad implements MobileBatchVad {
   /// The bound onnxruntime_v2 put on one run before this owned the worker.
   static const defaultRunTimeout = Duration(seconds: 60);
 
-  static Future<SileroMobileBatchVad> load({bool Function()? canStart}) async {
+  static Future<SileroMobileBatchVad> load({bool Function()? canStart, String trigger = 'direct'}) async {
     requireCompatibleOnnx();
     final model = await rootBundle.load('assets/models/silero_vad.onnx');
     // The phone may have locked while the asset was being read.
@@ -48,6 +50,11 @@ class SileroMobileBatchVad implements MobileBatchVad {
       options
         ..setIntraOpNumThreads(1)
         ..setInterOpNumThreads(1);
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        final foreground = ListenClientState.instance.value.foreground;
+        final log = foreground ? Logger.info : Logger.warning;
+        log('[ONNX VAD] init owner=MobileStandardBatch trigger=$trigger foreground=$foreground');
+      }
       final session = OrtSession.fromBuffer(model.buffer.asUint8List(), options);
       releases.add(() => unawaited(session.release()));
       final step = await _SileroStep.open(session);

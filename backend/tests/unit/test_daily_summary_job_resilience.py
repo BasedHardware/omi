@@ -26,6 +26,7 @@ from typing import Any, Dict, Iterator, List, Tuple
 import pytest
 import yaml
 
+from tests.unit.fixtures.work_contracts import assert_resume
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 
 # Imported for its side effect on import cost, not for its API: the job imports
@@ -35,9 +36,12 @@ from testing.import_isolation import AutoMockModule, load_module_fresh, stub_mod
 # guard measuring the test rather than a one-time import.
 import utils.memory.learned_today  # noqa: F401
 
+# Loaded once here: a fresh recap_window would otherwise load the Firestore SDK a second time.
+import utils.action_item_visibility  # noqa: F401
+
 # Cases whose assertions are the legacy batch barrier's own timing or turn order.
 _LEGACY_ENGINE_ONLY = {
-    'test_job_budget_checkpoints_the_unfinished_tail',
+    'test_blocked_recipient_and_interrupted_page',
     'test_repeated_deadlines_preserve_turns_and_do_not_wrap_or_rewind',
 }
 
@@ -48,13 +52,6 @@ def _recipient_engine(request, monkeypatch):
     if request.param == 'paged' and request.function.__name__ in _LEGACY_ENGINE_ONLY:
         pytest.skip('asserts the legacy batch barrier; the paged engine has its own test')
     monkeypatch.setenv('DAILY_SUMMARY_PAGED_COHORTS_ENABLED', 'true' if request.param == 'paged' else 'false')
-
-
-@pytest.fixture(autouse=True)
-def _calendar_day_recap_window(monkeypatch):
-    # These cases pin the calendar-day window (the RECAP_WINDOW_MODE kill switch);
-    # test_recap_window and test_recap_window_cron cover the since-last default.
-    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
 
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -112,6 +109,19 @@ class RecordedFallbacks:
 
     def reasons(self) -> List[str]:
         return [event['reason'] for event in self.events]
+
+
+def _stub_recap_inputs(module) -> None:
+    """Input selection is covered by test_recap_window; these cases stub the conversation read."""
+    real = module.recap_window
+
+    def inputs(uid, date_str, start, now):
+        read = module.conversations_db.get_conversations
+        return start, read(uid, start_date=start, end_date=now, date_field='started_at')
+
+    module.recap_window = SimpleNamespace(
+        uncovered_inputs=inputs, window_fields=real.window_fields, COVERAGE_BASIS=real.COVERAGE_BASIS
+    )
 
 
 @contextmanager
@@ -172,6 +182,9 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
             'models.notification_message',
             NotificationMessage=notification_message,
         ),
+        'utils.conversations.recap_cards': _module(
+            'utils.conversations.recap_cards', app_cards=lambda _uid, rows: rows, whole_ids=None
+        ),
         'utils.conversations.factory': _module(
             'utils.conversations.factory',
             deserialize_conversation=lambda v: v,
@@ -190,6 +203,7 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
         # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
         'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
+        'utils.mass_sends': _module('utils.mass_sends', skips=lambda: lambda _uid: False),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
@@ -203,6 +217,7 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
             'utils.other.notifications',
             str(BACKEND_DIR / 'utils' / 'other' / 'notifications.py'),
         )
+        _stub_recap_inputs(notifications)
         yield notifications, notification_db, fake_redis, fallbacks
 
 
@@ -300,29 +315,41 @@ def _fixed_clock(notifications, now):
     return clock
 
 
-def test_job_budget_checkpoints_the_unfinished_tail() -> None:
-    with _loaded_job() as (notifications, db, _redis, fallbacks):
+@pytest.mark.parametrize('blocked, budget, cursor', [('uid-00', 20, 8), ('uid-01', 100, 16)])
+def test_blocked_recipient_and_interrupted_page(blocked, budget, cursor):
+    # The barrier fixes batch membership, but workers can finish in any order.
+    with _loaded_job() as (n, db, _redis, fallbacks):
+        _fixed_clock(n, datetime(2026, 10, 3, 22, 0, tzinfo=timezone.utc))
         clock = FakeClock()
-        notifications.monotonic = clock
-        notifications.DAILY_SUMMARY_JOB_BUDGET_SECONDS = 100.0
-        notifications._get_timezones_grouped_by_hour = lambda at: {22: ['UTC'], 23: ['Later']}
+        n.monotonic = clock
+        n.DAILY_SUMMARY_JOB_BUDGET_SECONDS = budget
+        n._get_timezones_grouped_by_hour = lambda at: {22: ['UTC'], 23: ['Later']}
         db.get_users_for_daily_summary_indexed = lambda zones, hour: _users(17) if hour == 22 else []
-        served = []
+        served, retries = [], []
 
         def worker(user):
-            served.append(user[0])
-            clock.advance(10.0)
-            if user[0] == 'uid-01':
-                raise notifications.DailySummaryDeliveryError('unavailable')
+            uid = user[0]
+            if user[5]:
+                retries.append(uid)
+                return
+            served.append(uid)
+            clock.advance(10)
+            if uid == blocked:
+                raise n.DailySummaryDeliveryError('unavailable')
 
-        notifications._send_summary_notification = worker
-        outcome = asyncio.run(notifications.send_daily_summary_notification())
-        assert not outcome.complete
-        assert len(served) == 16
-        parts = _schedule(notifications)['cohorts'][0]['parts']
-        assert [(p['hour'], p['uid']) for p in parts] == [(22, 'uid-16'), (23, '')]
-        assert parts[0]['retry_recipients'] == {'uid-01': True}
+        n._send_summary_notification = worker
+        assert not asyncio.run(n.send_daily_summary_notification()).complete
+        assert len(served) == cursor and not retries
+        parts = _schedule(n)['cohorts'][0]['parts']
+        assert [(p['hour'], p['uid']) for p in parts] == [(22, f'uid-{cursor:02d}'), (23, '')]
+        assert parts[0]['retry_recipients'] == {blocked: True}
         assert 'timeout' in fallbacks.reasons()
+
+        n.DAILY_SUMMARY_JOB_BUDGET_SECONDS = 300
+        assert asyncio.run(n.send_daily_summary_notification()).complete
+        assert_resume([row[0] for row in _users(17)], sorted(served[:cursor]), sorted(served[cursor:]))
+        assert len(served) == 17 and retries == [blocked]
+        assert _schedule(n)['cohorts'] == []
 
 
 def test_repeated_deadlines_preserve_turns_and_do_not_wrap_or_rewind():
@@ -738,6 +765,9 @@ def _loaded_send_path(
             release_notifications_job_run_lock=lambda *_args, **_kwargs: None,
             r=FakeRedis(),
         ),
+        'utils.conversations.recap_cards': _module(
+            'utils.conversations.recap_cards', app_cards=lambda _uid, rows: rows, whole_ids=None
+        ),
         'utils.conversations.factory': _module(
             'utils.conversations.factory',
             deserialize_conversation=lambda _v: _FakeConversation(),
@@ -757,6 +787,7 @@ def _loaded_send_path(
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
         # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
         'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
+        'utils.mass_sends': _module('utils.mass_sends', skips=lambda: lambda _uid: False),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
@@ -772,6 +803,7 @@ def _loaded_send_path(
         # The selection itself is a Firestore read; the job's obligation under
         # test is that it makes the call and threads the result through.
         notifications.memories_learned_payload = select_payload
+        _stub_recap_inputs(notifications)
         yield notifications, sends, seen
 
 
@@ -1129,7 +1161,7 @@ def test_recipient_metrics_and_appended_summary_fields(caplog) -> None:
     'created,retry,expected',
     [(True, False, 'generated'), (True, True, 'generated_retry'), (False, False, 'suppressed_existing')],
 )
-def test_current_day_generation_metric_excludes_backfill(created, retry, expected) -> None:
+def test_current_day_generation_metric(created, retry, expected) -> None:
     with _loaded_job() as (notifications, _db, _redis, _fallbacks):
         metrics = notifications.daily_summary_metrics
         before = {
@@ -1140,7 +1172,6 @@ def test_current_day_generation_metric_excludes_backfill(created, retry, expecte
             created,
             None,
         )
-        notifications._backfill_recent_daily_summaries = lambda *_a: None
         notifications._send_summary_notification(('uid', [], 'UTC', None, False, retry))
         assert {
             outcome: metrics.RECIPIENTS.labels(outcome=outcome)._value.get() - before[outcome] for outcome in before
@@ -1196,7 +1227,6 @@ def test_generated_log_line_feeds_the_recap_log_metric(caplog, created, retry) -
             created,
             None,
         )
-        notifications._backfill_recent_daily_summaries = lambda *_a: None
         with caplog.at_level('INFO'):
             notifications._send_summary_notification(('uid-7', [], 'UTC', None, False, retry))
     payloads = [_text_payload(r) for r in caplog.records if token in _text_payload(r)]
@@ -1247,3 +1277,26 @@ def test_cursor_age_metric_retains_abandonment_signature_then_resets_on_fresh_ti
         assert notifications.daily_summary_metrics.RESUMED_COHORT_AGE._value.get() == 518400
         assert asyncio.run(notifications.send_daily_summary_notification()).complete
         assert notifications.daily_summary_metrics.RESUMED_COHORT_AGE._value.get() == 0
+
+
+def test_skipped_local_hour_is_due_once_at_spring_forward():
+    with _loaded_job() as (n, db, _redis, _fallbacks):
+        zone = 'America/New_York'
+        n.pytz = SimpleNamespace(utc=timezone.utc, all_timezones=[zone], timezone=n.pytz.timezone)
+        jump = datetime(2026, 3, 8, 7, tzinfo=timezone.utc)
+        wall = _fixed_clock(n, jump - timedelta(minutes=15))
+        reads = []
+        db.get_users_for_daily_summary_indexed = lambda zones, hour: reads.append((zones, hour)) or []
+        asyncio.run(n.send_daily_summary_notification())
+        reads.clear()
+        wall['now'] = jump + timedelta(minutes=15)  # missed the transition tick
+        asyncio.run(n.send_daily_summary_notification())
+        assert sorted(reads) == [([zone], 2), ([zone], 3)]
+
+
+def test_repeated_midnight_includes_both_occurrences():
+    with _loaded_job() as (n, *_):
+        day = datetime(2026, 11, 1).date()
+        start, end = n.local_day_bounds_utc(day, 'America/Havana')
+        assert start == datetime(2026, 11, 1, 4, tzinfo=timezone.utc)
+        assert end + timedelta(microseconds=1) == start + timedelta(hours=25)

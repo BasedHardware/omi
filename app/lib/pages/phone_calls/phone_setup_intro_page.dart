@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 
+import 'package:provider/provider.dart';
+
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/pages/phone_calls/phone_setup_number_page.dart';
+import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
@@ -63,9 +67,14 @@ class PhoneSetupIntroPage extends StatelessWidget {
               OmiButton(
                 label: context.l10n.phoneGetStarted,
                 expand: true,
-                onPressed: () {
+                onPressed: () async {
                   OmiHaptics.medium();
-                  routeToPage(context, const PhoneSetupNumberPage());
+                  // Without a call on the plan the server refuses to verify a number too.
+                  if (context.read<UsageProvider?>()?.canAccessPhoneCalls == false &&
+                      !await ValueMomentPaywall.proMoment(context, ProMoment.phoneCalls)) {
+                    return;
+                  }
+                  if (context.mounted) routeToPage(context, const PhoneSetupNumberPage());
                 },
               ),
               const SizedBox(height: OmiSpacing.xs),

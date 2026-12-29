@@ -83,8 +83,8 @@ Static map:
 | A miss renders once, caches the result and releases the lock; a repeat is a cache hit (one paid call) | `TestStaticMapRendersOnceCachesTheResultAndReleasesTheLock` |
 | The lock holder re-reads the cache before it pays | `TestStaticMapRechecksTheCacheAfterTakingTheLock` |
 | A request that finds the lock held waits for the holder's render | `TestStaticMapWaitsForTheLockHolderAndServesItsRender` |
-| A holder that never finishes costs a waiter 15 s, then it renders itself | `TestStaticMapRendersItselfWhenTheHolderNeverFinishes` |
-| A lock store that is down neither delays nor fails the request | `TestStaticMapRendersAtOnceWhenTheLockStoreIsDown` |
+| A waiter returns 502 after 15 s without rendering | `TestStaticMapRendersItselfWhenTheHolderNeverFinishes` |
+| An unavailable lock store returns 502 immediately without rendering | `TestStaticMapRendersAtOnceWhenTheLockStoreIsDown` |
 | Every render failure is the same 502 with its own reason, and is never cached | `TestStaticMapRenderFailuresAre502WithTheirReasonAndAreNeverCached` |
 | Pins too spread out for the size are refused before the cache is asked | `TestStaticMapRefusesPinsThatDoNotFitBeforeAskingTheCache` |
 | Malformed pins are a 400; every invalid parameter is reported in one 422 | `TestStaticMapRefusesMalformedPinsWith400`, `TestStaticMapReportsEveryInvalidParameterAtOnce` |

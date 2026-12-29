@@ -611,7 +611,7 @@ def test_regional_route_is_explicit_and_purge_covers_both_buckets(monkeypatch, b
     monkeypatch.setattr(storage, 'chat_files_bucket', None)
     monkeypatch.setenv('OMI_ENV_STAGE', 'test')
     monkeypatch.delenv('PROVIDER_MODE', raising=False)
-    assert storage.delete_all_user_storage_objects('owner') == 7
+    assert storage.delete_all_user_storage_objects('owner', before_page=lambda: None) == 7
     assert not buckets['canonical'].blobs
     assert set(buckets['regional'].blobs) == {'playback/other/keep'}
 

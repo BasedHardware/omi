@@ -273,8 +273,8 @@ def _early_destination(store, tx, uid) -> Engine | None:
     """Where a parked owner goes without waiting for its Go epoch to drain, or None to keep waiting.
 
     Go, when it would take the owner as a first move now: work left in the old epoch finishes there.
-    Python, when the account turned cloud sync off: Go refuses that owner and publishes nothing for them,
-    so its epoch never drains. Every other privacy refusal keeps today's path.
+    Python, when the account turned cloud sync off: Go takes no new uploads of that owner. It still finishes
+    what it accepted before, in the old epoch. Every other privacy refusal keeps today's path.
     """
     from database.batch_pipeline_privacy import BatchPrivacyBlocked
 

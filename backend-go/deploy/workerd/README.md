@@ -14,7 +14,11 @@ hashed `batch_pipeline_privacy` document per owner. Keep the
 `go_owner_key` single-field index enabled. Run the workerd migration before
 turning on the session listener.
 
-Purge processing targets completion within one hour. In Managed Prometheus,
+Purge processing targets completion within one hour. The alert
+`omi-go-session-staging-erase-overdue` opens a ticket when a staged copy has been
+due for longer than that for 15 minutes, and
+`omi-go-session-staging-erase-unmeasured` when workerd cannot read that age or
+exports none. In Managed Prometheus,
 alert when the oldest pending purge reaches 24 hours:
 
 ```promql
@@ -45,13 +49,15 @@ binaries before replacing the rule. Verify the effective policy separately,
 including the absence of a shorter overlapping Delete. The rule does not
 change SQL deadlines, entitlements or explicit erasure.
 
-Restore seven days only through SCA-10711, no earlier than January 5 at 18:00 UTC.
+Restore seven days only through SCA-10711, no earlier than January 11 at 18:00 UTC.
 First verify lasting copies of Go audio and check for dependent inputs older than
 seven days. Seven days remains valid throughout. The exception ends January 27
 at 00:00 UTC, when apid upload startup and workerd preflight accept only seven days.
 It does not itself modify GCS.
 `expiredFence` in `sessionstore/cover.go` returns to the seven-day limit by itself at
-January 5, 14:00 UTC. If this window moves, move it too. Restoring seven days earlier
+January 11, 14:00 UTC. The restore is planned for January 11, 18:00 UTC to January 12,
+00:00 UTC, so the playback saver can still read 14-day copies while it catches up.
+If that window moves, move this date too. Restoring seven days earlier
 deletes expired audio a paying owner could still get back, so deploy the earlier date in
 `expiredFence` first.
 `TestStagingIncidentWindow` covers both boundaries and early rollback.
@@ -74,7 +80,7 @@ WHERE s.kind='external_upload' AND s.deleted_at IS NULL AND s.conversation_id IS
 GROUP BY 1;
 ```
 
-`conflict` (other audio has the piece's name), `no_retained_text` (its text
+`conflict` (other audio has every name within 5 ms of the piece's start), `no_retained_text` (its text
 is not in the conversation), `row_sync_off` (the conversation's row has cloud
 sync off) and `unlisted_card` (a merged v3 card, which would not list the audio)
 also have no saved copy. Keep the staged files of
@@ -84,7 +90,7 @@ Dry-run `backend/scripts/backfill_go_session_audio.py` first. With `--apply` it
 starts 25 sessions a minute and stops once 100 of them ended owed or in error.
 Start it only after every Python service that can hold the conversation purge
 lease (`backend`, `backend-sync`, `backend-listen`) serves the `session_audio`
-task kind and both `omi-go-session-audio-*` alerts are live.
+task kind and all `omi-go-session-audio-*` alerts are live.
 
 If the backfill cannot finish in time, extend the 14-day exception in code and
 in the bucket first. Startup refuses a 14-day rule after the exception ends.
@@ -167,6 +173,17 @@ gauges. Leave optional maintenance and serving settings unset. Python owns ordin
   with `DATABASE_URL`, and `prod-omi-workerd-runtime` with the runtime role's `DATABASE_URL` and
   `ENCRYPTION_SECRET`. The production overlay selects the prod registry and
   `FIRESTORE_PROJECT=based-hardware`.
+- To store oversized transcripts in parts (SCA-10726), set `intake.multipartWrites: "on"` with either
+  `multipartWriteCohort` or `multipartWriteCohortConfigMap`. The second names a ConfigMap whose
+  `CONVERSATIONS_V3_MULTIPART_WRITE_COHORT` key holds the list (`uid:a,uid:b`); use it for users, because
+  their IDs must not enter Git or the release values. In production that is `prod-omi-workerd-parts-list`.
+  Release creates and changes it by hand from a private file, never on a command line; no install writes it.
+  A missing ConfigMap and a missing, empty or malformed key all admit nobody. Pods read it when they start, so
+  restart them after a change; `go_batch_transcript_parts` in the log then gives the number of users, never
+  their IDs. **To stop, empty the key and restart** (`kubectl rollout restart`), then read `named_users=0` on
+  both pods. Don't unset the two variables: the next install would render them again. A change made on the
+  running Deployment before an install must equal the rendered entry, `optional: true` included, or the
+  install refuses it as a conflict.
 
 ### Release identity and carry-forward
 
@@ -207,6 +224,11 @@ For bootstrap, privacy SQL (no ledger), or unsupported statements, use the separ
 approved `migrate-only:<rendered_sha256>` dispatch. Add the exact filename to
 `manualOnly` in `cmd/workerd/install_schema.go` for a reviewed exception to the Go lint.
 That entry always blocks automatic application while pending.
+
+The session privacy SQL has no ledger row. Its hash is a comment on `session_publication_targets`, and an
+unchanged hash skips the replay. A build older than #31041 replays its own SQL without updating that comment.
+After running `migrate` from such a build, clear the comment before migrating forward again:
+`COMMENT ON FUNCTION session_publication_targets(timestamptz,integer) IS NULL;`
 
 For manual rendering, run from the repository root with `PROD_GKE_CONTEXT` set to the verified prod context.
 Render and run only the migration Job before installing or updating the Deployment.

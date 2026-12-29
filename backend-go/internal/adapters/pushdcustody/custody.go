@@ -53,6 +53,7 @@ type Fence interface {
 
 // Writer commits custody windows to private or reserved regional storage.
 type Writer struct {
+	PCM             *PCMStorage
 	Objects         *gcs.ObjectsService
 	Bucket          string
 	RegionalBucket  string
@@ -60,6 +61,16 @@ type Writer struct {
 	Codec           crypt.Codec
 	Fence           Fence
 }
+
+// CommitError describes the actual reserved destination, without exposing its name.
+// A retry can fail verification after a previous attempt published a receipt.
+type CommitError struct {
+	Err                       error
+	Regional, Stored, Overlap bool
+}
+
+func (e *CommitError) Error() string { return e.Err.Error() }
+func (e *CommitError) Unwrap() error { return e.Err }
 
 // Commit writes the window's media, then its manifest, and returns the receipt listen
 // receives in opcode 203. encrypted is the owner's data protection level being 'enhanced'.
@@ -73,9 +84,18 @@ func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, sealed p
 		return pushd.Receipt{}, pushd.ErrCustodyWindow
 	}
 	win := sealed.Window()
-	capture := win.Capture()
+	raw := w.PCM.flac(ctx, win.PCM, win.SampleRate)
+	return w.commitMedia(ctx, uid, encrypted, win, raw)
+}
+
+func (w Writer) commitMedia(ctx context.Context, uid string, encrypted bool, win pushd.Window, raw []byte) (result pushd.Receipt, commitErr error) {
+	capture := win.EncodedCapture(raw != nil)
+	if raw == nil {
+		raw = win.PCM
+	}
 	name := win.ObjectName()
-	digest := win.PCMSHA256()
+	hash := sha256.Sum256(raw)
+	digest := hex.EncodeToString(hash[:])
 	var r route
 	var manifestIdentity string
 	if w.RegionalBucket != "" && win.ConversationID != "" {
@@ -85,16 +105,31 @@ func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, sealed p
 		if err != nil {
 			return pushd.Receipt{}, err
 		}
-		if r.bucket == w.RegionalBucket {
-			if !validTimeline(win) {
-				return pushd.Receipt{}, pushd.ErrCustodyWindow
-			}
-			w.Bucket = r.bucket // Commit has its own copy of the writer.
-			manifestIdentity = digest
+	}
+	regional := r.bucket != "" && r.bucket == w.RegionalBucket
+	var overlap bool
+	defer func() {
+		if commitErr != nil {
+			commitErr = &CommitError{Err: commitErr, Regional: regional, Stored: r.manifestGeneration != "", Overlap: overlap}
 		}
+	}()
+	if regional || win.Framed {
+		var valid bool
+		valid, overlap = validTimeline(win)
+		if !valid {
+			return pushd.Receipt{}, pushd.ErrCustodyWindow
+		}
+		manifestIdentity = digest
+	}
+	if regional {
+		w.Bucket = r.bucket // Commit has its own copy of the writer.
+	}
+	if win.Framed {
+		path := pushd.ArchivePath(pushd.CustodyManifestPrefix, uid, name, digest, encrypted)
+		capture = append(capture, pushd.JSONMember{Key: "custody_manifest_path", Value: pushd.JStr(path)})
 	}
 	media, err := w.archive(ctx, object{
-		uid: uid, prefix: pushd.CustodyMediaPrefix, name: name, raw: win.PCM, supplied: capture, pinned: r.mediaGeneration,
+		uid: uid, prefix: pushd.CustodyMediaPrefix, name: name, raw: raw, supplied: capture, pinned: r.mediaGeneration,
 		conversationID: win.ConversationID, encrypted: encrypted,
 	})
 	if err != nil {
@@ -117,10 +152,10 @@ func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, sealed p
 	receipt := pushd.Receipt{
 		Bucket: w.Bucket, Path: media.path, Generation: media.generation, SHA256: media.digest,
 		ManifestPath: stored.path, ManifestGeneration: stored.generation, ManifestSHA256: stored.digest,
-		PCMSHA256: digest, ConversationID: win.ConversationID, Start: win.Start,
+		PCMSHA256: win.PCMSHA256(), ConversationID: win.ConversationID, Start: win.Start,
 		Samples: win.Samples(), SampleRate: win.SampleRate,
 	}
-	if manifestIdentity != "" {
+	if regional {
 		if err := w.publish(ctx, uid, r, receipt); err != nil {
 			return pushd.Receipt{}, err
 		}
@@ -146,6 +181,7 @@ type committed struct{ path, generation, digest string }
 func (w Writer) archive(ctx context.Context, o object) (committed, error) {
 	sum := sha256.Sum256(o.raw)
 	digest := hex.EncodeToString(sum[:])
+	bounded := o.identity != "" && o.prefix == pushd.CustodyManifestPrefix
 	if o.identity == "" {
 		o.identity = digest
 	}
@@ -163,13 +199,13 @@ func (w Writer) archive(ctx context.Context, o object) (committed, error) {
 			return committed{}, err
 		}
 	}
-	if w.Bucket == w.RegionalBucket && o.prefix == pushd.CustodyManifestPrefix && len(payload) > maxManifestBytes {
+	if bounded && len(payload) > maxManifestBytes {
 		return committed{}, ErrCollision
 	}
 	if fenceErr := w.Fence.CheckWrite(ctx, o.uid, o.conversationID); fenceErr != nil {
 		return committed{}, fenceErr
 	}
-	generation, fresh, err := w.create(ctx, path, payload, metadata, digest, o.prefix == pushd.CustodyManifestPrefix)
+	generation, fresh, err := w.create(ctx, path, payload, metadata, digest, bounded)
 	if err != nil {
 		return committed{}, err
 	}
@@ -230,7 +266,7 @@ func (w Writer) create(ctx context.Context, path string, payload []byte, metadat
 	if err != nil {
 		return 0, false, storageError(err)
 	}
-	if created.Metadata["sha256"] != digest || (manifest && w.Bucket == w.RegionalBucket && (created.Size == 0 || created.Size > maxManifestBytes)) {
+	if created.Metadata["sha256"] != digest || (manifest && (created.Size == 0 || created.Size > maxManifestBytes)) {
 		return 0, false, ErrCollision
 	}
 	if created.Generation <= 0 {

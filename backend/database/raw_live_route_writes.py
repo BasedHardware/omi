@@ -3,10 +3,23 @@
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from config.record_wal_storage import raw_live_regional_bucket
 from database._client import get_firestore_client
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from database.legal_holds import DestructiveGateTakeover, audio_purge_authority, external_write_fence
 from database.raw_live_routes import route_ref, route_collection
+
+
+def existing_for_merge(uid, path, private_bucket):
+    """Honor destinations reserved by older merge workers without creating or publishing a route."""
+    row = route_ref(get_firestore_client(), uid, path).get(timeout=3, retry=None).to_dict()
+    if row is None:
+        return {'bucket': private_bucket}
+    if row['path'] != path:
+        raise ValueError('raw-live reservation protection changed')
+    if row['bucket'] != private_bucket and not row.get('receipt'):
+        raise ValueError('regional merge destination has no committed receipt')
+    return row
 
 
 def reserve(uid, cid, path, choose_bucket):
@@ -25,6 +38,9 @@ def reserve(uid, cid, path, choose_bucket):
                     raise ValueError('raw-live reservation protection changed')
                 return prior
             row = {'conversation_id': cid, 'bucket': choose_bucket(), 'path': path}
+            # Private reservations never publish. Their Listen writer token tracks the hold.
+            if row['bucket'] == raw_live_regional_bucket():
+                row['pending_for'] = cid
             tx.create(ref, row)
             return row
 
@@ -52,7 +68,7 @@ def publish(uid, cid, receipt):
                 if prior != receipt:
                     raise ValueError('raw-live custody receipt changed')
                 return
-            tx.update(ref, {'published_for': cid, 'receipt': receipt})
+            tx.update(ref, {'published_for': cid, 'receipt': receipt, 'pending_for': firestore.DELETE_FIELD})
 
     commit(client.transaction())
 

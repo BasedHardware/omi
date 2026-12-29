@@ -45,7 +45,7 @@ async def test_the_upload_is_transcribed_once_whether_or_not_go_has_it(runtime, 
     receipts = [(CONTENT, HANDLE, go_state == 'cancelled')]
     monkeypatch.setattr(go_session, 'sealed_receipts', lambda _u, _e, after: receipts if after < CONTENT else [])
     status = {'job_id': HANDLE, 'status': 'processing', 'total_files': 1, 'total_segments': 1, 'lane': 'fresh'}
-    monkeypatch.setattr(go_session, 'status', lambda *_: {**status, 'poll_after_ms': 3000})
+    monkeypatch.setattr(go_session, 'status', lambda *_, **__: {**status, 'poll_after_ms': 3000})
 
     now = time.time()
 

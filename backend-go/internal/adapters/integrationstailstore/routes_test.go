@@ -137,6 +137,11 @@ func TestCalendar(t *testing.T) {
 	const root = "users/" + uid
 	f.seed(t, root, map[string]any{"name": "test"})
 	f.seed(t, root+"/conversations/kept", map[string]any{"started_at": epoch(), "finished_at": epoch().Add(10 * time.Second)})
+	// Rows the owner cannot open do not count as recorded time.
+	for id, hidden := range map[string]map[string]any{"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}, "deleted": {"deleted": true}} {
+		hidden["started_at"], hidden["finished_at"] = epoch().Add(time.Hour), epoch().Add(2*time.Hour)
+		f.seed(t, root+"/conversations/"+id, hidden)
+	}
 	first := f.send(t, "POST", "calendar/meetings", meeting, 200, "Meeting stored")
 	var stored map[string]string
 	if err := json.Unmarshal([]byte(first), &stored); err != nil {
@@ -183,7 +188,7 @@ func TestImports(t *testing.T) {
 	const path = "import_jobs/job"
 	f.seed(t, path, map[string]any{"uid": "someone", "status": "processing"})
 	f.send(t, "POST", "import/jobs/job/cancel", "", 403, "authorized")
-	f.seed(t, path, map[string]any{"uid": uid, "status": "processing", "processed_files": 5})
+	f.seed(t, path, map[string]any{"id": "job", "uid": uid, "status": "processing", "processed_files": 5})
 	f.send(t, "DELETE", "import/jobs/job", "", 409, "Cancel")
 	f.send(t, "POST", "import/jobs/job/cancel", "", 200, `"processed_files":5`)
 	if f.read(t, path)["status"] != "cancelled" {

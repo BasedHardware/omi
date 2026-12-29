@@ -8,11 +8,11 @@ import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/experiments/wal_temporary_503_retry.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
-import 'package:omi/utils/reliability_experiments.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 SyncRateLimiter get limiter => SyncRateLimiter.instance;
@@ -94,14 +94,8 @@ void main() {
     expect(limiter.activeRetryAfterSeconds, 60);
   });
 
-  for (final on in [false, true]) {
-    test(
-        on
-            ? 'keep_cooldown_after_upload on: upload success preserves a receipt poll cooldown installed while sending'
-            : 'keep_cooldown_after_upload off (baseline): upload success clears a non-edge cooldown installed while sending',
-        () async {
-      ReliabilityExperiments.overrideForTesting(on ? {'keep_cooldown_after_upload'} : {});
-      addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+  for (final reason in [RateLimitReason.backendBusy, RateLimitReason.edgeThrottle]) {
+    test('upload success keeps a ${reason.name} cooldown installed while sending', () async {
       final gate = SyncUploadGate(
         limiter: limiter,
         fairUseStatusLoader: () async => null,
@@ -114,42 +108,78 @@ void main() {
             audioEndSeconds,
             claimLiveCapture = false,
             geolocation}) async {
-          limiter.markLimited(retryAfterSeconds: 60, reason: RateLimitReason.backendBusy);
+          limiter.markLimited(retryAfterSeconds: 60, reason: reason);
           return UploadFilesResult.queued('accepted');
         },
       );
       expect((await gate.upload([])).jobId, 'accepted');
-      expect(limiter.isLimited, on);
-      expect(limiter.reason, on ? RateLimitReason.backendBusy : isNull);
-      limiter.clear();
-    });
-
-    test(
-        'keep_cooldown_after_upload ${on ? 'on' : 'off (baseline)'}: an edge throttle installed while sending survives',
-        () async {
-      ReliabilityExperiments.overrideForTesting(on ? {'keep_cooldown_after_upload'} : {});
-      addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
-      final gate = SyncUploadGate(
-        limiter: limiter,
-        fairUseStatusLoader: () async => null,
-        uploader: (files,
-            {onUploadProgress,
-            conversationId,
-            captureEvidence,
-            recordingSessionId,
-            audioStartSeconds,
-            audioEndSeconds,
-            claimLiveCapture = false,
-            geolocation}) async {
-          limiter.markLimited(retryAfterSeconds: 60, reason: RateLimitReason.edgeThrottle);
-          return UploadFilesResult.queued('accepted');
-        },
-      );
-      expect((await gate.upload([])).jobId, 'accepted');
-      expect(limiter.reason, RateLimitReason.edgeThrottle);
+      expect(limiter.isLimited, isTrue);
+      expect(limiter.reason, reason);
       limiter.clear();
     });
   }
+
+  group('a plan refusal', () {
+    setUp(PhoneFirst.debugReset);
+    tearDown(PhoneFirst.debugReset);
+
+    Future<void> refuse() async {
+      final gate = SyncUploadGate(
+        limiter: limiter,
+        fairUseStatusLoader: () async => null,
+        uploader: (files,
+                {onUploadProgress,
+                conversationId,
+                captureEvidence,
+                recordingSessionId,
+                audioStartSeconds,
+                audioEndSeconds,
+                claimLiveCapture = false,
+                geolocation}) async =>
+            throw SyncRateLimitedException(
+                kind: SyncRateLimitKind.planRefused, retryAfterSeconds: 86400, statusCode: 429),
+      );
+      await expectLater(gate.upload([]), throwsA(isA<SyncRateLimitedException>()));
+    }
+
+    test('pauses every upload until the plan or the phone changes', () async {
+      await refuse();
+      expect(limiter.reason, RateLimitReason.planRefused);
+      expect(limiter.activeRetryAfterSeconds, greaterThan(86000));
+      var told = 0;
+      void listener() => told++;
+      limiter.addListener(listener);
+      addTearDown(() => limiter.removeListener(listener));
+      limiter.clearPlanRefusal();
+      expect(limiter.isLimited, isFalse);
+      expect(told, 1, reason: 'the sync provider starts the waiting uploads on this');
+    });
+
+    test('ends when this phone turns out able to keep recordings', () async {
+      await refuse();
+      PhoneFirst.update(active: true, capable: false);
+      expect(limiter.isLimited, isTrue);
+      PhoneFirst.update(active: true, capable: true);
+      expect(limiter.isLimited, isFalse);
+    });
+
+    test('that arrives after the phone became able is a short pause, not a day', () async {
+      PhoneFirst.update(active: true, capable: true);
+      await refuse();
+      expect(limiter.reason, RateLimitReason.edgeThrottle);
+      expect(limiter.activeRetryAfterSeconds, lessThanOrEqualTo(15 * 60));
+    });
+
+    test('clearing it leaves every other pause alone', () {
+      for (final reason in RateLimitReason.values.where((r) => r != RateLimitReason.planRefused)) {
+        limiter.clear();
+        limiter.markLimited(retryAfterSeconds: 60, reason: reason);
+        limiter.clearPlanRefusal();
+        expect(limiter.reason, reason);
+      }
+      limiter.clear();
+    });
+  });
 
   test('stale persisted fair-use cooldown self-heals before upload', () async {
     SharedPreferencesUtil().saveInt('syncRateLimitedUntilMs', DateTime.now().millisecondsSinceEpoch - 1000);

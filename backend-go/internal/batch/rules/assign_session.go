@@ -14,6 +14,9 @@ type SessionSpan struct {
 	Start, End float64
 	Scope      string
 	Incoming   AssignmentRow
+	// Rescued words had one more vendor send long after the recording. They may only join a
+	// card the owner already sees.
+	Rescued bool
 }
 
 // sessionSeam absorbs clock rounding where two chunks touch. It only joins
@@ -38,20 +41,57 @@ func sessionCover(spans []SessionSpan) []assignmentRange {
 	return cover
 }
 
-// sessionReplaces reports whether span owns an existing segment. A chunk always
-// owns its own earlier output. Any other line must share time with the span and
-// lie wholly inside the merged cover: outside it, a line holds words that no
-// result carries. The seam only picks the owner of a line centered on a join.
-func sessionReplaces(segment AssignmentRow, span SessionSpan, cover []assignmentRange, origin float64) bool {
-	source := assignText(segment, "speaker_id_scope")
-	if source == span.Scope {
-		return true
+// sessionLines is the transcript being rebuilt, in order. It indexes each line by scope and
+// time once, because a long recording has thousands of spans and of lines.
+type sessionLines struct {
+	rows     []AssignmentRow // nil once replaced
+	owned    map[string][]int
+	fallback map[string]string
+	other    []sessionLineTime // lines no upload wrote
+	origin   float64
+}
+
+type sessionLineTime struct {
+	at         int
+	start, end float64
+}
+
+func (l *sessionLines) add(rows []AssignmentRow) {
+	for _, row := range rows {
+		at, source := len(l.rows), assignText(row, "speaker_id_scope")
+		if scope, ok := l.fallback[source]; ok {
+			source = scope
+		}
+		l.rows = append(l.rows, row)
+		l.owned[source] = append(l.owned[source], at)
+		if !strings.HasPrefix(source, "final:batch:") {
+			l.other = append(l.other, sessionLineTime{at, assignNumber(row, "start") + l.origin, assignNumber(row, "end") + l.origin})
+		}
 	}
-	start, end := assignNumber(segment, "start")+origin, assignNumber(segment, "end")+origin
-	mid := (start + end) / 2
-	return !strings.HasPrefix(source, "final:batch:") && start < span.End && end > span.Start &&
-		mid >= span.Start-sessionSeam && mid < span.End+sessionSeam &&
-		slices.ContainsFunc(cover, func(c assignmentRange) bool { return start >= c.start && end <= c.end })
+}
+
+// take removes and returns the lines span owns. A chunk always owns its own
+// earlier output. Any other line must share time with the span and lie wholly
+// inside the merged cover: outside it, a line holds words that no result
+// carries. The seam only picks the owner of a line centered on a join.
+func (l *sessionLines) take(span SessionSpan, cover []assignmentRange) []AssignmentRow {
+	owned := l.owned[span.Scope]
+	delete(l.owned, span.Scope)
+	for _, line := range l.other {
+		mid := (line.start + line.end) / 2
+		if line.start < span.End && line.end > span.Start && mid >= span.Start-sessionSeam && mid < span.End+sessionSeam &&
+			slices.ContainsFunc(cover, func(c assignmentRange) bool { return line.start >= c.start && line.end <= c.end }) {
+			owned = append(owned, line.at)
+		}
+	}
+	slices.Sort(owned)
+	var taken []AssignmentRow
+	for _, at := range owned {
+		if l.rows[at] != nil {
+			taken, l.rows[at] = append(taken, l.rows[at]), nil
+		}
+	}
+	return taken
 }
 
 // sessionKeepAnnotated keeps lines that notes, translations or names refer to,
@@ -103,6 +143,16 @@ func sessionSaid(line AssignmentRow, old []AssignmentRow) bool {
 	return overlaps && len(words)-assignSequenceMatches(words, said) <= len(words)/20
 }
 
+// FallbackScope is the scope a chunk's lines carry when its vendor sent no speaker turns.
+// It is empty for a span no chunk wrote.
+func FallbackScope(scope string) string {
+	key, ok := strings.CutPrefix(scope, "final:batch:")
+	if !ok {
+		return ""
+	}
+	return "sync:" + key
+}
+
 // RebuildSession applies the existing record-placement and protected remap
 // rules to the session's completed spans. The current document supplies live
 // text and manual assignments as of the same transaction as the write.
@@ -127,22 +177,25 @@ func RebuildSession(current AssignmentRow, origin time.Time, spans []SessionSpan
 		receipt = AssignmentRow{}
 	}
 	cover := sessionCover(spans)
+	lines := sessionLines{owned: make(map[string][]int), origin: newOrigin}
+	// Without diarization a vendor chunk emits sync:<key>. Index it
+	// under its own span, leaving unrelated legacy sync lines replaceable.
+	lines.fallback = make(map[string]string)
 	for _, span := range spans {
-		var retained, covered []AssignmentRow
-		for _, segment := range segments {
-			if sessionReplaces(segment, span, cover, newOrigin) {
-				covered = append(covered, segment)
-			} else {
-				retained = append(retained, segment)
-			}
+		if scope := FallbackScope(span.Scope); scope != "" {
+			lines.fallback[scope] = span.Scope
 		}
-		replacement := assignPlaceRecord(span.Incoming, segments, false, newOrigin, allocator)
+	}
+	lines.add(segments)
+	for _, span := range spans {
+		covered := lines.take(span, cover)
+		replacement := assignPlaceRecord(span.Incoming, nil, false, newOrigin, allocator)
 		if len(covered) != 0 && assignProtectedRecord(current, covered, receipt) {
 			replacement = sessionKeepAnnotated(span.Incoming, covered, replacement, receipt, allocator)
 		}
-		retained = append(retained, replacement...)
-		segments = retained
+		lines.add(replacement)
 	}
+	segments = slices.DeleteFunc(lines.rows, func(row AssignmentRow) bool { return row == nil })
 	slices.SortStableFunc(segments, assignRecordOrder)
 	if assignTruthy(current["has_transcript_corrections"]) {
 		sessionKeepOrder(stored, segments)
@@ -151,8 +204,9 @@ func RebuildSession(current AssignmentRow, origin time.Time, spans []SessionSpan
 }
 
 // sessionKeepOrder puts new lines after the stored ones. An owner's text
-// correction names its line by position, so a line inserted before it would
-// make readers drop every correction (preserves_correction_anchors in Python).
+// correction names a line without an id of its own by position, so a line
+// inserted before it would make readers drop every correction
+// (preserves_correction_anchors in Python).
 func sessionKeepOrder(stored, segments []AssignmentRow) {
 	position := make(map[string]int, len(stored))
 	for i, line := range stored {
@@ -208,8 +262,33 @@ func PublishSessionV3(fields, stored AssignmentRow, own bool, now time.Time) {
 	for _, field := range []string{"recorded_start", "recorded_end", "arrival_at", "clock"} {
 		fields[field] = span[field]
 	}
-	if assignText(stored, "capture_time_trust") != "untrusted" && now.Sub(assignTime(fields, "started_at")) > historicalAge {
-		fields["processing_tier"], fields["terminal_no_derived_effects"] = "historical", true
-		fields["summary_due_at"], fields["deferred"] = nil, false
+	if assignText(stored, "capture_time_trust") != "untrusted" && HistoricalCapture(assignTime(fields, "started_at"), now) {
+		stampHistorical(fields)
+	}
+}
+
+// HistoricalCapture reports whether trusted speech is past the age Python writes automatic notes for.
+func HistoricalCapture(start, now time.Time) bool { return now.Sub(start) > historicalAge }
+
+func stampHistorical(fields AssignmentRow) {
+	fields["processing_tier"], fields["terminal_no_derived_effects"] = "historical", true
+	fields["summary_due_at"], fields["deferred"] = nil, false
+}
+
+// SettleHistoricalSession mirrors backend/utils/conversations/historical_batch.py stamp_batch for
+// a Home row's first text: the speech names the row, and the owner's open asks for the summary.
+func SettleHistoricalSession(fields, stored AssignmentRow) {
+	stampHistorical(fields)
+	fields["summary_blocked_reason"] = "historical_on_open"
+	fields["summary_title_provenance"], fields["summary_first_pending_at"] = nil, nil
+	if assignAny(stored, "user_title", "user_overview") {
+		return
+	}
+	start := assignTime(fields, "started_at")
+	structured := assignMinimumStructured(assignList(fields["transcript_segments"]), start.Format("3:04 PM"))
+	structured["title_provenance"] = "historical_minimum"
+	fields["structured"] = structured
+	if assignTruthy(stored["is_locked"]) {
+		fields["is_locked"] = true // the Home card built from these fields must stay blank
 	}
 }

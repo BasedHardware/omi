@@ -192,11 +192,11 @@ class TestExtractionSeamFanOut:
         source = PROCESS_CONVERSATION_PATH.read_text(encoding="utf-8")
         # Memory source replacement is synchronous/fail-closed; task and goal
         # projections remain independent postprocess destinations.
-        assert "_extract_memories(uid, conversation, **effect_kwargs)" in source
+        assert "_extract_memories(uid, conversation, **live_kwargs)" in source
         assert "submit_with_context(postprocess_executor, _extract_memories" not in source
-        assert "submit_with_context(postprocess_executor, _save_action_items" in source
+        assert "submit_when_permanent(_save_action_items" in source
         assert "_save_action_items(uid, conversation, people, trigger, automatic_retry=automatic_retry)" in source
-        assert "submit_with_context(postprocess_executor, update_goal_progress" in source
+        assert "submit_when_permanent(update_goal_progress" in source
 
     def test_fan_out_invokes_memory_action_item_and_goal_paths_separately(self):
         """Functional: mocked postprocess submits must hit three different callables."""
@@ -242,6 +242,8 @@ class TestExtractionSeamFanOut:
 
         with (
             patch.object(pc, 'should_skip_omi_paid_postprocessing', return_value=False),
+            patch.object(pc, 'deleted_ids', return_value=set()),
+            patch.object(pc, 'known_deleted', return_value=False),
             patch.object(pc.redis_db, 'get_conversation_meeting_id', return_value=None),
             patch.object(pc, '_get_structured', return_value=(structured, False)),
             patch.object(pc, '_get_conversation_obj', return_value=conversation),
@@ -254,7 +256,9 @@ class TestExtractionSeamFanOut:
             pc.process_conversation("uid-boundary", "en", conversation, trigger=pc.ProcessingTrigger.USER_REPROCESS)
 
         submitted_fns = {fn.__name__ for fn, _ in submitted if callable(fn) and hasattr(fn, "__name__")}
-        extract_memories.assert_called_once_with("uid-boundary", conversation)
+        extract_memories.assert_called_once_with(
+            "uid-boundary", conversation, effect_source=pc.UndeletedConversation("conv-fanout-1")
+        )
         save_action_items.assert_called_once()
         assert save_action_items.call_args.args[0] == "uid-boundary"
         assert save_action_items.call_args.args[1] is conversation

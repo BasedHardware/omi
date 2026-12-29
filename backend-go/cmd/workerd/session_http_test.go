@@ -53,7 +53,9 @@ func TestExternalSessionCustodyFailuresKeepWireDispositions(t *testing.T) {
 		var reasons, invalid []string
 		edge := sessionHTTP{
 			observeInvalid: func(detail string) { invalid = append(invalid, detail) },
-			admitUpload:    func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error { return test.err },
+			admitUpload: func(context.Context, string, sessionprivacy.PrepareCaptures, float64, func() error) error {
+				return test.err
+			},
 			observeCustody: func(reason string) { reasons = append(reasons, reason) },
 		}
 		response := httptest.NewRecorder()
@@ -110,7 +112,7 @@ func TestSessionUnitCarriesAdmissionFunding(t *testing.T) {
 func TestSessionAdmissionStampsFundingFromProofOnly(t *testing.T) {
 	ctx := t.Context()
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
-	edge := sessionHTTP{queue: q, store: store, intake: session.Intake{Queue: q, Store: store}, admitUpload: privacy.Admit, byok: true}
+	edge := sessionHTTP{queue: q, store: store, intake: session.Intake{Queue: q, Store: store}, admitUpload: privacy.AdmitPrepared, byok: true}
 	audio := silentSessionWAV()
 	post := func(uid string, capture float64, funding, body session.Funding) *httptest.ResponseRecorder {
 		t.Helper()
@@ -224,7 +226,7 @@ func openSessionHTTPTestStores(t *testing.T) (*sessionstore.Store, sessionprivac
 func TestSessionAdmissionAppendsToOneHandleAcrossRequests(t *testing.T) {
 	ctx := t.Context()
 	store, privacy, _, q := openSessionHTTPTestStores(t)
-	edge := sessionHTTP{queue: q, store: store, intake: session.Intake{Queue: q, Store: store}, admitUpload: privacy.Admit}
+	edge := sessionHTTP{queue: q, store: store, intake: session.Intake{Queue: q, Store: store}, admitUpload: privacy.AdmitPrepared}
 	const uid = "owner"
 	audio := silentSessionWAV()
 	manifest := []session.IdempotencyKey{
@@ -369,7 +371,7 @@ func TestSessionAdmission422Detail(t *testing.T) {
 	var observations []string
 	edge := sessionHTTP{
 		observeInvalid: func(detail string) { observations = append(observations, detail) },
-		admitUpload: func(_ context.Context, _ string, _ []sessionprivacy.Capture, _ float64, admit func() error) error {
+		admitUpload: func(_ context.Context, _ string, _ sessionprivacy.PrepareCaptures, _ float64, admit func() error) error {
 			return admit()
 		},
 	}

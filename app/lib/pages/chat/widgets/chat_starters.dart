@@ -25,7 +25,9 @@ class ChatGreeting extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    if (!isConnected) return Center(child: Text(l10n.noInternetConnection, textAlign: TextAlign.center));
+    if (!isConnected) {
+      return Center(child: SingleChildScrollView(child: Text(l10n.noInternetConnection, textAlign: TextAlign.center)));
+    }
     final h = hour ?? DateTime.now().hour;
     final greeting = h < 12
         ? l10n.greetingMorning
@@ -129,7 +131,8 @@ class ChatSuggestions extends StatelessWidget {
       builder: (context, constraints) => ChatRise(
         interval: ChatIntro.suggestions,
         fadeOnly: true,
-        child: SingleChildScrollView(
+        child: OmiStripEdgeFade(
+            child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xs),
           child: Row(
@@ -152,7 +155,7 @@ class ChatSuggestions extends StatelessWidget {
                 ),
             ],
           ),
-        ),
+        )),
       ),
     );
   }

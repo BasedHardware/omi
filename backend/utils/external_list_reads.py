@@ -16,16 +16,18 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import Request, Response
 from fastapi.routing import APIRoute
 from pydantic import ValidationError
+from starlette.exceptions import HTTPException
 
 from database import redis_db, action_item_versions
-from database.conversation_markers import ConversationMarkersUnavailable, has_markers
+from database.conversation_markers import ConversationMarkersUnavailable, MarkerReadUnavailable, has_markers
 from utils import external_polling_cache as polling_cache
 from utils.encryption import derive_key
 from utils.executors import db_executor, submit_with_context
 from utils.mcp_server.cursors import decode_cursor
 from utils.mcp_server.errors import ToolExecutionError
+from utils.observability.conversation_list_failures import record_developer_list_failure
 from utils.observability.external_lists import EXTERNAL_LIST_CACHE_TOTAL, observe_action_items_rows
-from utils.other.list_budget import ListReadBudget, list_read_budget_for_request
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, list_read_budget_for_request
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -82,6 +84,8 @@ class _Entry:
     ttl: int = TTL_SECONDS
     version: str | None = None
     flight: Future | None = None
+    # What the response leaves out but a reuse must check again. Never sent to the caller.
+    sources: dict[str, Any] | None = None
 
     def event(self, outcome: str) -> None:
         EXTERNAL_LIST_CACHE_TOTAL.labels(route=self.route, outcome=outcome).inc()
@@ -118,6 +122,7 @@ class _Entry:
                 {
                     'expires_at': self.expires_at,
                     'body': body.decode('utf-8'),
+                    'sources': self.sources,
                     'headers': {k: v for k, v in response.headers.items() if k.lower() in _HEADERS},
                 },
                 separators=(',', ':'),
@@ -178,7 +183,7 @@ class _Entry:
             slots.release()
         if result is None:
             return None
-        body, headers, expires_at = result
+        body, headers, expires_at, sources = result
         if (
             time.time() >= expires_at
             or not lever_enabled('OMI_EXTERNAL_LIST_CACHE_ENABLED')
@@ -187,6 +192,7 @@ class _Entry:
         ):
             return None
         request.state.external_list_cache_entry = None
+        request.state.external_list_sources = sources
         self.event('coalesced')
         return Response(
             content=body, media_type='application/json', headers={**headers, **(response.headers if response else {})}
@@ -203,6 +209,7 @@ class _Entry:
                 bytes(response.body),
                 {k: v for k, v in response.headers.items() if k.lower() in _HEADERS},
                 self.expires_at,
+                self.sources,
             )
         with _flight_lock:
             if not self.flight.done():
@@ -265,14 +272,18 @@ def cached_list_response(
         raw = _redis().get(key)
         if raw and len(raw) <= MAX_ENTRY_BYTES:
             payload = json.loads(AESGCM(derive_key(uid)).decrypt(raw[:12], raw[12:], key.encode()))
-            if time.time() < payload['expires_at'] <= time.time() + ttl and (
-                version is None or action_item_versions.version(uid) == version
+            # An entry from before sources were kept is a miss.
+            if (
+                'sources' in payload
+                and time.time() < payload['expires_at'] <= time.time() + ttl
+                and (version is None or action_item_versions.version(uid) == version)
             ):
                 headers = {k: v for k, v in payload['headers'].items() if k.lower() in _HEADERS}
                 if response is not None:
                     headers.update(response.headers)
                 EXTERNAL_LIST_CACHE_TOTAL.labels(route=route, outcome='hit').inc()
                 request.state.external_list_cache_entry = None
+                request.state.external_list_sources = payload['sources']
                 return Response(content=payload['body'].encode(), media_type='application/json', headers=headers)
     except Exception:
         _fail_open('cache_read')
@@ -304,6 +315,20 @@ def _queue_population(entry: _Entry, response: Response) -> None:
     future.add_done_callback(completed)
 
 
+def _list_failure_reason(error: BaseException | None) -> str:
+    # Tool and HTTP wrappers preserve the original cause. A marker lookup may have failed on a budget charge.
+    reason = 'other'
+    for _ in range(8):
+        if error is None:
+            break
+        if isinstance(error, ListReadBudgetExhausted):
+            return 'budget'
+        if isinstance(error, MarkerReadUnavailable):
+            reason = 'marker_read'
+        error = error.__cause__
+    return reason
+
+
 class ExternalListCacheRoute(APIRoute):
     """Capture bytes only after FastAPI has applied response-model validation."""
 
@@ -315,6 +340,12 @@ class ExternalListCacheRoute(APIRoute):
             try:
                 response = await original(request)
                 return response
+            except HTTPException as exc:
+                if exc.status_code == 503:
+                    request.state.list_failure_reason = _list_failure_reason(exc)
+                    if self.path == '/v1/dev/user/conversations' and request.method == 'GET':
+                        record_developer_list_failure(request, exc)
+                raise
             finally:
                 entry = getattr(request.state, 'external_list_cache_entry', None)
                 if entry is not None:
@@ -419,10 +450,11 @@ def cached_external_list(
     return cached
 
 
-def developer_conversation_offset_budget(
-    request: Request | None, response: Response | None, offset: int, context: Any = None
+def developer_conversation_list_budget(
+    request: Request | None, response: Response | None, context: Any = None
 ) -> ListReadBudget | None:
-    if offset <= 0 or not lever_enabled('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED'):
+    """Bound every Developer API conversation-list read, including its first page."""
+    if not lever_enabled('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED'):
         return None
     budget = list_read_budget_for_request(
         request, route='developer-conversations', owner_uid=getattr(context, 'uid', None), context=context

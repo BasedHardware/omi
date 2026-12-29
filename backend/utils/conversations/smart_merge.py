@@ -58,6 +58,7 @@ from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_fi
 from database import conversations as conversations_db
 from database import notifications as notification_db
 from database import smart_merge as smart_merge_db
+from database.conversation_markers import deleted_ids
 from database.firestore_read_metrics import FirestoreReadSite
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable
 from database.sync_bridges import mark_sync_bridge_cleaned
@@ -445,6 +446,10 @@ def _decide(
         _skip(mode, SkipReason.V3_OWNED, uid, conversation_id)
         return None
     survivor_id = str(survivor_meta['id'])
+    if deleted_ids(uid, (survivor_id, conversation_id)):
+        # The user deleted one of them; its row may not say so yet. Before any refresh or model call.
+        _skip(mode, SkipReason.CONVERSATION_NOT_ELIGIBLE, uid, conversation_id)
+        return None
     if refresh_owed(survivor_meta) and mode is SmartMergeMode.MERGE:
         # A refresh a crashed or dead-lettered job still owes: pay it before deciding.
         try:

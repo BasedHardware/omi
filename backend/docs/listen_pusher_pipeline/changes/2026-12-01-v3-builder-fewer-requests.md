@@ -84,7 +84,7 @@ deleted is skipped by the write loop in both paths; with the experiment on it is
 **Declared difference in outcome:** a pass that planned a conversation it does not write (unchanged, or
 carried as deleted) whose tombstone already exists commits its other rows instead of parking the owner on
 `target_deleted`. That state is a delete caught between its tombstone and the release of its claims. A delete
-that has released its claims (`store.release_claims`) is handled identically either way, and a tombstoned
+that has released its claims (`recording_cuts.plan_cut`) is handled identically either way, and a tombstoned
 conversation that would change is refused in both. This touches the deletion guard, so the owner of
 conversation deletion reviews and agrees it before the first account is admitted: that agreement is the
 precondition of the first cohort in the flag's ramp.

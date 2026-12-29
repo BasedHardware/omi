@@ -25,7 +25,7 @@ function task(id: string, completedAt: string | null): ActionItem {
 }
 
 async function renderLoaded(items: ActionItem[]) {
-  vi.mocked(getActionItems).mockResolvedValue({ items, hasMore: false });
+  vi.mocked(getActionItems).mockResolvedValue({ items, status: 'complete' });
   const view = renderHook(() => useActionItems());
   await waitFor(() => expect(view.result.current.loading).toBe(false));
   return view;

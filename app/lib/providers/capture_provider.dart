@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/capture/capture_controller.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
+import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/logger.dart';
 
 class CaptureProvider extends CaptureController {
@@ -19,6 +21,7 @@ class CaptureProvider extends CaptureController {
     super.connectivity,
     super.authBoundary,
     super.now,
+    super.bootClock,
     super.scheduling,
     super.preferences,
     super.bleListeners,
@@ -101,6 +104,26 @@ class CaptureProvider extends CaptureController {
       Logger.debug('Error persisting live segments: $e');
     });
     unawaited(_liveSegmentWrite);
+  }
+}
+
+extension CaptureOwnership on CaptureController {
+  /// Listen can rotate its server recording before the client capture changes.
+  bool capturesLiveWindow(ServerConversation conversation) {
+    if (liveCaptureSource == null) return false;
+    final recording = verifiedLiveServerRecordingId ?? activeRecordingId;
+    return recording != null &&
+        !hasClosedServerRecording(recording) &&
+        conversation.v3?.recordingIds.contains(recording) == true;
+  }
+
+  /// Whether a device's stream has the capture. A start during a phone recording or a call ends without: the
+  /// device waits until that is over.
+  bool get isStreamingDevice {
+    final source = liveCaptureSource;
+    return source != null &&
+        source != ConversationSource.phone.name &&
+        (recordingState == RecordingState.deviceRecord || recordingState == RecordingState.pause);
   }
 }
 

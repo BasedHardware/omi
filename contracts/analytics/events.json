@@ -646,6 +646,33 @@
       "correlation": null
     },
     {
+      "id": "onboardingWaitingRoom",
+      "wire_name": "Onboarding Waiting Room",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "action": {
+          "type": "enum",
+          "wire_name": "action",
+          "values": [
+            "shown",
+            "get_omi",
+            "ordered",
+            "not_ordered",
+            "track_order",
+            "have_omi",
+            "connected"
+          ]
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
       "id": "devicePairingBlocked",
       "wire_name": "Device Pairing Blocked",
       "status": "active",
@@ -775,7 +802,8 @@
           "wire_name": "failure_reason",
           "values": [
             "bluetooth_permission_denied",
-            "nearby_devices_denied"
+            "nearby_devices_denied",
+            "location_permission_missing"
           ]
         },
         "platform": {
@@ -4282,7 +4310,17 @@
             "held_recording_detail",
             "free_minutes_warning",
             "held_audio",
-            "home_next_launch"
+            "home_next_launch",
+            "speaker_naming",
+            "phone_calls",
+            "summary_template",
+            "regenerate_summary",
+            "export",
+            "chat_attachment",
+            "task_integration",
+            "calendar",
+            "daily_recap",
+            "transcript_tab"
           ]
         },
         "currentPlan": {
@@ -4297,6 +4335,16 @@
             "architect",
             "unknown"
           ]
+        },
+        "hasOmi": {
+          "type": "bool",
+          "wire_name": "has_omi",
+          "optional": true
+        },
+        "omiRecording": {
+          "type": "bool",
+          "wire_name": "omi_recording",
+          "optional": true
         }
       },
       "consumers": [
@@ -4390,7 +4438,17 @@
             "held_recording",
             "held_recording_detail",
             "free_minutes_warning",
-            "held_audio"
+            "held_audio",
+            "speaker_naming",
+            "phone_calls",
+            "summary_template",
+            "regenerate_summary",
+            "export",
+            "chat_attachment",
+            "task_integration",
+            "calendar",
+            "daily_recap",
+            "transcript_tab"
           ]
         }
       },
@@ -4468,7 +4526,17 @@
             "free_minutes_warning",
             "settings",
             "mobile_chat",
-            "on_device_overflow"
+            "on_device_overflow",
+            "speaker_naming",
+            "phone_calls",
+            "summary_template",
+            "regenerate_summary",
+            "export",
+            "chat_attachment",
+            "task_integration",
+            "calendar",
+            "daily_recap",
+            "transcript_tab"
           ]
         },
         "provider": {
@@ -5231,7 +5299,17 @@
             "held_recording_detail",
             "free_minutes_warning",
             "held_audio",
-            "home_next_launch"
+            "home_next_launch",
+            "speaker_naming",
+            "phone_calls",
+            "summary_template",
+            "regenerate_summary",
+            "export",
+            "chat_attachment",
+            "task_integration",
+            "calendar",
+            "daily_recap",
+            "transcript_tab"
           ]
         }
       },
@@ -5372,7 +5450,10 @@
             "buy_yearly",
             "buy_monthly",
             "restore",
-            "close"
+            "close",
+            "account_opened",
+            "account_sign_out",
+            "account_delete"
           ]
         },
         "outcome": {
@@ -5606,6 +5687,117 @@
       },
       "consumers": [
         "mobile-held-wal-backlog"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "walLocalFailuresDaily",
+      "wire_name": "WAL Local Failures Daily",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "unsupportedAudioCount": {
+          "type": "int",
+          "wire_name": "unsupported_audio_count"
+        },
+        "retryExhaustedCount": {
+          "type": "int",
+          "wire_name": "retry_exhausted_count"
+        },
+        "audioMinutes": {
+          "type": "int",
+          "wire_name": "audio_minutes"
+        },
+        "oldestAgeDays": {
+          "type": "int",
+          "wire_name": "oldest_age_days",
+          "optional": true
+        },
+        "age0To7Count": {
+          "type": "int",
+          "wire_name": "age_0_7_count"
+        },
+        "age8To30Count": {
+          "type": "int",
+          "wire_name": "age_8_30_count"
+        },
+        "age31To45Count": {
+          "type": "int",
+          "wire_name": "age_31_45_count"
+        },
+        "age46To60Count": {
+          "type": "int",
+          "wire_name": "age_46_60_count"
+        },
+        "ageOver60Count": {
+          "type": "int",
+          "wire_name": "age_over_60_count"
+        }
+      },
+      "consumers": [
+        "wal-local-failures"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "walRefusalRecoveryDaily",
+      "wire_name": "WAL Refusal Recovery Daily",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "recoveredCount": {
+          "type": "int",
+          "wire_name": "recovered_count"
+        },
+        "recordingWaitCount": {
+          "type": "int",
+          "wire_name": "recording_wait_count"
+        },
+        "waitUnder10mCount": {
+          "type": "int",
+          "wire_name": "wait_under_10m_count"
+        },
+        "wait10To60mCount": {
+          "type": "int",
+          "wire_name": "wait_10_60m_count"
+        },
+        "wait1To6hCount": {
+          "type": "int",
+          "wire_name": "wait_1_6h_count"
+        },
+        "wait6To24hCount": {
+          "type": "int",
+          "wire_name": "wait_6_24h_count"
+        },
+        "wait1To3dCount": {
+          "type": "int",
+          "wire_name": "wait_1_3d_count"
+        },
+        "waitOver3dCount": {
+          "type": "int",
+          "wire_name": "wait_over_3d_count"
+        },
+        "longestWaitMinutes": {
+          "type": "int",
+          "wire_name": "longest_wait_minutes",
+          "optional": true
+        },
+        "stillWaitingCount": {
+          "type": "int",
+          "wire_name": "still_waiting_count"
+        },
+        "oldestWaitingHours": {
+          "type": "int",
+          "wire_name": "oldest_waiting_hours",
+          "optional": true
+        }
+      },
+      "consumers": [
+        "wal-refusal-recovery"
       ],
       "correlation": null
     },
@@ -6240,6 +6432,40 @@
       "correlation": null
     },
     {
+      "id": "mobileCv1ChargingHealthDaily",
+      "wire_name": "Mobile CV1 Charging Health Daily",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "chargingSocDropCount": {
+          "type": "int",
+          "wire_name": "charging_soc_drop_count"
+        },
+        "rapidSocDropCount": {
+          "type": "int",
+          "wire_name": "rapid_soc_drop_count"
+        },
+        "stuckLowWhileChargingCount": {
+          "type": "int",
+          "wire_name": "stuck_low_while_charging_count"
+        },
+        "disconnectSoonAfterUndockCount": {
+          "type": "int",
+          "wire_name": "disconnect_soon_after_undock_count"
+        },
+        "legacyWifiCharPresent": {
+          "type": "bool",
+          "wire_name": "legacy_wifi_char_present"
+        }
+      },
+      "consumers": [
+        "cv1-charging-health"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walStopDrain",
       "wire_name": "WAL Stop Drain",
       "status": "active",
@@ -6568,6 +6794,11 @@
         "unknownOwner": {
           "type": "int",
           "wire_name": "unknown_owner"
+        },
+        "sqliteRows": {
+          "type": "int",
+          "wire_name": "sqlite_rows",
+          "optional": true
         }
       },
       "consumers": [
@@ -7278,6 +7509,30 @@
       "correlation": null
     },
     {
+      "id": "accountCheckErrorShown",
+      "wire_name": "Account Check Error Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "network",
+            "session",
+            "server",
+            "other"
+          ]
+        }
+      },
+      "consumers": [
+        "account-check-error"
+      ],
+      "correlation": null
+    },
+    {
       "id": "batteryReadingHidden",
       "wire_name": "Battery Reading Hidden",
       "status": "active",
@@ -7896,6 +8151,71 @@
       "correlation": null
     },
     {
+      "id": "onboardingAboutYouAnswered",
+      "wire_name": "Onboarding About You Answered",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "work": {
+          "type": "enum",
+          "wire_name": "work",
+          "values": [
+            "founder",
+            "sales",
+            "manager",
+            "engineer",
+            "student",
+            "other",
+            "unanswered"
+          ]
+        },
+        "meetings": {
+          "type": "bool",
+          "wire_name": "meetings"
+        },
+        "memory": {
+          "type": "bool",
+          "wire_name": "memory"
+        },
+        "tasks": {
+          "type": "bool",
+          "wire_name": "tasks"
+        },
+        "studying": {
+          "type": "bool",
+          "wire_name": "studying"
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onboardingOrderShown",
+      "wire_name": "Onboarding Order Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "order": {
+          "type": "enum",
+          "wire_name": "order",
+          "values": [
+            "connect_first",
+            "previous"
+          ]
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
       "id": "homeAgentCardShown",
       "wire_name": "Home Agent Card Shown",
       "status": "active",
@@ -8473,6 +8793,196 @@
       },
       "consumers": [
         "locked-uplink-park"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onDeviceCapabilityObserved",
+      "wire_name": "On Device Capability Observed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "capable": {
+          "type": "bool",
+          "wire_name": "capable"
+        },
+        "monthlyCloudMinutes": {
+          "type": "bool",
+          "wire_name": "monthly_cloud_minutes"
+        },
+        "engine": {
+          "type": "enum",
+          "wire_name": "engine",
+          "values": [
+            "speech_analyzer",
+            "sfspeech",
+            "parakeet_v2",
+            "parakeet_tdt_v3",
+            "sense_voice",
+            "whisper_small",
+            "whisper_base",
+            "none",
+            "other"
+          ]
+        },
+        "blockedReason": {
+          "type": "enum",
+          "wire_name": "blocked_reason",
+          "values": [
+            "none",
+            "runner_off",
+            "phone_first_off",
+            "android_17",
+            "not_arm64",
+            "os_unknown",
+            "detection_failed",
+            "engine_unavailable"
+          ]
+        },
+        "modelState": {
+          "type": "enum",
+          "wire_name": "model_state",
+          "values": [
+            "unsupported",
+            "not_downloaded",
+            "waiting_for_wifi",
+            "downloading",
+            "installed",
+            "failed"
+          ]
+        },
+        "speechPermission": {
+          "type": "enum",
+          "wire_name": "speech_permission",
+          "values": [
+            "granted",
+            "not_asked",
+            "denied",
+            "unknown"
+          ]
+        },
+        "osVersion": {
+          "type": "int",
+          "wire_name": "os_version",
+          "optional": true
+        }
+      },
+      "consumers": [
+        "on-device-capability"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pausedOmiReminderEnrolled",
+      "wire_name": "Paused Omi Reminder Enrolled",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "test"
+          ]
+        },
+        "hoursPaused": {
+          "type": "int",
+          "wire_name": "hours_paused"
+        },
+        "notificationsAllowed": {
+          "type": "bool",
+          "wire_name": "notifications_allowed"
+        }
+      },
+      "consumers": [
+        "paused-pendant-reminder"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pausedOmiReminderNotified",
+      "wire_name": "Paused Omi Reminder Notified",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "paused-pendant-reminder"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pausedOmiReminderTapped",
+      "wire_name": "Paused Omi Reminder Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "paused-pendant-reminder"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pausedOmiReminderResumed",
+      "wire_name": "Paused Omi Reminder Resumed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "test"
+          ]
+        },
+        "notified": {
+          "type": "bool",
+          "wire_name": "notified"
+        },
+        "onHome": {
+          "type": "bool",
+          "wire_name": "on_home"
+        }
+      },
+      "consumers": [
+        "paused-pendant-reminder"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pausedOmiReminderRecorded",
+      "wire_name": "Paused Omi Reminder Recorded",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "test"
+          ]
+        },
+        "hoursSinceEnrolled": {
+          "type": "int",
+          "wire_name": "hours_since_enrolled"
+        }
+      },
+      "consumers": [
+        "paused-pendant-reminder"
       ],
       "correlation": null
     }

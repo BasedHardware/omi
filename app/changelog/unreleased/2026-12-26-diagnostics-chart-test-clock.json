@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Only a widget test changes: it takes its time from the same clock as the page it checks."
+}

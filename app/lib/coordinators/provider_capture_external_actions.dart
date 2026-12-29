@@ -19,6 +19,7 @@ import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
+import 'package:omi/services/capture/optimistic_processing.dart';
 
 class ProviderCaptureExternalActions implements CaptureExternalActions {
   ProviderCaptureExternalActions({
@@ -90,6 +91,8 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
 
   @override
   void addProcessingConversation(ServerConversation conversation) {
+    // Every End shows this phone's placeholder first, also the one the setup sends before Home exists.
+    if (conversation.id == OptimisticProcessingPlaceholder.id) conversationsV3?.noteEnd();
     conversationProvider.addProcessingConversation(conversation);
   }
 

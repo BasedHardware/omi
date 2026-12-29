@@ -572,10 +572,10 @@ ACCOUNT_PURGE_STALE_WRITE_AFTER = timedelta(hours=24)
 _ACCOUNT_PURGE_STALE_WRITE_KINDS = frozenset({'upsert', 'update'})
 
 
-def uncertain_mutations_allow_account_purge(
+def outstanding_mutations_allow_account_purge(
     key: PartitionKey, revision: int, *, firestore_client: Any | None = None
 ) -> bool:
-    """Whether no uncertain operation at ``revision`` can still add owner data.
+    """Whether no pending or uncertain operation at ``revision`` can still add owner data.
 
     Account-purge verification only, and nothing is settled here: the purge
     still deletes both copies and proves them empty. It only stops waiting for
@@ -584,7 +584,7 @@ def uncertain_mutations_allow_account_purge(
     """
     client = _client(firestore_client)
     deletion_ref = client.collection('account_deletions').document(key.uid)
-    return _uncertain_mutations_allow_account_purge(
+    return _outstanding_mutations_allow_account_purge(
         client.transaction(), _document(client, key), key, revision, deletion_ref
     )
 
@@ -594,20 +594,28 @@ def _is_aware_datetime(value: Any) -> TypeGuard[datetime]:
 
 
 @_transactional
-def _uncertain_mutations_allow_account_purge(
+def _outstanding_mutations_allow_account_purge(
     transaction: Any, ref: Any, key: PartitionKey, revision: int, deletion_ref: Any
 ) -> bool:
     row = _read(ref, key, transaction)
     expected = row['uncertain_count']
-    if row['revision'] != revision or row['pending'] or row['mode'] == 'copying':
+    if row['revision'] != revision or row['mode'] == 'copying':
         return False
     refs = _uncertain_operation_refs(ref, transaction, expected + 1)
     if len(refs) != expected:
         return False
     allow = True
     writes: list[Any] = []
-    for op in refs:
-        snapshot = op.get(transaction=transaction)
+    snapshots = [op.get(transaction=transaction) for op in refs]
+    # Bind each pending ticket to its original admission. Missing or inconsistent
+    # journal evidence cannot qualify for the purge exception.
+    for token, entry in row['pending'].items():
+        snapshot = ref.collection('operations').document(token).get(transaction=transaction)
+        admission = snapshot.to_dict() or {}
+        if admission.get('status') != 'pending' or any(admission.get(k) != v for k, v in entry.items()):
+            return False
+        snapshots.append(snapshot)
+    for snapshot in snapshots:
         kind = (snapshot.to_dict() or {}).get('operation_kind')
         if kind == 'delete':
             continue
