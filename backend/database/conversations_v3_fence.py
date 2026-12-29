@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 from database.conversation_queue_flow import stage_conversation_flow
 from typing import Any
 
-from database import finalization_tasks
 from utils.conversations.v3 import policy, quiet_late
 from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD, OPEN_LOOP_EXTRACTIONS_FIELD
 
@@ -69,6 +68,8 @@ def stage_quiet_notes(row, write, sources):
     write.update(first_notes_patch(row, sources))
     if not write.get(quiet_late.QUIET_FIELD, row.get(quiet_late.QUIET_FIELD)):
         return False
+    from database import finalization_tasks  # Not above: the readers that import this module need no storage client.
+
     write.pop(finalization_tasks.PENDING_JOB, None)
     write.pop(finalization_tasks.CAPTURE_OWNER, None)
     if OPEN_LOOP_EXTRACTIONS_FIELD in write:
