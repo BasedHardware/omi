@@ -13006,5 +13006,8 @@
     "syncInvalidFile": "Omi לא הצליח להעלות קובץ בפורמט הזה. פנה לתמיכה לקבלת עזרה.",
     "transcriptReadUnavailable": "אנחנו לא מצליחים לטעון את התמלול הזה כרגע.",
     "connectDotStepPaste": "הדבק את ההודעה שהועתקה ב-Dot שלך",
-    "connectDotSetUp": "הגדר ב-Dot"
+    "connectDotSetUp": "הגדר ב-Dot",
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "homeLastUpdated": "Last updated {time}"
 }

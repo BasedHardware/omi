@@ -1,0 +1,34 @@
+{
+  "strings": [
+    {
+      "key": "homeOfflineUpdated",
+      "en": "Offline · Updated {time}",
+      "description": "Tiny neutral status line under the Home title when cached conversations are shown while the phone has no internet connection. {time} is a localized timestamp such as 'Yesterday at 10:28 PM' or '10:28 AM'.",
+      "placeholders": {
+        "time": {
+          "type": "String"
+        }
+      }
+    },
+    {
+      "key": "homeCouldNotRefreshUpdated",
+      "en": "Couldn't refresh · Updated {time}",
+      "description": "Tiny neutral status line under the Home title when refreshing conversations failed while the phone appears online and cached conversations remain visible. {time} is a localized timestamp such as 'Yesterday at 10:28 PM' or '10:28 AM'.",
+      "placeholders": {
+        "time": {
+          "type": "String"
+        }
+      }
+    },
+    {
+      "key": "homeLastUpdated",
+      "en": "Last updated {time}",
+      "description": "Tiny neutral status line under the Home title when cached conversations are older than two hours and have not yet refreshed. {time} is a localized timestamp such as 'Yesterday at 10:28 PM' or '10:28 AM'.",
+      "placeholders": {
+        "time": {
+          "type": "String"
+        }
+      }
+    }
+  ]
+}

@@ -5532,5 +5532,8 @@
     "syncInvalidFile": "Omi kon een bestand in dit formaat niet uploaden. Neem voor hulp contact op met de ondersteuning.",
     "transcriptReadUnavailable": "We kunnen deze transcriptie nu niet laden.",
     "connectDotStepPaste": "Plak het gekopieerde bericht in je Dot",
-    "connectDotSetUp": "Instellen in Dot"
+    "connectDotSetUp": "Instellen in Dot",
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "homeLastUpdated": "Last updated {time}"
 }

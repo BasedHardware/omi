@@ -5532,5 +5532,8 @@
     "syncInvalidFile": "Omi ei voinut ladata tiedostoa tällaisessa muodossa. Ota yhteyttä tukeen.",
     "transcriptReadUnavailable": "Tätä litterointia ei voi ladata juuri nyt.",
     "connectDotStepPaste": "Liitä kopioitu viesti Dotiisi",
-    "connectDotSetUp": "Määritä Dotissa"
+    "connectDotSetUp": "Määritä Dotissa",
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "homeLastUpdated": "Last updated {time}"
 }

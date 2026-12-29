@@ -5625,5 +5625,8 @@
     "syncInvalidFile": "Omi nem tudott ilyen formátumú fájlt feltölteni. Segítségért fordulj a támogatáshoz.",
     "transcriptReadUnavailable": "Az átiratot most nem tudjuk betölteni.",
     "connectDotStepPaste": "Illeszd be a másolt üzenetet a Dotodba",
-    "connectDotSetUp": "Beállítás a Dotban"
+    "connectDotSetUp": "Beállítás a Dotban",
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "homeLastUpdated": "Last updated {time}"
 }

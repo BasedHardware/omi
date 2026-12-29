@@ -5532,5 +5532,8 @@
     "syncInvalidFile": "Omi nevarēja augšupielādēt failu šādā formātā. Palīdzības gadījumā sazinieties ar atbalstu.",
     "transcriptReadUnavailable": "Pašlaik nevar ielādēt šo transkripciju.",
     "connectDotStepPaste": "Ielīmējiet nokopēto ziņojumu savā Dot",
-    "connectDotSetUp": "Iestatīt lietotnē Dot"
+    "connectDotSetUp": "Iestatīt lietotnē Dot",
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "homeLastUpdated": "Last updated {time}"
 }

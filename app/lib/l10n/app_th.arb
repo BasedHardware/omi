@@ -5532,5 +5532,8 @@
     "syncInvalidFile": "Omi ไม่สามารถอัปโหลดไฟล์ในรูปแบบนี้ได้ กรุณาติดต่อฝ่ายสนับสนุนเพื่อขอความช่วยเหลือ",
     "transcriptReadUnavailable": "เราไม่สามารถโหลดบทถอดความนี้ได้ในขณะนี้",
     "connectDotStepPaste": "วางข้อความที่คัดลอกแล้วลงใน Dot ของคุณ",
-    "connectDotSetUp": "ตั้งค่าใน Dot"
+    "connectDotSetUp": "ตั้งค่าใน Dot",
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "homeLastUpdated": "Last updated {time}"
 }

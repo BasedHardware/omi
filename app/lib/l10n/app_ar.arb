@@ -5532,5 +5532,8 @@
     "syncInvalidFile": "لم يتمكن Omi من رفع ملف بهذه الصيغة. تواصل مع الدعم للحصول على مساعدة.",
     "transcriptReadUnavailable": "لا يمكننا تحميل هذا النص المكتوب حاليًا.",
     "connectDotStepPaste": "الصق الرسالة المنسوخة في Dot الخاص بك.",
-    "connectDotSetUp": "الإعداد في Dot"
+    "connectDotSetUp": "الإعداد في Dot",
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "homeLastUpdated": "Last updated {time}"
 }

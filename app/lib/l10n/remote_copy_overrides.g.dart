@@ -4995,6 +4995,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'heresWhatWeDiscussed': ['link'],
     'hints': ['text'],
     'homeBackgroundLine': ['items'],
+    'homeCouldNotRefreshUpdated': ['time'],
+    'homeLastUpdated': ['time'],
+    'homeOfflineUpdated': ['time'],
     'homeRowCouldNotFinish': ['title'],
     'importErrorGeneric': ['error'],
     'importErrorOpeningFilePicker': ['message'],
@@ -13842,8 +13845,17 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.format('homeBackgroundLine', localeName, [items]) ?? super.homeBackgroundLine(items);
 
   @override
+  String homeCouldNotRefreshUpdated(String time) =>
+      RemoteCopy.active?.format('homeCouldNotRefreshUpdated', localeName, [time]) ??
+      super.homeCouldNotRefreshUpdated(time);
+
+  @override
   String get homeFinishingOpensWhenReady =>
       RemoteCopy.active?.text('homeFinishingOpensWhenReady', localeName) ?? super.homeFinishingOpensWhenReady;
+
+  @override
+  String homeLastUpdated(String time) =>
+      RemoteCopy.active?.format('homeLastUpdated', localeName, [time]) ?? super.homeLastUpdated(time);
 
   @override
   String get homeListeningHintMessage =>
@@ -13862,6 +13874,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get homeNoiseFoldShow => RemoteCopy.active?.text('homeNoiseFoldShow', localeName) ?? super.homeNoiseFoldShow;
+
+  @override
+  String homeOfflineUpdated(String time) =>
+      RemoteCopy.active?.format('homeOfflineUpdated', localeName, [time]) ?? super.homeOfflineUpdated(time);
 
   @override
   String get homeOlderNotesSubtitle =>

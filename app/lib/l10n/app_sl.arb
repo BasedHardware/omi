@@ -13006,5 +13006,8 @@
     "syncInvalidFile": "Omi ni uspelo naložiti datoteke v tem formatu. Za pomoč kontaktirajte podporo.",
     "transcriptReadUnavailable": "Trenutno ne moremo naložiti tega prepisa.",
     "connectDotStepPaste": "Prilepite kopirano sporočilo v svoj Dot",
-    "connectDotSetUp": "Nastavi v aplikaciji Dot"
+    "connectDotSetUp": "Nastavi v aplikaciji Dot",
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "homeLastUpdated": "Last updated {time}"
 }

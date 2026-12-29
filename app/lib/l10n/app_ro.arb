@@ -5532,5 +5532,8 @@
     "syncInvalidFile": "Omi nu a putut încărca un fișier în acest format. Contactează echipa de suport pentru ajutor.",
     "transcriptReadUnavailable": "Nu putem încărca această transcriere momentan.",
     "connectDotStepPaste": "Lipește mesajul copiat în Dot-ul tău",
-    "connectDotSetUp": "Configurează în Dot"
+    "connectDotSetUp": "Configurează în Dot",
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "homeLastUpdated": "Last updated {time}"
 }

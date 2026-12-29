@@ -5532,5 +5532,8 @@
     "syncInvalidFile": "Το Omi δεν μπόρεσε να ανεβάσει αρχείο σε αυτή τη μορφή. Επικοινωνήστε με την υποστήριξη για βοήθεια.",
     "transcriptReadUnavailable": "Δεν μπορούμε να φορτώσουμε αυτή την απομαγνητοφώνηση προς το παρόν.",
     "connectDotStepPaste": "Επικολλήστε το αντιγραμμένο μήνυμα στο Dot σας.",
-    "connectDotSetUp": "Ρύθμιση στο Dot"
+    "connectDotSetUp": "Ρύθμιση στο Dot",
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "homeLastUpdated": "Last updated {time}"
 }

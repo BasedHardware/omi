@@ -5567,5 +5567,8 @@
     "syncInvalidFile": "Omi не удалось загрузить файл в этом формате. Обратитесь в службу поддержки за помощью.",
     "transcriptReadUnavailable": "Не удалось загрузить эту расшифровку.",
     "connectDotStepPaste": "Вставьте скопированное сообщение в свой Dot",
-    "connectDotSetUp": "Настроить в Dot"
+    "connectDotSetUp": "Настроить в Dot",
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "homeLastUpdated": "Last updated {time}"
 }

@@ -18608,4 +18608,19 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Konfigurera i Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Updated $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Couldn\'t refresh · Updated $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Last updated $time';
+  }
 }

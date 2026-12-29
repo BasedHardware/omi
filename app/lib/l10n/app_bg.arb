@@ -5532,5 +5532,8 @@
     "syncInvalidFile": "Omi не можа да качи файл в този формат. Свържете се с поддръжката за помощ.",
     "transcriptReadUnavailable": "В момента не можем да заредим този транскрипт.",
     "connectDotStepPaste": "Поставете копираното съобщение във вашия Dot.",
-    "connectDotSetUp": "Настройка в Dot"
+    "connectDotSetUp": "Настройка в Dot",
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "homeLastUpdated": "Last updated {time}"
 }

@@ -18255,4 +18255,19 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get connectDotSetUp => '在 Dot 中设置';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Updated $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Couldn\'t refresh · Updated $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Last updated $time';
+  }
 }

@@ -5532,5 +5532,8 @@
     "syncInvalidFile": "Omiではこの形式のファイルをアップロードできませんでした。サポートにお問い合わせください。",
     "transcriptReadUnavailable": "ただいまこの文字起こしを読み込めません。",
     "connectDotStepPaste": "コピーしたメッセージをDotに貼り付けます",
-    "connectDotSetUp": "Dotでセットアップ"
+    "connectDotSetUp": "Dotでセットアップ",
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "homeLastUpdated": "Last updated {time}"
 }

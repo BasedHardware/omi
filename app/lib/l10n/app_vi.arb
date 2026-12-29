@@ -5532,5 +5532,8 @@
     "syncInvalidFile": "Omi không thể tải lên tệp ở định dạng này. Hãy liên hệ bộ phận hỗ trợ để được trợ giúp.",
     "transcriptReadUnavailable": "Hiện tại chúng tôi không thể tải bản chép lời này.",
     "connectDotStepPaste": "Dán tin nhắn đã sao chép vào Dot của bạn",
-    "connectDotSetUp": "Thiết lập trên Dot"
+    "connectDotSetUp": "Thiết lập trên Dot",
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "homeLastUpdated": "Last updated {time}"
 }

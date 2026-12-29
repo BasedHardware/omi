@@ -13006,5 +13006,8 @@
     "syncInvalidFile": "Omi nije mogao učitati datoteku u ovom formatu. Za pomoć kontaktiraj podršku.",
     "transcriptReadUnavailable": "Trenutačno ne možemo učitati ovu transkripciju.",
     "connectDotStepPaste": "Zalijepi kopiranu poruku u svoj Dot",
-    "connectDotSetUp": "Postavi u Dotu"
+    "connectDotSetUp": "Postavi u Dotu",
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "homeLastUpdated": "Last updated {time}"
 }
