@@ -25,7 +25,8 @@ class _AppleWatchPermissionPageState extends State<AppleWatchPermissionPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
+        isStep: true,
         leading: const OmiBackButton(),
         title: Text(context.l10n.appleWatchSetup),
       ),

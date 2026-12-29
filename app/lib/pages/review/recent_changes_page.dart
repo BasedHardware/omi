@@ -239,7 +239,7 @@ class _RecentChangesPageState extends State<RecentChangesPage> {
       );
     }
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.reviewRecentChanges)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.reviewRecentChanges)),
       body: body,
     );
   }

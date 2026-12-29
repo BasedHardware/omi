@@ -676,7 +676,13 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
               bottom: true,
               maintainBottomViewPadding: false,
               child: Container(
-                margin: EdgeInsets.fromLTRB(10, provider.selectedFiles.isNotEmpty ? 0 : 8, 10, 10),
+                // Beside iPhone Duo's strip it is level with the mic in the rail; over a keyboard it keeps its gap.
+                margin: EdgeInsets.fromLTRB(
+                  10,
+                  provider.selectedFiles.isNotEmpty ? 0 : 8,
+                  10,
+                  OmiPanes.besideStrip(context) && MediaQuery.viewInsetsOf(context).bottom == 0 ? 0 : 10,
+                ),
                 padding: const EdgeInsets.fromLTRB(16, 8, 6, 4),
                 decoration: BoxDecoration(
                   color: OmiColors.surface1,

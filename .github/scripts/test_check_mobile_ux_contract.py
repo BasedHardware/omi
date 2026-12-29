@@ -43,6 +43,8 @@ VIOLATIONS: dict[str, str] = {
     "generic-error": "OmiFeedback.error(context, context.l10n.somethingWentWrong);",
     "material-page-route": "Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));",
     "pop-before-await": "onPressed: () async { Navigator.pop(context); await provider.submitApp(); },",
+    # iPhone Duo's side rail (David, 2026-12-28): a plain bar leaves the strip empty.
+    "plain-app-bar": "appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.memories)),",
 }
 
 

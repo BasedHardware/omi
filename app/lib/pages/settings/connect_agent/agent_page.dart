@@ -33,7 +33,7 @@ class AgentPage extends StatelessWidget {
         final connections = agents.connections!;
         final link = connections.linkOf(agent);
         return Scaffold(
-          appBar: AppBar(leading: const OmiBackButton(), title: Text(agent.displayName)),
+          appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(agent.displayName)),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, OmiSpacing.xxl),
             children: [

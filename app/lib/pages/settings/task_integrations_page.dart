@@ -490,7 +490,7 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
     final selectedSettings = _settingsPage(provider.selectedApp);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         title: Text(context.l10n.taskIntegrations),
         actions: [

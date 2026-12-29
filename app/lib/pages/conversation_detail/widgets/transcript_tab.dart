@@ -643,7 +643,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
                 return ListView(
                   padding: EdgeInsets.only(
                     top: ConversationScrollingHeader.insetOf(context),
-                    bottom: detailFloatingBarHeight + detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom),
+                    bottom: detailFloatingBarHeight +
+                        detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom,
+                            besideStrip: OmiPanes.besideStrip(context)),
                   ),
                   children: [empty],
                 );
@@ -736,7 +738,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         // What the page's floating bar and the fade above it cover at the foot of the list. While
         // audio plays the player is two rows tall, and the foot grows with it.
         final expandedExtra = controller?.playerExpanded == true ? kDetailPlayerExpandedExtra : 0.0;
-        final barReach = detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom) +
+        final barReach = detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom,
+                besideStrip: OmiPanes.besideStrip(context)) +
             detailFloatingBarHeight +
             expandedExtra +
             _barFade;

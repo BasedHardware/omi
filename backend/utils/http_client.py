@@ -17,7 +17,7 @@ import logging
 import socket
 import time
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from urllib.parse import urlparse
 
 import httpx
@@ -182,6 +182,7 @@ async def pinned_request(
     *,
     headers: dict | None = None,
     headers_for_attempt: Callable[[], dict] | None = None,
+    before_attempt: Callable[[Exception | None], Awaitable[None]] | None = None,
     **kwargs,
 ) -> httpx.Response:
     """Request a developer-controlled URL (MCP server, chat tool, OAuth endpoint).
@@ -193,6 +194,8 @@ async def pinned_request(
     """
     last_error: Exception | None = None
     for pinned_url, pin in await safe_request_targets_async(url):
+        if before_attempt is not None:
+            await before_attempt(last_error)
         try:
             return await client.request(
                 method,

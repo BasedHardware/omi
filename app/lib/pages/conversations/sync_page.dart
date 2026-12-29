@@ -978,7 +978,7 @@ class _SyncPageState extends State<SyncPage> {
         _failed.update(history?.merge(views.attention, walListedFailed) ?? views.attention, now,
             visible: syncProvider.statusFilter == WalStatusFilter.corrupted);
         return Scaffold(
-          appBar: AppBar(
+          appBar: OmiPageBar(
             leading: const OmiBackButton(),
             title: Text(context.l10n.offlineSync),
             actions: [
@@ -1028,7 +1028,7 @@ class _SyncPageState extends State<SyncPage> {
                     value: _held, child: _recordingList(syncProvider.statusFilter)),
               if (syncProvider.statusFilter != WalStatusFilter.pending && history?.hasMore == true)
                 SyncedHistoryFooterSliver(pager: history!),
-              const SliverToBoxAdapter(child: SizedBox(height: 100)),
+              SliverToBoxAdapter(child: SizedBox(height: OmiPanes.scrollEnd(context, 100))),
             ],
           ),
         );

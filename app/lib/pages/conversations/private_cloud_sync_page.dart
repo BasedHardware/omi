@@ -75,7 +75,7 @@ class _PrivateCloudSyncPageState extends State<PrivateCloudSyncPage> {
     return Consumer<UserProvider>(
       builder: (context, userProvider, child) {
         return Scaffold(
-          appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.storeAudioOnCloud)),
+          appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.storeAudioOnCloud)),
           body: _isRefreshing
               ? const OmiLoadingState()
               : !userProvider.privateCloudSyncKnown
