@@ -41,7 +41,7 @@ from database.go_conversation_purge import GO_SESSION_BINDING
 from database.record_projection_rebuild import go_only as _go_only
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import encryption
-from utils.batch_pipeline import go_session, piece_audio
+from utils.batch_pipeline import go_session, go_session_audio_listing, piece_audio
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
@@ -284,8 +284,13 @@ def _mark_synced(client, uid, session, conversation_id, keys=(), *, dry_run=Fals
 
 
 def _segments(uid, row) -> list[dict]:
+    # Revealing speaker sidecars mutates inline segments. Keep the stored
+    # snapshot intact for the quiet listing's transaction comparison.
+    raw = row.get('transcript_segments')
+    if isinstance(raw, list):
+        raw = [dict(segment) for segment in raw]
     segments = conversations_db.decode_transcript_segments_verified(
-        uid, row.get('transcript_segments'), bool(row.get('transcript_segments_compressed'))
+        uid, raw, bool(row.get('transcript_segments_compressed'))
     )
     derived = derived_piece_ids(segments)
     units = []
@@ -731,16 +736,31 @@ class Save:
     def _publish(self) -> str:
         """``saved``, or ``unlisted`` when the playback list stays unwritten: the audio is stored, and the recording
         plays once its next save lists it. ``handed_back`` when the saver may not list all of its audio."""
-        if self.row.get(GO_SESSION_BINDING) == self.session and self.row.get('private_cloud_sync_enabled') is None:
+        quiet = go_session_audio_listing.old_recording(self.row)
+        if (
+            not quiet
+            and self.row.get(GO_SESSION_BINDING) == self.session
+            and self.row.get('private_cloud_sync_enabled') is None
+        ):
             # Before the wake below rebuilds a v3 card from the row.
             _mark_synced(self.client, self.uid, self.session, self.target)
         # Also when nothing is left to write: an earlier save may have died before it listed its audio.
         chunks_only = saver_chunks_only()
         if chunks_only and not _go_only(self.target, self.row):
             return 'handed_back'
-        outcome = persist_sync_playback(
-            self.uid, self.target, self.row, on_listing=LISTINGS.inc, chunks_only=chunks_only
-        )
+        if quiet:
+            result = go_session_audio_listing.publish(
+                self.client, self.uid, self.target, self.row, LISTINGS.inc, chunks_only
+            )
+            if result in ('applied', 'unchanged', 'no_chunks'):
+                return 'saved'
+            if result not in ('failed', 'held', 'deferred'):
+                return 'unlisted'
+            outcome = 'error'
+        else:
+            outcome = persist_sync_playback(
+                self.uid, self.target, self.row, on_listing=LISTINGS.inc, chunks_only=chunks_only
+            )
         if outcome not in ('error', 'deferred', 'held', 'too_large'):
             return 'saved'
         if chunks_only and outcome != 'too_large':
@@ -754,7 +774,7 @@ def _correct(client, uid, session, origin, target, row, pieces, dry_run) -> tupl
     """Correct the target's own off before anything is stored there, or say why it stays."""
     if target != origin:
         return 'merged', {}
-    if not default_on(CORRECT_ENV):
+    if go_session_audio_listing.old_recording(row) or not default_on(CORRECT_ENV):
         return 'disabled', {}
     keys = {piece['key'] for piece in pieces}
     if _kept_off(uid, session, target, row, keys) == 'other_speech':
