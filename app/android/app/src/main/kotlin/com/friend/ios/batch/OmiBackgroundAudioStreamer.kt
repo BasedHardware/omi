@@ -88,6 +88,9 @@ class OmiBackgroundAudioStreamer internal constructor(
     private var connected = false
     private var activeSettings: NativeBleStreamSettings? = null
     private var batchJournal: AndroidBackgroundBatchJournal? = null
+    // A foreground grant can last 24 hours. A seal, mute or BLE reconnect does
+    // not make that saved recording a new live handoff.
+    private var lastJournalSession: String? = null
     private var sentFrames = 0
     @Volatile
     private var lastFailureAtMs = 0L
@@ -292,12 +295,16 @@ class OmiBackgroundAudioStreamer internal constructor(
             directory = directory,
             ownerUid = settings.uid,
             recordingSessionId = session,
+            postHandoff = lastJournalSession == session,
             codec = settings.config.codec,
             deviceId = settings.config.deviceId,
             startEpochSeconds = nowMs() / 1000,
             nowMs = nowMs,
             availableBytes = { availableBytes(directory) },
-        ).also { batchJournal = it }
+        ).also {
+            batchJournal = it
+            lastJournalSession = session
+        }
     } catch (_: Exception) {
         null
     }

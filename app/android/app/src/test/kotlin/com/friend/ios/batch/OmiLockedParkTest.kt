@@ -41,6 +41,24 @@ class OmiLockedParkTest {
         assertFalse(packet(writer))
     }
 
+    @Test fun onlyHandoffCutUsesLiveIdentityInStampAndDeferredUpload() {
+        val pending = mutableListOf<JSONObject>()
+        val writer = OmiBatchAudioWriter(context) { _, _, args -> pending.add(args) }
+        assertTrue(writer.enterLockedPark(config(folder.root).put("apiBaseUrl", "https://stub.test/")))
+        repeat(3) {
+            assertTrue(packet(writer))
+            writer.stop("rotate")
+        }
+        val files = writer.exitLockedPark()
+        val stamps = files.map { JSONObject(File(it.path + ".park.json").readText()) }
+        assertTrue(stamps.all { it.getString("uid") == "owner" })
+        // Build requests after every cut, as WorkManager may do after a network outage.
+        val ids = stamps.map { it.opt("recordingSessionId") }
+        val queries = pending.map { OmiLockedParkUploader.uploadUrl(it).query }
+        assertEquals(listOf("session", null, null, "recording_session_id=session", null, null), ids + queries)
+        assertTrue(stamps.drop(1).all { it.getBoolean("postHandoff") })
+    }
+
     @Test fun openingFailureReturnsTheOriginalPacketAndRetiresPark() {
         val writer = OmiBatchAudioWriter(context)
         assertTrue(writer.enterLockedPark(config(folder.newFile())))

@@ -94,6 +94,18 @@ void main() {
   Future<ConversationWalSnapshot> cut({String? recording = 'recording-1'}) async =>
       (await sync.finalizeAndSnapshotSession(sessionStartSeconds: getStart(), recordingSessionId: recording))!;
 
+  test('park boundaries split ingress without reassigning the live tail or dropping frames', () async {
+    capture(0, 3);
+    sync.changeParkRecordingSession(null);
+    capture(3, 2);
+    sync.changeParkRecordingSession('recording-2');
+    capture(5, 4);
+    await sync.finalizeCurrentSession();
+    final disk = await WalFileManager.loadIndexedWals();
+    expect(disk.map((wal) => (wal.totalFrames, wal.recordingSessionId)),
+        [(3, 'recording-1'), (2, null), (4, 'recording-2')]);
+  });
+
   test('retrying a failed close keeps its exact audio, including after a second failure', () async {
     capture(0, 3);
     failuresRemaining = 2;

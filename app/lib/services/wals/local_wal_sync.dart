@@ -433,6 +433,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     return recovered ? WalJournalRecovery.recovered : WalJournalRecovery.fresh;
   }
 
+  /// A park boundary leaves BLE subscribed. Detach the existing frames under
+  /// their original identity before the next packet can join the buffer.
+  void changeParkRecordingSession(String? recordingSessionId) {
+    if (_activeRecordingSessionId == recordingSessionId) return;
+    _sealCurrentSession(_sessionGeneration, retainUnconfirmed: true, notifyListeners: false);
+    setActiveRecordingSessionId(recordingSessionId);
+  }
+
   void setActiveRecordingSessionId(String? recordingSessionId) {
     final trimmed = recordingSessionId?.trim();
     final next = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
