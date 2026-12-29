@@ -1,3 +1,6 @@
+// Owns the on-device per-account last-seen snapshot for each remembered Omi device.
+// Records stay local to SharedPreferences (single overwritten entry per device) and are cleared on Forget Device, Sign Out, and account deletion.
+
 import 'dart:convert';
 
 import 'package:omi/backend/preferences.dart';
