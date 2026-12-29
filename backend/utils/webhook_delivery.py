@@ -6,8 +6,10 @@ from prometheus_client import Counter
 
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.executors import db_executor, run_blocking
+from utils.metric_collectors import reuse_or_create
 
-DELIVERY_CHECKS = Counter(
+DELIVERY_CHECKS = reuse_or_create(
+    Counter,
     'omi_webhook_delivery_checks_total',
     'Delivery checks by event type and result, including retries.',
     ['event_type', 'result'],
