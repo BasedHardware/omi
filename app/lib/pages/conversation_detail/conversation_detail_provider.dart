@@ -1435,6 +1435,9 @@ class ConversationDetailProvider extends ChangeNotifier
       return false;
     }
     if (updatedConversation != null || inaccessible) _detailAccessUnavailable = inaccessible;
+    if (updatedConversation == null && inaccessible) {
+      unawaited(conversationProvider?.dropIfDeletedElsewhere(openedId));
+    }
     if (updatedConversation != null) {
       if (updatedConversation.id != openedId) {
         if (!_syncConversationId.hasMatch(openedId)) return false;

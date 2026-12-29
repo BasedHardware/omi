@@ -1366,8 +1366,13 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   static BoxDecoration get _barDecoration => BoxDecoration(
         color: OmiColors.surface1,
         borderRadius: OmiRadius.pillAll,
-        border: Border.all(color: OmiColors.border, width: 1),
+        border: Border.all(color: OmiColors.isFresh ? GlassStyle.rim(false) : OmiColors.border, width: 1),
+        boxShadow: _barShadow,
       );
+
+  /// In the omi.me look the bar is raised like Home's.
+  static List<BoxShadow>? get _barShadow =>
+      OmiColors.isFresh ? [GlassStyle.shadow(56, dark: false, raised: true)] : null;
 
   void _askOmi() {
     HapticFeedback.mediumImpact();
@@ -1406,13 +1411,20 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                   ),
                 ),
               )
-            : Ink(
-                height: 56,
-                decoration: _barDecoration,
-                child: InkWell(
-                  borderRadius: OmiRadius.pillAll,
-                  onTap: _askOmi,
-                  child: Center(child: Text(label, style: OmiType.headline)),
+            : DecoratedBox(
+                // Outside the Ink, which cuts a shadow off at its own box.
+                decoration: BoxDecoration(borderRadius: OmiRadius.pillAll, boxShadow: _barShadow),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Ink(
+                    height: 56,
+                    decoration: _barDecoration.copyWith(boxShadow: const []),
+                    child: InkWell(
+                      borderRadius: OmiRadius.pillAll,
+                      onTap: _askOmi,
+                      child: Center(child: Text(label, style: OmiType.headline)),
+                    ),
+                  ),
                 ),
               ),
       ),

@@ -1316,6 +1316,49 @@ void main() {
     });
   });
 
+  group('a sent code still has no answer when the reader leaves Connect', () {
+    // The second paywall exists only for a run in the `both` arm that left its first one.
+    for (final (name, uid, stored) in [
+      ('the paywall and its downsell', _afterConnectUid, _afterConnect),
+      ('the second paywall', _bothUid, {_placementKey: 'both', _paywallKey: 'closed', _upsellKey: true}),
+    ]) {
+      testWidgets('$name stay away, nothing is counted or used up, and the next launch asks again', (tester) async {
+        final world = await _launch(tester, uid: uid, step: _pairingStep, stored: stored);
+        final kept = await world.keys();
+        world.usage.addPendingCode('OMI-TEST-CODE');
+        await _skipPairing(tester);
+        expect(find.byType(TrialPaywallPage), findsNothing);
+        expect(find.byType(TrialUpsellContent), findsNothing);
+        expect(find.byKey(const ValueKey('code_check')), findsNothing, reason: 'setup goes on');
+        expect(find.byType(FoundOmiWidget), findsOneWidget);
+        expect((await world.keys())..remove(_bypassKey(world.uid)), kept);
+        await _deliver(tester);
+        for (final event in [
+          'Paywall Opened',
+          'Paywall Variant Shown',
+          'Trial Upsell Shown',
+          'Onboarding Second Paywall Shown',
+          'Onboarding Second Paywall Answered',
+        ]) {
+          expect(world.count(event), 0, reason: event);
+        }
+        await _relaunch(tester, world);
+        expect(find.byType(TrialPaywallPage), findsOneWidget);
+      });
+    }
+
+    testWidgets('no downsell follows a paywall that was left while a code has no answer', (tester) async {
+      final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
+      await _skipPairing(tester);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      world.usage.addPendingCode('OMI-TEST-CODE');
+      await _close(tester);
+      expect(find.byType(TrialUpsellContent), findsNothing);
+      expect(SharedPreferencesUtil().getBool(_upsellKey(world.uid)), isFalse);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+    });
+  });
+
   group('hard or soft, start or end', () {
     Map<String Function(String), Object> planned(OnboardingPaywallPlan plan) => {_planKey: plan.encode()};
     final close = find.byKey(const Key('trial_paywall_close'));
@@ -1386,6 +1429,19 @@ void main() {
       expect(find.byType(TrialUpsellContent), findsNothing);
       expect(find.byType(PocketOnboardingFlow), findsOneWidget);
       expect(world.stored(_paywallKey), 'purchased');
+    });
+
+    testWidgets('a held paywall left while a code has no answer lets setup go on, and comes back at the next launch',
+        (tester) async {
+      final world = await _launch(tester, stored: planned(_hardStart));
+      world.usage.addPendingCode('OMI-TEST-CODE');
+      await _close(tester, false);
+      expect(find.byType(TrialPaywallPage), findsNothing);
+      expect(find.byType(TrialUpsellContent), findsNothing);
+      expect(find.byType(PocketOnboardingFlow), findsOneWidget);
+      expect(world.stored(_paywallKey), 'presented');
+      await _relaunch(tester, world);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
     });
 
     testWidgets('a held reader who still gets out without buying is not through: the paywall comes back',

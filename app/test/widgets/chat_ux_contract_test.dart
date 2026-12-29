@@ -96,20 +96,17 @@ void main() {
   });
 
   testWidgets('feedback sheet: localized title and reasons, Submit disabled until a reason is chosen', (tester) async {
-    String? submitted;
-    await tester.pumpWidget(
-      _host(Builder(
-        builder: (context) => TextButton(
-          onPressed: () => showFeedbackBottomSheet(context, onSubmit: (reason, comment) => submitted = reason),
-          child: const Text('open'),
-        ),
-      )),
-    );
-    await tester.tap(find.text('open'));
+    final ratings = <(int, String?)>[];
+    await tester.pumpWidget(_host(MessageActionBar(
+      messageText: 'hi',
+      setMessageNps: (int value, {String? reason}) => ratings.add((value, reason)),
+    )));
+    await tester.tap(find.byTooltip('Not Helpful'));
     await tester.pumpAndSettle();
 
     expect(find.text('What Went Wrong?'), findsOneWidget);
     expect(find.text('Incorrect or made up'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
     final submit = tester.widget<OmiButton>(find.widgetWithText(OmiButton, 'Submit'));
     expect(submit.onPressed, isNull);
     expect(submit.variant, OmiButtonVariant.primary, reason: 'neutral white primary, not off-palette blue');
@@ -118,7 +115,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Submit'));
     await tester.pumpAndSettle();
-    expect(submitted, 'too_verbose');
+    expect(ratings, [(-1, 'too_verbose')]);
   });
 
   testWidgets('thumb labels are the pair Helpful / Not Helpful', (tester) async {

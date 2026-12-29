@@ -121,12 +121,17 @@ ApiResult<T> _decodeSuccess<T>(String body, T Function(String) decode, {bool tru
   }
 }
 
+/// [ApiProblem.detail] of the server's own 404 for a conversation.
+const conversationNotFoundDetail = 'conversation_not_found';
+
 String? _boundedDetail(String body) {
   try {
     final decoded = jsonDecode(body);
     final detail = decoded is Map ? decoded['detail'] : null;
     // Only the workstream router's own 404 can establish that an anchor is unused.
     if (detail == 'Workflow resource not found') return 'workflow_resource_not_found';
+    // A missing route or a proxy answers 404 too. Only this one is about the conversation.
+    if (detail == 'Conversation not found') return conversationNotFoundDetail;
     if (detail is String && RegExp(r'^[a-z0-9_]{1,64}$').hasMatch(detail)) return detail;
   } catch (_) {}
   return null;

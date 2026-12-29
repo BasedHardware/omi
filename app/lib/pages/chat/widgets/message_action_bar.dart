@@ -5,37 +5,26 @@ import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'package:omi/backend/schema/message.dart' show ChatRatingReason;
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/share_sheet.dart';
 
-/// Why a reply was rated down. [key] is the wire value the backend stores.
-enum FeedbackReason {
-  tooVerbose('too_verbose'),
-  incorrectOrHallucination('incorrect_or_hallucination'),
-  notHelpfulOrIrrelevant('not_helpful_or_irrelevant'),
-  didntFollowInstructions('didnt_follow_instructions'),
-  other('other');
-
-  final String key;
-
-  const FeedbackReason(this.key);
-
+extension _ChatRatingLabel on ChatRatingReason {
   String label(AppLocalizations l10n) => switch (this) {
-        FeedbackReason.tooVerbose => l10n.feedbackReasonTooVerbose,
-        FeedbackReason.incorrectOrHallucination => l10n.feedbackReasonIncorrect,
-        FeedbackReason.notHelpfulOrIrrelevant => l10n.feedbackReasonNotHelpful,
-        FeedbackReason.didntFollowInstructions => l10n.feedbackReasonIgnoredInstructions,
-        FeedbackReason.other => l10n.cancelReasonOther,
+        ChatRatingReason.tooVerbose => l10n.feedbackReasonTooVerbose,
+        ChatRatingReason.incorrectOrHallucination => l10n.feedbackReasonIncorrect,
+        ChatRatingReason.notHelpfulOrIrrelevant => l10n.feedbackReasonNotHelpful,
+        ChatRatingReason.didntFollowInstructions => l10n.feedbackReasonIgnoredInstructions,
+        ChatRatingReason.other => l10n.cancelReasonOther,
       };
 }
 
-/// The body of the "What went wrong?" sheet shown for a thumbs-down: a reason (required), an
-/// optional comment and Submit. Present it with [showFeedbackBottomSheet].
+/// Present the required reason picker with [showFeedbackBottomSheet].
 class FeedbackBottomSheet extends StatefulWidget {
-  final Function(String reason, String? comment) onSubmit;
+  final ValueChanged<String> onSubmit;
 
   const FeedbackBottomSheet({super.key, required this.onSubmit});
 
@@ -44,21 +33,13 @@ class FeedbackBottomSheet extends StatefulWidget {
 }
 
 class _FeedbackBottomSheetState extends State<FeedbackBottomSheet> {
-  FeedbackReason? _selectedReason;
-  final TextEditingController _commentController = TextEditingController();
-
-  @override
-  void dispose() {
-    _commentController.dispose();
-    super.dispose();
-  }
+  ChatRatingReason? _selectedReason;
 
   void _submit() {
     final reason = _selectedReason;
     if (reason == null) return;
     OmiHaptics.medium();
-    final comment = _commentController.text.trim();
-    widget.onSubmit(reason.key, comment.isEmpty ? null : comment);
+    widget.onSubmit(reason.key);
     Navigator.pop(context);
   }
 
@@ -76,7 +57,7 @@ class _FeedbackBottomSheetState extends State<FeedbackBottomSheet> {
             spacing: OmiSpacing.xs,
             runSpacing: OmiSpacing.xs,
             children: [
-              for (final reason in FeedbackReason.values)
+              for (final reason in ChatRatingReason.values)
                 ChoiceChip(
                   label: Text(reason.label(l10n)),
                   selected: _selectedReason == reason,
@@ -98,28 +79,6 @@ class _FeedbackBottomSheetState extends State<FeedbackBottomSheet> {
             ],
           ),
           const SizedBox(height: OmiSpacing.lg),
-          Text(l10n.additionalFeedbackOptional, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: OmiSpacing.xxs),
-            decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
-            child: TextField(
-              controller: _commentController,
-              style: OmiType.subhead.copyWith(height: 1.4),
-              decoration: InputDecoration(
-                border: InputBorder.none,
-                contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                hintText: l10n.tellUsMoreWhatWentWrong,
-                hintStyle: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
-              ),
-              maxLines: 3,
-              minLines: 2,
-              maxLength: 500,
-              buildCounter: (context, {required currentLength, required isFocused, maxLength}) => null,
-              textCapitalization: TextCapitalization.sentences,
-            ),
-          ),
-          const SizedBox(height: OmiSpacing.md),
           OmiButton(label: l10n.submit, expand: true, onPressed: _selectedReason == null ? null : _submit),
           const SizedBox(height: OmiSpacing.md),
         ],
@@ -131,7 +90,7 @@ class _FeedbackBottomSheetState extends State<FeedbackBottomSheet> {
 /// Show the thumbs-down feedback sheet.
 Future<void> showFeedbackBottomSheet(
   BuildContext context, {
-  required Function(String reason, String? comment) onSubmit,
+  required ValueChanged<String> onSubmit,
 }) {
   return showOmiSheet(
     context: context,
@@ -180,21 +139,15 @@ class _MessageActionBarState extends State<MessageActionBar> {
     }
   }
 
-  /// Show bottom sheet with thumbs down reason options and comment field
   void _showThumbsDownReasonPicker() {
     showFeedbackBottomSheet(
       context,
-      onSubmit: (reason, comment) async {
+      onSubmit: (reason) async {
         final previous = _selectedNps;
         setState(() {
           _selectedNps = -1;
         });
-        // Combine reason and comment for the API call
-        String feedbackReason = reason;
-        if (comment != null && comment.isNotEmpty) {
-          feedbackReason = '$reason: $comment';
-        }
-        final saved = await widget.setMessageNps?.call(-1, reason: feedbackReason);
+        final saved = await widget.setMessageNps?.call(-1, reason: reason);
         if (saved == false) {
           if (mounted) setState(() => _selectedNps = previous);
           return;

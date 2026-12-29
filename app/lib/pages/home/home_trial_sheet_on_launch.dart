@@ -70,7 +70,8 @@ class _HomeTrialSheetOnLaunchState extends State<HomeTrialSheetOnLaunch> with Wi
     if (usage.subscription == null) {
       await usage.fetchSubscription().timeout(const Duration(seconds: 6), onTimeout: () {});
     }
-    if (!mounted || !_homeVisible || usage.subscription == null || !SharedPreferencesUtil().homeTrialSheetPending) {
+    if (!mounted || !_homeVisible || usage.subscription == null || usage.codePending) return;
+    if (!SharedPreferencesUtil().homeTrialSheetPending) {
       return;
     }
 
@@ -82,6 +83,7 @@ class _HomeTrialSheetOnLaunchState extends State<HomeTrialSheetOnLaunch> with Wi
     // A flag read or SDK placement check can outlive foreground Home. Claim only at the push.
     bool claim() {
       if (!_homeVisible || PromptQueue.instance.blocked() || usage.subscription == null) return false;
+      if (usage.codePending) return false;
       if (_consumed) return eligible(); // Same attempt, falling back to the trial page.
       if (!SharedPreferencesUtil().homeTrialSheetPending) return false;
       _consumed = true;

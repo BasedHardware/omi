@@ -188,6 +188,9 @@ abstract final class OmiColors {
   /// The omi.me look is on: raised pill buttons ([OmiButton]) and the colour wash behind Home.
   static bool get isFresh => identical(active, OmiPalette.fresh);
 
+  /// The outline of a card on the page. The omi.me look has none: its white cards stand on the page alone.
+  static BoxBorder? get cardOutline => isFresh ? null : Border.all(color: border);
+
   static Color get surface0 => active.surface0;
   static Color get surface1 => active.surface1;
   static Color get surface2 => active.surface2;
@@ -270,7 +273,9 @@ abstract final class OmiFresh {
     end: Alignment.bottomCenter,
     colors: [Color(0xFFFFFFFF), Color(0xFFFBFCFC)],
   );
-  static const Color disabledFill = Color(0x0F0E0E0E);
+
+  /// Opaque: a button pinned over a scrolling page must not show the page through it.
+  static const Color disabledFill = Color(0xFFE8EAE9);
   static const Color disabledText = Color(0x700E0E0E);
 
   static List<BoxShadow> get primaryShadow => [

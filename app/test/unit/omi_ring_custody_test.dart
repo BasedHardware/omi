@@ -156,8 +156,19 @@ BtDevice _device(String fw) =>
 /// reply in memory); the delay only yields the event loop, so it was pure wall
 /// time at 50 ms per call.
 Future<void> _settle() async {
-  await Future<void>.delayed(const Duration(milliseconds: 12));
-  await PendantRingCustody.shared.flush();
+  // Several turns: one answer can start the next disk read, and a busy disk needs longer than one turn.
+  for (var turn = 0; turn < 4; turn++) {
+    await Future<void>.delayed(const Duration(milliseconds: 12));
+    await PendantRingCustody.shared.flush();
+  }
+}
+
+/// Settles until [done], for at most ten seconds. The caller still checks what it waited for.
+Future<void> _settleUntil(bool Function() done) async {
+  final waited = Stopwatch()..start();
+  while (!done() && waited.elapsed < const Duration(seconds: 10)) {
+    await _settle();
+  }
 }
 
 bool _hasOp(_ScriptedTransport t, int op) => t.writes.any((w) => w[0] == op);
@@ -549,7 +560,7 @@ void main() {
     await _settle();
 
     final first = conn.performGetBleAudioBytesListener(onAudioBytesReceived: (_) {});
-    await _settle();
+    await _settleUntil(() => _hasOp(t, RingProtocol.cmdCustodyEnable));
     final second = conn.performGetBleAudioBytesListener(onAudioBytesReceived: (_) {});
     await _settle();
 

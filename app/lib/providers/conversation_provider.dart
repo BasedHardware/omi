@@ -8,6 +8,7 @@ import 'package:omi/services/conversation_merge_journal.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 
@@ -193,6 +194,12 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   int _sessionGeneration = 0;
   int? _disposedSessionGeneration;
   int _conversationFetchRevision = 0;
+
+  /// Rows a complete list answer left out, and when the server was last asked for each by id (null: not yet).
+  final Map<String, DateTime?> _missingAskedAt = {};
+  Future<void> _missingCheck = Future.value();
+  static const _missingReadsPerRefresh = 10;
+  static const _missingReadInterval = Duration(minutes: 10);
   int _conversationLoadingRevision = 0;
 
   /// Bumped whenever transcript speaker identities are edited in place
@@ -430,6 +437,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     _searchRequestGeneration++;
     _conversationFetchRevision++;
     _phoneOnlyConversations.clear();
+    _missingAskedAt.clear();
     conversations = [];
     searchedConversations = [];
     groupedConversations = {};
@@ -481,7 +489,25 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       updateConversationInSortedList(convo);
     } else {
       notifyListeners();
+      unawaited(dropIfDeletedElsewhere(id));
     }
+  }
+
+  /// Takes a conversation that could not be opened off Home and out of the saved list, if the server
+  /// says it does not exist (404). A locked one (402) or a failed read leaves it.
+  Future<void> dropIfDeletedElsewhere(String id) async {
+    ServerConversation? listed() => conversations.where((row) => row.id == id).firstOrNull;
+    final api = _conversationApi;
+    final row = listed();
+    if (api == null || row == null || _staysUnlisted(row)) return;
+    final generation = _sessionGeneration;
+    if (await _isDeletedOnServer(api, id) != true) return;
+    if (generation != _sessionGeneration || !identical(listed(), row)) return;
+    _removeConfirmedDeleteFromLists(id);
+    notifyListeners();
+    await _queueConversationPersistence(() async {
+      if (generation == _sessionGeneration) await SharedPreferencesUtil().evictCachedConversation(id);
+    });
   }
 
   Future<ConversationSearchResult> searchConversations(String query, {bool showShimmer = false}) async {
@@ -1230,27 +1256,14 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         TranscriptionPendingConversations.observe(row);
       }
       // Only use cache when no folder filter is applied
-      if (conversations.isEmpty && selectedFolderId == null) {
-        if (!await _restoreCacheForFetch(generation, fetchRevision)) {
+      if ((conversations.isEmpty || fetchedConversations.isEmpty) && selectedFolderId == null) {
+        if (!await _restoreCacheForFetch(generation, fetchRevision, shown: conversationsAtStart.values)) {
           if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
           return false;
         }
-      } else if (selectedFolderId == null) {
-        // Only cache when viewing all folders
-        final cacheRows = List<ServerConversation>.of(conversations);
-        final owner = SharedPreferencesUtil().uid;
-        unawaited(_queueConversationPersistence(() async {
-          if (generation != _sessionGeneration ||
-              fetchRevision != _conversationFetchRevision ||
-              !_isSignedIn() ||
-              SharedPreferencesUtil().uid != owner) {
-            return;
-          }
-          await SharedPreferencesUtil()
-              .cacheConversations(cacheRows.where((row) => !_mergedAwayConversationIds.contains(row.id)).toList());
-        }).catchError((Object e) {
-          Logger.debug('ConversationProvider: caching conversations failed: $e');
-        }));
+      } else if (!hasActiveHomeFilter) {
+        // The cache stands for the whole list: never save a folder, starred or one-day view as it.
+        _cacheHomeList(generation, fetchRevision);
       }
       conversations = conversations.map(OnDeviceTranscriptionController.instance.displayConversation).toList();
       for (final row in _phoneOnlyConversations.values) {
@@ -1287,6 +1300,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       // this loading state as its serialization guard.
       setLoadingConversations(false);
       notifyListeners();
+      _askForMissing(_missingFrom(result));
       return true;
     } finally {
       // A throw anywhere above must not leave Home on the shimmer or block
@@ -1661,6 +1675,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         return false;
       }
       loadMoreFailed = false;
+      final readDownTo = _oldestCreated(conversations.where((row) => _conversationServerLoadedIds.contains(row.id)));
       _conversationServerOffset += _recordServerPageIds(newConversations, pageResult.storageCount);
       _conversationServerHasMore = pageResult.page.more(
           storageCount: pageResult.storageCount, pageSize: _conversationPageSize, truncated: pageResult.truncated);
@@ -1695,6 +1710,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
       setLoadingConversations(false);
       notifyListeners();
+      // An offset skips a live row once an earlier one is deleted, so only a cursor page covers a range.
+      if (pageCursor != null && readDownTo != null) _askForMissing(_missingFrom(pageResult, readDownTo: readDownTo));
       return true;
     } finally {
       // A throw anywhere above must not leave Home on the shimmer or block

@@ -5,6 +5,7 @@ import 'package:omi/services/integrations/connection_read.dart';
 
 import 'package:omi/backend/http/api/integrations.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/settings/connection_row.dart';
 import 'package:omi/pages/settings/integrations_page.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
@@ -202,6 +203,9 @@ class IntegrationProvider extends ChangeNotifier {
   }
 
   bool isAppConnected(IntegrationApp app) => _integrations[app.key] ?? false;
+
+  ConnectionStatus statusOf(IntegrationApp app) =>
+      isAppConnected(app) ? ConnectionStatus.connected : ConnectionStatus.notConnected;
 
   void clearUserData() {
     _sessionGeneration++;

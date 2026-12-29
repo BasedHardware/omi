@@ -387,7 +387,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
             color: OmiColors.surface1,
             shape: RoundedRectangleBorder(
               borderRadius: OmiRadius.mdAll,
-              side: isAvailable ? BorderSide(color: OmiColors.border) : BorderSide.none,
+              side: isAvailable && !OmiColors.isFresh ? BorderSide(color: OmiColors.border) : BorderSide.none,
             ),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
@@ -470,7 +470,10 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
                           : Container(
                               width: 30,
                               height: 30,
-                              decoration: BoxDecoration(color: OmiColors.accent, borderRadius: OmiRadius.smAll),
+                              decoration: BoxDecoration(
+                                color: OmiColors.accent,
+                                borderRadius: OmiColors.isFresh ? OmiRadius.pillAll : OmiRadius.smAll,
+                              ),
                               child: Center(child: FaIcon(FontAwesomeIcons.plus, color: OmiColors.onAccent, size: 16)),
                             )
                     else

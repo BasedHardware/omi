@@ -171,7 +171,9 @@ class MemoryItem extends StatelessWidget {
         decoration: BoxDecoration(
           color: highlighted ? OmiColors.surface3 : OmiColors.surface1,
           borderRadius: OmiRadius.xlAll,
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.1), blurRadius: 4, offset: const Offset(0, 2))],
+          boxShadow: OmiColors.isFresh
+              ? null
+              : [BoxShadow(color: Colors.black.withValues(alpha: 0.1), blurRadius: 4, offset: const Offset(0, 2))],
         ),
         child: memory.isLocked
             ? OmiLockedPreview(

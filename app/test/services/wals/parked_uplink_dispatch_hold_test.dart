@@ -111,6 +111,8 @@ void main() {
   test('a pass queued on the upload mutex when the park begins sends nothing; the request in flight finishes',
       () async {
     final sent = <String>[];
+    final dispatched = Completer<void>();
+    final queued = Completer<void>();
     final inFlight = Completer<UploadFilesResult>();
     final gate = gateSending(sent, inFlight);
     var parked = false;
@@ -120,7 +122,9 @@ void main() {
     Future<RecordingTransferDrainResult> drain() async {
       for (final path in ['/wals/batch-1.bin', '/wals/batch-2.bin']) {
         try {
-          await gate.upload([File(path)]);
+          final upload = gate.upload([File(path)]);
+          if (!queued.isCompleted) queued.complete();
+          await upload;
         } on SyncRateLimitedException catch (stop) {
           stoppedBy = stop.reasonCode ?? '';
           break;
@@ -142,10 +146,11 @@ void main() {
     coordinator.setForeground(false);
     coordinator.holdsBacklogForParkedUplink = () => parked;
 
-    final burstUpload = gate.upload([File('/wals/in-flight.bin')]); // already sent, holds the mutex
-    await pumpEventQueue();
+    // File sizing is asynchronous. Wait for dispatch before queuing the competing pass.
+    final burstUpload = gate.upload([File('/wals/in-flight.bin')], onDispatch: () => dispatched.complete());
+    await dispatched.future;
     final pass = coordinator.wake(WakeTrigger.mobileBatchReady);
-    await pumpEventQueue();
+    await queued.future;
     expect(sent, ['/wals/in-flight.bin'], reason: 'the pass waits on the upload mutex');
     final readsBeforePark = receiptReads;
 

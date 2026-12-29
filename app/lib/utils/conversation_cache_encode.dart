@@ -17,6 +17,10 @@ List<String> encodeConversationCacheSnapshot(List<ServerConversation> rows) => [
 
 Map<String, dynamic> _withoutTranscript(ServerConversation row) {
   final json = row.toJson();
+  // A held row the server lists as completed must still be known as held on the next start.
+  if (row.status == ConversationStatus.completed && row.isTranscriptionAllowanceHeld) {
+    json['transcription_admission'] = row.transcriptionAdmission;
+  }
   if (!OnDeviceProvenance.needsTranscriptForProvenance(row)) json.remove('transcript_segments');
   return json;
 }

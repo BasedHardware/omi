@@ -3,11 +3,12 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/mcp_api.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/connector_access.dart';
+import 'package:omi/backend/schema/lead_agent.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
-import 'package:omi/utils/app_channel.dart';
 
 import '../../pages/settings/connect_agent/connect_agent_fixture.dart';
 
@@ -19,16 +20,16 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'u1'});
     await SharedPreferencesUtil.init();
-    LeadAgentState.instance = LeadAgentState(channel: () => AppChannel.beta, load: () async => null);
+    LeadAgentState.instance = LeadAgentState(load: () async => null);
     addTearDown(() => LeadAgentState.instance = LeadAgentState());
   });
 
-  FakeAgentBackend backend({AppChannel channel = AppChannel.beta, String? lead}) =>
-      FakeAgentBackend(channel: channel, keys: {'OpenClaw': used, 'Hermes': used}, leadKeyId: lead);
+  FakeAgentBackend backend({String? lead, Set<HostedAgent> ready = const {}}) =>
+      FakeAgentBackend(keys: {'OpenClaw': used, 'Hermes': used}, leadAgentId: lead, readyHosted: ready);
 
   test('load finds the Lead Agent and remembers it for the next pendant tap', () async {
     final connections = await backend(lead: 'key-OpenClaw').service().load();
-    expect(connections.leadAgentKeyId, 'key-OpenClaw');
+    expect(connections.leadAgentId, 'key-OpenClaw');
     expect(connections.leadAgent, openClaw);
     expect(LeadAgentState.instance.isActive, isTrue);
   });
@@ -48,34 +49,47 @@ void main() {
     server.failLeadAgent = true;
     final connections = await server.service().load();
     expect(connections.agentKeys, hasLength(2));
-    expect(connections.leadAgentKeyId, isNull);
+    expect(connections.leadAgentKey?.id, 'key-OpenClaw', reason: 'the pendant still goes there');
     expect(LeadAgentState.instance.isActive, isTrue);
   });
 
   test('a Lead Agent whose key is gone is no Lead Agent', () async {
     final connections = await backend(lead: 'key-deleted').service().load();
-    expect(connections.leadAgentKeyId, isNull);
+    expect(connections.leadAgentId, isNull);
     expect(LeadAgentState.instance.isActive, isFalse);
   });
 
   test('a key made elsewhere can lead, and its agent is found by key', () async {
-    FakeAgentBackend server(AppChannel channel) => FakeAgentBackend(
-        channel: channel, keys: {'Bot': used, 'Other': used}, manualKeys: {'Bot', 'Other'}, leadKeyId: 'key-Bot');
-    final connections = await server(AppChannel.beta).service().load();
+    final server =
+        FakeAgentBackend(keys: {'Bot': used, 'Other': used}, manualKeys: {'Bot', 'Other'}, leadAgentId: 'key-Bot');
+    final connections = await server.service().load();
     expect(connections.leadAgent!.manualKeyId, 'key-Bot');
     expect([for (final agent in connections.customAgents) agent.name], ['Bot'], reason: 'the other takes no voice');
-    expect((await server(AppChannel.store).service().load()).customAgents, isEmpty);
   });
 
-  test('the App Store build never asks for a Lead Agent or sets one', () async {
-    final server = backend(channel: AppChannel.store, lead: 'key-OpenClaw');
-    final service = server.service();
-    expect((await service.load()).leadAgentKeyId, isNull);
-    await service.setLeadAgent('key-Hermes');
-    expect(server.leadAgentReads, 0);
-    expect(server.leadAgentWrites, isEmpty);
-    expect(service.previewPrompt(openClaw), isNot(contains('voice-inbox')));
-    expect(backend().service().previewPrompt(openClaw), contains('voice-inbox'));
+  test('ChatGPT and Claude lead without a key', () async {
+    for (final agent in HostedAgent.values) {
+      final server = backend(lead: agent.id, ready: {agent});
+      final connections = await server.service().load();
+      expect(connections.leadAgentName, agent.displayName);
+      expect(connections.leadAgentKey, isNull);
+      expect(connections.hasButton(agent), isTrue);
+      expect(connections.takesButton(agent), isTrue);
+      expect(LeadAgentState.instance.isActive, isTrue);
+
+      await server.service().disconnect(agent, connections);
+      expect(server.readyHosted, isEmpty);
+      expect(LeadAgentState.instance.isActive, isFalse, reason: 'the next press goes to Omi');
+    }
+  });
+
+  test('a hosted agent keeps the button on screen while the server cannot say who has it', () async {
+    final server = backend(lead: HostedAgent.claude.id, ready: {HostedAgent.claude});
+    await server.service().load();
+    server.failLeadAgent = true;
+    final connections = await server.service().load();
+    expect(connections.leadAgentName, 'Claude');
+    expect(connections.takesButton(HostedAgent.claude), isTrue);
   });
 
   test('only Instinct is left out of voice, in the preview and in the copied prompt', () async {
@@ -96,6 +110,25 @@ void main() {
     final prompt = backend().service().voiceSetupPrompt(openClaw);
     expect(prompt, contains('`{"ok": true}` only means Omi sent the test'));
     expect(prompt, contains('reply to me right in our own chat, quoting the test text or test ID'));
+  });
+
+  test('testLeadAgent asks the server once and passes its answer on', () async {
+    final server = backend(lead: 'key-OpenClaw')
+      ..leadAgentTest = () async => LeadAgentTestResult.fromJson(const {
+            'ok': false,
+            'mode': 'webhook',
+            'status_code': 500,
+            'error': 'HTTP 500',
+            'latency_ms': 12,
+            'test_id': 'test_1',
+            'agent_name': 'OpenClaw',
+          });
+    final result = await server.service().testLeadAgent();
+    expect((result.ok, result.mode, result.error, result.latencyMs, result.agentName),
+        (false, 'webhook', 'HTTP 500', 12, 'OpenClaw'));
+    expect(server.leadAgentTests, 1);
+    final bare = LeadAgentTestResult.fromJson(const {'ok': false, 'error': 'not_configured', 'mode': null});
+    expect((bare.mode, bare.latencyMs), (null, null));
   });
 
   group('when the Lead Agent moves to a new key', () {
@@ -129,11 +162,10 @@ void main() {
     test('its old key stays until the move is saved', () async {
       final server = await rekeyed();
       final service = AgentConnectService(
-        channel: () => AppChannel.beta,
         loadGrants: () async => const McpOauthGrants(grants: []),
         loadKeys: () async => server.keys.values.toList(),
         deleteKey: (id) async => server.revokedKeys.add(id),
-        loadLeadAgent: () async => 'key-OpenClaw',
+        loadLeadAgent: () async => const LeadAgentStatus(leadAgentKeyId: 'key-OpenClaw'),
         saveLeadAgent: (_) async => throw Exception('offline'),
       );
       final connections = await service.load();
@@ -143,20 +175,16 @@ void main() {
   });
 
   group('LeadAgentState', () {
-    test('is per account, and off in the App Store build', () async {
+    test('is per account', () async {
       LeadAgentState.instance.record('k', uid: 'u1');
       expect(LeadAgentState.instance.isActive, isTrue);
-      expect(LeadAgentState(channel: () => AppChannel.store).isActive, isFalse);
       SharedPreferencesUtil().uid = 'u2';
       expect(LeadAgentState.instance.isActive, isFalse);
     });
 
-    test('refresh asks only on TestFlight and keeps the last answer when it fails', () async {
+    test('refresh keeps the last answer when it fails', () async {
       var asked = 0;
-      Future<String?> load() async => ++asked == 1 ? 'k' : throw Exception('offline');
-      await LeadAgentState(channel: () => AppChannel.store, load: load).refresh();
-      expect(asked, 0);
-      final state = LeadAgentState(channel: () => AppChannel.beta, load: load);
+      final state = LeadAgentState(load: () async => ++asked == 1 ? 'k' : throw Exception('offline'));
       await state.refresh();
       await state.refresh();
       expect(asked, 2);
@@ -165,7 +193,7 @@ void main() {
 
     test('a change made during a refresh wins over its older answer', () async {
       final answer = Completer<String?>();
-      final state = LeadAgentState(channel: () => AppChannel.beta, load: () => answer.future);
+      final state = LeadAgentState(load: () => answer.future);
       final refresh = state.refresh();
       state.record(null, uid: 'u1');
       answer.complete('old');

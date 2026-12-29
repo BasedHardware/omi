@@ -16,6 +16,7 @@ import 'package:omi/backend/schema/gen/people_wire.g.dart' as people_wire;
 import 'package:omi/backend/schema/gen/subscription_usage_wire.g.dart' as subscription_wire;
 import 'package:omi/backend/schema/gen/users_wire.g.dart' as wire;
 import 'package:omi/backend/schema/geolocation.dart';
+import 'package:omi/backend/schema/message.dart' show ChatRatingReason;
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/models/subscription.dart';
@@ -557,9 +558,11 @@ Future<bool> setConversationSummaryRating(String conversationId, int value, {Str
 
 @visibleForTesting
 String chatMessageRatingPath(String messageId, int value, {String? reason}) {
-  var path = 'v1/users/analytics/chat_message?message_id=$messageId&value=$value';
-  if (reason != null && reason.isNotEmpty) {
-    path += '&reason=${Uri.encodeQueryComponent(reason)}';
+  final path = 'v1/users/analytics/chat_message?message_id=$messageId&value=$value';
+  // Older callers combined the reason and a comment with a colon.
+  final code = reason?.split(':').first.trim();
+  if (value == -1 && ChatRatingReason.values.any((r) => r.key == code)) {
+    return '$path&reason=$code';
   }
   return path;
 }

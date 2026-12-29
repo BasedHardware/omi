@@ -21,6 +21,7 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
 import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
+import 'package:omi/pages/paywall/code_check_page.dart';
 import 'package:omi/pages/settings/fair_use_page.dart';
 import 'package:omi/pages/settings/transcription/cloud_balance.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
@@ -534,7 +535,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
       decoration: BoxDecoration(
         color: OmiColors.surface1,
         borderRadius: OmiRadius.lgAll,
-        border: Border.all(color: OmiColors.border),
+        border: OmiColors.cardOutline,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -577,6 +578,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
       return;
     }
     if (!mounted) return;
+    if (context.read<UsageProvider>().codePending && (await CodeCheckPage.holdsOffer(context) || !mounted)) return;
     if (trackOpen) {
       final plan = context.read<UsageProvider>().subscription?.subscription.plan.wireName ?? 'unknown';
       PlatformManager.instance.analytics.paywallOpened(source, currentPlan: plan);
@@ -783,7 +785,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
       decoration: BoxDecoration(
         color: OmiColors.surface1,
         borderRadius: OmiRadius.lgAll,
-        border: Border.all(color: OmiColors.border),
+        border: OmiColors.cardOutline,
       ),
       child: content,
     );
@@ -834,7 +836,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
         decoration: BoxDecoration(
           color: OmiColors.surface1,
           borderRadius: OmiRadius.lgAll,
-          border: Border.all(color: OmiColors.border),
+          border: OmiColors.cardOutline,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

@@ -16,8 +16,8 @@ class UsageStatTile extends StatelessWidget {
           message: '$label: $exactValue',
           child: Container(
             padding: const EdgeInsets.all(OmiSpacing.md),
-            decoration: BoxDecoration(
-                color: OmiColors.surface1, borderRadius: OmiRadius.lgAll, border: Border.all(color: OmiColors.border)),
+            decoration:
+                BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll, border: OmiColors.cardOutline),
             child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.center,

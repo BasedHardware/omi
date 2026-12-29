@@ -79,7 +79,11 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
                   color: OmiColors.surface1,
                   borderRadius: const BorderRadius.vertical(top: Radius.circular(OmiRadius.lg)),
                   boxShadow: [
-                    BoxShadow(color: Colors.black.withValues(alpha: 0.5), blurRadius: 20, offset: const Offset(0, -4)),
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: OmiColors.isFresh ? 0.12 : 0.5),
+                      blurRadius: 20,
+                      offset: const Offset(0, -4),
+                    ),
                   ],
                 ),
                 child: SafeArea(

@@ -878,10 +878,10 @@ class ConversationApi {
         debugName: 'conversation_parse',
       );
 
-  Future<ApiResult<ServerConversation>> byId(String id, {bool userInitiated = false}) async {
+  Future<ApiResult<ServerConversation>> byId(String id, {bool userInitiated = false, bool statusPoll = false}) async {
     final sent = await executeApi<String>(
       request: ApiRequest(
-          url: '${_baseUrl}v1/conversations/$id',
+          url: '${_baseUrl}v1/conversations/$id${statusPoll ? '?status_poll=1' : ''}',
           method: 'GET',
           headers: conversationDetailHeaders(userOpen: userInitiated)),
       send: _send,
