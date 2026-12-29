@@ -253,7 +253,7 @@
   },
   "backend/database/merge_cleanup.py:collection": {
     "policy": "storage",
-    "reason": "Check owner-scoped merge destinations and source bindings before a lifecycle transition. No content is returned."
+    "reason": "Classify owner-scoped destinations for merge job review. Read only within the transaction."
   },
   "backend/database/merged_sources.py:collection": {
     "policy": "storage",

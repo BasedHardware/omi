@@ -20,12 +20,10 @@ redirect back to the recording stays in its purge review. Link delivery schedule
 usual version check for a merged source named by a later cascade.
 Archive review checks both destinations on a source mark, including marks crossed by a row redirect.
 
-After a fifth unsuccessful cleanup attempt, return each remaining source under its original
-owner. Clear the job binding and the duplicate markers for that result. Keep transferred edits
-on the result so that editing or merging a returned source cannot replay them. Count the
-visible copies once. A missing result returns the sources without a completion notice.
-
-The finalization queue rechecks a moving result or interrupted return daily. An owner deletion
-stays pending without a retry. Neither path removes source audio. The merge source review
-alert checks the oldest pending time, including the wait before a retry. Previously closed
-jobs remain closed. See `tests/integration/test_merge_source_review_emulator.py`.
+A fifth delivery that needs additional source work records a review on the job.
+The review keeps the original bindings and checks the destination every six hours.
+A live result qualifies for one dispatch at the first review commit. An owner
+deletion stops automatic checks. Separate alert rules cover all pending reviews,
+owner deletions and unconfirmed destinations. Previously closed jobs stay closed.
+See the [operating procedure](../../runbooks/merge-source-review.md) and
+`tests/integration/test_merge_source_review_emulator.py`.

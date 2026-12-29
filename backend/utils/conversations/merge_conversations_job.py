@@ -140,6 +140,8 @@ async def run(job_id: str, generation: int | None = None) -> str:
         _report_wait(job, 'finished' if completed else 'merge_failed')
         if completed:
             if not await run_blocking(db_executor, store.finish, job_id, epoch):
+                if job['attempt_count'] >= 5:
+                    return await run_blocking(db_executor, reconcile, job_id, owner_epoch=epoch)
                 return 'fenced'
             if job.get('notify_after_commit'):
                 await run_blocking(db_executor, _notify, job, job['merge_target_id'])
@@ -160,10 +162,12 @@ def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: 
     if job.get('account_pending_deletion'):
         return 'account_pending_deletion'
     if job['recovery'] == merge_cleanup.OWED:
-        outcome = merge_cleanup.end(store.client_for(firestore_client), job)
-        if outcome and outcome['result_state'] == 'live':
-            _notify(job, outcome['result_id'])
-        return outcome['status'] if outcome else 'fenced'
+        merge_cleanup.OUTCOMES.labels(job['cleanup_result']).inc()
+        if job['first_review']:
+            merge_cleanup.OUTCOMES.labels(job['cleanup_reason']).inc()
+            if job['cleanup_result'] == 'live':
+                _notify(job, job['result_id'])
+        return merge_cleanup.OWED
     if job['recovery'] == 'resume_cleanup':
         from utils.cloud_tasks import enqueue_listen_finalization_job
 

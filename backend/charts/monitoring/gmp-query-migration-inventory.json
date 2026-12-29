@@ -1565,7 +1565,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max(omi_sync_originals_owed_oldest_seconds{why=~\"merge_cleanup|merge_owner_deleted\"} >= 0)",
+      "expression": "max(omi_sync_originals_owed_oldest_seconds{why=\"merge_cleanup\"} >= 0)",
       "file": "alerts/go-batch.json",
       "issues": [],
       "metrics": [
@@ -1573,6 +1573,32 @@
       ],
       "owner_title": "Merge source review pending for over an hour",
       "owner_uid": "omi-merge-source-review",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(omi_sync_originals_owed_oldest_seconds{why=\"merge_owner_deleted\"} >= 0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_sync_originals_owed_oldest_seconds"
+      ],
+      "owner_title": "Owner deletion pending merge review for over an hour",
+      "owner_uid": "omi-merge-owner-deleted",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(omi_sync_originals_owed_oldest_seconds{why=\"merge_result_missing\"} >= 0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_sync_originals_owed_oldest_seconds"
+      ],
+      "owner_title": "Merge destination unconfirmed for over an hour",
+      "owner_uid": "omi-merge-result-missing",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -8131,7 +8157,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 530
+    "query_consumers": 532
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

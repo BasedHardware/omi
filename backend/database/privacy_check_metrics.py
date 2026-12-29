@@ -213,10 +213,11 @@ def _merge_cleanup_unavailable() -> None:
     for gauge in (ORIGINALS_OWED_AGE, ORIGINALS_OWED):
         gauge.labels('merge_cleanup').set(float('nan'))
         gauge.labels('merge_owner_deleted').set(float('nan'))
+        gauge.labels('merge_result_missing').set(float('nan'))
 
 
 def observe_merge_cleanup(client, now) -> None:
-    """Only unfinished source reviews carry this timestamp. The next retry can be a day away."""
+    """Only unfinished source reviews carry this timestamp. Read the initial review time independently of the next check."""
     from database import conversation_merge_jobs, merge_cleanup
 
     def measure(field):
@@ -230,7 +231,12 @@ def observe_merge_cleanup(client, now) -> None:
     try:
         all_work = measure(merge_cleanup.SINCE)
         deleted = measure(merge_cleanup.DELETED) if all_work[1] else (0, 0)
-        for reason, (age, count) in [('merge_cleanup', all_work), ('merge_owner_deleted', deleted)]:
+        absent = measure(merge_cleanup.MISSING) if all_work[1] else (0, 0)
+        for reason, (age, count) in [
+            ('merge_cleanup', all_work),
+            ('merge_owner_deleted', deleted),
+            ('merge_result_missing', absent),
+        ]:
             ORIGINALS_OWED_AGE.labels(reason).set(age)
             ORIGINALS_OWED.labels(reason).set(count)
     except Exception:

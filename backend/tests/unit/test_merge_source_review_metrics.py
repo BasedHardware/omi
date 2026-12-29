@@ -19,7 +19,8 @@ NAMES = ('omi_sync_originals_owed_oldest_seconds', 'omi_sync_originals_owed_reco
 
 
 @pytest.mark.parametrize('failure', ['index', 'count', 'scan'])
-def test_unreadable_source_review_count_is_unknown(failure):
+@pytest.mark.parametrize('label', ['merge_cleanup', 'merge_owner_deleted', 'merge_result_missing'])
+def test_unreadable_source_review_count_is_unknown(failure, label):
     now = datetime.now(timezone.utc)
     client = Mock()
     queue = client.collection.return_value.order_by.return_value
@@ -29,8 +30,8 @@ def test_unreadable_source_review_count_is_unknown(failure):
     query.stream.return_value = [first]
     count = queue.count.return_value
     count.get.return_value = [[Mock(value=1)]]
-    age = metrics.ORIGINALS_OWED_AGE.labels('merge_cleanup')
-    stock = metrics.ORIGINALS_OWED.labels('merge_cleanup')
+    age = metrics.ORIGINALS_OWED_AGE.labels(label)
+    stock = metrics.ORIGINALS_OWED.labels(label)
     metrics.observe_merge_cleanup(client, now)
     assert age._value.get() == 7200 and stock._value.get() == 1
     if failure == 'scan':
@@ -48,15 +49,20 @@ def test_unreadable_source_review_count_is_unknown(failure):
     assert age._value.get() == stock._value.get() == 0
 
 
-def test_the_review_age_rule_preserves_missing_samples():
+@pytest.mark.parametrize(
+    'uid, label',
+    [
+        ('omi-merge-source-review', 'merge_cleanup'),
+        ('omi-merge-owner-deleted', 'merge_owner_deleted'),
+        ('omi-merge-result-missing', 'merge_result_missing'),
+    ],
+)
+def test_the_review_age_rule_preserves_missing_samples(uid, label):
     for name in ('alert-rules.json', 'alerts/go-batch.json'):
         rules = json.loads((BACKEND / 'charts' / 'monitoring' / name).read_text())
-        rule = next(rule for rule in rules if rule['uid'] == 'omi-merge-source-review')
+        rule = next(rule for rule in rules if rule['uid'] == uid)
         assert rule['noDataState'] == 'NoData'
-        assert (
-            rule['data'][0]['model']['expr']
-            == 'max(omi_sync_originals_owed_oldest_seconds{why=~"merge_cleanup|merge_owner_deleted"} >= 0)'
-        )
+        assert rule['data'][0]['model']['expr'] == f'max(omi_sync_originals_owed_oldest_seconds{{why="{label}"}} >= 0)'
         assert rule['data'][1]['model']['expression'] == '$A > 3600'
         assert rule['for'] == '15m'
 

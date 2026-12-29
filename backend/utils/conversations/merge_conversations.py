@@ -1349,7 +1349,7 @@ def delete_conversation_with_sync_sources(
     if voice_samples_too:
         delete_voice_samples_taught_from(uid, [conversation_id, *claimed_sources], **_merged_by_hand(row))
     record_destination(uid, conversation_id, row, merged_into)
-    _delete_document(uid, conversation_id, merged_into, merge_claim)
+    _delete_document(uid, conversation_id, merged_into, merge_claim or cleanup)
     record_survivor_deleted(uid, conversation_id, row)
 
     folder_id = row.get('folder_id')

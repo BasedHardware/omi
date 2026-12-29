@@ -318,6 +318,10 @@ def finish(job_id: str, epoch: int, *, firestore_client: Any = None) -> bool:
         row = ref.get(transaction=transaction).to_dict() or {}
         if not owned(row, epoch, _now()):
             return False
+        if row.get('phase') == 'source_cleanup' and row.get('attempt_count', 0) >= 5:
+            state, result = merge_cleanup.destination(client, transaction, row['uid'], row['merge_target_id'])
+            if state != 'live' or result != row['merge_target_id']:
+                return False
         now = _now()
         stage_queue_rows(transaction, 'conversation_finalization', 'done', accepted_at=row.get('created_at'))
         transaction.update(
@@ -355,8 +359,8 @@ def begin_recovery(
         due = row.get('reconcile_after_at')
         expired = isinstance(due, datetime) and due <= now
         if row.get('status') == merge_cleanup.OWED and expired and owner_epoch is None:
-            if row.get('phase') == 'source_review' and not row.get(merge_cleanup.DELETED):
-                return merge_cleanup.reserve(transaction, ref, row, now, row['cleanup_reason'])
+            if row.get('phase') == 'source_cleanup' and not row.get(merge_cleanup.DELETED):
+                return merge_cleanup.reserve(client, transaction, ref, row, now, row['cleanup_reason'])
             return None
         if row.get('status') not in {'queued', 'leased'}:
             return None
@@ -366,7 +370,7 @@ def begin_recovery(
             if int(row.get('attempt_count') or 0) >= 5:
                 # Only claim() consumes an attempt. Never infer a fifth delivery from a queued row.
                 if row.get('status') == 'leased':
-                    return merge_cleanup.reserve(transaction, ref, row, now, reason)
+                    return merge_cleanup.reserve(client, transaction, ref, row, now, reason)
                 transaction.update(
                     ref,
                     dict(
