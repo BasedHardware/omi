@@ -452,8 +452,6 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
 
     original_pods = [ready_pod(name, NOW - 30, 'candidate') for name in sorted(PODS)]
     live_pods = original_pods.copy()
-    # The autoscaler deletes pusher-two during the window; the final read finds the Deployment
-    # short, and the replacement pusher-added (created after window start) is ready one read later.
     departing = {'final-scale-down', 'final-departed-5xx'}
     departed_pod = 'pusher-two' if scenario in departing else 'pusher-removed'
     if scenario == 'scale-down':
@@ -532,19 +530,20 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
             scale_down = final and scenario == 'final-scale-down' and not state.get('scaled_down')
             if scale_down:
                 state['scaled_down'] = True
+            # The autoscaler deleted pusher-two during the window; its replacement is ready one read later.
+            departing_now = final and scenario in departing and not state.get('departed')
+            if departing_now:
+                state['departed'] = True
             if (
                 (first and scenario == 'replica-pending')
                 or scenario == 'never-ready'
                 or (final and scenario == 'final-not-ready')
                 or scale_down
-                or (final and scenario in departing and not state.get('departed'))
+                or departing_now
             ):
                 pending = deployment(len(live_pods), 2)
                 pending['status']['readyReplicas'] -= 1
                 return pending
-            if final and scenario in departing:
-                state['departed'] = True
-                return deployment(2, 2)
             return live_deployment
         if first and scenario in {'pods-lag-deployment', 'late-scale-up'}:
             return {'items': original_pods}
