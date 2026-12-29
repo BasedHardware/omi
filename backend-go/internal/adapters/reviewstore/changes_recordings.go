@@ -24,7 +24,7 @@ type recordingPage struct {
 
 // A reconstruction can change both the source list and the card clock.
 // Recheck even a seemingly intact capture after a recent deletion.
-func (s *ChangesStore) projectRows(ctx context.Context, tx docstore.TenantReadTx, uid string, p recordingPage, rows []map[string]any, newest func() ([]docstore.ScanRow, error)) ([]review.Change, error) {
+func (s *ChangesStore) projectRows(ctx context.Context, tx docstore.TenantReadTx, uid string, p recordingPage, rows []map[string]any, newest func() ([]docstore.ScanRow, error), hidden *[]string) ([]review.Change, error) {
 	recent := make([]bool, len(rows))
 	verify := map[string]bool{}
 	for i, row := range rows {
@@ -53,6 +53,7 @@ func (s *ChangesStore) projectRows(ctx context.Context, tx docstore.TenantReadTx
 	for i, row := range rows {
 		cut, show := selectChange(row, captures, recent[i], p.live)
 		if !show {
+			*hidden = append(*hidden, hiddenCause(changeConversations(row), captures))
 			continue
 		}
 		change, projectErr := projectChange(row, !cut)

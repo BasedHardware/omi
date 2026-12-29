@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -70,6 +72,7 @@ type ChangesStore struct {
 	codec      crypt.Codec
 	audience   DreamAudience
 	recordings RecordingReader
+	hidden     *prometheus.CounterVec
 }
 
 // NewChanges binds the review feed to its fenced store and Dream policy.
@@ -82,8 +85,10 @@ func NewChanges(docs *docstore.Store, clk clock.Clock, secret string, audience D
 func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor string) (review.ChangesPage, error) {
 	uid := call.Tenant()
 	var page review.ChangesPage
+	var hidden []string
 	since := s.clock.Now().Add(-journalAge)
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+		hidden = nil
 		showDream := sync.OnceValues(func() (bool, error) {
 			var user map[string]any
 			_, readErr := tx.Get(nil, &user)
@@ -96,7 +101,7 @@ func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor strin
 			}
 			rows, readErr := tx.ScanChildren(nil, scan)
 			if readErr == nil {
-				page, readErr = s.journalPage(ctx, tx, uid, rows, showDream)
+				page, readErr = s.journalPage(ctx, tx, uid, rows, showDream, &hidden)
 			}
 			if readErr != nil || len(page.Changes) > 0 || page.NextCursor == nil {
 				return readErr
@@ -108,10 +113,13 @@ func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor strin
 	if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, docstore.ErrDeletionsUnread) {
 		return review.ChangesPage{}, review.ChangesGateBusy()
 	}
+	if err == nil {
+		s.countHidden(hidden)
+	}
 	return page, err
 }
 
-func (s *ChangesStore) journalPage(ctx context.Context, tx docstore.TenantReadTx, uid string, rows []docstore.ScanRow, showDream func() (bool, error)) (review.ChangesPage, error) {
+func (s *ChangesStore) journalPage(ctx context.Context, tx docstore.TenantReadTx, uid string, rows []docstore.ScanRow, showDream func() (bool, error), hidden *[]string) (review.ChangesPage, error) {
 	decoded := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		fields, err := s.decodeJournal(uid, row.Fields)
@@ -127,7 +135,7 @@ func (s *ChangesStore) journalPage(ctx context.Context, tx docstore.TenantReadTx
 			return review.ChangesPage{}, err
 		}
 	}
-	return s.projectChanges(ctx, tx, uid, decoded, show)
+	return s.projectChanges(ctx, tx, uid, decoded, show, hidden)
 }
 
 func journalScan(tx docstore.TenantReadTx, uid, cursor string, since time.Time) (docstore.GroupScan, error) {
@@ -375,7 +383,7 @@ func changeSources(rows []map[string]any, showDream bool) ([]map[string]any, []s
 }
 
 // visibleChanges keeps the applied changes that this reader may see and that show nothing of a deleted or marked conversation.
-func (s *ChangesStore) visibleChanges(ctx context.Context, tx docstore.TenantReadTx, uid string, rows []map[string]any, showDream bool) ([]review.Change, error) {
+func (s *ChangesStore) visibleChanges(ctx context.Context, tx docstore.TenantReadTx, uid string, rows []map[string]any, showDream bool, hidden *[]string) ([]review.Change, error) {
 	shown, sources, named := changeSources(rows, showDream)
 	p := recordingPage{cards: map[string]docstore.Snapshot{}, live: map[string]bool{}}
 	tasks, err := taskConversations(tx, shown, p.live)
@@ -404,11 +412,11 @@ func (s *ChangesStore) visibleChanges(ctx context.Context, tx docstore.TenantRea
 		}
 		eligible = append(eligible, row)
 	}
-	return s.projectRows(ctx, tx, uid, p, eligible, newest)
+	return s.projectRows(ctx, tx, uid, p, eligible, newest, hidden)
 }
 
-func (s *ChangesStore) projectChanges(ctx context.Context, tx docstore.TenantReadTx, uid string, rows []map[string]any, showDream bool) (review.ChangesPage, error) {
-	visible, err := s.visibleChanges(ctx, tx, uid, rows[:min(journalSize, len(rows))], showDream)
+func (s *ChangesStore) projectChanges(ctx context.Context, tx docstore.TenantReadTx, uid string, rows []map[string]any, showDream bool, hidden *[]string) (review.ChangesPage, error) {
+	visible, err := s.visibleChanges(ctx, tx, uid, rows[:min(journalSize, len(rows))], showDream, hidden)
 	if err != nil {
 		return review.ChangesPage{}, err
 	}

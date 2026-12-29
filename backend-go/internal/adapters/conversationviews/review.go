@@ -42,9 +42,10 @@ func (s *Store) ReviewLines(ctx context.Context, tx docstore.TenantReadTx, uid s
 		}
 		f["id"] = id
 		selection, projectErr := s.reviewAnchors(ctx, tx, uid, id, f, cards, b, verify[id])
+		selection.Removed = selection.Cut && cards.Removed(id)
 		switch {
 		case errors.Is(projectErr, disclosure.ErrHidden), errors.Is(projectErr, disclosure.ErrPairingUnknown), errors.Is(projectErr, readmodel.ErrBudgetExhausted):
-			continue
+			checks[id] = review.Capture{Cut: true, Removed: cards.Removed(id)}
 		case projectErr != nil:
 			return nil, projectErr
 		default:

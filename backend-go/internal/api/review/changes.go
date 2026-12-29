@@ -16,8 +16,10 @@ import (
 
 // Capture describes the original lines still visible on one journal source.
 type Capture struct {
-	Cut   bool
-	Keeps func([]map[string]any) bool
+	Cut bool
+	// Removed tells a cut by a removed recording from a card that cannot be verified.
+	Removed bool
+	Keeps   func([]map[string]any) bool
 }
 
 // ChangesReader pages the owner journal in a deletion-fenced snapshot.
