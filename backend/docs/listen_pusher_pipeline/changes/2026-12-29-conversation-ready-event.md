@@ -4,7 +4,8 @@ An agent that gets a pendant prompt can now be woken when the conversation aroun
 it had to poll `get_conversations`.
 
 `announce_conversation_ready` (`utils/webhooks.py`) starts beside the developer created webhook: after a new
-conversation is permanent, and when a synced one goes from discarded to visible. It never delays or fails
+conversation is permanent, and when a synced one goes from discarded to visible. A v3 conversation is announced by
+`v3/created.py` instead: once, after its notes are settled and visible, whichever path wrote them. It never delays or fails
 processing. Discarded, locked, quietly repaired and historical conversations are not announced, and the stored
 conversation is read again right before the event goes out.
 

@@ -4,7 +4,8 @@ Source recordings suppress the legacy finalizer/close fanout, so a derived conve
 exactly once, when it first becomes a visible completed conversation with notes. The obligation is a
 durable row marker armed by the notes settle (or a hidden-to-visible flip); this module drains it
 through the existing `trigger_external_integrations`, with a stable idempotency key so a replay after
-a lost acknowledgement deduplicates at the receiver, as the legacy durable finalizer does.
+a lost acknowledgement deduplicates at the receiver, as the legacy durable finalizer does. Agents that asked for
+`conversation.ready` are woken after it, best effort.
 """
 
 import functools
@@ -19,7 +20,8 @@ from utils.conversations.media_disclosure import visible_cards
 from utils.conversations.outgoing import read_budget, stored_row
 from utils.conversations.v3 import metrics, pass_budget, policy, sweep_delivery
 from utils.conversations.v3.triggers import enqueue
-from utils.executors import db_executor, run_blocking
+from utils.executors import db_executor, postprocess_executor, run_blocking, submit_with_context
+from utils.webhooks import announce_conversation_ready
 
 logger = logging.getLogger(__name__)
 
@@ -61,10 +63,11 @@ async def deliver(uid):
                 )
                 metrics.CREATED_DELIVERIES.labels('dropped').inc()
                 continue
+            conversation = deserialize_conversation(cards[0])
             refused = []
             await trigger_external_integrations(
                 uid,
-                deserialize_conversation(cards[0]),
+                conversation,
                 idempotency_key=idempotency_key(cid),
                 require_delivery=True,
                 last_delivery_attempt=attempt >= writers.CREATED_MAX_ATTEMPTS,
@@ -90,6 +93,7 @@ async def deliver(uid):
             retry = True
             continue
         await run_blocking(db_executor, writers.finish_created, uid, cid, attempt, delivered=True)
+        submit_with_context(postprocess_executor, announce_conversation_ready, uid, conversation)
         # The final attempt drops per-app failures itself, so it is counted apart from a clean delivery.
         final = attempt >= writers.CREATED_MAX_ATTEMPTS
         metrics.CREATED_DELIVERIES.labels('final_attempt' if final else 'delivered').inc()

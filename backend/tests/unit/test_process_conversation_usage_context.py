@@ -571,6 +571,19 @@ def test_agents_hear_about_a_new_conversation_once_its_record_is_permanent(monke
     announce.assert_called_once_with("uid", result)
 
 
+def test_a_v3_conversation_is_not_announced_before_its_notes_are_settled(monkeypatch):
+    announce = MagicMock()
+    monkeypatch.setattr(process_conversation, "announce_conversation_ready", announce)
+    flag = process_conversation.v3_policy.flag
+
+    def finished_is_v3(row, name):
+        return flag(row, name) or (name == "v3_derived" and getattr(row, "id", None) == "conversation-merged")
+
+    monkeypatch.setattr(process_conversation.v3_policy, "flag", finished_is_v3)
+    _run_merge_created_webhook_flow(monkeypatch)
+    announce.assert_not_called()
+
+
 def test_a_merge_holds_its_tasks_goals_and_webhook_until_the_record_is_permanent(monkeypatch):
     """A merge can still delete its target after processing: a failed step or a transfer conflict
     rolls it back. Nothing that outlives the record may start before the caller says it stays."""

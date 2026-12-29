@@ -3832,7 +3832,8 @@ def _process_conversation_steps(
             def _wake_agents():
                 announce_conversation_ready(uid, conversation)
 
-            submit_when_permanent(_wake_agents)
+            if not v3_policy.flag(conversation, 'v3_derived'):  # v3/created.py does it, once its notes are settled.
+                submit_when_permanent(_wake_agents)
 
     if defer_derived_effects:
         if derived_effects_observer is not None:
