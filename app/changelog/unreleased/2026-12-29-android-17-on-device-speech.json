@@ -1,0 +1,4 @@
+{
+  "change": "On-device transcription works on Android 17 again, and recordings kept on your phone are transcribed there. Phones whose processor cannot run it now say so instead of waiting.",
+  "platforms": ["android"]
+}

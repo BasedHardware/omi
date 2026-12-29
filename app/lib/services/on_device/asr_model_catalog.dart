@@ -172,15 +172,14 @@ class AsrDevice {
   /// Unknown until the Android version can be read.
   final int? androidSdk;
 
-  /// The phone lists arm64-v8a. The app ships sherpa-onnx for arm64 only.
+  /// The app runs as arm64 on a CPU its sherpa-onnx build supports (`runsBundledOnnx`).
   final bool arm64;
 
   /// `ActivityManager.MemoryInfo.totalMem` in MiB, or null when unknown (treated as small).
   final int? ramMiB;
 
-  // On Android 17 the native offline decoder can abort the process before Dart can recover.
-  // All four models share that entry point. Do not guess the OS from cached hardware data.
-  bool get supportsSherpa => arm64 && androidSdk != null && androidSdk != 37;
+  // Do not guess the OS from cached hardware data.
+  bool get supportsSherpa => arm64 && androidSdk != null;
 
   bool get runsLargeModels => ramMiB != null && ramMiB! >= asrLargeModelMinRamMiB;
 

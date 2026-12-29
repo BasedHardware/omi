@@ -8,13 +8,19 @@ void main() {
   AsrChoice choose(String language, {String picked = asrModelAuto, AsrDevice device = big}) =>
       chooseAsrModel(language: normalizeAsrLanguage(language), picked: picked, device: device);
 
-  test('Android 17 and unknown SDK cannot select Sherpa, including an explicit model pick', () {
-    for (final sdk in [37, null]) {
-      final device = AsrDevice(androidSdk: sdk, arm64: true, ramMiB: 7600);
-      expect(pickableAsrModels(device), isEmpty);
-      for (final pick in [asrModelAuto, ...AsrModelId.values.map((id) => id.name)]) {
-        expect(choose('en', device: device, picked: pick).spec, isNull);
-      }
+  test('an unknown SDK cannot select Sherpa, including an explicit model pick', () {
+    const device = AsrDevice(androidSdk: null, arm64: true, ramMiB: 7600);
+    expect(pickableAsrModels(device), isEmpty);
+    for (final pick in [asrModelAuto, ...AsrModelId.values.map((id) => id.name)]) {
+      expect(choose('en', device: device, picked: pick).spec, isNull);
+    }
+  });
+
+  test('Android 17 picks the same models as Android 16', () {
+    const android17 = AsrDevice(androidSdk: 37, arm64: true, ramMiB: 7600);
+    expect(pickableAsrModels(android17), pickableAsrModels(big));
+    for (final language in ['en', 'ja', 'hi']) {
+      expect(choose(language, device: android17), choose(language));
     }
   });
 

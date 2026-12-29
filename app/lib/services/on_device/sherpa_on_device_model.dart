@@ -11,6 +11,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/on_device/android_onnx_compatibility.dart';
 import 'package:omi/services/on_device/asr_model_catalog.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
@@ -38,7 +39,7 @@ const Duration asrDownloadPowerPoll = Duration(seconds: 15);
 /// upgrades. A headless worker must also verify the current SDK before opening a model.
 Future<AsrDevice> readAsrDevice() async {
   const ramKey = 'onDeviceTranscription.deviceRamMiB';
-  final arm64 = Abi.current() == Abi.androidArm64;
+  final arm64 = runsBundledOnnx();
   final prefs = SharedPreferencesUtil();
   int? sdk;
   try {
