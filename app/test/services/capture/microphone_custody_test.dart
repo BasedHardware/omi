@@ -40,11 +40,14 @@ class _Input implements MicrophoneInput {
   late void Function(WalFrame) emit;
   late bool Function() admitted;
   bool stopped = false;
+  late void Function() interrupt;
+  Future<void> Function()? onStop;
 
   @override
   Future<void> start(void Function(WalFrame) consume, void Function() interrupted,
       {required bool Function() admits}) async {
     emit = consume;
+    interrupt = interrupted;
     admitted = admits;
     await onStart?.call();
   }
@@ -57,7 +60,10 @@ class _Input implements MicrophoneInput {
       ));
 
   @override
-  Future<void> stop() async => stopped = true;
+  Future<void> stop() async {
+    if (onStop != null) await onStop!();
+    stopped = true;
+  }
 }
 
 class _Vad implements MobileBatchVad {
@@ -130,6 +136,53 @@ void main() {
       expect(await draft.save(), isFalse);
       await expectPrivate();
     });
+
+    for (final decision in ['save', 'discard', 'empty', 'account change']) {
+      test('an interrupted draft waits for microphone shutdown before review: $decision', () async {
+        await boot(local: true);
+        final draft = await start();
+        final input = inputs.single;
+        final stopping = Completer<void>();
+        final release = Completer<void>();
+        var stopCalls = 0;
+        input.onStop = () {
+          stopCalls++;
+          stopping.complete();
+          return release.future;
+        };
+        if (decision != 'empty') input.frame(0);
+        input.interrupt();
+        await stopping.future;
+
+        // Skip, Back or backgrounding can ask for a decision during the native stop.
+        bool? ready;
+        final paused = draft.pause().then((bool value) => ready = value);
+        await Future<void>.delayed(Duration.zero);
+        final beforeDrain = ready;
+        if (decision == 'account change') SharedPreferencesUtil().uid = 'next-owner';
+        if (decision != 'empty') input.frame(160);
+        release.complete();
+        await paused;
+        await world.controller.pendingSourceSwitch;
+
+        expect(beforeDrain, isNull);
+        expect(input.stopped, isTrue);
+        expect(stopCalls, 1);
+        expect(interruptions, 0, reason: 'the pending review already handles the stop');
+        expect(ready, decision == 'save' || decision == 'discard');
+        await expectPrivate();
+        if (decision == 'save') {
+          expect(await draft.save(), isTrue);
+          final saved = (await WalFileManager.loadIndexedWals()).single;
+          expect(saved.totalFrames, 2);
+          expect(saved.ownerUid, 'owner');
+        } else {
+          if (decision != 'discard') expect(await draft.save(), isFalse);
+          await draft.discard();
+          await expectPrivate();
+        }
+      });
+    }
 
     test('empty or abandoned takes stop the microphone and create nothing', () async {
       await boot();

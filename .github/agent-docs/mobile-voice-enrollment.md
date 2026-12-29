@@ -71,6 +71,9 @@ Phone checklist with a synthetic microphone and isolated storage
 
 - Check unasked, denied, allowed and returned-from-Settings states. None starts capture until Start Recording.
 - Check Stop Recording, Skip, Back and interruptions. Verify the microphone is off before deciding.
+- Hold the microphone stop open during an interruption. Tap Skip while it is stopping, then release
+  the last frame. Verify a single Save or Discard choice, with all frames retained on Save.
+  An empty take or an account change must never offer the old recording for review.
 - Check no upload or durable copy before Save, one indexed recording on Save and none on Discard.
 - Exercise a failed save, a repeated tap, backgrounding and a replacement session.
 

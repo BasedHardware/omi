@@ -115,6 +115,10 @@ class _PhoneDraft implements PhoneMicDraft {
       } catch (e) {
         Logger.debug('First recording stop failed: ${e.runtimeType}');
       }
+    } else if (!_stopped && key != null && identical(controller._phoneDraft, this)) {
+      // An interruption can stage the loss of mic ownership before input.stop()
+      // delivers its last frames. Join that stop instead of caching an empty take.
+      await controller._capture.pendingDrain;
     }
     return _current && _stopped && _frames.isNotEmpty;
   }
