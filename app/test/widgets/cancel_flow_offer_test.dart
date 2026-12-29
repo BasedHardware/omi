@@ -206,6 +206,28 @@ void main() {
       expect(PaidCancelOffer.parse(annual, (_) async => true), isNull);
     });
 
+    testWidgets('a fast rejection suppresses only the repeated claim, never direct cancellation', (tester) async {
+      var claims = 0;
+      final paid = PaidCancelOffer.parse(paidQuote(), (_) async {
+        claims++;
+        return false;
+      });
+      final (l10n, usage, result, _) = await toLastStep(tester, _yearly(), null, paid: paid);
+      await tester.tap(_button(l10n.cancelSubscription));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(claim));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(find.byKey(const ValueKey('cancel_paid_offer_error')), findsOneWidget);
+      await tester.tap(find.byKey(claim));
+      await tester.pump();
+      expect(claims, 1);
+      await tester.tap(find.byKey(decline));
+      await tester.pumpAndSettle();
+      expect(await result, isTrue);
+      expect(usage.cancels, 1);
+    });
+
     for (final yearly in [false, true]) {
       testWidgets('uses the verified price and both dates, accepts just once (yearly=$yearly)', (tester) async {
         final quote = paidQuote(yearly: yearly);
@@ -263,6 +285,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text(l10n.failedToCancelSubscription), findsOneWidget);
         expect(find.byKey(decline).hitTestable(), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 350));
         usage.pendingCancel = null;
         await tester.tap(find.byKey(decline));
         await tester.pumpAndSettle();

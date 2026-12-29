@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -621,7 +622,8 @@ class CancelTrialOfferStep extends StatelessWidget {
 
 class CancelOfferStep extends StatefulWidget {
   const CancelOfferStep._(
-      {required this.prefix,
+      {this.guardDoubleTap = false,
+      required this.prefix,
       required this.title,
       required this.subtitle,
       required this.body,
@@ -636,6 +638,7 @@ class CancelOfferStep extends StatefulWidget {
           required Future<String?> Function() onCancel}) =>
       Builder(
           builder: (context) => CancelOfferStep._(
+                guardDoubleTap: true,
                 prefix: 'cancel_paid_offer',
                 title: offer.title,
                 subtitle: 'Stay with Omi Pro and keep everything you have.',
@@ -654,6 +657,7 @@ class CancelOfferStep extends StatefulWidget {
                 onCancel: onCancel,
               ));
 
+  final bool guardDoubleTap;
   final String prefix, title, subtitle, acceptLabel;
   final Widget body, terms;
   final Future<String?> Function() onAccept, onCancel;
@@ -669,8 +673,23 @@ class _CancelOfferStepState extends State<CancelOfferStep> {
 
   bool get _busy => _accepting || _cancelling;
 
+  // A fast rejection can arrive between the two taps. Keep the other action available immediately.
+  bool? _lastTapWasCancel;
+  Timer? _doubleTapWindow;
+
+  @override
+  void dispose() {
+    _doubleTapWindow?.cancel();
+    super.dispose();
+  }
+
   Future<void> _run(Future<String?> Function() action, {required bool cancelling}) async {
-    if (_busy) return;
+    if (_busy || _lastTapWasCancel == cancelling) return;
+    if (widget.guardDoubleTap) {
+      _doubleTapWindow?.cancel();
+      _lastTapWasCancel = cancelling;
+      _doubleTapWindow = Timer(kDoubleTapTimeout, () => _lastTapWasCancel = null);
+    }
     setState(() {
       _accepting = !cancelling;
       _cancelling = cancelling;
