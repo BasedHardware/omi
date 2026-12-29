@@ -44946,7 +44946,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "sum(max by (step) (omi_go_batch_unpublished_sessions_over_1h{job=\"prod-omi-workerd\"})) or vector(0)",
+          "expr": "sum(max by (step) (omi_go_batch_unpublished_sessions_over_1h{job=\"prod-omi-workerd\"} and on (pod) (omi_go_batch_sampler_leader{job=\"prod-omi-workerd\"} == 1)))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -45017,16 +45017,16 @@
       }
     ],
     "updated": "2026-12-29T01:40:00Z",
-    "noDataState": "OK",
+    "noDataState": "Alerting",
     "execErrState": "KeepLast",
     "for": "30m",
     "keep_firing_for": "0s",
     "annotations": {
       "summary": "For 30 minutes, more than 500 Go Batch sessions have had finished text waiting over an hour to appear in a conversation.",
-      "threshold": "Sum the maximum per step across pods. The total must stay above 500 for 30 minutes.",
+      "threshold": "Read both steps from the leader pod and add them. The total must stay above 500, or be missing, for 30 minutes.",
       "user_impact": "Finished words appear hours late or are still missing. A new conversation may not appear yet, or an existing one may be missing its latest words.",
       "scope": "Go Batch publication on prod-omi-workerd (create and update).",
-      "verification": "Compare create and update waits. Selection includes retries and does not prove the words appeared. Only the leader refreshes omi_go_batch_unpublished_sessions_over_1h. Missing samples count as zero and keep this page quiet. Check the leader and scrape health before concluding the backlog cleared.",
+      "verification": "Compare create and update waits. Selection includes retries and does not prove the words appeared. Only the pod with omi_go_batch_sampler_leader 1 counts, because a former leader keeps its last value. This page also fires when no leader has reported for 30 minutes. Then check the workerd pods and their scrape first.",
       "safe_next_action": "Check omi_go_batch_publication_failures_total by cause and omi_go_batch_publication_selected_age_seconds by cohort. If the oldest 128 dirty sessions are all stuck, trace the shared cause. Preserve text and retries.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census"
     },

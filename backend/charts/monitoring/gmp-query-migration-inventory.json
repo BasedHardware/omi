@@ -1737,10 +1737,11 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum(max by (step) (omi_go_batch_unpublished_sessions_over_1h{job=\"prod-omi-workerd\"})) or vector(0)",
+      "expression": "sum(max by (step) (omi_go_batch_unpublished_sessions_over_1h{job=\"prod-omi-workerd\"} and on (pod) (omi_go_batch_sampler_leader{job=\"prod-omi-workerd\"} == 1)))",
       "file": "alerts/go-batch.json",
       "issues": [],
       "metrics": [
+        "omi_go_batch_sampler_leader",
         "omi_go_batch_unpublished_sessions_over_1h"
       ],
       "owner_title": "Go Batch text has waited over an hour for publication",
