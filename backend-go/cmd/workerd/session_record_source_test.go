@@ -34,7 +34,8 @@ func TestSourceCrashMissingAndResume(t *testing.T) {
 	if err != nil || len(m.Keys) != 2 {
 		t.Fatal(m, err)
 	}
-	wire := sessionAdmissionWire{Version: 1, Files: 2, Lane: "fresh", Keys: m.Keys, sessionRecordWire: {Kind: session.NativeRecord, Source: &source, RecordRanges: m.Ranges, Finish: &f.finish}}
+	record := sessionRecordWire{Kind: session.NativeRecord, Source: &source, RecordRanges: m.Ranges, Finish: &f.finish}
+	wire := sessionAdmissionWire{Version: 1, Files: 2, Lane: "fresh", Keys: m.Keys, sessionRecordWire: record}
 	crash = true
 	if f.post(f.uid, wire) != 422 || objects.creates != 1 || f.count("SELECT count(*) FROM session_chunks") != 0 {
 		t.Fatal("partial admission")

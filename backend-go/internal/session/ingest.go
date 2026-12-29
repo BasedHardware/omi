@@ -303,19 +303,9 @@ func (s Intake) AdmitRecord(ctx context.Context, uid string, d UploadDetails, re
 	err := s.Queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		return sc.Subject(ctx, "session.upload", receipt.Handle, func() error {
 			a := sc.Admitting()
-			var chunks []Chunk
-			for audio, readErr := range read {
-				if readErr != nil {
-					return errors.Join(ErrInvalid, readErr)
-				}
-				part, stageErr := s.stageRecordPart(ctx, a, d, len(chunks), audio)
-				if stageErr != nil {
-					return stageErr
-				}
-				chunks = append(chunks, part)
-			}
-			if len(chunks) != len(d.Keys) {
-				return ErrRecordManifestKey
+			chunks, stageErr := s.stageRecord(ctx, a, d, read)
+			if stageErr != nil {
+				return stageErr
 			}
 			var admitErr error
 			receipt.Chunks, receipt.Inserted, admitErr = s.Store.AdmitUpload(ctx, a, receipt.Handle, chunks, d)
@@ -350,4 +340,22 @@ func (s Intake) stageRecordPart(ctx context.Context, a queue.Admitting, d Upload
 		return Chunk{}, errors.Join(ErrInvalid, err)
 	}
 	return part[0], nil
+}
+
+func (s Intake) stageRecord(ctx context.Context, a queue.Admitting, d UploadDetails, read func(func(Audio, error) bool)) ([]Chunk, error) {
+	var chunks []Chunk
+	for audio, readErr := range read {
+		if readErr != nil {
+			return nil, errors.Join(ErrInvalid, readErr)
+		}
+		part, stageErr := s.stageRecordPart(ctx, a, d, len(chunks), audio)
+		if stageErr != nil {
+			return nil, stageErr
+		}
+		chunks = append(chunks, part)
+	}
+	if len(chunks) != len(d.Keys) {
+		return nil, ErrRecordManifestKey
+	}
+	return chunks, nil
 }
