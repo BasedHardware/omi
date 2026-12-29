@@ -55,6 +55,7 @@ abstract final class EpisodePresentation {
     // Display names are not identities: two People records can share a name.
     final others = <String, String>{};
     for (final segment in segments) {
+      if (!SpeakerNames.hasSpeakerEvidence(segment)) continue;
       if (segment.isUser) {
         final name = ownerLabel ?? names.forSegment(segment);
         if (name.isNotEmpty) owner.add(name);

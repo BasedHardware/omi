@@ -47,6 +47,45 @@ void main() {
         'Synthetic speech.');
   });
 
+  test('unlabeled local speech consumes no number on screen or in an exported slice', () {
+    final local = seg(7)..sttProvider = 'on_device:parakeet_v2';
+    final cloud = seg(42, text: 'Hello');
+    final rows = [local, cloud];
+    expect(SpeakerNames.forSegments(rows, l10n: en).forSegment(cloud), 'Speaker 1');
+    expect(TranscriptSegment.getDisplaySpeakerId(42, rows), 1);
+    expect(TranscriptSegment.segmentsAsString([cloud], numberingSegments: rows, l10n: en, people: [], ownerName: 'Ada'),
+        'Speaker 1: Hello');
+  });
+
+  test('unlabeled local audio cannot qualify a reused live voice or collapse genuine voices', () {
+    final hidden = [for (int i = 0; i < 9; i++) seg(i)..sttProvider = 'on_device:test'];
+    hidden.first.end = 12;
+    final short = seg(0);
+    final substantial = seg(42)..end = 7;
+    final rows = [...hidden, short, substantial];
+    final live = SpeakerNames.forSegments(rows, l10n: en, deferShortVoices: true);
+    expect(live.forSegment(short), en.unnamedSpeakerLabel);
+    expect(live.forSegment(substantial), en.speakerWithId('1'));
+    expect(SpeakerNames.forSegments(rows, l10n: en).forSegment(short), en.speakerWithId('1'));
+  });
+
+  test('the header cannot infer an owner, person or extra voice from on-device speech', () {
+    final rows = [
+      seg(2, isUser: true)..sttProvider = 'on_device:test',
+      seg(3, personId: 'hidden')..sttProvider = 'on_device:test',
+      seg(4)..sttProvider = 'on_device:test',
+      seg(5, personId: 'known'),
+      seg(6),
+    ];
+    final meta = ConversationDetailMeta.participants(rows,
+        you: 'You',
+        personName: (id) => id == 'known' ? 'Ada' : 'Bo',
+        speakers: const ConversationSpeakers(status: 'resolved', participantSpeakerIds: [2, 3, 4, 5, 6]));
+    expect(meta.named, ['Ada']);
+    expect(meta.unnamed, 1);
+    expect(meta.uncounted, isFalse);
+  });
+
   test('anonymous speakers are numbered densely in order of first appearance', () {
     // Owner is SPEAKER_00; the others are 2 and 7 (a provider restart left a gap).
     final segments = [seg(0, isUser: true), seg(7), seg(2), seg(7), seg(0, isUser: true)];
