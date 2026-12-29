@@ -1650,13 +1650,6 @@ class SharedPreferencesUtil {
     return ms > 0 ? DateTime.fromMillisecondsSinceEpoch(ms) : null;
   }
 
-  /// Records a fresh server sync timestamp for the current account's conversation cache.
-  Future<void> markCachedConversationsUpdatedAt(DateTime updatedAt) async {
-    final ownerUid = uid;
-    if (ownerUid.isEmpty || cachedConversationsOwner != ownerUid) return;
-    await saveInt(_cachedConversationsUpdatedAtKey, updatedAt.millisecondsSinceEpoch);
-  }
-
   /// Whether Home can count on rows for [ownerUid] before reading them. True only for a cache this
   /// account wrote: one from before accounts were stamped, or another account's, is not.
   bool hasCachedConversationsFor(String ownerUid) =>
@@ -1793,8 +1786,8 @@ class SharedPreferencesUtil {
   /// UI isolate. Rows are stored as Home draws them, without transcripts.
   ///
   /// Pass [updatedAt] when writing a fresh server snapshot; omit it for local
-  /// cache maintenance (merges, visibility patches) so an older sync timestamp
-  /// for the same account is preserved instead of looking freshly synced.
+  /// cache maintenance (merges, visibility patches) so an existing sync timestamp
+  /// for the same account is preserved and an absent one is never invented.
   Future<void> cacheConversations(List<ServerConversation> value, {DateTime? updatedAt}) async {
     final generation = ++_cachedConversationsGeneration;
     final session = _conversationCacheReadSession;
@@ -1802,8 +1795,7 @@ class SharedPreferencesUtil {
     final existingUpdatedAt = updatedAt == null && ownerUid.isNotEmpty && cachedConversationsOwner == ownerUid
         ? getInt(_cachedConversationsUpdatedAtKey)
         : 0;
-    final resolvedUpdatedAtMs = updatedAt?.millisecondsSinceEpoch ??
-        (existingUpdatedAt > 0 ? existingUpdatedAt : clock.now().millisecondsSinceEpoch);
+    final resolvedUpdatedAtMs = updatedAt?.millisecondsSinceEpoch ?? (existingUpdatedAt > 0 ? existingUpdatedAt : null);
     bool current() => session == _conversationCacheReadSession && uid == ownerUid;
     final snapshot = List<ServerConversation>.of(_excludeConfirmedConversationDeletes(value));
     final encoded =
@@ -1823,7 +1815,11 @@ class SharedPreferencesUtil {
       return;
     }
     if (ownerUid.isNotEmpty) {
-      await saveInt(_cachedConversationsUpdatedAtKey, resolvedUpdatedAtMs);
+      if (resolvedUpdatedAtMs != null) {
+        await saveInt(_cachedConversationsUpdatedAtKey, resolvedUpdatedAtMs);
+      } else {
+        await remove(_cachedConversationsUpdatedAtKey);
+      }
       if (generation != _cachedConversationsGeneration || !current()) return;
       await saveString(_cachedConversationsOwnerKey, ownerUid);
     }

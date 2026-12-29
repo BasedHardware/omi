@@ -936,20 +936,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
       if (!hasActiveHomeFilter) {
         _lastConversationsSyncedAt = sentAt;
-        if (since == null) {
-          final owner = SharedPreferencesUtil().uid;
-          unawaited(_queueConversationPersistence(() async {
-            if (generation != _sessionGeneration ||
-                fetchRevision != _conversationFetchRevision ||
-                !_isSignedIn() ||
-                SharedPreferencesUtil().uid != owner) {
-              return;
-            }
-            await SharedPreferencesUtil().markCachedConversationsUpdatedAt(sentAt);
-          }).catchError((Object e) {
-            Logger.debug('ConversationProvider: updating cache timestamp failed: $e');
-          }));
-        }
       }
 
       final rawNewConversations = result.items;
@@ -1068,6 +1054,25 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         searchedConversations = searchedConversations.map(reconcileHeldRow).whereType<ServerConversation>().toList();
       }
       conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+
+      if (since == null && !hasActiveHomeFilter && conversations.isNotEmpty) {
+        final cacheRows = List<ServerConversation>.of(conversations);
+        final owner = SharedPreferencesUtil().uid;
+        unawaited(_queueConversationPersistence(() async {
+          if (generation != _sessionGeneration ||
+              fetchRevision != _conversationFetchRevision ||
+              !_isSignedIn() ||
+              SharedPreferencesUtil().uid != owner) {
+            return;
+          }
+          await SharedPreferencesUtil().cacheConversations(
+            cacheRows.where((row) => !_mergedAwayConversationIds.contains(row.id)).toList(),
+            updatedAt: sentAt,
+          );
+        }).catchError((Object e) {
+          Logger.debug('ConversationProvider: caching refreshed conversations failed: $e');
+        }));
+      }
 
       if (hasActiveSearch) {
         _groupSearchConvosByDateWithoutNotify();

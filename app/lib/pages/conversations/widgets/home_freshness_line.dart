@@ -138,35 +138,43 @@ class _HomeFreshnessLineState extends State<HomeFreshnessLine> {
                 button: true,
                 liveRegion: widget.loadFailed,
                 label: label,
+                onTap: _handleTap,
                 excludeSemantics: true,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
+                  excludeFromSemantics: true,
                   onTap: _handleTap,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, 0, OmiSpacing.md, OmiSpacing.xs),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_retrying) ...[
-                          OmiSpinner(size: OmiSpinnerSize.small, color: OmiColors.textTertiary),
-                          const SizedBox(width: 6),
-                        ] else if (widget.loadFailed) ...[
-                          Icon(
-                            isConnected ? Icons.sync_problem_rounded : Icons.cloud_off_rounded,
-                            size: 13,
-                            color: OmiColors.textTertiary,
-                          ),
-                          const SizedBox(width: 5),
-                        ],
-                        Flexible(
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: OmiType.caption.copyWith(fontSize: 12, color: OmiColors.textTertiary),
-                          ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: kOmiMinTapTarget, minWidth: double.infinity),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.lg),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_retrying) ...[
+                              OmiSpinner(size: OmiSpinnerSize.small, color: OmiColors.textTertiary),
+                              const SizedBox(width: 6),
+                            ] else if (widget.loadFailed) ...[
+                              Icon(
+                                isConnected ? Icons.sync_problem_rounded : Icons.cloud_off_rounded,
+                                size: 13,
+                                color: OmiColors.textTertiary,
+                              ),
+                              const SizedBox(width: 5),
+                            ],
+                            Flexible(
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: OmiType.caption.copyWith(color: OmiColors.textTertiary),
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),

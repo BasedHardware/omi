@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -15,7 +16,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversations/widgets/home_freshness_line.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
-import 'package:omi/ui/components/omi_spinner.dart';
+import 'package:omi/ui/ui.dart';
 
 class _FakeConnectivityProvider extends ChangeNotifier implements ConnectivityProvider {
   _FakeConnectivityProvider({bool connected = true}) : _connected = connected;
@@ -265,6 +266,12 @@ void main() {
         expect(calls, 1);
         expect(find.byType(OmiSpinner), findsOneWidget);
 
+        // Meets 44pt minimum tap target (F4) and exposes semantic tap action for VoiceOver/TalkBack (F2).
+        expect(tester.getSize(find.byKey(const Key('home_freshness_line'))).height,
+            greaterThanOrEqualTo(kOmiMinTapTarget));
+        final semantics = tester.getSemantics(find.byKey(const Key('home_freshness_line')));
+        expect(semantics.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+
         completer.complete();
         await tester.pumpAndSettle();
         expect(find.byType(OmiSpinner), findsNothing);
@@ -297,9 +304,12 @@ void main() {
       prefs.uid = 'user-2';
       expect(prefs.cachedConversationsUpdatedAt, isNull);
 
-      // Sign-out clear removes the timestamp.
-      prefs.uid = 'user-1';
+      // Maintenance write without updatedAt on a legacy cache (no prior timestamp) does not invent one (F3).
       await prefs.clear();
+      prefs.uid = 'user-1';
+      await withClock(Clock.fixed(t2), () async {
+        await prefs.cacheConversations([_convo('c1', t1)]);
+      });
       expect(prefs.cachedConversationsUpdatedAt, isNull);
     });
 
@@ -345,13 +355,18 @@ void main() {
         expect(provider.hasRefreshFailure, isTrue);
         expect(provider.lastConversationsSyncedAt, now);
 
-        // Warm resume online: recovers and updates timestamp to `later`.
+        // Warm resume online: recovers, updates timestamp to `later`, and persists the new rows with that timestamp (F1).
         api.handler = () async => ApiSuccess([_convo('c3', later), _convo('c2', now)]);
         await withClock(Clock.fixed(later), () async {
           await provider.forceRefreshConversations();
         });
         expect(provider.hasRefreshFailure, isFalse);
         expect(provider.lastConversationsSyncedAt, later);
+
+        // Allow queued cache persistence to complete, then verify disk holds both c3 and `later`.
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(SharedPreferencesUtil().cachedConversationsUpdatedAt, later);
+        expect(SharedPreferencesUtil().cachedConversations.map((c) => c.id), contains('c3'));
       });
     });
   });
