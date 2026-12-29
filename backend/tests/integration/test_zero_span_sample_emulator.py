@@ -52,7 +52,7 @@ def test_zero_span_snapshot_is_bounded_and_read_only(plane, monkeypatch):
         for target in ('live', None):
             reads.clear()
             got = sample._read(uid, target, 110, day)
-            assert reads == [3, 1, 1]
+            assert reads == ([3, 1, 1] if target else [3, 1, 1, 1])
             assert 'unrelated' not in got
             assert sample._coverage(uid, got, 100, 110) == 9
     after = conv.get()
@@ -81,3 +81,20 @@ def test_zero_span_snapshot_is_bounded_and_read_only(plane, monkeypatch):
     ]:
         owner.set(policy)
         assert sample._read(uid, None, 110, day) is None
+
+
+def test_recording_precedes_newer_v3_card(plane):
+    client, _, uid = plane
+    conversations = client.collection('users').document(uid).collection('conversations')
+    conversations.document('recording').set(
+        {
+            'recording': True,
+            'started_at': datetime.fromtimestamp(100, timezone.utc),
+            'transcript_segments': [{'text': '声', 'speaker_id_scope': 'a' * 32 + ':0', 'start': 0, 'end': 9}],
+        }
+    )
+    conversations.document('card').set(
+        {'started_at': datetime.fromtimestamp(102, timezone.utc), 'v3_derived': True, 'v3_recording_ids': ['recording']}
+    )
+    row = sample._read(uid, None, 110, int(time.time()) // 86400)
+    assert row and sample._coverage(uid, row, 100, 110) == 9

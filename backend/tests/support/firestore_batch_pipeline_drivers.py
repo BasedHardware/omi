@@ -280,6 +280,7 @@ def entries():
         ),
         DriverEntry(
             'utils.batch_pipeline.zero_span_sample._latest_before',
+            domains={'recording': [True, False]},
             base={'conversations': ref_collection('users/synthetic-owner/conversations'), 'end': 2000000000.0},
             neutrals={'rpc': ({}, 'read-only transaction, RPC timeout and retry settings only')},
         ),

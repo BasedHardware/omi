@@ -212,11 +212,6 @@ def _rule_from_store(key: str, doc: Mapping[str, Any]) -> FlagRule:
 _cache = _SnapshotCache()
 
 
-def cached_snapshot() -> Snapshot:
-    """Return the current process snapshot without starting or waiting for a refresh."""
-    return _cache._snapshot
-
-
 def snapshot() -> Snapshot:
     return _cache.get()
 

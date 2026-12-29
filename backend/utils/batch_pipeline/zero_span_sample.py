@@ -8,13 +8,21 @@ import re
 import time
 import zlib
 
+from google.cloud.firestore_v1 import FieldFilter
 from prometheus_client import Counter
 
+from database import _client, redis_db
+from database.batch_account_authority_schema import account_recording_policy_denies, data_protection_denies
+from database.batch_pipeline_reads import BudgetedSnapshot, budgeted_transaction
+from utils import executors, omi_flags
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
 from utils.executor_marks import no_provider_call
+from utils.sync.live_speech_dedupe import live_speech_union
 
 SAMPLE_FLAG_KEY = 'batch_zero_span_sample'
 SAMPLE_RATE = 0.05
-DAILY_LOOKUPS = 10_000  # Five reads per slot, across all upload services.
+DAILY_LOOKUPS = 8_000  # At most six document reads per snapshot across all upload services.
+_LANGUAGES = ('ja', 'ko', 'zh', 'ar', 'multi', 'other')
 _DAY = 86_400
 _LISTEN = re.compile(r'[0-9a-f]{32}:[0-9]+')
 _EXCLUDED = (
@@ -46,25 +54,28 @@ SECONDS = Counter(
     'omi_batch_pipeline_zero_span_sample_seconds_total', 'Seconds in matches and live gaps.', ['language', 'kind']
 )
 
+for _lang in _LANGUAGES:
+    for _outcome in ('covered', 'gap', 'miss', 'excluded', 'quota', 'busy', 'disabled', 'invalid', 'unavailable'):
+        PIECES.labels(_lang, _outcome)
+    for _kind in ('matched', 'uncovered'):
+        SECONDS.labels(_lang, _kind)
+
 
 def observe(uid, target, language, start, duration):
     """Submit only scalar metadata. No queue, no waiting on a worker or network call."""
     if random.random() >= SAMPLE_RATE:
         return
-    lang = language if language in ('ja', 'ko', 'zh', 'ar', 'multi') else 'other'
+    primary = language.partition('-')[0] if isinstance(language, str) else None
+    lang = primary if primary in _LANGUAGES else 'other'
     try:
-        from utils.executors import read_cache_shadow_executor, submit_with_context
-
-        submit_with_context(read_cache_shadow_executor, _sample, uid, target, lang, start, duration)
+        executors.submit_with_context(executors.read_cache_shadow_executor, _sample, uid, target, lang, start, duration)
     except Exception:
         PIECES.labels(lang, 'busy').inc()
 
 
 def _reserve(day):
-    from database.redis_db import bounded_redis, reserve_rate_limit_slot
-
-    with bounded_redis():
-        return reserve_rate_limit_slot(str(day), 'batch-zero-span-sample', DAILY_LOOKUPS, 2 * _DAY)[0]
+    with redis_db.bounded_redis():
+        return redis_db.reserve_rate_limit_slot(str(day), 'batch-zero-span-sample', DAILY_LOOKUPS, 2 * _DAY)[0]
 
 
 @no_provider_call
@@ -78,12 +89,8 @@ def _sample(uid, target, lang, start, duration):
 
 
 def _measure(uid, target, lang, start, duration):
-    from utils import omi_flags
-
-    # Never initiate a flag-store read for an optional measurement.
-    snapshot = omi_flags.cached_snapshot()
-    rule = snapshot.rules.get(SAMPLE_FLAG_KEY)
-    if rule is not None and not omi_flags.evaluate(rule, uid).enabled:
+    rule = omi_flags.resolve(SAMPLE_FLAG_KEY, uid)
+    if rule is not None and not rule.enabled:
         return 'disabled'
     if not uid or '/' in uid or (target and '/' in target) or not (0 < duration <= 7200 and math.isfinite(start)):
         return 'invalid'
@@ -93,31 +100,25 @@ def _measure(uid, target, lang, start, duration):
     row = _read(uid, target, start + duration, day)
     if row is None:
         return 'excluded'
-    if not row:
-        return 'miss'
-    covered = _coverage(uid, row, start, start + duration)
+    covered = _coverage(uid, row, start, start + duration) if row else 0
     if not covered:
         return 'miss'
     SECONDS.labels(lang, 'matched').inc(duration)
-    SECONDS.labels(lang, 'uncovered').inc(max(0, duration - covered))
-    return 'matched'
+    uncovered = max(0, duration - covered)
+    SECONDS.labels(lang, 'uncovered').inc(uncovered)
+    return 'gap' if uncovered >= 1 else 'covered'
 
 
-def _latest_before(conversations, end, rpc):
-    from google.cloud.firestore_v1 import FieldFilter
-
+def _latest_before(conversations, end, recording, rpc):
     before = FieldFilter('started_at', '<', datetime.fromtimestamp(end, timezone.utc))
-    query = conversations.where(filter=before).order_by('started_at', direction='DESCENDING').limit(1)
-    return query.select(_FIELDS).get(**rpc)
+    query = conversations.where(filter=before).order_by('started_at', direction='DESCENDING')
+    if recording:
+        query = query.where(filter=FieldFilter('recording', '==', True)).order_by('__name__')
+    return query.limit(1).select(_FIELDS).get(**rpc)
 
 
 def _read(uid, target, end, day):
-    from database._client import get_firestore_client
-    from database.batch_account_authority_schema import account_recording_policy_denies, data_protection_denies
-    from database.batch_pipeline_reads import BudgetedSnapshot, budgeted_transaction
-    from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
-
-    client = get_firestore_client()
+    client = _client.get_firestore_client()
     owner = client.collection('users').document(uid)
     tx = BudgetedSnapshot(client, max_attempts=1, read_only=True)
     budget = ArtifactReadBudget(time.monotonic() + 1.5, 0, 0)
@@ -149,7 +150,9 @@ def _read(uid, target, end, day):
             if not doc.exists:
                 return {}
         else:
-            docs = _latest_before(conversations, end, options())
+            docs = _latest_before(conversations, end, True, options()) or _latest_before(
+                conversations, end, False, options()
+            )
             if not docs:
                 return {}
             doc = docs[0]
@@ -188,26 +191,18 @@ def _lines(uid, row):
 
 def _coverage(uid, row, start, end):
     """Union of half-open live line intervals, clipped to this one piece."""
-    origin = row['started_at'].timestamp()
-    intervals = []
+    live = []
     for line in _lines(uid, row):
-        if line.get('deleted') or not _LISTEN.fullmatch(line.get('speaker_id_scope') or ''):
+        scope = (line.get('provider_speaker') or {}).get('scope') or line.get('speaker_id_scope')
+        if line.get('deleted') or not _LISTEN.fullmatch(scope or ''):
             continue
         if not isinstance(line.get('text'), str) or not any(c.isalnum() for c in line['text']):
             continue
+        # Never fall back to offsets when an explicit capture window is malformed.
         lo, hi = line.get('audio_capture_start'), line.get('audio_capture_end')
-        relative = lo is None and hi is None
-        if relative:
+        if lo is None and hi is None:
             lo, hi = line.get('start'), line.get('end')
-        if not all(type(n) in (int, float) and math.isfinite(n) for n in (lo, hi)):
-            continue
-        if relative:
-            lo, hi = origin + lo, origin + hi
-        lo, hi = max(lo, start), min(hi, end)
-        if lo < hi:
-            intervals.append((lo, hi))
-    covered, through = 0.0, start
-    for lo, hi in sorted(intervals):
-        covered += max(0, hi - max(lo, through))
-        through = max(through, hi)
-    return covered
+        if all(type(n) in (int, float) and math.isfinite(n) for n in (lo, hi)) and lo < hi:
+            live.append(line)
+    union, _ = live_speech_union(live, live_origin=row['started_at'].timestamp(), live_pinned=False)
+    return sum(max(0, min(hi, end) - max(lo, start)) for lo, hi in union)
