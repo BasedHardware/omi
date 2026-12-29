@@ -54,7 +54,7 @@ func TestCompletionRestartBeforeSQLAck(t *testing.T) {
 			if err != nil || fanout.State != finalization.FanoutAcquired || fanout.Key == "" {
 				t.Fatalf("claim: %+v %v", fanout, err)
 			}
-			if _, err := store.CompleteFanout(ctx, g, claim, true, false); err != nil {
+			if _, err := store.CompleteFanout(ctx, g, claim, true); err != nil {
 				t.Fatal(err)
 			}
 			committedAt := store.Clock.Now()

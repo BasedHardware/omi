@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from database import conversations, home_feed, home_visibility_index, pipeline_ledger_census
+from database import conversations, home_feed, home_visibility_index
 from services import home_health_review
 from tests.unit.test_fsr_wq4_cursor import CountingQuery
 from utils.conversations import home_step
@@ -207,7 +207,6 @@ def test_home_read_masks_keep_the_processing_clocks(store, monkeypatch):
     assert masks
     for fields in (
         home_feed.CONVERSATION_FIELDS,
-        pipeline_ledger_census.CONVERSATION_FIELDS,
         home_health_review.METADATA_FIELDS,
         *masks,
     ):

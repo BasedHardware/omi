@@ -1024,7 +1024,6 @@ tests/unit/test_live_receipt_overlap.py	2.6
 tests/unit/test_cross_device_coverage.py	2.6
 tests/unit/test_messaging_keiki.py	2.6
 tests/unit/test_speaker_learning_jobs.py	2.6
-tests/unit/test_pipeline_ledger.py	2.6
 tests/unit/test_manual_speaker_assignments.py	2.6
 tests/unit/test_live_demand_telemetry.py	2.6
 tests/unit/test_from_segments_503_attribution.py	2.6
@@ -1081,7 +1080,6 @@ tests/unit/test_home_index_cutoff.py	2.5
 tests/unit/test_mobile_batch_disconnect.py	2.5
 tests/unit/test_durable_queue.py	2.5
 tests/unit/test_firestore_read_levers.py	2.5
-tests/unit/test_pipeline_ledger_routes.py	2.5
 tests/unit/test_yearly_switch_price_test.py	2.5
 tests/unit/test_held_capture_coverage.py	2.5
 tests/unit/test_plugin_transport.py	2.5
@@ -1303,7 +1301,6 @@ tests/unit/test_live_poison_persist_recovery.py	2.1
 tests/unit/test_batch_pipeline_phrase_boost.py	2.1
 tests/unit/test_audio_timeline_segment_collapse.py	2.1
 tests/unit/test_firestore_field_indexes.py	2.1
-tests/unit/test_pipeline_ledger_census.py	2.1
 tests/unit/test_firestore_historic_index_qualification.py	2.1
 tests/unit/test_batch_projection_privacy_hold.py	2.1
 tests/unit/test_shared_conversation_field_exposure.py	2.1

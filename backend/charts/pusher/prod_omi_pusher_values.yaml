@@ -910,7 +910,6 @@ podMonitoring:
     - omi_owner_recognition_proof_refusals
     - omi_parity_pack_capture_events
     - omi_person_voice_learning
-    - omi_pipeline_ledger_stage_seconds
     - omi_processing_backlog_choice
     - omi_product_event
     - omi_product_event_user_daily_over

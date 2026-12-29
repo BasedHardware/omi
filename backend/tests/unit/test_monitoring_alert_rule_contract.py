@@ -1361,8 +1361,6 @@ EXTERNAL_ALERT_METRICS = {
     "stackdriver_monitoring_last_scrape_error": "prometheus-stackdriver-exporter",
     # Workspace gate runner (infra/metrics/pipeline-census/gate.py) writes a
     # node_exporter textfile; it is not a backend process.
-    "omi_pipeline_ledger_gate_receipt_generated_at_seconds": "workspace census gate textfile",
-    "omi_pipeline_ledger_gate_verdict": "workspace census gate textfile",
     "omi:batch_gpu_auto_floor_peak": "kube-prometheus-stack/prod_omi_monitoring_values.yaml",
     "omi_go_batch_extra_try_total": "backend-go/internal/adapters/sessionstore/second_error.go",
     "omi_go_batch_gpu_handover_total": "backend-go/internal/adapters/sessionstore/routes.go",
@@ -1477,7 +1475,6 @@ def _declared_backend_metric_names() -> set[str]:
             names.update(metric.name for metric in registry.collect())
         if path in (
             REPO / 'backend/utils/executors.py',
-            REPO / 'backend/utils/conversations/pipeline_ledger_metrics.py',
         ):
             # These helpers construct/reuse registered Gauge objects with fixed names.
             names |= set(re.findall(r"_gauge\(\s*['\"]([a-zA-Z0-9_:]+)['\"]", path.read_text(encoding='utf-8')))

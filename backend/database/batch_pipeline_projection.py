@@ -187,46 +187,6 @@ class ProjectionStore:
                 'event=batch_projection action=notes_wake outcome=error exception_type=%s', type(error).__name__
             )
 
-    def _observe_transcription(self, binding: ProjectionBinding, now: float, accounting: dict, result: dict) -> None:
-        """Fail-open C1 transcript-landed write: ``sealed -> transcribed``.
-
-        Runs after the durable completion that published this capture's
-        transcript, on the same event clock (``now``) the completion used. Only a
-        first completion reaches here: a replay returns an earlier result with
-        no write, and a source deletion keeps its erasure fence and gets no new
-        durable row. Speech counters come from the immutable completion summary,
-        never from a query.
-        """
-        capture_id = binding.target_conversation_id
-        if not isinstance(capture_id, str) or not capture_id:
-            return
-        if accounting.get('source_deleted') or (result or {}).get('reason_code') == 'source_deleted':
-            return
-        seconds = accounting.get('seconds')
-        speech_seconds = float(seconds) if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else 0.0
-        try:
-            from database import pipeline_ledger
-
-            owner_ref = self.client.collection('users').document(binding.owner_id)
-            source_ref = owner_ref.collection('conversations').document(capture_id)
-            pipeline_ledger.advance(
-                binding.owner_id,
-                capture_id,
-                pipeline_ledger.TRANSCRIBED,
-                now=now,
-                speech_seconds=speech_seconds,
-                has_speech=speech_seconds > 0,
-                speech_basis='transcript',
-                source_ref=source_ref,
-                owner_ref=owner_ref,
-                firestore_client=self.client,
-            )
-        except Exception as error:  # The durable completion is already authoritative.
-            logger.warning(
-                'event=batch_projection action=ledger outcome=error stage=transcribed exception_type=%s',
-                type(error).__name__,
-            )
-
     def read(self, segment_id: str) -> tuple[dict[str, Any], dict[str, Any], ProjectionBinding]:
         # This snapshot is a fetch hint only. Every mutation rereads it atomically.
         job: dict[str, Any] = self.ref('jobs', segment_id).get().to_dict() or {}
@@ -1518,7 +1478,7 @@ class ProjectionStore:
             elif capture_end.enabled() and binding.record_origin and not binding.partial_record and not source_deleted:
                 # Every unit of the record landed. A sealed live record without
                 # notes needs no first-summary deadline: its obligation is due
-                # now, and the wake follows the ledger's ``transcribed`` below.
+                # now, and the wake follows the completion commit.
                 outbox = FirestoreEnrichmentOutbox(self.client)
                 writes = []
                 for canonical in sorted(notes_outputs):
@@ -1604,7 +1564,7 @@ class ProjectionStore:
                 and landed_row.get('record_sealed_at') == sealed_at
                 and landed_row.get(capture_end.UNITS_LANDED_FIELD) != sealed_at
             ):
-                # Commit v3's successor proof with the final unit. The later ledger write is best effort.
+                # Commit v3's successor proof with the final unit.
                 recording = self.client.collection('users').document(binding.owner_id).collection('conversations')
                 transaction.update(recording.document(cid), {capture_end.UNITS_LANDED_FIELD: sealed_at})
                 recording_facts.landed(transaction, recording.document(cid), notes_outputs, native_silent_finish)
@@ -1661,8 +1621,6 @@ class ProjectionStore:
             if outcome == 'whole_record_consumed':
                 v3_triggers.enqueue_pending(binding.owner_id, source='manual_end', manual_end_id=recording_id)
         if changed:
-            # Before any notes wake: the woken callback's seal proof reads this stage.
-            self._observe_transcription(binding, now, completion_accounting, result)
             order = completion_accounting.get('tail_sibling_order')
             if order and not completion_accounting.get('source_deleted'):
                 tail_priority_metrics.SIBLING_ORDER.labels(order).inc()

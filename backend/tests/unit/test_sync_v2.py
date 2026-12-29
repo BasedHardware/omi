@@ -1937,16 +1937,15 @@ class TestV2EndpointExecution:
     @pytest.mark.parametrize(
         'stored, accepted, retry', [('stored', True, False), ('duplicate', True, False), ('unbound', False, True)]
     )
-    async def test_capture_end_stores_the_marker_and_types_the_ledger_end(
+    async def test_capture_end_stores_the_marker_without_secondary_writes(
         self, sync_endpoint_module, monkeypatch, stored, accepted, retry
     ):
         _, _, module = sync_endpoint_module
         monkeypatch.delenv('SYNC_UPLOAD_WATERMARK_ENABLED', raising=False)
-        saved, ended = [], []
+        saved = []
         module.capture_end_db = SimpleNamespace(
             store=lambda uid, session, marker: saved.append((uid, session, marker)) or (stored, 'conversation')
         )
-        module.pipeline_ledger = SimpleNamespace(record_end=lambda uid, cid, **kw: ended.append((uid, cid, kw)))
 
         async def run(executor, fn, *args, **kwargs):
             return fn(*args, **kwargs)
@@ -1961,11 +1960,6 @@ class TestV2EndpointExecution:
             'user_initiated',
             0,
         )
-        if stored == 'stored':
-            assert ended[0][:2] == ('synthetic', 'conversation')
-            assert ended[0][2]['end_at'] == marker['end_at'] and ended[0][2]['last_speech_at'] == 1000.0
-        else:
-            assert not ended
 
     async def test_capture_end_refuses_a_malformed_marker_and_reports_a_store_outage(
         self, sync_endpoint_module, monkeypatch

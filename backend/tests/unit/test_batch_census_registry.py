@@ -574,8 +574,8 @@ def test_conversations_and_cap_hold_indexes_stay_collection_scoped():
     ) in signatures
     # Census declarations also add the per-clock composites the exporter's
     # oldest-age reads need, the allowance-hold composite, the two stage-scoped
-    # speaker outbox composites, the enrichment outbox sub-stocks and the
-    # pipeline-ledger group index. No conversations or stt_cap_holds index is
+    # speaker outbox composites, the enrichment outbox sub-stocks.
+    # No conversations or stt_cap_holds index is
     # duplicated here; their scoped twins predate this change.
     census = [
         requirement
@@ -585,10 +585,9 @@ def test_conversations_and_cap_hold_indexes_stay_collection_scoped():
         in {
             'enrichment_outbox_parked',
             'enrichment_outbox_sync_hold',
-            'pipeline_ledger_group_stage_admitted_at',
         }
     ]
-    assert len(census) == 13
+    assert len(census) == 12
     assert any(
         requirement.identifier == 'prod_batch_census_compute_hold_admission_age'
         and [field.field_path for field in requirement.fields]
@@ -599,7 +598,6 @@ def test_conversations_and_cap_hold_indexes_stay_collection_scoped():
     assert {requirement.collection_group for requirement in census} >= {
         'batch_pipeline_prod_jobs',
         'sync_reprocess_outbox',
-        'pipeline_ledger',
     }
     assert all('dev' not in requirement.collection_group for requirement in census)
 

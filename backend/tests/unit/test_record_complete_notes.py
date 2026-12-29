@@ -32,7 +32,7 @@ def recording(monkeypatch, request):
     monkeypatch.setattr(reprocess, 'owns_runtime', lambda: True)
     client = StrictFirestore()
     store = ProjectionStore(SimpleNamespace(client=client, namespace='record_notes'))
-    for method in ('_mirror', '_settle_allowance', '_observe_transcription'):
+    for method in ('_mirror', '_settle_allowance'):
         monkeypatch.setattr(store, method, Mock())
     count = getattr(request, 'param', 2)
     segments = ('first',) if count == 1 else ('first', *(f'middle-{i}' for i in range(count - 2)), 'last')
@@ -550,7 +550,7 @@ def _sealed_live(f, **extra):
 
 
 @pytest.mark.parametrize('notes_written', [False, True])
-def test_eager_off_sealed_live_record_completion_wakes_first_notes_now_after_the_ledger(
+def test_eager_off_sealed_live_record_completion_wakes_first_notes_on_unit_completion(
     recording, monkeypatch, notes_written
 ):
     # Production runs with eager record notes off: units mark the main settle
@@ -559,7 +559,6 @@ def test_eager_off_sealed_live_record_completion_wakes_first_notes_now_after_the
     monkeypatch.setenv('RECORD_NOTES_EAGER_ENABLED', 'false')
     row = _sealed_live(f, **({'summary_completed_at': NOW - 60} if notes_written else {}))
     order = []
-    f.store._observe_transcription.side_effect = lambda *args: order.append('ledger')
     f.wake.side_effect = lambda row_id, token: order.append('wake')
     # Without a queue binding (this fixture) no wake is armed; give the row one.
     monkeypatch.setattr(FirestoreEnrichmentOutbox, '_can_wake', lambda self, row, effects=False: True)
@@ -572,12 +571,11 @@ def test_eager_off_sealed_live_record_completion_wakes_first_notes_now_after_the
     if notes_written:
         # After the first notes a later copy keeps its normal clock.
         assert row.get().to_dict()['due_at'] == NOW + 120
-        assert order == ['ledger']
+        assert order == []
     else:
         stored = row.get().to_dict()
         assert stored['due_at'] == stored['task_due_at'] == NOW + 5
-        # The woken callback's seal proof reads the ledger stage, so it lands first.
-        assert order == ['ledger', 'wake']
+        assert order == ['wake']
         assert f.wake.call_args.args == (reprocess.key(f.binding.owner_id, 'capture'), stored['task_token'])
 
 
@@ -628,7 +626,7 @@ def test_a_unit_held_for_recovery_does_not_hold_the_sealed_records_first_notes(r
         # Every other unit landed: the seal is stamped once and notes are due now.
         assert conversation['sync_processing_hold']['units_settled_seal_at'] == NOW - 300
         assert conversation['sync_processing_hold']['held'] is True
-        assert capture_end.seal_proof(conversation, None) == 'units_held'
+        assert capture_end.seal_proof(conversation) == 'units_held'
         stored = row.get().to_dict()
         assert stored['due_at'] == stored['task_due_at'] == NOW + 5
         # The new wake goes out with the rotated token.

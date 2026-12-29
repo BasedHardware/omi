@@ -29,7 +29,7 @@ def test_facts_are_content_free_immutable_siblings(monkeypatch):
 
 
 def test_sibling_delete_pages_and_preserves_other_spans_and_owners():
-    db = StrictFirestore({('users', 'a', 'pipeline_ledger', 'target'): {'state': 'open'}})
+    db = StrictFirestore({})
     for i in range(101):
         db.rows['users', 'a', 'recording_facts', str(i)] = {'conversation_id': 'target'}
     survivors = {

@@ -12,13 +12,10 @@ import (
 
 func TestCaptureEnd(t *testing.T) {
 	replay(t, unpackCases(t, "capture-end"), func(_ *testing.T, e env) apix.Unit {
-		store := synchttp.Fenced[*docstore.Tx]{Ops: syncstore.New[*docstore.Tx](docstore.Doc), LedgerClock: e.Clock,
+		store := synchttp.Fenced[*docstore.Tx]{Ops: syncstore.New[*docstore.Tx](docstore.Doc),
 			Write: func(ctx context.Context, c apix.Call, fn func(*docstore.Tx) error) error {
 				return e.Docs.Fenced(ctx, c, c.Tenant(), fn)
 			}}
-		if e.Variables["PIPELINE_LEDGER"] == "off" {
-			store.LedgerClock = nil
-		}
 		return synchttp.CaptureEndUnit(synchttp.Ports{Store: store, Clock: e.Clock, CaptureEnd: e.Variables["SYNC_UPLOAD_WATERMARK_ENABLED"] != "off"}, true)
 	})
 }

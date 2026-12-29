@@ -1,4 +1,4 @@
-"""The end-of-recording marker: shape, proof rule, store, admission and ledger end fields."""
+"""The end-of-recording marker: shape, proof rule, store, admission and seal proof."""
 
 from __future__ import annotations
 
@@ -8,11 +8,7 @@ import pytest
 from prometheus_client import CollectorRegistry, Counter
 
 from database import capture_end as store
-from database import pipeline_ledger as ledger
-from tests.unit.test_pipeline_ledger import _FakeClient, _FakeTransaction
 from models.message_event import MessageServiceStatusEvent
-from utils.conversations import lifecycle
-from utils.conversations.processing_trigger import ProcessingTrigger
 from utils import product_metrics
 from utils.sync import capture_end
 from utils.sync import processing_hold as hold
@@ -209,6 +205,69 @@ def test_a_build_that_counts_has_its_own_series_from_zero(monkeypatch):
     }
 
 
+class _FakeSnapshot:
+    def __init__(self, data):
+        self._data = data
+        self.exists = data is not None
+
+    def to_dict(self):
+        return self._data
+
+
+class _FakeRef:
+    def __init__(self, store, path):
+        self.store = store
+        self.path = path
+
+    def collection(self, name):
+        return _FakeRef(self.store, f'{self.path}/{name}')
+
+    def document(self, name):
+        return _FakeRef(self.store, f'{self.path}/{name}')
+
+    def get(self, transaction=None):
+        return _FakeSnapshot(self.store.get(self.path))
+
+    def set(self, doc):
+        self.store[self.path] = doc
+
+
+class _FakeTransaction:
+    _read_only = False
+    _max_attempts = 1
+    _id = 'fake-transaction'
+    retry_id = None
+
+    def __init__(self, store):
+        self.store = store
+
+    def _begin(self, retry_id=None):
+        return None
+
+    def set(self, ref, doc):
+        self.store[ref.path] = doc
+
+    def _commit(self):
+        return None
+
+    def _rollback(self):
+        return None
+
+    def _clean_up(self):
+        return None
+
+
+class _FakeClient:
+    def __init__(self):
+        self.store = {}
+
+    def collection(self, name):
+        return _FakeRef(self.store, name)
+
+    def transaction(self):
+        return _FakeTransaction(self.store)
+
+
 class _UpdatingTransaction(_FakeTransaction):
     def update(self, ref, patch):
         self.store[ref.path] = {**self.store[ref.path], **patch}
@@ -306,63 +365,6 @@ def test_end_proof_still_honours_unchanged_and_the_late_run_cap():
     )
 
 
-def test_ledger_end_fields_are_set_without_moving_the_stage():
-    doc = ledger.plan_advance(None, ledger.SEALED, now=100).doc
-    plan = ledger.plan_end(doc, end_type='silence_backstop', end_at=90, end_observed_at=95, last_speech_at=60, now=101)
-    assert plan.outcome == 'written'
-    assert plan.doc['stage'] == ledger.SEALED and plan.doc['deadline_at'] == doc['deadline_at']
-    assert (plan.doc['end_type'], plan.doc['end_at'], plan.doc['end_observed_at'], plan.doc['last_speech_at']) == (
-        'silence_backstop',
-        90,
-        95,
-        60,
-    )
-    # The end fields survive the next stage transition.
-    after = ledger.plan_advance(plan.doc, ledger.TRANSCRIBED, now=200).doc
-    assert (after['end_type'], after['end_at'], after['end_observed_at']) == ('silence_backstop', 90, 95)
-
-
-def test_a_known_end_is_not_replaced_by_a_weaker_one_but_a_later_end_supersedes():
-    doc = ledger.plan_advance(None, ledger.SEALED, now=100).doc
-    user = ledger.plan_end(doc, end_type='user_initiated', end_at=90, now=101).doc
-    assert ledger.plan_end(user, end_type='unknown', end_at=90).outcome == 'stale'
-    assert ledger.plan_end(user, end_type='user_initiated', end_at=90.4).outcome == 'duplicate'
-    resumed = ledger.plan_end(user, end_type='silence_backstop', end_at=500, now=501)
-    assert resumed.outcome == 'written' and resumed.doc['end_type'] == 'silence_backstop'
-    assert ledger.plan_end(None, end_type='unknown', end_at=1).outcome == 'missing'
-    assert ledger.plan_end(doc, end_type='unknown', end_at=None).outcome == 'illegal'
-
-
-def test_record_end_is_fail_open_and_never_creates_a_row(monkeypatch):
-    monkeypatch.setenv('PIPELINE_LEDGER', 'on')
-    client = _FakeClient()
-    assert ledger.record_end('uid', 'capture', end_type='user_initiated', end_at=90, firestore_client=client) is False
-    assert not client.store
-    ledger.advance('uid', 'capture', ledger.SEALED, now=100, firestore_client=client)
-    assert ledger.record_end('uid', 'capture', end_type='user_initiated', end_at=90, firestore_client=client) is True
-    assert client.store['users/uid/pipeline_ledger/capture']['end_type'] == 'user_initiated'
-
-    class Boom:
-        def collection(self, *_a, **_k):
-            raise RuntimeError('synthetic')
-
-    assert ledger.record_end('uid', 'capture', end_type='user_initiated', end_at=90, firestore_client=Boom()) is False
-    monkeypatch.setenv('PIPELINE_LEDGER', 'off')
-    assert ledger.record_end('uid', 'capture', end_type='user_initiated', end_at=90, firestore_client=client) is False
-
-
-def test_only_real_ends_are_typed_from_finalization_triggers(monkeypatch):
-    spy = Mock(return_value=True)
-    monkeypatch.setattr(lifecycle.pipeline_ledger, 'record_end', spy)
-    lifecycle._record_ledger_end('u', 'c', ProcessingTrigger.CLIENT_FINALIZE, None)
-    lifecycle._record_ledger_end('u', 'c', ProcessingTrigger.SERVER_RECOVERY, None)
-    lifecycle._record_ledger_end('u', 'c', ProcessingTrigger.CAPTURE_END, None)
-    lifecycle._record_ledger_end('u', 'c', ProcessingTrigger.USER_REPROCESS, None)
-    lifecycle._record_ledger_end('u', 'c', ProcessingTrigger.SYNC_UPDATE, None)
-    assert [call.kwargs['end_type'] for call in spy.call_args_list] == ['user_initiated', 'silence_backstop', 'unknown']
-    assert all(call.kwargs['end_at'] == call.kwargs['end_observed_at'] for call in spy.call_args_list)
-
-
 def test_kill_switch_disables_the_feature(monkeypatch):
     monkeypatch.setenv('SYNC_UPLOAD_WATERMARK_ENABLED', 'false')
     assert not capture_end.enabled()
@@ -412,8 +414,6 @@ def test_the_store_names_the_same_collection_as_the_session_authority():
     from database import recording_sessions
 
     assert store.RECORDING_SESSIONS_COLLECTION == recording_sessions.RECORDING_SESSIONS_COLLECTION
-    assert store.PIPELINE_LEDGER_COLLECTION == ledger.COLLECTION
-    assert capture_end.LEDGER_TRANSCRIBED == ledger.TRANSCRIBED
 
 
 SEALED_AT = 900.0
@@ -427,26 +427,13 @@ def sealed_live(**changes):
         'record_lane_owner': 'batch_live_v1',
         'record_audio_closed': True,
         'record_sealed_at': SEALED_AT,
+        'record_units_landed_seal_at': SEALED_AT,
         'record_projection_revision': 1,
         'sync_live_target': True,
         'external_data': {'server_batch_only': True},
         **row(),
     }
     return {**base, **changes}
-
-
-def ledger_doc(*stages):
-    """``(stage, at)`` transitions as ``database.pipeline_ledger`` stores them."""
-    return {
-        'stage': stages[-1][0],
-        'transitions': [{'stage': stage, 'at': at, 'revision': i + 1} for i, (stage, at) in enumerate(stages)],
-    }
-
-
-# Every unit projected: the record's whole projection completed after its seal.
-ALL_UNITS = ledger_doc((ledger.SEALED, SEALED_AT), (ledger.TRANSCRIBED, SEALED_AT + 90))
-# Unit 1 of 2 projected (revision 1 on the row), its sibling still transcribing.
-SIBLING_PENDING = ledger_doc((ledger.SEALED, SEALED_AT))
 
 
 @pytest.mark.parametrize(
@@ -471,64 +458,25 @@ SIBLING_PENDING = ledger_doc((ledger.SEALED, SEALED_AT))
     ],
 )
 def test_the_seal_proves_only_a_closed_transcribed_live_record_before_its_first_notes(changes, expected):
-    assert capture_end.seal_proof(sealed_live(**changes), ALL_UNITS) == expected
+    assert capture_end.seal_proof(sealed_live(**changes)) == expected
 
 
 def test_one_projected_unit_with_a_sibling_pending_is_not_proof_until_every_unit_lands():
     conversation = sealed_live(record_projection_revision=1)
     assert capture_end.seal_barrier(conversation) is None
-    assert capture_end.seal_proof(conversation, SIBLING_PENDING) == 'units_pending'
-    assert capture_end.seal_proof(conversation, None) == 'units_pending'
-    assert capture_end.seal_proof(conversation, ALL_UNITS) == 'proven'
+    conversation.pop('record_units_landed_seal_at')
+    assert capture_end.seal_proof(conversation) == 'units_pending'
+    conversation['record_units_landed_seal_at'] = SEALED_AT
+    assert store.sealed('u', conversation, firestore_client=object())
+    assert capture_end.seal_proof(conversation) == 'proven'
 
 
 def test_a_transcript_from_before_a_reseal_does_not_prove_the_resealed_record():
-    # Reopened and sealed again at 1000; the ledger never moves back, so its
-    # transcribed stage still describes the first seal's units.
     resealed = sealed_live(record_sealed_at=1000.0, record_projection_revision=2)
-    assert capture_end.seal_proof(resealed, ALL_UNITS) == 'units_pending'
-
-
-def test_a_sealed_live_record_reads_only_its_ledger_and_counts_as_sealed(monkeypatch):
-    load = Mock(side_effect=AssertionError('the seal needs no session read'))
-    monkeypatch.setattr(store, 'load', load)
-    ledgers = Mock(return_value=ALL_UNITS)
-    monkeypatch.setattr(store, 'load_ledger', ledgers)
-    counted = Mock()
-    monkeypatch.setattr(capture_end, 'record_proof', counted)
-    assert store.proven('u', sealed_live()) is True
-    ledgers.assert_called_once_with('u', 'c', firestore_client=None)
-    counted.assert_called_once_with('sealed')
-    # A row that fails the barrier never reads the ledger.
-    ledgers.reset_mock()
-    assert store.proven('u', sealed_live(record_audio_closed=False)) is False
-    ledgers.assert_not_called()
-    # A sibling still pending, or an unreadable ledger, is "not proven".
-    monkeypatch.setattr(store, 'load_ledger', Mock(return_value=SIBLING_PENDING))
-    assert store.proven('u', sealed_live()) is False
-    monkeypatch.setattr(store, 'load_ledger', Mock(side_effect=OSError('synthetic')))
-    assert store.proven('u', sealed_live()) is False
-    # Without the seal, a recording-session row still asks the phone's marker.
-    monkeypatch.setattr(store, 'load', Mock(return_value=None))
-    unsealed = sealed_live(record_audio_closed=False, external_data={'recording_session_id': 's'})
-    assert store.proven('u', unsealed) is False
-    monkeypatch.setattr(store, 'load_ledger', ledgers)
-    monkeypatch.setenv('SYNC_UPLOAD_WATERMARK_ENABLED', 'false')
-    ledgers.reset_mock()
-    assert store.proven('u', sealed_live()) is False
-    ledgers.assert_not_called()
-    assert [c for c in counted.call_args_list if c.args == ('sealed',)] == [(('sealed',),)]
-
-
-def test_the_ledger_read_names_the_capture_document():
-    client = _FakeClient()
-    assert store.load_ledger('u', 'c', firestore_client=client) is None
-    client.store['users/u/pipeline_ledger/c'] = ALL_UNITS
-    assert store.load_ledger('u', 'c', firestore_client=client) == ALL_UNITS
+    assert capture_end.seal_proof(resealed) == 'units_pending'
 
 
 def test_a_sealed_live_record_gets_notes_now_while_a_sync_only_row_still_waits_quiet(monkeypatch):
-    monkeypatch.setattr(store, 'load_ledger', Mock(return_value=ALL_UNITS))
     proven = lambda conversation: lambda: store.proven('u', conversation)  # noqa: E731
     sealed = sealed_live()
     assert hold.admission(sealed, {'first_pending_at': 100}, now=130, end_proven=proven(sealed)) == ('end_proof', None)
@@ -538,7 +486,7 @@ def test_a_sealed_live_record_gets_notes_now_while_a_sync_only_row_still_waits_q
         100 + hold.quiet_seconds(),
     )
     # The same sealed row with a sibling unit still transcribing keeps the quiet wait.
-    monkeypatch.setattr(store, 'load_ledger', Mock(return_value=SIBLING_PENDING))
+    sealed.pop('record_units_landed_seal_at')
     assert hold.admission(sealed, {'first_pending_at': 100}, now=130, end_proven=proven(sealed)) == (
         'quiet_wait',
         100 + hold.quiet_seconds(),
@@ -546,7 +494,6 @@ def test_a_sealed_live_record_gets_notes_now_while_a_sync_only_row_still_waits_q
 
 
 def test_a_pendant_copy_after_sealed_notes_waits_quiet_then_buys_exactly_one_late_run(monkeypatch):
-    monkeypatch.setattr(store, 'load_ledger', Mock(return_value=ALL_UNITS))
     conversation = sealed_live()
     asked = lambda: store.proven('u', conversation)  # noqa: E731
     assert hold.admission(conversation, {'first_pending_at': 100}, now=130, end_proven=asked)[0] == 'end_proof'
@@ -580,19 +527,17 @@ def held_units(**changes):
 
 
 def test_units_held_for_recovery_prove_the_first_notes_without_the_ledger():
-    assert capture_end.seal_proof(held_units(), None) == 'units_held'
-    assert capture_end.seal_proof(held_units(), SIBLING_PENDING) == 'units_held'
+    assert capture_end.seal_proof(held_units()) == 'units_held'
+    assert capture_end.seal_proof(held_units()) == 'units_held'
     # A reseal moves the clock the stamp named; the old stamp proves nothing.
-    assert capture_end.seal_proof(held_units(record_sealed_at=1000.0), SIBLING_PENDING) == 'units_pending'
+    assert capture_end.seal_proof(held_units(record_sealed_at=1000.0)) == 'units_pending'
     # The barrier still decides first: notes written, record reopened.
-    assert capture_end.seal_proof(held_units(summary_output_present=True), None) == 'notes_written'
-    assert capture_end.seal_proof(held_units(status='in_progress'), None) == 'record_open'
+    assert capture_end.seal_proof(held_units(summary_output_present=True)) == 'notes_written'
+    assert capture_end.seal_proof(held_units(status='in_progress')) == 'record_open'
     assert capture_end.units_settled(sealed_live()) is False
 
 
 def test_a_held_units_stamp_is_proof_with_no_ledger_read(monkeypatch):
-    ledgers = Mock(side_effect=AssertionError('the stamp needs no ledger read'))
-    monkeypatch.setattr(store, 'load_ledger', ledgers)
     counted = Mock()
     monkeypatch.setattr(capture_end, 'record_proof', counted)
     conversation = held_units()

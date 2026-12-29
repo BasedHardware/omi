@@ -891,11 +891,21 @@ BUILD_ONLY_LANES = {
 }
 # Every other mode the workflow declares; each must keep the Cloud Run lock.
 BUILD_ONLY_OTHER_MODES = {
-    "gcp_backend.yml": ("deploy", "pushd-install", "pushd-rollback",
-                        "pushd-mirror", "pushd-mirror-stop", "pushd-serve", "pushd-python",
-                        "repair-traffic-only", "operator-qualify-publish",
-                        "recover-split", "probe-app-icon", "plan-pipeline-ledger-ttl",
-                        "enable-pipeline-ledger-ttl", "db-resize", "workerd-summary-cohort"),
+    "gcp_backend.yml": (
+        "deploy",
+        "pushd-install",
+        "pushd-rollback",
+        "pushd-mirror",
+        "pushd-mirror-stop",
+        "pushd-serve",
+        "pushd-python",
+        "repair-traffic-only",
+        "operator-qualify-publish",
+        "recover-split",
+        "probe-app-icon",
+        "db-resize",
+        "workerd-summary-cohort",
+    ),
 }
 
 

@@ -76,35 +76,8 @@ func (p Ports) response(ctx context.Context, c apix.Call, q request) (Object, er
 			return nil, fault(409, "submission receipt is stale")
 		}
 		return p.Reports.Submit(ctx, c, q.submission)
-	case "census", "explain":
-		return p.ledger(ctx, c, q)
 	}
 	return nil, fault(403, "unsupported operation")
-}
-
-func (p Ports) ledger(ctx context.Context, c apix.Call, q request) (Object, error) {
-	if q.name == "census" {
-		result, err := p.Reports.Census(ctx, c, q.start, q.end)
-		if err != nil {
-			return nil, err
-		}
-		if result == nil {
-			return nil, fault(503, "ledger schema mismatch; fail closed")
-		}
-		result["window"] = Object{"start": q.start, "end": q.end, "seconds": q.end - q.start}
-		return result, nil
-	}
-	if err := p.Store.Check(ctx, c, q.UID, false); err != nil {
-		return nil, err
-	}
-	row, err := p.Reports.Explain(ctx, c, q.UID, q.Conversation)
-	if err != nil {
-		return nil, err
-	}
-	if row == nil {
-		return nil, fault(404, "ledger row not found")
-	}
-	return row, nil
 }
 
 func (p Ports) lifecycle(ctx context.Context, c apix.Call, run Lifecycle) (Object, error) {

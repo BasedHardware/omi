@@ -19,9 +19,7 @@ from config import record_seal_repair as repair_config
 from database import record_pause_custody as custody
 from database import record_repair_hold as repair_hold
 from database._client import run_transactional
-from database.record_audio import observe_record_sealed
 from database.record_producer_marker import pushd_marker_patch
-from database import pipeline_ledger
 from database.batch_pipeline_privacy import assert_batch_write_allowed, BatchPrivacyBlocked
 from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.batch_pipeline.live import retained_record_units
@@ -33,9 +31,7 @@ from config import record_seal_rules as lease
 from utils.batch_pipeline.record_seal_reasons import proof_reason, proof_diagnostics, tail_gap_bucket, TailGapRefusal
 from utils.other.storage import list_audio_chunks
 from utils.batch_pipeline import record_seal_profile
-from utils.batch_pipeline.record_seal_budget import BudgetExhausted, SweepBudget
 
-LEDGER_OBSERVATION_SECONDS = 3
 
 ROW_FIELDS = (
     'record_lane_owner',
@@ -331,7 +327,7 @@ def plan_seals(
     return {**plan, 'plan_sha256': plan_digest(plan)}
 
 
-def apply_seals(store, plan, approved_digest, *, check_budget=lambda: None, outcomes=None, observation_counts=None):
+def apply_seals(store, plan, approved_digest, *, check_budget=lambda: None, outcomes=None):
     body = {key: value for key, value in plan.items() if key != 'plan_sha256'}
     if approved_digest != plan['plan_sha256'] or plan_digest(body) != approved_digest:
         raise ValueError('fresh dry-run plan approval required')
@@ -384,7 +380,6 @@ def apply_seals(store, plan, approved_digest, *, check_budget=lambda: None, outc
             admitted = row.get('record_admitted_at') is None
             if admitted:
                 patch['record_admitted_at'] = time.time()
-            sealed_observation.update(source_revision=pipeline_ledger.source_revision(snapshot), admitted=admitted)
             if (
                 not row.get('record_audio_closed')
                 or row.get('record_upload_sessions')
@@ -427,24 +422,6 @@ def apply_seals(store, plan, approved_digest, *, check_budget=lambda: None, outc
                 record_queue_rows('record_seal', 'done')
             elif observation:
                 record_queue_rows('record_seal', 'noop')
-            if result in {'sealed', 'upload_failed_cleared'}:
-                try:
-                    # The real seal has committed. Optional ledger IO must not
-                    # occupy a row slot for its entire audio-proof budget.
-                    with SweepBudget(LEDGER_OBSERVATION_SECONDS).interrupt_io():
-                        observed = observe_record_sealed(
-                            store.client, uid, cid, ref, refresh_revision=True, **sealed_observation
-                        )
-                    if observed is False and observation_counts is not None:
-                        observation_counts['ledger_misses'] = observation_counts.get('ledger_misses', 0) + 1
-                except (Exception, BudgetExhausted) as error:
-                    # Catch cancellation only after the seal transaction. It is
-                    # a ledger miss, never a failed seal or permission bypass.
-                    pipeline_ledger.observe_seal_failure(
-                        TimeoutError() if isinstance(error, BudgetExhausted) else error
-                    )
-                    if observation_counts is not None:
-                        observation_counts['ledger_misses'] = observation_counts.get('ledger_misses', 0) + 1
             if (
                 result in {'sealed', 'upload_failed_cleared'}
                 and lease.token_lease_serving(uid)

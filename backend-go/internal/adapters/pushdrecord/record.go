@@ -6,7 +6,6 @@ import (
 	"errors"
 	"math"
 	"strings"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -58,19 +57,17 @@ type Store struct {
 
 // Config contains the existing seal flags and shared batch stage policy.
 type Config struct {
-	RecordingShadow      bool
-	Stage                string // Shared sync stage, either prod or dev.
-	Held                 RepairMembership
-	RefusedStamp         bool
-	NativeWake           bool
-	LedgerTTL            time.Duration // Zero when PIPELINE_LEDGER is disabled.
-	ObserveSeal          func(context.Context, Observation)
-	ObserveLedgerFailure func()
-	RecoveryPolicy       func(uid string, pending bool) map[string]any
+	RecordingShadow bool
+	Stage           string // Shared sync stage, either prod or dev.
+	Held            RepairMembership
+	RefusedStamp    bool
+	NativeWake      bool
+	ObserveSeal     func(context.Context, Observation)
+	RecoveryPolicy  func(uid string, pending bool) map[string]any
 }
 
 // Observation reports a committed transition. The observer is separate from
-// the custody transaction, like Python's pipeline ledger.
+// the custody transaction.
 type Observation struct {
 	UID, CID string
 	Outcome  SealOutcome

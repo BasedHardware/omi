@@ -54,8 +54,6 @@ func inventory() []endpoint {
 		{"dreamSweep", "POST", "/v2/dream-agent/sweep", apix.AuthInternalOIDC, apix.DomainMemories},
 		{"submit", "POST", "/v2/internal/app-review-config/submissions", apix.AuthSignedToken, apix.DomainApps},
 		{"reviewSweep", "POST", "/v2/app-review-config/sweep", apix.AuthInternalOIDC, apix.DomainApps},
-		{"census", "GET", "/v2/pipeline-ledger/census", apix.AuthInternalOIDC, apix.DomainConversations},
-		{"explain", "GET", "/v2/pipeline-ledger/explain/{conversation_id}", apix.AuthInternalOIDC, apix.DomainConversations},
 		{"retry", "POST", "/v2/summary-auto-retry/sweep", apix.AuthInternalOIDC, apix.DomainConversations},
 		{"prompts", "GET", "/v2/desktop/prompts", apix.AuthFirebaseUser, apix.DomainUserProfile},
 	}
@@ -111,9 +109,6 @@ func (e endpoint) authorized(c apix.Call) bool {
 	}
 	if e.auth == apix.AuthInternalOIDC {
 		scope := "tasks"
-		if strings.Contains(e.path, "pipeline-ledger") {
-			scope = "census"
-		}
 		return slices.Contains(c.Principal().Scopes, scope)
 	}
 	if e.auth == apix.AuthAdminKey {

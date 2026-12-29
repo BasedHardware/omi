@@ -2842,7 +2842,7 @@ def delete_conversation(
             wider = deleted and cascade and wider_delete.adds(uid, conversation_id, everything)
             asked_again = asked_again or (wider and observed_row is None)
             if (already_deleted := gone and not asked_again) and not _legal_hold_defers_delete(uid):
-                conversations_db.delete_pipeline_ledger_row(uid, conversation_id)
+                conversations_db.delete_recording_facts(uid, conversation_id)
         except Exception as error:
             raise HTTPException(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'

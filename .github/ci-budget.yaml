@@ -1568,24 +1568,6 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "gcp_backend.yml/enable-pipeline-ledger-ttl": {
-      "budget_p50_minutes": 33,
-      "display_name": "enable-pipeline-ledger-ttl",
-      "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 0,
-      "if": "inputs.mode == 'enable-pipeline-ledger-ttl'",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "plan-pipeline-ledger-ttl",
-      "owner": "Release",
-      "rationale": "2026-12-11 SCA-2337: explicit manual production TTL writer behind the protected prod environment; no PR, push, or scheduled entry point. Zero routine dispatches/day is forecast; 30 minutes is the declared timeout ceiling, with actual runtime unmeasured. SCA-9016 records the one-minute manual dispatch-input planning allowance for apid-image-only, apid-install, and apid-rollback. SCA-8610 adds one minute of planning allowance per existing job for the manual pushd mode and digest input change. SCA-10088 reserves one minute for the manual dispatch schema change removing the backfill target. Run frequency is unchanged.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
     "gcp_backend.yml/firestore_readiness": {
       "budget_p50_minutes": 29,
       "display_name": "firestore_readiness",
@@ -1657,24 +1639,6 @@
         "linux": 1
       },
       "runs_on": "ubuntu-24.04"
-    },
-    "gcp_backend.yml/plan-pipeline-ledger-ttl": {
-      "budget_p50_minutes": 13,
-      "display_name": "plan-pipeline-ledger-ttl",
-      "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 0,
-      "if": "github.event_name == 'workflow_dispatch' && github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main' && (inputs.mode == 'plan-pipeline-ledger-ttl' || inputs.mode == 'enable-pipeline-ledger-ttl')",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "Release",
-      "rationale": "2026-12-11 SCA-2337: explicit manual, main-bound TTL plan with no Google authentication; no PR, push, or scheduled entry point. Zero routine dispatches/day is forecast; the five-minute timeout is a conservative pre-run allowance. SCA-9016 records the one-minute manual dispatch-input planning allowance for apid-image-only, apid-install, and apid-rollback. SCA-8610 records the one-minute manual dispatch-input planning allowance for db-resize. SCA-9793 reserves one minute for the manual dispatch schema change. The messaging-image-only job runs separately. SCA-8610 adds one minute of planning allowance per existing job for the manual pushd mode and digest input change. SCA-10009 adds one minute of dispatch input planning allowance. SCA-9925 adds one minute of dispatch input planning allowance. Mirror start and stop leave this job\u2019s run frequency unchanged. SCA-10088 reserves one minute for the manual dispatch schema change removing the backfill target. SCA-8182 reserves one minute for the dispatch schema change. Frequency unchanged.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
     },
     "gcp_backend.yml/probe-app-icon": {
       "budget_p50_minutes": 18,
@@ -6039,9 +6003,7 @@
                 "go-batch-step0-handoff",
                 "go-batch-step0-handback",
                 "db-resize",
-                "messaging-image-only",
-                "plan-pipeline-ledger-ttl",
-                "enable-pipeline-ledger-ttl"
+                "messaging-image-only"
               ],
               "required": "true",
               "type": "choice"

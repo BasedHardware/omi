@@ -5,7 +5,7 @@ The unit has no production mount. See [DESIGN](../../../docs/ports/adminopstail/
 | Rule | Test |
 | --- | --- |
 | Inventory and exclusions | `TestInventory` |
-| Distinct scheduler and ledger scopes | `TestScope` |
+| Scheduler scope checks | `TestScope` |
 | Closed requests, approvals, consent and time bounds | `TestValidation` |
 | Content-free technical reports | `TestTechnicalReport` |
 | Prompt audiences and order | `TestRollout` |

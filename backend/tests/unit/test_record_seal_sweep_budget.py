@@ -204,9 +204,8 @@ def test_runtime_composition_uses_plain_reads_and_keeps_the_seal_transaction(sou
         PATH,
         JOB_PATH,
         PATH,
-        PATH,
     ]
-    assert len(source[1].transactions) == 2  # Seal first, then fenced fail-open ledger.
+    assert len(source[1].transactions) == 1
     assert source[1].transactions[0].updates == [
         (
             PATH,
@@ -218,7 +217,6 @@ def test_runtime_composition_uses_plain_reads_and_keeps_the_seal_transaction(sou
             },
         )
     ]
-    assert not source[1].transactions[1].updates
     assert discover.call_args.kwargs['limit'] == sweeper.DISCOVERY_LIMIT
     assert isinstance(discover.call_args.kwargs['budget'], SweepBudget)
 

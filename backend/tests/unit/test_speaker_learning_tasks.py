@@ -12,7 +12,7 @@ import pytest
 
 from config.backend_sync_callers import LEGACY_CALLER_ENVS, validate_pushd_callers
 from database import conversations, speaker_learning_jobs as ledger, users
-from routers import batch_pipeline, batch_provider_stt, enrichment, pipeline_ledger
+from routers import batch_pipeline, batch_provider_stt, enrichment
 from routers import speaker_learning_tasks as route
 from utils import cloud_tasks, speaker_learning_jobs as jobs
 
@@ -103,7 +103,6 @@ def test_legacy_oidc_routes_deny_both_new_callers(client, monkeypatch, identity)
         'BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE',
         'PROVIDER_STT_TASKS_OIDC_AUDIENCE',
         'ENRICHMENT_TASKS_OIDC_AUDIENCE',
-        'PIPELINE_LEDGER_CENSUS_AUDIENCE',
     ):
         monkeypatch.setenv(key, audience)
 
@@ -117,7 +116,6 @@ def test_legacy_oidc_routes_deny_both_new_callers(client, monkeypatch, identity)
         ('/v2/batch-pipeline/pull', batch_pipeline.verify_worker),
         ('/v2/batch-pipeline/provider-stt/run', batch_provider_stt.verify_provider_stt_task),
         ('/v2/enrichment/run', enrichment.verify_enrichment_task),
-        ('/v2/pipeline-ledger/census', pipeline_ledger.verify_census),
     )
     for path, verify in verifiers:
         scope = {'type': 'http', 'path': path}

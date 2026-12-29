@@ -14,8 +14,7 @@ can leave the outcome unknown, so the caller still owns the drain decision.
 Read lease and seal settings from the same configuration as Python.
 For an unpinned legacy recovery job, supply `Config.RecoveryPolicy` from the
 admitting policy configuration. A missing policy fails the transaction before
-any token or revision is written. Set `LedgerTTL` from the pipeline-ledger
-settings and supply `ObserveSeal` for metrics as needed. The window writer
+any token or revision is written. Supply `ObserveSeal` for metrics as needed. The window writer
 remains `pushdcustody` with its per-object precheck, postcheck, and generation
 fence.
 

@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 // Operations is implemented by syncstore.Store. T is the transaction scoped
@@ -14,7 +13,6 @@ type Operations[T any] interface {
 	Load(T, string, string, string, any) (bool, error)
 	Claim(T, string, string, string, fields) (bool, error)
 	End(T, string, string, fields) (bool, string, error)
-	RecordEnd(T, string, string, fields, float64) error
 }
 
 // Fence must run its callback inside the authenticated tenant's transaction.
@@ -24,7 +22,6 @@ type Fence[T any] func(context.Context, apix.Call, func(T) error) error
 type Fenced[T any] struct {
 	Ops         Operations[T]
 	Read, Write Fence[T]
-	LedgerClock clock.Clock
 }
 
 func guarded[T any](ctx context.Context, c apix.Call, fence Fence[T], op func(T) (bool, error)) (bool, error) {
@@ -57,26 +54,10 @@ func (f Fenced[T]) Claim(ctx context.Context, c apix.Call, id, expected string, 
 // End updates an existing recording session.
 func (f Fenced[T]) End(ctx context.Context, c apix.Call, id string, row fields) (bool, error) {
 	owner := c.Tenant()
-	var conversation string
-	bound, err := guarded(ctx, c, f.Write, func(tx T) (bool, error) {
-		ok, conv, e := f.Ops.End(tx, owner, id, row)
-		conversation = conv
-		return ok, e
+	return guarded(ctx, c, f.Write, func(tx T) (bool, error) {
+		ok, _, err := f.Ops.End(tx, owner, id, row)
+		return ok, err
 	})
-	if err != nil || conversation == "" || f.LedgerClock == nil {
-		return bound, err
-	}
-	// Ledger measurement is best effort after the session has committed.
-	f.measureEnd(ctx, c, owner, conversation, row)
-	return bound, nil
-}
-
-func (f Fenced[T]) measureEnd(ctx context.Context, c apix.Call, owner, conversation string, row fields) {
-	if err := f.Write(ctx, c, func(tx T) error {
-		return f.Ops.RecordEnd(tx, owner, conversation, row, float64(f.LedgerClock.Now().UnixMicro())/1e6)
-	}); err != nil {
-		return
-	}
 }
 
 // RedisCache uses an atomic Redis script via a request-scoped command port.

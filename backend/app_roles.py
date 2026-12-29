@@ -61,7 +61,6 @@ from routers import (
     sync,
     batch_pipeline,
     batch_provider_stt,
-    pipeline_ledger,
     enrichment,
     apps,
     payment,
@@ -254,7 +253,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(updates),
     Mount(sync, roles=API_WORKERS),  # uploads (api) and Cloud Tasks /v2/sync-jobs/run (workers)
     Mount(batch_pipeline, roles=API_WORKERS),  # GPU worker RPC pull and recovery tasks
-    Mount(pipeline_ledger, roles=API),  # operator census and explain reads
     Mount(enrichment, roles=API_WORKERS),  # Cloud Tasks /v2/enrichment/run (lane 9; contract (a) phase 1)
     Mount(batch_provider_stt, roles=API_WORKERS),  # Cloud Tasks /v2/batch-pipeline/provider-stt/run (lane 8)
     Mount(apps),

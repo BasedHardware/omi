@@ -38,13 +38,11 @@ FIELD = 'capture_end'
 TOLERANCE_SECONDS = 5.0
 # ``utils.sync.processing_hold.FIELD``; pinned by a test so this module stays import-light.
 HOLD_FIELD = 'sync_processing_hold'
-# ``database.pipeline_ledger.TRANSCRIBED``; pinned by a test for the same reason.
-LEDGER_TRANSCRIBED = 'transcribed'
 # Key in the hold state: the ``record_sealed_at`` whose units all landed or are held for recovery.
 UNITS_SETTLED_FIELD = 'units_settled_seal_at'
 # On the recording, stamped by the transaction that completes its projection after every sibling unit's receipt
-# (database/batch_pipeline_projection.py): the ``record_sealed_at`` whose units all landed. Durable, unlike the
-# ledger's best-effort ``transcribed``; a reseal moves ``record_sealed_at``, so an older stamp proves nothing.
+# (database/batch_pipeline_projection.py): the ``record_sealed_at`` whose units all landed.
+# A reseal moves ``record_sealed_at``, so an older stamp proves nothing.
 UNITS_LANDED_FIELD = 'record_units_landed_seal_at'
 CLOCK_END_MATCH_SECONDS = 1.0
 MAX_CLOCK_SPAN_SECONDS = 7 * 86400
@@ -349,43 +347,14 @@ def units_landed(row: Mapping[str, Any]) -> bool:
     return sealed_at > 0 and _seconds(row.get(UNITS_LANDED_FIELD)) == sealed_at
 
 
-def seal_proof(row: Mapping[str, Any], ledger: Mapping[str, Any] | None) -> str:
-    """Whether the server's own seal proves this row's first notes need not wait.
-
-    A batch-owned live recording reaches the server over the live socket, so
-    the server knows it ended without any phone marker. Its transcript is
-    projected one unit (up to an hour of audio) at a time, so ``proven`` also
-    needs every unit landed: the capture's lifecycle ledger (``ledger``,
-    ``database.pipeline_ledger``) is advanced to ``transcribed`` only when the
-    record's whole projection completes, and that transition must not predate
-    the latest seal (``record_sealed_at`` moves on reseal; the ledger never
-    moves back). The seal says nothing about a pendant or phone copy that is
-    still uploading, so it proves the first notes only: content that lands
-    after them keeps the quiet wait and the one late run.
-
-    A unit whose transcription failed waits in quarantine for recovery (about
-    an hour in production) and keeps the whole projection open. Once every
-    other unit landed (``units_settled``) the result is ``units_held``: the
-    first notes use the landed units, and the recovered unit later counts as
-    late content.
-    """
+def seal_proof(row: Mapping[str, Any]) -> str:
+    """A matching seal proves completion. Quarantined units permit only first notes."""
     reason = seal_barrier(row)
     if reason is not None:
         return reason
     if units_settled(row):
         return 'units_held'
-    sealed_at = _seconds(row.get('record_sealed_at'))
-    transitions = ledger.get('transitions') if isinstance(ledger, Mapping) else None
-    if sealed_at <= 0 or not isinstance(transitions, list):
-        return 'units_pending'
-    if not any(
-        isinstance(entry, Mapping)
-        and entry.get('stage') == LEDGER_TRANSCRIBED
-        and _seconds(entry.get('at')) >= sealed_at
-        for entry in transitions
-    ):
-        return 'units_pending'
-    return 'proven'
+    return 'proven' if units_landed(row) else 'units_pending'
 
 
 def record_proof(result: str) -> None:

@@ -61,7 +61,6 @@ QUEUES = {
     'batch_projection': Queue(growth_floor=20_000, stock='batch_projection:ready'),
     'provider_stt_outbox': Queue(growth_floor=20_000),
     'speaker_final_pass': Queue(stock='speaker_outbox:open'),
-    'pipeline_ledger': Queue(stock='pipeline_ledger:capturing'),
     'privacy_late_erasure': Queue(),
     'conversation_finalization': Queue(),
     'finalization_dead_letters': Queue(window_hours=1, growth_floor=10),

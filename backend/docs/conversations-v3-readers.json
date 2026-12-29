@@ -267,14 +267,6 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
-  "backend/database/pipeline_ledger_census.py:collection_group": {
-    "policy": "storage",
-    "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
-  },
-  "backend/database/pipeline_ledger_census.py:get_conversation_raw_snapshot": {
-    "policy": "storage",
-    "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
-  },
   "backend/database/processing_attention.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."

@@ -18,7 +18,7 @@ from google.cloud.firestore_v1.field_path import FieldPath
 
 from config import reliability_experiments
 from config.policy import BatchUnitPolicy, ProjectionPolicy
-from database import pipeline_ledger, sync_jobs
+from database import sync_jobs
 from database.batch_pipeline_intake import admit
 from database.batch_pipeline_projection import ProjectionStore
 from database.sync_ledger import BATCH_PARTIAL_STATUS
@@ -768,7 +768,6 @@ def test_assign_parts_records_a_part_without_segments_as_no_text_and_survives_a_
 
 def completion_store(monkeypatch, *, changed=True):
     monkeypatch.setenv('OMI_ENV_STAGE', 'local')
-    monkeypatch.setattr(pipeline_ledger, 'advance', lambda *args, **kwargs: True)
     redis = Mock()
     monkeypatch.setattr(sync_jobs, 'r', redis)
     store = ProjectionStore(SimpleNamespace(client=Mock(), namespace='synthetic'))

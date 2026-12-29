@@ -518,7 +518,7 @@ class TestDelete:
         db.transaction.return_value = _Transaction()
         monkeypatch.setattr(conversations_db, "db", db)
         for name in (
-            "delete_pipeline_ledger_row",
+            "delete_recording_facts",
             "invalidate_people_stats_cache",
             "stop_quiet_check_for_conversation",
         ):

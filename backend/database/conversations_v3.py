@@ -22,7 +22,7 @@ from utils.observability.queue_flow_transaction import stage_queue_rows, track_q
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from database import capture_end as capture_end_store, home_visibility_index, recording_facts
+from database import home_visibility_index, recording_facts
 from database.conversations_v3_projection_budget import (
     encoded_bytes as _encoded_bytes,
     log_largest_write,
@@ -96,7 +96,6 @@ from config.record_wal_duplicate import (
     has_retained_custody,
     holds_original,
 )
-from config.refactor_modes import pipeline_ledger_enabled
 from config.reliability_experiments import TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, enabled as experiment
 from config.conversations_v3 import (
     bounded_pending_enabled,
@@ -2073,7 +2072,7 @@ def _mark_successor_pending(coll, recordings, *, uid=None, firestore_client=None
 
     def landed(cid, raw):
         if cid not in memo:
-            memo[cid] = _capture_landed(uid, cid, raw, firestore_client)
+            memo[cid] = _capture_landed(raw)
         return memo[cid]
 
     cuts = [(cut, row) for row in spoken if (cut := _live_cut(row, now)) is not None]
@@ -2170,40 +2169,15 @@ def _live_cut(row, now):
     return last if last is not None and -policy.CAPTURE_SKEW <= closed - last < policy.LIVE_SEAL_GAP else None
 
 
-def _capture_landed(uid, cid, row, firestore_client):
-    """A closed batch capture can carry no more speech: proven silent, or every unit of its latest seal projected.
-
-    Projection stamps the second durably, with the sibling completion (capture_end.units_landed). A seal completed
-    before that stamp existed can still show it through the capture ledger's best-effort transcribed transition
-    (capture_end.seal_proof: one read with a short timeout, once per successor per load). A first projected unit
-    proves nothing, nor does a unit held for recovery: it may still owe speech.
-    """
-    if empty_transcription.terminal(row) or capture_end.units_landed(row):
-        return True
-    if (
-        row.get(capture_end.UNITS_LANDED_FIELD)  # the stamp of an older seal: this one's units are still owed
-        or row.get('record_lane_owner') != LIVE_BATCH_OWNER
-        or not row.get('record_projection_revision')
-        or uid is None
-        or not pipeline_ledger_enabled()
-    ):
-        return False
-    try:
-        ledger = capture_end_store.load_ledger(uid, cid, firestore_client=firestore_client, timeout=LEDGER_TIMEOUT)
-    except Exception as error:
-        metrics.safe_metric(
-            lambda: logger.warning('event=v3_successor_hold outcome=ledger_read_error type=%s', type(error).__name__)
-        )
-        return False
-    return ledger is not None and capture_end.seal_proof({**row, 'id': cid}, ledger) == 'proven'
+def _capture_landed(row):
+    """Only terminal silence or completion of every unit in this seal ends the wait."""
+    return empty_transcription.terminal(row) or capture_end.units_landed(row)
 
 
 # The reconnect lookups of one pass: pages of SUCCESSOR_PAGE, at most SUCCESSOR_READS documents in all. Each window
 # spans about two minutes around a cut, so in practice one page of one or two documents.
 SUCCESSOR_PAGE = 16
 SUCCESSOR_READS = 64
-# The optional ledger read is on the builder's path: never let it stall the pass.
-LEDGER_TIMEOUT = 3.0
 # The lane a live socket's capture records in; a reconnect's successor is one (utils/conversations/lifecycle.py).
 LIVE_BATCH_OWNER = 'batch_live_v1'
 SUCCESSOR_FIELDS = [

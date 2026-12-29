@@ -12,11 +12,10 @@ from pathlib import Path
 import yaml
 from prometheus_client import REGISTRY
 
-import database.pipeline_ledger  # noqa: F401  Registers the ledger collectors.
 from utils.sync import processing_hold
 
 SYNC_PROFILE = Path(__file__).resolve().parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml'
-PREFIXES = ('omi_pipeline_ledger_', 'omi_sync_content_arrival_gap_seconds', 'omi_sync_processing_hold')
+PREFIXES = ('omi_sync_content_arrival_gap_seconds', 'omi_sync_processing_hold')
 
 
 def _kept(name, relabels):
@@ -45,10 +44,6 @@ def _samples():
 def test_lifecycle_families_are_registered_and_kept():
     samples = _samples()
     for name in (
-        'omi_pipeline_ledger_write_total',
-        'omi_pipeline_ledger_write_failures_total',
-        'omi_pipeline_ledger_transition_total',
-        'omi_pipeline_ledger_stage_seconds_bucket',
         'omi_sync_content_arrival_gap_seconds_bucket',
         'omi_sync_processing_hold_total',
     ):

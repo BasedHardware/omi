@@ -13,7 +13,7 @@ from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIEL
 from database import recording_facts
 from database.record_wal_merge import RetainedMergeDeferred
 from database.record_repair_hold import suppress_transition
-from database import pipeline_ledger, record_pause_custody as custody
+from database import record_pause_custody as custody
 from database._client import get_data_plane_firestore_client, get_firestore_client, run_transactional
 from database import record_token_lease_metrics as lease_metrics
 from database.record_seal_wake import prepare_native_wake
@@ -64,27 +64,14 @@ def seal_record_audio(uid: str, conversation_id: str, *, firestore_client=None) 
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
-    owner_ref = client.collection('users').document(uid)
-    observed_at = time.time()
-    admitted = False
     paused_seal = False
-    source_revision = 0
-    failed_at = None
 
     @track_queue_transaction(firestore.transactional)
     def commit(tx):
-        nonlocal admitted, source_revision, failed_at, paused_seal
+        nonlocal paused_seal
         paused_seal = False
-        # A transactional retry re-runs this body; reset every observation so a
-        # retry that takes an earlier return path cannot write a SEALED row for
-        # a seal that never committed.
-        admitted = False
-        source_revision = 0
-        failed_at = None
         snapshot = ref.get(transaction=tx)
         row = snapshot.to_dict() or {}
-        source_revision = pipeline_ledger.source_revision(snapshot)
-        failed_at = row.get('record_upload_failed_at')
         if row.get('deleted') or not row:
             return 'deleted'
         if row.get('record_seal_engine') == 'go' or row.get('record_lane_owner') not in {
@@ -93,7 +80,7 @@ def seal_record_audio(uid: str, conversation_id: str, *, firestore_client=None) 
         }:
             return 'not_batch_owner'
         if RETAINED_AT in row:
-            return None  # No seal wake or admission ledger event.
+            return None  # No seal wake.
         if suppress_transition(uid, conversation_id):
             return 'repair_hold'
         if row.get('record_upload_failed'):
@@ -119,10 +106,9 @@ def seal_record_audio(uid: str, conversation_id: str, *, firestore_client=None) 
                 patch['record_seal_refused_at'] = None
             # Admission is a durable per-capture fact, not a per-seal event. A
             # reconnect re-opens the row; the next seal must not count a second
-            # admission or reset the ledger deadline.
+            # admission or reset the original timestamp.
             if row.get('record_admitted_at') is None:
                 patch['record_admitted_at'] = time.time()
-                admitted = True
             if fields := custody.seal_fields(row):
                 patch.update(fields)
                 paused_seal = True
@@ -134,58 +120,7 @@ def seal_record_audio(uid: str, conversation_id: str, *, firestore_client=None) 
     result = run_transactional(client, commit, transient=True)
     if paused_seal:
         custody.observe(custody.SEALS)
-    # The ledger is written after the real seal commits, in its own CAS
-    # transaction. A ledger failure can never fail the seal. Admission is
-    # counted once per capture, not once per partial-seal repair.
-    revision = max(1, source_revision)
-    if result is None and admitted:
-        observe_record_sealed(client, uid, conversation_id, ref, source_revision=revision, admitted=True)
-    elif result == 'upload_failed':
-        # A deleted capture gets no ledger row: erasure must not be followed by
-        # a new durable record. The firing clock is the observed failure, never
-        # last speech or the ledger-write time.
-        pipeline_ledger.advance(
-            uid,
-            conversation_id,
-            pipeline_ledger.failed_stage(result),
-            reason=result,
-            end_type='unknown',
-            end_at=failed_at if failed_at is not None else observed_at,
-            revision=revision,
-            reopen=True,
-            source_ref=ref,
-            owner_ref=owner_ref,
-            firestore_client=client,
-        )
     return result
-
-
-def observe_record_sealed(client, uid, conversation_id, ref, *, source_revision, admitted, refresh_revision=False):
-    """Shared fail-open, deletion-fenced observation after a real seal commits."""
-    try:
-        if admitted:
-            pipeline_ledger.observe_admission()
-        if refresh_revision:
-            committed = ref.get(timeout=3, retry=None)
-            if not (committed.to_dict() or {}).get('record_audio_closed'):
-                return
-            source_revision = pipeline_ledger.source_revision(committed)
-        pipeline_ledger.advance(
-            uid,
-            conversation_id,
-            pipeline_ledger.SEALED,
-            revision=max(1, source_revision),
-            reopen=True,
-            source_ref=ref,
-            owner_ref=client.collection('users').document(uid),
-            firestore_client=client,
-            **({'preserve_same_stage_clock': True} if not admitted else {}),
-        )
-    except Exception as error:
-        # Observability never changes a committed seal's outcome.
-        pipeline_ledger.observe_seal_failure(error)
-        return False
-
 
 def set_record_upload_pending(
     uid: str,

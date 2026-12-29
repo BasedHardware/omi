@@ -46,9 +46,7 @@ COLLECTIONS = {
     'memory_outbox': ('memory_outbox',),
     'enrichment_outbox': ('sync_reprocess_outbox',),
     # Reads are collection-group: holds live under ``users/{uid}/stt_cap_holds``
-    # and ledger rows under ``users/{uid}/pipeline_ledger``.
     'cap_holds': ('stt_cap_holds',),
-    'pipeline_ledger': ('pipeline_ledger',),
 }
 
 # Bounded reason vocabularies. ``legacy`` is the single bucket for free-text or
@@ -662,32 +660,6 @@ CAP_HOLD_ENTRIES = tuple(
     )
 )
 
-# --- pipeline ledger (live admission) --------------------------------------
-# ``pipeline_ledger`` is the in-flight capture ledger; rows live under
-# ``{user_root}/pipeline_ledger``. ``capturing`` is live admission before seal.
-LEDGER_ENTRIES = tuple(
-    _stock(
-        'pipeline_ledger',
-        stage,
-        'pipeline_ledger',
-        (('stage', '==', stage),),
-        scope=COLLECTION_GROUP,
-        clock='admitted_at',
-        clock_verified=True,
-        ceiling=ceiling,
-        field='stage',
-        note=note,
-        age_alarm_seconds=age_alarm_seconds,
-        age_alarm_severity='critical',
-    )
-    for stage, ceiling, note, age_alarm_seconds in (
-        ('capturing', 100_000, 'live admission before seal', 21600),
-        ('sealed', 100_000, 'sealed capture waiting for transcription', 3600),
-        ('transcribed', 100_000, 'transcript landed waiting for notes/enrichment', 1800),
-        ('noted', 100_000, 'notes landed waiting for terminal projection', 1800),
-    )
-)
-
 # An unresolved account wipe remains a deadline even when proof is held or
 # the retry dead-letters. Completion removes the obligation; changed_at is the
 # original privacy change clock, including on per-artifact retries.
@@ -818,7 +790,6 @@ ENTRIES = (
     + ENRICHMENT_OUTBOX_ENTRIES
     + SPEAKER_OUTBOX_ENTRIES
     + CAP_HOLD_ENTRIES
-    + LEDGER_ENTRIES
     + PRIVACY_ENTRIES
     + FLOW_DEPTH_ENTRIES
     + _DERIVED_ENTRIES
@@ -902,11 +873,6 @@ WAITING_CLOCKS = {
     ),
     # The open episode keeps created_at on coalescing, retry and re-wake.
     'provider_outbox:open': 'created_at',
-    # pipeline_ledger.plan_advance preserves admission across every stage projection.
-    **dict.fromkeys(
-        ('pipeline_ledger:capturing', 'pipeline_ledger:sealed', 'pipeline_ledger:transcribed', 'pipeline_ledger:noted'),
-        'admitted_at',
-    ),
     # Fresh UUID and server REQUEST_TIME, untouched by proof/execute retries.
     'privacy_late_erasure:account_deleted': 'changed_at',
 }

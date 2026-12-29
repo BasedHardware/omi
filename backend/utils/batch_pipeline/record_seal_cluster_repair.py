@@ -254,7 +254,7 @@ def repair_one(store, storage, artifacts, path, *, flags, inventory, budget, mod
     require_fresh_proof(proof)  # Tail downloads can exhaust the five-minute inventory window.
     budget.check()
     record_seal_profile.enter('apply')
-    result = apply(store, plan, plan['plan_sha256'], **({'observation_counts': reason_out} if job else {}))
+    result = apply(store, plan, plan['plan_sha256'])
     if sum(result.values()) != 1 or len(result) != 1:
         return 'unknown'
     disposition = next(iter(result))
@@ -785,7 +785,6 @@ def coordinate(
     recordings = progress.recordings if isinstance(progress, DiscoveryProgress) else None
     pending, active, counts, reasons = deque(rows), [], Counter(), Counter()
     gaps, partial_reasons, blocker_outcomes = Counter(), Counter(), Counter()
-    ledger_misses = 0
     started = clock()
     deadline = started + run_seconds
     max_age, sealed_age, invalid_clock_rows = 0, 0, 0
@@ -887,9 +886,6 @@ def coordinate(
                 if finished:
                     try:
                         result = output.result
-                        miss = result.get('ledger_misses')
-                        if type(miss) is int and miss == 1:
-                            ledger_misses += 1
                         candidate = result.get('trimmed_divergent_overlaps', 0)
                         trimmed = candidate if type(candidate) is int and 0 <= candidate <= 4096 else 0
                         disposition = result.get('disposition')
@@ -970,7 +966,6 @@ def coordinate(
         'tail_gap_buckets': dict(sorted(gaps.items())),
         'partial_finishes': dict(sorted(partial_reasons.items())),
         'blocker_outcomes': dict(sorted(blocker_outcomes.items())),
-        **({'ledger_misses': ledger_misses} if ledger_misses else {}),
         'rows': sum(counts.values()),
         'oldest_unsealed_seconds': max_age,
         'oldest_seal_age_seconds': sealed_age,

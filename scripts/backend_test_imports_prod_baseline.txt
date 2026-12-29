@@ -318,7 +318,6 @@ test_pipeline_lab_v3_e2e.py
 test_pipeline_lab_vector_index_in_memory.py
 test_pipeline_lab_verdict.py
 test_pipeline_lab_view.py
-test_pipeline_ledger_ttl_workflow.py
 test_pipeline_sim_backlog_flood.py
 test_pipeline_sim_projection_drain.py
 test_pipeline_sim_revision.py
