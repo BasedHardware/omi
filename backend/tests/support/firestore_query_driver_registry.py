@@ -1918,6 +1918,7 @@ _add(
         ),
         neutrals={
             'merged': (None, 'only projects extra fields on the same document IDs'),
+            'export_context': (None, 'export timeout and retry accounting only'),
             'reserve': (None, 'composer read allowance and timeout only'),
             'timeout_limit': (2.0, 'per-attempt timeout only; same query'),
             'read_deadline': (None, 'bounds transcript RPCs only'),
