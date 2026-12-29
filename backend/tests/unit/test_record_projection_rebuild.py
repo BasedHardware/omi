@@ -766,8 +766,18 @@ def test_terminal_sweep_restarts_after_cooldown_and_revisits_earlier_ids(monkeyp
         jobs.retire_terminal.assert_not_called()
 
 
-@pytest.mark.parametrize('fence', ['owner_off', 'row_off', 'v3_audio_erased', 'v3_audio_purge_pending'])
-def test_repair_commit_rechecks_storage_after_discovery(client, monkeypatch, fence):
+@pytest.mark.parametrize(
+    'fence,expected',
+    [
+        ('owner_off', None),
+        ('row_off', False),
+        ('v3_audio_erased', 'unchanged'),
+        # A trimmed recording keeps its repair. Readers cut the removed part.
+        ('v3_audio_purge_pending', True),
+        ('deleted_spans', True),
+    ],
+)
+def test_repair_commit_rechecks_storage_after_discovery(client, monkeypatch, fence, expected):
     def discover(*args, **kwargs):
         if fence == 'owner_off':
             client.rows[('users', 'u')]['private_cloud_sync_enabled'] = False
@@ -780,6 +790,7 @@ def test_repair_commit_rechecks_storage_after_discovery(client, monkeypatch, fen
     monkeypatch.setattr(jobs, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(repair, 'projection_owner_gone', lambda *_: False)
     monkeypatch.setattr(repair, 'discover', discover)
-    assert repair.rebuild('u', 'c') is not True
-    assert client.transactions[-1].updates == []
-    assert client.rows[ROW]['audio_files'] == []
+    assert repair.rebuild('u', 'c') is expected
+    listed = [{'id': 'new'}] if expected is True else []
+    assert client.rows[ROW]['audio_files'] == listed
+    assert bool(client.transactions[-1].updates) is bool(listed)

@@ -11,7 +11,6 @@ from models.playback_spans import InvalidPackedSpans, unpack_audio_file
 from database import conversations as conversations_db, conversation_tombstones, record_projection_rebuild as jobs
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import account_recording_policy_denies
-from utils.batch_pipeline.playback_listing_policy import ListingRefused, check_listing
 from utils.other import storage, raw_audio_read
 from utils.other.relay_archive_recovery import validated_uncovered_packs
 from utils.other.relay_recovery_metrics import SAMPLES
@@ -132,6 +131,14 @@ def has_retained_raw_conversation_objects(uid: str, conversation_id: str, *, tim
     return False
 
 
+class _StorageOff(Exception):
+    pass
+
+
+class _Erased(Exception):
+    pass
+
+
 def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged', 'wake_pending', 'too_large'] | None:
     """Full metadata rebuild with deletion/privacy and prior projection CAS.
 
@@ -140,9 +147,11 @@ def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged', 'wa
     """
 
     def guard(tx, current, owner):
+        # Consent and erasure can change after discovery. A pending trim keeps its list, as readers cut it.
         if account_recording_policy_denies(owner):
-            raise ListingRefused('storage_off')
-        check_listing(uid, cid, current)
+            raise _StorageOff
+        if current.get('v3_audio_erased'):
+            raise _Erased
 
     if projection_owner_gone(uid, cid):
         return False
@@ -168,8 +177,10 @@ def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged', 'wa
             if applied is True:
                 SAMPLES.labels(stage='recovered').inc(diagnostics.get('samples', 0))
             return applied
-        except ListingRefused:
-            return None
+        except _StorageOff:
+            return None  # The next lap's preflight holds this debt before listing any object.
+        except _Erased:
+            return 'unchanged'  # Nothing is left to list, so the debt ends.
         except conversations_db.AudioFilesChanged:
             continue
     raise RuntimeError('audio projection refresh exhausted')

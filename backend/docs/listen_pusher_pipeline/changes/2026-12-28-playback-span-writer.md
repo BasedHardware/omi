@@ -82,6 +82,6 @@ Verify that durable debt is enabled and the consume job actually runs, or run
 `python scripts/record_projection_rebuild_job.py consume` in the authorized repair environment.
 It processes a bounded page of due markers. A pre-fix consumer may already have removed the original marker.
 A final size refusal retires the observed marker. Check the limits and saved pieces before requesting
-another repair. The commit rechecks storage consent and erasure state. A failed write retains debt.
+another repair. The commit rechecks storage consent and erased audio. A trimmed recording is still repaired. A failed write retains debt.
 A matching recording still owes a card wake, and a failed wake keeps the marker.
 Verify the disposition, decoded list, wake and next release pass. There is no automatic historical scan.

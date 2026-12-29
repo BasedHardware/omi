@@ -14,9 +14,9 @@ from database.batch_account_authority_schema import account_recording_policy_den
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
 from database.conversations_v3_write_equality import same_patch
 from models.playback_spans import InvalidPackedSpans, unpack_audio_file
+from models.pre_pairing_quarantine import is_withheld
 from utils.batch_pipeline import record_projection_rebuild as rebuild
-from utils.batch_pipeline.playback_listing_policy import ListingRefused as _Skip, check_listing as _check
-from utils.conversations.v3 import planner, quiet_server
+from utils.conversations.v3 import OWNER_DELETED, planner, quiet_server
 
 logger = logging.getLogger(__name__)
 SWITCH = 'GO_SESSION_AUDIO_QUIET_LISTING_ENABLED'
@@ -37,6 +37,34 @@ def old_recording(row):
         return False
     ready = quiet_server.words_landed_at(row)
     return ready is None or datetime.now(timezone.utc) - ready > quiet_server.AFTER
+
+
+class _Skip(Exception):
+    """A closed reason for leaving a recording or card as it was."""
+
+
+def _check(uid, cid, row):
+    if not row or row.get('deleted') or row.get('discarded') or row.get(OWNER_DELETED):
+        raise _Skip('deleted')
+    if row.get('id', cid) != cid or row.get('owner_uid', uid) != uid or row.get('v3_claims_transferred_to'):
+        raise _Skip('transferred')
+    if row.get('sync_merged_into') or row.get('status') == 'merging' or row.get('merge_job_id'):
+        raise _Skip('merged')
+    # A recording or card its owner merely finished keeps its claims, so its sound is listed like any other.
+    if row.get('deleted_spans') or row.get(planner.CUT_FIELD):
+        raise _Skip('cut')
+    if (
+        is_withheld(row)
+        or row.get('v3_audio_erased')
+        or row.get('v3_audio_purge_pending')
+        or row.get('record_audio_removal_pending')
+    ):
+        raise _Skip('withheld')
+    if row.get('private_cloud_sync_enabled') is False or (row.get('data_protection_level') or 'enhanced') not in (
+        'enhanced',
+        'standard',
+    ):
+        raise _Skip('storage_off')
 
 
 def _guard(client, tx, uid, owner):
