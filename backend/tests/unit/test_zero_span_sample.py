@@ -154,6 +154,28 @@ def test_resolved_speakers_keep_live_coverage():
         assert sample._coverage(OWNER, row, 100, 110) == 10
 
 
+def test_unreadable_speaker_evidence_rejects_whole_sample_without_logging(monkeypatch, caplog):
+    from database.conversations import encode_conversation_for_write
+    from models.transcript_segment import TranscriptSegment
+
+    resolved = TranscriptSegment(**live(0, 5), id='first', speaker_id=0, is_user=False)
+    resolved.assign_resolved_speaker(1, 'conversation:c1')
+    row = encode_conversation_for_write(OWNER, dict(recording(resolved.model_dump(), live(5, 10)), id='c1'))
+    lines = json.loads(zlib.decompress(row['transcript_segments']))
+    sealed = lines[0]['speaker_grouping_internal']
+    assert 'provider_speaker' not in lines[0]
+    enable_sample(monkeypatch, row)
+    unavailable = sample.PIECES.labels('ja', 'unavailable')._value
+    matched = sample.SECONDS.labels('ja', 'matched')._value
+    before = unavailable.get(), matched.get()
+    caplog.clear()
+    for bad in ({'speaker_grouping_internal': 'invalid-sidecar'}, {'id': 'different'}):
+        row['transcript_segments'] = zlib.compress(json.dumps([{**lines[0], **bad}, lines[1]]).encode())
+        sample._sample(OWNER, None, 'ja', 100, 10)
+    assert (unavailable.get() - before[0], matched.get() - before[1]) == (2, 0)
+    assert all(value not in caplog.text for value in (OWNER, sealed, 'invalid-sidecar'))
+
+
 def test_inactive_rule_without_cloud_admission(monkeypatch):
     from config.policy.kill_switches import cloud_admission_enabled
 

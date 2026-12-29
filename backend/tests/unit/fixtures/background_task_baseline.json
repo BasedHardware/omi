@@ -190,6 +190,13 @@
       "why": "reviewed safe: refreshes only a cached health snapshot so allows() never blocks on Redis; no paid call, no unit state. Its one write is an atomic WATCH/MULTI breaker update that the next refresh or settle recomputes from the shared buckets; if killed, allows() answers from the process-local twin until a later refresh succeeds"
     },
     {
+      "path": "utils/batch_pipeline/zero_span_sample.py",
+      "function": "observe",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "A best-effort count after acceptance. Instance shutdown can lose the observation safely because nothing depends on it. The request never waits for the count so it cannot delay the upload."
+    },
+    {
       "path": "utils/batch_pipeline/merge_wait.py",
       "function": "WaitTimers._start",
       "kind": "start_background_task",

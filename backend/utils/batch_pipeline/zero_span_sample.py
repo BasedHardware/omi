@@ -14,6 +14,7 @@ from prometheus_client import Counter
 from database import _client, redis_db
 from database.batch_account_authority_schema import account_recording_policy_denies, data_protection_denies
 from database.batch_pipeline_reads import BudgetedSnapshot, budgeted_transaction
+from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
 from utils import executors, omi_flags
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
 from utils.executor_marks import no_provider_call
@@ -31,6 +32,9 @@ _EXCLUDED = (
     'deleted_spans',
     'send_blocked_spans',
     'sync_merged_into',
+    'merge_job_id',
+    'transcript_corrections_moved_to',
+    'v3_backfill_deleted_copies',
     'v3_audio_erased',
     'v3_audio_purge_pending',
     'record_audio_removal_pending',
@@ -40,10 +44,15 @@ _EXCLUDED = (
 )
 _FIELDS = (
     *_EXCLUDED,
+    *PAIRING_READ_FIELDS,
+    'private_cloud_sync_enabled',
+    'migration_status',
+    'visibility',
     'data_protection_level',
     'recording',
     'capture_evidence.origin',
     'started_at',
+    'finished_at',
     'transcript_segments',
     'transcript_segments_compressed',
 )
@@ -97,7 +106,7 @@ def _measure(uid, target, lang, start, duration):
     day = int(time.time()) // _DAY
     if not _reserve(day):
         return 'quota'
-    row = _read(uid, target, start + duration, day)
+    row = _read(uid, target, start, start + duration, day)
     if row is None:
         return 'excluded'
     covered = _coverage(uid, row, start, start + duration) if row else 0
@@ -117,7 +126,7 @@ def _latest_before(conversations, end, recording, rpc):
     return query.limit(1).select(_FIELDS).get(**rpc)
 
 
-def _read(uid, target, end, day):
+def _read(uid, target, start, end, day):
     client = _client.get_firestore_client()
     owner = client.collection('users').document(uid)
     tx = BudgetedSnapshot(client, max_attempts=1, read_only=True)
@@ -149,30 +158,49 @@ def _read(uid, target, end, day):
             doc = conversations.document(target).get(field_paths=_FIELDS, **options())
             if not doc.exists:
                 return {}
+            row = doc.to_dict()
         else:
-            docs = _latest_before(conversations, end, True, options()) or _latest_before(
-                conversations, end, False, options()
-            )
-            if not docs:
-                return {}
+            docs = _latest_before(conversations, end, True, options())
+            row = docs[0].to_dict() if docs else {}
+            # Keep a possible source recording ahead of its derived cards.
+            finished = row.get('finished_at')
+            if not docs or (isinstance(finished, datetime) and finished.timestamp() <= start):
+                docs = _latest_before(conversations, end, False, options())
+                if not docs:
+                    return {}
+                row = docs[0].to_dict()
             doc = docs[0]
-        row = doc.to_dict()
-        if any(row.get(key) for key in _EXCLUDED) or data_protection_denies(row):
+        if (
+            any(row.get(key) for key in _EXCLUDED)
+            or data_protection_denies(row)
+            or is_pre_pairing_quarantined(row)
+            or row.get('visibility', 'private') != 'private'
+        ):
             return None
         if row.get('recording') is not True and (row.get('capture_evidence') or {}).get('origin') != 'live':
             return {}
+        # Listen stamps the session setting. Only the account has a default for a missing preference.
+        if row.get('private_cloud_sync_enabled') is not True:
+            return None
         if owner.collection('deleted_conversations').document(doc.id).get(field_paths=['deleted'], **options()).exists:
             return None
-        return row
+    # Legacy Firestore lists cannot establish provider provenance with plaintext extras.
+    segments = row.get('transcript_segments')
+    if isinstance(segments, list):
+        for segment in segments:
+            segment.pop('provider_speaker', None)
+    return row
 
 
 def _lines(uid, row):
     raw = row.get('transcript_segments', [])
-    if isinstance(raw, list):
+    if isinstance(raw, list) and not any('speaker_grouping_internal' in line for line in raw):
         return raw
-    if isinstance(raw, str):
-        from utils.encryption import decrypt
+    # Keep the storage secret out of the cold import path for model-only workers.
+    from utils.conversations.speaker_grouping_storage import reveal_segments
+    from utils.encryption import decrypt
 
+    if isinstance(raw, str):
         raw = decrypt(raw, uid, strict=True)
         if row.get('transcript_segments_compressed'):
             raw = bytes.fromhex(raw)
@@ -181,10 +209,10 @@ def _lines(uid, row):
         raw = stream.decompress(raw, 8 << 20)
         if not stream.eof or stream.unused_data:
             raise ValueError
-    if not isinstance(raw, (bytes, str)):
-        raise ValueError  # No pointer, part or archive reads.
-    lines = json.loads(raw)
+    lines = json.loads(raw) if isinstance(raw, (bytes, str)) else raw
     if not isinstance(lines, list):
+        raise ValueError  # No pointer, part or archive reads.
+    if not reveal_segments(lines, uid, report_rejection=False, strict_decryption=True):
         raise ValueError
     return lines
 

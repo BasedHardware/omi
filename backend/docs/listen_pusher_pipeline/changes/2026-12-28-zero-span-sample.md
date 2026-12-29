@@ -21,8 +21,17 @@ Each read-only snapshot checks the owner, account deletion, legal hold, up
 to two conversation queries and a tombstone. At most six document reads per
 slot allow 48,000 per day. Named uploads read only the target. Otherwise
 prefer the latest recording starting before the piece ends, ahead of derived
-v3 cards. Only if none exists, check the latest conversation. Both queries
+v3 cards. If none exists or it finished at or before the start of the piece,
+check the latest conversation starting before the piece ends. Both queries
 use existing indexes. Earlier overlaps may be missed. No part or archive reads.
+
+The owner must allow cloud sync and the conversation must explicitly enable it.
+The live writer stores the session setting on each row. Missing settings, nonprivate
+rows, pre-pairing quarantine, protection migrations and pending merges exclude
+the row. For resolved speakers, the worker verifies the encrypted speaker data
+against the owner and segment ID to recover the original live scope. Unreadable
+transcripts or speaker data count as `unavailable` for the whole piece. A `miss`
+includes no conversation, a non-live target or no overlapping live words.
 
 Sum daily increases by primary language group. In a complete 5% sample,
 multiply the sum of `covered` and `gap` in `omi_batch_pipeline_zero_span_sample_total`
