@@ -10,6 +10,7 @@ import struct
 import time
 from functools import partial
 from tempfile import TemporaryFile
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -85,23 +86,28 @@ class RetainedRecord:
 
     def __init__(self, uid, source, byok):
         self.uid = uid
-        self.wire = {'version': 1, 'lane': 'fresh', 'kind': 'native_record', 'record_source': source}
+        self.wire: dict[str, Any] = {'version': 1, 'lane': 'fresh', 'kind': 'native_record', 'record_source': source}
         prepare = {**self.wire, 'record_source': {**source, 'prepare': True}}
         reply = _call('POST', ADMISSION_PATH, uid, _json_bytes(prepare), byok=byok)
+        if not isinstance(reply, dict):
+            raise GoAdmissionRefused('invalid retained record manifest')
         keys = reply.get('chunk_keys') or []
         ranges = reply.get('record_ranges') or []
         if (
-            not 1 <= len(keys) <= MAX_UPLOAD_CHUNKS
+            not isinstance(keys, list)
+            or not isinstance(ranges, list)
+            or not 1 <= len(keys) <= MAX_UPLOAD_CHUNKS
             or len(set(keys)) != len(keys)
             or len(ranges) != len(keys)
-            or any(not re.fullmatch('[0-9a-f]{64}', key) for key in keys)
-            or any(span.get('revision') != source['revision'] for span in ranges)
+            or any(not isinstance(key, str) or not re.fullmatch('[0-9a-f]{64}', key) for key in keys)
+            or any(not isinstance(span, dict) or span.get('revision') != source['revision'] for span in ranges)
         ):
             raise GoAdmissionRefused('invalid retained record manifest')
+        self._chunk_keys: list[str] = sorted(keys)
         self.wire.update(chunk_keys=keys, record_ranges=ranges, total_files=len(keys))
 
     def handle(self):
-        return upload_handle(sorted(self.wire['chunk_keys']))
+        return upload_handle(self._chunk_keys)
 
     def submit(self, *, record, send_by, grant):
         if record['finish'] is not None:

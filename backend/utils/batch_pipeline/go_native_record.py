@@ -58,6 +58,7 @@ import io
 import logging
 import math
 import time
+from typing import Any
 import uuid
 import wave
 
@@ -1277,7 +1278,10 @@ async def route(
     upload = None
     try:
         try:
-            record = {'finish': await run_blocking(sync_executor, finish_evidence, current, revision), 'byok': byok}
+            record: dict[str, Any] = {
+                'finish': await run_blocking(sync_executor, finish_evidence, current, revision),
+                'byok': byok,
+            }
             if retained:
                 from config.server_batch import AUTO_LANGUAGES
 
@@ -1291,7 +1295,24 @@ async def route(
                 for start, _, refs in units:
                     wav = await run_blocking(storage_executor, unit_wav, read, refs)
                     frames.append(await run_blocking(sync_executor, _wav_frames, wav))
-                    await run_blocking(sync_executor, upload.add, wav, start, 'gpu', meta)
+                    await run_blocking(
+                        sync_executor,
+                        upload.add,
+                        wav,
+                        start,
+                        'gpu',
+                        {
+                            'engine_epoch': epoch,
+                            'privacy_generation': pending['privacy_generation'],
+                            'language': current.get('language') or 'multi',
+                            'source': current.get('source') or 'omi',
+                            'client_device_id': current.get('client_device_id') or '',
+                            'conversation_id': pending['conversation_id'],
+                            'is_locked': False,
+                            'fresh': True,
+                            'untrusted_capture': False,
+                        },
+                    )
                 record['ranges'] = record_ranges(units, frames, revision)
         except Exception as error:
             return await decline('audio_unavailable', type(error).__name__)
@@ -1337,14 +1358,24 @@ async def route(
             return None
         try:
             # The cutoff is bound to the lease the claim stored, never to a later clock.
-            await run_blocking(
-                sync_executor,
-                upload.submit,
-                *(() if retained else (len(units), 'fresh')),
-                record=record,
-                send_by=send_deadline(lease_until),
-                grant=grant,
-            )
+            if isinstance(upload, go_session.RetainedRecord):
+                await run_blocking(
+                    sync_executor,
+                    upload.submit,
+                    record=record,
+                    send_by=send_deadline(lease_until),
+                    grant=grant,
+                )
+            else:
+                await run_blocking(
+                    sync_executor,
+                    upload.submit,
+                    len(units),
+                    'fresh',
+                    record=record,
+                    send_by=send_deadline(lease_until),
+                    grant=grant,
+                )
         except (GoAdmissionRefused, go_session.AdmissionEpochSealed):
             # Definitive: workerd refused it or it was never sent. The owner hands back at once.
             result = await run_blocking(
@@ -1367,7 +1398,7 @@ async def route(
             _observe('fallback_unavailable', content)
             return {'outcome': 'go_pending', 'job_id': handle}
     finally:
-        if upload is not None and not retained:
+        if isinstance(upload, go_session.Upload):
             await run_blocking(sync_executor, upload.close)
     if not await run_blocking(db_executor, _submitted, store, uid, content, handle, token, now):
         _observe('fence_lost', content)
