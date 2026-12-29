@@ -37,6 +37,7 @@ def canary(monkeypatch):
     monkeypatch.setattr(storage, 'get_firestore_client', lambda: db)
     monkeypatch.setattr(review_store, 'get_firestore_client', lambda: db)
     monkeypatch.setattr(conversations, 'db', db)
+    monkeypatch.setattr('database._client.db', db)
     monkeypatch.setattr(conversations, 'get_firestore_client', lambda: db)
     monkeypatch.setattr(conversations, 'invalidate_people_stats_cache', lambda *args: None)
     monkeypatch.setattr(conversations, '_sync_conversation_search_index', lambda *args: None)

@@ -1,6 +1,7 @@
 package chatextras
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"math"
@@ -143,18 +144,10 @@ type Usage struct {
 }
 
 type report struct {
-	Provider *string `json:"provider"`
-	Model    string  `json:"model"`
-	Turn     string  `json:"turn_id"`
-	Text     int64   `json:"input_text_tokens"`
-	Audio    int64   `json:"input_audio_tokens"`
-	Cached   int64   `json:"input_cached_tokens"`
-	OutText  int64   `json:"output_text_tokens"`
-	OutAudio int64   `json:"output_audio_tokens"`
-	Context  string  `json:"context_plan_id"`
-	Stable   string  `json:"stable_cache_identity"`
-	Dynamic  string  `json:"dynamic_context_identity"`
-	Replaced flag    `json:"context_cache_replaced"`
+	Provider                               *string
+	Turn, Model                            string
+	Text, Audio, Cached, OutText, OutAudio int64
+	overflow                               bool
 }
 
 func (r report) normalize() Usage {
@@ -170,24 +163,46 @@ func (r report) normalize() Usage {
 }
 
 func (p Ports) usage(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
-	var r report
-	if !decode(in.Body, &r, false) || r.Provider == nil || hasNull(in.Body, "model", "turn_id", "input_text_tokens", "input_audio_tokens", "input_cached_tokens", "output_text_tokens", "output_audio_tokens", "context_plan_id", "stable_cache_identity", "dynamic_context_identity", "context_cache_replaced") {
-		return realtimeInvalid(in.Body), nil
+	r, invalid := decodeReport(bytes.TrimPrefix(in.Body, []byte{0xef, 0xbb, 0xbf}))
+	if invalid.Status != 0 {
+		return invalid, nil
 	}
 	b, o := p.budget(ctx, c, "desktop_realtime_turn", "desktop")
 	if o.Status != 0 {
 		return o, nil
 	}
 	u := r.normalize()
-	if u.Input < 0 || u.Output < 0 || u.Input > math.MaxInt64-u.Output || u.Input+u.Output > math.MaxInt64-u.Cached {
+	if r.overflow || u.Input < 0 || u.Output < 0 || u.Input > math.MaxInt64-u.Output || u.Input+u.Output > math.MaxInt64-u.Cached {
 		return response(reply(502, nil))
 	}
 	if u.Input+u.Output+u.Cached > 0 {
-		u.Plan = b.Plan
+		u.Plan = b.UsagePlan
 		u.At = p.Clock.Now().UTC()
 		if err := p.Store.Record(ctx, c, u); err != nil {
 			return response(reply(502, nil))
 		}
 	}
 	return response(reply(204, nil))
+}
+
+// RealtimeUsage registers client telemetry separately from session minting.
+func RealtimeUsage(p Ports) apix.Unit {
+	policy := apix.Policy{
+		Headers: []string{"Content-Type"}, Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
+		AuthActivity: apix.AuthWithActivityHooks, Deletion: apix.GateEnforced, Effect: apix.EffectMutation,
+		DataDomain: apix.DomainChat, Surface: apix.SurfaceFirstPartyApp, Timeout: apix.TimeoutDefault,
+		RateLimit: apix.NoRateLimit(), JSONBody: true, MaxBodyBytes: 1 << 20,
+	}
+	return apix.Unit{Name: "desktop-realtime", Reasons: Reasons(), Routes: []apix.Route{
+		{Method: "POST", Pattern: "/v2/realtime/usage", Policy: policy, Handle: p.reportUsage},
+	}}
+}
+
+func (p Ports) reportUsage(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
+	media, _, _ := strings.Cut(in.Header("Content-Type"), ";")
+	main, sub, _ := strings.Cut(strings.ToLower(strings.TrimSpace(media)), "/")
+	if len(in.Body) > 0 && (main != "application" || (sub != "json" && !strings.HasSuffix(sub, "+json"))) {
+		return fieldError("", "model_attributes_type", "Input should be a valid dictionary or object to extract fields from", string(in.Body)), nil
+	}
+	return p.usage(ctx, c, in)
 }

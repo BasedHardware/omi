@@ -13,6 +13,7 @@ import (
 	api "github.com/BasedHardware/omi/backend-go/internal/api/speakerstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
@@ -67,7 +68,10 @@ func segments(m row) []api.Segment {
 	out := make([]api.Segment, 0, len(raw))
 	for _, v := range raw {
 		l := object(v)
-		seg := api.Segment{ID: str(l["id"]), Speaker: str(l["speaker"]), SpeakerID: int(integer(l["speaker_id"])), Text: str(l["text"]), Start: seconds(l["start"]), End: seconds(l["end"]), IsUser: l["is_user"] == true}
+		speakerID, _ := transcriptparts.Number(l["speaker_id"])
+		start, _ := transcriptparts.Number(l["start"])
+		end, _ := transcriptparts.Number(l["end"])
+		seg := api.Segment{ID: str(l["id"]), Speaker: str(l["speaker"]), SpeakerID: int(speakerID), Text: str(l["text"]), Start: start, End: end, IsUser: l["is_user"] == true}
 		seg.StreamSpeaker = canonical(seg.Speaker)
 		if id := str(l["person_id"]); id != "" {
 			seg.PersonID = &id
@@ -93,7 +97,11 @@ func (s *Store) members(ctx context.Context, c apix.Call, id string) (recording,
 		if e != nil {
 			return e
 		}
-		if len(array(anchor["transcript_segments"])) > 10000 {
+		lines, e := s.recordingLines(tx, uid, anchor)
+		if e != nil {
+			return e
+		}
+		if len(lines) > 10000 {
 			return api.ErrLimit
 		}
 		rec = recording{[]row{anchor}, "partial"}
@@ -105,12 +113,21 @@ func (s *Store) members(ctx context.Context, c apix.Call, id string) (recording,
 		if e != nil {
 			return e
 		}
-		return rec.expand(tx, uid, root, anchor)
+		return s.expand(&rec, tx, uid, root, anchor)
 	})
 	return rec, fence(err)
 }
 
-func (rec *recording) expand(tx *docstore.Tx, uid string, root docstore.Ref, anchor row) error {
+func (s *Store) recordingLines(tx *docstore.Tx, uid string, m row) ([]any, error) {
+	lines, err := transcriptparts.ReadSegments(tx, s.Codec, uid, str(m["id"]), m)
+	if err != nil {
+		return nil, &apix.Error{Status: 503, Reason: "speaker_refused", Detail: "Transcript unavailable"}
+	}
+	m["transcript_segments"] = lines
+	return lines, nil
+}
+
+func (s *Store) expand(rec *recording, tx *docstore.Tx, uid string, root docstore.Ref, anchor row) error {
 	scopes := scopesOf(anchor)
 	if len(scopes) == 0 || len(scopes) > 30 {
 		return nil
@@ -124,7 +141,7 @@ func (rec *recording) expand(tx *docstore.Tx, uid string, root docstore.Ref, anc
 	}
 	gone, err := removed(tx, uid, root, rows)
 	if err != nil {
-		return err
+		return errors.Join(docstore.ErrDeletionsUnread, err)
 	}
 	count := len(array(anchor["transcript_segments"]))
 	indexed := false
@@ -142,7 +159,11 @@ func (rec *recording) expand(tx *docstore.Tx, uid string, root docstore.Ref, anc
 			complete = false
 			continue
 		}
-		count += len(array(m["transcript_segments"]))
+		lines, err := s.recordingLines(tx, uid, m)
+		if err != nil {
+			return err
+		}
+		count += len(lines)
 		if count > 10000 || len(rec.rows) == 64 {
 			rec.rows = rec.rows[:1]
 			return nil
@@ -195,30 +216,6 @@ func markerIDs(id string, m row) []string {
 		return []string{id, stored}
 	}
 	return []string{id}
-}
-
-// Transcript projects recording members in chronological order.
-func (s *Store) Transcript(ctx context.Context, c apix.Call, id string) (api.Transcript, error) {
-	rec, err := s.members(ctx, c, id)
-	if err != nil {
-		return api.Transcript{}, err
-	}
-	slices.SortFunc(rec.rows, func(a, b row) int {
-		if n := started(a).Compare(started(b)); n != 0 {
-			return n
-		}
-		return strings.Compare(str(a["id"]), str(b["id"]))
-	})
-	v := api.Transcript{Coverage: rec.coverage}
-	var origin time.Time
-	for _, m := range rec.rows {
-		t := started(m)
-		if origin.IsZero() {
-			origin = t
-		}
-		v.Conversations = append(v.Conversations, api.Member{ID: str(m["id"]), RecordingOffsetSeconds: t.Sub(origin).Seconds(), TranscriptSegments: segments(m)})
-	}
-	return v, nil
 }
 
 type targets map[string]map[string]voiceKey
@@ -338,7 +335,7 @@ func (t targets) expand(byID map[string]map[string]row, expand map[voiceKey]bool
 
 // Legacy rows can share an origin even when the scope index was added late.
 // Treat every unindexed sibling as proof of partial coverage.
-func lineage(tx *docstore.Tx, root docstore.Ref, anchor row, scopes []string) ([]docstore.ScanRow, bool, error) {
+func lineageFilters(anchor row, scopes []string) []docstore.Filter {
 	filters := []docstore.Filter{{Field: "recording_speaker_scopes", Operator: "array-contains-any", Value: scopes}}
 	external := object(anchor["external_data"])
 	origin := str(external["recording_origin_id"])
@@ -350,6 +347,10 @@ func lineage(tx *docstore.Tx, root docstore.Ref, anchor row, scopes []string) ([
 			filters = append(filters, docstore.Filter{Field: "external_data." + field, Operator: "==", Value: origin})
 		}
 	}
+	return filters
+}
+func lineage(tx *docstore.Tx, root docstore.Ref, anchor row, scopes []string) ([]docstore.ScanRow, bool, error) {
+	filters := lineageFilters(anchor, scopes)
 	var rows []docstore.ScanRow
 	seen := map[string]bool{}
 	indexed := true

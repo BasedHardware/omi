@@ -122,22 +122,30 @@ func noArgs[T any](read func(context.Context, apix.Call) (T, error)) func(contex
 }
 
 func credentialRoutes(p Ports) []apix.Route {
-	return []apix.Route{
-		readRoute(p, "/v1/dev/key", keyPolicy(apix.DomainCredentials, "", bucket("key_read", 120)), empty, noArgs(p.Keys.CallingKey)),
+	key := readRoute(p, "/v1/dev/key", keyPolicy(apix.DomainCredentials, "", bucket("key_read", 120)), empty, noArgs(p.Keys.CallingKey))
+	inventory := Inventory(p.Keys.ListKeys, []string{"memories.read", "conversations.read", "action_items.read", "goals.read"}, p.Fences)
+	return append([]apix.Route{key}, inventory.Routes...)
+}
+
+// Inventory declares only the Firebase-authenticated management reads.
+func Inventory(list func(context.Context, apix.Call, bool) ([]Document, error), defaults []string, fences Fences) apix.Unit {
+	p := Ports{Fences: fences}
+	routes := []apix.Route{
 		readRoute(p, "/v1/dev/keys", firebasePolicy(apix.SurfaceDeveloperAPI), empty,
 			func(ctx context.Context, call apix.Call, _ struct{}) (apix.Output, error) {
-				return fromRead(p.Keys.ListKeys(ctx, call, false))
+				return fromRead(list(ctx, call, false))
 			}),
 		readRoute(p, "/v1/mcp/keys", firebasePolicy(apix.SurfaceMCP), empty,
 			func(ctx context.Context, call apix.Call, _ struct{}) (apix.Output, error) {
-				return fromRead(p.Keys.ListKeys(ctx, call, true))
+				return fromRead(list(ctx, call, true))
 			}),
-		readRoute(p, "/v1/mcp/keys/scopes", firebasePolicy(apix.SurfaceMCP), empty,
+		readRoute(p, "/v1/mcp/keys/scopes", firebasePolicy(apix.SurfaceFirstPartyApp), empty,
 			func(context.Context, apix.Call, struct{}) (apix.Output, error) {
 				return apix.Output{Body: Document{
 					"client_ids": []string{}, "required_scopes": []string{},
-					"default_scopes": []string{"memories.read", "conversations.read", "action_items.read", "goals.read"},
+					"default_scopes": defaults,
 				}}, nil
 			}),
 	}
+	return apix.Unit{Name: "developer-keys", Reasons: Reasons(), Routes: routes}
 }

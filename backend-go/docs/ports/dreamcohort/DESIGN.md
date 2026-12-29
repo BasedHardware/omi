@@ -1,0 +1,37 @@
+# Dream release channel
+
+PUT /v1/users/release-channel follows backend/routers/dream_cohort.py.
+Use the authenticated owner and the existing activity hook. Validate the
+channel and optional strict positive integer before the feature check.
+A disabled feature returns 404. No worker, model, quota or scheduler is involved.
+
+## Reads and implicit state
+
+DREAM_AGENT_ENABLED is opt-in: only "true" turns it on, as in deployed Python. When enabled, refresh
+dream_control/global at most once every ten seconds per instance. A missing
+field permits recording. Only literal true permits it when the field exists.
+A refresh failure retains the previous decision, initially disabled. The
+read uses ReadGlobal only for the exact control document.
+
+## Writes and crash points
+
+Merge dream_release_channel and dream_app_build on users/{uid} in the
+same fenced commit. Omission clears the build. A crash before the commit
+leaves the previous pair. A lost 204 can be retried. The last commit wins
+and the account deletion fence is checked even on a control cache hit.
+Replay compares the response, both fields, activity and privacy side effects
+on the emulator. No production routing is included.
+
+## Crash and race table
+
+| Interruption | Result |
+| --- | --- |
+| Process restart | The next enabled request refreshes the switch. |
+| Deletion before commit | The marker read refuses the merge. |
+| Competing clients | The later commit replaces both fields. |
+| Lost response | A retry reasserts the supplied pair. |
+
+## Request metrics
+
+The combined registry allows 30,000 possible request-counter series. Only
+requests to selected routes create series.

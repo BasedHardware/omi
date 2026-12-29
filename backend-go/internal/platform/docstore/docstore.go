@@ -309,13 +309,8 @@ func (s *Store) fencedTo(ctx context.Context, live Live, owner string, fn func(*
 		attempts++
 		fenced := &Tx{store: s, tx: tx, owner: owner}
 		rotated = nil
-		var fields map[string]any
-		exists, getErr := fenced.Get(marker, &fields)
-		if getErr != nil {
-			return getErr
-		}
-		if Blocks(exists, fields[markerStatusField]) {
-			return ErrOwnerDeleting
+		if checkErr := fenced.checkOwner(marker); checkErr != nil {
+			return checkErr
 		}
 		if fnErr := fn(fenced); fnErr != nil {
 			return fnErr
@@ -330,6 +325,18 @@ func (s *Store) fencedTo(ctx context.Context, live Live, owner string, fn func(*
 		s.notifyPrivacyCommits(ctx, rotated, response)
 	}
 	return attempts, classify(err)
+}
+
+func (t *Tx) checkOwner(marker Ref) error {
+	var fields map[string]any
+	exists, err := t.Get(marker, &fields)
+	if err != nil {
+		return err
+	}
+	if Blocks(exists, fields[markerStatusField]) {
+		return ErrOwnerDeleting
+	}
+	return nil
 }
 
 func (s *Store) notifyPrivacyCommits(ctx context.Context, rotated map[string]struct{}, response *firestore.CommitResponse) {

@@ -77,7 +77,7 @@ Watch: queue depth and oldest task age of the four queues; `omi_conversations_v3
 `omi_conversations_v3_end_to_summary_seconds` by `end`.
 
 Rollback by deactivating the rule. Existing summary and memory tasks still serve their committed obligations.
-The five-minute sweep redrives old, unclaimed memory markers for active accounts and conversations
+The 30-minute sweep redrives old, unclaimed memory markers for active accounts and conversations
 regardless of the flag. Claims and stale sweeps retire markers transactionally while deletion still fences
 the source (`fenced`). Its task names are separate from normal hand-offs, so retention of an exhausted task
 name cannot block recovery.
@@ -437,7 +437,7 @@ it may set work aside in `v3_size_quarantine` on the builder lease (all or nothi
   following wake.
 - **Skipping.** Seeding is the only thing that skips quarantined ids: closures still load them, so claims
   are never filtered. Seeding skips them only on a bounded pass (`CONVERSATIONS_V3_BOUNDED_PENDING` on), and
-  the pass chain and the 5-minute sweep don't wake an owner whose only stale pending rows are quarantined
+  the pass chain and the 30-minute sweep don't wake an owner whose only stale pending rows are quarantined
   under exactly that condition. A failed lease read in the sweep counts as not quarantined and wakes the owner,
   recorded as `omi_fallback_total{component="conversations_v3",to_mode="unfiltered_wake",outcome="recovered"}`.
 - **Pruning.** While seeding skips held ids (the switch and bounded pending on), each size park first drops held ids that are no longer `v3_pending`
@@ -943,18 +943,38 @@ The daily gauge refuses a truncated scan rather than publishing a partial count.
 
 ## Recovery sweep
 
-Cloud Scheduler calls `POST /v1/conversations-v3/sweep` every five minutes with a 600 s
+Cloud Scheduler calls `POST /v1/conversations-v3/sweep` every 30 minutes with a 600 s
 attempt deadline. Client setup has 15 s, stale owners 240 s, owed summaries 90 s, audio
 purges 60 s, transcript parts 45 s, memory 75 s and planned backfills 30 s. This leaves
 45 s for request overhead. A phase timeout stops further dispatch from that phase.
 An in-flight executor call can still finish under its own RPC deadline.
 
+The [two discovery phases](../listen_pusher_pipeline/changes/2026-12-28-v3-sweep-windows.md)
+share 256 distinct owner attempts. Pending recordings get up to 128 attempts and
+512 rows. Markers aged 10 minutes through 3 hours get the first 96 attempts.
+Older markers through 7 days use the remaining recording slots. Owed summaries
+use all remaining owner slots and rotate through up to 256 rows by name, newest
+text first within each page. Both phases log `outside_window` counts. For recordings
+the gauge `omi_conversations_v3_sweep_outside_window` covers the entire expired
+backlog and retains its last value on `count_unavailable`. The summary count covers
+only scanned rows. Expired markers stay in place. The builder still loads the
+oldest recordings for a woken owner. Summary and created deliveries from a
+sweep are quiet after 24 hours, manual End included.
+
+The full sweep also has a transcript parts phase, so `conversations-v3-parts-sweep` stays paused while
+multipart writes are off for every account. Enable it for the first account that gets them, and only when backend-sync serves
+`POST /v1/conversations-v3/sweep-transcript-parts`, reclamation is on and you need
+[separate cleanup results](../listen_pusher_pipeline/changes/2026-12-27-v3-parts-sweep.md).
+Pause it again after the clean runs, on repeated failures or before rolling back the route,
+leaving the full sweep enabled.
+
 Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive runs.
 
-- `finished` counts a phase that returned. `deferred` also increments when stale work
-  reaches 210 s and saves a cursor. The next run resumes after that row, including
-  timestamp ties. A completed scan clears the cursor. If the cursor expires after an
-  hour or Redis cannot read it, discovery starts at the head. Check Redis and queue
+- `finished` counts a phase that returned. `deferred` increments for each window that
+  saves a cursor at its owner limit or the shared 210 s deadline. The next run resumes
+  after that row, including timestamp ties. A completed window clears its cursor.
+  If a cursor expires after an hour or Redis cannot read it, that window starts at
+  its oldest eligible marker. Check Redis and queue
   latency if deferrals persist alongside increasing pending age.
 - `failed` counts a failed wake, unreadable row, scan, cursor write or phase timeout.
   `stopped` records three consecutive failed wakes. Later phases still run and
@@ -964,9 +984,11 @@ Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive
   is on, its default. `v3_audio_purge_pending` stays set, holds are untouched and
   `omi_conversations_v3_audio_purges_total{outcome="erased"}` stops growing. The same switch makes
   a conversation delete leave an upload original that names other conversations in its
-  `conversation_ids`; that list and the deletion tombstone say what is owed. Account erasure and
+  `conversation_ids`; that list and the deletion tombstone say what is owed. The cleanup of a merge
+  [records upload custody](../listen_pusher_pipeline/changes/2026-12-27-merge-keeps-originals.md)
+  for its source. Account erasure and
   operator erasures ignore the switch. To resume, set it to `false` on backend, backend-sync and
-  backend-integration. The next sweep runs every owed purge. Shared originals do not resume by themselves.
+  backend-integration. The next sweep runs every owed purge. The archive worker reviews shared originals by account.
 
 After rollout, check 24 hours of backend-sync request logs for HTTP 200 under 600 s,
 zero 504s and zero sweep 500s. Check for recurring `stale_owners` failures, especially
@@ -1045,7 +1067,7 @@ PYTHONPATH=backend backend/.venv/bin/python $S run --owners-file $O --since 2026
 - **Run.** The script writes `users/{uid}/conversations_v3_backfill_runs/{run_id}`: operator,
   window, planned and served code SHA, per-partition counts and outcome, and no content. It also
   writes a start marker in `users/{uid}/conversations_v3_backfill_starts` (account deletion purges
-  it with the owner's data). The five-minute sweep starts the run
+  it with the owner's data). The 30-minute sweep starts the run
   when the switch is on. Each partition then runs as one task on the `conversations-v3-backfill`
   queue, one dispatch at a time: an outline pass under its own `backfill-builder` lease (never the
   live builder's), then notes through the live `_process` until a 20-minute step deadline. Notes for

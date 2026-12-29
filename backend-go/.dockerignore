@@ -14,5 +14,7 @@
 !cmd/pushd/*.go
 !cmd/maintd/
 !cmd/maintd/*.go
+!cmd/internal/
+!cmd/internal/**
 !internal/
 !internal/**

@@ -132,7 +132,8 @@ func (s *Store) apply(tx *docstore.Tx, uid string, a assignment, now time.Time) 
 	if a.card != nil && a.card.Answer == "skip" {
 		return out, saveState(tx, stateRef, st, a, 0, now)
 	}
-	if m["manual_speaker_assignments_compressed"] == true || m["data_protection_level"] == "enhanced" {
+	_, inline := m["transcript_segments"].([]any)
+	if !inline || m["transcript_segments_compressed"] == true || m["manual_speaker_assignments_compressed"] == true || m["data_protection_level"] == "enhanced" {
 		return out, api.ErrStale
 	}
 	ids, err := a.resolve(m)

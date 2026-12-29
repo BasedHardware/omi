@@ -472,3 +472,42 @@ def test_a_pass_reads_no_more_with_a_long_backlog(world, monkeypatch):
         world.tick()
         read.append(world.client.reads[jobs.COLLECTION])
     assert read[1] <= read[0] + 4  # The runs in progress.
+
+
+def test_future_starts_use_a_strict_ten_minute_cutoff(world, monkeypatch):
+    monkeypatch.setattr(delayed_purges, '_next_future_start_check', 0)
+    cutoff = world.now + timedelta(minutes=10)
+    world.add('boundary', 'c', days=0, post_window_started_at=cutoff)
+    world.add('later', 'c', days=0, post_window_started_at=cutoff + timedelta(seconds=1))
+    world.tick(minutes=0)
+    name = 'omi_batch_pipeline_privacy_post_window_future_starts'
+    assert REGISTRY.get_sample_value(name) == 1
+    assert REGISTRY.get_sample_value(name + '_observed_at_seconds') > 0
+    monkeypatch.setattr(delayed_purges, '_next_future_start_check', 0)
+    world.tick()
+    assert REGISTRY.get_sample_value(name) == 0
+
+
+def test_failed_future_count_preserves_observation_and_dispatch_and_waits_ten_minutes(world, monkeypatch):
+    from unittest.mock import Mock
+
+    count = Mock(side_effect=[2, TimeoutError(), 0])
+    monkeypatch.setattr(delayed_purge_queue, 'future_start_count', count)
+    monkeypatch.setattr(delayed_purges, '_next_future_start_check', 0)
+    clock = Mock()
+    monkeypatch.setattr(delayed_purges, 'time', clock)
+    clock.monotonic.side_effect = [0, 599, 600, 1199, 1200]
+    world.tick()
+    name = 'omi_batch_pipeline_privacy_post_window_future_starts'
+    observed = REGISTRY.get_sample_value(name + '_observed_at_seconds')
+    world.tick()
+    assert count.call_count == 1
+    world.add('due', 'c', days=10)
+    assert _owners(world.tick()) == ['due']
+    world.tick()
+    assert count.call_count == 2
+    assert REGISTRY.get_sample_value(name) == 2
+    assert REGISTRY.get_sample_value(name + '_observed_at_seconds') == observed
+    world.tick()
+    assert count.call_count == 3
+    assert REGISTRY.get_sample_value(name) == 0

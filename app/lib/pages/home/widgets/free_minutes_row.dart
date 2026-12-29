@@ -70,6 +70,7 @@ class FreeMinutesWarning {
     final readAt = usage?.subscriptionReadAt;
     final age = usage?.subscriptionAge;
     if (usage == null || response == null || readAt == null || age == null || usage.subscriptionStale) return null;
+    if (usage.codePending) return null;
     final offer = response.freeMinutesWarning;
     if (offer == null || !response.trialEligible || response.cloudHeldAudio != null) return null;
     // A build that sells through Google Play shows Play's plans, where a code is entered below

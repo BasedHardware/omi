@@ -331,11 +331,6 @@ checks:
     triggers: ["plugins/omi-openfoodfacts-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Open Food Facts app must guard non-dict nutriments payloads, safely format scores without AttributeError on non-string types, and normalize comma-separated barcode/allergen input strings"
-  - id: hive-limit-coercion-tests
-    command: ["python3", "plugins/omi-hive-app/test_limit_coercion.py"]
-    triggers: ["plugins/omi-hive-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "the hive chat tools read the caller limit with a raw body.get('limit', 10); dict.get returns None - not the default - when the backend sends an explicit null for an omitted optional parameter, and items[:None] silently returned every row instead of the documented page size, while a string limit raised TypeError and surfaced as a tool error; all three handlers must coerce the limit to a bounded int"
   - id: notion-id-sanitization-tests
     command: ["python3", "plugins/omi-notion-app/test_notion_id_sanitization.py"]
     triggers: ["plugins/omi-notion-app/**", ".github/checks-manifest.yaml"]
@@ -371,21 +366,6 @@ checks:
     triggers: ["plugins/omi-launch-library-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Launch Library 2 app must validate chat-tool input, ignore Omi uid, cap provider payloads, handle the 15-request hourly limit safely, and format public launch data with source attribution"
-  - id: linear-exact-issue-lookup-tests
-    command: ["python3", "plugins/omi-linear-app/test_issue_lookup.py"]
-    triggers: ["plugins/omi-linear-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "Issue 13162: exact-target Linear tools must never select or mutate a ranked search hit; find_state_by_name must refuse an ambiguous status name (partial match or a shared workflow type) instead of silently moving the issue to whichever state a team happens to list first"
-  - id: github-app-coerce-tests
-    command: ["python3", "plugins/omi-github-app/test_main.py"]
-    triggers: ["plugins/omi-github-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "issue numbers/limits arriving as JSON null or formatted strings must be coerced cleanly, while repo parameter resolution disambiguates short names, sanitizes URLs, and catches dirty types"
-  - id: github-app-tools-auth-tests
-    command: ["python3", "plugins/omi-github-app/test_github_tools_auth.py"]
-    triggers: ["plugins/omi-github-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "all eight /tools/* chat-tool routes in omi-github-app read uid from request bodies and act on stored OAuth credentials; the shared-secret guard must fail closed when unconfigured, reject invalid tokens, and guard every tool route"
   - id: plugin-credential-store-tests
     command: ["bash", "scripts/run-plugin-credential-store-tests.sh"]
     triggers: ["plugins/db.py", "plugins/test_db_credential_store.py", "plugins/scripts/backfill_plugin_credentials.py", "plugins/requirements.txt", "backend/utils/staging_fence.py", "scripts/run-plugin-credential-store-tests.sh", ".github/checks-manifest.yaml"]
@@ -416,26 +396,11 @@ checks:
     triggers: ["plugins/**/*.py", "web/personas-open-source/src/app/api/store-facts/route.ts"]
     lanes: ["local", "ci"]
     reason: "plugin log lines carry ids, counts and lengths"
-  - id: whoop-measurements-tests
-    command: ["python3", "plugins/omi-whoop-app/test_main.py"]
-    triggers: ["plugins/omi-whoop-app/**"]
-    lanes: ["local", "ci"]
-    reason: "#13927: get_body_measurements requested the nonexistent /body_measurement route so every call failed with a blank error; the documented path is /user/measurement/body and an empty upstream error body must still surface the HTTP status"
-  - id: whoop-weekly-summary-hardening-tests
-    command: ["python3", "plugins/omi-whoop-app/test_measurements_and_summary_hardening.py"]
-    triggers: ["plugins/omi-whoop-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "#15118: guard weekly summary uncalculated scores and sanitize date parameters"
   - id: plugin-remaining-apps-uid-reflection-tests
     command: ["python3", "plugins/test_uid_reflection_remaining_apps.py"]
-    triggers: ["plugins/omi-dropbox-app/**", "plugins/omi-google-calendar-app/**", "plugins/omi-hive-app/**", "plugins/omi-linear-app/**", "plugins/test_uid_reflection_remaining_apps.py", ".github/checks-manifest.yaml"]
+    triggers: ["plugins/omi-dropbox-app/**", "plugins/test_uid_reflection_remaining_apps.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the client-controlled uid query param was reflected raw into HTML form actions, hrefs, hidden input values, and redirect URLs across the remaining plugin apps; a quote broke the attribute (reflected XSS) and a bare & or # corrupted the next hop"
-  - id: gcal-null-params-tests
-    command: ["python3", "plugins/omi-google-calendar-app/test_main.py"]
-    triggers: ["plugins/omi-google-calendar-app/**"]
-    lanes: ["local", "ci"]
-    reason: "#13937: the Omi backend sends JSON null for omitted optional tool params and body.get(key, default) only applies defaults to absent keys, so min(None, 30) crashed list_events and sibling handlers trusted untyped optionals; the suite executes the production tool handlers through the calendar_api_request seam"
   - id: omi-hacker-news-tests
     command: ["python3", "plugins/omi-hacker-news-app/test_main.py"]
     triggers: ["plugins/omi-hacker-news-app/**"]
@@ -466,16 +431,6 @@ checks:
     triggers: ["plugins/omi-public-holidays-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#13928: holiday API error payloads, whitespace country codes, missing lifespan clients, and malformed holiday fields must return clean chat-tool responses without uncaught exceptions"
-  - id: linear-graphql-errors-tests
-    command: ["python3", "plugins/omi-linear-app/test_graphql_errors.py"]
-    triggers: ["plugins/omi-linear-app/**"]
-    lanes: ["local", "ci"]
-    reason: "linear_graphql_request indexed result['errors'][0] on key presence alone, so an empty/null/non-list errors payload crashed the error path instead of returning a clean error"
-  - id: linear-list-issues-params-tests
-    command: ["python3", "plugins/omi-linear-app/test_list_issues_params.py"]
-    triggers: ["plugins/omi-linear-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "#13920: tool_list_my_issues and tool_list_recent_issues interpolated limit and team into GraphQL text, so null/string/over-cap limits produced malformed queries and crafted team keys could inject GraphQL; limits must be coerced and inputs bound as variables"
   - id: file-tools-sanitization-tests
     command: ["python3", "backend/tests/unit/test_file_tools_sanitization.py"]
     triggers: ["backend/utils/retrieval/tools/file_tools.py", "backend/tests/unit/test_file_tools_sanitization.py", ".github/checks-manifest.yaml"]
@@ -2364,16 +2319,6 @@ checks:
     triggers: ["plugins/uber_call/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the backend forwards geolocation as free-form JSON, so pydantic does not coerce the values inside it; a coordinate arriving as a list or object reached float(), which raises TypeError rather than the ValueError call_uber handles, so the documented 400 for a bad geolocation became an unhandled 500"
-  - id: github-app-agentic-completion-tests
-    command: ["python3", "plugins/omi-github-app/test_claude_code_agentic.py"]
-    triggers: ["plugins/omi-github-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "#25955: the agentic runner discarded the IMPLEMENTATION_COMPLETE check, so a run that ended unfinished or hit the iteration cap committed and pushed the partial tree as success"
-  - id: github-app-client-tests
-    command: ["python3", "plugins/omi-github-app/test_github_client.py"]
-    triggers: ["plugins/omi-github-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "#13545: repository labels silently truncated at 100 because fetchers never followed next links; the suite asserts pagination and fail-closed item handling and must run in CI to catch a regression"
   - id: clickup-app-client-tests
     command: ["python3", "plugins/omi-clickup-app/test_clickup_client.py"]
     triggers: ["plugins/omi-clickup-app/**", ".github/checks-manifest.yaml"]
@@ -2429,46 +2374,11 @@ checks:
     triggers: ["plugins/oauth/**", "plugins/plugin_transport_wire.py", "backend/utils/plugin_transport.py", "scripts/run-plugin-notion-crm-tests.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the Notion CRM conversation webhook must bind its write to a verified Plugin Transport v2 delivery credential in enforce mode and only accept a counted legacy unsigned call in transition mode"
-  - id: hive-update-task-status-tests
-    command: ["python3", "plugins/omi-hive-app/test_update_task_status.py"]
-    triggers: ["plugins/omi-hive-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "#13976: update_task_status disambiguates matching task candidates instead of mutating the first search hit, and exposes task IDs across get_tasks and search"
-  - id: hive-search-tasks-multi-project-tests
-    command: ["python3", "plugins/omi-hive-app/test_search_tasks_multi_project.py"]
-    triggers: ["plugins/omi-hive-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "search_tasks fetched a single workspaces/{id}/actions?limit=50 -- a cap on the 50 most recently touched actions across the whole workspace, not per project -- so a task outside that window was silently unfindable by exact name no matter how small its own project was, breaking update_task_status and create_task's parent-task lookup on any workspace with more than 50 actions in flight; it now scans every project the same way get_project_tasks already does"
-  - id: hive-create-task-ambiguous-target-tests
-    command: ["python3", "plugins/omi-hive-app/test_create_task_ambiguous_target.py"]
-    triggers: ["plugins/omi-hive-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "hive_create_task resolved project_name and parent_task_name by returning the first candidate that matched a name, so an ambiguous project name created the task under whichever project get_user_projects listed first, and a parent task name matching a task in a different project was used as a fallback instead of refused; both now require a single unambiguous candidate"
-  - id: hive-error-handling-tests
-    command: ["python3", "plugins/omi-hive-app/test_error_handling.py"]
-    triggers: ["plugins/omi-hive-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "hive_graphql_request returned str(e) verbatim on a request failure and the tool handlers surfaced that message to callers, reflecting internal socket errors, filesystem paths and provider details into chat-tool responses; the suite drives the real helper and handlers against raising seams and asserts no exception text reaches a response"
-  - id: gcal-event-id-round-trip-tests
-    command: ["python3", "plugins/omi-google-calendar-app/test_event_ids.py"]
-    triggers: ["plugins/omi-google-calendar-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "list_events printed event ids cut to 20 characters and create_event printed none, so the ids the tools handed back could not be passed to get_event, update_event or delete_event; the suite round-trips every emitted id through those handlers"
   - id: plugin-account-binding-tests
     command: ["bash", "scripts/run-plugin-account-binding-tests.sh"]
-    triggers: ["plugins/*/omi_plugin_auth.py", "plugins/test_omi_plugin_auth.py", "plugins/omi-twitter-chat-tools-app/**", "plugins/omi-slack-app/**", "plugins/omi-google-calendar-app/**", "plugins/omi-notion-app/**", "plugins/omi-dropbox-app/**", "plugins/omi-linear-app/**", "plugins/omi-whoop-app/**", "plugins/omi-hive-app/**", "plugins/omi-clickup-app/**", "backend/utils/plugin_transport.py", "scripts/run-plugin-account-binding-tests.sh", ".github/checks-manifest.yaml"]
+    triggers: ["plugins/*/omi_plugin_auth.py", "plugins/test_omi_plugin_auth.py", "plugins/omi-slack-app/**", "plugins/omi-notion-app/**", "plugins/omi-dropbox-app/**", "plugins/omi-clickup-app/**", "backend/utils/plugin_transport.py", "scripts/run-plugin-account-binding-tests.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "standalone plugin chat tools, webhooks and settings routes act only for the account the backend signed or the signed-in settings session; drive every bound app's real routes against the backend signer"
-  - id: twitter-chat-tools-max-results-tests
-    command: ["python3", "plugins/omi-twitter-chat-tools-app/test_max_results.py"]
-    triggers: ["plugins/omi-twitter-chat-tools-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "get_timeline, get_my_tweets, get_mentions and search_tweets clamped max_results only at 100, so a request for fewer posts than the X endpoint floor (10 for search, 5 for user posts and mentions) was sent as is and rejected with HTTP 400; the suite drives the real handlers against a seam that enforces the documented ranges"
-  - id: twitter-chat-tools-api-failure-message-tests
-    command: ["python3", "plugins/omi-twitter-chat-tools-app/test_api_failure_messages.py"]
-    triggers: ["plugins/omi-twitter-chat-tools-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "twitter_api_request returns None on a failed token refresh or request exception; the chat tools called .get on it, so users saw \"'NoneType' object has no attribute 'get'\", and unlike/delete guarded with `if result and` so a failed call still reported the tweet as unliked or deleted"
   - id: wikipedia-request-boundary-tests
     command: ["python3", "plugins/omi-wikipedia-app/test_request_boundary.py"]
     triggers: ["plugins/omi-wikipedia-app/**", ".github/checks-manifest.yaml"]
@@ -2489,31 +2399,11 @@ checks:
     triggers: ["plugins/omi-open-library-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "guard null author and publisher collections against TypeError, handle string list metadata, disallow boolean limits, and reject non-dict payloads"
-  - id: hive-app-tests
-    command: ["python3", "plugins/omi-hive-app/test_main.py"]
-    triggers: ["plugins/omi-hive-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "manifest schema parameter types, project retrieval, and task creation flows"
   - id: omi-stack-overflow-tests
     command: ["python3", "plugins/omi-stack-overflow-app/test_main.py"]
     triggers: ["plugins/omi-stack-overflow-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Stack Overflow search, question retrieval, and answer reading must safely parse full URLs, normalize question targets, guard against NoneType in answer owners, and handle API errors gracefully"
-  - id: gcal-uid-reflection-encoding-tests
-    command: ["python3", "plugins/omi-google-calendar-app/test_uid_reflection.py"]
-    triggers: ["plugins/omi-google-calendar-app/**"]
-    lanes: ["local", "ci"]
-    reason: "GET /auth/google/callback interpolated the raw error query param into HTML text and GET / reflected the client-controlled uid into href attributes and a hidden input value; both routes are unauthenticated"
-  - id: gcal-attendee-normalization-and-safety-tests
-    command: ["python3", "plugins/omi-google-calendar-app/test_attendee_and_input_safety.py"]
-    triggers: ["plugins/omi-google-calendar-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "#15126: normalize delimited attendees, validate event time bounds, and guard tool inputs"
-  - id: linear-search-issues-params-tests
-    command: ["python3", "plugins/omi-linear-app/test_search_issues_params.py"]
-    triggers: ["plugins/omi-linear-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "#14270: tool_search_issues bound a raw body.get('limit', 5) to a non-nullable $first: Int!, so the null the backend sends for an omitted limit failed both the searchIssues query and the issues(filter:) fallback; the limit must run through coerce_limit()"
   - id: dropbox-token-refresh-and-tools-tests
     command: ["python3", "plugins/omi-dropbox-app/test_token_refresh_and_tools.py"]
     triggers: ["plugins/omi-dropbox-app/**", ".github/checks-manifest.yaml"]
@@ -2694,7 +2584,7 @@ exempt:
   - path: ".github/scripts/check_ui_evidence_bloat.py"
     reason: "PR Hygiene enforces this guard only in CI so local draft pushes remain available; ui-evidence-tests covers the Git diff and limits"
   - path: ".github/scripts/check_issue_pr_duplicates.py"
-    reason: "PR Hygiene runs it in CI only: it reads the open PR list from the GitHub API, which a diff-scoped local check cannot; issue-pr-duplicates-tests covers the rules"
+    reason: "PR Metadata runs it in CI only, on PR open and on metadata edits: it reads the open PR list from the GitHub API, which a diff-scoped local check cannot; issue-pr-duplicates-tests covers the rules"
   - path: "backend/scripts/check_cloud_run_env_drift.py"
     reason: "named only in the emulator proofs' path preset inside .github/actions/ci-tier/backend_unit_scope.py (a proof imports it, #26303); no workflow invokes it as a check"
   - path: ".github/scripts/check-desktop-beta-freshness.py"

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  copyTasksToClipboard,
   exportTasksToCSV,
   exportTasksToJSON,
   exportTasksToMarkdown,
@@ -20,8 +21,17 @@ describe('exportTasksToCSV', () => {
     const csv = exportTasksToCSV([task(), task({ id: 'task-2' })]);
     const lines = csv.split('\n');
 
-    expect(lines[0]).toBe('id,description,due_at,completed,created_at,completed_at');
+    expect(lines[0]).toBe(
+      'id,description,due_at,completed,created_at,completed_at,due_date',
+    );
     expect(lines).toHaveLength(3);
+  });
+
+  it('keeps timestamps in due_at and leaves due_date empty', () => {
+    const csv = exportTasksToCSV([task({ due_at: '2027-01-15T02:00:00Z' })]);
+    expect(csv.split('\n')[1]).toBe(
+      'task-1,"Ship the thing",2027-01-15T02:00:00Z,false,,,',
+    );
   });
 
   it('quotes descriptions so a comma cannot shift later columns', () => {
@@ -29,19 +39,19 @@ describe('exportTasksToCSV', () => {
       task({ description: 'Buy milk, eggs', completed: true }),
     ]);
 
-    expect(csv.split('\n')[1]).toBe('task-1,"Buy milk, eggs",,true,,');
+    expect(csv.split('\n')[1]).toBe('task-1,"Buy milk, eggs",,true,,,');
   });
 
   it('doubles embedded quotes rather than terminating the field', () => {
     const csv = exportTasksToCSV([task({ description: 'Say "hello"' })]);
 
-    expect(csv.split('\n')[1]).toBe('task-1,"Say ""hello""",,false,,');
+    expect(csv.split('\n')[1]).toBe('task-1,"Say ""hello""",,false,,,');
   });
 
   it('renders absent optional fields as empty columns', () => {
     const csv = exportTasksToCSV([task()]);
 
-    expect(csv.split('\n')[1]).toBe('task-1,"Ship the thing",,false,,');
+    expect(csv.split('\n')[1]).toBe('task-1,"Ship the thing",,false,,,');
   });
 });
 
@@ -66,4 +76,22 @@ describe('exportTasksToJSON', () => {
 
     expect(JSON.parse(exportTasksToJSON(tasks))).toEqual(tasks);
   });
+});
+
+it('keeps all-day dates in CSV, Markdown and clipboard text', async () => {
+  const tasks = [
+    task({ due_at: null, due: { kind: 'date', date: '2027-01-15', timezone: 'UTC' } }),
+  ];
+  const writeText = vi.fn();
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  try {
+    await copyTasksToClipboard(tasks);
+    expect(exportTasksToCSV(tasks).split('\n')[1]).toBe(
+      'task-1,"Ship the thing",,false,,,2027-01-15',
+    );
+    expect.soft(exportTasksToMarkdown(tasks)).toContain('(due: 2027-01-15)');
+    expect(writeText).toHaveBeenCalledWith('Ship the thing - Due: 2027-01-15');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -148,7 +148,7 @@ class _DeviceCalendarDetailPageState extends State<DeviceCalendarDetailPage> {
   Widget build(BuildContext context) {
     final connected = context.watch<IntegrationProvider>().isAppConnected(_app);
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton()),
+      appBar: const OmiPageBar(leading: OmiBackButton()),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, 0, OmiSpacing.lg, OmiSpacing.lg),
@@ -166,7 +166,7 @@ class _DeviceCalendarDetailPageState extends State<DeviceCalendarDetailPage> {
           width: 64,
           height: 64,
           decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.lgAll),
-          child: Icon(_app.icon, color: _app.iconColor, size: 34),
+          child: Icon(_app.icon, color: OmiColors.textPrimary, size: 34),
         ),
         const SizedBox(height: OmiSpacing.lg),
         Text(_title, style: OmiType.title2, textAlign: TextAlign.center),

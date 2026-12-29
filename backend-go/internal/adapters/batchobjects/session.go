@@ -135,10 +135,10 @@ func (s SessionObjects) Open(ctx context.Context, a queue.Admitting, key session
 const storedLookups = 64
 
 // Stored reports, for each chunk, whether its staged audio still exists at exactly
-// the generation it names. Any failure but the bucket's own "not found" is an
-// error for the whole call, not an absence.
-func (s SessionObjects) Stored(ctx context.Context, a queue.Admitting, chunks []session.Chunk) ([]bool, error) {
-	stored := make([]bool, len(chunks))
+// the generation it names, and whether a hold keeps it. Any failure but the bucket's
+// own "not found" is an error for the whole call, not an absence.
+func (s SessionObjects) Stored(ctx context.Context, a queue.Admitting, chunks []session.Chunk) ([]session.StagedCopy, error) {
+	stored := make([]session.StagedCopy, len(chunks))
 	group, lookup := errgroup.WithContext(ctx)
 	group.SetLimit(storedLookups)
 	for i, c := range chunks {
@@ -147,22 +147,32 @@ func (s SessionObjects) Stored(ctx context.Context, a queue.Admitting, chunks []
 			return nil, errors.Join(err, group.Wait())
 		}
 		group.Go(func() (err error) {
-			stored[i], err = s.exists(lookup, loc, c.Object.Generation)
+			stored[i], err = s.copyOf(lookup, loc, c.Object.Generation)
 			return err
 		})
 	}
 	return stored, group.Wait()
 }
 
-func (s SessionObjects) exists(ctx context.Context, loc address, generation int64) (bool, error) {
-	_, err := s.Objects.Get(loc.bucket, loc.name).Generation(generation).Fields("generation").Context(ctx).Do()
+func (s SessionObjects) copyOf(ctx context.Context, loc address, generation int64) (session.StagedCopy, error) {
+	object, err := s.Objects.Get(loc.bucket, loc.name).Generation(generation).
+		Fields("generation", "temporaryHold", "eventBasedHold", "metadata").Context(ctx).Do()
 	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusNotFound {
-		return false, nil
+		return session.NoCopy, nil
 	}
 	if err != nil {
-		return false, ErrStorageCall
+		return session.NoCopy, ErrStorageCall
 	}
-	return true, nil
+	if !underHold(object) {
+		return session.CopyStored, nil
+	}
+	// Support can add a legal hold to an existing allowance hold.
+	_, legal := object.Metadata["legal_hold_owner"]
+	_, kept := object.Metadata["mux-keep"]
+	if object.TemporaryHold && !object.EventBasedHold && object.Metadata["mux-held-audio"] == "chief-20261223" && !legal && !kept {
+		return session.CopyHeld, nil
+	}
+	return session.CopyBarred, nil
 }
 
 // OpenResult reads the result object for a chunk.

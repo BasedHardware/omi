@@ -597,7 +597,11 @@ def _run_explicit_selection_flow(monkeypatch, trigger_apps, update_calls, **proc
     input_conversation.get_person_ids.return_value = []
     completed = _explicit_selection_flow_conversation()
 
-    monkeypatch.setattr(process_conversation, "_get_structured", lambda *args, **kwargs: (MagicMock(), False))
+    def structured(*args, output_language_observer, **kwargs):
+        output_language_observer('es-mx')
+        return MagicMock(), False
+
+    monkeypatch.setattr(process_conversation, "_get_structured", structured)
     monkeypatch.setattr(process_conversation, "_get_conversation_obj", lambda *args, **kwargs: completed)
     monkeypatch.setattr(
         process_conversation.lifecycle_service, "persist_processed_conversation", MagicMock(return_value=True)
@@ -625,6 +629,7 @@ def test_explicit_selection_success_persists_that_apps_result(monkeypatch):
     """SCA-359: opt-in + explicit app_id persists the selected app's non-empty result."""
 
     def _successful_trigger_apps(uid, conversation, **kwargs):
+        assert kwargs['output_language_code'] == 'es-mx'
         conversation.apps_results.append(process_conversation.AppResult(app_id='selected-app', content='APP SUMMARY'))
 
     update_calls: list = []
@@ -1107,6 +1112,24 @@ def test_trigger_apps_uses_preferred_app():
     app_result_mock.assert_called_once()
     # The app result should be stored on the conversation
     assert len(conv.apps_results) == 1
+
+
+@pytest.mark.parametrize('started', [None, datetime(2026, 12, 28, tzinfo=timezone.utc)])
+def test_selected_summary_uses_notes_language_without_relabeling_capture(started):
+    app = _make_mock_app("selected")
+    _setup_trigger_apps_mocks()
+    conv = _make_trigger_conversation()
+    conv.language = 'en'
+    conv.started_at = started
+    result, apps, call, usage, available = _trigger_apps_context()
+    with apps, call, usage, available, patch.object(process_conversation, 'build_conversation_prompt_prefix') as prefix:
+        process_conversation.trigger_conversation_apps(
+            'owner', conv, app_id=app.id, explicit_app=app, output_language_code='es-MX'
+        )
+    assert result.call_args.kwargs['language_code'] == 'es-mx'
+    if started:
+        assert prefix.call_args.kwargs['language_code'] == 'en'
+    assert conv.language == 'en'
 
 
 def test_trigger_apps_without_preferred_app_runs_nothing(monkeypatch):

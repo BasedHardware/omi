@@ -353,6 +353,10 @@
     "Paywall Trial Terms Checkout",
     "Paywall Variant Fallback",
     "Paywall Variant Shown",
+    "Pendant Reconnect Nudge Dismissed",
+    "Pendant Reconnect Nudge Eligible",
+    "Pendant Reconnect Nudge Shown",
+    "Pendant Reconnect Nudge Tapped",
     "Pendant Stop Question Answered",
     "Pendant Stop Question Dismissed",
     "Pendant Stop Question Shown",
@@ -2397,6 +2401,15 @@
    "identified": true,
    "purpose": "debug"
   },
+  "Mobile CV1 Charging Health Daily": {
+   "est_events_per_day": 7750,
+   "identified": true,
+   "purpose": "ops",
+   "reader": [
+    "contracts/analytics/consumers/cv1-charging-health.sql"
+   ],
+   "note": "Use the existing device health daily estimate as an upper bound for observed CV1 days. Default 2% sample."
+  },
   "Mobile Device Health Daily": {
    "est_events_per_day": 7750,
    "identified": true,
@@ -4429,40 +4442,56 @@
    "note": "SCA-3665 Package A (2026-12-16): off the keep list, 2% default sample; zero insights and zero query_log reads. Readers weight by omi_sample_pct."
   },
   "Pendant Reconnect Nudge Eligible": {
-   "est_events_per_day": 500,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/pendant-reconnect-nudge-presence.sql"
    ],
-   "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-28",
+    "reason": "SCA-4816: approved EXP-005 tracking under $10/month for full enrollment and reminder lifecycle coverage."
+   }
   },
   "Pendant Reconnect Nudge Shown": {
-   "est_events_per_day": 250,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/pendant-reconnect-nudge-presence.sql"
    ],
-   "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-28",
+    "reason": "SCA-4816: approved EXP-005 tracking under $10/month for full enrollment and reminder lifecycle coverage."
+   }
   },
   "Pendant Reconnect Nudge Tapped": {
-   "est_events_per_day": 250,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/pendant-reconnect-nudge-presence.sql"
    ],
-   "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-28",
+    "reason": "SCA-4816: approved EXP-005 tracking under $10/month for full enrollment and reminder lifecycle coverage."
+   }
   },
   "Pendant Reconnect Nudge Dismissed": {
-   "est_events_per_day": 250,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/pendant-reconnect-nudge-presence.sql"
    ],
-   "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-28",
+    "reason": "SCA-4816: approved EXP-005 tracking under $10/month for full enrollment and reminder lifecycle coverage."
+   }
   },
   "Pendant Stop Question Shown": {
    "est_events_per_day": 170,

@@ -48,6 +48,8 @@ EMULATOR_PROOF_PATHS = (
     "backend/testing/lifecycle_properties/**",
     "backend/testing/lifecycle_sim/**",
     "backend/scripts/run-emulator-proofs.sh",
+    "backend/testing/required_proof.py",
+    "backend-go/internal/queue/migrations/*.sql",
     "backend/llm_gateway/**",
     "backend/tests/integration/test_llm_gateway_idempotency_firestore.py",
     "backend/tests/integration/test_summary_task_promotion_emulator.py",

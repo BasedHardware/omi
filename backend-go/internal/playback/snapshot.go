@@ -111,7 +111,8 @@ func Resolve(id string, owner, alias Doc, recordings map[string]Doc) (Doc, Doc) 
 		return alias, owner
 	}
 	r := recordings[rid]
-	if !Active(r) || r["recording"] != true {
+	if !Active(r) || (r["v3_audio_erased"] != nil && r["v3_audio_erased"] != false) ||
+		(r["v3_audio_purge_pending"] != nil && r["v3_audio_purge_pending"] != false) {
 		return nil, nil
 	}
 	claims, err := Rows(r["claims"])

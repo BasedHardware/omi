@@ -31,7 +31,7 @@ final class PendantAudioOwnerTests: XCTestCase {
   func testAudioWithoutAnOwnerIsNeitherUploadedNorDeleted() async throws {
     let service = try makeService(owners: [nil, nil])
 
-    await service.syncToCloud()
+    await syncAndWaitForMetadata(service)
     try await deleteAccount(alice)
 
     XCTAssertEqual(uploads, [])
@@ -42,7 +42,7 @@ final class PendantAudioOwnerTests: XCTestCase {
   func testOwnedAudioIsUploadedAndDeletedOnlyForItsOwner() async throws {
     let service = try makeService(owners: [alice, bob, nil])
 
-    await service.syncToCloud()
+    await syncAndWaitForMetadata(service)
     try await deleteAccount(alice)
 
     XCTAssertEqual(uploads, ["0.bin"])
@@ -58,7 +58,7 @@ final class PendantAudioOwnerTests: XCTestCase {
       return try await upload(url)
     }
 
-    await service.syncToCloud()
+    await syncAndWaitForMetadata(service)
 
     XCTAssertEqual(uploads, ["0.bin"])
     XCTAssertEqual(service.wals.last?.status, .miss)
@@ -90,6 +90,12 @@ final class PendantAudioOwnerTests: XCTestCase {
   private func filesOnDisk() throws -> [String] {
     let files = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
     return files.compactMap { ($0 as? URL)?.lastPathComponent }.filter { $0.hasSuffix(".bin") }.sorted()
+  }
+
+  private func syncAndWaitForMetadata(_ service: WALService) async {
+    await service.syncToCloud()
+    // Upload completion queues an atomic metadata replacement in the directory we delete.
+    service.waitForWalMetadataWritesForTesting()
   }
 
   private func deleteAccount(_ id: String) async throws {

@@ -10,7 +10,7 @@ from config.llm_spend import pinecone_enabled
 import database.action_item_sync as action_item_sync_db
 import database.action_items as action_items_db
 from database.conversation_markers import ConversationMarkersUnavailable
-from utils.action_item_visibility import visible_action_items
+from utils.action_item_visibility import TASK_SOURCE_FIELDS, visible_action_items
 import database.conversations as conversations_db
 import utils.mcp_action_items as mcp_action_items
 from utils.memory.product_authorization import ProductAuthorizationContext
@@ -103,6 +103,7 @@ def action_items_list_page_core(
             limit=limit + 1,
             offset=offset,
             budget=budget,
+            extra_fields=TASK_SOURCE_FIELDS,
         )
         page, consumed, has_more = offset_page([i for i in fetched if not i.get("deleted", False)], limit)
         visible = _visible_items(uid, page, budget=budget)
@@ -290,6 +291,8 @@ def search_action_items(
             items = mcp_action_items.search_action_items(uid, arguments.get("query"), limit=arguments.get("limit", 10))
     except ValueError as e:
         raise ToolExecutionError(str(e), code=-32602)
+    except HTTPException as exc:
+        raise_tool_error_from_http(exc)
     result: Dict[str, Any] = {"action_items": _visible_items(uid, items)}
     if not coverage.complete:
         result["message"] = CUT_SHORT_MESSAGE

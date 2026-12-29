@@ -722,6 +722,16 @@ final class ConversationRepositoryTests: XCTestCase {
     XCTAssertEqual(repository.conversations, [initial])
   }
 
+  func testRefreshSaysWhetherTheServerAnswered() async {
+    let remote = FakeConversationRemote(
+      listResult: .success([makeConversation(title: "Original", revision: 1)]), countResult: .success(1))
+    let repository = ConversationRepository(remote: remote, local: FakeConversationLocal())
+    let answered = await repository.refresh(query: .all)
+    remote.listResult = .failure(TestFailure.offline)
+    let failed = await repository.refresh(query: .all)
+    XCTAssertEqual([answered, failed], [true, false])
+  }
+
   func testCyclicTitleAcknowledgementsAndRefreshPreserveLatestIntent() async throws {
     let initial = makeConversation(title: "Original", revision: 1)
     let firstCanonical = makeConversation(title: "A", revision: 2)
@@ -1099,9 +1109,11 @@ final class ConversationRepositoryTests: XCTestCase {
     let secondLoad = Task { await repository.load(query: secondQuery, includeCache: false) }
     await suspendedLists.waitUntilRequested("second")
     await suspendedLists.resume("second", with: [second])
-    await secondLoad.value
+    let secondAnswered = await secondLoad.value
+    XCTAssertTrue(secondAnswered)
     await suspendedLists.resume("first", with: [first])
-    await firstLoad.value
+    let firstAnswered = await firstLoad.value
+    XCTAssertFalse(firstAnswered, "a newer load replaced it")
 
     XCTAssertEqual(repository.conversations.map(\.id), ["second"])
     XCTAssertEqual(repository.conversations.map(\.structured.title), ["Second folder"])

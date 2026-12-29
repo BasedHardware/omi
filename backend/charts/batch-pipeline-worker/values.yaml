@@ -472,5 +472,7 @@ audioSaver:
   # Set for a trial: a Job with one pod instead of the Deployment. It ends once it has spent this much, or when its pod
   # stops for any other reason, and nothing starts it again.
   stopUsd: ""
+  stopSaves: 0
+  checkShare: "0.01"
   serviceAccountName: go-playback-saver
   keySecret: go-playback-saver

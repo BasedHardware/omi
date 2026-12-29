@@ -155,6 +155,8 @@ an upload without a session id builds `CreateConversation`. Both summarize their
 transcript segments regardless of the source label. Only an
 `ExternalIntegrationCreateConversation` with integration provenance uses its
 `text`, `text_source`, and `text_source_spec` fields for text-based processing.
+Both routes reject `/` in `client_session_id` or its aliases with HTTP 422
+before deletion checks or writes. The raw ID must name a single tombstone document.
 Segment validation continues to return 422, and processing failures keep the
 existing privacy-safe 5xx / BYOK 429 contract.
 
@@ -337,6 +339,14 @@ transcript model; the former `fal_whisperx` collection is a legacy read path onl
 The mobile `/v2/voice-messages` route uses the same pre-recorded decode and VAD boundary before it starts chat generation. If strict VAD
 finds no speech, the SSE response ends with a typed `error:` frame whose error is `no_speech` and whose outcome is `expected_silence`; it
 never completes as an empty HTTP 200, and it records no chat-quota question.
+
+Room noise can pass VAD and come back as a stock word in an unrelated language. The same `no_speech` frame ends the stream when the
+transcript is one short word (once or repeated), every letter belongs to a script the user's primary language is not written in, and
+neither their live language profile nor a longer message among their last 30 main-chat rows shows that language
+(`utils/stt/stray_language.py`). Short means at most three letters in Chinese, Japanese, Korean and Thai script, where a few letters
+hold a whole question, and eight elsewhere. The check keeps Latin text and questions with numbers. A longer message in several
+scripts can show more than one language. A single fragment must still fit one language. An unset or `multi` primary language
+keeps the question, as does a failed lookup, which counts in `omi_fallback_total`.
 
 Every `/v4/listen` stream receives a durable, user-scoped `recording_session`
 resource before it creates or resumes a conversation. A client-generated
@@ -1087,6 +1097,8 @@ Only the held WAV GET has a [90-second minimum](changes/2026-12-25-held-wav-prep
 
 [Audio downloads](changes/2026-12-22-held-audio-download-timeout.md) preserve custody. Optional manifest [failure counts](changes/2026-12-19-held-replay.md) omit IDs. POST saves a new conversation before settling jobs. [Rejoins](changes/2026-12-24-held-rejoin.md) update an unchanged, completed, unmarked owner row and settle all jobs atomically. A deleted target returns 404. A competing edit or retention marker returns 409. A retry needs matching job and conversation receipts.
 
+[Target checks](changes/2026-12-29-held-replay-target.md) also run inside the rejoin transaction. On a target conflict involving claims, excluded spans, transfer or erasure, the server responds with `409 replay_not_persisted`. A separate transaction records `local_replay_refused_at` (Unix seconds) on unchanged submitted jobs still held. Both manifests defer those jobs for 24 hours. Exact receipt retries bypass these checks.
+
 ### V3 paid outline replay
 
 `OMI_V3_OUTLINE_REPLAY` defaults on for live `key` and `key_np`. After ordinary misses, match owner,
@@ -1098,12 +1110,40 @@ Keep up to 16 displaced results (32 KiB) inside the encrypted 128-row lease cach
 ### Archive link cleanup
 
 `AUDIO_LINK_CLEANUP_ENABLED` defaults on. Registration joins the account fence in its transaction.
-Owner deletes revisit matching originals after pending archive delivery. Re-registration and result
-publication refresh the activity clock. Explicitly deferred uploads use the phone retry window.
-Other uploads use the longer custody window. Shared work stays outside dispatch and overdue scans.
+Owner deletes check all destinations under the account gate, including current recording listings, bounded claims
+and any recorded merge steps. A live or unknown destination prevents erasure. Active links have no age cutoff.
+A waiting owner delete with full proof can finish during the audio purge pause.
+For a single name the ordinary owner rule applies. Multiple names also require a known creation time in the
+delivery window, active follow-up, a final projection without uncertainty and complete claim evidence.
+The archive worker checks at most one account every ten minutes and one group of up to 16 shared records per
+account per day. It reads a page per prefix with a 30-second lookup budget and renews the archive
+supervisor lease during long reviews. The owner path checks up to
+1,000 shared records with a ten-second lookup budget. Age is diagnostic only. The unresolved series counts owed
+sources without a provable destination, excluding confirmed living destinations. The lease holder withdraws its
+samples on loss of ownership. Active links older than a fortnight appear in omi_sync_archive_aged_links.
 Turning the switch off restores inline cleanup and registration while existing queue records continue.
 
 Use daily increases of `omi_sync_original_cleanup_total` by outcome and the latest
 `omi_sync_original_cleanup_records` by state and `omi_sync_original_cleanup_oldest_seconds` from the
 dispatcher. The existing session audio alert includes a cleanup with no answer an hour after its due
-time, or open for more than 15 days. `lookup_limit` counts accounts with too many pending links to check.
+time, or one open for at least 15 days, including during the pause. `omi_sync_originals_owed_records`
+and `omi_sync_originals_owed_oldest_seconds` show by `why` what deletes of their owners still owe
+by category. `lookup_limit` counts accounts with too many pending links to check.
+
+An uncertain list with a missing, empty or `unknown` owner keeps the file even for one name. The gauges
+`omi_sync_original_uncertain_files` and `omi_sync_original_uncertain_oldest_seconds` report versions
+whose known destinations are gone but whose list is uncertain. Each scan counts a version
+on its first shared record in name order, using creation time or the review record's start if unavailable.
+This diagnostic checks known owners individually. Erasure still requires proof for every name together.
+During a scan each record reports the larger of the count so far and the previous total, and the older age.
+An incomplete review retains these bounds until a full scan finishes.
+The [shared review](changes/2026-12-28-shared-review.md) uses
+`omi_go_session_audio_purge_passes_total{result="incomplete"}` while a page is pending or a lookup budget
+was reached. Overdue jobs and actual scan failures take priority and still match the overdue alert.
+
+### Audio disposition on upload and poll
+
+The optional string `audio_disposition` on a synchronous result or a completed job authorizes
+cleanup only for `stored` (retained originals), `covered` (committed coverage) or `silence_proved`
+(all units proven silent). An empty transcript alone is `unproved`. Missing, null and unknown
+values convey no authority to delete. Legacy transcript IDs can still acknowledge transcription.

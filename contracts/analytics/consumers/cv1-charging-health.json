@@ -1,0 +1,11 @@
+{
+  "id": "cv1-charging-health",
+  "kind": "question",
+  "owner": "dazheng",
+  "events": ["mobileCv1ChargingHealthDaily"],
+  "namespace_property": "$app_namespace",
+  "question": "Which mobile builds report observed CV1 device-days, and how often do sampled days include a charge anomaly or a legacy Wi-Fi characteristic?",
+  "zero_policy": "A row summarizes live CV1 observations for one eligible device-day. Zero counts and false mean the signals were not observed. Missing rows can reflect sampling, consent, gaps in callbacks or a process exit before storage. Counts cannot establish overheating.",
+  "query": "contracts/analytics/consumers/cv1-charging-health.sql",
+  "posthog_query": "SELECT properties.legacy_wifi_char_present, count(), sum(properties.charging_soc_drop_count), sum(properties.rapid_soc_drop_count), sum(properties.stuck_low_while_charging_count), sum(properties.disconnect_soon_after_undock_count) FROM events WHERE event = 'Mobile CV1 Charging Health Daily' AND properties['$app_namespace'] = '{app_namespace}' AND properties['build_number'] = '{build_number}' GROUP BY properties.legacy_wifi_char_present"
+}

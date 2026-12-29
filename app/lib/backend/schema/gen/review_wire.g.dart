@@ -743,16 +743,19 @@ class GeneratedReviewItemV2 {
 }
 
 class GeneratedReviewItemsResponseV2 {
+  final bool incomplete;
   final List<GeneratedReviewItemV2> items;
   final int remainingToday;
 
   const GeneratedReviewItemsResponseV2({
+    this.incomplete = false,
     required this.items,
     required this.remainingToday,
   });
 
   factory GeneratedReviewItemsResponseV2.fromJson(Map<String, dynamic> json) {
     return GeneratedReviewItemsResponseV2(
+      incomplete: _required(_readFieldValue<bool>(_readField(json, const ["incomplete"]), "incomplete", _readBool, requiredField: false, nullable: false, defaultValue: false), "incomplete"),
       items: _required(_readFieldValue<List<GeneratedReviewItemV2>>(_readField(json, const ["items"]), "items", (value) => _readObjectList(value, GeneratedReviewItemV2.fromJson), requiredField: true, nullable: false), "items"),
       remainingToday: _required(_readFieldValue<int>(_readField(json, const ["remaining_today"]), "remaining_today", _readInt, requiredField: true, nullable: false), "remaining_today"),
     );
@@ -760,6 +763,7 @@ class GeneratedReviewItemsResponseV2 {
 
   Map<String, dynamic> toJson() {
     return {
+      'incomplete': incomplete,
       'items': items.map((value) => value.toJson()).toList(),
       'remaining_today': remainingToday,
     };
@@ -807,16 +811,19 @@ class GeneratedReviewAnswerV2 {
 }
 
 class GeneratedReviewItemsResponse {
+  final bool incomplete;
   final List<GeneratedReviewItem> items;
   final int remainingToday;
 
   const GeneratedReviewItemsResponse({
+    this.incomplete = false,
     required this.items,
     required this.remainingToday,
   });
 
   factory GeneratedReviewItemsResponse.fromJson(Map<String, dynamic> json) {
     return GeneratedReviewItemsResponse(
+      incomplete: _required(_readFieldValue<bool>(_readField(json, const ["incomplete"]), "incomplete", _readBool, requiredField: false, nullable: false, defaultValue: false), "incomplete"),
       items: _required(_readFieldValue<List<GeneratedReviewItem>>(_readField(json, const ["items"]), "items", (value) => _readObjectList(value, GeneratedReviewItem.fromJson), requiredField: true, nullable: false), "items"),
       remainingToday: _required(_readFieldValue<int>(_readField(json, const ["remaining_today"]), "remaining_today", _readInt, requiredField: true, nullable: false), "remaining_today"),
     );
@@ -824,6 +831,7 @@ class GeneratedReviewItemsResponse {
 
   Map<String, dynamic> toJson() {
     return {
+      'incomplete': incomplete,
       'items': items.map((value) => value.toJson()).toList(),
       'remaining_today': remainingToday,
     };

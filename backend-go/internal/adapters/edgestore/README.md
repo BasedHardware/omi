@@ -38,7 +38,8 @@ imports it but the mount file, `cmd/apid/mount_edge.go`.
 | Between checks the snapshot is served from memory | `TestTheSnapshotIsServedFromMemoryUntilACheckIsDue` | Firestore emulator |
 | The 60 s poll re-reads the rules only when the version changed | `TestTheStorePollReloadsTheRulesOnlyWhenTheVersionChanged` | Firestore emulator |
 | An unreadable store keeps the held snapshot and its age grows | `TestAnUnreadableStoreKeepsTheHeldSnapshotAndItsAgeGrows` | Firestore emulator |
-| A cold process that cannot read is not loaded and tries again on the next cadence | `TestAColdProcessWithAnUnreadableStoreIsNotLoadedAndTriesAgainOnTheNextCadence` | Firestore emulator |
+| A cold process retries on the next cadence and logs `flag snapshot loaded` with `loaded=true` once, on its first successful load | `TestAColdProcessWithAnUnreadableStoreIsNotLoadedAndTriesAgainOnTheNextCadence` | Firestore emulator |
+| Refresh failures distinguish permission denial and deadline expiry without logging server details | `TestRefreshCauseDistinguishesAccessFromDeadline` | no store |
 | A rule that cannot be read fails the whole refresh | `TestARuleThatCannotBeReadFailsTheRefreshAndKeepsTheHeldSnapshot` | Firestore emulator |
 | A changed Redis hint reloads before the poll is due | `TestTheRedisHintReloadsBeforeTheStorePollIsDue` | Firestore emulator, Redis |
 | Concurrent requests on a cold process load the store once | `TestConcurrentRequestsOnAColdProcessLoadTheStoreOnce` | Firestore emulator |
