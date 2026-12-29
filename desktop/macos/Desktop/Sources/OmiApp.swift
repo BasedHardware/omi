@@ -856,9 +856,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemVa
     // Create menu
     let menu = NSMenu()
 
-    // Quick toggles for screen capture and audio recording.
-    // When paywalled (trial expired / usage limit hit) both render OFF — the
-    // features can't run, and tapping a toggle surfaces the upgrade popup.
+    // Quick toggles for screen capture and audio recording. When paywalled (trial expired / usage limit
+    // hit) both render OFF: the features can't run, and tapping a toggle surfaces the upgrade popup.
     let paywalled = AppState.isPaywalledEffective
     let screenCaptureItem = NSMenuItem()
     let screenCaptureView = makeToggleItemView(
@@ -870,6 +869,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemVa
     )
     screenCaptureItem.view = screenCaptureView
     menu.addItem(screenCaptureItem)
+    menu.addItem(SafariAccessibilityMenuBarItem.shared.make())
 
     let audioRecordingItem = NSMenuItem()
     let audioRecordingView = makeToggleItemView(
@@ -1230,13 +1230,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemVa
   func menuWillOpen(_ menu: NSMenu) {
     log("AppDelegate: [MENUBAR] Menu opened by user")
     AnalyticsManager.shared.menuBarOpened()
-    // Refresh toggle states to match current runtime state. When paywalled,
-    // force both OFF — the features can't run until the user upgrades.
+    // Match the current runtime state. When paywalled, force both OFF until the user upgrades.
     let paywalled = AppState.isPaywalledEffective
     screenCaptureSwitch?.state =
       (!paywalled && ProactiveAssistantsPlugin.shared.isMonitoring) ? .on : .off
     audioRecordingSwitch?.state =
       (!paywalled && AssistantSettings.shared.audioRecordingMode != .off) ? .on : .off
+    SafariAccessibilityMenuBarItem.shared.refresh(menu)
   }
 
   func menuDidClose(_ menu: NSMenu) {
