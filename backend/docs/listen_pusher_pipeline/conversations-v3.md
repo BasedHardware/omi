@@ -1,10 +1,11 @@
 # Recording-derived conversations v3
 
-Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx). See [outline cache controls](../runbooks/conversation-flex-replay.md#outline-cache-controls) for the gateway wire contract and rollback.
+[Pipeline](../listen_pusher_pipeline.mdx) · [Gateway and rollback](../runbooks/conversation-flex-replay.md#outline-cache-controls)
 
 ## Recovery task origin
 
-Reconcile tasks inherit optional `origin: "sweep"` for age checks on summaries and created deliveries.
+Reconcile tasks inherit optional `origin: "sweep"` for summary and created delivery age checks.
+[Late first notes](changes/2026-12-29-v3-late-first-notes.md) stay quiet on retry.
 
 ## Transcript cleanup
 
