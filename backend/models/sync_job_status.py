@@ -15,6 +15,8 @@ class FrameProcessingRange(BaseModel):
 
 
 class SyncLocalFilesResultResponse(BaseModel):
+    reason_code: str | None = None
+    audio_disposition: str | None = None
     new_memories: list[str] = Field(default_factory=list)
     updated_memories: list[str] = Field(default_factory=list)
     failed_segments: int = 0
@@ -35,6 +37,7 @@ class SyncJobStartResponse(BaseModel):
 
 
 class SyncJobStatusResponse(BaseModel):
+    audio_disposition: str | None = None
     job_id: str
     status: str
     total_files: int = 0

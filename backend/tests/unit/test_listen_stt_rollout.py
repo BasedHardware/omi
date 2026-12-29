@@ -44,6 +44,17 @@ def runtime_manifest(request):
     return loader, manifest
 
 
+def test_prod_listen_drain_fits_http_timeout(runtime_manifest):
+    loader, manifest = runtime_manifest
+    listen = manifest['environments']['prod']['gke']['backend-listen']
+    values = yaml.load((ROOT / listen['values_file']).read_text(), Loader=loader)
+    key = 'LISTEN_DRAIN_JITTER_SECONDS'
+    window = listen['env'][key]['value']
+    assert [entry for entry in values['env'] if entry['name'] == key] == [{'name': key, 'value': window}]
+    # Allow 10s scheduling slack before the default TimeoutMiddleware POST deadline.
+    assert 0 < float(window) <= 120 - 20 - 10 - 10
+
+
 def test_stable_recovery_flag_is_scoped_to_prod_listen(runtime_manifest):
     flag = 'STT_FAILOVER_RECOVERY_ENABLED'
     loader, manifest = runtime_manifest

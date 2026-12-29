@@ -1,0 +1,664 @@
+"""Synthetic recording clocks, using the loopback-only builder and replay fixtures."""
+
+import json
+import zlib
+from pathlib import Path
+from datetime import datetime, timedelta
+from unittest.mock import AsyncMock, Mock
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from google.cloud.firestore_v1 import FieldFilter
+
+from database import conversations
+from routers import conversations as routes
+from services.users import data_export
+from tests.integration.test_conversations_v3_fewer_requests_firestore import DAY, pair, recording
+from tests.integration.test_held_rejoin_emulator import held
+from tests.integration.test_merge_own_audio_firestore import world
+from tests.unit.test_merge_own_audio import AT
+from tests.unit.test_conversations_v3_sync_repeats import LIVE_LINE
+from utils.conversations import media_disclosure
+from utils.conversations.v3 import service
+
+
+def span(start, end, cid='part'):
+    return {'start': DAY + timedelta(seconds=start), 'end': DAY + timedelta(seconds=end), 'conversation_id': cid}
+
+
+def client_for(uid, monkeypatch):
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: uid
+    monkeypatch.setattr(routes.redis_db, 'get_conversation_uid', lambda _: uid)
+    monkeypatch.setattr(routes, 'live_recap_enabled', lambda _: False)
+    monkeypatch.setattr(routes.transcribing_hold, 'read_admissions', lambda *args, **kwargs: {})
+    monkeypatch.setattr(routes.v3_first_open, 'note', Mock())
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test')
+
+
+def exported(uid, monkeypatch):
+    monkeypatch.setattr(data_export, 'get_user_profile', lambda _: {})
+    chunks = data_export._iter_user_data_export_from_spool(uid, None)
+    try:
+        body = ''
+        for chunk in chunks:
+            body += chunk
+            if chunk == '\n  ],\n':
+                return {row['id']: row for row in json.loads(body.rstrip(',\n') + '}')['conversations']}
+    finally:
+        chunks.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('stage', ['detail', 'shared', 'preview', 'export', 'home'])
+async def test_rejoined_intervals(held, monkeypatch, stage):
+    commit, target, *_ = held
+    uid = target.parent.parent.id
+    row = recording(
+        target.id,
+        DAY,
+        5,
+        v3_pending=False,
+        visibility='shared',
+    )
+    target.update(
+        {**row, 'structured': {'title': 'Colors', 'overview': 'Four colors'}, 'record_projection_revision': 'ready'}
+    )
+    assert commit().outcome == 'committed'
+    # A rejoin requires an unclaimed target. These intervals are established before the read.
+    target.update(
+        dict(claims=[span(16, 22, 'card')], deleted_spans=[span(9, 11)], send_blocked_spans=[span(24, 30, 'other')])
+    )
+    current = conversations.get_conversation(uid, target.id)
+    assert not current['recording']
+    card = recording(
+        'card',
+        DAY + timedelta(seconds=16),
+        1,
+        v3_derived=True,
+        v3_recording_ids=[target.id],
+        recording=False,
+        v3_pending=False,
+        structured={'title': 'Kept'},
+    )
+    assert media_disclosure.read_card(uid, 'card', card, owner=True, allow_claimed_sources=True).view is card
+    if stage == 'home':
+        async with client_for(uid, monkeypatch) as client:
+            response = await client.get('/v1/conversations?limit=10&include_discarded=true')
+        assert response.status_code == 200
+        [view] = response.json()
+    elif stage == 'preview':
+        [view] = media_disclosure.visible_cards(uid, [current], owner=True)
+    elif stage == 'export':
+        view = exported(uid, monkeypatch)[target.id]
+    else:
+        async with client_for(uid, monkeypatch) as client:
+            response = await client.get(
+                '/v1/conversations/' + target.id + ('/shared' if stage == 'shared' else '?status_poll=1')
+            )
+        assert response.status_code == 200
+        view = response.json()
+    if stage in ('detail', 'shared', 'home'):
+        assert view['structured']['overview'] == 'Four colors'
+    assert all(f'Synthetic line {n} ' in str(view) for n in (0, 2, 4))
+    assert all(f'Synthetic line {n} ' not in str(view) for n in (1, 3))
+
+
+def test_piece_clock_combines_intervals(world):
+    world.v3('card', 'source', 0, 10, 7)
+    world.seed()
+    world.documents.document('source').update(
+        {
+            'claims': [
+                {'conversation_id': 'card', 'start': AT + timedelta(seconds=a), 'end': AT + timedelta(seconds=b)}
+                for a, b in [(0, 1), (3, 6), (8, 10)]
+            ],
+            'deleted_spans': [{'start': AT + timedelta(seconds=1), 'end': AT + timedelta(seconds=3)}],
+            'send_blocked_spans': [{'start': AT + timedelta(seconds=6), 'end': AT + timedelta(seconds=8)}],
+        }
+    )
+    assert world.heard('card') == [(0, 1, 7), (3, 3, 7), (8, 2, 7)]
+
+
+CASES = json.loads(Path(__file__).with_name('shared-read-rule-cases.json').read_text())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', CASES['cases'], ids=lambda case: case['name'])
+async def test_capture_poll(pair, monkeypatch, case):
+    arm = pair.old
+    row = {**CASES['base'], **case['patch']}
+    row.update(deleted=False, discarded=False)
+    for k in ('created_at', 'started_at', 'finished_at'):
+        row[k] = datetime.fromisoformat(row[k].replace('Z', '+00:00'))
+    for cid in case.get('markers', []):
+        arm.user.collection('deleted_conversations').document(cid).set({'delete_scope': 'conversation'})
+    arm.coll.document('capture').set(row)
+    async with client_for(arm.user.id, monkeypatch) as client:
+        response = await client.get('/v1/conversations?statuses=in_progress&limit=1&offset=0')
+    assert response.status_code == 200
+    [view] = response.json()
+    expected = case['expected']
+    assert view['id'] == 'capture'
+    assert [s['id'] for s in view['transcript_segments']] == expected['ids']
+    assert [s['translations'][0]['text'] for s in view['transcript_segments']] == expected['translations']
+    assert view['structured']['title'] == expected['title']
+    assert view['structured']['overview'] == expected['overview']
+    if not expected['overview']:
+        assert 'A palette' not in str(view)
+
+
+@pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
+@pytest.mark.parametrize('stage', ['detail', 'shared', 'home', 'export', 'preview'])
+@pytest.mark.asyncio
+async def test_card_claim_overlap(pair, monkeypatch, field, stage):
+    arm = pair.old
+    uid = arm.user.id
+    card = recording(
+        'card',
+        DAY,
+        3,
+        recording=False,
+        v3_pending=False,
+        v3_derived=True,
+        v3_recording_ids=['source'],
+        visibility='shared',
+        deleted=False,
+        discarded=False,
+        structured={'title': 'Colors', 'overview': 'Four colors'},
+    )
+    source = recording(
+        'source',
+        DAY,
+        3,
+        v3_pending=False,
+        claims=[span(8, 22, 'card'), span(0, 8, 'neighbor')],
+        **{field: [span(0, 14)]},
+    )
+    arm.coll.document('source').set(source)
+    arm.coll.document('card').set(card)
+    if stage == 'export':
+        view = exported(uid, monkeypatch)['card']
+    elif stage == 'preview':
+        [view] = media_disclosure.visible_cards(uid, [card], owner=True)
+    else:
+        async with client_for(uid, monkeypatch) as client:
+            route = '/v1/conversations'
+            route += (
+                '?limit=10&include_discarded=true'
+                if stage == 'home'
+                else '/card' + ('/shared' if stage == 'shared' else '?status_poll=1')
+            )
+            response = await client.get(route)
+        assert response.status_code == 200
+        view = response.json()[0] if stage == 'home' else response.json()
+    expected = ['card-s2'] if field == 'deleted_spans' else ['card-s1', 'card-s2']
+    assert [s['id'] for s in view['transcript_segments']] == expected
+
+
+@pytest.mark.parametrize('stage', ['detail', 'export'])
+@pytest.mark.asyncio
+async def test_owner_content(pair, monkeypatch, stage):
+    arm = pair.old
+    uid = arm.user.id
+    doc = arm.coll.document('visible')
+    row = recording(
+        'visible',
+        DAY,
+        3,
+        recording=False,
+        v3_pending=False,
+        send_blocked_spans=[span(0, 14)],
+        claims=[span(8, 22, 'card')],
+        structured={'title': 'Colors', 'overview': 'Four colors'},
+        user_overview='Palette',
+        user_corrections=[{'text': 'Blue'}],
+    )
+    row['photos'] = [{'id': str(n), 'created_at': DAY + timedelta(seconds=n), 'base64': 'YQ=='} for n in (3, 9, 16)]
+    row['photos'].append({'id': 'empty', 'base64': 'YQ=='})
+    doc.set(row)
+    if stage == 'export':
+        view = exported(uid, monkeypatch)['visible']
+    else:
+        async with client_for(uid, monkeypatch) as client:
+            response = await client.get('/v1/conversations/visible?status_poll=1')
+        assert response.status_code == 200
+        view = response.json()
+    assert view['user_overview'] == 'Palette'
+    assert view['user_corrections'] == [{'text': 'Blue'}]
+    assert [photo['id'] for photo in view['photos']] == ['9', '16']
+    assert view['structured']['overview'] == 'Four colors'
+    assert [s['id'] for s in view['transcript_segments']] == ['visible-s1', 'visible-s2']
+
+
+def test_piece_claim_overlap(world):
+    world.v3('card', 'source', 0, 10, 7)
+    world.seed()
+    world.documents.document('source').update(
+        {
+            'claims': [
+                {'conversation_id': 'card', 'start': AT + timedelta(seconds=3), 'end': AT + timedelta(seconds=10)}
+            ],
+            'deleted_spans': [{'start': AT + timedelta(seconds=5), 'end': AT + timedelta(seconds=7)}],
+            'send_blocked_spans': [{'start': AT, 'end': AT + timedelta(seconds=4)}],
+        }
+    )
+    assert world.heard('card') == [(3, 2, 7), (7, 3, 7)]
+
+
+@pytest.fixture
+def local_reconcile(monkeypatch):
+    monkeypatch.setattr(service, 'enqueue', Mock())
+    monkeypatch.setattr(service, 'drain_processing', AsyncMock())
+    monkeypatch.setattr(service.models, 'require_current_generated_compute', Mock())
+
+
+@pytest.mark.usefixtures('local_reconcile')
+@pytest.mark.asyncio
+@pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
+@pytest.mark.parametrize('stage', ['builder', 'open', 'detail', 'shared', 'export', 'home'])
+async def test_phone_copy(pair, monkeypatch, field, stage):
+    arm = pair.old
+    uid = arm.user.id
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'key')
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
+    prompts = []
+    monkeypatch.setattr(service.models, 'outline', lambda _, messages: prompts.append(str(messages)) or '')
+    copy = recording('acopy', DAY, 12)
+    for segment in copy['transcript_segments']:
+        segment['speaker_id_scope'] = 'sync:wal-1'
+    copy['transcript_segments'][0]['text'] = LIVE_LINE
+    original = recording('zlive', DAY, 1, **{field: [span(0, 6)]})
+    original['transcript_segments'][0].update(text=LIVE_LINE, speaker_id_scope='socket:0')
+    arm.user.collection('deleted_conversations').document('part').set(
+        {'delete_scope': 'conversation', 'erases_voice_samples': True, 'deleted_at': DAY}
+    )
+    arm.coll.document('acopy').set(copy)
+    if stage == 'builder':
+        arm.coll.document('zlive').set(original)
+    await service.reconcile(uid, background=False)
+    card = next(s.reference for s in arm.coll.stream() if s.to_dict().get('v3_derived'))
+    if stage == 'builder':
+        assert prompts and 'Synthetic line 1' in prompts[0]
+        assert LIVE_LINE not in prompts[0]
+        return
+    assert card.get().get('v3_recording_ids') == ['acopy']
+    card.update({'visibility': 'shared'})
+    arm.coll.document('zlive').set({**original, 'v3_pending': False})
+    if stage == 'open':
+        prompts.clear()
+        await service.reconcile(uid, conversation_id=card.id, on_open=True, promote_llm=True)
+        assert prompts and 'Synthetic line 1' in prompts[0]
+        assert LIVE_LINE not in prompts[0]
+        return
+    if stage == 'home':
+        async with client_for(uid, monkeypatch) as client:
+            response = await client.get('/v1/conversations?limit=10&include_discarded=true')
+        assert response.status_code == 200
+        view = next(row for row in response.json() if row['id'] == card.id)
+    elif stage == 'export':
+        archive = exported(uid, monkeypatch)
+        view = archive[card.id]
+        assert all(LIVE_LINE not in str(v.get('transcript_segments')) for v in archive.values())
+    else:
+        async with client_for(uid, monkeypatch) as client:
+            response = await client.get(
+                '/v1/conversations/' + card.id + ('/shared' if stage == 'shared' else '?status_poll=1')
+            )
+        assert response.status_code == 200
+        view = response.json()
+    assert 'Synthetic line 1' in str(view)
+    assert LIVE_LINE not in str(view['transcript_segments'])
+
+
+@pytest.mark.asyncio
+async def test_unavailable_phone_evidence_preserves_other_lines(pair, monkeypatch):
+    arm = pair.old
+    uid = arm.user.id
+    row = recording('mixed', DAY, 3, recording=False, v3_pending=False, visibility='shared')
+    row['transcript_segments'][1].update(speaker_id_scope='sync:wal', start=0.0, end=6.0)
+    arm.coll.document('mixed').set(row)
+    query = type(arm.coll.where(filter=FieldFilter('started_at', '>=', DAY)))
+    stream = query.stream
+
+    def fail_probe(self, *args, **kwargs):
+        if self._limit == 65:
+            raise TimeoutError
+        return stream(self, *args, **kwargs)
+
+    monkeypatch.setattr(query, 'stream', fail_probe)
+    async with client_for(uid, monkeypatch) as client:
+        response = await client.get('/v1/conversations/mixed?status_poll=1')
+    assert response.status_code == 200
+    assert [s['id'] for s in response.json()['transcript_segments']] == ['mixed-s0', 'mixed-s2']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'case', ['before', 'after', 'unknown', 'cleanup', 'merge', 'receipt', 'erased', 'sync', 'failure', 'legacy']
+)
+async def test_surviving_card(pair, monkeypatch, case):
+    arm = pair.old
+    uid = arm.user.id
+    doc = arm.coll.document('card')
+    card = recording(
+        'card',
+        DAY,
+        3,
+        recording=False,
+        v3_pending=False,
+        v3_derived=True,
+        v3_recording_ids=['phone'],
+        structured={'title': 'Colors', 'overview': 'Four colors'},
+    )
+    card['transcript_segments'][0].update(text=LIVE_LINE, speaker_id_scope='sync:wal-1')
+    arm.coll.document('phone').set(recording('phone', DAY, 3, claims=[span(0, 22, 'card')], v3_pending=False))
+    if case == 'before':
+        doc.set(card)
+    marker = arm.user.collection('deleted_conversations').document('part')
+    fields = {
+        'unknown': {},
+        'cleanup': {'delete_scope': 'not_by_person'},
+        'merge': {'kept_by_merge': True, 'erases_voice_samples': True},
+        'legacy': {'delete_scope': 'everything', 'erases_voice_samples': False},
+        'sync': {'sync_merged_into': 'card', 'erases_voice_samples': True},
+        'erased': {'erased_with': 'card', 'erases_voice_samples': True},
+        'receipt': {'transcript_corrections_moved_to': 'card', 'erases_voice_samples': True},
+    }.get(case, {'delete_scope': 'conversation', 'erases_voice_samples': True})
+    marker.set({'deleted_at': DAY, **fields})
+    if case != 'before':
+        doc.set(card)
+    original = recording('live', DAY, 1, deleted_spans=[span(0, 6)], v3_pending=False)
+    original['transcript_segments'][0].update(text=LIVE_LINE, speaker_id_scope='socket:0')
+    arm.coll.document('live').set(original)
+    if case == 'failure':
+        get = type(marker).get
+
+        def fail(ref, *args, **kwargs):
+            if ref.path == marker.path:
+                raise TimeoutError
+            return get(ref, *args, **kwargs)
+
+        monkeypatch.setattr(type(marker), 'get', fail)
+    async with client_for(uid, monkeypatch) as client:
+        response = await client.get('/v1/conversations/card?status_poll=1')
+    assert response.status_code == 200
+    view = response.json()
+    assert (LIVE_LINE in str(view)) == (case not in ('after', 'failure'))
+    assert view['structured']['overview'] == 'Four colors'
+    assert 'Synthetic line 1' in str(view)
+
+
+def test_phone_piece_clock(world):
+    world.v3('card', 'phone', 0, 10, 7)
+    world.documents.parent.collection('deleted_conversations').document('part').set({'erases_voice_samples': True})
+    world.seed()
+    line = {'id': 'a', 'start': 2.0, 'end': 4.0, 'text': LIVE_LINE, 'speaker_id_scope': 'sync:wal-2', 'is_user': True}
+    for cid in ['card', 'phone']:
+        world.documents.document(cid).update({'transcript_segments': [line]})
+    world.documents.document('live').set(
+        dict(
+            recording('live', AT, 1),
+            transcript_segments=[dict(line, speaker_id_scope='socket:1')],
+            deleted_spans=[{'start': AT, 'end': AT + timedelta(seconds=4), 'conversation_id': 'part'}],
+        )
+    )
+    assert world.heard('card') == [(0, 2, 7), (4, 6, 7)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('overflow', [False, True])
+async def test_probe_limit(pair, monkeypatch, overflow):
+    arm = pair.old
+    row = recording('mixed', DAY, 3, recording=False, v3_pending=False)
+    row['transcript_segments'][0].update(text=LIVE_LINE, speaker_id_scope='sync:wal')
+    row['transcript_segments'][1].update(speaker_id_scope='sync:wal')
+    arm.user.collection('deleted_conversations').document('part').set({'erases_voice_samples': True})
+    arm.coll.document('mixed').set(row)
+    other = recording('origin', DAY, 1, deleted_spans=[span(0, 6)], v3_pending=False)
+    other['transcript_segments'][0].update(text=LIVE_LINE, speaker_id_scope='socket:0')
+    arm.coll.document('origin').set(other)
+    batch = conversations.db.batch()
+    for i in range(129 if overflow else 65):
+        start = DAY - timedelta(hours=2 if overflow else 48, minutes=i)
+        batch.set(
+            arm.coll.document('sample-' + str(i)),
+            dict(
+                started_at=start,
+                finished_at=start + timedelta(seconds=1),
+                deleted_spans=[dict(conversation_id='past', start=start, end=start + timedelta(seconds=1))],
+            ),
+        )
+    batch.commit()
+    async with client_for(arm.user.id, monkeypatch) as client:
+        response = await client.get('/v1/conversations/mixed?status_poll=1')
+    assert response.status_code == 200
+    kept = [s['id'] for s in response.json()['transcript_segments']]
+    assert kept == (['mixed-s2'] if overflow else ['mixed-s1', 'mixed-s2'])
+
+
+@pytest.mark.parametrize('when', ['equal', 'missing', 'changed'])
+def test_snapshot_identity(pair, when):
+    from database.conversation_revisions import SnapshotRow
+    from utils.conversations.recording_intervals import copy_decision
+
+    ref = pair.old.coll.document('stored')
+    ref.set({'id': 'stored', 'created_at': DAY})
+    snapshot = ref.get()
+    row = SnapshotRow({'id': 'changed' if when == 'changed' else 'stored'}, None if when == 'missing' else snapshot)
+    at = snapshot.create_time if when == 'equal' else DAY
+    expected = 'prior_or_uncertain' if when == 'equal' else 'unavailable'
+    assert copy_decision({'erases_voice_samples': True, 'accepted': at}, row.created) == expected
+    assert 'created' not in row
+
+
+@pytest.mark.usefixtures('local_reconcile')
+@pytest.mark.asyncio
+async def test_live_home_uses_no_copy_probes(pair, monkeypatch):
+    arm = pair.old
+    monkeypatch.setattr(service.models, 'outline', lambda *args: '')
+    arm.coll.document('live').set(recording('live', DAY, 12))
+    await service.reconcile(arm.user.id, background=False)
+    card = next(s.id for s in arm.coll.stream() if s.to_dict().get('v3_derived'))
+    query = type(arm.coll.where(filter=FieldFilter('started_at', '>=', DAY)))
+    stream, probes = query.stream, []
+
+    def count_probe(self, *args, **kwargs):
+        if self._limit == 65:
+            probes.append(self)
+        return stream(self, *args, **kwargs)
+
+    monkeypatch.setattr(query, 'stream', count_probe)
+    async with client_for(arm.user.id, monkeypatch) as client:
+        response = await client.get('/v1/conversations?limit=10&include_discarded=true')
+    assert response.status_code == 200
+    assert card in {row['id'] for row in response.json()}
+    assert not probes
+
+
+@pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
+def test_export_combines_card_and_phone_intervals(pair, monkeypatch, field):
+    arm = pair.old
+    arm.user.collection('deleted_conversations').document('part').set({'erases_voice_samples': True})
+    phone = recording('phone', DAY, 3, claims=[span(0, 22, 'card')], v3_pending=False)
+    card = recording(
+        'card',
+        DAY,
+        3,
+        recording=False,
+        v3_pending=False,
+        v3_derived=True,
+        v3_recording_ids=['phone'],
+        **{field: [span(16, 22, 'other')]},
+    )
+    for row in (phone, card):
+        row['transcript_segments'][0].update(text=LIVE_LINE, speaker_id_scope='sync:wal')
+        arm.coll.document(row['id']).set(row)
+    original = recording('live', DAY, 1, deleted_spans=[span(0, 6)], v3_pending=False)
+    original['transcript_segments'][0].update(text=LIVE_LINE, speaker_id_scope='socket:0')
+    arm.coll.document('live').set(original)
+    view = exported(arm.user.id, monkeypatch)['card']
+    assert [s['id'] for s in view['transcript_segments']] == ['card-s1']
+
+
+def test_point_cut_from_claim():
+    from database.conversation_disclosure import cut_windows
+    from database.recording_cuts import _cut_patch
+
+    source = {'recording': True, 'status': 'completed', 'claims': [span(5, 5, 'word')]}
+    patch = _cut_patch(source, 'word', {'started_at': DAY, 'finished_at': DAY})
+    point = DAY + timedelta(seconds=5)
+    assert cut_windows(patch) == [(point, point + timedelta(microseconds=1))]
+    for invalid in (span(6, 5), {'start': point}):
+        with pytest.raises(ValueError):
+            cut_windows({'deleted_spans': [invalid]})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('point', [True, False])
+async def test_home_checks_each_clock(pair, monkeypatch, point):
+    arm = pair.old
+    row = recording('current', DAY, 3, recording=False, v3_pending=False, deleted=False, discarded=False)
+    row['transcript_segments'][0]['speaker_id_scope'] = 'sync:wal'
+    row['structured'] = {'title': 'Blue'}
+    arm.coll.document('current').set(row)
+    far = DAY - timedelta(days=300)
+    end = far if point else far - timedelta(seconds=1)
+    other = recording('earlier', far, 3, recording=False, v3_pending=False, deleted=False, discarded=False)
+    other['structured'] = {'title': 'Yellow'}
+    other['deleted_spans'] = [{'start': far, 'end': end, 'conversation_id': 'word'}]
+    arm.coll.document('earlier').set(other)
+    incomplete = recording('incomplete', DAY, 3, recording=False, v3_pending=False, deleted=False, discarded=False)
+    arm.coll.document('incomplete').set(dict(incomplete, deleted_spans=[span(0, 1)]))
+    async with client_for(arm.user.id, monkeypatch) as client:
+        response = await client.get('/v1/conversations?limit=10&include_discarded=true')
+    assert response.status_code == 200
+    views = {r['id']: [s['id'] for s in r['transcript_segments']] for r in response.json()}
+    assert 'incomplete' not in views
+    assert views['current'] == (['current-s0', 'current-s1', 'current-s2'] if point else ['current-s1', 'current-s2'])
+    if point:
+        assert views['earlier'] == ['earlier-s1', 'earlier-s2']
+    else:
+        assert 'earlier' not in views
+
+
+@pytest.mark.asyncio
+async def test_applied_interval_on_visible_source(pair, monkeypatch):
+    arm = pair.old
+    row = recording(
+        'visible', DAY, 3, recording=False, v3_pending=False, deleted_spans=[span(0, 14)], claims=[span(8, 22, 'card')]
+    )
+    arm.coll.document('visible').set(row)
+    async with client_for(arm.user.id, monkeypatch) as client:
+        response = await client.get('/v1/conversations/visible?status_poll=1')
+    assert response.status_code == 200
+    assert [s['id'] for s in response.json()['transcript_segments']] == ['visible-s2']
+
+
+def test_phone_file_uses_recording_creation_time(world):
+    from fastapi import HTTPException
+    from utils.conversations.v3 import audio
+
+    world.v3('card', 'phone', 0, 10, 7)
+    world.documents.parent.collection('deleted_conversations').document('part').set({'erases_voice_samples': True})
+    world.seed()
+    line = {'id': 'a', 'start': 2.0, 'end': 4.0, 'text': LIVE_LINE, 'speaker_id_scope': 'sync:wal-2', 'is_user': True}
+    world.documents.document('phone').update({'transcript_segments': [line]})
+    card = conversations.get_conversation(world.uid, 'card')
+    alias = card['audio_files'][0]
+    assert audio.resolve(world.uid, card, alias)[0] == 'phone'
+    world.documents.document('live').set(
+        dict(
+            recording('live', AT, 1),
+            transcript_segments=[dict(line, speaker_id_scope='socket:1')],
+            deleted_spans=[{'start': AT, 'end': AT + timedelta(seconds=4), 'conversation_id': 'part'}],
+        )
+    )
+    with pytest.raises(HTTPException) as exc:
+        audio.resolve(world.uid, card, alias)
+    assert exc.value.status_code == 404
+
+
+@pytest.mark.parametrize(
+    'lane,scope,expected,target,revision,provider',
+    [
+        ('batch_live_v1', 'final:batch:unit', 0, None, None, {}),
+        ('batch_live_v1', 'final:batch:unit', 0, True, None, {}),
+        ('batch_live_v1', 'final:batch:unit', 2, False, None, {}),
+        ('batch_live_v1', 'sync:wal', 2, None, None, {}),
+        (None, 'final:batch:unit', 2, None, None, {}),
+        ('batch_live_v1', 'final:batch:unit', 2, True, 1, {}),
+        ('batch_live_v1', 'final:batch:unit', 2, True, None, {'timing_store': 'sync'}),
+    ],
+)
+def test_batch_note_copy_probes(pair, monkeypatch, lane, scope, expected, target, revision, provider):
+    arm = pair.old
+    source = recording('rec', DAY, 3, record_lane_owner=lane, claims=[span(0, 22, 'card')], v3_pending=False)
+    arm.coll.document('rec').set(dict(source, sync_live_target=target, sync_content_revision=revision))
+    card = recording(
+        'card',
+        DAY,
+        3,
+        recording=False,
+        v3_pending=False,
+        v3_derived=True,
+        v3_recording_ids=['rec'],
+        sync_content_revision=1,
+    )
+    card['transcript_segments'][0].update(speaker_id_scope=scope, provider_speaker=provider)
+    query = type(arm.coll.where(filter=FieldFilter('started_at', '>=', DAY)))
+    stream, probes = query.stream, []
+
+    def count_probe(self, *args, **kwargs):
+        if self._limit == 65:
+            probes.append(self)
+        return stream(self, *args, **kwargs)
+
+    monkeypatch.setattr(query, 'stream', count_probe)
+    view = media_disclosure.read_card(arm.user.id, 'card', card, owner=True, for_notes=True)
+    assert view.view is card
+    assert len(probes) == expected
+
+
+@pytest.mark.parametrize('before', [True, False])
+@pytest.mark.parametrize('reader', ['public', 'batch', 'plain'])
+def test_copy_snapshot_order(pair, before, reader):
+    arm = pair.old
+    ref = arm.coll.document('mixed')
+    row = recording('mixed', DAY, 2, recording=False, v3_pending=False, visibility='shared')
+    row['transcript_segments'][0].update(text=LIVE_LINE, speaker_id_scope='sync:wal')
+    if reader == 'public':
+        row.update(
+            transcript_segments=zlib.compress(json.dumps(row['transcript_segments']).encode()),
+            transcript_segments_compressed=True,
+        )
+    if before:
+        ref.set(row)
+    arm.user.collection('deleted_conversations').document('part').set({'erases_voice_samples': True})
+    if not before:
+        ref.set(row)
+    original = recording('live', DAY, 1, deleted_spans=[span(0, 6)], v3_pending=False)
+    original['transcript_segments'][0].update(text=LIVE_LINE, speaker_id_scope='socket:0')
+    arm.coll.document('live').set(original)
+    if reader == 'public':
+        view = conversations.get_public_shared_conversation_bounded(
+            arm.user.id, ref.id, firestore_client=conversations.db
+        )
+        assert all('speaker_id_scope' not in s for s in view['transcript_segments'])
+    else:
+        if reader == 'batch':
+            (row,) = conversations.get_conversations_by_id_without_photos(arm.user.id, [ref.id])
+            assert row.created == ref.get().create_time
+            assert conversations.prepare_mcp_card_for_read(row, arm.user.id).created == row.created
+        view = media_disclosure.project_card(arm.user.id, ref.id, row)
+    texts = [s['text'] for s in view['transcript_segments']]
+    assert any('Synthetic line 1' in text for text in texts)
+    assert (LIVE_LINE in texts) == (before and reader != 'plain')
+
+
+def test_capture_point_claim_keeps_other_lines():
+    row = recording('capture', DAY, 2, status='in_progress', claims=[span(1, 1)])
+    view = media_disclosure.capture_view(row, {'part'})
+    assert [s['id'] for s in view['transcript_segments']] == ['capture-s1']

@@ -81,6 +81,12 @@ class MemoryGateReason(StrEnum):
     UNKNOWN = 'unknown'
 
 
+class SmartMergeSkipReason(StrEnum):
+    UNKNOWN = 'unknown'
+    OFFER = 'removed_parts_offer'
+    WRITE = 'removed_parts_write'
+
+
 class CalendarLinkReason(StrEnum):
     """Why an overlapping calendar event was not linked to a conversation automatically."""
 
@@ -496,6 +502,14 @@ class HeldRecoverySkipOutcome(StrEnum):
     TEXT_OUT_OF_SCOPE = 'text_out_of_scope'
     # Intended: Free owners never recover (David, 2026-11-01). Kept out of the recovery gate.
     NOT_PAID = 'not_paid'
+
+
+class HeldReplayRefusalReason(StrEnum):
+    UNKNOWN = 'unknown'
+    CLAIM = 'claim'
+    CUT = 'cut'
+    TRANSFERRED = 'transferred'
+    ERASURE = 'erasure'
 
 
 class HeldLiveGapOutcome(StrEnum):

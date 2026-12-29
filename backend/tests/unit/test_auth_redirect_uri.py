@@ -144,8 +144,11 @@ from routers.auth import _validate_redirect_uri  # noqa: E402
         "omi-computer-dev://auth/callback",
         # Named test bundle (CLAUDE.md "omi-{anything}" convention)
         "omi-fix-rewind://auth/callback",
-        # Reverse-DNS custom scheme (RFC 8252-recommended)
-        "com.omi.app://auth/callback",
+        # Mobile beta and dev builds (environment_profile.dart)
+        "omi-beta://auth/callback",
+        "omi-dev://auth/callback",
+        # Schemes are case-insensitive
+        "OMI://auth/callback",
         # CLI loopback — IPv4 numeric
         "http://127.0.0.1:8765/callback",
         # CLI loopback — hostname
@@ -191,6 +194,22 @@ def test_validator_accepts_every_known_client_shape(uri: str) -> None:
         "blob:http://localhost/abc",
         "filesystem:http://localhost/abc",
         "about:blank",
+        # Schemes that do not belong to an Omi app
+        "example://auth/callback",
+        "com.example.app://auth/callback",
+        "com.omi.app://auth/callback",
+        "omi2://auth/callback",
+        "omirayban://auth/callback",
+        "x-omi-app://auth/callback",
+        # A browser and urlparse read these differently
+        "http://attacker.example.com\\@localhost/cb",
+        "http://user@localhost:5000/cb",
+        "http://user:pw@127.0.0.1/cb",
+        "http://localhost:99999/cb",
+        "http://localhost:80a/cb",
+        "http://localhost.example.com/cb",
+        "http://localhost/c\tb",
+        "omi://auth/call back",
         # Malformed scheme
         "://x",
         "1omi://auth/callback",  # scheme must start with a letter
@@ -217,6 +236,17 @@ def test_http_remote_host_rejection_message_mentions_loopback() -> None:
     with pytest.raises(HTTPException) as info:
         _validate_redirect_uri("http://attacker.example.com/cb")
     assert "loopback" in info.value.detail.lower()
+
+
+def test_code_is_not_issued_for_a_session_with_another_address() -> None:
+    """The address is checked again where the code is created."""
+    from routers.auth import _auth_code_data_from_session
+
+    session = {'code_challenge': 'a' * 43, 'code_challenge_method': 'S256', 'provider': 'google'}
+    with pytest.raises(HTTPException) as info:
+        _auth_code_data_from_session('{}', 'example://auth/callback', session)
+    assert info.value.status_code == 400
+    assert json.loads(_auth_code_data_from_session('{}', 'omi-beta://auth/callback', session))['provider'] == 'google'
 
 
 def test_default_omi_redirect_unchanged() -> None:

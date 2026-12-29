@@ -5,7 +5,7 @@ The planners only read. A delete commits their writes together with the card's t
 
 from typing import Any
 
-# A deleted interval whose cut still waits for the erasure. Only the vendor send check reads it.
+# A deleted interval whose cut still waits for the erasure.
 SEND_BLOCKED = 'send_blocked_spans'
 
 # All a delete needs of a recording. The rest of the document can hold a long transcript.

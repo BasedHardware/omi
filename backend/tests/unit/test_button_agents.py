@@ -522,9 +522,9 @@ def test_claude_is_not_asked_twice_when_it_may_have_started(app, db, outside, fa
 
 @pytest.fixture(params=['claude', 'chatgpt'])
 def hosted_receiver(request, app, outside, monkeypatch):
+    # Both setup calls send a probe before the per-test account stub is installed.
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', MagicMock(return_value=False))
     if request.param == 'claude':
-        # Setup sends a test prompt before the per-test account stub is installed.
-        monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', MagicMock(return_value=False))
         assert app.put('/v1/users/button-agents/claude', json={'pasted': PASTED}).status_code == 200
         receiver = button_agents_db.CLAUDE_RECEIVER_ID
     else:
@@ -748,3 +748,12 @@ def test_setup_steps_come_from_the_server(app):
     assert claude['app_url'] is None  # The token is shown on the web only.
 
     assert app.get('/v1/users/button-agents/muse/setup').status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_subscription_delivery_decision(db, outside, monkeypatch):
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', lambda uid, *, fresh: True)
+    reply = await _rpc('events/subscribe', _subscription())
+    assert outside.requests == []
+    assert reply['error']['code'] == events.CALLBACK_ERROR
+    assert outside.connected == []

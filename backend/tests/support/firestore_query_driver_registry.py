@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from tests.support.firestore_query_drivers import (
+    CLIENT,
     FROZEN_LATER,
     FROZEN_NOW,
     FROZEN_TODAY,
@@ -369,7 +370,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-11-06: C2 preload runner and deleted-blob refusals; serving query shapes unchanged.
     # Re-reviewed 2026-12-23: the saved-phone-audio refusal (SCA-9435) reads only the two rows already loaded.
     # Re-reviewed 2026-12-26: taking the quiet mark off reads only the survivor row already loaded.
-    'database.smart_merge.absorb_conversation': '314f804e213869f626522755cca4a444091867d5adeacb7b23d823d8e3d1729f',
+    'database.smart_merge.absorb_conversation': 'e76efb5c414706be56a137a4b769b643091d9d094da0fe002a315f28c9228589',
     'database.omi_flags.read_all': '58b65fc434cd3253a55aa54c6defc2a4cfc40dc33b565326b6c688eb8ed374d3',
     'database.omi_flags.read_audit': '12ee243338e5fc080b8e2f81223586837bb454f8d8e14d711f3805c74e258cfa',
     'database.client_telemetry.recent_owner_ids': '65fe8200d7ad9418b793ccb0fa53a172b2576a80bba644caa3b36cdb53b74510',
@@ -502,6 +503,29 @@ def _add(entry: DriverEntry | CoveredByEntry | SkipEntry) -> None:
         COVERED_BY[entry.function] = entry
     else:
         SKIPS[entry.function] = entry
+
+
+def _range_page(client, combo, trial):
+    client.queue_results([client.snapshot(f'users/{UID}/conversations/{i}', {'started_at': T0}) for i in range(65)])
+    client.queue_results([])
+    client.queue_results([])
+
+
+_add(
+    DriverEntry(
+        'utils.conversations.recording_intervals.evidence',
+        base={
+            'uid': UID,
+            'rows': [{'sync_content_revision': 1, 'started_at': T0, 'finished_at': T0}],
+            'client': CLIENT,
+        },
+        neutrals={
+            'budget': (None, 'Only limits elapsed time and charges the same documents'),
+            'cards': (False, 'Input selection only, same queries for recording references'),
+        },
+        setup=_range_page,
+    )
+)
 
 
 for _entry in task_filter_entries():
@@ -1918,6 +1942,7 @@ _add(
         ),
         neutrals={
             'merged': (None, 'only projects extra fields on the same document IDs'),
+            'export_context': (None, 'export timeout and retry accounting only'),
             'reserve': (None, 'composer read allowance and timeout only'),
             'timeout_limit': (2.0, 'per-attempt timeout only; same query'),
             'read_deadline': (None, 'bounds transcript RPCs only'),

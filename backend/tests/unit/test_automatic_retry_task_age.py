@@ -26,6 +26,7 @@ def retry(writer, monkeypatch):  # noqa: F811
     for name in ('trigger_conversation_apps', '_extract_memories', 'update_goal_progress', 'record_usage'):
         monkeypatch.setattr(pc, name, MagicMock())
     monkeypatch.setattr(pc.conversations_db, 'update_conversation', MagicMock())
+    monkeypatch.setattr(pc.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **kw: {'recording': False})
     monkeypatch.setattr(conversation_routes, 'schedule_reprocessed_learning', lambda uid, processed, *a, **k: processed)
     monkeypatch.setattr(pending_work, 'read_product_conversation', lambda *a: {'id': 'conv-1'})
     monkeypatch.setattr('utils.conversations.factory.deserialize_conversation', lambda row: MagicMock(source='omi'))

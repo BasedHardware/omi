@@ -263,6 +263,7 @@ FIELD_SITES = {
             'status',
             "'completed'",
             (
+                'audio_disposition',
                 'failed_segments',
                 'job_id',
                 'lane',
@@ -485,7 +486,6 @@ FIELD_SITES = {
             'status',
             "'processing' if window['finished'] else 'in_progress'",
             (
-                'audio_files',
                 'created_at',
                 'data_protection_level',
                 'discarded',
@@ -499,7 +499,6 @@ FIELD_SITES = {
                 'language',
                 'manual_end',
                 'outline_kind',
-                'recording_pieces',
                 'source',
                 'started_at',
                 'status',
@@ -5105,6 +5104,11 @@ KNOWN_TERMINAL_WRITERS = {
     'conversation': {
         # A terminal-empty acknowledgement is an HTTP projection, with no conversation status write.
         ('utils/conversations/v3/finish.py', '_acknowledge'): 'response_only',
+        # Writes recording_pieces and audio_files of an existing card, never a status.
+        (
+            'utils/batch_pipeline/go_session_audio_listing.py',
+            '_card.commit',
+        ): 'known_extra_writer: playback fields without a status field',
         (
             'database/conversations_v3.py',
             'commit_projection.commit',

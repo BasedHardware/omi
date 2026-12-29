@@ -347,6 +347,9 @@ def test_guide_asks_for_a_reply_that_quotes_the_received_test():
     assert 'Use `POST`, not `GET`' in test_section
     assert '`"ok": true` only means Omi sent the test' in test_section
     assert 'reply to the user in your own chat and quote what it received' in test_section
+    assert '`"is_lead_agent": false` and a `next_step`' in test_section
+    lead_section = VOICE_INBOX_GUIDE.split('## 3. ')[1].split('## 4. ')[0]
+    assert 'do not say setup is done before `is_lead_agent` is `true`' in lead_section
 
 
 def test_example_listener_passes_the_self_test_to_its_handler(monkeypatch):
@@ -646,10 +649,21 @@ def test_long_poll_self_test_wakes_only_this_key(client, db, monkeypatch):
     publish = AsyncMock(return_value=True)
     monkeypatch.setattr(routes, 'publish_voice_inbox_message', publish)
     result = client.post('/v1/mcp/voice-inbox/test').json()
-    assert result == {'ok': True, 'mode': 'long_poll', 'test_id': result['test_id']}
+    assert result == {
+        'ok': True,
+        'mode': 'long_poll',
+        'test_id': result['test_id'],
+        'is_lead_agent': False,
+        'active_lead_agent_name': None,
+        'next_step': result['next_step'],
+    }
+    assert 'go to Omi, not to you' in result['next_step']
     assert result['test_id'].startswith('test_')
     publish.assert_awaited_once_with(UID, KEY, result['test_id'])
     assert not [path for path in db.docs if '/messages/' in path]
+
+
+AS_LEAD = {'is_lead_agent': True, 'active_lead_agent_name': None}
 
 
 def test_webhook_self_test_is_signed_and_reports_failure(client, db, public_dns, webhook_server):
@@ -659,6 +673,7 @@ def test_webhook_self_test_is_signed_and_reports_failure(client, db, public_dns,
         'mode': 'webhook',
         'status_code': 200,
         'error': None,
+        **AS_LEAD,
     }
     [request] = webhook_server.requests
     _assert_signed(request, secret)
@@ -672,12 +687,18 @@ def test_webhook_self_test_is_signed_and_reports_failure(client, db, public_dns,
 
     webhook_server.statuses = [302]
     redirected = client.post('/v1/mcp/voice-inbox/test').json()
-    assert redirected == {'ok': False, 'mode': 'webhook', 'status_code': 302, 'error': 'HTTP 302'}
+    assert redirected == {'ok': False, 'mode': 'webhook', 'status_code': 302, 'error': 'HTTP 302', **AS_LEAD}
     assert len(webhook_server.requests) == 2
 
     public_dns['agent.example.com'] = ['127.0.0.1']  # DNS rebinding after the config was accepted.
     rebound = client.post('/v1/mcp/voice-inbox/test').json()
-    assert rebound == {'ok': False, 'mode': 'webhook', 'status_code': None, 'error': 'webhook_url_rejected'}
+    assert rebound == {
+        'ok': False,
+        'mode': 'webhook',
+        'status_code': None,
+        'error': 'webhook_url_rejected',
+        **AS_LEAD,
+    }
     assert len(webhook_server.requests) == 2
     assert not [path for path in db.docs if '/messages/' in path]
 
@@ -911,11 +932,13 @@ def test_configuring_takes_over_when_no_lead_agent_works(client, db, handed_off,
 def test_configuring_never_replaces_a_working_lead_agent_the_user_chose(client, db, handed_off, mode):
     _set_lead(db, OTHER_KEY, mode)
     _add_prompt(db, 'm1', key_id=OTHER_KEY)
-    assert _configure(client) == {
+    config = _configure(client)
+    assert config == {
         'mode': 'long_poll',
-        'ready': True,
+        'ready': False,
         'is_lead_agent': False,
         'active_lead_agent_name': 'Codex',
+        'next_step': config['next_step'],
     }
     assert db.docs[f'users/{UID}']['lead_agent_key_id'] == OTHER_KEY
     assert _route(db, 'm1')[0] == OTHER_KEY
@@ -934,6 +957,70 @@ def test_only_the_first_setup_takes_over_from_an_agent_the_user_did_not_choose(c
 
     db.docs[f'users/{UID}']['lead_agent_key_id'] = OTHER_KEY
     assert not _configure(client)['is_lead_agent']  # An agent that restarts repeats its setup.
+
+
+def test_a_working_webhook_on_another_key_never_looks_ready(client, db, webhook_server):
+    _set_lead(db, OTHER_KEY, 'webhook')
+    config = _configure_webhook(client)
+    status = client.get('/v1/mcp/voice-inbox/config').json()
+    self_test = client.post('/v1/mcp/voice-inbox/test').json()
+    assert self_test['ok'] and len(webhook_server.requests) == 1  # The test still reaches this key's webhook.
+    assert config['ready'] is status['ready'] is False
+    assert status['listening']
+    for answer in (config, status, self_test):
+        assert (answer['is_lead_agent'], answer['active_lead_agent_name']) == (False, 'Codex')
+        assert 'go to Codex, not to you' in answer['next_step']
+        assert 'Settings > Integrations' in answer['next_step']
+    # The app's key list still says that this agent can take the button.
+    [key] = [key for key in client.get('/v1/mcp/keys').json() if key['id'] == KEY]
+    assert key['voice_inbox']['ready']
+
+
+def _rotate(db, *, old_name='Hermes (Omi app)', new_age=timedelta(days=1)):
+    """OTHER_KEY leads and works. KEY is made ``new_age`` later."""
+    old = db.docs[f'mcp_api_keys/{OTHER_KEY}']
+    old['name'] = old_name
+    db.docs[f'mcp_api_keys/{KEY}']['created_at'] = old['created_at'] + new_age
+    _set_lead(db, OTHER_KEY, 'webhook')
+
+
+@pytest.mark.parametrize('repeated', [False, True])
+@pytest.mark.parametrize('chosen', [True, False])
+def test_a_new_key_of_the_lead_agent_takes_over_from_its_old_key(client, db, handed_off, chosen, repeated):
+    _rotate(db, old_name='hermes (Omi app)')
+    db.docs[f'users/{UID}']['lead_agent_chosen'] = chosen
+    if repeated:
+        db.docs[f'mcp_api_keys/{KEY}']['voice_inbox'] = {'mode': 'long_poll'}
+    _add_prompt(db, 'waiting', key_id=OTHER_KEY)
+    _add_prompt(db, 'done', key_id=OTHER_KEY, status='delivered')
+    assert _configure(client) == {'mode': 'long_poll', 'ready': True, 'is_lead_agent': True}
+    assert voice_inbox.resolve_lead_agent(UID).key_id == KEY
+    assert db.docs[f'users/{UID}']['lead_agent_chosen'] is chosen
+    # The app deletes the old key later, so a prompt left on it would be lost.
+    assert [call.args[2] for call in handed_off.await_args_list] == ['waiting']
+    assert db.docs[f'users/{UID}/messages/waiting']['routed_to_agent_key_id'] == KEY
+    assert db.docs[f'users/{UID}/messages/done']['routed_to_agent_key_id'] == OTHER_KEY
+
+
+@pytest.mark.parametrize(
+    'rotation',
+    [
+        {'old_name': 'Codex (Omi app)'},
+        {'old_name': 'Hermes'},  # Made outside the app: the same name does not prove the same agent.
+        {'new_age': timedelta(days=-1)},  # The old key's agent restarts and repeats its setup.
+        {'new_age': timedelta(0)},
+    ],
+)
+def test_only_a_newer_app_key_of_the_same_agent_takes_over(client, db, handed_off, rotation):
+    _rotate(db, **rotation)
+    assert not _configure(client)['is_lead_agent']
+    assert db.docs[f'users/{UID}']['lead_agent_key_id'] == OTHER_KEY
+
+
+def test_keys_made_outside_the_app_with_one_name_do_not_take_over(client, db, handed_off):
+    _rotate(db, old_name='Twin')
+    db.docs[f'mcp_api_keys/{KEY}']['name'] = 'Twin'
+    assert not _configure(client)['is_lead_agent']
 
 
 def test_an_agent_that_cannot_listen_is_not_promoted(client, db):
@@ -1056,6 +1143,7 @@ def test_config_status_before_and_after_setup(client, db):
         'webhook_url': None,
         'is_lead_agent': False,
         'active_lead_agent_name': None,
+        'next_step': empty.json()['next_step'],
         'pending_count': 0,
         'last_delivery_error': None,
         'last_seen_at': None,
@@ -1075,6 +1163,7 @@ def test_config_status_before_and_after_setup(client, db):
         'listening': True,
         'webhook_url': 'https://agent.example.com/omi',
         'is_lead_agent': True,
+        'next_step': None,
         'pending_count': 1,
         'last_delivery_error': 'HTTP 503',
     }

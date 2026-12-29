@@ -168,6 +168,7 @@ def deleted_ids(
     compact: bool = False,
     reserve=None,
     read_deadline=None,
+    export_context=None,
     timeout_limit: float = 2.0,
 ) -> set[str]:
     from database._client import db
@@ -215,12 +216,21 @@ def deleted_ids(
     while start < len(keys):
         first_timeout_operation = None
         for attempt in range(1 if reserve else 2):
+            if export_context is not None:
+                from database.transcript_multipart import ReadDeadline
+
+                # Only failed attempts spend the export's shared recovery allowance.
+                read_deadline = ReadDeadline.start(export_context.marker_seconds_remaining)
             # An expired transcript parent cannot authorize even a retry.
             limit = min(timeout_limit, read_deadline.remaining()) if read_deadline is not None else timeout_limit
             try:
                 retry_batch = attempt and not probe
                 if probe:
-                    timeout = min(limit, reserve(1) if reserve else _marker_timeout(budget))
+                    timeout = (
+                        limit
+                        if export_context is not None
+                        else min(limit, reserve(1) if reserve else _marker_timeout(budget))
+                    )
                     if attempt:
                         marker_retry()
                     if not has_markers(uid, client=client, budget=budget, timeout_limit=timeout):
@@ -237,8 +247,12 @@ def deleted_ids(
                 size = 30 if grouped else 100
                 batch = keys[start : start + size]
                 refs = [markers.document(key) for key in batch]
-                timeout = min(
-                    limit, reserve(len(refs)) if reserve else _marker_timeout(budget, standard_tail=standard_tail)
+                timeout = (
+                    limit
+                    if export_context is not None
+                    else min(
+                        limit, reserve(len(refs)) if reserve else _marker_timeout(budget, standard_tail=standard_tail)
+                    )
                 )
                 if budget is not None:
                     # Reserve the worst case including retries before issuing the query.
@@ -272,7 +286,9 @@ def deleted_ids(
                 break
             except Exception as exc:
                 if read_deadline is not None:
-                    read_deadline.remaining()
+                    remaining = read_deadline.remaining()
+                    if export_context is not None:
+                        export_context.marker_seconds_remaining = remaining
                 operation = 'probe' if probe else 'query' if grouped else 'batch_get'
                 if reserve or attempt or isinstance(exc, ListReadBudgetExhausted):
                     failure: MarkerReadUnavailable

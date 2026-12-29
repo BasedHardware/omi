@@ -17,6 +17,11 @@ fails() {
   fi
 }
 
+check_pcm_compression_off() {
+  test "$(grep -c 'AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED' <<<"$1")" = 1
+  grep -qF '{name: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED, value: "false"}' <<<"$1"
+}
+
 # Off by default, in both environments.
 test -z "$(helm template dev-omi-pushd "$chart" --namespace dev-omi-backend)"
 test -z "$(render)"
@@ -31,6 +36,7 @@ grep -qE '^  replicas: 0$' <<<"$shadow"
 grep -qF '{name: PUSHD_MODE, value: "shadow"}' <<<"$shadow"
 grep -qF '{name: PUSHD_SETTINGS, value: "fixed"}' <<<"$shadow"
 grep -qF '{name: PUSHD_CUSTODY, value: "off"}' <<<"$shadow"
+check_pcm_compression_off "$shadow"
 grep -qF '{name: PUSHD_APP_INTEGRATIONS, value: "off"}' <<<"$shadow"
 grep -qF "gcr.io/based-hardware/workerd@$digest" <<<"$shadow"
 grep -qF 'command: ["/pushd"]' <<<"$shadow"
@@ -91,6 +97,7 @@ grep -qF '{name: FIRESTORE_PROJECT, value: "based-hardware"}' <<<"$live"
 grep -qF '{name: FIRESTORE_DATABASE_ID, value: "omi-uc1"}' <<<"$live"
 grep -qF 'iam.gke.io/gcp-service-account: "omi-pushd@based-hardware.iam.gserviceaccount.com"' <<<"$live"
 grep -qF '{name: PUSHD_CUSTODY, value: "off"}' <<<"$live"
+check_pcm_compression_off "$live"
 if grep -q PUSHD_SHADOW_ <<<"$live"; then
   echo "live settings must not render shadow settings" >&2
   exit 1
@@ -111,6 +118,7 @@ render "${serve[@]}" --set resources.limits.memory=1Gi --set maxSessions=32 >/de
 serve+=(--set maxSessions=13)
 custody="$(render "${serve[@]}" --set firestoreServiceAccount=reader@example.com)"
 grep -qF '{name: PUSHD_CUSTODY, value: "live"}' <<<"$custody"
+check_pcm_compression_off "$custody"
 grep -Fxq 'kind: PodMonitor' <<<"$custody"
 grep -Fq 'release: prod-omi-kube-prometheus-stack' <<<"$custody"
 grep -Fq 'regex: omi_live_audio_unreceipted_sessions_total' <<<"$custody"
@@ -252,6 +260,7 @@ grep -qF '{name: PUSHD_DEV_WEBHOOKS, value: "shadow"}' <<<"$cutover"
 for adapter in PUSHD_SETTINGS PUSHD_CUSTODY PUSHD_APP_INTEGRATIONS PUSHD_FCM PUSHD_SPEAKER_LEARNING; do
   grep -qF "{name: $adapter, value: \"live\"}" <<<"$cutover"
 done
+check_pcm_compression_off "$cutover"
 fails "1Gi fits 32 sessions" "${approved[@]}" --set resources.limits.memory=1Gi
 
 proof=(-f "$chart/values-prod-mirror.yaml" --set-string "image.digest=$digest")
@@ -272,6 +281,7 @@ grep -qFx '    iam.gke.io/gcp-service-account: "omi-pushd@based-hardware.iam.gse
 fails "mirror requires the dedicated read-only identity" "${proof[@]}" --set "firestoreServiceAccount=$runtime"
 test "$(grep -c 'pushd-mirror: "true"' <<<"$rendered")" = 2
 grep -qF '{name: PUSHD_MODE, value: "mirror"}' <<<"$rendered"
+check_pcm_compression_off "$rendered"
 grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: PUSHER_SHARED_SECRET}' <<<"$rendered"
 grep -qF '{name: PUSHD_MAX_SESSIONS, value: "13"}' <<<"$rendered"
 if grep -Eq 'ENCRYPTION_SECRET|BUCKET_PRIVATE|PUSHD_FCM|PUSHD_DEV_WEBHOOKS|PUSHD_SPEAKER_LEARNING|kind: (Ingress|HorizontalPodAutoscaler)' <<<"$rendered"; then exit 1; fi
