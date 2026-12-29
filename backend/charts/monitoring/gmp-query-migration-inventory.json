@@ -1552,6 +1552,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "max(omi_sync_originals_owed_oldest_seconds{why=\"merged\"}) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_sync_originals_owed_oldest_seconds"
+      ],
+      "owner_title": "Merged archive review exceeds the age threshold",
+      "owner_uid": "omi-merged-originals-age",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(increase(omi_go_session_audio_purge_passes_total{result=~\"overdue|error\"}[30m])) or vector(0)",
       "file": "alerts/go-batch.json",
       "issues": [],
@@ -8105,7 +8118,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 528
+    "query_consumers": 529
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

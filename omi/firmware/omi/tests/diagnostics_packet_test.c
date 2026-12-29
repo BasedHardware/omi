@@ -5,7 +5,7 @@
 
 int main(void)
 {
-    assert(OMI_DIAGNOSTICS_SIZE == 44);
+    assert(OMI_DIAGNOSTICS_SIZE == 45);
     const struct omi_diagnostics_snapshot snapshot = {
         .reset_cause = 0x12345678,
         .uptime_s = 0x90ABCDEF,
@@ -23,6 +23,7 @@ int main(void)
         .imu_temp_max_c_x10 = 650,
         .soc_temp_c = -1,
         .soc_temp_max_c = 39,
+        .tx_power_dbm = -8,
     };
     const uint8_t expected[38] = {
         1,    0x78, 0x56, 0x34, 0x12, 0xEF, 0xCD, 0xAB, 0x90, 0x57, 0x13, 1,    0,
@@ -33,7 +34,7 @@ int main(void)
     omi_diagnostics_pack(actual, &snapshot);
     /* The entire existing v1 packet must still match byte for byte. */
     assert(memcmp(actual, expected, sizeof(expected)) == 0);
-    const uint8_t tail[] = {0x9c, 0xff, 0x8a, 0x02, 0xff, 39};
+    const uint8_t tail[] = {0x9c, 0xff, 0x8a, 0x02, 0xff, 39, 0xf8};
     assert(memcmp(actual + 38, tail, sizeof(tail)) == 0);
     assert((int16_t) (actual[38] | (actual[39] << 8)) == -100);
     assert((int16_t) (actual[40] | (actual[41] << 8)) == 650);
@@ -52,6 +53,7 @@ int main(void)
         .imu_temp_max_c_x10 = INT16_MIN,
         .soc_temp_c = INT8_MIN,
         .soc_temp_max_c = INT8_MIN,
+        .tx_power_dbm = INT8_MIN,
     };
     omi_diagnostics_pack(actual, &unavailable);
     assert(actual[0] == 1 && actual[12] == 0);
@@ -60,7 +62,7 @@ int main(void)
     for (unsigned i = 25; i < 38; i++) {
         assert(actual[i] == 0xff);
     }
-    const uint8_t unknown[] = {0, 0x80, 0, 0x80, 0x80, 0x80};
+    const uint8_t unknown[] = {0, 0x80, 0, 0x80, 0x80, 0x80, 0x80};
     assert(memcmp(actual + 38, unknown, sizeof(unknown)) == 0);
     return 0;
 }

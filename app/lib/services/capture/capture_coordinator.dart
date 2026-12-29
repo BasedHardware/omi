@@ -741,6 +741,12 @@ class ReconnectGraceElapsed extends CaptureEvent {
   const ReconnectGraceElapsed();
 }
 
+/// Resume the same BLE subscription after its live conversation window elapsed.
+class ParkedRecordingExpired extends CaptureEvent {
+  const ParkedRecordingExpired(this.recordingId);
+  final String recordingId;
+}
+
 class CaptureIdentityChanged extends CaptureEvent {
   const CaptureIdentityChanged({this.accountDeleted = false});
   final bool accountDeleted;
@@ -973,6 +979,11 @@ class RunStage extends CaptureEffect {
 
 sealed class CaptureStage {
   const CaptureStage();
+}
+
+class BindUnparkedRecordingStage extends CaptureStage {
+  const BindUnparkedRecordingStage(this.previousId);
+  final String previousId;
 }
 
 class ReconnectObservationStage extends CaptureStage {
@@ -2001,6 +2012,17 @@ CaptureTransition _transitionCapture(CaptureCoordinatorState state, CaptureEvent
       DeviceStopRequested() => _reduceDeviceStop(state, event),
       DeviceUpdated() => _reduceDeviceUpdated(state, event, env),
       ReconnectGraceElapsed() => CaptureTransition(state, const []),
+      ParkedRecordingExpired() => state.phase == CapturePhase.pendantLive &&
+              state.active?.recordingId == event.recordingId &&
+              state.active?.accountId == env.accountId
+          ? CaptureTransition(state, [
+              MintRecording(
+                  sessionKey: state.active!.sessionKey,
+                  telemetrySource: 'pendant_live',
+                  requestOrigin: 'automatic_roll'),
+              RunStage(BindUnparkedRecordingStage(event.recordingId)),
+            ])
+          : CaptureTransition(state, const []),
       CaptureIdentityChanged() => CaptureTransition(state, const []),
       PhoneBatchStartRequested() => _reducePhoneBatchStart(state, event),
       UplinkSilenceElapsed() => _reduceUplinkSilence(state, event, env),

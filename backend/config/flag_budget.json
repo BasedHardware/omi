@@ -1137,6 +1137,11 @@
       "review_by": "2027-01-15",
       "reason": "SCA-9435 ship-on kill switch for the read-only count of audio the server holds from uploads refused for a changed device id"
     },
+    "RECORD_WAL_PARK_AFTER_SEAL_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15",
+      "reason": "SCA-11600 rollback for stale locked-park session detachment at sync admission"
+    },
     "RECORD_WAL_HANDOFF_ENABLED": {
       "owner": "quality WAL custody",
       "review_by": "2026-12-15"

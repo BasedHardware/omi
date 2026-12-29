@@ -200,7 +200,7 @@ func formatDate(value any, assumeUTC, normalize bool) (string, bool) {
 	return stamp.Format(layout), true
 }
 
-func projectChange(row map[string]any) (review.Change, error) {
+func projectChange(row map[string]any, withDiff bool) (review.Change, error) {
 	raw := asObject(row["change"])
 	created, dateOK := wireDate(raw["created_at"], false)
 	_, idOK := raw["change_id"].(string)
@@ -228,8 +228,10 @@ func projectChange(row map[string]any) (review.Change, error) {
 	if err := json.Unmarshal(buf, &change); err != nil || !validChange(change, normalized) {
 		return review.Change{}, review.MalformedProjection()
 	}
-	if diff := extractChangeDiff(row, raw); diff != nil {
-		change.Diff = diff
+	if withDiff {
+		if diff := extractChangeDiff(row, raw); diff != nil {
+			change.Diff = diff
+		}
 	}
 	return change, nil
 }

@@ -34,7 +34,7 @@ from database import conversation_tombstones, conversations_v3_backfill_runs, me
 from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
-from database.kept_originals import merged_by_hand as _merged_by_hand
+from database.kept_originals import merged_by_hand as _merged_by_hand, record_destination
 from database.vector_db import delete_action_item_vectors_batch, delete_vector
 from models.audio_file import AudioFile
 from models.conversation import Conversation
@@ -1339,6 +1339,7 @@ def delete_conversation_with_sync_sources(
         erase_claimed_source(uid, source_id, voice_samples_too, merged_into, scope=scope, source_of=conversation_id)
     if voice_samples_too:
         delete_voice_samples_taught_from(uid, [conversation_id, *claimed_sources], **_merged_by_hand(row))
+    record_destination(uid, conversation_id, row, merged_into, released_audio_purge_paused)
     _delete_document(uid, conversation_id, merged_into, merge_claim)
     record_survivor_deleted(uid, conversation_id, row)
 
@@ -1474,7 +1475,6 @@ def _delete_conversation_and_related_data(
         logger.error(f"Error deleting photos for {conversation_id}: {e}")
 
     try:
-        # Delete audio chunks from GCS
         if merged_into:
             delete_conversation_audio_files(
                 uid, conversation_id, merged_into=merged_into, keep_shared_originals=released_audio_purge_paused()

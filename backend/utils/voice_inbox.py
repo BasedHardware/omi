@@ -155,9 +155,11 @@ class _CheckCancelled(asyncio.CancelledError):
         self.last_error = last_error
 
 
-async def _check_voice_delivery(uid: str, last_error: Exception | None = None) -> None:
+async def _check_voice_delivery(
+    uid: str, last_error: Exception | None = None, *, event_type: str = 'voice_prompt'
+) -> None:
     try:
-        await check_delivery(uid)
+        await check_delivery(uid, event_type=event_type)
     except asyncio.CancelledError as exc:
         raise _CheckCancelled(last_error) from exc
     except DeliveryCheckUnavailable as exc:
@@ -167,18 +169,23 @@ async def _check_voice_delivery(uid: str, last_error: Exception | None = None) -
 
 
 async def post_checked(
-    url: str, body: bytes, headers: Dict[str, str], timeout_seconds: float, *, uid: str | None = None
+    url: str,
+    body: bytes,
+    headers: Dict[str, str],
+    timeout_seconds: float,
+    *,
+    uid: str,
+    event_type: str = 'voice_prompt',
 ) -> httpx.Response:
     """POST to a public address. It is resolved and checked again here, then connected to as checked."""
     loop = asyncio.get_running_loop()
 
     async def before_attempt(last_error: Exception | None):
-        if uid is not None:
-            # Pause the shared receiver deadline only for this independently bounded check.
-            remaining = cast(float, deadline.when()) - loop.time()
-            deadline.reschedule(None)
-            await _check_voice_delivery(uid, last_error)
-            deadline.reschedule(loop.time() + remaining)
+        # Pause the shared receiver deadline only for this independently bounded check.
+        remaining = cast(float, deadline.when()) - loop.time()
+        deadline.reschedule(None)
+        await _check_voice_delivery(uid, last_error, event_type=event_type)
+        deadline.reschedule(loop.time() + remaining)
 
     async with get_webhook_semaphore():
         async with asyncio.timeout(timeout_seconds) as deadline:

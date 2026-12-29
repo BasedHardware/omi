@@ -396,6 +396,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Geolocation? _sessionGeolocation;
   int? _sessionGeolocationSetAt;
   String? _activeRecordingSessionId;
+  bool _parkedWithoutSession = false;
   String? _conversationStampRecordingId;
   // Weak identity reservations keep an unresolved close from being claimed
   // by the next conversation without retaining removed WALs indefinitely.
@@ -433,7 +434,18 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     return recovered ? WalJournalRecovery.recovered : WalJournalRecovery.fresh;
   }
 
+  /// A park boundary leaves BLE subscribed. Detach the existing frames under
+  /// their original identity before the next packet can join the buffer.
+  void changeParkRecordingSession(String? recordingSessionId) {
+    final detached = recordingSessionId == null;
+    if (_activeRecordingSessionId == recordingSessionId && _parkedWithoutSession == detached) return;
+    _sealCurrentSession(_sessionGeneration, retainUnconfirmed: true, notifyListeners: false);
+    setActiveRecordingSessionId(recordingSessionId);
+    _parkedWithoutSession = detached;
+  }
+
   void setActiveRecordingSessionId(String? recordingSessionId) {
+    _parkedWithoutSession = false;
     final trimmed = recordingSessionId?.trim();
     final next = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
     if (next == _activeRecordingSessionId) return;
@@ -650,6 +662,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _pendingPhoneOnly = false;
     _frameSynced = [];
     _activeRecordingSessionId = null;
+    _parkedWithoutSession = false;
     _recordingOwner = null;
     _conversationStampRecordingId = null;
     _conversationWalReservations = _ConversationWalReservations();
@@ -1743,6 +1756,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           (w) =>
               w.storage == WalStorage.mem &&
               w.onDeviceOnly == _pendingPhoneOnly &&
+              w.parkedWithoutSession == _parkedWithoutSession &&
               _conversationWalReservations[w] == null &&
               w.timerStart == timerStart &&
               w.device == (_deviceId ?? "omi") &&
@@ -1769,6 +1783,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             sourceClockEpoch: evidence.epoch,
             geolocation: _copyGeolocation(_sessionGeolocation),
             recordingSessionId: _activeRecordingSessionId,
+            parkedWithoutSession: _parkedWithoutSession,
             liveRingId: live.ringId,
             liveOrdinalStart: live.start,
             liveOrdinalEnd: live.end,
@@ -1894,6 +1909,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           (w) =>
               w.storage == WalStorage.mem &&
               w.onDeviceOnly == phoneOnly &&
+              w.parkedWithoutSession == _parkedWithoutSession &&
               _conversationWalReservations[w] == null &&
               w.timerStart == timerStart &&
               w.device == (_deviceId ?? "omi") &&
@@ -1925,6 +1941,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           sourceClockEpoch: run.claimable ? first.sourceClockEpoch : null,
           geolocation: _copyGeolocation(_sessionGeolocation),
           recordingSessionId: _activeRecordingSessionId,
+          parkedWithoutSession: _parkedWithoutSession,
           liveRingId: live.ringId,
           liveOrdinalStart: live.start,
           liveOrdinalEnd: live.end,
@@ -2098,6 +2115,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         sourceClockEpoch: evidence.epoch,
         geolocation: _copyGeolocation(_sessionGeolocation),
         recordingSessionId: _activeRecordingSessionId,
+        parkedWithoutSession: _parkedWithoutSession,
         liveRingId: live.ringId,
         liveOrdinalStart: live.start,
         liveOrdinalEnd: live.end,
@@ -3833,6 +3851,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           sourceClockEpoch: evidence.epoch,
           geolocation: _copyGeolocation(_sessionGeolocation),
           recordingSessionId: _activeRecordingSessionId,
+          parkedWithoutSession: _parkedWithoutSession,
         );
         // Transport-only sync (socket send) must NOT start the retention
         // clock: syncedAt stays 0 so the sweep never treats an
