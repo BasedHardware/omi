@@ -12,6 +12,7 @@ from tests.integration.test_conversations_v3_fewer_requests_firestore import (
     answer,
     pair as pair,
     recording,
+    segment,
     whole_prompt,
 )
 from utils.conversations import lifecycle, recording_intervals
@@ -299,3 +300,90 @@ async def test_live_pass_skips_range_queries(pair, monkeypatch, batch):
     arm.coll.document('live').set(row)
     assert (await arm.run(monkeypatch))['result'] == 'committed'
     read.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['pending', 'append', 'gap', 'gap_append', 'missing_part', 'timeout'])
+async def test_open_multipart_claim(pair, monkeypatch, case):
+    from database import transcript_multipart as parts, transcript_pointer
+
+    arm = pair.new
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'key')
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', 'all')
+    start = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=328)
+    a: dict = recording('a', start + timedelta(seconds=95), 12, v3_pending=False)
+    b: dict = recording('b', start, 36, sync_live_target=False, sync_content_revision=1)
+    lines = b['transcript_segments']
+    for i, line in enumerate(lines):
+        line['speaker_id_scope'] = 'sync:device'
+        if 12 <= i < 24:
+            line['text'] = a['transcript_segments'][i - 12]['text']
+        else:
+            line['text'] = f'This orchard has {i} green apple trees growing next to our house by the river bank'
+
+    def cut():
+        a['deleted_spans'] = [{'conversation_id': 'prior', 'start': a['started_at'], 'end': a['finished_at']}]
+        arm.coll.document('a').set(a)
+        arm.user.collection('deleted_conversations').document('prior').set({'erases_voice_samples': True})
+
+    gap = case.startswith('gap')
+    if gap:
+        cut()
+    source = arm.coll.document('b')
+    source.set(b)
+    # Use small parts to exercise real publication, loading and verification on a short recording.
+    monkeypatch.setattr(parts, '_SEGMENTS_PER_PART', 12)
+    with monkeypatch.context() as first:
+        first.setattr(parts, 'INLINE_TARGET', 1)
+        assert (await arm.run(first))['result'] == 'committed'
+    card = arm.coll.document(arm.conversation_of('b'))
+    before = card.get()
+    assert before.get('status') == 'in_progress'
+    manifest = parts.Manifest.parse(before.get('transcript_segments'))
+    expected = lines[:12] + lines[24:] if gap else list(lines)
+    prior = store.decode_row(arm.user.id, before)
+    assert prior and [s['id'] for s in prior['transcript_segments']] == [s['id'] for s in expected]
+    if not gap:
+        cut()
+    if case.endswith('append'):
+        extra = [segment('b', i) for i in range(36, 39)]
+        for line in extra:
+            line['speaker_id_scope'] = 'sync:device'
+        expected.extend(extra)
+        source.update(
+            {
+                'transcript_segments': lines + extra,
+                'finished_at': start + timedelta(seconds=312),
+                'sync_content_revision': 2,
+            }
+        )
+    claims = source.get().get('claims')
+    if case in ('missing_part', 'timeout'):
+        if case == 'missing_part':
+            card.collection(parts.COLLECTION).document(manifest.parts[0]).delete()
+        else:
+            monkeypatch.setattr(parts.Manifest, 'load_parts', Mock(side_effect=TimeoutError))
+        arm.coll.document('live').set(recording('live', start - timedelta(hours=5), 12))
+    transcript_pointer.clear_memo()
+    assert store.mark_pending(arm.user.id, 'b', firestore_client=arm.client)
+    result = await arm.run(monkeypatch)
+    assert result['result'] == 'committed'
+    if case in ('missing_part', 'timeout'):
+        lease = arm.user.collection('conversation_v3_leases').document('builder').get().to_dict()
+        assert not lease.get('v3_backoff_until') and lease['open_id'] == card.id
+        assert set(lease[recording_intervals.RETRIES]) == {'b'}
+        assert (
+            timedelta(minutes=4)
+            < lease[recording_intervals.RETRIES]['b'] - datetime.now(timezone.utc)
+            <= timedelta(minutes=5)
+        )
+        assert source.get().get('v3_pending') and source.get().get('claims') == claims
+        assert card.get().update_time == before.update_time
+        assert complete(arm, 'live')['v3_recording_ids'] == ['live']
+        return
+    after = store.decode_row(arm.user.id, card.get())
+    assert after and [(s['id'], s['text']) for s in after['transcript_segments']] == [
+        (s['id'], s['text']) for s in expected
+    ]
+    assert 'of a about the plan' not in str(result['prompts'])

@@ -335,6 +335,39 @@ def _published(row, existing):
             yield claim, {s['id'] for s in segments if s.get('id')}, {line_key(s) for s in segments if not s.get('id')}
 
 
+def _preserve_published(uid, row, existing, omitted):
+    from database import conversations_v3
+    from database.transcript_pointer import TranscriptPointerError
+
+    # Only the stored transcript proves membership. The incoming lines cannot fill gaps in a claim.
+    claimed = {
+        c['conversation_id']
+        for c in row['claims']
+        if not existing.get(c['conversation_id'], {}).get('deleted')
+        and any(_claimed(c, a, b) for a, b in omitted.values())
+    }
+    if not claimed:
+        return True
+    try:
+        conversations_v3.hydrate_multipart_candidates(uid, existing, (), claimed=claimed)
+    except (
+        Conflict,
+        TranscriptPointerError,
+        GoogleAPICallError,
+        RetryError,
+        OSError,
+        ListReadBudgetExhausted,
+        ValueError,
+        TypeError,
+    ):
+        return False
+    for claim, ids, keys in _published(row, existing):
+        for key, (a, b) in list(omitted.items()):
+            if _claimed(claim, a, b) and (key[0] in ids or key in keys):
+                del omitted[key]
+    return True
+
+
 def selection(row, sources, *, card=None, existing=None, new_card=False):
     target = row if card is None else card
     ranges = own_windows(row, target.get('id')) if card is not None else cut_windows(row)
@@ -343,7 +376,6 @@ def selection(row, sources, *, card=None, existing=None, new_card=False):
         return ranges, {}
     created = target.get('_v3_created') if existing is not None else getattr(target, 'created', None)
     now = datetime.now(timezone.utc)
-    published = list(_published(row, existing)) if new_card else []
     omitted = {}
     for cid, lines in matching_lines(row, sources, builder=new_card or existing is not None).items():
         if new_card and cid not in sources.records and len(sources.records) >= 64:
@@ -365,8 +397,6 @@ def selection(row, sources, *, card=None, existing=None, new_card=False):
                 # Shared by every projection in the export page, including project_card.
                 sources.incomplete = True
             DECISIONS.labels(decision).inc()
-            if any(_claimed(c, a, b) and (key[0] in ids or key in keys) for c, ids, keys in published):
-                continue
             if decision in ('later', 'unavailable'):
                 omitted[key] = a, b
     return ranges, omitted
@@ -433,7 +463,9 @@ def builder_evidence(uid, eligible, existing, recordings, *, derive, page=None):
         if local:
             local.incomplete = False
         _, omitted = selection(row, local, existing=existing, new_card=True)
-        if local and local.incomplete:
+        if (local and local.incomplete) or (
+            omitted and row.get('claims') and not _preserve_published(uid, row, existing, omitted)
+        ):
             held.add(row['id'])
             continue
         row['_v3_evidence'] = probe

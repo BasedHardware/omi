@@ -275,28 +275,26 @@ def _decode_builder_candidate(uid, snapshot, *, defer_multipart, raw=None):
     return decode_row(uid, snapshot)
 
 
-def hydrate_multipart_candidates(uid, existing, groups):
-    """Resolve deferred rows only when the planner can match or retain their speech."""
+def hydrate_multipart_candidates(uid, existing, groups, *, claimed=()):
+    """Resolve deferred rows for overlapping groups or claims that need exact line membership."""
     intervals = [
         (group['lines'][0]['start'], max(line['end'] for line in group['lines'])) for group in groups if group['lines']
     ]
-    if not intervals:
-        return
     for cid, row in existing.items():
         deferred = row.get(_DEFERRED_PARTS)
-        if deferred is None:
+        if deferred is None or (not intervals and cid not in claimed):
             continue
         start, end = row.get('started_at'), row.get('finished_at')
         cut = row.get('v3_manual_cut_at')
         if end and row.get('manual_end') and isinstance(cut, datetime):
             # A locked End can own held audio after the row's stored speech.
             end = max(end, cut)
-        if not start or not end or any(start <= right and left <= end for left, right in intervals):
+        if cid in claimed or not start or not end or any(start <= right and left <= end for left, right in intervals):
             snapshot, deadline = deferred
             if deadline is None:
                 raise Conflict('multipart_parent_read_deadline_missing')
             with transcript_multipart.use_read_deadline(deadline):
-                replay = _replay_multipart_candidate(uid, row, groups) if start and end else None
+                replay = _replay_multipart_candidate(uid, row, groups) if groups and start and end else None
                 full = decode_row(uid, snapshot, replay=replay)
                 deadline.remaining()
             if full is None:
