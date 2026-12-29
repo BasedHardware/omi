@@ -562,7 +562,7 @@ def test_created_webhook_is_sent_during_processing_without_an_observer(monkeypat
 
 def test_agents_hear_about_a_new_conversation_once_its_record_is_permanent(monkeypatch):
     announce = MagicMock()
-    monkeypatch.setitem(sys.modules, "utils.voice_inbox", MagicMock(announce_conversation_ready=announce))
+    monkeypatch.setattr(process_conversation, "announce_conversation_ready", announce)
     held: list = []
     result, _ = _run_merge_created_webhook_flow(monkeypatch, when_permanent=held.append)
     announce.assert_not_called()

@@ -37,7 +37,6 @@ from utils.http_client import UnsafeWebhookURLError
 from utils.other import endpoints as auth_endpoints
 from utils.scopes import has_scope
 from utils.voice_inbox import (
-    CONVERSATIONS_READ_SCOPE,
     LeadAgent,
     assert_webhook_url_allowed,
     delivery_error,
@@ -55,6 +54,7 @@ from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable
 router = APIRouter()
 
 CHAT_READ_SCOPE = 'chat.read'
+CONVERSATIONS_READ_SCOPE = 'conversations.read'
 # Scans look this far behind an idle cursor, to cover clock skew and slow writes.
 CURSOR_OVERLAP = timedelta(seconds=60)
 
@@ -596,7 +596,8 @@ async def _ready_conversations(auth: VoiceInboxOwner, after: str) -> Optional[Li
         return None
     try:
         _cursor_seen, ids = await wait_for_voice_inbox(auth.uid, auth.key_id, after, 0)
-    except WaitUnavailable:
+    except WaitUnavailable as exc:
+        exc.log_refusal('voice-inbox')
         return None
     return _split_wakes(ids)[1] or None
 

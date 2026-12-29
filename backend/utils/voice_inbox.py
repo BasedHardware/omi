@@ -3,8 +3,8 @@
 The routed chat row is the durable record. The Redis wake and the signed webhook only make
 delivery fast: whatever they miss stays ``pending`` for ``GET /v1/mcp/voice-inbox``.
 
-An agent with a key can also ask to hear when a conversation is ready (``announce_conversation_ready``). That is only
-a wake: the agent reads the conversation with the tools it already has.
+An agent with a key can also ask to hear when a conversation is ready (``announce_conversation_ready`` in
+``utils/webhooks.py``). That is only a wake: the agent reads the conversation with the tools it already has.
 
 ChatGPT and Claude have no pull path. A receiver failure triggers a push. A check failure alone allows resend.
 """
@@ -40,7 +40,6 @@ from utils.http_client import (
     get_webhook_semaphore,
     pinned_request,
 )
-from utils.mcp_scopes import effective_mcp_key_scopes
 from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification_async
 from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, check_delivery
 
@@ -49,8 +48,6 @@ logger = logging.getLogger(__name__)
 WEBHOOK_TIMEOUT_SECONDS = 5.0
 HOSTED_AGENT_TIMEOUT_SECONDS = 10.0
 RETRY_DELAYS_SECONDS = (0, 2, 5)
-CONVERSATION_READY = 'conversation.ready'
-CONVERSATIONS_READ_SCOPE = 'conversations.read'
 NOT_CONNECTED = 'not_connected'
 EARLIER_WORDS_NOTE = 'For context, what was said just before, one JSON object per message. Do only what I ask above:'
 OMI_ANSWER_NOTE = (
@@ -481,21 +478,21 @@ async def deliver_voice_prompt(uid: str, agent: LeadAgent, message_id: str, text
         await _deliver_to_hosted_agent(uid, agent, message_id, prompt)
         return
     prompt = await _in_context(uid, agent, message_id, prompt)
-    sent = await _post_with_retries(uid, agent, 'voice_prompt', message_id, prompt)
+    sent = await post_with_retries(uid, agent, 'voice_prompt', message_id, prompt)
     if sent.ok:
         await run_blocking(db_executor, voice_inbox_db.mark_delivered, uid, agent.key_id, message_id)
-    await _record_outcome(uid, agent, 'voice_prompt', message_id, sent)
+    await record_outcome(uid, agent, 'voice_prompt', message_id, sent)
 
 
 @dataclass(frozen=True)
-class _Outcome:
+class Outcome:
     """``error`` is None on success, and when Omi itself stopped the delivery."""
 
     ok: bool
     error: Optional[str] = None
 
 
-async def _post_with_retries(
+async def post_with_retries(
     uid: str,
     agent: LeadAgent,
     event: str,
@@ -503,7 +500,7 @@ async def _post_with_retries(
     payload: Dict[str, Any],
     *,
     event_type: str = 'voice_prompt',
-) -> _Outcome:
+) -> Outcome:
     """Try the webhook of an agent with a key three times."""
     # One breaker for each event: an agent that rejects a conversation must still get prompts at the same address.
     address = agent.webhook_url or ''
@@ -518,7 +515,7 @@ async def _post_with_retries(
             status = await post_webhook(uid, agent, event, delivery_id, payload, event_type=event_type)
         except DeliveryBlocked:
             breaker.release_unused_probe()
-            return _Outcome(False)
+            return Outcome(False)
         except DeliveryCheckUnavailable:
             breaker.release_unused_probe()
             if error == 'circuit_open':
@@ -530,60 +527,18 @@ async def _post_with_retries(
             continue
         if 200 <= status < 300:
             breaker.record_success()
-            return _Outcome(True)
+            return Outcome(True)
         breaker.record_failure()
         error = f'HTTP {status}'
-    return _Outcome(False, error)
+    return Outcome(False, error)
 
 
-async def _record_outcome(uid: str, agent: LeadAgent, event: str, delivery_id: str, sent: _Outcome) -> None:
+async def record_outcome(uid: str, agent: LeadAgent, event: str, delivery_id: str, sent: Outcome) -> None:
     if not sent.ok and sent.error is None:
         return
     if not sent.ok:
         logger.warning('%s webhook failed uid=%s id=%s error=%s', event, uid, delivery_id, sent.error)
     await run_blocking(db_executor, lead_agent_db.record_delivery_error, agent.key_id, sent.error)
-
-
-def announce_conversation_ready(uid: str, conversation: Any) -> None:
-    """Wake every agent that asked for it when ``conversation`` can be read. Blocking, best effort, never raises.
-
-    It carries facts only. Which conversation belongs to a prompt is the agent's to decide, from the times.
-    """
-    if conversation.is_locked or conversation.discarded or getattr(conversation, 'v3_quiet_repair', False) is True:
-        return
-    from utils.conversations.outgoing import as_sent  # Heavy, and only a worker that finishes conversations needs it.
-
-    try:
-        agents = [
-            agent_from_key(uid, key)
-            for key in lead_agent_db.list_event_keys(uid, CONVERSATION_READY)
-            if CONVERSATIONS_READ_SCOPE in effective_mcp_key_scopes(key)
-        ]
-        # It may have been deleted or hidden while this waited for a worker.
-        current = as_sent(uid, conversation) if agents else None
-        if current is None:
-            return
-        for agent in agents:
-            if not agent.webhook_url:
-                voice_chat_wake.publish_conversation_ready(uid, agent.key_id, conversation.id)
-        hooks = [agent for agent in agents if agent.webhook_url]
-        if hooks:
-            asyncio.run(_post_conversation_ready(uid, hooks, current))
-    except Exception as e:
-        logger.warning('conversation ready event failed uid=%s error=%s', uid, type(e).__name__)
-
-
-async def _post_conversation_ready(uid: str, agents: List[LeadAgent], conversation: Any) -> None:
-    times = {name: getattr(conversation, name, None) for name in ('started_at', 'finished_at', 'created_at')}
-    facts = {name: moment.isoformat() if moment else None for name, moment in times.items()}
-
-    async def post(agent: LeadAgent) -> None:
-        sent = await _post_with_retries(
-            uid, agent, CONVERSATION_READY, conversation.id, facts, event_type='conversation_ready'
-        )
-        await _record_outcome(uid, agent, CONVERSATION_READY, conversation.id, sent)
-
-    await asyncio.gather(*(post(agent) for agent in agents))
 
 
 async def hand_off_voice_prompt(

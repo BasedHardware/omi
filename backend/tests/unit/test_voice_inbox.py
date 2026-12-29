@@ -31,8 +31,7 @@ from database import voice_chat_wake
 from routers import api_key_management, voice_inbox as routes
 from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from tests.unit.fixtures.generic_firestore_fake import FakeDocumentReference, FakeFirestore, FakeQuery
-from utils import http_client, voice_inbox, webhook_delivery
-from utils.conversations import outgoing
+from utils import http_client, voice_inbox, webhook_delivery, webhooks
 from utils.enrichment import admission
 from utils.other import endpoints as auth_endpoints
 from utils.voice_inbox_guide import HOOK_SCRIPT, LONG_POLL_LISTENER, VOICE_INBOX_GUIDE
@@ -372,6 +371,10 @@ def test_example_listener_passes_the_self_test_to_its_handler(monkeypatch):
     with pytest.raises(Stop):
         exec(compile(LONG_POLL_LISTENER, 'omi_listener.py', 'exec'), {})
     assert 'test_123' in commands[0][-1]
+    wake = json.dumps({'cursor': '2-0', 'message_ids': [], 'conversation_ids': ['conv-1']}).encode()
+    with pytest.raises(Stop):
+        exec(compile(LONG_POLL_LISTENER, 'omi_listener.py', 'exec'), {})
+    assert 'conv-1' in commands[1][-1]
 
 
 def test_example_hook_wakes_the_agent_only_for_new_words(tmp_path):
@@ -379,7 +382,11 @@ def test_example_hook_wakes_the_agent_only_for_new_words(tmp_path):
     calls = []
 
     class Omi(BaseHTTPRequestHandler):
-        waits = [{'cursor': '5-0', 'message_ids': ['m1', 'test_9']}, {'cursor': '5-0', 'message_ids': []}]
+        waits = [
+            {'cursor': '5-0', 'message_ids': ['m1', 'test_9']},
+            {'cursor': '5-0', 'message_ids': []},
+            {'cursor': '6-0', 'message_ids': [], 'conversation_ids': ['conv-1']},
+        ]
 
         def answer(self):
             calls.append((self.command, self.path.removeprefix('/v1/mcp/voice-inbox'), self.headers['Authorization']))
@@ -424,6 +431,7 @@ def test_example_hook_wakes_the_agent_only_for_new_words(tmp_path):
             ]
         }
         assert run() == 'silent omi button: nothing new'
+        assert run() == 'wake Omi button {"said": [{"conversation_id": "conv-1"}]}'
     finally:
         server.shutdown()
         server.server_close()
@@ -433,6 +441,7 @@ def test_example_hook_wakes_the_agent_only_for_new_words(tmp_path):
         ('GET', '?status=pending&limit=20'),
         ('POST', '/m0/ack'),
         ('POST', '/m1/ack'),
+        ('GET', '/wait?after=5-0&wait_seconds=0'),
         ('GET', '/wait?after=5-0&wait_seconds=0'),
     ]
     assert {call[2] for call in calls} == {'Bearer omi_mcp_test'}
@@ -1301,7 +1310,7 @@ def reader(agent_key):
 def stored(monkeypatch):
     """What the last look at the stored conversation gives. By default it did not change."""
     look = MagicMock(side_effect=lambda uid, conversation: conversation)
-    monkeypatch.setattr(outgoing, 'as_sent', look)
+    monkeypatch.setattr(webhooks, 'as_sent', look)
     return look
 
 
@@ -1339,7 +1348,7 @@ def test_a_ready_conversation_sends_only_its_id_and_times(client, db, reader, we
     secret = _configure_webhook(client)['webhook_secret']
     _subscribe(client)
     _set_lead(db, OTHER_KEY, 'webhook')  # The lead did not ask, and this key did.
-    voice_inbox.announce_conversation_ready(UID, _conversation())
+    webhooks.announce_conversation_ready(UID, _conversation())
     [request] = webhook_server.requests
     _assert_signed(request, secret)
     assert request.headers['X-Omi-Event'] == READY
@@ -1357,17 +1366,17 @@ def test_a_ready_conversation_sends_only_its_id_and_times(client, db, reader, we
 def test_a_conversation_the_agent_cannot_read_is_not_announced(client, db, reader, wakes, hidden):
     _configure(client)
     _subscribe(client)
-    voice_inbox.announce_conversation_ready(UID, _conversation(**{hidden: True}))
+    webhooks.announce_conversation_ready(UID, _conversation(**{hidden: True}))
     wakes.assert_not_called()
 
 
 def test_a_conversation_deleted_before_the_send_is_not_announced(client, db, reader, stored, wakes):
-    voice_inbox.announce_conversation_ready(UID, _conversation())
+    webhooks.announce_conversation_ready(UID, _conversation())
     stored.assert_not_called()  # Nobody asked, so nothing more is read.
     _configure(client)
     _subscribe(client)
     stored.side_effect = lambda uid, conversation: None
-    voice_inbox.announce_conversation_ready(UID, _conversation())
+    webhooks.announce_conversation_ready(UID, _conversation())
     wakes.assert_not_called()
 
 
@@ -1375,7 +1384,7 @@ def test_a_key_that_lost_the_scope_is_not_told(client, db, reader, wakes):
     _configure(client)
     _subscribe(client)
     db.docs[f'mcp_api_keys/{KEY}'].update(scopes=['chat.read'], explicit_scopes=True)
-    voice_inbox.announce_conversation_ready(UID, _conversation())
+    webhooks.announce_conversation_ready(UID, _conversation())
     wakes.assert_not_called()
 
 
@@ -1383,9 +1392,9 @@ def test_a_failed_announcement_never_reaches_the_pipeline(client, db, reader, we
     _configure(client)
     _subscribe(client)
     wakes.side_effect = RedisTimeoutError('down')
-    voice_inbox.announce_conversation_ready(UID, _conversation())
+    webhooks.announce_conversation_ready(UID, _conversation())
     monkeypatch.setattr(lead_agent_db, 'list_event_keys', MagicMock(side_effect=RuntimeError('no database')))
-    voice_inbox.announce_conversation_ready(UID, _conversation())
+    webhooks.announce_conversation_ready(UID, _conversation())
 
 
 def test_an_event_that_fails_three_times_is_shown_to_the_agent(client, db, reader, webhook_server, monkeypatch):
@@ -1393,7 +1402,7 @@ def test_an_event_that_fails_three_times_is_shown_to_the_agent(client, db, reade
     _configure_webhook(client)
     _subscribe(client)
     webhook_server.statuses = [500, 500, 500]
-    voice_inbox.announce_conversation_ready(UID, _conversation())
+    webhooks.announce_conversation_ready(UID, _conversation())
     assert len(webhook_server.requests) == 3
     assert client.get('/v1/mcp/voice-inbox/config').json()['last_delivery_error'] == 'HTTP 500'
 
@@ -1404,7 +1413,7 @@ def test_an_agent_that_rejects_conversations_still_gets_prompts(client, db, read
     _subscribe(client)
     webhook_server.statuses = [404] * 6
     for _ in range(3):
-        voice_inbox.announce_conversation_ready(UID, _conversation())
+        webhooks.announce_conversation_ready(UID, _conversation())
     rejected = len(webhook_server.requests)
     assert rejected == 5  # The event's own breaker is open now.
     _add_prompt(db, 'm1')
@@ -1418,7 +1427,7 @@ def test_an_agent_that_rejects_conversations_still_gets_prompts(client, db, read
 def test_a_listener_gets_the_conversation_id_from_wait(client, db, reader, wakes, monkeypatch):
     _configure(client)
     _subscribe(client)
-    voice_inbox.announce_conversation_ready(UID, _conversation())
+    webhooks.announce_conversation_ready(UID, _conversation())
     stream, fields = wakes.call_args.args
     assert stream == voice_chat_wake._inbox_stream(UID, KEY)
     assert wakes.call_args.kwargs == {'maxlen': 64, 'approximate': False, 'nomkstream': True}
@@ -1458,8 +1467,8 @@ def test_the_guide_explains_how_to_find_the_conversation_of_a_prompt():
 
 def test_a_conversation_from_the_sync_callback_wakes_agents_too(monkeypatch):
     announce, webhook = MagicMock(), AsyncMock()
-    monkeypatch.setattr(voice_inbox, 'announce_conversation_ready', announce)
-    monkeypatch.setattr('utils.webhooks.conversation_created_webhook', webhook)
+    monkeypatch.setattr(webhooks, 'announce_conversation_ready', announce)
+    monkeypatch.setattr(webhooks, 'conversation_created_webhook', webhook)
     recovered, old = _conversation(), _conversation(processing_tier='historical')
     admission.run_created_webhook(UID, recovered)
     admission.run_created_webhook(UID, old)

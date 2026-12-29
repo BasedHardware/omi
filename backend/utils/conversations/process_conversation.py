@@ -279,7 +279,7 @@ from utils.other.request_deadline import (
     future_result_within_request_deadline,
     require_request_budget,
 )
-from utils.webhooks import conversation_created_webhook
+from utils.webhooks import announce_conversation_ready, conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.export_marker import deleted_after_wait, known_deleted, may_send_tasks
@@ -3830,8 +3830,6 @@ def _process_conversation_steps(
 
             @no_provider_call
             def _wake_agents():
-                from utils.voice_inbox import announce_conversation_ready  # Only the worker that sends it needs this.
-
                 announce_conversation_ready(uid, conversation)
 
             submit_when_permanent(_wake_agents)

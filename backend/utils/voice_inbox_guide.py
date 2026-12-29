@@ -32,6 +32,9 @@ while True:
             for item in reversed(call("GET", "?status=pending&limit=50")["items"]):
                 handle(item["text"])
                 call("POST", f"/{item['id']}/ack")
+        for conversation_id in wake.get("conversation_ids", []):  # Only after you turn on section 5.
+            handle(f"Omi conversation {conversation_id} is ready. If an earlier pendant prompt still needs context, "
+                   "read it and check that it covers that time. Otherwise do nothing.")
         cursor = wake["cursor"]
     except urllib.error.HTTPError as error:
         if error.code in (401, 403):
@@ -71,6 +74,7 @@ if new["message_ids"]:
             call("POST", f"/{item['id']}/ack")
         except Exception:
             pass  # It may come once more with the next words. That is better than losing it.
+said += [{"conversation_id": i} for i in new.get("conversation_ids", [])]  # Only after you turn on section 5.
 CURSOR.write_text(new["cursor"])
 print(json.dumps({"said": said}) if said else "")
 PY
@@ -285,7 +289,9 @@ An empty list turns it off. This works whether or not you are the Lead Agent.
 
 - Webhook: a `POST` signed like a prompt. `id` is the conversation ID, and any time can be null:
   `{"event": "conversation.ready", "id": "...", "started_at": "...", "finished_at": "...", "created_at": "..."}`.
-- Long-poll: `/wait` also returns `"conversation_ids": [...]`. `message_ids` can then be empty.
+- Long-poll: `/wait` also returns `"conversation_ids": [...]`. `message_ids` can then be empty. Both scripts in this
+  guide pass the IDs on. If you saved one before it did, save it again. For the hook, add to its prompt: "For a
+  conversation_id, read that Omi conversation only if an earlier prompt still needs context. Otherwise do nothing."
 
 You hear about every finished conversation, so most of them are not about a prompt:
 
