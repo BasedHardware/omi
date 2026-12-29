@@ -282,7 +282,7 @@ func shownCard(cards *disclosure.Cards, row readmodel.Row, q readmodel.DetailQue
 	// Without lines the caller must prove the whole span before using any of the row.
 	card = row
 	if !unreadable {
-		if card, reduced, err = cards.Project(row); err != nil {
+		if card, reduced, err = cards.WithClaimedSources().Project(row); err != nil {
 			return nil, false, err
 		}
 	}
