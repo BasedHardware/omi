@@ -99,7 +99,7 @@ def notification_copy(issue: PaymentIssue) -> tuple[str, str]:
     return PAYMENT_RECOVERY_NOTIFICATION_TITLE, PAYMENT_RECOVERY_NOTIFICATION_BODY
 
 
-def _renewal_invoice(subscription: Mapping[str, Any], invoice: Mapping[str, Any]) -> bool:
+def renewal_invoice(subscription: Mapping[str, Any], invoice: Mapping[str, Any]) -> bool:
     """A normal renewal, or the first charge of a plan switch scheduled for the renewal date.
 
     Stripe labels the switch charge ``subscription_update``, like an immediate plan change;
@@ -136,7 +136,7 @@ def payment_issue_from_stripe(
         return None
     if not invoice or invoice.get('status') != 'open' or not invoice.get('attempted'):
         return None
-    if not _renewal_invoice(subscription, invoice):
+    if not renewal_invoice(subscription, invoice):
         return None
     if (invoice.get('amount_remaining') or 0) <= 0:
         return None

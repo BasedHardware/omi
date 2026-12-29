@@ -371,7 +371,7 @@ def recovery_lane(monkeypatch):
         state.calls.append(('write', uid))
         state.current = Subscription.model_validate(payload)
 
-    def retrieve_invoice(invoice_id):
+    def retrieve_invoice(invoice_id, **options):
         state.calls.append(('invoice', invoice_id))
         if state.invoice_error:
             raise state.invoice_error
@@ -430,6 +430,21 @@ def recovery_lane(monkeypatch):
     monkeypatch.setattr(payment, 'dispatch_notification', notify)
     monkeypatch.setattr(billing_webhook, 'schedule_billing_webhook_events', no_telemetry)
     return state
+
+
+def test_monthly_authentication_yields_the_generic_decline_claim(recovery_lane, monkeypatch):
+    recovery_lane.invoice['payment_intent'] = {'status': 'requires_action'}
+    routed = []
+
+    async def recover(invoice_id, explicit, guard):
+        routed.append((invoice_id, explicit, guard))
+
+    monkeypatch.setattr(payment.payment_action_recovery, 'handle', recover)
+    tasks = BackgroundTasks()
+    asyncio.run(payment._handle_stripe_event(_recovery_event(), tasks))
+    asyncio.run(tasks())
+    assert routed == [('in-recovery', False, payment._deletion_webhook_blocks_entitlement)]
+    assert not recovery_lane.claims and not recovery_lane.notifications
 
 
 def test_payment_recovery_push_defaults_on_and_is_scheduled_after_persistence(recovery_lane):
