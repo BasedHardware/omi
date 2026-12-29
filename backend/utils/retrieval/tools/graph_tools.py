@@ -78,11 +78,13 @@ def traverse_knowledge_graph_tool(
 
     configurable = (config or _agent_config() or {}).get('configurable')
     scope = chat_scope_from_config(configurable) or {}
-    if scope.get('start_date') or scope.get('end_date'):
-        return 'Error: Graph traversal cannot be restricted to the active chat timeframe.'
-
     try:
         result = traverse_knowledge_graph(uid, entity, hops=hops)
+        # Graph facts have no source timestamps. Only an empty result is safe to format in a date scope.
+        if (scope.get('start_date') or scope.get('end_date')) and (
+            result.seed_node_ids or result.triples or result.memory_citations or result.nodes
+        ):
+            return 'Error: Graph facts cannot be restricted to the active chat timeframe.'
         if result.triples:
             # It quotes memories without naming the conversations they came from.
             register_record_ref(configurable, UNKNOWN_SOURCE, 'any')

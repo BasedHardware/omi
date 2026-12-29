@@ -209,8 +209,9 @@ async def test_private_memory_graph_and_screen_reads_use_owner_and_timeframes_st
         screens.get_screen_activity_tool.invoke({}, config={'configurable': cfg})
         screen.assert_called_once()
         cfg['chat_scope'] = {'start_date': '2026-08-01T00:00:00Z', 'end_date': '2026-08-02T00:00:00Z'}
-        graph_tools.traverse_knowledge_graph_tool.invoke({'entity': 'Launch'}, config={'configurable': cfg})
-        graph.assert_called_once()
+        graph.return_value = TraversalResult('Launch', 1, 1, False, seed_node_ids=['outside-window'])
+        result = graph_tools.traverse_knowledge_graph_tool.invoke({'entity': 'Launch'}, config={'configurable': cfg})
+        assert 'timeframe' in result and 'outside-window' not in result
         screens.get_screen_activity_tool.invoke(
             {'start_date': '2026-07-01T00:00:00Z', 'end_date': '2026-09-01T00:00:00Z'}, config={'configurable': cfg}
         )
