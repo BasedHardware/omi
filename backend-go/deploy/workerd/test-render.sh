@@ -77,7 +77,10 @@ done
 for key in MODULATE_API_KEY SONIOX_API_KEY; do
   [[ "$intake_render" == *"key: $key"* ]] || { echo "intake render missing $key" >&2; exit 1; }
 done
-[[ "$intake_render" != *'optional: true'* ]] || { echo 'intake render mounts an optional secret key' >&2; exit 1; }
+# The multipart cohort is the one optional key: without its ConfigMap the pod starts and nobody is listed.
+[[ "$(grep -c 'optional: true' <<<"$intake_render")" == 1 && "$(grep -B5 'optional: true' <<<"$intake_render")" == \
+   *'name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT'* ]] ||
+  { echo 'intake render mounts another optional key' >&2; exit 1; }
 if render "${intake[@]}" --set-string intake.edgeSecret= >/dev/null 2>&1 ||
    render "${intake[@]}" --set-string intake.privacySubject=123456 >/dev/null 2>&1 ||
    render --set-string intake.enabled=false >/dev/null 2>&1 ||
@@ -113,7 +116,7 @@ fi
 chart_default="$(helm template prod-omi-workerd "$chart" --namespace prod-omi-backend --set-string "image.digest=$digest" \
   --set-string environment=prod --set-string firestoreDatabaseId=omi-uc1 "${intake[@]}")"
 [[ "$chart_default" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "off"}'* ]] || { echo 'recovery must default off' >&2; exit 1; }
-[[ "$intake_render" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "count"}'* ]] || { echo 'prod recovery must only count' >&2; exit 1; }
+[[ "$intake_render" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "count"}'* ]] || { echo 'prod must count older failures and enable the final try after two errors' >&2; exit 1; }
 [[ "$(render "${intake[@]}" --set intake.chunkRecovery=50)" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "50"}'* ]] || { echo 'recovery refused a limit' >&2; exit 1; }
 ! render "${intake[@]}" --set-string intake.chunkRecovery=on >/dev/null 2>&1 || { echo 'recovery accepted a value without a limit' >&2; exit 1; }
 [[ "$intake_render" != *GO_BATCH_KEEP_STAGED_AUDIO* ]] || { echo 'default intake pinned the staged audio switch' >&2; exit 1; }
@@ -126,18 +129,32 @@ fi
 [[ "$intake_render" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] || { echo 'prod must keep audio saving off' >&2; exit 1; }
 [[ "$(render "${intake[@]}" --set-string intake.saveSessionAudio=off)" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] ||
   { echo 'audio save kill switch did not render' >&2; exit 1; }
+[[ "$intake_render" != *GO_BATCH_REPEAT_CHECK_ENABLED* ]] || { echo 'default intake pinned the repeat check switch' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.repeatCheck=off)" == *'{name: GO_BATCH_REPEAT_CHECK_ENABLED, value: "off"}'* ]] ||
+  { echo 'repeat check kill switch did not render' >&2; exit 1; }
+! render "${intake[@]}" --set-string intake.repeatCheck=false >/dev/null 2>&1 || { echo 'intake accepted a repeat check value the binary would not read' >&2; exit 1; }
 
-if render "${intake[@]}" --set-string intake.saveSessionAudio=pull >/dev/null 2>&1; then
+[[ "$intake_render" == *'GO_BATCH_AUDIO_SAVER_KEY'*'name: "go-playback-saver"'* ]] || { echo 'prod must give workerd the saver key' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.audioSaverSecret= >/dev/null 2>&1; then
   echo 'pull accepted without saver key binding' >&2; exit 1
 fi
 pull=$(render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.audioSaverSecret=saver)
 [[ "$pull" == *'GO_BATCH_AUDIO_SAVER_KEY'* && "$pull" == *'GO_BATCH_SAVE_SESSION_AUDIO, value: "pull"'* ]] ||
   { echo 'pull configuration missing' >&2; exit 1; }
 
-# SCA-10726: workerd reads the multipart transcript switch and cohort the Python backend reads. Prod renders
-# neither until Release turns them on, together, after SCA-2520.
-[[ "$intake_render" != *CONVERSATIONS_V3_MULTIPART_WRITE* && "$disabled" != *CONVERSATIONS_V3_MULTIPART_WRITE* ]] ||
-  { echo 'default render pinned the multipart transcript switch' >&2; exit 1; }
+# SCA-10726: workerd reads the multipart transcript switch and cohort the Python backend reads. Prod declares the
+# switch with the cohort in its own ConfigMap (SCA-2520), so an ordinary install keeps it and names no account.
+[[ "$disabled" != *CONVERSATIONS_V3_MULTIPART_WRITE* ]] ||
+  { echo 'a render without intake has the multipart transcript switch' >&2; exit 1; }
+[[ "$intake_render" == *'{name: CONVERSATIONS_V3_MULTIPART_WRITES, value: "on"}'* &&
+   "$(grep -A5 'name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT' <<<"$intake_render" | tr -s ' \n' ' ')" == \
+   *'configMapKeyRef: name: "prod-omi-workerd-parts-list" key: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT optional: true'* ]] ||
+  { echo 'prod does not declare the multipart switch with its cohort ConfigMap' >&2; exit 1; }
+unset_parts=(--set-string intake.multipartWrites= --set-string intake.multipartWriteCohortConfigMap=)
+[[ "$(render "${intake[@]}" "${unset_parts[@]}")" != *CONVERSATIONS_V3_MULTIPART_WRITE* ]] ||
+  { echo 'an empty multipart switch still rendered' >&2; exit 1; }
+declared=("${intake[@]}")
+intake+=("${unset_parts[@]}")
 multipart="$(render "${intake[@]}" --set-string intake.multipartWrites=on --set-string intake.multipartWriteCohort=uid:fixture)"
 for fragment in '{name: CONVERSATIONS_V3_MULTIPART_WRITES, value: "on"}' \
     '{name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, value: "uid:fixture"}'; do
@@ -147,7 +164,7 @@ done
 # reaches the pod; without one neither variable renders.
 multipart_values="$(mktemp)"
 printf 'intake:\n  multipartWrites: "on"\n  multipartWriteCohort: "uid:fixture"\n' > "$multipart_values"
-multipart_release="$(render "${intake[@]}" -f "$multipart_values")"
+multipart_release="$(render "${declared[@]}" --set-string intake.multipartWriteCohortConfigMap= -f "$multipart_values")"
 rm -f "$multipart_values"
 [[ "$multipart_release" == *'{name: CONVERSATIONS_V3_MULTIPART_WRITES, value: "on"}'* &&
    "$multipart_release" == *'{name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, value: "uid:fixture"}'* ]] ||
@@ -157,12 +174,13 @@ if render "${intake[@]}" --set-string intake.multipartWrites=on >/dev/null 2>&1 
   echo 'intake accepted a multipart switch without a cohort or a value the chart does not allow' >&2; exit 1
 fi
 
-# A cohort of user IDs comes from the runtime secret. The pod starts without the key and then admits nobody.
-cohort_secret="$(render "${intake[@]}" --set-string intake.multipartWrites=on --set intake.multipartWriteCohortSecret=true)"
-[[ "$(grep -A5 'name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT' <<<"$cohort_secret" | tr -s ' \n' ' ')" == \
-   *'secretKeyRef: name: prod-omi-workerd-runtime key: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT optional: true'* ]] ||
-  { echo 'the multipart cohort did not come from the runtime secret' >&2; exit 1; }
-if render "${intake[@]}" --set intake.multipartWriteCohortSecret=true --set-string intake.multipartWriteCohort=all >/dev/null 2>&1; then
+# A cohort of user IDs comes from a ConfigMap that no install writes. The pod starts without it and then admits nobody.
+[[ "$intake_render" != *'kind: ConfigMap'* ]] || { echo 'an install would write the cohort ConfigMap' >&2; exit 1; }
+cohort_map="$(render "${intake[@]}" --set-string intake.multipartWrites=on --set-string intake.multipartWriteCohortConfigMap=prod-omi-workerd-parts-list)"
+[[ "$(grep -A5 'name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT' <<<"$cohort_map" | tr -s ' \n' ' ')" == \
+   *'configMapKeyRef: name: "prod-omi-workerd-parts-list" key: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT optional: true'* ]] ||
+  { echo 'the multipart cohort did not come from its ConfigMap' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.multipartWriteCohortConfigMap=fixture --set-string intake.multipartWriteCohort=all >/dev/null 2>&1; then
   echo 'intake accepted two multipart cohorts' >&2; exit 1
 fi
 
@@ -210,9 +228,26 @@ toggles='[{"name":"GO_BATCH_SESSION_NATIVE_RECORD","value":"on"},{"name":"GO_BAT
 claims_ok '[]' "$toggles" || { echo 'claims preflight refused adding the running-worker settings' >&2; exit 1; }
 claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the running-worker settings' >&2; exit 1; }
 claims_ok "$toggles" "${toggles/\"6\"/\"24+7\"}" || { echo 'claims preflight refused splitting the vendor slots' >&2; exit 1; }
-off_switch='[{"name":"GO_BATCH_CHUNK_RECOVERY","value":"off"},{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"},{"name":"GO_BATCH_KEEP_STAGED_AUDIO","value":"off"},{"name":"GO_BATCH_SAVE_SESSION_AUDIO","value":"off"}]'
+off_switch='[{"name":"GO_BATCH_CHUNK_RECOVERY","value":"off"},{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"},{"name":"GO_BATCH_KEEP_STAGED_AUDIO","value":"off"},{"name":"GO_BATCH_SAVE_SESSION_AUDIO","value":"off"},{"name":"GO_BATCH_REPEAT_CHECK_ENABLED","value":"off"}]'
 claims_ok '[]' "$off_switch" && claims_ok "$off_switch" '[]' ||
   { echo 'claims preflight refused the running-worker kill switches' >&2; exit 1; }
+# A release must not switch pull on or silently replace a live pull with the chart default.
+pull_switch='[{"name":"GO_BATCH_SAVE_SESSION_AUDIO","value":"pull"}]'
+# Install and explicit rollback share this check, before any Helm mutation.
+audio_guard="$(awk '/jq -e --argjson target "\$target_values"/{on=1; next} on && /dev\/null/{exit} on' "$workflow")"
+[[ "$audio_guard" == *GO_BATCH_SAVE_SESSION_AUDIO* && "$audio_guard" == *saveSessionAudio* ]]
+audio_release_ok() {
+  jq -e --argjson target "$2" "$audio_guard" <(pod "$1") >/dev/null
+}
+audio_release_ok "$off_switch" '{}'
+if audio_release_ok "$pull_switch" '{}' || audio_release_ok "$off_switch" '{"intake":{"saveSessionAudio":"pull"}}'; then
+  echo 'workerd release allowed live or stored pull' >&2
+  exit 1
+fi
+if claims_ok "$pull_switch" "$off_switch" || claims_ok "$off_switch" "$pull_switch"; then
+  echo 'claims preflight allowed a playback saver transition' >&2
+  exit 1
+fi
 # SCA-10741: the audio saver's key may be bound on a running worker, but only from its own Secret.
 saver_env='[{"name":"GO_BATCH_AUDIO_SAVER_KEY","valueFrom":{"secretKeyRef":{"name":"go-playback-saver","key":"GO_BATCH_AUDIO_SAVER_KEY"}}}]'
 claims_ok '[]' "$saver_env" && claims_ok "$saver_env" '[]' ||
@@ -223,9 +258,9 @@ claims_ok '[]' "$saver_env" && claims_ok "$saver_env" '[]' ||
 multipart_env='[{"name":"CONVERSATIONS_V3_MULTIPART_WRITES","value":"on"},{"name":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","value":"uid:fixture"}]'
 claims_ok '[]' "$multipart_env" && claims_ok "$multipart_env" '[]' ||
   { echo 'claims preflight refused the multipart transcript switch' >&2; exit 1; }
-multipart_secret="${multipart_env/'"value":"uid:fixture"'/'"valueFrom":{"secretKeyRef":{"name":"prod-omi-workerd-runtime","key":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","optional":true}}'}"
-[[ "$multipart_secret" == *secretKeyRef* ]] && claims_ok '[]' "$multipart_secret" && claims_ok "$multipart_secret" '[]' ||
-  { echo 'claims preflight refused the multipart cohort secret' >&2; exit 1; }
+multipart_map="${multipart_env/'"value":"uid:fixture"'/'"valueFrom":{"configMapKeyRef":{"name":"prod-omi-workerd-parts-list","key":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","optional":true}}'}"
+[[ "$multipart_map" == *configMapKeyRef* ]] && claims_ok '[]' "$multipart_map" && claims_ok "$multipart_map" '[]' ||
+  { echo 'claims preflight refused the multipart cohort ConfigMap' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"GO_BATCH_UNLISTED","value":"3"}]' ||
   { echo 'claims preflight admitted an unlisted env change' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"SHUTDOWN_SECONDS","value":"9"}]' ||
@@ -295,7 +330,8 @@ first="$("$identity" --digest "$digest")"
 [[ "$first" == *"\"backend_go_tree\":\"$(git -C "$chart" rev-parse HEAD:backend-go)\""* ]] ||
   { echo 'release identity does not report the backend-go tree' >&2; exit 1; }
 rendered_of() { sed -E 's/.*"rendered_sha256":"([a-f0-9]{64})".*/\1/' <<<"$1"; }
-default_render="$(render)"
+head_commit="$(git -C "$chart" rev-parse HEAD)"
+default_render="$(render --set-string "chartSourceCommit=$head_commit")"
 render_hash() { printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; }
 [[ "$(rendered_of "$first")" == "$(render_hash "$default_render")" ]] ||
   { echo 'default release identity no longer matches the prod workerd render' >&2; exit 1; }
@@ -322,7 +358,6 @@ done
 # A synthetic commit changes the default chart values and puts a copy of the original chart at
 # another path. The identity must report that tree and render the selected chart from it.
 repo_root="$(git -C "$chart" rev-parse --show-toplevel)"
-head_commit="$(git -C "$repo_root" rev-parse HEAD)"
 index="$(mktemp)"
 trap 'rm -f "$release_values" "$index"' EXIT
 GIT_INDEX_FILE="$index" git -C "$repo_root" read-tree "$head_commit"
@@ -337,14 +372,16 @@ fixture_commit="$(GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@invalid GIT_C
 fixture="$("$identity" --digest "$digest" --ref "$fixture_commit")"
 [[ "$fixture" == *"\"backend_go_tree\":\"$(git -C "$repo_root" rev-parse "$fixture_commit:backend-go")\""* ]] ||
   { echo 'release identity does not follow --ref' >&2; exit 1; }
-[[ "$(rendered_of "$fixture")" != "$(rendered_of "$first")" ]] ||
+# Hold the stamp constant so a different commit alone cannot satisfy the values check.
+original_at_fixture="$(render --set-string "chartSourceCommit=$fixture_commit")"
+[[ "$(rendered_of "$fixture")" != "$(render_hash "$original_at_fixture")" ]] ||
   { echo 'release identity renders the working copy instead of the --ref tree' >&2; exit 1; }
 alt="$("$identity" --digest "$digest" --ref "$fixture_commit" --chart "$alt_chart")"
-[[ "$(rendered_of "$alt")" == "$(rendered_of "$first")" ]] ||
+[[ "$(rendered_of "$alt")" == "$(render_hash "$original_at_fixture")" ]] ||
   { echo 'release identity ignores the selected chart from --ref' >&2; exit 1; }
 renamed="$("$identity" --digest "$digest" --ref "$fixture_commit" --chart "$alt_chart" --release prod-omi-identity-fixture)"
 renamed_render="$(helm template prod-omi-identity-fixture "$chart" --namespace prod-omi-backend \
-  -f "$chart/values-prod.yaml" --set-string "image.digest=$digest")"
+  -f "$chart/values-prod.yaml" --set-string "image.digest=$digest" --set-string "chartSourceCommit=$fixture_commit")"
 [[ "$(rendered_of "$renamed")" == "$(render_hash "$renamed_render")" ]] ||
   { echo 'release identity ignores the selected release name' >&2; exit 1; }
 # At install time the checkout must equal --ref: HEAD's worktree is not the fixture commit.

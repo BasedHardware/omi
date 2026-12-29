@@ -113,7 +113,7 @@ def test_send_notification_removes_not_found_tokens() -> None:
 
         notifications.send_notification('user-1', 'omi', 'hello')
 
-        notification_db.remove_bulk_tokens.assert_called_once_with(['dead-token'])
+        notification_db.remove_bulk_tokens.assert_called_once_with({'dead-token': 'NOT_FOUND'})
 
 
 def test_send_notification_keeps_transient_failures() -> None:

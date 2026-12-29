@@ -1,0 +1,9 @@
+{
+  "version": "0.12.602",
+  "date": "2026-12-26",
+  "changes": [
+    "Fixed signing out taking minutes while files were being scanned or the Siri index was being cleared",
+    "Recording ends with your session, and each recording stays with the account it was made in",
+    "Local caches and pending requests are scoped to the signed-in account"
+  ]
+}

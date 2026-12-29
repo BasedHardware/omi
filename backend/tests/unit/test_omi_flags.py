@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from posthog.feature_flags import _hash as posthog_hash
 
 from config.proactivity_v2 import ProactivityDenied
+from config.refused_flag_rules import REFUSED_FLAG_RULES, RefusedFlagRuleError
 from routers import omi_flags as flags_router
 from database import omi_flags as omi_flags_store
 from scripts import omi_flags as cli
@@ -122,6 +123,46 @@ def test_variant_and_payload_only_when_on():
     assert omi_flags.evaluate(on, 'u') == omi_flags.Resolved(True, 'b', '{"x": 1}')
     off = rule(variant='b', payload='{"x": 1}', active=False)
     assert omi_flags.evaluate(off, 'u') == omi_flags.Resolved(False)
+
+
+def test_uid_payload_replaces_the_payload_of_an_admitted_account_only():
+    own = {'uid_payloads': {'u': '{"n":2}', 'bad': 3}, 'payload': '{"n":1}'}
+    everyone = rule(rollout_percentage=100, **own)
+    assert omi_flags.evaluate(everyone, 'u').payload == '{"n":2}'
+    assert omi_flags.evaluate(everyone, 'other').payload == '{"n":1}'
+    assert omi_flags.evaluate(everyone, 'bad').payload == '{"n":1}'
+    assert omi_flags.evaluate(rule(rollout_percentage=0, **own), 'u') == omi_flags.Resolved(False)
+    assert omi_flags.evaluate(rule(rollout_percentage=100, deny_uids=['u'], **own), 'u') == omi_flags.Resolved(False)
+    assert omi_flags.evaluate(rule(rollout_percentage=100, uid_payloads='x', payload='{}'), 'u').payload == '{}'
+
+
+@pytest.mark.parametrize(
+    'surfaces, stored, options, expected',
+    [
+        (['mobile'], {}, ['--uid-payload', 'u', '{"n":2}'], {'u': '{"n":2}'}),
+        (['mobile'], {'u': '{"n":2}'}, ['--payload', '{"n":3}'], {'u': '{"n":2}'}),
+        (['mobile'], {'u': '{"n":2}', 'v': '{}'}, ['--no-uid-payload', 'u'], {'v': '{}'}),
+        (['mobile'], {'u': '{}'}, ['--no-uid-payload', 'u'], {}),
+        (['backend', 'mobile'], {}, ['--uid-payload', 'u', '{}'], None),
+        (['mobile'], {}, ['--uid-payload', 'u', '{'], None),
+    ],
+)
+def test_set_writes_keeps_and_drops_a_uid_payload(monkeypatch, surfaces, stored, options, expected):
+    current = {'active': True, 'rollout_percentage': 100, 'payload': '{"n":1}', 'uid_payloads': stored}
+    monkeypatch.setattr(cli, 'load_registry', lambda: {'k': {'lifecycle': 'rollout', 'surfaces': surfaces}})
+    monkeypatch.setattr(cli, '_client', lambda _args: object())
+    monkeypatch.setattr(cli.store, 'read_all', lambda _client: (1, {'k': current}))
+    written = []
+    monkeypatch.setattr(cli, '_write', lambda _client, _key, new, _reason, *, expected: written.append(new))
+    command = ['set', 'k', *options, '--reason', 'one account', '--yes']
+    if expected is None:
+        assert cli.main(command) == 2
+        assert not written
+        return
+    assert cli.main(command) == 0
+    assert written[0].get('uid_payloads', {}) == expected
+    assert ('uid_payloads' in written[0]) == bool(expected)
+    assert written[0]['rollout_percentage'] == 100
 
 
 @pytest.mark.parametrize('platform', ['ios', 'android', None, 'macos'])
@@ -1025,14 +1066,14 @@ class _Doc(SimpleNamespace):
         return self.data
 
 
-def _fake_flag_client(stored):
+def _fake_flag_client(stored, key='k'):
     """A client whose transaction reads ``stored`` for the flag doc and records writes."""
     writes = []
     refs = {}
 
     def document(name=None):
         ref = refs.setdefault(name, Mock(name=f'ref:{name}'))
-        if name == 'k':
+        if name == key:
             ref.get = lambda transaction=None: _Doc(exists=stored is not None, data=stored)
         elif name is not None:
             ref.get = lambda transaction=None: _Doc(exists=True, data={'version': 7})
@@ -1077,6 +1118,89 @@ def test_write_rule_without_expected_keeps_last_writer_wins(monkeypatch):
     client, writes = _fake_flag_client({'active': False, 'version': 6})
     assert omi_flags_store.write_rule(client, 'k', {'active': True}, actor='t', reason='r') == 8
     assert writes[0][0] == 'set'
+
+
+REFUSED_KEYS = sorted(REFUSED_FLAG_RULES)
+REFUSAL = 'a rule for this key would let phones remove recordings'
+
+
+def test_refused_keys_are_the_two_that_let_phones_remove_recordings():
+    assert REFUSED_KEYS == ['orphan_audio_reclaim_off', 'synced_audio_retention_existing_off']
+
+
+@pytest.mark.parametrize('key', REFUSED_KEYS)
+@pytest.mark.parametrize('rule', [{}, {'active': False}, {'active': True, 'rollout_percentage': 100}])
+def test_write_rule_refuses_a_rule_for_a_refused_key_before_any_store_call(key, rule):
+    client = Mock()
+    with pytest.raises(RefusedFlagRuleError, match=REFUSAL):
+        omi_flags_store.write_rule(client, key, rule, actor='t', reason='r')
+    assert client.mock_calls == []
+
+
+@pytest.mark.parametrize('key', REFUSED_KEYS)
+def test_write_rule_still_deletes_a_rule_for_a_refused_key(monkeypatch, key):
+    monkeypatch.setattr(omi_flags_store.firestore, 'transactional', lambda function: function)
+    client, writes = _fake_flag_client({'active': False, 'version': 6}, key)
+    assert omi_flags_store.write_rule(client, key, None, actor='t', reason='r') == 8
+    assert writes[0][0] == 'delete'
+
+
+@pytest.mark.parametrize('key', REFUSED_KEYS)
+@pytest.mark.parametrize(
+    'command',
+    [
+        ['set', '--rollout', '0'],
+        ['set', '--inactive', '--yes'],
+        ['set', '--active', '--rollout', '100', '--yes', '--mirror-posthog'],
+        ['set', '--rollout', '0', '--dry-run'],
+        ['experiment-start', '--yes'],
+    ],
+)
+def test_cli_refuses_to_write_a_refused_key(monkeypatch, capsys, key, command):
+    untouched = Mock(side_effect=AssertionError('refusal must come first'))
+    for target, name in ((cli, '_client'), (cli, '_posthog_request'), (cli.store, 'write_rule')):
+        monkeypatch.setattr(target, name, untouched)
+    assert cli.main([command[0], key, *command[1:], '--reason', 'r']) == 2
+    error = capsys.readouterr().err
+    assert f'error: {key}: refused' in error and REFUSAL in error
+
+
+@pytest.mark.parametrize('key', REFUSED_KEYS)
+def test_cli_deletes_and_previews_a_refused_key(monkeypatch, key):
+    rule = {'active': True, 'rollout_percentage': 0, 'version': 5}
+    write = Mock(return_value=6)
+    monkeypatch.setattr(cli, '_client', lambda args: object())
+    monkeypatch.setattr(cli.store, 'read_all', lambda client: (5, {key: rule}))
+    monkeypatch.setattr(cli.store, 'publish_redis_version', lambda version: True)
+    monkeypatch.setattr(cli.live_preflight, 'require', Mock(side_effect=SystemExit(3)))
+    monkeypatch.setattr(cli.store, 'write_rule', write)
+    assert cli.main(['preview', key]) == 0
+    write.assert_not_called()
+    assert cli.main(['delete', key, '--reason', 'r', '--yes']) == 0
+    assert write.call_args.args[1:] == (key, None)
+
+
+def test_import_leaves_out_refused_keys_by_name_and_imports_the_rest(monkeypatch, capsys):
+    zero = {'active': True, 'filters': {'groups': [{'properties': [], 'rollout_percentage': 0}]}}
+    monkeypatch.setattr(cli, 'load_registry', lambda: {key: {**ENTRY, 'key': key} for key in ('k', *REFUSED_KEYS)})
+    monkeypatch.setattr(cli, 'posthog_rows', lambda: {key: {**zero, 'key': key} for key in ('k', *REFUSED_KEYS)})
+    monkeypatch.setattr(cli, '_client', lambda args: object())
+    monkeypatch.setattr(cli.store, 'read_all', lambda client: (1, {}))
+    monkeypatch.setattr(cli.live_preflight, 'widens_exposure', lambda before, after: False)
+    write = Mock()
+    monkeypatch.setattr(cli, '_write', write)
+    for selection in ([], ['--keys', ','.join((*REFUSED_KEYS, 'k'))]):
+        write.reset_mock()
+        assert cli.main(['import-posthog', '--apply', *selection]) == 0
+        assert [call.args[1] for call in write.call_args_list] == ['k']
+        captured = capsys.readouterr()
+        for key in REFUSED_KEYS:
+            assert f'left out {key}: refused' in captured.err and f'import {key}' not in captured.out
+    write.reset_mock()
+    assert cli.main(['import-posthog', '--apply', '--keys', REFUSED_KEYS[0]]) == 2
+    captured = capsys.readouterr()
+    assert REFUSAL in captured.err and 'nothing imported' in captured.err
+    write.assert_not_called()
 
 
 @pytest.mark.parametrize('command', [['delete', 'k'], ['set', 'k', '--rollout', '5']])

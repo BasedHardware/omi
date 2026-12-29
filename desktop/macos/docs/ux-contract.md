@@ -181,6 +181,12 @@ A page body that has no rows yet is in one of three states, and each has one com
 - Empty-state actions are `OmiButtonStyle(.secondary, size: .compact)` ("Clear Search", "Clear
   Filters"), or one `.primary` when the action is how the page gets its first row ("New Memory").
 - Titles are Title Case: "No Matching Tasks", "Couldn't Load Memories".
+- A title and its button don't need a sentence that repeats them. Pass a `message` only when it adds
+  something.
+- When the page loaded and one record on it didn't, that is not a page error: use `GlassEmptyState`
+  with the page's glyph, the title and at most **Try Again** ("Couldn't Load This Goal"). Goals does
+  the same when its list fails, so its two messages look alike. A setting
+  whose value couldn't be read shows `SettingLoadFailure` where its switch would be.
 - A skeleton (Apps' shimmer grid) may replace `GlassLoadingState` where it already previews the
   layout that will land. Do not add a new one.
 - `ContentUnavailableView` is not used: it brings the system's type and grey, not the glass rungs.

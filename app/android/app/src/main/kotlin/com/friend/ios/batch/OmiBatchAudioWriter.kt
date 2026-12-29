@@ -31,7 +31,10 @@ import java.io.File
  * this class owns the notification-driven policy: config matching, mute/cut prefs,
  * per-device frame extraction, silence-gap finalize and wall-clock rotation.
  */
-class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(context, TAG, "audio_omibatch_") {
+class OmiBatchAudioWriter(
+    private val context: Context,
+    private val enqueuePark: (Context, File, JSONObject) -> Unit = OmiLockedParkUploader.Companion::enqueue,
+) : BaseBatchAudioWriter(context, TAG, "audio_omibatch_") {
     companion object {
         private const val TAG = "OmiBle.BatchWriter"
         private const val MAX_FILE_BYTES = 32L * 1024 * 1024 // ~32 MB per file
@@ -94,7 +97,7 @@ class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(c
         val args = upload ?: return super.onFinalizedLocked(file, reason)
         parkedFiles.add(file)
         if (reason != "park_exit" && reason != "write_error" && permitsPark(args)) {
-            OmiLockedParkUploader.enqueue(context, file, args)
+            enqueuePark(context, file, args)
         }
     }
 
@@ -204,7 +207,8 @@ class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(c
             val name = "audio_${marker}_${config.codec}_${config.sampleRate}_1_fs${frameSize}_${startSec}.bin$PART_SUFFIX"
             upload?.let { args ->
                 val owner = JSONObject().put("uid", args.getString("uid"))
-                    .put("recordingSessionId", args.getString("recordingSessionId"))
+                if (args.has("recordingSessionId")) owner.put("recordingSessionId", args.getString("recordingSessionId"))
+                else owner.put("postHandoff", true)
                 val meta = File(config.dir, name.removeSuffix(PART_SUFFIX) + ".park.json")
                 meta.parentFile?.mkdirs()
                 meta.outputStream().use { it.write(owner.toString().toByteArray()); it.fd.sync() }
@@ -228,7 +232,13 @@ class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(c
     }
 
     override fun onClosedLocked() {
-        if (park != null) timer.removeCallbacks(gapCheck)
+        if (park != null) {
+            timer.removeCallbacks(gapCheck)
+            // WorkManager may still hold the handoff config. Never mutate it in place.
+            upload?.takeIf { it.has("recordingSessionId") }?.let {
+                upload = JSONObject(it.toString()).apply { remove("recordingSessionId") }
+            }
+        }
         lastFrameMs = 0
     }
 

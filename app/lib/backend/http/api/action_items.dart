@@ -157,9 +157,6 @@ ApiResult<ActionItemsResponse> decodeActionItemsEnvelope(String body, {void Func
   if (rows is! List) {
     return const ApiFailure(ApiProblem(ApiProblemKind.decode));
   }
-  if (rows.isEmpty) {
-    return ApiSuccess(ActionItemsResponse(actionItems: const [], hasMore: decoded['has_more'] == true));
-  }
   final kept = <ActionItemWithMetadata>[];
   var rejected = 0;
   for (final item in rows) {
@@ -173,7 +170,7 @@ ApiResult<ActionItemsResponse> decodeActionItemsEnvelope(String body, {void Func
       rejected++;
     }
   }
-  if (kept.isEmpty) {
+  if (rows.isNotEmpty && kept.isEmpty) {
     return const ApiFailure(ApiProblem(ApiProblemKind.decode));
   }
   if (rejected > 0) {
@@ -426,6 +423,7 @@ Future<Map<String, dynamic>?> shareActionItems(List<String> taskIds) async {
   }
 }
 
+/// Null when the link has expired or never existed (404). Throws when it could not be read.
 Future<Map<String, dynamic>?> getSharedActionItems(String token) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/action-items/shared/$token',
@@ -434,14 +432,13 @@ Future<Map<String, dynamic>?> getSharedActionItems(String token) async {
     body: '',
   );
 
-  if (response == null) return null;
+  if (response?.statusCode == 404) return null;
 
-  if (response.statusCode == 200) {
+  if (response != null && response.statusCode == 200) {
     var body = utf8.decode(response.bodyBytes);
     return wire.GeneratedSharedActionItemsResponse.fromJson(jsonDecode(body) as Map<String, dynamic>).toJson();
   } else {
-    Logger.debug('getSharedActionItems error ${response.statusCode}');
-    return null;
+    throw Exception('Failed to load shared tasks: ${response?.statusCode}');
   }
 }
 

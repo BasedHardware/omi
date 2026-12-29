@@ -76,8 +76,8 @@
     {
       "rule": "isolate-closure",
       "path": "app/lib/backend/preferences.dart",
-      "count": 4,
-      "reason": "Encodes/decodes the conversation cache snapshot; captures the cache strings. Once per cache load or save, not per packet or row."
+      "count": 1,
+      "reason": "Removes one conversation from the cached rows, in a static helper that captures only the rows and the id. Once per delete."
     },
     {
       "rule": "isolate-closure",
@@ -150,6 +150,18 @@
       "path": "app/lib/services/wals/watch_live_coverage.dart",
       "count": 2,
       "reason": "Decodes/encodes the watch coverage file above 16 KiB; captures the string. Once per watch coverage update."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/utils/conversation_cache_decode.dart",
+      "count": 1,
+      "reason": "Decodes the conversation cache in a top-level function that captures only the cache strings. Once per cache load."
+    },
+    {
+      "rule": "isolate-closure",
+      "path": "app/lib/utils/conversation_cache_encode.dart",
+      "count": 1,
+      "reason": "Encodes the conversation cache in a top-level function that captures only the rows. Once per cache save."
     },
     {
       "rule": "isolate-closure",
@@ -414,12 +426,6 @@
       "path": "app/lib/pages/conversation_detail/conversation_detail_provider.dart",
       "count": 1,
       "reason": "ConversationDetailProvider.setProviders re-notifies on every AppProvider/ConversationProvider tick (Neon RC3; the foreground budget citation_repair_passes_on_unrelated_notify fails on it). Remove this entry with the fix; no new allowance may be added."
-    },
-    {
-      "rule": "sqlite3-import",
-      "path": "app/lib/services/pendant_journal/store.dart",
-      "count": 1,
-      "reason": "PendantJournalStore: no app/lib caller today (tests only). Delete it, or open it on a worker isolate, before wiring it in."
     },
     {
       "rule": "sqlite3-import",

@@ -15,6 +15,8 @@ class AssistantSettings {
   }
 
   nonisolated static let audioRecordingModeDefaultsKey = "audioRecordingMode"
+  /// The last mode that was not off. Sign-out removes it with the mode itself.
+  nonisolated static let lastEnabledAudioRecordingModeDefaultsKey = "lastEnabledAudioRecordingMode"
 
   // MARK: - UserDefaults Keys
 
@@ -72,7 +74,7 @@ class AssistantSettings {
       wakeWordUsesRealtimeKey: false,
       wakeWordPrefersCloudSTTKey: false,
     ])
-    announcedAudioRecordingMode = audioRecordingMode
+    noteAudioRecordingMode(audioRecordingMode)
     audioRecordingModeDefaultsObserver = UserDefaultsKeyObserver(key: Self.audioRecordingModeDefaultsKey) {
       Task { @MainActor in AssistantSettings.shared.announcePersistedAudioRecordingModeIfNeeded() }
     }
@@ -176,10 +178,24 @@ class AssistantSettings {
       return AudioRecordingMode(rawValue: raw ?? "") ?? defaultAudioRecordingMode
     }
     set {
-      announcedAudioRecordingMode = newValue
+      noteAudioRecordingMode(newValue)
       UserDefaults.standard.set(newValue.rawValue, forKey: Self.audioRecordingModeDefaultsKey)
       NotificationCenter.default.post(name: .audioRecordingModeDidChange, object: nil)
     }
+  }
+
+  /// What an on/off control turns on: the current mode, or the one in use before it was turned
+  /// off. Someone who never chose Always On gets Only Meetings.
+  var audioRecordingModeWhenEnabled: AudioRecordingMode {
+    guard audioRecordingMode == .off else { return audioRecordingMode }
+    let raw = UserDefaults.standard.string(forKey: Self.lastEnabledAudioRecordingModeDefaultsKey)
+    return AudioRecordingMode(rawValue: raw ?? "") ?? defaultAudioRecordingMode
+  }
+
+  private func noteAudioRecordingMode(_ mode: AudioRecordingMode) {
+    announcedAudioRecordingMode = mode
+    guard mode != .off else { return }
+    UserDefaults.standard.set(mode.rawValue, forKey: Self.lastEnabledAudioRecordingModeDefaultsKey)
   }
 
   /// Announces a mode written around the setter, such as `defaults write` from an automation, so
@@ -188,7 +204,7 @@ class AssistantSettings {
   private func announcePersistedAudioRecordingModeIfNeeded() {
     let mode = audioRecordingMode
     guard mode != announcedAudioRecordingMode else { return }
-    announcedAudioRecordingMode = mode
+    noteAudioRecordingMode(mode)
     // Reads the app's own domain only; `UserDefaults` would also return the registered default.
     let persisted = CFPreferencesCopyValue(
       Self.audioRecordingModeDefaultsKey as CFString, kCFPreferencesCurrentApplication,

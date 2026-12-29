@@ -5,6 +5,7 @@ import logging
 import os
 from collections import OrderedDict
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import TYPE_CHECKING, Any, Callable
 
 from google.api_core.exceptions import InvalidArgument
@@ -29,11 +30,18 @@ WORKERS = 2
 CLOSE_RETRY_SECONDS = (15.0, 60.0, 180.0)
 CLOSE_RETRIES = Counter(
     'omi_pusher_close_refresh_retries_total',
-    'Failed closing playback refreshes: scheduled again, recovered by a retry, or left to the durable marker '
-    '(exhausted, or skipped for a drain, full queue or permanent error)',
+    'Closing playback refresh retry outcomes and closing updates finished or dropped during drain.',
     ['outcome'],
 )
-for _outcome in ('scheduled', 'recovered', 'exhausted', 'skipped'):
+for _outcome in (
+    'scheduled',
+    'recovered',
+    'exhausted',
+    'skipped',
+    'drain_finished',
+    'drain_dropped',
+    'drain_permanent',
+):
     CLOSE_RETRIES.labels(_outcome).inc(0)
 
 
@@ -46,6 +54,7 @@ class Refresh:
     callback: Callable[[str, bool | None], None] | None
     observed_update_time: Any = None
     attempt: int = 0
+    settled: bool = False
 
 
 class PlaybackCoordinator:
@@ -57,9 +66,63 @@ class PlaybackCoordinator:
         self.retries: dict[tuple[str, str], tuple[Refresh, asyncio.TimerHandle]] = {}
         self.cache: OrderedDict[tuple[str, str], PusherAudioProjection] = OrderedDict()
         self.loop = asyncio.get_running_loop()
+        self.draining = False
+        self.finisher: asyncio.Task | None = None
+        self.finished_in_drain = 0
+        self.dropped_in_drain = 0
+        self.permanent_in_drain = 0
+
+    def _drop(self, count=1, *, permanent=False):
+        if not self.draining:
+            return
+        if permanent:
+            self.permanent_in_drain += count
+            CLOSE_RETRIES.labels('drain_permanent').inc(count)
+        else:
+            self.dropped_in_drain += count
+            CLOSE_RETRIES.labels('drain_dropped').inc(count)
+
+    def begin_drain(self):
+        # preStop still has live sockets. Keep accepting their final batches and
+        # running close retries until lifespan takes over from the socket drain.
+        self.draining = True
+
+    def finish_on_shutdown(self):
+        # The shared shutdown waiter snapshots tasks once. Track the queue, not
+        # just the two workers alive now, within its existing four-second window.
+        for _, timer in self.retries.values():
+            timer.cancel()
+        self.finisher = start_background_task(self._finish(), name='pusher:finish_playback', finish_on_shutdown=True)
+
+    async def _finish(self):
+        try:
+            while self.tasks or self.retries:
+                # Promote timers only as space opens in the bounded queue.
+                while self.retries and len(self.active) + len(self.pending) < MAX_CONVERSATIONS:
+                    self._retry(next(iter(self.retries)))
+                await asyncio.wait(self.tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            self._drop(
+                len(self.retries)
+                + sum(job.closing and not job.settled for job in (*self.active.values(), *self.pending.values()))
+            )
+            # The last scrape can precede shutdown.
+            logger.warning(
+                'event=playback_drain finished=%d dropped=%d permanent=%d',
+                self.finished_in_drain,
+                self.dropped_in_drain,
+                self.permanent_in_drain,
+            )
+            self.pending.clear()
+            self.retries.clear()
 
     def submit(self, uid, cid, paths, closing, callback, *, observed_update_time=None):
         key = uid, cid
+        if self.finisher is not None and (not closing or self.finisher.done() or self.finisher.cancelling()):
+            if closing:
+                self._drop()
+                logger.warning('event=playback_drain_late_close')
+            return None  # distinguish shutdown from a full queue
         prior = self.pending.get(key)
         paths = tuple(dict.fromkeys([*(prior.paths if prior else ()), *(paths or ())]))
         keys = set(self.active) | set(self.pending) | {key}
@@ -69,6 +132,8 @@ class PlaybackCoordinator:
             + len(paths)
         )
         if len(keys) > MAX_CONVERSATIONS or weight > MAX_PATHS:
+            if closing:
+                self._drop()
             return False
         # This newer refresh covers a waiting retry, and stays a closing one.
         waiting = self.retries.pop(key, None)
@@ -80,44 +145,67 @@ class PlaybackCoordinator:
         return True
 
     def _start(self):
+        # Never spawn a successor outside the shutdown cancellation snapshot.
+        if self.finisher is not None and (self.finisher.cancelling() or self.finisher.done()):
+            return
         while len(self.tasks) < WORKERS and set(self.pending) - self.active.keys():
             # Reserve the key synchronously, before another submit can start work.
             key = next(key for key in self.pending if key not in self.active)
+            if self.draining:
+                key = next((k for k, job in self.pending.items() if job.closing and k not in self.active), key)
             self.active[key] = self.pending.pop(key)
             task = start_background_task(self._work(key), name='pusher:playback_metadata')
             self.tasks.add(task)
-            task.add_done_callback(self._done)
+            task.add_done_callback(partial(self._done, key))
 
-    def _done(self, task):
+    def _done(self, key, task):
+        job = self.active.pop(key)
         self.tasks.discard(task)
-        if task.cancelled():
-            self.pending.clear()
-        elif not self.loop.is_closed():
+        if task.cancelled() and self.finisher is None:
+            if not self.draining:
+                self.pending.clear()
+                return
+            if job.closing and not job.settled:
+                self._drop()
+        if not self.loop.is_closed():
             self._start()
 
-    def _retry_later(self, key, job, error):
+    def _retry_later(self, key, job, error) -> bool:
         if not job.closing or not close_refresh_retry_enabled():
-            return
+            return False
         newer = self.pending.get(key)
         if newer is not None:
             newer.closing = True  # Already queued; it only has to be a full refresh.
-            return
+            return True
         if job.attempt >= len(CLOSE_RETRY_SECONDS):
             CLOSE_RETRIES.labels('exhausted').inc()
-            return
-        if isinstance(error, InvalidArgument) or PUSHER_DRAIN.draining or len(self.retries) >= MAX_CONVERSATIONS:
+            return False
+        # A socket-only drain has no lifespan owner for the retry.
+        if (
+            isinstance(error, InvalidArgument)
+            or (PUSHER_DRAIN.draining and not self.draining)
+            or len(self.retries) >= MAX_CONVERSATIONS
+            or (self.finisher is not None and job.attempt)
+        ):
             CLOSE_RETRIES.labels('skipped').inc()
-            return
+            return False
         # A closing refresh lists everything, so the retry needs no paths.
         again = replace(job, paths=(), attempt=job.attempt + 1)
-        timer = self.loop.call_later(CLOSE_RETRY_SECONDS[job.attempt], self._retry, key)
-        self.retries[key] = again, timer
+        if self.finisher is not None:
+            # No timer can outlive lifespan. Give a first transient failure one
+            # last pass behind already queued closes, never a tight retry loop.
+            self.pending[key] = again
+        else:
+            timer = self.loop.call_later(CLOSE_RETRY_SECONDS[job.attempt], self._retry, key)
+            self.retries[key] = again, timer
         CLOSE_RETRIES.labels('scheduled').inc()
+        return True
 
     def _retry(self, key):
         job, _ = self.retries.pop(key)
-        if PUSHER_DRAIN.draining or len(self.active) + len(self.pending) >= MAX_CONVERSATIONS:
+        if (PUSHER_DRAIN.draining and not self.draining) or len(self.active) + len(self.pending) >= MAX_CONVERSATIONS:
             CLOSE_RETRIES.labels('skipped').inc()
+            self._drop()
             return
         self.pending[key] = job
         self._start()
@@ -141,9 +229,16 @@ class PlaybackCoordinator:
                 applied = await run_blocking(
                     playback_metadata_executor, cache.refresh, job.cid, list(job.paths), force=job.closing
                 )
+            # A failure retiring the marker must not repeat a successful refresh.
+            job.settled = True
+            if self.draining and job.closing and applied is True:
+                self.finished_in_drain += 1
+                CLOSE_RETRIES.labels('drain_finished').inc()
             if job.callback is not None:
                 job.callback(job.cid, applied)
             if applied is None:
+                if job.closing:
+                    self._drop()
                 record_fallback(
                     component='pusher',
                     from_mode='playback_metadata',
@@ -203,9 +298,9 @@ class PlaybackCoordinator:
                 job.closing,
                 job.attempt,
             )
-            self._retry_later(key, job, error)
-        finally:
-            self.active.pop(key, None)
+            if not job.settled and job.closing and not self._retry_later(key, job, error):
+                self._drop(permanent=isinstance(error, InvalidArgument))
+            job.settled = True
 
 
 _owner: PlaybackCoordinator | None = None

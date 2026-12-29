@@ -250,7 +250,8 @@ def test_tap_target_is_the_page_the_home_quiet_row_opens():
     alias, page_id = route.strip('/').split('/')
     settings_case = re.search(rf"case '{alias}':(.*?)\n    case ", deep_links, re.DOTALL)
     assert settings_case, 'the settings deep link is gone'
-    assert f"if (id == '{page_id}') unawaited(routeToPage(context, const DeviceSettings()));" in settings_case.group(1)
+    assert f"'{page_id}' => const DeviceSettings()" in settings_case.group(1)
+    assert 'if (page != null) unawaited(Navigator.of(context).push(' in settings_case.group(1)
 
     notifications = (app / 'services' / 'notifications.dart').read_text()
     assert "final navigateTo = data['navigate_to'];" in notifications
@@ -995,7 +996,8 @@ def test_the_claim_is_one_atomic_set_that_lasts_the_gap(monkeypatch: pytest.Monk
     assert push.claims.claim_account(UID, 604800) is True
     assert push.claims.claim_account(UID, 604800) is False
     assert push.claims.account_claimed(UID) is True
-    assert fake.calls[0] == ('set', f'users:{UID}:silent_device_push', '1', True, 604800)
+    name, key, _token, nx, ex = fake.calls[0]
+    assert (name, key, nx, ex) == ('set', f'users:{UID}:silent_device_push', True, 604800)
     assert int(push.MIN_GAP.total_seconds()) == 604800
 
 

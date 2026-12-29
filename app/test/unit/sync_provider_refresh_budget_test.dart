@@ -31,8 +31,9 @@ class _Service extends Fake implements IWalService {
 }
 
 class _Monitor extends CaptureWedgeMonitor {
-  _Monitor()
+  _Monitor({DateTime Function()? now})
       : super(
+            now: now,
             featureGate: () async => true,
             track: (_, __) {},
             bleRetry: (_) async {},
@@ -259,8 +260,8 @@ void main() {
     expect(provider.derivedWals.missingMaterializedForTesting, isFalse);
     expect(provider.backlogChangesForTesting, 1);
     expect(provider.stallBuilderForTesting.entriesCopiedForTesting, lessThan(200));
-    expect(monitor.uploadStall!.pendingCount, 2);
-    expect(monitor.uploadStall!.pendingSeconds, 68010);
+    expect(monitor.backlog.count, 2);
+    expect(monitor.backlog.seconds, 68010);
     expect(before.length, 6800);
     final appended = monitor.latest.phoneWalStates;
     expect(appended.length, 6801);
@@ -307,7 +308,7 @@ void main() {
     Future<void> check() async {
       await provider.refreshWals();
       final newest = service.rows.toList()..sort((a, b) => b.timerStart.compareTo(a.timerStart));
-      expect(monitor.uploadStall?.pendingCount ?? 0, groupRecordingBlocks(newest).length);
+      expect(monitor.backlog.count, groupRecordingBlocks(newest).length);
     }
 
     final bridge = _Row(13);
@@ -378,7 +379,8 @@ void main() {
         if (i % 5 == 0) row.retryCount = i % 4;
         return row;
       }));
-    final monitor = _Monitor();
+    final observedAt = DateTime.utc(2026, 12, 27);
+    final monitor = _Monitor(now: () => observedAt);
     final provider = SyncProvider(walService: service, startBackgroundSync: false, captureWedgeMonitor: monitor);
     addTearDown(monitor.dispose);
     addTearDown(provider.dispose);
@@ -389,9 +391,8 @@ void main() {
           .where((w) => w.status == WalStatus.miss && w.processing == WalProcessing.cloud && w.movingToCloud)
           .toList();
       final newest = eligible.toList()..sort((a, b) => b.timerStart.compareTo(a.timerStart));
-      final oldest = eligible.isEmpty ? null : eligible.map((w) => w.timerStart).reduce((a, b) => a < b ? a : b);
       expect(monitor.backlog.count, groupRecordingBlocks(newest).length);
-      expect(monitor.backlog.oldest, oldest == null ? null : DateTime.fromMillisecondsSinceEpoch(oldest * 1000));
+      expect(monitor.backlog.oldest, eligible.isEmpty ? null : observedAt);
       expect(monitor.backlog.seconds, eligible.fold(0, (sum, w) => w.seconds > 0 ? sum + w.seconds : sum));
       expect(Map.of(monitor.latest.phoneWalStates), {for (final w in eligible) w.id: 'miss:${w.retryCount}'});
       expect(monitor.latest.phoneWalStates.length, eligible.length);

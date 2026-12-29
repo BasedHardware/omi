@@ -1,15 +1,25 @@
 """Commit Go purge notices with deletion and retry them independently of Python purge jobs."""
 
 import hashlib
+import time
 from datetime import datetime, timedelta, timezone
 
 from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 
-from config.go_batch import workerd_url
+from config.go_batch import go_refuses_id, workerd_url
+from database import batch_go_privacy
 
 GO_SESSION_BINDING = 'sync_batch_session_id'
 MAX_MERGE_HOPS = 16
+MAX_REMOVED_PARTS = 5_000  # Far above the live and retired parts of one conversation.
+# Ids of listed sources whose pointers broke off when a delete or a manual merge met them. On the conversation that
+# has the words, and on its deletion mark, which outlives it.
+UNRESOLVED_SOURCES = 'unresolved_source_ids'
+# On a source's deletion mark: which erasure it goes with, so that a repeat finds it after the rows between are gone.
+ERASED_WITH = 'erased_with'
+# Beside it: its pointers broke off, and no living conversation listed it at the time.
+UNLISTED = 'erased_unlisted'
 # Identity, policy and the merge job's own markers. Never words, titles or times.
 REDIRECT_FIELDS = (
     'uid',
@@ -47,15 +57,26 @@ def merged_cloud_sync(rows) -> bool:
     return any(flag or (flag is None and row.get(GO_SESSION_BINDING)) for flag, row in flags)
 
 
-def arm(writer, client, uid, conversation_id, row):
-    if not row.get(GO_SESSION_BINDING):
+def arm(writer, client, uid, conversation_id, row, *, owner_deleted=False):
+    """Owe workerd the notice. A deletion by the owner owes it for every row.
+
+    Audio that Go holds for a live recording names the row only in Go's ledger, so an unbound row proves nothing.
+    """
+    if not (row.get(GO_SESSION_BINDING) or owner_deleted and workerd_url()):
         return
+    if go_refuses_id(conversation_id):
+        return
+    writer.set(*notice(client, uid, conversation_id))
+
+
+def notice(client, uid, conversation_id):
+    """The same independent obligation for a deletion commit and a rejected post-purge push."""
     from database.conversation_batch_purge_jobs import COLLECTION
 
     # Older dispatchers query due_at/post_window_due_at. Coalescers query uid.
     # This distinct row has none of those fields, so they cannot complete it.
     key = hashlib.sha256(f'go-conversation-notice\x00{uid}\x00{conversation_id}'.encode()).hexdigest()
-    writer.set(
+    return (
         client.collection(COLLECTION).document(key),
         {'go_owner': uid, 'conversation_id': conversation_id, 'go_notice_due_at': firestore.SERVER_TIMESTAMP},
     )
@@ -75,22 +96,33 @@ def merge_end(conversation_id, row, read, *, stop=None):
 
     ``read`` returns a conversation's row, or an empty one when it has none.
     """
+    return follow_merge(conversation_id, row, read, stop=stop)[0]
+
+
+def follow_merge(conversation_id, row, read, *, stop=None):
+    """``merge_end``, and why the redirects break off: 'no_row', 'no_pointer', 'dead_end' or 'loop'."""
     seen = set()
     while conversation_id != stop:
         if row and not row.get('deleted'):
-            return conversation_id
+            return conversation_id, None
         seen.add(conversation_id)
         conversation_id = row.get('sync_merged_into')
-        if (
-            not isinstance(conversation_id, str)
-            or not conversation_id
-            or '/' in conversation_id
-            or conversation_id in seen
-            or len(seen) > MAX_MERGE_HOPS
-        ):
-            return None
+        if not isinstance(conversation_id, str) or not conversation_id or '/' in conversation_id:
+            return None, 'dead_end' if len(seen) > 1 else 'no_pointer' if row else 'no_row'
+        if conversation_id in seen:
+            return None, 'loop'
+        if len(seen) > MAX_MERGE_HOPS:
+            from database.conversation_tombstones import MergeDepthExceeded
+
+            raise MergeDepthExceeded('merge chain exceeds the read limit')
         row = {} if conversation_id == stop else read(conversation_id)
-    return stop
+    return stop, None
+
+
+def moved_by_its_mark(mark):
+    """The redirect of a source whose row a merge removed. Its mark names the conversation that took the words."""
+    target = (mark.to_dict() or {}).get('sync_merged_into')
+    return {'deleted': True, 'sync_merged_into': target} if target else {}
 
 
 def _tombstoned(transaction, user_ref, conversation_id):
@@ -125,8 +157,9 @@ def delete_document(
     ``erase_later`` is for a removal that no delete by the owner covers: a merged source, or the target of a merge
     that was rolled back. The same commit then owes the later erasures of its audio, once however often it repeats.
     """
+    from database import transcript_multipart
     from database._client import run_transactional
-    from database.session_audio_purge_jobs import covered_by_delete, schedule
+    from database.session_audio_purge_jobs import covered_by_delete, schedule, split_sources
 
     fields = [GO_SESSION_BINDING]
     if merged_into is not None:
@@ -139,8 +172,13 @@ def delete_document(
             field_paths=None if merge_claim is not None else fields, transaction=transaction
         )
         row = snapshot.to_dict() or {}
+        parts = []
         if merge_claim is not None:
             merge_claim.check(client, transaction, uid, conversation_id, row)
+            # The parts are the row's own words. A refused claim must leave them, so they go in this commit.
+            parts = transcript_multipart.parts_for_removal(
+                transaction, conversation_ref.parent, [(conversation_id, row)], limit=MAX_REMOVED_PARTS
+            )
         survivor = None
         if merged_into and row.get(GO_SESSION_BINDING):
             user_ref = client.collection('users').document(uid)
@@ -152,7 +190,11 @@ def delete_document(
         if erase_later and not repeated:
             # The same list as a delete of this row by its owner, which shares the obligation's id.
             covered = covered_by_delete(transaction, client, uid, conversation_id)
-            schedule(transaction, client, uid, row.get('sync_merged_from') or [], conversation_id, covered)
+            # ``review_overlay_merge.transfer`` wrote the others on the merged row when it moved the words.
+            sources, _ = split_sources(transaction, client, uid, conversation_id, row)
+            schedule(transaction, client, uid, sources, conversation_id, covered)
+        for part in parts:
+            transaction.delete(part)
         if survivor is not None:
             # The shape of the redirects that automatic merges keep, so their readers follow it.
             redirect = {field: row[field] for field in REDIRECT_FIELDS if row.get(field) is not None}
@@ -174,15 +216,21 @@ def delete_document(
     run_transactional(client, commit, transient=True)
 
 
-def reconcile(limit: int = 4) -> int:
-    """Only a 204 completes the notice; SQL coalesces duplicate deliveries."""
+def reconcile(limit: int = 40, budget_seconds: float = 20) -> int:
+    """Only a 204 completes the notice; SQL coalesces duplicate deliveries.
+
+    A pass stops at its budget, so slow answers from workerd cannot hold up the erasures that share the loop.
+    """
     if not workerd_url():
         return 0
 
     from database._client import get_firestore_client
-    from database.batch_go_privacy import push_conversation_deletion
     from database.conversation_batch_purge_jobs import COLLECTION
-    from database.legal_holds import LegalHoldActive, assert_account_deletion_permitted
+    from database.legal_holds import (
+        LegalHoldActive,
+        LegalHoldAuthorityUnavailable,
+        assert_account_deletion_permitted,
+    )
 
     client = get_firestore_client()
     now = datetime.now(timezone.utc)
@@ -193,16 +241,23 @@ def reconcile(limit: int = 4) -> int:
         .limit(limit)
     )
     completed = 0
+    started = time.monotonic()
     for snapshot in list(due.stream(timeout=3, retry=None)):
+        if time.monotonic() - started >= budget_seconds:
+            break
         row = snapshot.to_dict()
         uid = row['go_owner']
         acknowledged = False
         wait = timedelta(minutes=5)
         try:
             assert_account_deletion_permitted(uid)
-            acknowledged = push_conversation_deletion(uid, row['conversation_id'], required=True)
+            acknowledged = batch_go_privacy.push_conversation_deletion(uid, row['conversation_id'], required=True)
+        except batch_go_privacy.NoticeRejected:
+            pass  # Already logged. Keep the notice on the normal retry schedule and continue the pass.
         except LegalHoldActive:
             wait = timedelta(hours=1)
+        except LegalHoldAuthorityUnavailable:
+            pass  # Unknown is not permitted. The row waits like an unanswered one, and the others still go.
 
         # A rearm that commits while this RPC is in flight is still owed.
         version = client.write_option(last_update_time=snapshot.update_time)

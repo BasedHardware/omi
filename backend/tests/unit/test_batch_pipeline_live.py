@@ -1124,8 +1124,11 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
     monkeypatch.setattr(live, 'create_storage_client', Client)
     listings = []
 
-    def authorize_with_snapshots(store, item, *, snapshots):
-        snapshots['user'] = user
+    def authorize_with_snapshots(store, item, *, snapshots=None, subscription_out=None):
+        if snapshots is not None:
+            snapshots['user'] = user
+        else:
+            assert subscription_out == {} and language == 'ca'
         return SimpleNamespace(level='standard')
 
     monkeypatch.setattr(record_language, 'batch_artifact_authorize', authorize_with_snapshots)
@@ -1241,7 +1244,9 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
             'evidence': evidence,
         }
     # A slow raw-archive listing must raise and retry, never admit a short capture.
-    assert listings == [{'max_count': 4096, 'require_archive': True, 'source_metadata': True, 'strict_raw': True}]
+    assert listings == [
+        {'max_count': 4096, 'require_archive': True, 'source_metadata': True, 'strict_raw': True, 'raw_gaps': []}
+    ]
 
 
 @pytest.mark.parametrize('setting', [None, 'false', 'typo'])

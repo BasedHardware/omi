@@ -327,17 +327,6 @@ def new_buyer_single_plan_enabled() -> bool:
     return os.getenv(NEW_BUYER_SINGLE_PLAN_ENV, 'true').strip().lower() not in _NEW_BUYER_SINGLE_PLAN_OFF_VALUES
 
 
-def is_desktop_platform(platform: Optional[str]) -> bool:
-    """True for the X-App-Platform values desktop plan rules key off.
-
-    Anything that is not a real platform string (missing header, FastAPI's
-    Header default under direct invocation) is not desktop.
-    """
-    if not isinstance(platform, str):
-        return False
-    return platform.lower() in DESKTOP_PLATFORMS
-
-
 def new_buyer_single_plan_applies(current_plan: PlanType) -> bool:
     """True when a caller with no current paid subscription gets only Omi Pro.
 
@@ -1208,11 +1197,6 @@ def _target_price_is_unlimited_v2(target_price_id: Optional[str]) -> bool:
         return False
 
 
-# Closed label surfaces for omi_new_buyer_checkout_rejected_total. `reason`:
-# `non_omi_pro_price` — a checkout for a retired plan was rejected. `plan` is
-# the target price's plan id or `unknown`. Never widen these with a uid, price
-# id, or error text.
-NEW_BUYER_CHECKOUT_REJECT_REASONS = ('non_omi_pro_price',)
 NEW_BUYER_CHECKOUT_REJECT_PLANS = tuple(sorted({plan.value for plan in PlanType} | {'unknown'}))
 
 
@@ -1484,7 +1468,6 @@ def get_monthly_usage_for_subscription(uid: str, *, ready_only: bool = False) ->
 
 TRANSCRIPTION_MODE_MANAGED = 'managed'
 TRANSCRIPTION_MODE_ON_DEVICE = 'on_device'
-TRANSCRIPTION_MODE_BLOCKED = 'blocked'
 # Sentinel for "the caller did not pass one; read it" — distinct from None,
 # which is a real answer (no valid subscription).
 _UNRESOLVED: Any = object()
@@ -1591,13 +1574,20 @@ def _funding_facts(
     else:
         read_credit = credit_enabled and support_credit is credits.UNREAD
         if shadow_data is None:
+            percent = cloud_admission_upload_scope(uid, phone_first=True) == 'percent'
             raw, stored, first_paired_at = cloud_admission_grace.read_funding(
-                uid, include_credit=read_credit, firestore_client=firestore_client
+                uid,
+                include_credit=read_credit,
+                firestore_client=firestore_client,
+                window=None if percent else (now - FIRST_PAIRING_WINDOW_SECONDS, now),
             )
+            # An expired stamp or proven pendant use closes the window. Sync falls through
+            # on an unresolved window. The monthly path checks history only at exhaustion.
+            if percent and (first_paired_at is None or first_paired_at > now - FIRST_PAIRING_WINDOW_SECONDS):
+                return Facts(now, unavailable=True), 0
         else:
             raw, stored = shadow_data.get(cloud_admission_grace.FIELD), shadow_data.get(credits.FIELD)
             first_paired_at = cloud_admission_grace.first_paired_seconds(shadow_data)
-        # First: the upload gate funds a percentage user on this answer alone, so grace must not hide it.
         if first_pairing_window_live(first_paired_at, now):
             return Facts(now, first_paired_at=first_paired_at), None
         grace = Grace(**raw) if raw is not None else None
@@ -1659,14 +1649,17 @@ def pairing_cloud_window_ends_at(uid: str, subscription: Any, first_paired_at: O
 def _percentage_pairing_window(uid, subscription, now, firestore_client, *, credit_funded) -> bool:
     """Whether the window funds a percentage user whose monthly credits just ran out.
 
-    They keep monthly credits outside the upload gate, so this one read happens only at exhaustion. A failed
+    They keep monthly credits outside the upload gate, so the history check happens only at exhaustion. A failed
     read keeps a support-credit answer; with nothing else funding the user it is transient, never a denial.
     """
     if is_paid_plan(subscription.plan) or cloud_admission_upload_scope(uid, phone_first=True) is None:
         return False
     try:
         _, _, first_paired_at = cloud_admission_grace.read_funding(
-            uid, include_credit=False, firestore_client=firestore_client
+            uid,
+            include_credit=False,
+            firestore_client=firestore_client,
+            window=(now - FIRST_PAIRING_WINDOW_SECONDS, now),
         )
     except Exception:
         if credit_funded:
@@ -1691,9 +1684,8 @@ def resolve_transcription_allowance(
 ) -> TranscriptionAllowance:
     """Resolve once for sync, batch and listen. Only the enabled gate retires monthly admission.
 
-    ``enforce`` None follows the per-user gate (named accounts only). The sync upload gate passes True
-    for a percentage user, and False to ask for the monthly-credit answer regardless of enrolment. The
-    first-pairing window funds every enrolled Free user either way."""
+    ``enforce`` None follows named and full enrolment. For the percentage canary, sync passes True
+    to check the stamp and False for monthly admission, including history at exhaustion."""
     now = time.time()
     limit = remaining = None
     enforce = cloud_admission_enabled(uid) if enforce is None else enforce

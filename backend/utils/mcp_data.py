@@ -35,19 +35,6 @@ def end_of_day_utc(dt: datetime) -> datetime:
     return dt.replace(hour=23, minute=59, second=59, microsecond=999999)
 
 
-def date_only_to_utc_epoch(value: str, *, end_of_day: bool = False) -> float:
-    """Parse a YYYY-MM-DD string into a UTC epoch seconds boundary.
-
-    Returns the UTC start-of-day (or inclusive end-of-day when ``end_of_day`` is
-    true) as epoch seconds, for comparison against the vector index's UTC epoch
-    ``created_at``.
-    """
-    parsed = parse_date_only_utc(value)
-    if end_of_day:
-        parsed = end_of_day_utc(parsed)
-    return parsed.timestamp()
-
-
 def clean_action_item(item: Dict[str, Any]) -> Dict[str, Any]:
     """Shape an action_item doc for MCP output (locked descriptions truncated)."""
     description = item.get("description", "") or ""

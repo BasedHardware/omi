@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:crypto/crypto.dart';
+import 'package:omi/utils/wal_sync_upload.dart';
 import 'package:omi/backend/http/api/sync_privacy_check.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -224,6 +225,27 @@ void main() {
       expect(wal.retryCount, 0);
     });
   }
+
+  test('a malformed container is retained and cannot poison the next upload', () async {
+    uploadResponse = (files) async {
+      assertWalSyncFilesAreFramedBins(files.map((file) => file.path));
+      return UploadFilesResult.queued('valid');
+    };
+    final stamp = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final invalid = _makeWal(timerStart: stamp - 120, filePath: 'unexpected.wav');
+    final valid = _makeWal(timerStart: stamp - 60, filePath: 'audio_next.bin');
+    sync.testWals = [invalid, valid];
+    for (final w in sync.testWals) {
+      await File('${tempDir.path}/${w.filePath}').writeAsBytes([1]);
+    }
+    final result = await sync.syncAll();
+    expect(result?.localUploadPermanentError, InvalidWalContainer.code);
+    expect(invalid.status, WalStatus.unsupportedAudio);
+    expect(await File('${tempDir.path}/unexpected.wav').exists(), isTrue);
+    await sync.syncAll();
+    expect(valid.jobId, 'valid');
+    expect(uploadAttempts.where((files) => files.contains('unexpected.wav')), hasLength(1));
+  });
 
   test('a timed-out file batch retains its WAL and the next recording uploads in the same drain', () async {
     final started = Completer<void>();

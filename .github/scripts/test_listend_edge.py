@@ -96,6 +96,9 @@ class Upgrade(unittest.TestCase):
                 self.assertIn("--no-hooks", argv)
                 candidate = json.loads(Path(argv[argv.index("-f") + 1]).read_text())
                 self.assertEqual(candidate, want)
+                source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+                stamp = argv[argv.index("--set-string") + 1]
+                self.assertEqual(stamp, "chartSourceCommit=" + source)
                 with tempfile.TemporaryDirectory() as tmp:
                     fake = Path(tmp) / "helm"
                     fake.write_text("#!/bin/sh\ntest \"$1\" = status || exit 1\necho '" +
@@ -115,12 +118,13 @@ class Upgrade(unittest.TestCase):
                     # the pinned Helm 3 writer and both repo-checks jobs.
                     if subprocess.check_output(["helm", "version", "--short"], text=True).startswith("v4."):
                         output = subprocess.check_output(
-                            [renderer], input=render(candidate), env=env, cwd=ROOT, text=True,
+                            [renderer], input=render(candidate, "--set-string", stamp), env=env, cwd=ROOT, text=True,
                         )
                     else:
                         output = subprocess.check_output(
                             [shutil.which("helm"), "template", edge.RELEASE, edge.CHART, "-n", edge.NS,
-                             "-f", argv[argv.index("-f") + 1], "--post-renderer", renderer], env=env, cwd=ROOT, text=True)
+                             "-f", argv[argv.index("-f") + 1], "--set-string", stamp,
+                             "--post-renderer", renderer], env=env, cwd=ROOT, text=True)
                 live["Deployment"] = ready(edge.resources(output)["Deployment"], generation + 1)
 
             with patch.dict(os.environ, env_vars), patch.object(edge, "revision", return_value=7) as status, patch.object(edge, "route", return_value="map"), \

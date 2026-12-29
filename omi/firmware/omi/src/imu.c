@@ -1,5 +1,6 @@
 #include "imu.h"
 
+#include <errno.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/i2c.h>
@@ -45,6 +46,70 @@ static int lsm6dsl_power_ensure_on(void);
 static const struct i2c_dt_spec lsm6dsl_i2c = I2C_DT_SPEC_GET(DT_ALIAS(lsm6dsl));
 static const struct gpio_dt_spec lsm6dsl_en = GPIO_DT_SPEC_GET(DT_NODELABEL(lsm6dsl_en_pin), enable_gpios);
 static const struct device *const lsm6dsl_dev = DEVICE_DT_GET(DT_ALIAS(lsm6dsl));
+
+#define LSM6DS_REG_STATUS 0x1e
+#define LSM6DS_TEMP_READY BIT(2)
+#define LSM6DS_REG_OUT_TEMP_L 0x20
+
+static int read_temperature_registers(int16_t *temp)
+{
+    uint8_t status;
+    int err = i2c_reg_read_byte_dt(&lsm6dsl_i2c, LSM6DS_REG_STATUS, &status);
+    if (err) {
+        return err;
+    }
+    if (!(status & LSM6DS_TEMP_READY)) {
+        return -EAGAIN;
+    }
+
+    /* The Zephyr outer sample_fetch discards the inner transfer error. */
+    uint8_t raw[2];
+    err = i2c_burst_read_dt(&lsm6dsl_i2c, LSM6DS_REG_OUT_TEMP_L, raw, sizeof(raw));
+    if (err) {
+        return err;
+    }
+    int16_t sample = (int16_t) sys_get_le16(raw);
+    if (sample < (-40 - 25) * 256 || sample > (125 - 25) * 256) {
+        return -ERANGE;
+    }
+    *temp = (int16_t) ((25 * 256 + (int32_t) sample) * 10 / 256);
+    return 0;
+}
+
+int lsm6dsl_read_temperature(int16_t *temp)
+{
+    *temp = INT16_MIN;
+    /* Driver initialization checks WHO_AM_I and enables BDU and register increment. */
+    if (!device_is_ready(lsm6dsl_dev) || !device_is_ready(lsm6dsl_i2c.bus)) {
+        return -ENODEV;
+    }
+
+#if !defined(CONFIG_OMI_ENABLE_ACCELEROMETER) && CONFIG_LSM6DSL_ACCEL_ODR == 0 && CONFIG_LSM6DSL_GYRO_ODR == 0
+    /* With both motion sensors off, temperature conversion stops (ST AN5130).
+     * Drain any unread conversion left by a failed transaction, then run XL for
+     * one 12.5 Hz period plus settling margin. Leave an active motion owner alone. */
+    int16_t discard;
+    int err = read_temperature_registers(&discard);
+    if (err && err != -EAGAIN && err != -ERANGE) {
+        return err;
+    }
+    const struct sensor_value run = {.val1 = 12, .val2 = 500000};
+    const struct sensor_value off = {0};
+    err = sensor_attr_set(lsm6dsl_dev, SENSOR_CHAN_ACCEL_XYZ, SENSOR_ATTR_SAMPLING_FREQUENCY, &run);
+    if (!err) {
+        k_msleep(100);
+        err = read_temperature_registers(temp);
+    }
+    int stop = sensor_attr_set(lsm6dsl_dev, SENSOR_CHAN_ACCEL_XYZ, SENSOR_ATTR_SAMPLING_FREQUENCY, &off);
+    if (stop) {
+        *temp = INT16_MIN;
+        return stop;
+    }
+    return err;
+#else
+    return read_temperature_registers(temp);
+#endif
+}
 
 static void lsm6dsl_force_minimal_run_mode(void)
 {

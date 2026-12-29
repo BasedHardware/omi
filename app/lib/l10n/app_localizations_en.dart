@@ -38,7 +38,8 @@ class AppLocalizationsEn extends AppLocalizations {
       'Cloud copies are deleted from your account and all synced devices. Deletion is permanent once Undo expires.';
 
   @override
-  String get deleteConversationMessage => 'This also deletes its memories, tasks, and audio files.';
+  String get deleteConversationMessage =>
+      'Its tasks, audio and memories are deleted too, except memories you wrote or edited.';
 
   @override
   String get confirm => 'Confirm';
@@ -1535,7 +1536,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get enterApiKey => 'Enter your API key';
 
   @override
-  String get storedLocallyNeverShared => 'Saved on this phone. Only sent to your transcription provider.';
+  String get storedLocallyNeverShared =>
+      'Your API key is stored on this phone and sent to your transcription provider.';
 
   @override
   String get host => 'Host';
@@ -9196,6 +9198,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Apply to Current Plan';
 
   @override
+  String get monthlyProCodeOnly => 'This code is for the monthly Omi Pro plan.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -9791,7 +9796,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Turn off to prevent raw audio from being sent to Omi. Transcripts and data needed by cloud features may still be sent to Omi.';
+      'Turning this off stops the live audio copy sent alongside your provider\'s transcript. Voice questions and other features can still send audio to Omi.';
 
   @override
   String get findDevice => 'Find';
@@ -10018,7 +10023,8 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'This also deletes their memories, tasks, and audio files.';
+  String get deleteConversationsMessage =>
+      'Their tasks, audio and memories are deleted too, except memories you wrote or edited.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -13294,7 +13300,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Speaker names, detected automatically';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited questions, across every conversation';
+  String get paywallTrialSlideAskTitle => '1,000 questions a month, across every conversation';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Draft a follow-up email from this meeting.';
@@ -13339,7 +13345,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paywallTrialProofLabel => 'What people say';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1,000 questions to Omi a month';
 
   @override
   String get paywallTrialBilledMonthly => 'Billed monthly';
@@ -13656,13 +13662,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get connectChatGptTitle => 'Connect ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'We open Omi in ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Tap Connect, then sign in to Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Come back to Omi';
+  String get connectChatGptStepSend => 'Send the message we typed for you';
 
   @override
   String get openChatGpt => 'Open ChatGPT';
@@ -13712,11 +13715,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get copyPrompt => 'Copy Prompt';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name Is Connected';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Revoke $name\'s Key?';
   }
@@ -13731,11 +13729,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Needs more access. Reconnect to fix.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name Hasn\'t Connected Yet';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Not summarized yet';
@@ -14033,7 +14026,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'The summary was written on this iPhone too.';
 
   @override
-  String get onDeviceWhyNoSummary => 'You keep everything on this phone, so there\'s no summary.';
+  String get onDeviceWhyNoSummary => 'Summaries are off for on-device transcripts, so there’s no summary.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Why Omi Cloud wrote this summary';
@@ -14053,10 +14046,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get onDeviceRedoHint => 'Upgrade to Omi Pro for speaker separation and higher accuracy';
 
   @override
-  String get onDeviceKeepEverything => 'Keep everything on this phone';
+  String get onDeviceKeepEverything => 'Skip summaries for on-device transcripts';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Transcripts only, no summaries';
+  String get onDeviceKeepEverythingSubtitle =>
+      'On-device transcripts get no automatic summary. Omi can still get audio from live transcription and cloud sync, and text when you chat, edit or turn this off.';
 
   @override
   String get onDeviceAfterLiveHours => 'When you reach your limit';
@@ -14184,25 +14178,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get processingPaused => 'Processing paused. You\'ve reached this month\'s limit.';
 
   @override
-  String get processingStored =>
-      'Your recordings and transcripts are saved. Waiting recordings stay waiting until you choose to process them.';
+  String get processingStored => 'Your recordings are saved for later.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration waiting · Process now uses about $percent% of this month';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'About $hours hours of processing · $percent% of this month\'s allowance.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% of this month\'s time.';
   }
 
   @override
   String get processingNewestFirst =>
       'We\'ll process the newest recordings first, up to what fits. The rest will stay waiting.';
-
-  @override
-  String get processingAction => 'Process waiting recordings';
 
   @override
   String get processingProgress => 'Processing your waiting recordings…';
@@ -15268,6 +15253,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Your Omi plan did not start. Update your card to turn it on.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Update it to keep $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Update it to get $plan back';
   }
@@ -16130,6 +16120,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get activityOnThisPhone => 'On this phone';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'We couldn\'t tell which account made $count recordings on this phone. They stay on this phone.',
+      many: 'We couldn\'t tell which account made $count recordings on this phone. They stay on this phone.',
+      few: 'We couldn\'t tell which account made $count recordings on this phone. They stay on this phone.',
+      one: 'We couldn\'t tell which account made $count recording on this phone. It stays on this phone.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16242,9 +16245,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Using another device? See all supported devices';
 
   @override
-  String get connectAgentChatApps => 'Chat Apps';
-
-  @override
   String get connectClaudeTitle => 'Connect Claude';
 
   @override
@@ -16255,6 +16255,30 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Tap Add, then Connect, and sign in to Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Name it Omi and paste what we copied';
+
+  @override
+  String get connectClaudeStepApi => 'Tap API, then Create';
+
+  @override
+  String get connectClaudeStepToken => 'Copy the token, come back and paste it';
+
+  @override
+  String get connectClaudePasteEmpty => 'Nothing to paste yet. Copy it in Claude first.';
+
+  @override
+  String get connectClaudeTokenMissing => 'That isn\'t the token. Copy it in Claude, then paste it here.';
+
+  @override
+  String get connectClaudeRejected => 'Claude didn\'t accept that token. Make a new one in Claude and paste it.';
+
+  @override
+  String get connectClaudeStepLink => 'Tap Done, copy the API link, come back and paste it';
+
+  @override
+  String get connectClaudeLinkMissing => 'That isn\'t the API link. Copy it in Claude, then paste it here.';
 
   @override
   String get connectClaudeOpen => 'Copy Link and Open Claude';
@@ -16729,9 +16753,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get connectAgentKeyWhat => 'Key';
 
   @override
-  String get connectAgentYourAgents => 'Other Agents';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Disconnect $name?';
   }
@@ -16759,6 +16780,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Other';
+
+  @override
+  String get moreAgents => 'More Agents';
+
+  @override
+  String get moreApps => 'More Apps';
 
   @override
   String get connectAgentAgents => 'Agents';
@@ -17869,6 +17896,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Restore didn’t finish';
 
   @override
+  String get summaryReadingTranscript => 'Reading transcript…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generating title…';
+
+  @override
+  String get summarySafeToLeave => 'Runs in background · safe to leave';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transcript ready';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Title & action items';
+
+  @override
   String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
 
   @override
@@ -17954,32 +17996,12 @@ class AppLocalizationsEn extends AppLocalizations {
       'Upgrade for real-time cloud transcripts and speaker labels with no waiting for a charger.';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name so it can answer your pendant button.';
   }
 
   @override
   String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
-
-  @override
-  String get leadAgentStatusListening => 'Lead · Listening';
-
-  @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
 
   @override
   String leadAgentSentTo(String name) {
@@ -18262,4 +18284,216 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'We\'ll remind you before your trial ends.';
+
+  @override
+  String get doubleTapAskOmi => 'Ask Omi (single tap off)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'The summary changed, so your edit wasn\'t saved. Double-tap the summary to see your text.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Your choice is saved, but $appName isn\'t getting your tasks yet.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName didn\'t confirm that the update finished. Wait a moment, then try again to check its version.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi is still paused';
+
+  @override
+  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+
+  @override
+  String get planChangedNowMessage => 'Your new plan is active now.';
+
+  @override
+  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+
+  @override
+  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+
+  @override
+  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+
+  @override
+  String get couldNotLoadTask => 'Couldn\'t load this task';
+
+  @override
+  String get homeLockedProcess => 'Tap to process';
+
+  @override
+  String get processingLimitReached => 'Monthly limit reached';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Process $count recordings?',
+      one: 'Process $count recording?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'About $count minutes',
+      one: 'About $count minute',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'About $hours hours',
+      one: 'About $hours hour',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Waiting for sound';
+
+  @override
+  String get agentHandoffNotDelivered => 'Not delivered';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Not confirmed';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name may already have this. Check $name before you ask again.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name is at its limit';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name is not connected';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Not sent. Omi can\'t do this itself.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Recent chat messages are sent too.';
+
+  @override
+  String get agentHandoffIncluded => 'Included in a later request.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Next time Omi sends right away, with recent messages if needed.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name will also answer your pendant button instead of Omi. You can change that in Integrations.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Pendant Button';
+
+  @override
+  String get pendantButtonOmiDetail => 'Answers your pendant button';
+
+  @override
+  String pendantButtonPressOnce(String name) {
+    return 'Press once to talk to $name';
+  }
+
+  @override
+  String get pendantButtonNeedsSetup => 'Needs voice setup';
+
+  @override
+  String get pendantButtonSendTest => 'Send Test';
+
+  @override
+  String get pendantButtonTestDelivered => 'Delivered';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Delivered in $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Voice inbox not configured yet';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agent not listening right now';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Wake service unavailable — try again';
+
+  @override
+  String get pendantButtonTestTimeout => 'Timed out waiting for webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL rejected';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook returned $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Too many tests. Wait a minute and try again.';
+
+  @override
+  String get pendantButtonTestFailed => 'Couldn\'t send the test. Try again.';
+
+  @override
+  String get updatePaymentMethod => 'Update payment method';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Audio without a confirmed backup ($duration) may be lost permanently.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi couldn’t include all your data. No file was shared.';
+
+  @override
+  String get exportSaveFailed => 'Couldn’t save the export on this device. Check available storage and try again.';
+
+  @override
+  String get syncInvalidFile => 'Omi couldn’t upload a file in this format. Contact support for help.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+
+  @override
+  String get connectDotStepPaste => 'Paste the copied message into your Dot';
+
+  @override
+  String get connectDotSetUp => 'Set Up in Dot';
 }

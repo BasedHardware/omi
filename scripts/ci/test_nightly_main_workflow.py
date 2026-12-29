@@ -64,6 +64,7 @@ def shallow_checkout_recovery_gaps(text):
                 (f"retry_deadline=$(( SECONDS + {RECOVERY_DEADLINE_SECONDS} ))", "has no wall-clock retry deadline"),
                 ("remaining=$(( retry_deadline - SECONDS ))", "never enforces the retry deadline in its loop"),
                 ("--depth=1", "does not re-fetch at the shallow checkout's own depth"),
+                ("shallow.lock", "does not clear a stale shallow fetch lock"),
                 ('git checkout --progress --force "$TARGET_SHA"', "does not re-checkout the target"),
                 ("git diff --quiet HEAD --", "drops the tree-completeness gate"),
             ):
@@ -108,9 +109,8 @@ def permissions(text, indentation):
 # test suite. Calling it from the nightly graph would cross the no-writes
 # boundary. Its behavioral tests still run via backend-unit-tests.yml.
 PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
-# PR Metadata is event-only: it reads the live PR body and labels on edited,
-# labeled, and unlabeled events. The immutable nightly main snapshot has no PR
-# body or label context; Repo Checks still covers its code and hygiene lanes.
+# PR Metadata reads the live PR body on code and metadata events.
+# The nightly main snapshot has no PR body or label context.
 # Release Eligibility runs on pull requests only to report its required check
 # (the job is skipped there); every main push already runs its verdict.
 PR_EVENT_ONLY_WORKFLOWS = {"pr-metadata.yml", "release-eligibility.yml"}
@@ -132,7 +132,16 @@ REMOVED_NIGHTLY_JOBS = {
         "ios-compile-check-merge-group",
     },
     "repo-checks.yml": {"metadata-preflight"},
-    "backend-hermetic-e2e.yml": {"replay-harness-phase0a-gauntlet"},
+    "backend-hermetic-e2e.yml": {
+        "replay-harness-phase0a-gauntlet",
+        # SCA-9202: backend-unit-tests.yml runs hermetic-e2e for merge groups.
+        "hermetic-e2e-merge-group",
+        "listen-pusher-stack-gauntlet-merge-group",
+        "sync-cloud-tasks-stack-gauntlet-merge-group",
+        "cancel-failed-hermetic-e2e-merge-group",
+        "cancel-failed-listen-pusher-stack-gauntlet-merge-group",
+        "cancel-failed-sync-cloud-tasks-stack-gauntlet-merge-group",
+    },
     # Ran on main pushes only, where its one output was always false.
     "backend-go-checks.yml": {"port-tasks"},
 }
@@ -140,8 +149,8 @@ ADDED_NIGHTLY_JOBS = {
     "repo-checks.yml": {"main-push-manifest"},
     # SCA-9202: the proof job became a scope job, three shards and a slim gate.
     "backend-emulator-proofs.yml": {"scope", "emulator-proofs-gate"},
-    # SCA-9202: pull requests and manual runs; it never starts in a nightly call.
-    "backend-unit-tests.yml": {"backend-unit-shard-pr"},
+    # SCA-9202: pull requests and manual runs, and merge groups; neither starts in a nightly call.
+    "backend-unit-tests.yml": {"backend-unit-shard-pr", "hermetic-e2e"},
 }
 
 # 2026-12-10 CI queue: two shell-only gates moved to the one-CPU ubuntu-slim
@@ -239,25 +248,14 @@ INTENTIONAL_BUDGET_CHANGES = {
     # iOS Compile Check: the 40-min ceiling sat below the measured cold path
     # (39:25 real steps + ~1 min post-job Post Setup Flutter cache save, run
     # 39634604539 attempt 1), cancelling a healthy cold job after every real
-    # step passed. 50 restores wedge headroom; budget_p50 stays 19.
-    ("mobile-app-checks.yml", "ios-compile-check", "timeout-minutes"): "50",
-    # Dart Analyze & Tests: the 30-min ceiling sat below the measured suite
-    # path — main's healthy runs took 27-29.6 min (run 41736391155: 29:36 for
-    # 8207 tests) — so run 41693050609 was cancelled at the cap with all 7842
-    # executed tests passing and ~360 unexecuted, failing Mobile Release
-    # Eligibility downstream. 40 restored wedge headroom; budget_p50 stays 17.
-    # 2026-12-02: the healthy path grew to 32:48-39:26 whole-job (suite alone
-    # 26:31-34:51 plus ~1 min far-timezone verification; runs 46847539169,
-    # 46850536550, 46883833443, 46948021123 attempt 2), so 40 sat at the
-    # observed maximum: four attempts were cancelled at 40:11-40:30 with
-    # "All tests passed!" already printed. 50 restores headroom above that
-    # path; budget_p50 stays 17.
-    # 2026-12-19: the healthy path measured 34:39-49:39 whole-job on main
-    # (runs 50502156136, 50494013606, 50506687855, 50494780449, 50507302246)
-    # and PR #29292 attempt 1 was cancelled at 50:14 with 14666 of 14679 tests
-    # run and none hung (attempt 2 passed in 35:43), so 50 sat at the observed
-    # maximum again. 65 restores headroom above that path; budget_p50 stays 17.
-    ("mobile-app-checks.yml", "analyze-and-test", "timeout-minutes"): "65",
+    # step passed. SCA-11555 adds a 10-min checkout cap and 10-min hydration
+    # recovery, so 65 admits both plus that cold path; budget_p50 stays 19.
+    ("mobile-app-checks.yml", "ios-compile-check", "timeout-minutes"): "65",
+    # The same full-suite runner now feeds a lightweight check with the original name.
+    ("mobile-app-checks.yml", "dart-shards", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "dart-shards", "timeout-minutes"): "65",
+    ("mobile-app-checks.yml", "analyze-and-test", "runs-on"): "ubuntu-slim",
+    ("mobile-app-checks.yml", "analyze-and-test", "timeout-minutes"): "2",
     # SCA-3899 splits the far-timezone pass into one job per zone so each suite
     # owns a 60-minute ceiling. The sequential pair spent 59m51s of steps on
     # top of a 2m36s prelude on the 2026-11-23 scheduled run (45113684750) and
@@ -322,14 +320,6 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "hermetic-e2e", "timeout-minutes"): "25",
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet", "timeout-minutes"): "30",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet", "timeout-minutes"): "30",
-    # These merge-group-only lanes self-scope so the queue path skips the
-    # separate detector runner. They are excluded from the pinned nightly graph.
-    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "timeout-minutes"): "25",
-    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "30",
-    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "30",
     # The Android merge-group copies never start (the workflow has no
     # merge_group trigger); test_android_maven_mirror.py still reads them.
     ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",
@@ -545,6 +535,7 @@ class WorkflowTests(unittest.TestCase):
             ("git diff --quiet HEAD --", "true"),
             ("git checkout --progress --force", "git checkout"),
             ("--depth=1", "--depth=2"),
+            ("shallow.lock", "stale.lock"),
             ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 90 ))"),
             ("remaining=$(( retry_deadline - SECONDS ))", "remaining=0"),
             ("exit 1", "exit 0"),
@@ -589,6 +580,7 @@ class WorkflowTests(unittest.TestCase):
             ("git diff --quiet HEAD --", "true"),
             ("git checkout --progress --force", "git checkout"),
             ("--depth=1", "--depth=2"),
+            ("shallow.lock", "stale.lock"),
             ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 90 ))"),
             ("remaining=$(( retry_deadline - SECONDS ))", "remaining=0"),
             ("exit 1", "exit 0"),
@@ -629,6 +621,7 @@ class WorkflowTests(unittest.TestCase):
             ("git diff --quiet HEAD --", "true"),
             ("git checkout --progress --force", "git checkout"),
             ("--depth=1", "--depth=2"),
+            ("shallow.lock", "stale.lock"),
             ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 90 ))"),
             ("remaining=$(( retry_deadline - SECONDS ))", "remaining=0"),
             ("exit 1", "exit 0"),
@@ -669,6 +662,7 @@ class WorkflowTests(unittest.TestCase):
             ("git diff --quiet HEAD --", "true"),
             ("git checkout --progress --force", "git checkout"),
             ("--depth=1", "--depth=2"),
+            ("shallow.lock", "stale.lock"),
             ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 90 ))"),
             ("remaining=$(( retry_deadline - SECONDS ))", "remaining=0"),
             ("exit 1", "exit 0"),

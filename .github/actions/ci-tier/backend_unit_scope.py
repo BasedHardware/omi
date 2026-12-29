@@ -20,8 +20,10 @@ use backend and Flutter backend client paths. Other callers can use the workflow
 import argparse
 import os
 import re
+import runpy
 import subprocess
 import sys
+from pathlib import Path
 
 FILE_LIMIT = 3000  # the pull-request files API stops here; at or past it the list is not trusted
 FLUTTER_BACKEND_CLIENT_PATH = "app/lib/backend/**"
@@ -46,6 +48,8 @@ EMULATOR_PROOF_PATHS = (
     "backend/testing/lifecycle_properties/**",
     "backend/testing/lifecycle_sim/**",
     "backend/scripts/run-emulator-proofs.sh",
+    "backend/testing/required_proof.py",
+    "backend-go/internal/queue/migrations/*.sql",
     "backend/llm_gateway/**",
     "backend/tests/integration/test_llm_gateway_idempotency_firestore.py",
     "backend/tests/integration/test_summary_task_promotion_emulator.py",
@@ -113,6 +117,7 @@ EMULATOR_PROOF_PATHS = (
     "backend/tests/integration/test_conversation_purge_coalescing_emulator.py",
     "backend/tests/integration/test_conversation_purge_mixed_version_emulator.py",
     "backend/tests/integration/test_conversations_v3_finish_emulator.py",
+    "backend/tests/integration/test_delayed_purge_emulator.py",
     "backend/tests/integration/test_firestore_read_budget_batch_unit.py",
     "backend/tests/integration/test_firestore_read_budget_conversation_page.py",
     "backend/tests/integration/test_firestore_read_budget_idle.py",
@@ -242,6 +247,13 @@ def changed_files(repo, pr, runner=subprocess.run):
     return [line for line in done.stdout.splitlines() if line]
 
 
+def app_reader(files):
+    if not any(name.startswith("app/") for name in files):
+        return None
+    selector = runpy.run_path(str(Path(__file__).resolve().parents[3] / "backend/scripts/select_backend_unit_tests.py"))
+    return min(selector["app_reader_tests"](files, selector["discover_all_tests"]()), default=None)
+
+
 def decide(
     event,
     workflow_text,
@@ -272,6 +284,8 @@ def decide(
             hit = covers(patterns, files) if files else None
             if hit:
                 return True, f"changes {hit!r}"
+            if path_patterns is None and merge_group_filter == "backend" and (reader := app_reader(files)):
+                return True, f"app path referenced by backend unit test: {reader}"
             if not files:
                 return False, "merge group has no changed paths"
             return False, f"none of {len(files)} merge-group changed paths is covered by the suite"
@@ -298,6 +312,8 @@ def decide(
         hit = covers(patterns, files)
         if hit:
             return True, f"changes {hit}"
+        if path_patterns is None and (reader := app_reader(files)):
+            return True, f"app path referenced by backend unit test: {reader}"
         return False, f"none of {len(files)} changed paths is covered by the suite"
     except Exception as error:  # noqa: BLE001 - run the suite rather than skip it on any doubt
         return True, f"scope lookup failed: {error}"

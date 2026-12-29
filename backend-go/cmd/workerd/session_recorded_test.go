@@ -122,10 +122,12 @@ func TestARepeatedClipNextToAFinishedOneIsNotWaiting(t *testing.T) {
 // copiesFrom is a bucket that kept only the copies written from a time on.
 type copiesFrom int64
 
-func (from copiesFrom) Stored(_ context.Context, _ queue.Admitting, chunks []session.Chunk) ([]bool, error) {
-	kept := make([]bool, len(chunks))
+func (from copiesFrom) Stored(_ context.Context, _ queue.Admitting, chunks []session.Chunk) ([]session.StagedCopy, error) {
+	kept := make([]session.StagedCopy, len(chunks))
 	for i, c := range chunks {
-		kept[i] = c.Object.Generation >= int64(from)
+		if c.Object.Generation >= int64(from) {
+			kept[i] = session.CopyStored
+		}
 	}
 	return kept, nil
 }

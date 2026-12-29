@@ -680,7 +680,8 @@ def test_conversations_route_sets_header_only_when_truncated(limit):
                 uid='uid-1',
             )
         if refuse:
-            assert error.value.status_code == 503
+            assert error.value.status_code == 429
+            assert error.value.headers == {'Retry-After': '2'}
             continue
         header_calls = [
             call

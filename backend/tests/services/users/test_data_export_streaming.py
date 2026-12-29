@@ -1,9 +1,14 @@
 import base64
 import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from google.api_core.exceptions import DeadlineExceeded
+
+from database.conversation_markers import ConversationMarkersUnavailable
+from database.firestore_retry import FIRESTORE_NO_RETRY
 
 from services.users import data_export
 
@@ -294,3 +299,163 @@ def test_streaming_export_complete_marker_is_last_section_content(monkeypatch):
         "export_manifest",
         "export_complete",
     ]
+
+
+def _marker_pages(monkeypatch, count):
+    conversations = data_export.conversations_db
+    _stub_all_sections(monkeypatch, iter_all_conversations=conversations.iter_all_conversations)
+    client = MagicMock()
+    monkeypatch.setattr(conversations, 'db', client)
+    monkeypatch.setattr(conversations, '_read_export_conversation', lambda doc, *_: doc.to_dict())
+    collection = client.collection.return_value.document.return_value.collection.return_value
+    collection.document.side_effect = lambda key: SimpleNamespace(id=key)
+    collection.select.return_value.limit.return_value.stream.return_value = [object()]
+    page = collection.order_by.return_value.limit.return_value
+    docs = [SimpleNamespace(id=str(i), to_dict=lambda i=i: {'id': str(i)}) for i in range(count)]
+    page.stream.return_value = docs[:400]
+    page.start_after.return_value.stream.return_value = docs[400:]
+    return client
+
+
+def test_marker_retry_discards_partial_attempt_and_filters_tombstone(monkeypatch):
+    client = _marker_pages(monkeypatch, 101)
+
+    def partial():
+        yield SimpleNamespace(id='0', exists=False)
+        raise DeadlineExceeded('mid-stream')
+
+    client.get_all.side_effect = [
+        partial(),
+        [SimpleNamespace(id=str(i), exists=i == 0) for i in range(100)],
+        [SimpleNamespace(id='100', exists=False)],
+    ]
+    payload = json.loads(''.join(data_export.iter_user_data_export_streaming('uid1')))
+    assert payload['export_complete'] is True
+    assert payload['conversations'] == [{'id': str(i)} for i in range(1, 101)]
+    assert [len(call.args[0]) for call in client.get_all.call_args_list] == [100, 100, 1]
+    for call in client.get_all.call_args_list:
+        assert call.kwargs['retry'] is FIRESTORE_NO_RETRY
+        assert call.kwargs['timeout'] == 5.0
+
+
+def test_marker_budget_spans_pages_and_stops_retry(monkeypatch):
+    client = _marker_pages(monkeypatch, 401)
+    clock = 0.0
+    monkeypatch.setattr(data_export.conversations_db.transcript_multipart, 'monotonic', lambda: clock)
+    timeouts = []
+
+    def read(refs, *, timeout, **kwargs):
+        nonlocal clock
+        timeouts.append(timeout)
+        if len(timeouts) in (1, 3) or refs[0].id == '400':
+            clock += timeout
+            raise DeadlineExceeded('late page')
+        return [SimpleNamespace(id=ref.id, exists=ref.id == '0') for ref in refs]
+
+    client.get_all.side_effect = read
+    payload = json.loads(''.join(data_export.iter_user_data_export_streaming('uid1')))
+    assert timeouts == [5, 5, 5, 2, 2, 2, 2]
+    assert payload['export_complete'] is False
+    assert payload['error']['retryable'] is True
+    assert payload['conversations'] == [{'id': str(i)} for i in range(1, 400)]
+    assert 'memories' not in payload
+
+
+def test_marker_timeout_withholds_entire_first_page(monkeypatch):
+    client = _marker_pages(monkeypatch, 101)
+    client.get_all.side_effect = [
+        [SimpleNamespace(id=str(i), exists=False) for i in range(100)],
+        DeadlineExceeded('first'),
+        DeadlineExceeded('second'),
+    ]
+    payload = json.loads(''.join(data_export.iter_user_data_export_streaming('uid1')))
+    assert payload['conversations'] == []
+    assert payload['export_complete'] is False
+    assert client.get_all.call_count == 3
+
+
+@pytest.mark.parametrize('with_prefix', [False, True])
+def test_photo_marker_failure_closes_only_verified_prefix(monkeypatch, with_prefix):
+    def photos(uid):
+        if with_prefix:
+            yield 'conv1', {'id': 'photo1', 'base64': 'YQ=='}
+        raise ConversationMarkersUnavailable()
+
+    _stub_all_sections(monkeypatch, iter_all_conversation_photos=photos)
+    payload = json.loads(''.join(data_export.iter_user_data_export_streaming('uid1')))
+    assert payload['export_complete'] is False
+    assert ('conversation_photo_manifest' in payload) is with_prefix
+    assert 'export_manifest' not in payload
+
+
+def test_expired_first_attempt_cannot_retry(monkeypatch):
+    client = _marker_pages(monkeypatch, 1)
+    clock = 0.0
+    monkeypatch.setattr(data_export.conversations_db.transcript_multipart, 'monotonic', lambda: clock)
+
+    def expire(*args, **kwargs):
+        nonlocal clock
+        clock += kwargs['timeout']
+        raise DeadlineExceeded('expired')
+
+    client.get_all.side_effect = expire
+    context = data_export.PortabilityReadContext()
+    context.marker_seconds_remaining = 0.25
+    payload = json.loads(''.join(data_export.iter_user_data_export_streaming('uid1', read_context=context)))
+    assert client.get_all.call_count == 1
+    assert client.get_all.call_args.kwargs['timeout'] == 0.25
+    assert payload['export_complete'] is False
+    assert payload['conversations'] == []
+
+
+def test_frame_marker_failure_uses_remaining_conversation_budget(monkeypatch):
+    client = _marker_pages(monkeypatch, 1)
+    clock = 0.0
+    monkeypatch.setattr(data_export.conversations_db.transcript_multipart, 'monotonic', lambda: clock)
+
+    def read(refs, **kwargs):
+        nonlocal clock
+        if refs[0].id == '0':
+            if client.get_all.call_count == 1:
+                clock += 3
+                raise DeadlineExceeded('first conversation attempt')
+            return [SimpleNamespace(id='0', exists=False)]
+        raise DeadlineExceeded('frame parent')
+
+    def rows(uid, name):
+        if name == 'frame_requests':
+            yield {'state': 'expired'}
+            yield {'state': 'expired', 'conversation_id': 'unknown'}
+
+    client.get_all.side_effect = read
+    monkeypatch.setattr(data_export, '_iter_user_subcollection', rows)
+    context = data_export.PortabilityReadContext()
+    context.marker_seconds_remaining = 4.0
+    payload = json.loads(''.join(data_export.iter_user_data_export_streaming('uid1', read_context=context)))
+    assert [call.kwargs['timeout'] for call in client.get_all.call_args_list] == [4, 1, 1, 1]
+    assert payload['frame_requests'] == [{'state': 'expired'}]
+    assert payload['export_complete'] is False
+    assert 'export_manifest' not in payload
+
+
+def test_healthy_frame_checks_can_exceed_retry_budget(monkeypatch):
+    client = _marker_pages(monkeypatch, 1)
+    clock = 0.0
+    monkeypatch.setattr(data_export.conversations_db.transcript_multipart, 'monotonic', lambda: clock)
+
+    def read(refs, **kwargs):
+        nonlocal clock
+        clock += 0.025
+        return [SimpleNamespace(id=ref.id, exists=ref.id == '500') for ref in refs]
+
+    def rows(uid, name):
+        if name == 'frame_requests':
+            for index in range(1, 501):
+                yield {'state': 'expired', 'conversation_id': str(index)}
+
+    client.get_all.side_effect = read
+    monkeypatch.setattr(data_export, '_iter_user_subcollection', rows)
+    payload = json.loads(''.join(data_export.iter_user_data_export_streaming('uid1')))
+    assert clock > 12
+    assert payload['export_complete'] is True
+    assert [row['conversation_id'] for row in payload['frame_requests']] == [str(i) for i in range(1, 500)]

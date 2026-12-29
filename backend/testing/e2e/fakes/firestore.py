@@ -23,7 +23,7 @@ from fake_firestore.document import (
 )
 from fake_firestore.query import FakeQuery
 from google.api_core.exceptions import FailedPrecondition
-from google.cloud.firestore_v1 import LastUpdateOption
+from google.cloud.firestore_v1 import DELETE_FIELD, LastUpdateOption
 from fake_firestore.transaction import FakeTransaction
 
 # Module-level singleton — set by conftest.py before backend imports.
@@ -83,6 +83,26 @@ def _patch_document_id_query_ordering():
     # fake-firestore applies stable sorts in declaration order, making the LAST
     # field primary. Firestore's first order_by is primary. #20629's explicit
     # created_at/document-id cursor reproduced the reversal in the HTTP journey.
+    # A cursor may name the document by reference, as the SDK takes it; snapshots answer __name__ with the ID. Unmatched,
+    # the fake starts over, and a list longer than one page repeats its first page.
+    original_cursor = FakeQuery._apply_cursor
+
+    def _apply_cursor(self, fields, *args, **kwargs):
+        if isinstance(fields, dict) and hasattr(fields.get('__name__'), 'id'):
+            fields = {**fields, '__name__': fields['__name__'].id}
+        return original_cursor(self, fields, *args, **kwargs)
+
+    FakeQuery._apply_cursor = _apply_cursor
+
+    # Firestore leaves a row with an empty field out of a range query; the fake compares None and raises.
+    original_compare = FakeQuery._compare_func
+
+    def _compare_func(self, op):
+        compare = original_compare(self, op)
+        return (lambda x, y: x is not None and compare(x, y)) if op in ('<', '<=', '>', '>=') else compare
+
+    FakeQuery._compare_func = _compare_func
+
     original_query_stream = FakeQuery.stream
     original_get_all = MockFirestore.get_all
 
@@ -139,7 +159,9 @@ def _patch_document_merge_preserves_subcollections():
             try:
                 document = get_by_path(self._data, self._path)
             except KeyError:
-                return _original_document_set(self, data, merge=False, timeout=timeout)
+                # A new document has nothing to delete.
+                present = {name: value for name, value in data.items() if value is not DELETE_FIELD}
+                return _original_document_set(self, present, merge=False, timeout=timeout)
 
             if not isinstance(document, dict):
                 return _original_document_set(self, data, merge=False, timeout=timeout)
@@ -195,12 +217,23 @@ def _patch_document_updates():
             parent[path[-1]] = value
 
     original_update = FakeDocumentReference.update
+    original_time = FakeDocumentSnapshot.update_time
+
+    def _update_time(snapshot):
+        stamp = original_time.__get__(snapshot)
+        snapshot.reference.last_read = LastUpdateOption(stamp), deepcopy(snapshot.to_dict())
+        return stamp
+
+    FakeDocumentSnapshot.update_time = property(_update_time)
 
     def _update(self, data, timeout=None, *, option=None):
         if isinstance(option, LastUpdateOption):
-            # The fake generates a new snapshot timestamp on each access, so
-            # it cannot certify a revision. Exercise the transaction fallback.
-            raise FailedPrecondition('hermetic Firestore does not track document revisions')
+            # The fake generates a fresh timestamp on every read. Only accept
+            # the same reference's last full snapshot while its contents match.
+            if getattr(self, 'last_read', None) != (option, self.get().to_dict()):
+                raise FailedPrecondition('hermetic Firestore snapshot changed')
+            self.last_read = None
+            option = None
         if option is not None:
             raise NotImplementedError('unsupported hermetic Firestore update precondition')
         return original_update(self, data, timeout=timeout)

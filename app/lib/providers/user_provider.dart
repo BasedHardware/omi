@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 
 import 'package:awesome_notifications/awesome_notifications.dart';
@@ -35,7 +34,6 @@ class UserProvider with ChangeNotifier {
   /// Fetches the server's private-cloud-sync flag. Returns `null` on a failed
   /// fetch so the loader can preserve the last known state. Injectable for tests.
   final Future<bool?> Function() _privateCloudSyncFetcher;
-  final PendantJournal _pendantJournal;
 
   /// Persists the private-cloud-sync flag. Returns `false` when the write did
   /// not take effect (no response / non-200 / status != ok). Injectable for tests.
@@ -55,15 +53,13 @@ class UserProvider with ChangeNotifier {
   final Future<bool> Function(List<String> vocabulary) _vocabularySetter;
 
   UserProvider({
-    PendantJournal? pendantJournal,
     Future<bool?> Function()? privateCloudSyncFetcher,
     Future<bool> Function(bool value)? privateCloudSyncSetter,
     AuthService? privateCloudSyncAuth,
     Future<Map<String, dynamic>?> Function()? trainingDataFetcher,
     Future<Map<String, dynamic>?> Function()? transcriptionPreferencesFetcher,
     Future<bool> Function(List<String> vocabulary)? vocabularySetter,
-  })  : _pendantJournal = pendantJournal ?? PendantJournal.instance,
-        _privateCloudSyncFetcher = privateCloudSyncFetcher ?? getPrivateCloudSyncEnabled,
+  })  : _privateCloudSyncFetcher = privateCloudSyncFetcher ?? getPrivateCloudSyncEnabled,
         _privateCloudSyncSetter = privateCloudSyncSetter == null
             ? setPrivateCloudSyncEnabled
             : ((value, {canSend}) => privateCloudSyncSetter(value)),
@@ -110,15 +106,16 @@ class UserProvider with ChangeNotifier {
   bool _isUpdatingSingleLanguageMode = false;
   bool _isUpdatingVocabulary = false;
   int _sessionGeneration = 0;
+
+  /// Numbers each read of the setting when it starts and each write when it ends.
   int _privateCloudSyncRevision = 0;
 
-  Timer? _journalRetry;
-  int _journalDelayMinutes = 1;
+  /// The one whose answer is shown. An older answer never replaces it.
+  int _privateCloudSyncApplied = 0;
 
   @override
   void dispose() {
     _sessionGeneration++;
-    _journalRetry?.cancel();
     super.dispose();
   }
 
@@ -145,8 +142,6 @@ class UserProvider with ChangeNotifier {
 
   void clearUserData() {
     SyncUploadGate.confirmAccountSync(SharedPreferencesUtil().uid, false);
-    _journalRetry?.cancel();
-    _journalDelayMinutes = 1;
     _sessionGeneration++;
     _dataProtectionLevel = 'standard';
     _isLoading = false;
@@ -275,6 +270,18 @@ class UserProvider with ChangeNotifier {
     if (generation == _sessionGeneration) notifyListeners();
   }
 
+  Future<void> _persistNativeBackgroundPrivateCloudSync(String owner, bool enabled) async {
+    if (owner.isEmpty) return;
+    await SharedPreferencesUtil().saveString(
+      'nativeBackgroundPrivateCloudSyncUid',
+      owner,
+    );
+    await SharedPreferencesUtil().saveBool(
+      'nativeBackgroundPrivateCloudSyncEnabled',
+      enabled,
+    );
+  }
+
   Future<void> _loadPrivateCloudSyncStatus(int generation) async {
     final owner = SharedPreferencesUtil().uid;
     final session = SharedPreferencesUtil().accountSession;
@@ -282,7 +289,7 @@ class UserProvider with ChangeNotifier {
     try {
       final enabled = await _privateCloudSyncFetcher();
       if (generation != _sessionGeneration ||
-          revision != _privateCloudSyncRevision ||
+          revision < _privateCloudSyncApplied ||
           session != SharedPreferencesUtil().accountSession) {
         return;
       }
@@ -290,47 +297,16 @@ class UserProvider with ChangeNotifier {
       // flipping the toggle off, which would misreport cloud sync as disabled
       // (and lose recordings the user meant to keep) on a transient error.
       if (enabled != null) {
+        _privateCloudSyncApplied = revision;
         _privateCloudSyncEnabled = enabled;
         SyncUploadGate.confirmAccountSync(owner, enabled);
         _privateCloudSyncKnown = true;
+        await _persistNativeBackgroundPrivateCloudSync(owner, enabled);
       }
     } catch (e) {
       if (generation != _sessionGeneration) return;
       Logger.error('Failed to load private cloud sync status: $e');
       // Keep the cached value on error, don't reset.
-    }
-    if (generation == _sessionGeneration) unawaited(_resumePendantJournal(generation));
-  }
-
-  Future<void> _resumePendantJournal(int generation) async {
-    _journalRetry?.cancel();
-    if (_privateCloudSyncKnown && !_privateCloudSyncEnabled) return;
-    final owner = SharedPreferencesUtil().uid;
-    if (owner.isEmpty) return;
-    bool current() => generation == _sessionGeneration && SharedPreferencesUtil().uid == owner;
-    void retry() {
-      if (!current()) return;
-      _journalRetry?.cancel();
-      _journalRetry = Timer(Duration(minutes: _journalDelayMinutes), () {
-        if (!current()) return;
-        if (_privateCloudSyncKnown) {
-          unawaited(_resumePendantJournal(generation));
-        } else {
-          unawaited(_loadPrivateCloudSyncStatus(generation));
-        }
-      });
-      _journalDelayMinutes = (_journalDelayMinutes * 2).clamp(1, 15);
-    }
-
-    try {
-      bool allowed() => current() && _privateCloudSyncKnown && _privateCloudSyncEnabled;
-      final journal = _pendantJournal;
-      if (!await journal.hasReplayWork(owner) || !current()) return;
-      if (allowed()) await journal.recover(owner, allowed);
-      if (current() && await journal.hasReplayWork(owner)) retry();
-    } catch (error) {
-      Logger.debug('Pendant journal retry after ${error.runtimeType}');
-      retry();
     }
   }
 
@@ -411,7 +387,9 @@ class UserProvider with ChangeNotifier {
 
     final generation = _sessionGeneration;
     try {
-      final success = await setTranscriptionPreferences(singleLanguageMode: value);
+      final success = await setTranscriptionPreferences(
+        singleLanguageMode: value,
+      );
       if (generation != _sessionGeneration) return false;
       if (success) {
         _singleLanguageMode = value;
@@ -445,7 +423,9 @@ class UserProvider with ChangeNotifier {
       }
       return success;
     } catch (e, stackTrace) {
-      Logger.error('Failed to update transcription vocabulary: $e\n$stackTrace');
+      Logger.error(
+        'Failed to update transcription vocabulary: $e\n$stackTrace',
+      );
       return false;
     } finally {
       if (generation == _sessionGeneration) {
@@ -511,7 +491,10 @@ class UserProvider with ChangeNotifier {
         (auth == null || (session != null && auth.isSessionSnapshotCurrent(session)));
   }
 
-  Future<bool> setPrivateCloudSync(bool value, {bool Function()? ownerIsCurrent}) async {
+  Future<bool> setPrivateCloudSync(
+    bool value, {
+    bool Function()? ownerIsCurrent,
+  }) async {
     final generation = _sessionGeneration;
     final owner = SharedPreferencesUtil().uid;
     final session = SharedPreferencesUtil().accountSession;
@@ -522,20 +505,36 @@ class UserProvider with ChangeNotifier {
     notifyListeners();
     try {
       if (!current()) return false;
-      final success = await _privateCloudSyncSetter(value, canSend: current);
-      if (!current()) return false;
-      // A refused or unconfirmed write leaves the last confirmed value visible.
-      if (!success) throw Exception('Server did not confirm private cloud sync update');
-      // Outstanding reads may have captured the setting before the write.
-      _privateCloudSyncRevision++;
-      _privateCloudSyncEnabled = value;
-      SyncUploadGate.confirmAccountSync(owner, value);
-      _privateCloudSyncKnown = true;
-      if (value) {
-        unawaited(_resumePendantJournal(generation));
-      } else {
-        _journalRetry?.cancel();
+      var enabled = value;
+      Object? failure;
+      try {
+        final success = await _privateCloudSyncSetter(value, canSend: current);
+        if (!success) failure = Exception('Server did not confirm private cloud sync update');
+      } catch (e) {
+        failure = e;
       }
+      if (!current()) return false;
+      // Reads that started earlier may have captured the setting before the write.
+      var revision = ++_privateCloudSyncRevision;
+      if (failure != null) {
+        // The server can save the change and still fail to answer. Show what it has now.
+        final saved = await _privateCloudSyncFetcher().timeout(const Duration(seconds: 10)).catchError((_) => null);
+        if (!current()) return false;
+        if (_privateCloudSyncApplied > revision) {
+          // The page was opened during this read and asked later.
+          revision = _privateCloudSyncApplied;
+          enabled = _privateCloudSyncEnabled;
+        } else {
+          if (saved == null) throw failure;
+          enabled = saved;
+        }
+      }
+      _privateCloudSyncApplied = revision;
+      _privateCloudSyncEnabled = enabled;
+      SyncUploadGate.confirmAccountSync(owner, enabled);
+      _privateCloudSyncKnown = true;
+      await _persistNativeBackgroundPrivateCloudSync(owner, enabled);
+      if (enabled != value) throw failure!;
       return true;
     } catch (e, stackTrace) {
       if (!current()) return false;
@@ -567,14 +566,20 @@ class UserProvider with ChangeNotifier {
 
       if (_lastKnownLocation != null && _lastKnownLocation!.latitude != null && _lastKnownLocation!.longitude != null) {
         // Truncate to 4 decimal places for comparison
-        final lastLat = double.parse(_lastKnownLocation!.latitude!.toStringAsFixed(4));
-        final lastLon = double.parse(_lastKnownLocation!.longitude!.toStringAsFixed(4));
+        final lastLat = double.parse(
+          _lastKnownLocation!.latitude!.toStringAsFixed(4),
+        );
+        final lastLon = double.parse(
+          _lastKnownLocation!.longitude!.toStringAsFixed(4),
+        );
         final newLat = double.parse(newLocation.latitude!.toStringAsFixed(4));
         final newLon = double.parse(newLocation.longitude!.toStringAsFixed(4));
 
         // Only update if location has changed up to 4 decimal places
         if (lastLat == newLat && lastLon == newLon) {
-          Logger.log('User has not moved significantly (based on 4 decimal places), skipping geolocation update.');
+          Logger.log(
+            'User has not moved significantly (based on 4 decimal places), skipping geolocation update.',
+          );
           return;
         }
       }
@@ -620,7 +625,9 @@ class UserProvider with ChangeNotifier {
         title: ctx?.l10n.omiSays ?? 'omi says',
         body: l10n == null
             ? 'Migrating to $targetLevel protection...'
-            : l10n.migratingToProtection(dataProtectionLevelLabel(l10n, targetLevel)),
+            : l10n.migratingToProtection(
+                dataProtectionLevelLabel(l10n, targetLevel),
+              ),
         layout: NotificationLayout.Default,
         payload: {'navigate_to': '/settings/data-privacy'},
       );
@@ -695,7 +702,9 @@ class UserProvider with ChangeNotifier {
       title: ctx?.l10n.omiSays ?? 'omi says',
       body: l10n == null
           ? 'Your data is now protected with the new $targetLevel settings.'
-          : l10n.dataProtectedWithSettings(dataProtectionLevelLabel(l10n, targetLevel)),
+          : l10n.dataProtectedWithSettings(
+              dataProtectionLevelLabel(l10n, targetLevel),
+            ),
       layout: NotificationLayout.Default,
       payload: {'navigate_to': '/settings/data-privacy'},
     );

@@ -196,12 +196,20 @@ def normalize_source_platform(value: Any) -> str:
     return value if value in SOURCE_PLATFORMS else 'unknown'
 
 
+def request_client() -> tuple[Optional[str], Optional[str]]:
+    """The platform and app version the current request named; both None outside a request."""
+    context = _context.get()
+    return context.get('client_platform'), context.get('client_version')
+
+
 @contextmanager
 def product_telemetry_context(*, headers: Mapping[str, str]):
     """Request-scoped, non-authoritative client metadata; never trust exclusion headers."""
     token = _context.set(
         {
             'source_platform': normalize_source_platform(headers.get('x-app-platform')),
+            'client_platform': headers.get('x-app-platform'),
+            'client_version': headers.get('x-app-version'),
             'build_channel': headers.get('x-build-channel')
             or headers.get('x-app-build-channel')
             or headers.get('x-release-channel'),
@@ -218,6 +226,8 @@ def bind_websocket_telemetry_context(headers: Mapping[str, str]) -> None:
     _context.set(
         {
             'source_platform': normalize_source_platform(headers.get('x-app-platform')),
+            'client_platform': headers.get('x-app-platform'),
+            'client_version': headers.get('x-app-version'),
             'build_channel': headers.get('x-build-channel')
             or headers.get('x-app-build-channel')
             or headers.get('x-release-channel'),

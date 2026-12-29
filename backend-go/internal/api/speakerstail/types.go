@@ -1,6 +1,10 @@
 package speakerstail
 
-import "time"
+import (
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+)
 
 // Conversation is the product projection returned by the assignment authority.
 type Conversation map[string]any
@@ -34,15 +38,15 @@ type Edit struct {
 
 // Match is the match wire model.
 type Match struct {
-	ConversationID string    `json:"conversation_id"`
-	Title          string    `json:"title"`
-	StartedAt      time.Time `json:"started_at"`
-	SpeakerID      int       `json:"speaker_id"`
-	TalkSeconds    float64   `json:"talk_seconds"`
-	SegmentIDs     []string  `json:"segment_ids"`
-	ClipStart      float64   `json:"clip_start"`
-	ClipEnd        float64   `json:"clip_end"`
-	MatchLevel     string    `json:"match_level"`
+	ConversationID string     `json:"conversation_id"`
+	Title          string     `json:"title"`
+	StartedAt      string     `json:"started_at"`
+	SpeakerID      int        `json:"speaker_id"`
+	TalkSeconds    apix.Float `json:"talk_seconds"`
+	SegmentIDs     []string   `json:"segment_ids"`
+	ClipStart      apix.Float `json:"clip_start"`
+	ClipEnd        apix.Float `json:"clip_end"`
+	MatchLevel     string     `json:"match_level"`
 }
 
 // Matches is the matches wire model.
@@ -177,9 +181,9 @@ type Transcript struct {
 
 // Member is the member wire model.
 type Member struct {
-	ID                     string    `json:"id"`
-	RecordingOffsetSeconds float64   `json:"recording_offset_seconds"`
-	TranscriptSegments     []Segment `json:"transcript_segments"`
+	ID                     string       `json:"id"`
+	RecordingOffsetSeconds apix.Float   `json:"recording_offset_seconds"`
+	TranscriptSegments     []PickerLine `json:"transcript_segments"`
 }
 
 // Segment is the segment wire model.
@@ -209,23 +213,4 @@ type Count struct {
 	ConversationID string  `json:"conversation_id"`
 	AppliedCount   int     `json:"applied_count"`
 	Error          *string `json:"error"`
-}
-
-// Source is the source wire model.
-type Source struct {
-	Device string `json:"device"`
-	Epoch  string `json:"epoch"`
-}
-
-// Capability is the capability wire model.
-type Capability struct {
-	Owner      string `json:"owner"`
-	Version    int    `json:"version"`
-	Generation int64  `json:"generation"`
-	CloudAudio bool   `json:"cloud_audio"`
-	Release    bool   `json:"release"`
-	Enabled    bool   `json:"enabled"`
-	Replay     bool   `json:"replay"`
-	Device     string `json:"device,omitempty"`
-	Epoch      string `json:"epoch,omitempty"`
 }

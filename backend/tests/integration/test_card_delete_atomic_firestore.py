@@ -3,12 +3,14 @@
 A vendor send checks the recording. Between two commits it would still see the deleted interval as live.
 """
 
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import threading
 import time
+from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import Aborted, FailedPrecondition, InvalidArgument
+from google.api_core.exceptions import Aborted, FailedPrecondition, InvalidArgument, ServiceUnavailable
 from google.cloud import firestore
 import pytest
 
@@ -18,14 +20,19 @@ from database import conversations_v3 as v3
 from database import legal_holds
 from database import privacy_check_metrics as metrics
 from database import recording_cuts as cuts
+from database import session_audio_purge_jobs as later
+from database import transcript_multipart
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from tests.integration.test_conversation_batch_purge_emulator import (  # noqa: F401
     _drain_erasures,
     plane,
     route,
 )
+from tests.support.purge_dispatch import purge_tasks  # noqa: F401  (pytest fixture)
 from utils import notification_dispatch
-from utils.conversations import merge_conversations
+from utils.sync.assignment import assign_in_transaction
+from utils.sync.assignment_errors import SyncAssignmentSuperseded
+from utils.conversations import deletion_batch_purge, merge_conversations
 from utils.conversations import merge_conversations_job as merge_job
 from utils.other.account_gate_app import register_account_gate_handlers
 
@@ -99,9 +106,10 @@ def _replace_commit(monkeypatch, commit):
     monkeypatch.setattr(firestore.Transaction, '_commit', commit)
 
 
-def _delete(route, cid='gone', *, cascade=True):
-    with TestClient(route.app, raise_server_exceptions=False) as client:
-        return client.delete(f'/v1/conversations/{cid}' + ('?cascade=true' if cascade else ''))
+def _delete(route, cid='gone', *, cascade=True, revision=None):
+    with TestClient(route.app, raise_server_exceptions=revision is not None) as client:
+        headers = {'X-Omi-Expected-Updated-At': revision.isoformat()} if revision else {}
+        return client.delete(f'/v1/conversations/{cid}' + ('?cascade=true' if cascade else ''), headers=headers)
 
 
 def _assert_blocked(plane):
@@ -159,7 +167,9 @@ def test_a_repeated_delete_writes_the_recording_once(cards, path):
 
 
 @pytest.mark.parametrize('accepted', [False, True])
-def test_lost_contention_answers_a_retry_and_the_retry_finishes(monkeypatch, cards, route, accepted):
+@pytest.mark.parametrize('conditional', [False, True])
+def test_lost_contention_answers_a_retry_and_the_retry_finishes(monkeypatch, cards, route, accepted, conditional):
+    revision = _rows(cards).document('gone').get().update_time if conditional else None
     register_account_gate_handlers(route.app)
     if accepted:
         _busy(monkeypatch, route)
@@ -178,14 +188,14 @@ def test_lost_contention_answers_a_retry_and_the_retry_finishes(monkeypatch, car
         contended.setattr(firestore.Transaction, '_commit', lose_the_delete)
         contended.setattr(tombstones, 'DELETE_RETRY_SECONDS', 1.0)
         started = time.monotonic()
-        refused = _delete(route)
+        refused = _delete(route, revision=revision)
         waited = time.monotonic() - started
     assert (refused.status_code, refused.json()) == (409, {'detail': 'account_gate_busy'}), 'released apps retry it'
     assert waited < 20, 'released apps stop reading after 30 s'
     assert refusals._value.get() == before[0] + 1 and conflicts._value.get() > before[1]
     _assert_untouched(cards)
 
-    assert _delete(route).status_code == 204
+    assert _delete(route, revision=revision).status_code == 204
     _drain_erasures(monkeypatch, route)
     _assert_cut(cards)
     assert not _rows(cards).document('gone').get().exists
@@ -255,7 +265,9 @@ def test_a_hold_on_either_side_of_a_delete_never_cuts_and_never_unblocks(monkeyp
 
 
 @pytest.mark.parametrize('cascade', [True, False])
-def test_a_hold_released_during_the_delete_still_ends_in_a_cut(monkeypatch, cards, route, cascade):
+@pytest.mark.parametrize('conditional', [False, True])
+def test_a_hold_released_during_the_delete_still_ends_in_a_cut(monkeypatch, cards, route, cascade, conditional):
+    revision = _rows(cards).document('gone').get().update_time if conditional else None
     accept = tombstones.accept_deletion
 
     def released_first(*args, **kwargs):
@@ -265,7 +277,7 @@ def test_a_hold_released_during_the_delete_still_ends_in_a_cut(monkeypatch, card
 
     monkeypatch.setattr(tombstones, 'accept_deletion', released_first)
     _hold(cards)
-    assert _delete(route, cascade=cascade).status_code == 204
+    assert _delete(route, cascade=cascade, revision=revision).status_code == 204
     _drain_erasures(monkeypatch, route)
     _assert_cut(cards)
     assert not _rows(cards).document('gone').get().exists
@@ -393,6 +405,171 @@ def test_a_resumed_merge_leaves_the_claims_of_a_card_of_another_merge(monkeypatc
     assert _rows(cards).document('kept').get().exists
 
 
+@pytest.mark.parametrize('gone', [False, True], ids=['row still there', 'row erased'])
+def test_deleting_the_merged_card_takes_the_sources_a_lost_worker_left(monkeypatch, cards, route, gone):
+    """The merged card held the speech of both, so none of it may stay behind."""
+    resume = _sealed_merge(monkeypatch, cards, 'gone', 'kept')
+    _busy(monkeypatch, route)
+    assert _delete(route, 'merged').status_code == 204
+    if gone:
+        _rows(cards).document('merged').delete()
+
+    assert resume()
+    for cid in ('gone', 'kept'):
+        assert _mark(cards, cid).exists and _rows(cards).document(cid).get().to_dict()['deleted']
+    assert resume(), 'a repeat changes nothing'
+
+    assert 'erased' in _drain_erasures(monkeypatch, route)
+    row = _recording(cards).to_dict()
+    assert row['claims'] == [] and not row.get(cuts.SEND_BLOCKED)
+    assert _claim('gone', 0, 60) in row['deleted_spans'] and _claim('kept', 90, 150) in row['deleted_spans']
+    assert not any(_rows(cards).document(cid).get().exists for cid in ('gone', 'kept', 'merged'))
+
+
+def _lost_before_the_seal(cards):
+    """A merge whose worker was lost with the merged card already on screen. Returns its rollback."""
+    job = f'merge-{cards.uid}'
+    _rows(cards).document('merged').set({**_card('merged', 0, 60), 'merge_target_job_id': job})
+    for cid in ('gone', 'kept'):
+        _rows(cards).document(cid).update({'status': 'merging', 'merge_job_id': job})
+    cards.client.collection('conversation_finalization_jobs').document(job).set(
+        {
+            'kind': 'conversation_merge',
+            'uid': cards.uid,
+            'merge_target_id': 'merged',
+            'conversation_ids': ['gone', 'kept'],
+            'status': 'leased',
+            'phase': 'target_started',
+            'lease_epoch': 1,
+            'created_at': datetime.now(timezone.utc) - timedelta(minutes=11),
+            'reconcile_after_at': datetime.now(timezone.utc) - timedelta(minutes=1),
+        }
+    )
+    return lambda: merge_job.reconcile(job, firestore_client=cards.client)
+
+
+@pytest.mark.parametrize('gone', [False, True], ids=['row still there', 'row erased'])
+def test_deleting_a_merged_card_before_its_merge_is_done_takes_the_sources(monkeypatch, cards, route, gone):
+    """The rollback used to hand both sources back, with the words the owner had just deleted."""
+    rollback = _lost_before_the_seal(cards)
+    monkeypatch.setattr(merge_conversations, 'cleanup_failed_merge_target', lambda *_: True)
+    _busy(monkeypatch, route)
+    assert _delete(route, 'merged').status_code == 204
+    if gone:
+        _rows(cards).document('merged').delete()
+
+    assert rollback() == 'rolled_back'
+    for cid in ('gone', 'kept'):
+        assert _mark(cards, cid).exists and _rows(cards).document(cid).get().to_dict()['deleted']
+    assert rollback() == 'fenced', 'the job is over'
+
+    assert 'erased' in _drain_erasures(monkeypatch, route)
+    row = _recording(cards).to_dict()
+    assert row['claims'] == [] and not row.get(cuts.SEND_BLOCKED)
+    assert _claim('gone', 0, 60) in row['deleted_spans'] and _claim('kept', 90, 150) in row['deleted_spans']
+    assert not any(_rows(cards).document(cid).get().exists for cid in ('gone', 'kept'))
+
+
+@pytest.mark.parametrize('sealed', [True, False], ids=['sealed', 'before the seal'])
+def test_a_source_whose_transcript_is_erased_already_does_not_stop_the_rest(monkeypatch, cards, route, sealed):
+    """An earlier try deleted the first source and stopped. Its erasure ran before the second source had its turn."""
+    if sealed:
+        finish = _sealed_merge(monkeypatch, cards, 'gone', 'kept')
+    else:
+        finish = _lost_before_the_seal(cards)
+        monkeypatch.setattr(merge_conversations, 'cleanup_failed_merge_target', lambda *_: True)
+    _busy(monkeypatch, route)
+    assert _delete(route, 'merged').status_code == 204
+    tombstones.accept_deletion(cards.uid, 'gone')
+    parts_erased = {'format': transcript_multipart.FORMAT}
+    _rows(cards).document('gone').update({'transcript_segments': parts_erased})
+
+    assert finish()
+    assert _mark(cards, 'kept').exists and _rows(cards).document('kept').get().to_dict()['deleted']
+
+
+def test_a_rolled_back_merge_still_hands_its_sources_back(monkeypatch, cards):
+    """The rollback removes the merged card itself. That is not a delete by the owner, also on a second try."""
+    rollback = _lost_before_the_seal(cards)
+    # The rollback's own cleanup runs; only the stores outside Firestore are left out.
+    monkeypatch.setattr(merge_conversations, 'MemoryService', MagicMock())
+    monkeypatch.setattr(merge_conversations, 'delete_vector', MagicMock())
+    monkeypatch.setattr(merge_conversations, 'delete_conversation_audio_files', MagicMock())
+    assert rollback() == 'rolled_back'
+    assert not _rows(cards).document('merged').get().exists and not _mark(cards, 'merged').exists
+    for cid in ('gone', 'kept'):
+        row = _rows(cards).document(cid).get().to_dict()
+        assert row['status'] == 'completed' and not row.get('deleted') and 'merge_job_id' not in row
+        assert not _mark(cards, cid).exists
+
+
+def test_a_held_account_keeps_but_hides_the_sources_of_a_deleted_merged_card(monkeypatch, cards, route):
+    resume = _sealed_merge(monkeypatch, cards, 'gone', 'kept')
+    _hold(cards)
+    assert _delete(route, 'merged').status_code == 204
+    assert resume()
+    for cid in ('gone', 'kept'):
+        assert _mark(cards, cid).to_dict()['legal_hold_deferred'] is True
+        assert _rows(cards).document(cid).get().to_dict()['deleted'] is True
+    row = _recording(cards).to_dict()
+    assert len(row['claims']) == 2 and 'deleted_spans' not in row
+
+
+@pytest.mark.parametrize('resumed', [False, True])
+def test_a_merge_follows_speech_that_sync_moved_after_the_card_was_read(monkeypatch, cards, route, resumed):
+    read = _card('gone', 0, 60)
+    _rows(cards).document('merged').set(_card('merged', 0, 60))
+    _rows(cards).document('synced').set({'id': 'synced', 'recording': True, 'claims': [_claim('gone', 0, 60)]})
+    _rows(cards).document('rec').update({'claims': [_claim('kept', 90, 150)]})
+    _rows(cards).document('gone').update({'v3_recording_ids': ['synced']})
+
+    v3.transfer_claims(cards.uid, [read], {'id': 'merged'}, resumed=resumed, firestore_client=cards.client)
+    assert _recording(cards, 'synced').to_dict()['claims'] == [_claim('merged', 0, 60)]
+    assert _rows(cards).document('merged').get().to_dict()['v3_recording_ids'] == ['rec', 'synced']
+
+    # The merged card's own delete finds the speech there too.
+    assert _delete(route, 'merged').status_code == 204
+    assert _recording(cards, 'synced').to_dict()['deleted_spans'] == [_claim('merged', 0, 60)]
+
+
+def test_the_merged_card_lists_speech_that_sync_moved_before_the_resume(monkeypatch, cards, route):
+    resume = _sealed_merge(monkeypatch, cards, 'gone', 'kept')
+    _rows(cards).document('synced').set({'id': 'synced', 'recording': True, 'claims': [_claim('gone', 0, 60)]})
+    _rows(cards).document('empty').set({'id': 'empty', 'recording': True, 'claims': []})
+    _rows(cards).document('moved').set({'id': 'moved', 'recording': True, 'claims': [_claim('merged', 60, 70)]})
+    _rows(cards).document('rec').update({'claims': [_claim('kept', 90, 150)]})
+    _rows(cards).document('gone').update({'v3_recording_ids': ['synced', 'empty', 'moved']})
+
+    assert resume()
+    # A recording where no source holds speech is left out: the merged card's delete would cut it.
+    assert _rows(cards).document('merged').get().to_dict()['v3_recording_ids'] == ['rec', 'moved', 'synced']
+    assert _delete(route, 'merged').status_code == 204
+    assert _recording(cards, 'synced').to_dict()['deleted_spans'] == [_claim('merged', 0, 60)]
+
+
+@pytest.mark.parametrize('from_recordings', [True, False], ids=['card', 'old card'])
+def test_a_merged_card_removed_by_another_merge_keeps_the_sources_a_lost_worker_left(
+    monkeypatch, cards, from_recordings
+):
+    resume = _sealed_merge(monkeypatch, cards, 'gone', 'kept')
+    if not from_recordings:
+        _rows(cards).document('merged').set({'id': 'merged'})
+    tombstones.record_deletion(cards.uid, 'merged')
+    _mark(cards, 'merged').reference.update({'sync_merged_into': 'later'})  # as a merge marks what it removes
+    _rows(cards).document('merged').delete()
+
+    with pytest.raises(merge_job.MergeLeaseLost):
+        resume()
+    for cid in ('gone', 'kept'):
+        assert _rows(cards).document(cid).get().exists and not _mark(cards, cid).exists
+
+
+def test_a_claim_without_times_does_not_stop_a_resumed_merge(monkeypatch, cards):
+    _rows(cards).document('rec').update({'claims': [{'conversation_id': 'gone'}, _claim('kept', 90, 150)]})
+    assert _sealed_merge(monkeypatch, cards, 'gone')()
+    assert _recording(cards).to_dict()['claims'] == [_claim('kept', 90, 150), {'conversation_id': 'merged'}]
+
+
 def test_a_merge_leaves_the_block_when_the_merged_card_is_deleted_too(monkeypatch, cards, route):
     _busy(monkeypatch, route)
     _rows(cards).document('merged').set(_card('merged', 0, 60))
@@ -424,15 +601,17 @@ def test_a_merge_that_takes_the_claim_takes_the_block_with_it(monkeypatch, cards
     assert _claim('merged', 0, 60) in row['claims']
 
 
-def _fill(monkeypatch, plane):
-    """Bring the recording to the document size limit, to the byte."""
-    ref, room = _rows(plane).document('rec'), 1_048_576
-    while room > 1:
-        room //= 2
-        try:
-            ref.update({'transcript': 'x' * (len(ref.get().to_dict().get('transcript', '')) + room)})
-        except InvalidArgument:
-            pass
+def _fill(monkeypatch, plane, *cids):
+    """Bring the recording, or these documents, to the document size limit, to the byte. Returns the first."""
+    refs = [_rows(plane).document(cid) for cid in cids or ('rec',)]
+    for ref in refs:
+        room = 1_048_576
+        while room > 1:
+            room //= 2
+            try:
+                ref.update({'transcript': 'x' * (len(ref.get().to_dict().get('transcript', '')) + room)})
+            except InvalidArgument:
+                pass
     commit = firestore.Transaction._commit
 
     def refuse_as_production_does(self):
@@ -443,7 +622,7 @@ def _fill(monkeypatch, plane):
             raise InvalidArgument('cannot be written because its size exceeds the maximum allowed size') from error
 
     _replace_commit(monkeypatch, refuse_as_production_does)
-    return ref
+    return refs[0]
 
 
 @pytest.mark.parametrize('busy', [True, False])
@@ -661,3 +840,496 @@ def test_a_card_of_many_recordings_still_commits_whole(plane, monkeypatch, path)
     marked = _mark(plane).update_time
     changed = list(plane.client.get_all([_rows(plane).document(rid) for rid in rids], field_paths=['claims']))
     assert len(changed) == 600 and {snapshot.update_time for snapshot in changed} == {marked}
+
+
+@pytest.fixture
+def merged_card(cards, purge_tasks):  # noqa: F811  (pytest fixture)
+    """The deleted card was cut from two recordings, one of them only its own, and has two merged sources."""
+    _rows(cards).document('own').set({'recording': True, 'status': 'completed', 'claims': [_claim('gone', 0, 60)]})
+    _rows(cards).document('source').set({'deleted': True, 'sync_merged_into': 'gone'})
+    words = {'structured': {'title': 'synthetic'}, 'transcript_segments': [{'text': 'synthetic'}]}
+    _rows(cards).document('gone').set(
+        {**_card('gone', 0, 60, 'own', 'rec'), **words, 'sync_merged_from': ['source', 'lost']}
+    )
+    return cards
+
+
+def _owed_audio(plane, cid='gone'):
+    return later._delete_ref(plane.client, plane.uid, cid).get()
+
+
+def _record(plane, cid='gone'):
+    with deletion_batch_purge.deferred_batch_purges(plane.uid):
+        tombstones.record_deletion(plane.uid, cid, expected_exists=True)
+
+
+def _parts(plane):
+    """All that one delete writes, except its two purge jobs, which a repeat arms again."""
+    return [_mark(plane), _rows(plane).document('gone').get(), *_recordings(plane), _owed_audio(plane)]
+
+
+def _recordings(plane):
+    return [_recording(plane, 'own'), _recording(plane)]
+
+
+def _assert_whole(plane):
+    mark, row, own, _, owed = parts = _parts(plane)
+    assert len({part.update_time for part in parts}) == 1, 'one commit'
+    assert row.get('deleted') is True and mark.get(later.UNRESOLVED_SOURCES) == ['lost']
+    assert own.get('claims') == [] and own.get('v3_audio_purge_pending') is True
+    assert own.get('deleted_spans') == [_claim('gone', 0, 60)]
+    _assert_cut(plane)
+    assert _recording(plane).get('v3_audio_purge_pending') is False, 'another card still plays it'
+    assert owed.get('conversation_ids') == ['source', 'gone']
+
+
+def test_one_commit_hides_a_merged_card_cuts_its_recordings_and_owes_its_sources(merged_card):
+    _record(merged_card)
+    _assert_whole(merged_card)
+    first = _parts(merged_card)
+    _record(merged_card)
+    _, row, *recordings, owed = _parts(merged_card)
+    assert [part.update_time for part in (row, *recordings, owed)] == [part.update_time for part in first[1:]]
+    assert _mark(merged_card).to_dict() == first[0].to_dict()
+
+
+def test_a_lost_commit_reply_repeats_nothing(monkeypatch, merged_card):
+    commit, tries = firestore.Transaction._commit, []
+
+    def lose_the_reply(self):
+        ours = any('deleted_conversations' in write.update.name for write in self._write_pbs)
+        result = commit(self)
+        if ours:
+            tries.append(_parts(merged_card))
+            if len(tries) == 1:
+                raise Aborted('the reply was lost')
+        return result
+
+    _replace_commit(monkeypatch, lose_the_reply)
+    _record(merged_card)
+    assert len(tries) == 2
+    (mark, *first), (again, *second) = tries
+    assert [part.update_time for part in first] == [part.update_time for part in second]
+    assert mark.to_dict() == again.to_dict()
+    assert mark.get(later.UNRESOLVED_SOURCES) == ['lost']
+
+
+def test_a_failed_commit_leaves_a_merged_card_and_all_its_parts_alone(monkeypatch, merged_card):
+    before = [(part.exists, part.to_dict(), part.update_time) for part in _parts(merged_card)]
+    with monkeypatch.context() as lost:
+        lost.setattr(firestore.Transaction, '_commit', lambda self: (_ for _ in ()).throw(SystemError('lost')))
+        with pytest.raises(SystemError):
+            _record(merged_card)
+    assert [(part.exists, part.to_dict(), part.update_time) for part in _parts(merged_card)] == before
+    _record(merged_card)
+    _assert_whole(merged_card)
+
+
+def test_a_full_merged_card_gives_up_its_words_and_still_goes_in_one_commit(monkeypatch, merged_card):
+    _fill(monkeypatch, merged_card, 'gone')
+    _record(merged_card)
+    _assert_whole(merged_card)
+    assert not {'structured', 'transcript_segments'} & _rows(merged_card).document('gone').get().to_dict().keys()
+
+
+def test_a_full_recording_does_not_cost_a_card_with_room_its_words(monkeypatch, merged_card):
+    _fill(monkeypatch, merged_card)
+    with pytest.raises(tombstones.RecordingCutOwed):
+        _record(merged_card)
+    row = _rows(merged_card).document('gone').get().to_dict()
+    assert row['deleted'] is True and row['transcript_segments'] and row['v3_recording_ids'] == ['own', 'rec']
+    assert all('deleted_spans' not in recording.to_dict() for recording in _recordings(merged_card))
+    assert _mark(merged_card).get(later.UNRESOLVED_SOURCES) == ['lost']
+
+
+def test_a_full_card_of_a_full_recording_is_hidden_and_its_cut_stays_owed(monkeypatch, merged_card):
+    ref = _fill(monkeypatch, merged_card, 'rec', 'gone')
+    with pytest.raises(tombstones.RecordingCutOwed):
+        _record(merged_card)
+    assert _rows(merged_card).document('gone').get().get('deleted') is True
+    assert all('deleted_spans' not in recording.to_dict() for recording in _recordings(merged_card))
+    ref.update({'transcript': ''})
+    _record(merged_card)
+    _assert_cut(merged_card)
+    assert _recording(merged_card, 'own').get('v3_audio_purge_pending') is True
+
+
+def test_the_largest_delete_reads_first_and_commits_whole(plane, monkeypatch, purge_tasks):  # noqa: F811
+    monkeypatch.setattr(tombstones, 'DELETE_RETRY_SECONDS', 300.0)
+    rids = [f'r{number:04d}' for number in range(600)]
+    sources = [f's{number:04d}' for number in range(200)]
+    batch = plane.client.bulk_writer()
+    for number, rid in enumerate(rids):
+        claims = [_claim('gone', number, number + 1), *(_claim(f'kept-{n}', 1000 + n, 1001 + n) for n in range(20))]
+        batch.set(_rows(plane).document(rid), {'recording': True, 'status': 'completed', 'claims': claims})
+    for source in sources[::2]:
+        batch.set(_rows(plane).document(source), {'deleted': True, 'sync_merged_into': 'gone'})
+    batch.close()
+    card = {**_card('gone', 0, 600, *rids), 'sync_merged_from': sources, 'sync_batch_session_id': 'synthetic'}
+    _rows(plane).document('gone').set(card)
+
+    plan, commit, sizes, open_transactions = cuts.plan_cut, firestore.Transaction._commit, [], []
+    begin = firestore.Transaction._begin
+
+    def begun(self, *args, **kwargs):
+        open_transactions.append(self)
+        return begin(self, *args, **kwargs)
+
+    def last_read(*args, **kwargs):
+        writes = plan(*args, **kwargs)
+        assert not open_transactions[-1]._write_pbs, 'the client refuses a transactional read after a write itself'
+        return writes
+
+    def measured(self):
+        if any('deleted_conversations' in write.update.name for write in self._write_pbs):
+            sizes.append((len(self._write_pbs), sum(type(write).pb(write).ByteSize() for write in self._write_pbs)))
+        return commit(self)
+
+    monkeypatch.setattr(firestore.Transaction, '_begin', begun)
+    monkeypatch.setattr(cuts, 'plan_cut', last_read)
+    _replace_commit(monkeypatch, measured)
+    _record(plane)
+    print('writes, bytes:', sizes)
+    [(count, size)] = sizes
+    assert count <= len(rids) + 7, 'merged sources add no write'
+    assert size < 10 << 20, 'the request limit of Firestore'
+    marked = _mark(plane)
+    changed = list(plane.client.get_all([_rows(plane).document(rid) for rid in rids], field_paths=['claims']))
+    parts = [*changed, _rows(plane).document('gone').get(), _owed_audio(plane)]
+    assert {part.update_time for part in parts} == {marked.update_time}
+    assert marked.get(later.UNRESOLVED_SOURCES) == sources[1::2]
+    assert _owed_audio(plane).get('conversation_ids') == [*sources[::2], 'gone']
+
+
+@pytest.fixture
+def full_source(monkeypatch, cards):
+    """A merged source with no room for the flag. Its parent's delete reaches it after the account gate is gone."""
+    words = {'structured': {'title': 'synthetic'}, 'transcript_segments': [{'text': 'synthetic'}]}
+    _rows(cards).document('source').set({'id': 'source', 'sync_merged_into': 'gone', **words})
+    _rows(cards).document('gone').update({'sync_merged_from': ['source']})
+    monkeypatch.setattr(merge_conversations, 'delete_vector', MagicMock())
+    monkeypatch.setattr(merge_conversations, 'delete_conversation_audio_files', MagicMock())
+    _fill(monkeypatch, cards, 'source')
+    return cards
+
+
+def _held_count():
+    return metrics.DELETE_COMMITS.labels('delete', 'held')._value.get()
+
+
+def _assert_source_untouched(plane, before):
+    row = _rows(plane).document('source').get()
+    assert (row.to_dict(), row.update_time) == (before.to_dict(), before.update_time)
+    assert row.get('transcript_segments') and not _mark(plane, 'source').exists
+
+
+def test_a_hold_keeps_the_words_of_a_full_row_and_its_release_ends_that(full_source):
+    before, held = _rows(full_source).document('source').get(), _held_count()
+    _hold(full_source)
+    with pytest.raises(legal_holds.LegalHoldActive):
+        tombstones.record_deletion(full_source.uid, 'source')
+    _assert_source_untouched(full_source, before)
+    assert _held_count() == held + 1
+    _hold(full_source, active=False)
+    tombstones.record_deletion(full_source.uid, 'source')
+    row = _rows(full_source).document('source').get().to_dict()
+    assert row['deleted'] is True and not {'structured', 'transcript_segments'} & row.keys()
+    assert _mark(full_source, 'source').exists
+
+
+def test_a_hold_that_lands_at_the_commit_of_a_full_row_keeps_its_words(monkeypatch, full_source):
+    before, landed, commit = _rows(full_source).document('source').get(), [], firestore.Transaction._commit
+
+    def hold_first(self):
+        drops_words = any('structured' in write.update_mask.field_paths for write in self._write_pbs)
+        if drops_words and not landed:
+            landed.append(1)
+            self._rollback()
+            _hold(full_source)
+            raise Aborted('the hold changed what this read')
+        return commit(self)
+
+    _replace_commit(monkeypatch, hold_first)
+    with pytest.raises(legal_holds.LegalHoldActive):
+        tombstones.record_deletion(full_source.uid, 'source')
+    assert landed
+    _assert_source_untouched(full_source, before)
+
+
+def test_the_hold_is_read_in_the_transaction_that_drops_the_words(monkeypatch, full_source):
+    api, seen = full_source.client._firestore_api, []
+    read = api.batch_get_documents
+
+    def watched(request, *args, **kwargs):
+        seen.extend((name.split('/')[-2], bool(request.get('transaction'))) for name in request['documents'])
+        return read(request, *args, **kwargs)
+
+    monkeypatch.setattr(api, 'batch_get_documents', watched)
+    tombstones.record_deletion(full_source.uid, 'source')
+    assert seen.count((legal_holds.LEGAL_HOLDS_COLLECTION, True)) == 1, 'only the attempt that drops words reads it'
+    assert (legal_holds.LEGAL_HOLDS_COLLECTION, False) not in seen
+
+
+@pytest.mark.parametrize('unreadable', ['malformed', 'unavailable'])
+def test_a_hold_that_cannot_be_read_keeps_the_words_of_a_full_row(monkeypatch, full_source, unreadable):
+    before = _rows(full_source).document('source').get()
+    if unreadable == 'malformed':
+        hold = full_source.client.collection(legal_holds.LEGAL_HOLDS_COLLECTION).document(full_source.uid)
+        hold.set({'active': False})
+        refused = legal_holds.LegalHoldAuthorityUnavailable
+    else:
+        refused = ServiceUnavailable
+        monkeypatch.setattr(tombstones, '_held', lambda *_: (_ for _ in ()).throw(ServiceUnavailable('no answer')))
+    with pytest.raises(refused):
+        tombstones.record_deletion(full_source.uid, 'source')
+    _assert_source_untouched(full_source, before)
+
+
+def test_a_cleanup_refused_for_a_hold_stays_owed_and_waits_an_hour(monkeypatch, full_source, route):
+    """The hold lands after the runner checked for one. The parent and its other sources wait with this one."""
+    before = _rows(full_source).document('source').get()
+    erase = route.routes.delete_conversation_and_frame_evidence
+
+    def with_its_sources(uid, cid):
+        full_source.client.collection(legal_holds.LEGAL_HOLDS_COLLECTION).document(uid).set(landing[0])
+        tombstones.record_deletion(uid, 'source')
+        return erase(uid, cid)
+
+    _hold(full_source)
+    active = full_source.client.collection(legal_holds.LEGAL_HOLDS_COLLECTION).document(full_source.uid).get().to_dict()
+    _hold(full_source, active=False)
+    landing = [active]
+    monkeypatch.setattr(route.routes, 'delete_conversation_and_frame_evidence', with_its_sources)
+    _busy(monkeypatch, route)
+    assert _delete(route).status_code == 204
+    owed = jobs.erasure_job_ref(full_source.client, full_source.uid, 'gone')
+    assert _drain_erasures(monkeypatch, route, passes=1) == ['held']
+    _assert_source_untouched(full_source, before)
+    row = owed.get().to_dict()
+    assert row['last_outcome'] == 'held' and row['due_at'] >= jobs._now() + timedelta(minutes=59)
+    assert _rows(full_source).document('gone').get().exists
+
+    landing[0] = {**active, 'active': False}
+    _hold(full_source, active=False)
+    assert 'erased' in _drain_erasures(monkeypatch, route)
+    assert _mark(full_source, 'source').exists and not owed.get().exists
+
+
+def test_a_delete_without_a_runner_answers_an_error_under_a_hold_and_a_repeat_finishes(monkeypatch, full_source, route):
+    """The hold lands when the account gate is gone, just before the merged source goes."""
+    before = _rows(full_source).document('source').get()
+    register_account_gate_handlers(route.app)
+    erase, landing = route.routes.delete_conversation_and_frame_evidence, [True]
+
+    def with_its_sources(uid, cid):
+        if landing:
+            landing.clear()
+            _hold(full_source)
+        tombstones.record_deletion(uid, 'source')
+        return erase(uid, cid)
+
+    monkeypatch.setattr(route.routes, 'delete_conversation_and_frame_evidence', with_its_sources)
+    answer = _delete(route, cascade=False)
+    assert answer.status_code == 409 and answer.json() == {'detail': 'account_gate_busy'}
+    assert 'X-Omi-Delete-Outcome' not in answer.headers
+    _assert_source_untouched(full_source, before)
+    assert _rows(full_source).document('gone').get().exists
+
+    _hold(full_source, active=False)
+    assert _delete(route, cascade=False).status_code == 204
+    assert _mark(full_source, 'source').exists and not _rows(full_source).document('gone').get().exists
+
+
+def _sync_row(cid, start, locked):
+    return {
+        'id': cid,
+        'is_locked': locked,
+        'source': 'omi',
+        'status': 'completed',
+        'started_at': _at(start),
+        'finished_at': _at(start + 20),
+        'sync_content_revision': 1,
+        'transcript_segments': [{'id': cid, 'start': 0, 'end': 20, 'text': 'Synthetic speech ' + cid}],
+    }
+
+
+def _sync_bridge(plane, locked):
+    @firestore.transactional
+    def merge(tx):
+        return assign_in_transaction(
+            tx,
+            plane.client.collection('users').document(plane.uid),
+            _sync_row('a', 90, locked),
+            candidate_id='b',
+            decode=deepcopy,
+            encode=deepcopy,
+            invalidate=lambda _: None,
+        )
+
+    return merge(plane.client.transaction())
+
+
+def _delete_state(plane):
+    # Compare update times too, so a rewrite with identical contents cannot pass.
+    user = plane.client.collection('users').document(plane.uid)
+    collections = [
+        user.collection(name)
+        for name in (
+            'conversations',
+            'deleted_conversations',
+            'memories',
+            'action_items',
+            'people',
+            'conversation_history',
+        )
+    ] + [
+        plane.client.collection(name)
+        for name in (
+            jobs.COLLECTION,
+            jobs.ERASURE_COLLECTION,
+            jobs.PARTIAL_ERASURE_COLLECTION,
+            jobs.SESSION_AUDIO_COLLECTION,
+        )
+    ]
+    return {
+        doc.reference.path: (doc.update_time, doc.to_dict())
+        for collection in collections
+        for doc in collection.stream()
+    }
+
+
+@pytest.mark.parametrize('locked', [False, True])
+@pytest.mark.parametrize('road', ['cascade', 'partial', 'busy', 'held', 'held_partial'])
+@pytest.mark.parametrize('when', ['before_request', 'before_commit'])
+def test_sync_wins_before_conditional_delete(monkeypatch, plane, route, locked, road, when):
+    monkeypatch.setattr(merge_conversations, 'delete_conversation_audio_files', MagicMock())
+    monkeypatch.setattr(merge_conversations, 'delete_vector', MagicMock())
+    rows = _rows(plane)
+    for cid, start in [('a', 0), ('b', 180), ('c', 7200)]:
+        rows.document(cid).set(_sync_row(cid, start, locked))
+    user = plane.client.collection('users').document(plane.uid)
+    for name in ('memories', 'action_items', 'people', 'conversation_history'):
+        user.collection(name).document('linked-b').set({'conversation_id': 'b'})
+    revision = rows.document('a').get().update_time
+    independent = rows.document('c').get()
+    cascade = not road.endswith('partial')
+    if road == 'busy':
+        _busy(monkeypatch, route)
+    elif road.startswith('held'):
+        _hold(plane)
+    merged = {}
+
+    def merge():
+        result, _, _ = _sync_bridge(plane, locked)
+        assert result['id'] == 'a' and 'b' in result['sync_merged_from']
+        assert rows.document('b').get().get('sync_merged_into') == 'a'
+        merged.update(_delete_state(plane))
+
+    if when == 'before_request':
+        merge()
+    else:
+        commit = firestore.Transaction._commit
+
+        def merge_at_commit(self):
+            if not merged and any('deleted_conversations' in write.update.name for write in self._write_pbs):
+                self._rollback()  # release the emulator's pessimistic locks before letting sync win
+                merge()
+                raise Aborted('sync committed first')
+            return commit(self)
+
+        _replace_commit(monkeypatch, merge_at_commit)
+
+    for _ in range(2):
+        answer = _delete(route, 'a', cascade=cascade, revision=revision)
+        assert (answer.status_code, answer.text) == (412, '{"detail":"conversation_revision_changed"}')
+        assert merged and _delete_state(plane) == merged
+        for effect in (
+            merge_conversations.delete_vector,
+            merge_conversations.delete_conversation_audio_files,
+            route.routes.delete_privacy_conversation_audio,
+            route.routes.delete_owner_prompt_embedding_cache,
+            route.routes.delete_vector,
+            route.routes.delete_transcript_chunk_vectors,
+            route.routes.delete_conversation_screen_frames,
+            route.routes.record_product_event,
+        ):
+            effect.assert_not_called()
+
+    fresh = rows.document('a').get().update_time
+    answer = _delete(route, 'a', cascade=cascade, revision=fresh)
+    assert answer.status_code == 204 and _mark(plane, 'a').exists
+    assert rows.document('c').get().update_time == independent.update_time
+    accepted = _delete_state(plane)
+    again = _delete(route, 'a', cascade=cascade, revision=fresh)
+    assert (again.status_code, again.headers['X-Omi-Delete-Outcome']) == (204, 'already_deleted')
+    assert _delete_state(plane) == accepted
+    route.routes.record_product_event.assert_called_once()
+
+
+@pytest.mark.parametrize('road', ['cascade', 'partial', 'busy', 'held', 'held_partial'])
+def test_conditional_delete_wins_before_sync(monkeypatch, plane, route, road):
+    rows = _rows(plane)
+    for cid, start in [('a', 0), ('b', 180), ('c', 7200)]:
+        rows.document(cid).set(_sync_row(cid, start, True))
+    donor = rows.document('b').get()
+    if road == 'busy':
+        _busy(monkeypatch, route)
+    if road.startswith('held'):
+        _hold(plane)
+    answer = _delete(route, 'a', cascade=not road.endswith('partial'), revision=rows.document('a').get().update_time)
+    assert answer.status_code == 204
+    before = _delete_state(plane)
+    with pytest.raises(SyncAssignmentSuperseded):
+        _sync_bridge(plane, True)
+    assert _delete_state(plane) == before
+    assert rows.document('b').get().update_time == donor.update_time
+
+
+@pytest.mark.parametrize('road', ['cascade', 'partial', 'busy', 'held', 'held_partial'])
+def test_conditional_size_retry_rechecks_the_card(monkeypatch, cards, route, road):
+    if road == 'busy':
+        _busy(monkeypatch, route)
+    if road.startswith('held'):
+        _hold(cards)
+    ref = _rows(cards).document('gone')
+    revision = ref.get().update_time
+    changed = {}
+    commit = firestore.Transaction._commit
+
+    def fill_then_change(self):
+        if not changed and any('deleted_conversations' in write.update.name for write in self._write_pbs):
+            self._rollback()
+            ref.update({'sync_merged_from': ['another']})
+            changed.update(_delete_state(cards))
+            raise InvalidArgument('cannot be written because its size exceeds the maximum allowed size')
+        return commit(self)
+
+    _replace_commit(monkeypatch, fill_then_change)
+    answer = _delete(route, cascade=not road.endswith('partial'), revision=revision)
+    assert answer.status_code == 412 and changed and _delete_state(cards) == changed
+    _assert_untouched(cards)
+    route.routes.record_product_event.assert_not_called()
+
+
+@pytest.mark.parametrize('busy', [True, False])
+def test_conditional_full_recording_keeps_the_debt_through_a_lost_reply(monkeypatch, cards, route, busy):
+    full = _fill(monkeypatch, cards)
+    if busy:
+        _busy(monkeypatch, route)
+    revision = _rows(cards).document('gone').get().update_time
+    first = _delete(route, revision=revision)
+    assert (first.status_code, first.headers['X-Omi-Delete-Outcome']) == (204, 'accepted_deferred')
+    owed = jobs.erasure_job_ref(cards.client, cards.uid, 'gone')
+    assert owed.get().exists and _mark(cards).get('owner_delete.revision') == revision
+    with pytest.raises(tombstones.RecordingCutOwed):
+        _drain_erasures(monkeypatch, route)
+    assert owed.get().get('last_outcome') == 'failed'
+    state = _delete_state(cards)
+    assert _delete(route, revision=revision).headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+    assert _delete_state(cards) == state
+    full.update({'transcript': ''})
+    assert 'erased' in _drain_erasures(monkeypatch, route)
+    _assert_cut(cards)
+    assert not owed.get().exists
+    assert _delete(route, revision=revision).headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+    route.routes.record_product_event.assert_called_once()

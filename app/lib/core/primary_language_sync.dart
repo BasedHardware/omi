@@ -11,6 +11,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/user_provider.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 
 class PrimaryLanguageSync extends StatefulWidget {
   const PrimaryLanguageSync({super.key, required this.child});
@@ -56,7 +57,7 @@ class _PrimaryLanguageSyncState extends State<PrimaryLanguageSync> {
 
     final deletion = await auth.checkAccountDeletion(refresh: refreshDeletionStatus);
     if (!mounted || session != _activeSession(auth)) return;
-    if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) return;
+    if (deletion is! ApiSuccess<AccountDeletionStatus> || !opensAccount(deletion.data)) return;
 
     await context.read<HomeProvider>().syncPendingPrimaryLanguage(context.read<UserProvider>());
   }

@@ -33,24 +33,67 @@ void main() {
     expect(standing({}), AccountStanding.unknown);
     expect(standing({'pending_deletion': false}), AccountStanding.unknown, reason: 'no status in the answer');
     expect(standing({'pending_deletion': 'false', 'status': null}), AccountStanding.unknown);
-    // The account of `billing_failed` works, and its deletion can still finish.
-    for (final status in ['billing_failed', 'some later status', '', 1]) {
+    // This account works, and its deletion can still finish.
+    expect(standing({'pending_deletion': false, 'status': 'billing_failed'}), AccountStanding.billingFailed);
+    for (final status in ['some later status', '', 1]) {
       expect(standing({'pending_deletion': false, 'status': status}), AccountStanding.unknown, reason: '$status');
     }
     for (final status in [null, 'cancelled']) {
       expect(standing({'pending_deletion': false, 'status': status}), AccountStanding.active, reason: '$status');
     }
     expect(standing({'pending_deletion': true, 'status': 'pending_deletion'}), AccountStanding.deleting);
-    for (final status in [
-      'pending',
-      'deleting_auth',
-      'running',
-      'retrying',
-      'failed',
-      'blocked_operational_hold',
-      'completed'
+    expect(standing({'pending_deletion': false, 'status': 'blocked_operational_hold'}), AccountStanding.onHold);
+    for (final (pending, status) in [
+      for (final other in [null, 'cancelled', 'some later status', 'pending', 'billing_failed']) (true, other),
+      (false, 'pending_deletion'),
     ]) {
+      final said = standing({'pending_deletion': pending, 'status': status});
+      expect(said, AccountStanding.unknown, reason: '$pending and $status contradict each other');
+    }
+    for (final status in ['pending', 'deleting_auth', 'running', 'retrying', 'completed']) {
       expect(standing({'pending_deletion': false, 'status': status}), AccountStanding.deleting, reason: status);
+    }
+    // The server also stores this when a hold stopped the deletion. If it goes on, "retrying" follows.
+    const failed = {'pending_deletion': false, 'status': 'failed'};
+    expect(standing(failed), AccountStanding.unknown);
+    expect(AccountDeletionStatus.fromJson(failed).confirmsDeletion(null), isFalse);
+    // A server that names a hold during the waiting time keeps `pending_deletion` for released apps.
+    final date = DateTime.utc(2027, 1, 10);
+    final held = AccountDeletionStatus.fromJson({
+      'pending_deletion': true,
+      'status': 'blocked_operational_hold',
+      'wipe_at': date.toIso8601String(),
+    });
+    expect(held.pendingDeletion, isTrue, reason: 'the account stays closed, and can be restored');
+    expect(held.confirmsDeletion(date), isFalse);
+  });
+
+  // `account_deletion_status` (Python) and `deletionStatus` (Go) both send `pending_deletion: status == 'pending_deletion'`,
+  // and have since the answer exists. These are all statuses the server stores.
+  test('every answer the server can send has a clear meaning, a waiting deletion above all', () {
+    final date = DateTime.utc(2027, 1, 10, 9, 30, 0, 0, 123);
+    for (final (status, standing, confirmed) in [
+      (null, AccountStanding.active, false),
+      ('cancelled', AccountStanding.active, false),
+      ('billing_failed', AccountStanding.billingFailed, false),
+      ('blocked_operational_hold', AccountStanding.onHold, false),
+      for (final said in [
+        'pending_deletion', 'pending', 'deleting_auth', 'retrying', 'running', 'completed', //
+      ])
+        (said, AccountStanding.deleting, true),
+      ('failed', AccountStanding.unknown, false),
+    ]) {
+      final pending = status == 'pending_deletion';
+      final answer = AccountDeletionStatus.fromJson({
+        'status': status,
+        'pending_deletion': pending,
+        'wipe_at': pending ? date.toIso8601String() : null,
+        'grace_period_days': 14,
+        'loss_summary': <String, dynamic>{},
+      });
+      expect((answer.standing, answer.pendingDeletion), (standing, pending), reason: '$status');
+      expect(answer.confirmsDeletion(date), confirmed, reason: '$status');
+      expect(answer.confirmsDeletion(date.add(const Duration(seconds: 1))), confirmed && !pending, reason: '$status');
     }
   });
 
@@ -130,6 +173,7 @@ void main() {
     final offline = await readAccountDeletionForSignIn(api: api, allowCachedOfflineAccount: true, fallback: (_) {});
     expect((offline as ApiSuccess<AccountDeletionStatus>).data.gracePeriodDays, 0);
     expect(offline.data.pendingDeletion, isFalse);
+    expect(offline.data.answered, isFalse);
   });
 
   test('status uses loss_summary; restore and erase-now retain typed failures', () async {

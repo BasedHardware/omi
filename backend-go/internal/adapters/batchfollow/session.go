@@ -26,11 +26,12 @@ type SessionOutbox struct {
 	// Admission controls new SQL jobs only. A nil gate keeps Python dispatch.
 	Admit func(string) bool
 	// Observe runs once after a successful transaction, never on a retried read.
-	Observe func(session.Session, map[string]any, map[string]any, time.Time, bool)
-	Docs    *docstore.Store
-	Policy  EnrichmentPolicy
-	Tasks   *NamedTasks
-	Count   func(path, operation string, n int)
+	Observe        func(session.Session, map[string]any, map[string]any, time.Time, bool)
+	Docs           *docstore.Store
+	Policy         EnrichmentPolicy
+	Tasks          *NamedTasks
+	Count          func(path, operation string, n int)
+	MeasureSummary bool
 }
 
 func (s SessionOutbox) count(operation string) {
@@ -314,7 +315,7 @@ func reopenParked(old, current document, row session.Session) document {
 // apply only to that version, never to an open request that the late words joined.
 func lateRequest(current, old document, row session.Session, version any) document {
 	request := document{"tasks": "new", "version": nil,
-		"quiet": row.LastResultAt.Sub(field[time.Time](current, "finished_at")) > lateQuietAfter}
+		"quiet": row.Kind == session.NativeRecord || row.LastResultAt.Sub(field[time.Time](current, "finished_at")) > lateQuietAfter}
 	notes := field[document](current, "structured")
 	request["extra"] = current["summary_completed_at"] != nil || current["summary_output_present"] == true ||
 		strings.TrimSpace(field[string](notes, "overview")) != ""
@@ -358,6 +359,10 @@ func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, cu
 	patch["go_session_revision"], patch["go_retention_generation"] = row.Revision, row.RetentionGeneration
 	if row.Kind != session.NativeRecord {
 		delete(patch, "go_retention_generation")
+	}
+	delete(patch, "go_summary_cohort")
+	if s.MeasureSummary {
+		patch["go_summary_cohort"] = true
 	}
 	delete(patch, "go_late")
 	if row.SummaryReopened {

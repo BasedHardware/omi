@@ -96,6 +96,7 @@ class _Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         elif module.__name__ == 'utils.other':
             endpoints = types.ModuleType('utils.other.endpoints')
             endpoints.get_current_user_uid = lambda: 'uid1'
+            endpoints.get_current_user_uid_readonly = endpoints.get_current_user_uid
             endpoints.timeit = lambda fn: fn
             endpoints.with_rate_limit = lambda dependency, _policy: dependency
             module.endpoints = endpoints

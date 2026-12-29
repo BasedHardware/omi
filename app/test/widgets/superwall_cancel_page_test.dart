@@ -304,6 +304,24 @@ void main() {
     expect((await events(tester, 'Subscription Cancel Help Tapped')).single, {'reason': 'audio_quality'});
   });
 
+  testWidgets('iOS keeps the cancel screen on stage under device settings, so its step and reason survive',
+      (tester) async {
+    final harness = await open(tester, _paid());
+    final screen = tester.element(superwallScreen);
+    await ask(tester, harness, SuperwallCancelPage.reasonCallback, {'reason': 'audio_quality'});
+    await ask(tester, harness, SuperwallCancelPage.checkDeviceCallback);
+    await tester.pumpAndSettle();
+    final settings = find.text('device settings');
+    expect(settings, findsOneWidget);
+    // Flutter detaches a platform view on an offstage route. Superwall then loads the screen again.
+    expect(superwallScreen, findsOneWidget);
+    expect(superwallScreen.hitTestable(), findsNothing);
+
+    Navigator.of(tester.element(settings)).pop();
+    await tester.pumpAndSettle();
+    expect(tester.element(superwallScreen), same(screen));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   testWidgets('control: the screen is told there is no offer, and the exposure is recorded', (tester) async {
     final harness = await open(tester, _trial());
     expect(await ask(tester, harness, SuperwallCancelPage.offerCallback, {'reason': 'other'}), {'offer': 'none'});

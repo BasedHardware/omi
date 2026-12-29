@@ -50,13 +50,15 @@ def retire_terminal(doc, uid, cid, *, client, timeout):
     return run_transactional(client, commit, attempts=1, initial_transaction=client.transaction(max_attempts=1))
 
 
-def mark_due(uid, cid, *, firestore_client=None):
+def mark_due(uid, cid, *, firestore_client=None, transaction=None):
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    client.collection(COLLECTION).document(marker_id(uid, cid)).set(
-        {'kind': KIND, 'owner_id': uid, 'conversation_id': cid, 'requested_at': datetime.now(timezone.utc)},
-        timeout=5,
-        retry=None,
-    )
+    ref = marker_ref(client, uid, cid)
+    data = {'kind': KIND, 'owner_id': uid, 'conversation_id': cid}
+    if transaction is not None:
+        # Refresh even an existing marker. A consumer may still hold the previous update_time.
+        transaction.set(ref, {**data, 'requested_at': firestore.SERVER_TIMESTAMP})
+    else:
+        ref.set({**data, 'requested_at': datetime.now(timezone.utc)}, timeout=5, retry=None)
 
 
 def pending(uid, cid, *, firestore_client=None):
@@ -167,8 +169,26 @@ def go_only(conversation_id, row) -> bool:
     return row.get(GO_SESSION_BINDING) == conversation_id and row.get('sync_merged_from') is None
 
 
+def playback_too_large(row, patch):
+    for field, value in patch.items():
+        size = estimate_firestore_value_bytes(value)
+        if size > estimate_firestore_value_bytes(row.get(field) or []) and (
+            size > MAX_AUDIO_LIST_BYTES or estimate_firestore_document_bytes({**row, **patch}, None) > MAX_ROW_BYTES
+        ):
+            return True
+    return False
+
+
 def apply_projection(
-    uid, cid, payload, *, expected_audio_files, firestore_client=None, skip_unchanged=False, chunks_only=False
+    uid,
+    cid,
+    payload,
+    *,
+    expected_audio_files,
+    firestore_client=None,
+    skip_unchanged=False,
+    chunks_only=False,
+    guard=None
 ):
     """Deletion intent and projection CAS share the commit. ``too_large`` wrote nothing: the row keeps the list it
     has, and pieces past it stay stored but unlisted."""
@@ -186,7 +206,12 @@ def apply_projection(
         if row.get('deleted') or row.get('discarded') or row.get('private_cloud_sync_enabled') is False:
             return False
         try:
-            assert_batch_write_allowed(client, tx, uid, conversation_ids=(cid,))
+            if guard is None:
+                assert_batch_write_allowed(client, tx, uid, conversation_ids=(cid,))
+            else:
+                snapshots = {}
+                assert_batch_write_allowed(client, tx, uid, conversation_ids=(cid,), live=True, snapshots=snapshots)
+                guard(tx, row, snapshots['user'])
         except BatchPrivacyBlocked as blocked:
             if blocked.reason in {
                 BatchPrivacyReason.ACCOUNT_DELETED,
@@ -208,11 +233,7 @@ def apply_projection(
             # An existing recording marker may owe a wake after a previous
             # write committed and the worker stopped before marking v3 pending.
             return 'wake_pending' if row.get('recording') else 'unchanged'
-        size = estimate_firestore_value_bytes(projected)
-        if size > estimate_firestore_value_bytes(current) and (
-            size > MAX_AUDIO_LIST_BYTES
-            or estimate_firestore_document_bytes({**row, 'audio_files': projected}, None) > MAX_ROW_BYTES
-        ):
+        if playback_too_large(row, {'audio_files': projected}):
             return 'too_large'
         tx.update(ref, {'audio_files': projected})
         # A retained socket worker may still publish a later tail. Its existing

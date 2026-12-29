@@ -11,7 +11,7 @@ Covers:
 import json
 import types
 from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import ANY, MagicMock, call, patch
 
 import pytest
 from pydantic import ValidationError
@@ -784,7 +784,9 @@ def test_shared_preview_and_accept_use_senders_live_markers(monkeypatch):
     recipient, copies = store.create_action_items_batch.call_args.args
     assert recipient == 'recipient'
     assert [(task['description'], task['shared_from']['original_task_id']) for task in copies] == [('visible', 'own')]
-    assert markers.call_args_list == [call('sender', ['removed'], budget=None)] * 2
+    assert (
+        markers.call_args_list == [call('sender', ['removed'], budget=None, client=None, compact=False, merged=ANY)] * 2
+    )
     action_items_router.upsert_action_item_vector.assert_called_once_with('recipient', 'copy', 'visible')
 
 
@@ -805,7 +807,9 @@ def test_share_rechecks_markers_after_accept_claim_and_undoes_empty_claim(monkey
     with pytest.raises(action_items_router.HTTPException) as error:
         accept_shared_action_items(AcceptSharedTasksRequest(token='token'), uid='recipient')
     assert error.value.status_code == (503 if unavailable else 402)
-    assert markers.call_args_list == [call('sender', ['removed'], budget=None)] * 2
+    assert (
+        markers.call_args_list == [call('sender', ['removed'], budget=None, client=None, compact=False, merged=ANY)] * 2
+    )
     share.undo_accept_task_share.assert_called_once_with('token', 'recipient')
     store.create_action_items_batch.assert_not_called()
     action_items_router.upsert_action_item_vector.assert_not_called()

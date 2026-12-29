@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/http/user_data_export.dart' show ExportDownloadFailure;
 import 'package:omi/pages/settings/data_export_files.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
@@ -16,11 +17,13 @@ import 'package:omi/utils/audio/wav_bytes.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/utils/support_chat.dart';
 import 'package:omi/backend/preferences.dart';
 
 typedef ExportDownload = Future<String?> Function(
   String filePath, {
   void Function(int bytesReceived)? onProgress,
+  void Function(ExportDownloadFailure)? onFailure,
   Future<void>? abortTrigger,
   AuthSessionSnapshot? authorizationSnapshot,
 });
@@ -65,7 +68,6 @@ class DataExport {
     exportInProgress.value = true;
     final l10n = context.l10n;
     final exportTitle = l10n.exportAllData;
-    final failed = l10n.exportFailedTryAgain;
     final readOwner = ownerId ?? () => SharedPreferencesUtil().uid;
     final service = authService ?? AuthService.instance;
     final ownerAtStart = readOwner();
@@ -89,11 +91,11 @@ class DataExport {
       }
     }
 
-    void reportError({void Function()? retry}) {
+    void reportError(String message, {void Function()? retry}) {
       if (context.mounted) {
         OmiFeedback.error(
           context,
-          failed,
+          message,
           actionLabel: l10n.tryAgain,
           onAction: retry ??
               () => run(
@@ -116,7 +118,7 @@ class DataExport {
     if (snapshot == null) {
       exportInProgress.value = false;
       disposeBytes();
-      reportError();
+      reportError(l10n.authenticationFailed);
       return;
     }
 
@@ -220,8 +222,10 @@ class DataExport {
       exportDir =
           exportDirectory != null ? await exportDirectory() : await _newExportDir(await getTemporaryDirectory());
       final filePath = '${exportDir!.path}/omi-export.json';
+      var failure = ExportDownloadFailure.other;
       final exportedPath = await (download ?? exportUserDataToFile)(
         filePath,
+        onFailure: (reason) => failure = reason,
         onProgress: (bytes) {
           if (!bytesDisposed && !cancelled) bytesReceived.value = bytes;
         },
@@ -233,7 +237,24 @@ class DataExport {
 
       if (exportedPath == null) {
         await cleanup();
-        if (!cancelled) reportError();
+        if (cancelled || !context.mounted || !service.isSessionSnapshotCurrent(snapshot)) return;
+        // Retrying the same incomplete server archive can repeat the full download without fixing it.
+        if (failure == ExportDownloadFailure.incomplete) {
+          OmiFeedback.error(
+            context,
+            l10n.exportIncomplete,
+            actionLabel: l10n.contactSupportAction,
+            onAction: () => openSupportMessenger(context),
+          );
+          return;
+        }
+        reportError(switch (failure) {
+          ExportDownloadFailure.authentication => l10n.authenticationFailed,
+          ExportDownloadFailure.connection => l10n.checkConnectionTryAgain,
+          ExportDownloadFailure.interrupted => l10n.onDeviceDownloadFailed,
+          ExportDownloadFailure.storage => l10n.exportSaveFailed,
+          _ => l10n.exportFailedTryAgain,
+        });
         return;
       }
 
@@ -254,6 +275,7 @@ class DataExport {
       }
 
       void reportShareError() => reportError(
+            l10n.wrappedFailedToShare,
             retry: () => _retryShare(
               context,
               retained!,
@@ -316,10 +338,11 @@ class DataExport {
         await cleanup();
       }
     } catch (e) {
+      final storageFailure = e is FileSystemException || (exportDir == null && !downloadDone);
       Logger.error('Export failed: ${e.runtimeType}');
       await cleanup();
       await closeSheet();
-      if (!cancelled) reportError();
+      if (!cancelled) reportError(storageFailure ? l10n.exportSaveFailed : l10n.exportFailedTryAgain);
     } finally {
       await generationWatch.cancel();
       exportInProgress.value = false;
@@ -346,12 +369,13 @@ class DataExport {
       final l10n = context.l10n;
       final touchLease = shareLease ?? touchExportShareLease;
 
-      void showRetryError(void Function() onAction) {
+      void showRetryError(String message, void Function() onAction) {
         if (!context.mounted) return;
-        OmiFeedback.error(context, l10n.exportFailedTryAgain, actionLabel: l10n.tryAgain, onAction: onAction);
+        OmiFeedback.error(context, message, actionLabel: l10n.tryAgain, onAction: onAction);
       }
 
       void reportRetryError() => showRetryError(
+            l10n.wrappedFailedToShare,
             () => _retryShare(
               context,
               retained,
@@ -369,6 +393,7 @@ class DataExport {
           );
 
       void offerFreshExport() => showRetryError(
+            l10n.exportFailedTryAgain,
             () => run(
               context,
               shareOrigin: shareOrigin,

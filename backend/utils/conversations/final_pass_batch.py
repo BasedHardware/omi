@@ -45,7 +45,7 @@ from database.batch_pipeline_store import FirestoreStore
 from database.redis_db import create_bounded_redis_client
 from models.conversation import ConversationSpeakers
 from utils.batch_pipeline import go_units, leaf_timings
-from utils.batch_pipeline.contracts import projection_speech_spans
+from utils.batch_pipeline.contracts import WorkItem, projection_speech_spans
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.projection_parts import split_result, bounded_projection_words
@@ -73,6 +73,11 @@ MAX_AUDIO_SECONDS = 7200
 MAX_UNITS = MAX_AUDIO_SECONDS // 15
 _RECORD_TERMINAL = ContextVar('batch_final_pass_terminal', default=True)
 _IDENTITY_ONLY = ContextVar('batch_final_pass_identity_only', default=False)
+LINE_CHECKS = Counter(
+    'omi_owner_recognition_line_checks_total',
+    'Original lines compared with reconstructed text per decode, including repeated checks.',
+    ['origin', 'split', 'outcome'],
+)
 UNIT_SKIPS = Counter(
     'omi_transcription_final_pass_unit_skips_total', 'Units omitted by whole-pass shared-unit abstention', ['reason']
 )
@@ -469,6 +474,18 @@ def _units(
     )
 
 
+def _line_origin(item):
+    # GoUnit subclasses WorkItem. Only the plain WorkItem is a known Python reference.
+    if isinstance(item, go_units.GoUnit):
+        return 'go'
+    return 'python' if type(item) is WorkItem else 'unknown'
+
+
+def _count_line(origin, *, split, text_matches, placed):
+    outcome = 'text_mismatch' if not text_matches else 'match' if placed else 'timing_or_placement_failure'
+    LINE_CHECKS.labels(origin, 'yes' if split else 'no', outcome).inc()
+
+
 def decode_unit_evidence(
     uid,
     conversation,
@@ -536,7 +553,13 @@ def decode_unit_evidence(
             for part, output in parts:
                 mapped = {}
                 segments = projection_segments(
-                    part, binding, output, batch_segment_id=unit, policy=policy, owners=mapped
+                    part,
+                    binding,
+                    output,
+                    batch_segment_id=unit,
+                    policy=policy,
+                    owners=mapped,
+                    go=isinstance(item, go_units.GoUnit),
                 )
                 reconstructed.update((s.id, s) for s in segments)
                 # Projection uses the decoded result clock, which may differ
@@ -564,6 +587,8 @@ def decode_unit_evidence(
             }
             # A segment an earlier pass split is a run of stored pieces (the first keeps the projection id): its
             # words move to the pieces by token position, and the pieces must spell the projection text exactly.
+            # Count here, before revalidation or commit. Neither caller supplies a speaker-check attempt number.
+            origin = _line_origin(item)
             pieces_of = {}
             for sid, source in reconstructed.items():
                 chain = splitting.expand_split(sid, stored)
@@ -571,10 +596,17 @@ def decode_unit_evidence(
                     continue
                 pieces_of.update((piece.id, sid) for piece in chain)
                 mine = [word for word in words if word['segment_id'] == sid]
+                text_matches = ' '.join(p.text for p in chain).split() == source.text.split()
                 owners = (
                     splitting.assign_words_to_pieces(mine, chain)
-                    if source.end > source.start and ' '.join(p.text for p in chain).split() == source.text.split()
+                    if source.end > source.start and text_matches
                     else None
+                )
+                _count_line(
+                    origin,
+                    split=True,
+                    text_matches=text_matches,
+                    placed=owners is not None and set(owners) == {piece.id for piece in chain},
                 )
                 if owners is None:
                     diagnostics.update((piece.id, 'projection_text_mismatch') for piece in chain)
@@ -601,6 +633,14 @@ def decode_unit_evidence(
                         )
                     )
                 )
+                # A missing projection has no text to compare and stays in the separate refusal counter.
+                if source is not None:
+                    _count_line(
+                        origin,
+                        split=False,
+                        text_matches=reason != 'projection_text_mismatch',
+                        placed=reason is None,
+                    )
                 if reason:
                     diagnostics[sid] = reason
             words = [word for word in words if word['segment_id'] not in diagnostics]
@@ -826,6 +866,12 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
     cache = {key: {'embedding': vector} for key, vector in voiceprints.items()}
     owner_voiceprint_available = 'user' in cache
     words.sort(key=lambda w: w['timestamp'])
+    checks = go_units.joined(checks)
+    failure_context.phase = 'revalidate'
+    # Audio deleted while the card's pieces were being read must not reach the diarizer.
+    if not all(check() for check in checks):
+        return record_final_pass_failure('failed_revoked')
+    failure_context.phase = 'post_assembly'
     passed, outcome = run_final_pass(
         pcm,
         words,
@@ -847,9 +893,7 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
     if outcome.get('naming_outcome') == 'incompatible_space':
         return record_final_pass_failure('failed_incompatible_space')
     failure_context.phase = 'revalidate'
-    if not all(check() for check in go_units.joined(checks)) or not final_pass_enabled_for(
-        uid, conversation.transcript_segments
-    ):
+    if not all(check() for check in checks) or not final_pass_enabled_for(uid, conversation.transcript_segments):
         return record_final_pass_failure('failed_revoked')
     failure_context.phase = 'post_assembly'
     labels_by_voice = {s.speaker: s for s in passed if s.speaker is not None}

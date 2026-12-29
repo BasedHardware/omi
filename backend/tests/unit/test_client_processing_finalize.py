@@ -179,6 +179,7 @@ def _build_fakes() -> dict[str, ModuleType]:
         'validate_structured_source_segment_ids',
         'generate_summary_with_prompt',
         'SummaryProviderError',
+        'stream_app_result',
     ):
         setattr(conv_proc, attr, MagicMock())
     add('utils.llm.conversation_processing', conv_proc)
@@ -294,6 +295,8 @@ def _add_conversations_fakes(fakes: dict[str, ModuleType]) -> None:
         return dependency
 
     endpoints.get_current_user_uid = _fake_get_current_user_uid
+
+    endpoints.get_current_user_uid_readonly = endpoints.get_current_user_uid
     endpoints.with_rate_limit = _fake_with_rate_limit
     endpoints.get_user = MagicMock()
     endpoints.timeit = lambda fn: fn

@@ -57,6 +57,7 @@ def test_move_conversation_deleted_before_update_returns_false():
     """If conversation document is deleted concurrently before folder move update, return False."""
     conv_snap = MagicMock()
     conv_snap.exists = True
+    conv_snap.id = 'conv-1'
     conv_snap.to_dict.return_value = {"id": "conv-1", "folder_id": None}
 
     conv_ref = MagicMock()
@@ -78,6 +79,8 @@ def test_move_conversation_deleted_before_update_returns_false():
             col.document.return_value = conv_ref
         elif col_name == "folders":
             col.document.return_value = folder_ref
+        elif col_name == 'deleted_conversations':
+            col.document.return_value.get.return_value.exists = False
         return col
 
     user_ref.collection.side_effect = mock_collection
@@ -88,6 +91,16 @@ def test_move_conversation_deleted_before_update_returns_false():
     db_mock = MagicMock()
     db_mock.collection.return_value = users_col
 
-    with patch.object(folders_db, 'get_firestore_client', return_value=db_mock):
+    def run(client, body):
+        tx = MagicMock()
+        tx.update.side_effect = lambda ref, patch: ref.update(patch)
+        return body.to_wrap(tx)
+
+    marker = MagicMock(id='conv-1', exists=False)
+    db_mock.get_all.side_effect = [[conv_snap], [marker]]
+    conv_snap.reference = conv_ref
+    with patch.object(folders_db, 'get_firestore_client', return_value=db_mock), patch.object(
+        folders_db, 'run_transactional', run
+    ):
         result = folders_db.move_conversation_to_folder("user-1", "conv-1", "folder-1")
         assert result is False

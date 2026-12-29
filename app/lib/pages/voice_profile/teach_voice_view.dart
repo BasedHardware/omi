@@ -146,13 +146,16 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     });
   }
 
-  bool _canContinue(String text) {
+  /// With no voice sample to learn, the words on screen count, the phone's own too: the server may
+  /// send none. Once there were enough it stays so; the phone's words can go when its recogniser restarts.
+  bool _enoughShown = false;
+
+  bool _canContinue() {
     if (_phase != _Phase.listening) return false;
-    final words = _wordCount(text);
     final goal = _voiceGoal;
-    if (goal == null) return words >= TeachVoiceView.minWords;
+    if (goal == null) return _enoughShown |= _wordCount(_capture.liveText.value) >= TeachVoiceView.minWords;
     // A full bar keeps the sample from its audio even when no live words came back (#27519).
-    return goal.value >= 1 || words >= TeachVoiceView.voiceFallbackWords;
+    return goal.value >= 1 || _wordCount(_capture.heardText.value) >= TeachVoiceView.voiceFallbackWords;
   }
 
   void _track(String event, Map<String, Object> properties) {
@@ -425,14 +428,14 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
                 )
         else
           ListenableBuilder(
-            // The server's words count, not the phone's own (display only): they are the sample's words.
-            listenable: Listenable.merge([_capture.heardText, if (_voiceGoal != null) _voiceGoal!]),
+            // For a voice sample the server's words count, not the phone's own: they are the sample's words.
+            listenable: _voiceGoal == null ? _capture.liveText : Listenable.merge([_capture.heardText, _voiceGoal!]),
             builder: (context, _) => OmiButton(
               key: const Key('first_memory_continue'),
               label: l10n.continueButton,
               expand: true,
               maxLines: null,
-              onPressed: _canContinue(_capture.heardText.value) ? _continue : null,
+              onPressed: _canContinue() ? _continue : null,
             ),
           ),
         const SizedBox(height: OmiSpacing.xxs),

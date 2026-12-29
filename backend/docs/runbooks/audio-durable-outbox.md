@@ -1,7 +1,7 @@
 # Durable live audio custody
 
 `AUDIO_DURABLE_OUTBOX_ENABLED` is on by default. Only the literal `false`
-selects emergency legacy behavior; empty or malformed values retain custody.
+selects legacy behavior and is not an approved rollback; empty or malformed values retain custody.
 The rollout lead owns merge, coordinated listen/pusher rollout, alert activation
 and any emergency rollback. This change does not authorize a production write.
 
@@ -174,7 +174,40 @@ count. A frame table is not one continuous wall span. Both generations and
 both plaintext hashes still gate each part's receipt; no ACK waits for an
 entire conversation. Raw and projection discovery read the committed frame
 table, never treating a media-only orphan as custody. Percent 0 restores the
-per-pause writer while readers retain support for existing framed objects.
+per-pause writer for new Pusher windows. Readers and merges still honor existing framed receipts.
+
+**Rollback and merges.** Even with `AUDIO_CUSTODY_FRAMED_PERCENT=0`, `backend-sync` copies
+existing framed audio under the merged ID before deleting sources. It writes new `raw-live/`
+media and `audio-outbox/` manifests to private cloud sync storage at every regional percentage,
+then publishes the playback file with its receipt. It never reserves or publishes a destination
+route for this copy. Live capture routing is unchanged.
+
+With `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true` and `BUCKET_AUDIO_CANONICAL_REGIONAL`
+bound, the merge reads `users/{uid}/raw_live_routes/{route_id}` for a previous attempt.
+It verifies and reuses a published regional receipt without rewriting either object. A pending
+regional reservation, failed lookup, invalid receipt or failed copy stops source deletion.
+Keep all configured buckets and discovery available through [regional rollback](sync-ingest-archive.md#raw-live-custody).
+
+**Access for merges and source cleanup.** Effective production IAM remains unverified.
+Keep `AUDIO_CUSTODY_FRAMED_PERCENT=0` until read-only checks confirm that the serving
+`backend-sync` identity has the following access.
+
+- **Objects.** The merge must read source objects and create private destination objects. Cleanup
+  requires object list and delete access, including older generations, in the private bucket
+  (`BUCKET_PRIVATE_CLOUD_SYNC`) and, when configured, the derived (`BUCKET_AUDIO_DERIVED`)
+  and canonical regional (`BUCKET_AUDIO_CANONICAL_REGIONAL`) buckets. The production overlay
+  configures both additional buckets.
+- **Firestore.** Allow route document reads for retries. When a distinct canonical regional
+  bucket is configured, cleanup queries `users/{uid}/raw_live_routes` by source `conversation_id`
+  and deletes matching documents. Verify query and document delete permissions. With purge
+  authority active, each batch of deletes requires a Firestore transaction that checks ownership.
+  Without purge authority, cleanup uses batched writes.
+
+Copying a framed projection requires neither regional object creation nor route creation or updates.
+
+**Stopped merges with a route (SCA-11150).** Also before raising the percent above 0, check that
+`omi_conversation_merge_leftover_objects_total{outcome="kept_referenced"}` stopped growing. An older worker reserved a
+route for such a copy. If its merge stopped, the route keeps the copies, and the cleanup only counts them.
 
 For consented capture, listen retains original packs through capacity pressure,
 upload errors and cancellation. Four commits can run at once; the fifth waits
@@ -232,6 +265,15 @@ the gate is released. With `LIVE_AUDIO_HOLD_ENABLED` on (the default), Listen tr
 
 `omi_listen_audio_hold_total{event}` counts `refused_gate`, `refused_storage`, `refused_other`, `recovered`, `deleted`,
 `merged`, `expired` and `limit`. `omi_listen_audio_held_bytes` is the memory in use.
+
+`omi_listen_audio_hold_after_close_oldest_seconds` starts at receiver handover and is zero
+once all pending work settles. A connected queue does not count. At 180 seconds Listen logs
+`waiting_after_close` and increments `close_wait_warning` once per queue. The Grafana warning
+`omi-listen-audio-after-close` goes to the two-lane lead on the agent tier. Human notifications
+are muted. Scraping and evaluation take time. The ordinary 300-second limit leaves up to two
+minutes, but shutdown or a full process can expire earlier. A storage receipt may already exist
+while metadata is pending. Check refusals by reason. Never unlock a deletion to unblock a save.
+
 A `limit` event while storage is healthy means the process limit is too low. When a session settles,
 `omi_listen_session_audio_seconds_total{client_platform,outcome,reason}` reports `received`, `committed` and
 `discarded`; the first always equals the sum of the other two. Seconds are per channel. Discard reasons:
@@ -498,6 +540,10 @@ independent of the former pod's in-memory projection queue. A crash between
 media and manifest commit issues no receipt; retry preserves the existing
 immutable media. Never infer custody from a log, a transcript or readiness.
 
+For [merged framed audio](../listen_pusher_pipeline/changes/2026-12-26-merged-framed-audio.md),
+verify that the playback file's `framed_receipt` names media and a manifest under the
+merged recording. The merge deletes the source objects.
+
 Release acceptance requires the fault suite (queue >20, 20 MiB budget, pending
 overflow, four concurrent commits, failed uploads, cancellation, restart and
 reconnect), plus the hermetic listen/pusher harness and an authorized staging
@@ -527,8 +573,16 @@ the optional lossless representation described above. Encoding/decoding failure
 cannot prevent custody of even a one-sample frame.
 Do not count savings or assume the rollout's extra cost is zero.
 
-Emergency rollback: set `AUDIO_DURABLE_OUTBOX_ENABLED=false` on both listen and
-pusher through a lead-approved train. This restores known lossy legacy caps;
-retain all existing outbox objects and source WALs, record the incident ruling
-and restore custody as soon as storage is healthy. Re-enable by removing that
-override or setting it to `true`.
+Do not use `AUDIO_DURABLE_OUTBOX_ENABLED=false` as a rollback. It restores lossy
+legacy caps, and archive link reviews expect the outbox to be on.
+
+If the outbox itself fails:
+
+1. Roll listen and pusher back to an earlier image at or above the backend
+   release floor. Leave the outbox on.
+2. If custody writes fail because storage is unhealthy, restore storage. Audio
+   without a custody receipt is not acknowledged. Keep all existing outbox
+   objects and source WALs.
+3. If neither step helps, escalate to the rollout lead and the archive review
+   owner. No combination of switches is approved for running with the outbox off.
+   Record the incident ruling before any override.

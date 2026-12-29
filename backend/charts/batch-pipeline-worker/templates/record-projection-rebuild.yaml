@@ -8,6 +8,10 @@
 apiVersion: batch/v1
 kind: CronJob
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: record-projection-{{ $mode }}
 spec:
   schedule: {{ $schedule | quote }}
@@ -21,6 +25,10 @@ spec:
       activeDeadlineSeconds: 115
       template:
         metadata:
+          {{- with $.Values.chartSourceCommit }}
+          annotations:
+            omi.ai/chart-source-commit: {{ . | quote }}
+          {{- end }}
           labels:
             app.kubernetes.io/name: record-projection-rebuild
             service_name: record-projection-{{ $mode }}

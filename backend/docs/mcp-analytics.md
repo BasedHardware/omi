@@ -111,8 +111,10 @@ the registry (anything else is `unknown`), and `client` is the analytics client 
 | Series | Labels | Meaning |
 | --- | --- | --- |
 | `omi_mcp_tool_calls_total` | `tool`, `client`, `outcome`, `error_category` | Every tools/call; `error_category` adds `capped` (daily cap or usage budget) to the PostHog set |
+| `omi_mcp_get_conversations_read_failures_total` | `outcome`, `reason` | Final read failure per hosted list page (error or partial). A partial page uses its last unresolved verification failure. Excludes admission, REST and retries that recover. |
 | `omi_mcp_tool_duration_seconds` | `tool` | Wall time from admission to result (buckets to 120s; calls rejected before dispatch are not observed) |
 | `omi_mcp_tool_response_chars` | `tool` | Compact JSON characters in a successful result |
+| `omi_mcp_get_conversations_results_total` | `partial` | Successful get_conversations responses. Divide the increase for true by the increase for both values. Normal pagination and response size limits alone count as false. |
 | `omi_mcp_tool_truncated_results_total` | `tool` | Successful results with `truncated=true` (more to page) |
 
 ```promql

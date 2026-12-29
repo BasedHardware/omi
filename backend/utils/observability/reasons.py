@@ -81,6 +81,12 @@ class MemoryGateReason(StrEnum):
     UNKNOWN = 'unknown'
 
 
+class SmartMergeSkipReason(StrEnum):
+    UNKNOWN = 'unknown'
+    OFFER = 'removed_parts_offer'
+    WRITE = 'removed_parts_write'
+
+
 class CalendarLinkReason(StrEnum):
     """Why an overlapping calendar event was not linked to a conversation automatically."""
 
@@ -319,6 +325,12 @@ class UploadTraceGateReason(StrEnum):
     OTHER = 'other'
 
 
+class ReturnedRecordingOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    NEW = 'new'
+    REPEAT = 'repeat'
+
+
 class SyncProcessingHoldOutcome(StrEnum):
     UNKNOWN = 'unknown'
     QUIET_WAIT = 'quiet_wait'
@@ -369,8 +381,6 @@ class PersonVoiceQualityReason(StrEnum):
 
 
 class RecordingRotationOutcome(StrEnum):
-    """Disposition of one listen v3 recording rotation step."""
-
     UNKNOWN = 'unknown'
     ROTATED = 'rotated'
     SAME_ROW = 'same_row'
@@ -382,6 +392,7 @@ class RecordingRotationOutcome(StrEnum):
     POINTER_FAILED = 'pointer_failed'
     SKIPPED_PRODUCER = 'skipped_producer'
     SUCCESSOR_KEPT = 'successor_kept'
+    ATTEMPT_LIMIT = 'attempt_limit'
 
 
 class StaleRecoveryOutcome(StrEnum):
@@ -448,6 +459,7 @@ class ConsumerReason(StrEnum):
     LEASE_HELD = 'lease_held'
     EMPTY_OUTPUT_BLOCKED = 'empty_output_blocked'
     V3_CUSTODY_CONFLICT = 'v3_custody_conflict'
+    SUMMARY_CLAIM_TOO_LARGE = 'summary_claim_too_large'
     TRANSCRIPT_UNREADABLE = 'transcript_unreadable'
     LATE_WORDS_OFF = 'late_words_off'
 
@@ -490,6 +502,29 @@ class HeldRecoverySkipOutcome(StrEnum):
     TEXT_OUT_OF_SCOPE = 'text_out_of_scope'
     # Intended: Free owners never recover (David, 2026-11-01). Kept out of the recovery gate.
     NOT_PAID = 'not_paid'
+
+
+class HeldReplayRefusalReason(StrEnum):
+    UNKNOWN = 'unknown'
+    CLAIM = 'claim'
+    CUT = 'cut'
+    TRANSFERRED = 'transferred'
+    ERASURE = 'erasure'
+
+
+class HeldLiveGapOutcome(StrEnum):
+    """Whether the live lane that owns a refused held file already stored the same minutes."""
+
+    UNKNOWN = 'unknown'
+    COVERED = 'covered'
+    PARTLY = 'partly'
+    # Under 20% of the file: nobody has these words.
+    MISSING = 'missing'
+    NOT_CLOSED = 'not_closed'
+    GONE = 'gone'
+    ON_HOLD = 'on_hold'
+    # A partial or discarded recording, no stored-audio spans, or a failed read.
+    UNPROVEN = 'unproven'
 
 
 class TemporaryFileReason(StrEnum):
@@ -628,6 +663,7 @@ class AdmissionHoldReason(StrEnum):
     BUDGET_EXHAUSTED = 'budget_exhausted'
     ALLOWANCE_UNAVAILABLE = 'allowance_unavailable'
     ACCESS_DENIED = 'access_denied'
+    SERVER_TEXT_OFF = 'server_text_off'
     # The upload intake is gone and the unit has no positive duration of its own: nothing can price it.
     INTAKE_MISSING = 'intake_missing'
 
@@ -1358,6 +1394,22 @@ class ChatResponseFailureReason(StrEnum):
     TOOL_SAFETY_STOP = 'tool_safety_stop'
 
 
+class ListenProducerWaitOutcome(StrEnum):
+    """``omi_listen_producer_wait_total{outcome}``: how a returning phone's wait for its recording ended (SCA-9435)."""
+
+    UNKNOWN = 'unknown'
+    CLAIMED = 'claimed'  # the old connection let go
+    NEW_RECORDING = 'new_recording'  # the recording had ended
+    IN_USE = 'in_use'  # the old connection still gets sound
+    OVERLAP = 'overlap'  # another connection stored sound meanwhile, which the packets held back could repeat
+    NO_ANSWER = 'no_answer'  # the old connection counts as open, and its process never answered
+    STILL_STORING = 'still_storing'  # it answered, but had not finished storing its sound in time
+    PHONE_LEFT = 'phone_left'
+    DRAINING = 'draining'
+    FULL = 'full'
+    ERROR = 'error'
+
+
 class ListenNoAudioCloseReason(StrEnum):
     """How an accepted /v4/listen session that never sent audio was closed, as the server observed it."""
 
@@ -1522,6 +1574,17 @@ class ChatBudgetSynthesisReason(StrEnum):
     UNKNOWN = 'unknown'
     TURN_BUDGET = 'turn_budget'
     TOOL_BUDGET = 'tool_budget'
+
+
+class TranscriptRecallMissOutcome(StrEnum):
+    """``omi_chat_transcript_recall_miss_total{outcome}``: what was sent after a literal search missed."""
+
+    UNKNOWN = 'unknown'
+    ANSWERED_OTHER_EVIDENCE = 'answered_other_evidence'
+    HONEST_NOT_FOUND = 'honest_not_found'
+    UNKNOWN_SOURCE = 'unknown_source'
+    BLANKED_LINE = 'blanked_line'
+    FIXED_SENTENCE = 'fixed_sentence'
 
 
 def exception_class_name(value: object) -> str | None:

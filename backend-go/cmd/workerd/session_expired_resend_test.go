@@ -197,6 +197,7 @@ func TestExpiredHoldIsTranscribedWhenSentAgainWithMinutes(t *testing.T) {
 	if again := f.mustSend(600, clipAt(handoverKeyStart)); again.Inserted || f.objects.replaced != 1 || f.transcribe() != 0 {
 		t.Fatalf("completed audio reopened: %+v", again)
 	}
+	f.publishPendingSpeech()
 	if calls, speech, monthly := f.one("SELECT paid_calls FROM owner_usage"), f.one("SELECT speech_seconds FROM owner_usage"),
 		f.one("SELECT sum(seconds) FROM session_audio_reservations WHERE request_key LIKE 'speech:%'"); calls != 1 || speech != 4 || monthly != 4 || f.reserved() != 4 {
 		t.Fatalf("charged %v calls, %v and %v seconds, %v reserved", calls, speech, monthly, f.reserved())
@@ -238,6 +239,7 @@ func TestPaidReleaseCoversAHoldThatWasSentAgain(t *testing.T) {
 	f.mustSend(0, clipAt(handoverKeyStart))
 	f.expireHolds()
 	f.mustSend(0, clipAt(handoverKeyStart))
+	f.gpu.store.Plans.Docs = f.db.Store
 	now := time.Now().UTC()
 	f.tenant(func(a queue.Admitting) error {
 		out, err := f.gpu.store.ProcessHeld(t.Context(), a, "upgrade", sessionstore.AudioPlan{Plan: "unlimited", PaidUntil: now.Add(time.Hour).Unix(), Now: now})

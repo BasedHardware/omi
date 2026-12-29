@@ -205,6 +205,9 @@ def _fake_with_rate_limit(dependency, _policy):  # pragma: no cover - returns wr
 
 
 _endpoints.get_current_user_uid = _fake_get_current_user_uid
+
+
+_endpoints.get_current_user_uid_readonly = _endpoints.get_current_user_uid
 _endpoints.with_rate_limit = _fake_with_rate_limit
 _endpoints.get_user = MagicMock()
 _endpoints.timeit = lambda fn: fn
@@ -322,6 +325,7 @@ conv.redact_conversations_for_list = MagicMock()
 # Presentation is covered by test_home_transcribing_hold; the module auto-stub
 # must preserve rows so this suite still exercises search/date/speaker behavior.
 conv.transcribing_hold.project = lambda row: row
+conv.v3_sync_repeats.as_served = lambda row: row
 # `_get_valid_conversation_by_id` now 404s tombstones via is_soft_deleted. The
 # AutoMock stub is truthy, which would 404 every live fixture. Bind the real
 # predicate so live rows pass and deleted rows still 404.
@@ -894,7 +898,7 @@ def test_legacy_finalize_claim_loser_returns_latest_without_processing_or_integr
     ):
         response = conv.process_in_progress_conversation(uid='test-uid')
 
-    claim_status.assert_called_once_with('test-uid', 'conv-1')
+    claim_status.assert_called_once_with('test-uid', 'conv-1', extra_updates=ANY)
     get_pointer.assert_not_called()
     remove_pointer.assert_not_called()
     process.assert_not_called()
@@ -1028,6 +1032,52 @@ def test_legacy_finalize_persistence_loser_returns_latest_without_integrations()
 
     integrations.assert_not_called()
     assert response.conversation.status == ConversationStatus.failed
+
+
+@pytest.mark.parametrize('before_admission,losses', [(True, 0), (False, 1), (False, 2)])
+def test_inline_finish_uses_claimed_speech_and_retries_one_revision(before_admission, losses):
+    target = _conversation()
+    seen = []
+
+    def admit(uid, cid, *, extra_updates):
+        extra_updates[conv._CLIENT_PROCESSING_BIND_REPORT_KEY]['source_changed'] = before_admission
+        return True
+
+    def latest(uid, cid, **kwargs):
+        assert cid == target.id
+        return dict(
+            _conversation(status=ConversationStatus.processing).model_dump(),
+            transcript_segments=[_segment()],
+            sync_content_revision=len(seen) or None,
+        )
+
+    def process(uid, lang, row, *, persistence_observer, **kwargs):
+        seen.append((len(row.transcript_segments), row.sync_content_revision))
+        persistence_observer(len(seen) > losses)
+        row.status = ConversationStatus.completed
+        return row
+
+    with (
+        patch.object(conv, 'deserialize_conversation', side_effect=Conversation.model_validate),
+        patch.object(conv, 'retrieve_in_progress_conversation', return_value=target.model_dump()),
+        patch.object(conv.lifecycle_service, 'admit_processing', side_effect=admit),
+        patch.object(conv.redis_db, 'get_cached_user_geolocation', return_value=None),
+        patch.object(conv.redis_db, 'get_in_progress_conversation_id', return_value=target.id),
+        patch.object(conv.redis_db, 'remove_in_progress_conversation_id'),
+        patch.object(conv, 'process_conversation', side_effect=process),
+        patch.object(conv, 'trigger_external_integrations', AsyncMock(return_value=[])) as integrations,
+        patch.object(conv, '_get_valid_conversation_by_id', side_effect=latest),
+    ):
+        if losses == 2:
+            with pytest.raises(HTTPException) as exc:
+                conv.process_in_progress_conversation(uid='test-uid')
+            assert exc.value.status_code == 503
+            integrations.assert_not_called()
+        else:
+            response = conv.process_in_progress_conversation(uid='test-uid')
+            assert len(response.conversation.transcript_segments) == 1
+            integrations.assert_awaited_once()
+    assert seen == ([(1, None)] if before_admission else [(0, None), (1, 1)])
 
 
 def test_finalize_conversation_404s_a_soft_deleted_tombstone():

@@ -157,12 +157,16 @@ def list_workstream_events(
 ) -> list[WorkstreamEvent]:
     clean_workstream_id = _clean_id(workstream_id, 'workstream_id')
     try:
-        return workstreams_db.list_workstream_events(
+        events = workstreams_db.list_workstream_events(
             uid,
             clean_workstream_id,
             after_sequence=after_sequence,
             limit=limit,
         )
+        _, events, incomplete = workstreams_db.visible_projection(uid, [], events)
+        if incomplete:
+            raise HTTPException(status_code=503, detail='Events temporarily unavailable')
+        return events
     except HTTPException:
         raise
     except Exception as exc:

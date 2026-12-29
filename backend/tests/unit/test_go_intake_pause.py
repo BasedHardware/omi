@@ -87,7 +87,7 @@ def test_percent_never_applies_to_an_established_owner_once_intake_is_open(monke
 def test_pause_stops_enrollment_and_established_admission_but_not_the_bucket_denial(monkeypatch, clock):
     serving(monkeypatch, clock, percent=100.0, intake={**OPEN, 'open': False})
     assert go_batch.external_bucket_contains(OWNER) is True
-    assert go_batch.session_bucket_contains(OWNER) is True  # pendant journals keep denying a bucket owner
+    assert go_batch.session_bucket_contains(OWNER) is True
     assert go_batch.external_session_cohort_contains(OWNER) is False
     assert go_batch.external_session_cohort_contains(OWNER, established=True) is False
     with pytest.raises(go_session_intake.GoCohortRefused):

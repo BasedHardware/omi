@@ -1,5 +1,6 @@
 """Low-cardinality audio custody signals shared by listen and pusher."""
 
+import hashlib
 import time
 from dataclasses import dataclass
 
@@ -25,6 +26,21 @@ class LiveAudioWindow:
     reason: str = 'other'
     stored: bool = False
     deleted: bool = False
+    # Diagnostic only. A later failed link must never change receipt accounting.
+    stage: str = 'storage'
+    route_hash: str | None = None
+    receipt_hash: str | None = None
+
+    def expect_path(self, path: str) -> None:
+        # Hash the raw_live_routes document key again. Neither the key nor the
+        # object name (which contains the owner and media digest) belongs in logs.
+        key = hashlib.sha256(path.removesuffix('.enc').encode()).hexdigest()
+        self.route_hash = hashlib.sha256(key.encode()).hexdigest()
+
+    def observe_receipt(self, generation: str, manifest_generation: str) -> None:
+        if self.route_hash:
+            pair = f'{self.route_hash}:{generation}:{manifest_generation}'
+            self.receipt_hash = hashlib.sha256(pair.encode()).hexdigest()
 
     @property
     def missing(self) -> bool:

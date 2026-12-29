@@ -17,8 +17,8 @@ const saveWithheldSQL = `UPDATE session_owner_privacy SET
 		WHERE uid=$1 AND EXISTS (SELECT FROM old WHERE old.result IS NOT NULL)`
 
 // withholdSQL moves text that can no longer be published out of the chunk, in one statement so that
-// none is lost. That is any text on a failed chunk, and on a policy refusal ($2) also text the
-// session has not flushed. E2EE and sync-off forbid publishing it. Settlement stamps the result with
+// none is lost. That is any text on a failed chunk, and on a protection refusal ($2) also text the
+// session has not flushed. E2EE forbids publishing it. Settlement stamps the result with
 // the session revision, even for the first chunk written before dirty_since. Flushed results stay for
 // rebuild, and a deletion grace keeps its results for a restore.
 const withholdSQL = `WITH old AS (

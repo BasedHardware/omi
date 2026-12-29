@@ -27,11 +27,11 @@ const (
 	sessionStatusPath    = "/internal/batch/session-status/"
 	sessionPaidRelease   = "/internal/batch/session-paid-release"
 	sessionUsagePath     = "/internal/batch/session-usage"
+	sessionWaitingPath   = "/internal/batch/session-waiting"
 	sessionUploadLimit   = 160 << 20
 )
 
 type sessionHTTP struct {
-	journalBucket  string
 	intake         session.Intake
 	store          *sessionstore.Store
 	queue          *queue.Store
@@ -115,6 +115,7 @@ func (s sessionHTTP) mount(mux interface{ Handle(string, http.Handler) }) {
 	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
 	mux.Handle("GET /internal/batch/session-backfill/{content}", s.auth(s.backfill))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
+	mux.Handle("POST "+summaryDeliveryPath, s.auth(s.summaryDelivery))
 	mux.Handle("POST "+sessionPaidRelease, s.authFunded(s.paidRelease))
 	mux.Handle("POST "+sessionAudioPath, s.auth(s.audio))
 	mux.Handle("POST "+sessionAudioSavedPath, s.auth(s.audioSaved))
@@ -122,6 +123,8 @@ func (s sessionHTTP) mount(mux interface{ Handle(string, http.Handler) }) {
 	mux.Handle("POST "+sessionPiecesPath, s.auth(s.pieces))
 	mux.Handle("POST "+sessionEvidencePath, s.auth(s.evidence))
 	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))
+	mux.Handle("GET "+sessionWaitingPath, s.auth(s.waiting))
+	mux.Handle("POST "+sessionRepeatsPath, s.auth(s.repeats))
 	// An ordinary session-ready response does not prove Record admission is enabled.
 	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{
@@ -189,8 +192,8 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "wire", "")
 		return
 	}
-	if wire.Version != 1 || len(wire.Chunks) == 0 || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
-		(wire.Lane != "fresh" && wire.Lane != "backfill") || !s.validBackfill(wire) {
+	if wire.Version != 1 || !wire.validRepeat() || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
+		(wire.Lane != "fresh" && wire.Lane != "backfill") || len(wire.Chunks) > 0 && !s.validBackfill(wire) {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "envelope", "")
 		return
 	}

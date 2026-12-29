@@ -272,6 +272,9 @@ retroactively prove an older commit.
 
 When native changes have landed since a store build, use the actual source
 pin from that build and the first-parent merge SHA for each reviewed fix.
+`main` must contain the source pin. It can sit on a release branch that `main`
+has merged. A fix is refused when the source pin already contains it. A fix
+that reached `main` before the release branch did, and is not in that branch, counts.
 From the repository root, fetch main and run
 `python3 .github/scripts/prepare_mobile_patch.py BASE FIX [FIX ...]`
 with full SHAs. Include every still-needed fix in merge order. This produces
@@ -392,8 +395,10 @@ Play internal (self-healing review mode)", runs
 `app/scripts/play_internal_publish.py`. That script runs
 `google-play bundles publish` without `--changes-not-sent-for-review`, retries
 once with it only when Play's output says to "set the query parameter
-changesNotSentForReview to true", and fails on anything else. It records the
-mode Play accepted as the artifact `play-internal-publish-<normal|held>.json`
+changesNotSentForReview to true". An explicit rejection for unfinished bundle
+uploads repeats the same command after 60 seconds, preserving the review mode.
+Both paths share a four-attempt limit. Every other failure stops the job.
+It records the accepted mode as `play-internal-publish-<normal|held>.json`
 (and the log line `PLAY_INTERNAL_PUBLISH_MODE=`). `mobile_distribution.py`
 counts the build as distributed only when that step succeeded and exactly one
 mode artifact exists, and attaches the mode as `play_review_mode`. When
@@ -405,10 +410,11 @@ but not installable until Send for review is pressed.
 
 When Codemagic signs with a key that Play does not accept, dispatch
 `android_resign_upload.yml` from `main` with the Codemagic build id and the
-sha256 of its AAB. It replaces only the signature with the upload key from the
-`release` environment, compares every other file, and stops unless the
-certificate equals `PLAY_UPLOAD_CERT_SHA1`. The fingerprint is in the run
-summary and the AAB is not kept. The bundle stays the same Shorebird release.
+sha256 of its AAB. Every run waits for a `prod` reviewer. It replaces only the
+signature with the upload key from the `release` environment, compares every
+other file, and stops unless the certificate equals `PLAY_UPLOAD_CERT_SHA1`. The
+fingerprint is in the run summary and the AAB is not kept. The bundle stays the
+same Shorebird release.
 By default nothing is uploaded. `upload=true` publishes to the internal track
 only and is refused while `ANDROID_INTERNAL_BUILD_PAUSED=true`. The Codemagic
 build must be `finished`, so start it with `OMI_ANDROID_BUILD_ONLY=true`.

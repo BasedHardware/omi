@@ -61,7 +61,8 @@ class _DeveloperFirmwareFlashPageState extends State<DeveloperFirmwareFlashPage>
       // Leaving mid-flash would kill the update manager and can leave the device half-written.
       canPop: !flashing,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: OmiPageBar(
+          isStep: true,
           leading: flashing ? const SizedBox.shrink() : const OmiBackButton(),
           title: Text(l10n.flashFirmware),
         ),

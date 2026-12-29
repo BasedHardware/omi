@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -63,6 +64,34 @@ def selector():
     return loaded
 
 
+@pytest.mark.parametrize('max_hops', [2, None])
+@pytest.mark.parametrize(
+    ('paths', 'expected'),
+    [
+        (
+            ['app/lib/pages/home/home_deep_links.dart', 'app/lib/pages/home/page.dart'],
+            ['tests/unit/test_silent_device_push.py', 'tests/unit/test_wear_reactivation.py'],
+        ),
+        (['app/lib/services/wals/local_wal_sync.dart'], ['tests/unit/test_sync_silent_failure.py']),
+        (['app/lib/services/wals/wal_job_reconciliation.dart'], ['tests/unit/test_sync_silent_failure.py']),
+        (['app/test/fixtures/storefront_v2/free_settings.json'], ['tests/unit/test_storefront_presentation.py']),
+        (
+            ['app/scripts/mobile_store_promote.py'],
+            [
+                'tests/unit/test_app_review_config_lifecycle.py',
+                'tests/unit/test_mobile_rollout_brake.py',
+                'tests/unit/test_sync_legacy_import_ratchet.py',
+            ],
+        ),
+        (['app/lib/pages/home/widgets/quiet_payer_row.dart'], ['tests/unit/test_silent_device_push.py']),
+        (['app/lib/pages/settings/about_page.dart', 'app/lib/pages/other/home_deep_links.dart'], []),
+    ],
+)
+def test_app_readers(selector, max_hops, paths, expected):
+    selected, _ = selector['tests_for_changed_paths'](paths, selector['all_tests'], max_hops=max_hops)
+    assert selected == expected
+
+
 @pytest.mark.parametrize(
     ('path', 'expected'),
     [
@@ -109,6 +138,38 @@ def test_operator_changes_select_portable_files_and_retain_generic_guards(select
     if source.endswith('.py'):
         assert 'tests/unit/test_lifecycle_state_table_writers.py' in selected
         assert 'tests/unit/test_reason_label_enums.py' in selected
+
+
+@pytest.mark.parametrize(
+    ('source', 'guardrail'),
+    [
+        # Area-mapped sources: the import graph is not consulted for them, so the guardrail must be named.
+        ('backend/routers/users.py', 'llm_gateway_coverage_guardrails'),
+        ('backend/docs/llm/model_endpoint_inventory.yaml', 'llm_gateway_coverage_guardrails'),
+        ('backend/utils/batch_pipeline/serving.py', 'reliability_experiment_commit_wake'),
+        ('backend/diarizer/batch_pipeline_runtime.py', 'reliability_experiment_commit_wake'),
+        ('backend/utils/subscription.py', 'plan_quota_env_retirement'),
+        ('backend/deploy/runtime_env/prod.overlay.yaml', 'managed_spend_ledger'),
+        ('backend/charts/backend-listen/prod_omi_backend_listen_values.yaml', 'managed_spend_ledger'),
+        ('backend/utils/stt/vad.py', 'thread_join_elimination'),
+        ('backend/scripts/listen_canary_guard.py', 'verify_backend_release_vector'),
+        ('desktop/macos/Desktop/Sources/Chat/New.swift', 'desktop_gemini_attribution'),
+        ('desktop/windows/src/renderer/src/new.ts', 'desktop_gemini_attribution'),
+    ],
+)
+def test_a_source_guardrail_runs_on_the_pull_request_that_can_break_it(selector, source, guardrail):
+    # SCA-9202: these ran only in the merge queue, where a failure ejects the pull request.
+    test = f'tests/unit/test_{guardrail}.py'
+    assert test in selector['SOURCE_GUARD_TESTS']
+    selected, _ = selector['tests_for_changed_paths']([source], selector['all_tests'], max_hops=2)
+    assert test in selected
+
+
+def test_source_guardrails_exist_and_ignore_test_edits(selector):
+    guards = set(selector['SOURCE_GUARD_TESTS'])
+    assert guards <= set(selector['all_tests'])
+    selected, _ = selector['tests_for_changed_paths'](['backend/' + SELECTED_TEST], selector['all_tests'])
+    assert not guards & set(selected)
 
 
 def test_operator_fixture_cli_selection_matches_portable_discovery(tmp_path):
@@ -229,6 +290,32 @@ def test_list_budget_regressions_run_under_pre_push_cap(selector, other_paths):
         assert len(focused) <= 40
 
 
+def test_runtime_overlay_selects_direct_and_composed_readers(selector, monkeypatch):
+    monkeypatch.setenv('BACKEND_UNIT_GRAPH_SELECTION', '1')
+    selected, _ = selector['tests_for_changed_paths'](
+        ['backend/deploy/runtime_env/prod.overlay.yaml'], selector['all_tests']
+    )
+    assert 'tests/unit/test_messaging_modalities.py' in selected
+    assert 'tests/unit/test_gpu_fleet_retirement.py' in selected
+    assert 'tests/unit/test_backend_import_graph.py' not in selected
+
+
+@pytest.mark.parametrize('max_hops', [2, None], ids=['pr', 'merge-group'])
+def test_runtime_env_changes_select_composed_env_readers(selector, max_hops, monkeypatch):
+    monkeypatch.setenv('BACKEND_UNIT_GRAPH_SELECTION', '1')
+    # #30572 passed the merge group without running the GPU retirement guard.
+    paths = [
+        'backend/deploy/runtime_env.yaml',
+        'backend/deploy/runtime_env/_base.yaml',
+        'backend/deploy/runtime_env/dev.overlay.yaml',
+        'backend/tests/unit/test_cloud_run_forbidden_env_deploy.py',
+    ]
+    selected, _ = selector['tests_for_changed_paths'](paths, selector['all_tests'], max_hops=max_hops)
+
+    assert 'tests/unit/test_gpu_fleet_retirement.py' in selected
+    assert len(selected) < len(selector['all_tests'])
+
+
 @pytest.mark.parametrize(
     'source',
     [
@@ -238,7 +325,9 @@ def test_list_budget_regressions_run_under_pre_push_cap(selector, other_paths):
         'backend/scripts/render_gke_backend_config.py',
     ],
 )
-def test_runtime_composition_selects_render_and_binding_contracts(selector, source):
+def test_runtime_composition_selects_render_and_binding_contracts(selector, source, monkeypatch):
+    # The narrow size bound applies to static contracts alone.
+    monkeypatch.setenv('BACKEND_UNIT_GRAPH_SELECTION', '0')
     selected, _ = selector['tests_for_changed_paths']([source], selector['all_tests'])
     assert len(selected) < 40
     assert 'tests/unit/test_cross_service_deploy_contract.py' in selected
@@ -305,3 +394,30 @@ def test_revert_causing_edges_select_their_regression_test(selector, monkeypatch
     selected, _ = selector['tests_for_changed_paths']([source], selector['all_tests'])
 
     assert regression_test in selected
+
+
+@pytest.mark.parametrize(
+    ('path', 'audited'),
+    [
+        ('backend/database/review_changes.py', True),
+        ('backend/utils/speaker_learning_jobs.py', True),
+        ('backend/routers/a_new_module.py', True),
+        ('backend/docs/people-generation-writers.json', True),
+        ('backend/charts/pusher/templates/deployment.yaml', False),
+        ('app/lib/pages/home/page.dart', False),
+    ],
+)
+def test_a_changed_people_writer_meets_its_audit_before_the_merge_queue(selector, path, audited):
+    selected, _ = selector['tests_for_changed_paths']([path], selector['all_tests'])
+    assert ('tests/unit/test_people_generation_inventory.py' in selected) is audited
+
+
+def test_every_audited_people_writer_is_in_the_scope_of_that_rule(selector):
+    audited = json.loads((BACKEND_DIR.parent / selector['INVENTORY']).read_text())
+    assert audited and all(selector['is_people_writer_audit_path'](key.split(':')[0]) for key in audited)
+
+
+def test_app_readers_using_os_path_join_are_selected_without_hardcoded_list(selector):
+    selected, _ = selector['tests_for_changed_paths'](['app/lib/backend/http/api/audio.dart'], selector['all_tests'])
+    assert 'tests/unit/test_audio_merge_tasks.py' in selected
+    assert len(selected) < 20

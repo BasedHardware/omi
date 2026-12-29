@@ -639,12 +639,13 @@ fast_bundle_fingerprint() {
     local desktop_api_fingerprint="${OMI_DESKTOP_API_URL:-}"
     local python_api_fingerprint="${OMI_PYTHON_API_URL:-}"
     local auth_api_fingerprint="${OMI_AUTH_API_URL:-}"
-    # The local-profile writer refreshes both endpoint settings plus disposable
+    # The local-profile writer refreshes the endpoint settings plus disposable
     # Auth-emulator values inside the installed bundle on every fast patch.
     # They are launch configuration, not a packaged-input boundary.
     if [ "$LOCAL_PROFILE" = true ]; then
         desktop_api_fingerprint="local-profile-refreshed"
         python_api_fingerprint="local-profile-refreshed"
+        auth_api_fingerprint="local-profile-refreshed"
     fi
     omi_fast_bundle_fingerprint \
         "$SCRIPT_DIR" \

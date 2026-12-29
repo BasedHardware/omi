@@ -21,6 +21,8 @@ import 'package:omi/backend/http/api/conversation_detail_intent.dart';
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
+import 'package:omi/backend/http/streaming_error.dart';
+import 'package:omi/backend/schema/conversation_v3_wire.dart';
 import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
@@ -438,7 +440,13 @@ Future<ReprocessResult> reProcessConversationServer(
     if (response == null) return const ReprocessFailed();
   }
   Logger.debug('reProcessConversationServer: ${response.statusCode}');
-  final result = reprocessResultFromResponse(response, requireSpeakerReceipt: requireSpeakerReceipt);
+  return _recordReprocessWait(
+    conversationId,
+    reprocessResultFromResponse(response, requireSpeakerReceipt: requireSpeakerReceipt),
+  );
+}
+
+ReprocessResult _recordReprocessWait(String conversationId, ReprocessResult result) {
   // Only the 409 has no copy to carry the answer; a returned copy speaks for itself.
   if (result is ReprocessTranscriptionPending && result.conversation == null) {
     TranscriptionPendingConversations.mark(conversationId);
@@ -459,6 +467,90 @@ Future<http.Response?> _sendReprocess(String url) => makeApiCall(
       retries: 0,
     );
 
+/// The streamed reprocess: `POST /v1/conversations/{id}/reprocess/stream`, the same request as
+/// [reProcessConversationServer] with progress. Every stage, title and text event goes to [onEvent];
+/// the answer is the blocking call's own [ReprocessResult].
+///
+/// Null only when the server has no such route ([reprocessStreamRouteMissing]), so the caller may
+/// send the blocking request. Any other end may have reached the summary pipeline, and running it
+/// twice is never safe, so it is a result. A stream sends its headers before the pipeline runs, so
+/// it cannot carry the speaker receipt: a request that requires one uses the blocking call.
+Future<ReprocessResult?> streamReprocessConversation(
+  String conversationId, {
+  String? appId,
+  bool forceOmi = false,
+  required void Function(SummaryStreamEvent event) onEvent,
+  ApiStreamingSeams? seams,
+  @visibleForTesting Future<void> Function(Duration)? waitBeforeRetry,
+}) async {
+  final route = '${Env.apiBaseUrl}v1/conversations/$conversationId/reprocess/stream';
+  final url = '$route${reprocessQuery(appId: appId, forceOmi: forceOmi)}';
+  var attempt = await _streamReprocessOnce(url, onEvent, seams);
+  var refusal = attempt.refusal;
+  if (refusal != null && !attempt.started && reprocessStreamRouteMissing(refusal)) return null;
+  if (refusal != null && isRetryableConversationProcessingResponse(refusal)) {
+    final delay = reprocessRetryDelay(refusal, DateTime.now);
+    await (waitBeforeRetry ?? (duration) => Future<void>.delayed(duration))(delay);
+    attempt = await _streamReprocessOnce(url, onEvent, seams);
+    refusal = attempt.refusal;
+  }
+  return _recordReprocessWait(
+    conversationId,
+    refusal != null ? reprocessResultFromResponse(refusal) : attempt.result ?? const ReprocessFailed(),
+  );
+}
+
+/// One streamed attempt. [refusal] is the server's error, whether it came as the HTTP answer or as
+/// the stream's `error:` frame; [started] says the stream had opened.
+Future<({ReprocessResult? result, http.Response? refusal, bool started})> _streamReprocessOnce(
+  String url,
+  void Function(SummaryStreamEvent event) onEvent,
+  ApiStreamingSeams? seams,
+) async {
+  http.Response? refusal;
+  try {
+    await for (final frame in makeStreamingApiCall(
+      url: url,
+      seams: seams,
+      onErrorResponse: (response) => refusal = response,
+    )) {
+      if (refusal != null) break;
+      switch (parseReprocessFrame(frame)) {
+        case null:
+          break;
+        case ReprocessStreamDone(:final conversation):
+          return (result: _reprocessResultFromConversation(conversation), refusal: null, started: true);
+        case SummaryInProgress():
+          return (result: const ReprocessBusy(), refusal: null, started: true);
+        case SummaryFailed(:final statusCode?, :final body?):
+          final response = http.Response.bytes(
+            utf8.encode(body),
+            statusCode,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+          return (result: null, refusal: response, started: true);
+        case SummaryFailed() || SummaryDone():
+          return (result: const ReprocessFailed(), refusal: null, started: true);
+        case final SummaryStreamEvent event:
+          onEvent(event);
+      }
+    }
+  } on ChatStreamException catch (e) {
+    Logger.debug('streamReprocessConversation: ${e.kind.name} ${e.statusCode}');
+  }
+  return (result: null, refusal: refusal, started: refusal == null);
+}
+
+/// Whether [response] says the server predates the streamed reprocess: 405, or the router's own 404
+/// (`{"detail":"Not Found"}` or no body). A 404 for the conversation or the app names it.
+@visibleForTesting
+bool reprocessStreamRouteMissing(http.Response response) {
+  if (response.statusCode == 405) return true;
+  if (response.statusCode != 404) return false;
+  final body = response.body.trim();
+  return body.isEmpty || body.replaceAll(RegExp(r'\s'), '') == '{"detail":"NotFound"}';
+}
+
 /// Maps a reprocess response to its [ReprocessResult].
 @visibleForTesting
 ReprocessResult reprocessResultFromResponse(
@@ -475,16 +567,16 @@ ReprocessResult reprocessResultFromResponse(
         Logger.debug('reProcessConversationServer decode failed: ${e.runtimeType}');
         return const ReprocessFailed(statusCode: 200);
       }
-      // Audio still inside its transcription window: the server ran nothing and answered with the
-      // row's waiting state. No summary path ran, so the speaker receipt does not apply.
-      if (conversation.homeStep == 'transcribing') return ReprocessTranscriptionPending(conversation);
+      final result = _reprocessResultFromConversation(conversation);
+      // No summary path ran, so the speaker receipt does not apply.
+      if (result is ReprocessTranscriptionPending) return result;
       // A pre-fix backend can return 200 with a summary made from stale speaker
       // labels. Keep the detail page's retry action until the receipt-aware
       // processor explicitly acknowledges its summary path.
       if (requireSpeakerReceipt && !hasSpeakerReceiptSummaryCapability(response.headers)) {
         return const ReprocessFailed(statusCode: 200);
       }
-      return ReprocessSuccess(conversation);
+      return result;
     case 409:
       // 409 is busy only with the structured `conversation_processing_in_progress` detail. The same
       // route answers 409 with a string detail when the selected app is disabled or not enabled:
@@ -512,6 +604,13 @@ ReprocessResult reprocessResultFromResponse(
       return ReprocessFailed(statusCode: response.statusCode);
   }
 }
+
+/// A returned conversation still in its transcription window means the server ran nothing and
+/// answered with the row's waiting state.
+ReprocessResult _reprocessResultFromConversation(ServerConversation conversation) =>
+    conversation.homeStep == 'transcribing'
+        ? ReprocessTranscriptionPending(conversation)
+        : ReprocessSuccess(conversation);
 
 /// The typed detail object of an error response, if present.
 ({String? code, String? message})? _errorDetail(String body) {
@@ -624,8 +723,8 @@ Future<CalendarEventLink?> autoLinkCalendarEvent(String conversationId) async {
 }
 
 /// List Google Calendar events within a time range for the event picker.
-/// Returns a list of CalendarEventLink objects, or empty list on error.
-Future<List<CalendarEventLink>> listGoogleCalendarEvents({
+/// Returns null when the calendar could not be read.
+Future<List<CalendarEventLink>?> listGoogleCalendarEvents({
   DateTime? timeMin,
   DateTime? timeMax,
   String? query,
@@ -645,7 +744,7 @@ Future<List<CalendarEventLink>> listGoogleCalendarEvents({
   }
 
   var response = await makeApiCall(url: url, headers: {}, method: 'GET', body: '');
-  if (response == null) return [];
+  if (response == null) return null;
   if (response.statusCode == 200) {
     var body = utf8.decode(response.bodyBytes);
     final events = (jsonDecode(body) as List<dynamic>)
@@ -664,10 +763,10 @@ Future<List<CalendarEventLink>> listGoogleCalendarEvents({
     return events;
   }
   debugPrint('listGoogleCalendarEvents error: ${response.statusCode}');
-  return [];
+  return null;
 }
 
-typedef ConversationByIdResult = ({ServerConversation? item, bool ok, bool inaccessible});
+typedef ConversationByIdResult = ({ServerConversation? item, bool ok, bool inaccessible, bool transcriptUnavailable});
 
 Future<ConversationByIdResult> getConversationDetailReadResult(String conversationId,
     {bool userInitiated = false}) async {
@@ -677,24 +776,35 @@ Future<ConversationByIdResult> getConversationDetailReadResult(String conversati
     method: 'GET',
     body: '',
   );
-  if (response == null) return (item: null, ok: false, inaccessible: false);
+  return conversationDetailResult(response);
+}
+
+const transcriptUnavailableDetail = 'transcript_unavailable';
+
+ConversationByIdResult conversationDetailResult(http.Response? response) {
+  if (response == null) return (item: null, ok: false, inaccessible: false, transcriptUnavailable: false);
   if (response.statusCode == 200) {
     return (
       item: ServerConversation.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
       ok: true,
-      inaccessible: false
+      inaccessible: false,
+      transcriptUnavailable: false
     );
   } else if (response.statusCode == 402) {
     // Locked conversations are still returned by the list endpoint as a
     // redacted completed row, but their detail endpoint intentionally returns
     // 402. Treat that response as an authoritative terminal result for
     // lifecycle reconciliation so a stale Processing card is cleared.
-    Logger.debug('Conversation is locked/redacted: $conversationId');
-    return (item: null, ok: true, inaccessible: true);
+    return (item: null, ok: true, inaccessible: true, transcriptUnavailable: false);
   } else if (response.statusCode == 404) {
-    return (item: null, ok: true, inaccessible: true);
+    return (item: null, ok: true, inaccessible: true, transcriptUnavailable: false);
   }
-  return (item: null, ok: false, inaccessible: response.statusCode == 401 || response.statusCode == 403);
+  return (
+    item: null,
+    ok: false,
+    inaccessible: response.statusCode == 401 || response.statusCode == 403,
+    transcriptUnavailable: response.statusCode == 503 && apiProblemDetail(response.body) == transcriptUnavailableDetail,
+  );
 }
 
 /// Reliability experiment `fast_end_feedback`: a request that the server holds until the ended
@@ -729,6 +839,7 @@ Future<({ConversationByIdResult result, bool settled})> waitForConversationSumma
         item: ServerConversation.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
         ok: true,
         inaccessible: false,
+        transcriptUnavailable: false,
       ),
       settled: response.headers['x-omi-summary-wait'] == 'ready',
     );
@@ -825,6 +936,7 @@ class ConversationApi {
   final ApiSend? _send;
 
   Future<ApiResult<List<ServerConversation>>> list({
+    bool acceptVerifiedPrefix = false,
     bool acceptHomeListTranscriptEvidence = false,
     int limit = 50,
     int offset = 0,
@@ -839,13 +951,16 @@ class ConversationApi {
     void Function(ConversationPageHeaders)? onPageHeaders,
     String? cursor,
     String? homeMode,
+    bool dayCursor = false,
   }) =>
       _listHomeConversations(this,
+          acceptVerifiedPrefix: acceptVerifiedPrefix,
           acceptHomeListTranscriptEvidence: acceptHomeListTranscriptEvidence,
           limit: limit,
           offset: offset,
           cursor: cursor,
           homeMode: homeMode,
+          dayCursor: dayCursor,
           onPageHeaders: onPageHeaders,
           statuses: statuses,
           includeDiscarded: includeDiscarded,
@@ -878,13 +993,17 @@ class ConversationApi {
         debugName: 'conversation_parse',
       );
 
-  Future<ApiResult<ServerConversation>> byId(String id, {bool userInitiated = false}) async {
+  Future<ApiResult<ServerConversation>> byId(String id,
+      {bool userInitiated = false, void Function(String)? onTranscriptPreview}) async {
     final sent = await executeApi<String>(
-      request: ApiRequest(
-          url: '${_baseUrl}v1/conversations/$id',
-          method: 'GET',
-          headers: conversationDetailHeaders(userOpen: userInitiated)),
+      request: ApiRequest(url: '${_baseUrl}v1/conversations/$id', method: 'GET', headers: {
+        ...conversationDetailHeaders(userOpen: userInitiated),
+        if (onTranscriptPreview != null) 'X-Omi-Transcript-Preview': '1',
+      }),
       send: _send,
+      onErrorResponse: (response) {
+        if (response.statusCode == 503) onTranscriptPreview?.call(response.body);
+      },
       decode: (body) => body,
     );
     switch (sent) {
@@ -1168,7 +1287,8 @@ class UploadFilesResult {
   factory UploadFilesResult.queued(String jobId,
           {int pollAfterMs = 20000, Map<String, String> sentDigests = const {}}) =>
       UploadFilesResult._(jobId, null, pollAfterMs, sentDigests: sentDigests);
-  factory UploadFilesResult.done(SyncLocalFilesResponse result) => UploadFilesResult._(null, result, 0);
+  factory UploadFilesResult.done(SyncLocalFilesResponse result, {Map<String, String> sentDigests = const {}}) =>
+      UploadFilesResult._(null, result, 0, sentDigests: sentDigests);
   factory UploadFilesResult.kept() => const UploadFilesResult._(null, null, 0, keptOnDevice: true);
 
   bool get isQueued => jobId != null;
@@ -1431,22 +1551,18 @@ class SyncUploadIncompleteException implements Exception {
   String toString() => 'SyncUploadIncompleteException(failedSegments=$failedSegments)';
 }
 
-@visibleForTesting
 SyncLocalFilesResponse decodeCompletedSyncUpload(String body) {
-  final result = wire.GeneratedSyncLocalFilesResultResponse.fromJson(jsonDecode(body) as Map<String, dynamic>);
-  if (result.newMemories == null ||
-      result.updatedMemories == null ||
-      result.heldAudio == true ||
-      result.errors?.isNotEmpty == true ||
-      result.failedSegments < 0) {
+  final json = jsonDecode(body) as Map<String, dynamic>;
+  final result = wire.GeneratedSyncLocalFilesResultResponse.fromJson(normalizeAudioDisposition(json));
+  final terminal = !json.containsKey('status') || json['status'] == 'completed';
+  if (!terminal || result.newMemories == null || result.updatedMemories == null) {
     throw SyncUploadIncompleteException(result.failedSegments);
   }
   return requireCompleteSyncUpload(SyncLocalFilesResponse.fromGenerated(result));
 }
 
-@visibleForTesting
 SyncLocalFilesResponse requireCompleteSyncUpload(SyncLocalFilesResponse response) {
-  if (response.hasPartialFailure) {
+  if (!response.canAcknowledge) {
     throw SyncUploadIncompleteException(response.failedSegments);
   }
   return response;
@@ -1687,7 +1803,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
       }
     }
     if (response.statusCode == 200) {
-      // A known empty result ends retries, including a deleted conversation. It proves no audio.
+      // Empty completions need an explicit receipt before clearing retry state.
       final completed = decodeCompletedSyncUpload(response.body);
       if (coverageClaims != null && coverageKey != null) {
         await _walCoverageWaits.clear(owner, coverageClaims, coverageKey);

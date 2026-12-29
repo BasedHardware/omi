@@ -224,7 +224,7 @@ func refine(validate check, rule func(Document) string) check {
 		result, issues := validate(input)
 		if doc, ok := result.(map[string]any); ok && len(issues) == 0 {
 			if message := rule(doc); message != "" {
-				return fail(input, "value_error", "Value error, "+message)
+				return nil, []Issue{{Type: "value_error", Input: input, Message: "Value error, " + message, Context: Document{"error": Document{}}}}
 			}
 		}
 		return result, issues

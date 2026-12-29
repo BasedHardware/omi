@@ -79,7 +79,8 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
     if (widget.gate case final gate?) return _gatePage(gate);
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
+        isStep: true,
         leading: const OmiBackButton(),
         title: Text(context.l10n.connect),
         actions: [
@@ -91,14 +92,16 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
           const SizedBox(width: OmiSpacing.xxs),
         ],
       ),
-      body: FutureBuilder<bool>(
-        future: _accessorySetup,
-        initialData: AccessorySetup.instance.isActiveSync,
-        builder: (context, accessorySetup) {
-          if (accessorySetup.data == null) return const SizedBox.shrink();
-          if (accessorySetup.data == true) return _accessoryBody();
-          return _scanBody();
-        },
+      body: OmiReadableWidth(
+        child: FutureBuilder<bool>(
+          future: _accessorySetup,
+          initialData: AccessorySetup.instance.isActiveSync,
+          builder: (context, accessorySetup) {
+            if (accessorySetup.data == null) return const SizedBox.shrink();
+            if (accessorySetup.data == true) return _accessoryBody();
+            return _scanBody();
+          },
+        ),
       ),
       bottomNavigationBar: Consumer<OnboardingProvider>(
         builder: (context, onboardingProvider, child) {

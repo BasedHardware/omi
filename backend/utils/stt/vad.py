@@ -211,11 +211,21 @@ def vad_is_empty_strict(file_path: str) -> bool:
     semantic decision. Legacy ``vad_is_empty`` retains its fail-soft behavior.
     """
 
-    return len(_run_file_vad(file_path, raise_on_decode_error=True)) == 0
+    return strict_speech_seconds(file_path) == 0
+
+
+def strict_speech_seconds(file_path: str) -> float:
+    """Seconds of local speech in a file, preserving decode/VAD failures."""
+    return sum(segment['duration'] for segment in _run_file_vad(file_path, raise_on_decode_error=True))
 
 
 def linear16_pcm_is_silent(audio_bytes: bytes, *, sample_rate: int, channels: int) -> bool:
-    """Make a strict local speech decision for raw signed 16-bit PCM.
+    """Make a strict local speech decision for raw signed 16-bit PCM."""
+    return linear16_speech_seconds(audio_bytes, sample_rate=sample_rate, channels=channels) == 0
+
+
+def linear16_speech_seconds(audio_bytes: bytes, *, sample_rate: int, channels: int) -> float:
+    """Seconds of local speech in raw signed 16-bit PCM.
 
     This intentionally bypasses the hosted VAD: raw PCM is a request-boundary
     eligibility decision and must never turn an unavailable external service
@@ -237,7 +247,7 @@ def linear16_pcm_is_silent(audio_bytes: bytes, *, sample_rate: int, channels: in
         raise VADAudioDecodeError('linear16 PCM could not be decoded for VAD') from e
 
     try:
-        return len(_segments_from_16khz_samples(samples)) == 0
+        return sum(segment['duration'] for segment in _segments_from_16khz_samples(samples))
     except Exception as e:
         raise VADProcessingError('local VAD could not evaluate linear16 PCM') from e
     finally:

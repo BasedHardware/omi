@@ -2,6 +2,17 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Batch vendor preference
+
+`BATCH_VENDOR_PAID_SONIOX_FIRST_ENABLED` defaults on. Within the vendor cohort, a current paid plan
+(including trials and cancelled plans still in period) prefers healthy, primary-capable Soniox when
+Parakeet cannot serve the language. Admission uses the subscription from the existing authorization.
+The preference requires a catalog paid plan, explicit active, trialing or inactive status and an open
+paid period. A promo grant alone or a legacy row missing status keeps the base route.
+Free or unknown owners and the literal value `false` keep upload table order and native defaults
+(Modulate for unsupported declarations except Hebrew, with explicit Finish retaining its own policy).
+GPU routing and provider-stage retry limits are unchanged. See the [rollout and rollback](changes/2026-12-28-paid-soniox-first.md).
+
 ## Dev GPU feed replay
 
 The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends one to eight units per [private socket flight](../../../backend-go/internal/adapters/gpuipc/README.md).
@@ -110,8 +121,7 @@ record identity and current seal, then claims the ledger with the jobs; partial 
 Python admission and merge wait for sealed handback to complete.
 
 Protected owners require the allowlist and `GO_BATCH_NATIVE_RECORD_ROUTE=on`. `GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE=on` admits fresh sealed
-GPU captures in the external sync bucket. Before external cohort checks the caller waits up to 1.25 seconds for a shared control refresh
-(`GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED=false` disables this wait). Neither path may use an expired grant. With
+GPU captures in the external sync bucket. Before external cohort checks the caller waits up to 1.25 seconds for a shared control refresh. Neither path may use an expired grant. With
 `GO_BATCH_SESSION_NATIVE_RECORD=on`, live-only owners can enroll on their first claim after an authenticated native readiness probe; the
 pin, privacy marker and sealed claim commit together. BYOK requires validated registration and matching active funding. Switch off to stop
 new claims, but keep status available for marked jobs. A single request rejected with `503 epoch_sealed` hands back. Ambiguous replies

@@ -143,30 +143,97 @@ void main() {
     expect(listUrls.any((uri) => uri.queryParameters.containsKey('due_end_date')), isTrue);
   });
 
-  test('typed Home today 503 does not pin empty and does not overwrite the list phase', () async {
-    final fixture = await C3Fixture.start();
-    addTearDown(fixture.close);
-    Env.overrideApiBaseUrl(fixture.backend.baseUrl);
+  test('only a complete empty page clears tasks, and interrupted reads can be retried', () async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
-    var failDueWindow = true;
-    final provider = createProductionActionItemsProvider(
+    final fixture = jsonDecode(File('../contracts/parity/wire_action_item.json').readAsStringSync());
+    final row = fixture['cases'][0]['payload'] as Map<String, dynamic>;
+    final previous = {...row, 'id': 'previous'};
+    http.Response page(List<Object> rows, {bool more = false, bool truncated = false, bool header = false}) =>
+        http.Response(
+          jsonEncode({'action_items': rows, 'has_more': more, 'truncated': truncated}),
+          200,
+          headers: {if (header) 'X-Omi-List-Truncated': 'true'},
+        );
+
+    for (final (name, response, phase, ids) in [
+      ('complete', page([]), ApiViewPhase.empty, <String>[]),
+      ('more', page([row], more: true), ApiViewPhase.data, [row['id']]),
+      ('unavailable', http.Response('{}', 503), ApiViewPhase.error, ['previous']),
+      ('empty truncated', page([], more: true, truncated: true), ApiViewPhase.error, ['previous']),
+      ('partial', page([row], more: true, truncated: true), ApiViewPhase.data, [row['id'], 'previous']),
+      ('partial header', page([row], header: true), ApiViewPhase.data, [row['id'], 'previous']),
+      ('unreadable sibling', page([row, 'invalid']), ApiViewPhase.data, [row['id']]),
+      ('body only', page([], truncated: true), ApiViewPhase.error, ['previous']),
+      ('header only', page([], header: true), ApiViewPhase.error, ['previous']),
+      ('empty with more', page([], more: true), ApiViewPhase.error, ['previous']),
+    ]) {
+      var reply = page([previous], more: true);
+      var requests = 0;
+      ActionItemsProvider makeProvider() {
+        final provider = composeTypedActionItemsProvider(ActionItemsApi(
+          baseUrl: 'http://localhost/',
+          send: (_) async {
+            requests++;
+            return reply;
+          },
+        ));
+        addTearDown(provider.dispose);
+        return provider;
+      }
+
+      final provider = makeProvider();
+      await provider.ensureLoaded();
+      reply = response;
+      await provider.fetchActionItems();
+      expect(provider.actionItems.map((item) => item.id), ids, reason: name);
+      expect(provider.apiViewState.phase, phase, reason: name);
+      expect(requests, 2, reason: name);
+      if (phase != ApiViewPhase.error) continue;
+
+      await provider.loadMoreActionItems();
+      expect(provider.loadMoreFailed, isTrue, reason: name);
+      await provider.ensureHomeTodayTasksLoaded();
+      expect(provider.apiViewState.phase, phase, reason: name);
+      reply = page([]);
+      await provider.ensureHomeTodayTasksLoaded();
+      expect(requests, 5, reason: name);
+
+      reply = response;
+      requests = 0;
+      final cold = makeProvider();
+      await cold.ensureLoaded();
+      expect(cold.hasLoaded, isFalse, reason: name);
+      expect(cold.apiViewState.phase, ApiViewPhase.error, reason: name);
+      reply = page([row]);
+      await cold.ensureLoaded();
+      expect(cold.actionItems.single.id, row['id'], reason: name);
+      expect(requests, 2, reason: name);
+    }
+  });
+
+  test('two writes racing a refresh leave the current edits intact and stop after one retry', () async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    var reads = 0;
+    late final ActionItemsProvider provider;
+    provider = composeTypedActionItemsProvider(ActionItemsApi(
+      baseUrl: 'http://localhost/',
       send: (request) async {
-        final uri = Uri.parse(request.url);
-        if (failDueWindow && uri.queryParameters.containsKey('due_start_date')) {
-          fixture.backend.failNext('GET', '/v1/action-items', status: 503);
+        if (request.url.endsWith('/saved')) {
+          return http.Response(jsonEncode({'id': 'saved', 'description': 'edit $reads', 'completed': false}), 200);
         }
-        return fixture.send(request);
+        reads++;
+        if (reads <= 2) {
+          await Future<void>.value();
+          await provider.receiveSavedTask('saved');
+        }
+        return http.Response('{"action_items":[],"has_more":false}', 200);
       },
-    );
+    ));
     addTearDown(provider.dispose);
     await provider.ensureLoaded();
-    expect(provider.apiViewState.phase, ApiViewPhase.empty);
-    await provider.ensureHomeTodayTasksLoaded(now: DateTime.now());
-    expect(provider.todayPreviewTasks(now: DateTime.utc(2026, 9, 18, 15)), isEmpty);
-    expect(provider.apiViewState.phase, ApiViewPhase.empty);
-    failDueWindow = false;
-    await provider.ensureHomeTodayTasksLoaded(now: DateTime.now());
-    expect(provider.apiViewState.phase, ApiViewPhase.empty);
+    expect(reads, 2);
+    expect(provider.actionItems.single.description, 'edit 2');
   });
 }

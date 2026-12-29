@@ -9,7 +9,7 @@ point so corruption cannot create a duplicate side effect.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, TypeVar, cast
 
 from pydantic import ValidationError
@@ -242,25 +242,6 @@ def parse_snapshots(
         )
         is not None
     ]
-
-
-def iter_parsed_snapshots(
-    model: ModelParser[T],
-    snapshot_iter: Iterable[Any],
-    *,
-    payload_from_snapshot: SnapshotPayload | None = None,
-    document_id_field: str | None = None,
-) -> Iterator[T]:
-    """Lazily parse presentation snapshots, dropping malformed entries."""
-    for snapshot in snapshot_iter:
-        parsed = parse_snapshot_or_none(
-            model,
-            snapshot,
-            payload_from_snapshot=payload_from_snapshot,
-            document_id_field=document_id_field,
-        )
-        if parsed is not None:
-            yield parsed
 
 
 def parse_snapshot_strict(

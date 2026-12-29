@@ -34,8 +34,6 @@ from models.conversation_enums import (
     ConversationStatus,
     ConversationVisibility,
     ExternalIntegrationConversationSource,
-    PostProcessingModel,
-    PostProcessingStatus,
 )
 from models.conversation_photo import ConversationPhoto
 from models.geolocation import Geolocation
@@ -62,14 +60,13 @@ __all__ = [
     'ConversationSyncMutationRequest',
     'ConversationSyncMutationResponse',
     'ConversationSyncState',
-    'ConversationPostProcessing',
     'CreateConversation',
     'CreateConversationResponse',
-    'CreateMemoryResponse',
     'DeleteActionItemRequest',
     'ExternalIntegrationCreateConversation',
     'MergeConversationsRequest',
     'MergeConversationsResponse',
+    'MergeJobStatusResponse',
     'PluginResult',
     'ProcessConversationRequest',
     'SearchRequest',
@@ -94,15 +91,9 @@ __all__ = [
     'SetConversationEventsStateRequest',
     'TestPromptRequest',
     'UpdateActionItemDescriptionRequest',
-    'UpdateConversation',
     'UpdateSegmentTextRequest',
     'UpdateSummaryRequest',
 ]
-
-
-class UpdateConversation(BaseModel):
-    title: Optional[str] = None
-    overview: Optional[str] = None
 
 
 class SharedConversationChatHistoryMessage(BaseModel):
@@ -342,12 +333,6 @@ class CalendarEventLink(BaseModel):
     start_time: datetime = Field(description="Event start time")
     end_time: datetime = Field(description="Event end time")
     html_link: Optional[str] = Field(default=None, description="Direct link to open event in Google Calendar")
-
-
-class ConversationPostProcessing(BaseModel):
-    status: PostProcessingStatus
-    model: PostProcessingModel
-    fail_reason: Optional[str] = None
 
 
 class ConversationAudioSpan(BaseModel):
@@ -710,7 +695,7 @@ class Conversation(BaseModel):
             data.pop('processing_deferred', None)
         if self.live_summary is None:
             data.pop('live_summary', None)
-        for name in ('home_step', 'transcription_wait', 'transcription_admission'):
+        for name in ('home_step', 'transcription_wait', 'transcription_admission', 'lock_reason'):
             if getattr(self, name) is None:
                 data.pop(name, None)
         for name in ('processing_tier', 'summary_on_open'):
@@ -761,6 +746,7 @@ class Conversation(BaseModel):
     # Server-only context. These values are never serialized into API responses or notes writes.
     _pending_task_capture: Optional[str] = PrivateAttr(default=None)
     _capture_group_member_context: Optional[Dict[str, Any]] = PrivateAttr(default=None)
+    _tasks_left_out: List[Any] = PrivateAttr(default_factory=list)  # Stored tasks that are not in these notes.
 
     content_kind: Optional[ContentKind] = None
     discarded: bool = False
@@ -777,6 +763,9 @@ class Conversation(BaseModel):
 
     status: Optional[ConversationStatus] = ConversationStatus.completed
     is_locked: bool = False
+    # Read answer, never stored: why `is_locked` is true when it is not the transcription allowance.
+    # 'history' = older than the free plan shows (utils/conversations/history_gate.py).
+    lock_reason: SkipJsonSchema[Optional[Literal['history']]] = None
     # Lazy processing (freemium cost cut): True when this desktop conversation was stored as a
     # raw transcript with no LLM enrichment yet — enrichment runs on first open
     # (get_conversation_by_id → process_conversation). Cleared once enriched.
@@ -1153,12 +1142,6 @@ class ConversationFinalizationStatusResponse(BaseModel):
     fanout_status: Literal['pending', 'leased', 'completed', 'fenced', 'unknown'] = 'unknown'
 
 
-# MIGRATE: For backward compatibility with the old memories routes and app
-class CreateMemoryResponse(BaseModel):
-    memory: Conversation
-    messages: List[Message] = []
-
-
 class SetConversationEventsStateRequest(BaseModel):
     events_idx: List[int]
     values: List[bool]
@@ -1231,6 +1214,7 @@ class MergeConversationsRequest(BaseModel):
 class MergeConversationsResponse(BaseModel):
     """Response model for merge initiation."""
 
+    job_id: str | None = Field(default=None, description="Durable job ID for polling. Absent on older servers.")
     status: str = Field(default="merging", description="Current merge status")
     message: str = Field(default="Merge started", description="Status message")
     warning: Optional[str] = Field(default=None, description="Warning message (e.g., large time gaps)")
@@ -1238,6 +1222,18 @@ class MergeConversationsResponse(BaseModel):
     merged_conversation_id: Optional[str] = Field(
         default=None, description="Stable target ID allocated at admission; the worker may not have created it yet"
     )
+
+
+class MergeJobStatusResponse(BaseModel):
+    job_id: str
+    state: Literal['queued', 'running', 'completed', 'rolled_back', 'held', 'dead_letter']
+    terminal: bool
+    outcome: Literal['success', 'rolled_back', 'held', 'failed', 'unknown']
+    failure_code: str | None
+    source_conversation_ids: list[str]
+    merged_conversation_id: str
+    updated_at: datetime | None
+    settled_at: datetime | None
 
 
 class SpeakerAnalytics(BaseModel):

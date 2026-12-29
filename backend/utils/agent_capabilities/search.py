@@ -4,7 +4,7 @@ from collections import Counter
 
 from config.lexical_recall import lexical_recall_enabled
 from config.llm_spend import pinecone_enabled
-from database import dream_history, vector_db
+from database import conversation_markers, dream_history, vector_db
 from models.agent_refs import base_ref, canonical_collection
 from utils.agent_capabilities import reads as dream_reads
 from utils.conversations.search import keyword_search_conversation_ids
@@ -122,19 +122,27 @@ class OwnerSearch:
     async def read(self, ref):
         return await run_blocking(db_executor, dream_reads.read_record, self.uid, base_ref(ref))
 
-    async def hydrate(self, ref, request):
+    async def _marked(self, collection, ids):
+        """The IDs with a delete record, and those known to have none."""
+        if collection != 'conversations' or not ids:
+            return set(), set()
+        marked = await run_blocking(db_executor, conversation_markers.deleted_ids, self.uid, ids, batch_get=True)
+        return marked, set(ids) - marked
+
+    async def hydrate(self, ref, request, *, checked=()):
         return await run_blocking(
             db_executor,
             dream_reads.preview_record,
             self.uid,
             base_ref(ref),
             need_speakers=bool(request.person_ref),
+            _checked=checked,
         )
 
-    async def _projected(self, ref, request):
+    async def _projected(self, ref, request, checked):
         person_id = base_ref(request.person_ref).partition('/')[2] if request.person_ref else None
         try:
-            full = await self.hydrate(ref, request)
+            full = await self.hydrate(ref, request, checked=checked)
         except Exception as error:
             # A missing, hidden, or locked row is unavailable. A transient store
             # fault fails the path so the search is incomplete and can be retried.
@@ -151,7 +159,6 @@ class OwnerSearch:
         query = request.vocabulary or request.query
         found = []
         skipped_refs = []
-        unavailable_refs = []
         counts = Counter(hydrated=0, failed_paths=0, unavailable=0, budget_exhausted=0, embedding_token_upper_bound=0)
         cursors = {}
         for collection in dict.fromkeys(canonical_collection(name) for name in request.collections):
@@ -182,7 +189,7 @@ class OwnerSearch:
                         start_date=int(request.start.timestamp()) if request.start else None,
                         end_date=int(request.end.timestamp()) if request.end else None,
                     )
-                    refs = ['conversations/' + key for key in ids]
+                    refs = ['conversations/' + key for key in ids if key and '/' not in key]
                     # Ranked recall orders one pool of MAX_POOL per search; no page exists past it.
                     ranked = lexical_recall_enabled() and bool(plan_query(query))
                     if len(ids) >= request.limit and not (ranked and page * request.limit >= MAX_POOL):
@@ -200,7 +207,7 @@ class OwnerSearch:
                         starts_at=int(request.start.timestamp()) if request.start else None,
                         ends_at=int(request.end.timestamp()) if request.end else None,
                     )
-                    refs = ['conversations/' + key for key in ids]
+                    refs = ['conversations/' + key for key in ids if key and '/' not in key]
                 elif collection == 'memory_items' and query and request.mode == 'semantic':
                     counts['embedding_token_upper_bound'] += len(query.encode()) * 6
                     with track_search_coverage() as coverage:
@@ -239,15 +246,15 @@ class OwnerSearch:
                         )
                         if not ids:
                             break
+                        marked, checked = await self._marked(collection, ids)
                         short = len(ids) < 40
                         for key in ids:
                             examined += 1
                             after = key
                             ref = collection + '/' + key
-                            row = await self._projected(ref, request)
+                            row = None if key in marked else await self._projected(ref, request, checked)
                             if row is None:
                                 counts['unavailable'] += 1
-                                unavailable_refs.append(ref)
                                 continue
                             loaded.append((ref, row))
                             if len(loaded) >= 40 or examined >= _HISTORY_SCAN_CAP:
@@ -259,6 +266,11 @@ class OwnerSearch:
                     history_cursor = after if examined else None
                 visited = 0
                 page = refs[:40]
+                keys = [ref.partition('/')[2] for ref in page] if history_cursor is None else []
+                marked, checked = await self._marked(collection, keys)
+                if marked:
+                    counts['unavailable'] += len(marked)
+                    page = [ref for ref in page if ref.partition('/')[2] not in marked]
                 for index, ref in enumerate(page):
                     visited += 1
                     if history_cursor is None and (
@@ -267,10 +279,9 @@ class OwnerSearch:
                     ):
                         cursors[collection] = ref.partition('/')[2]
                     if history_cursor is None:
-                        row = await self._projected(ref, request)
+                        row = await self._projected(ref, request, checked)
                         if row is None:
                             counts['unavailable'] += 1
-                            unavailable_refs.append(ref)
                             continue
                     else:
                         row = rows[ref]
@@ -317,7 +328,6 @@ class OwnerSearch:
         return {
             'results': found[: request.limit],
             'skipped_refs': list(dict.fromkeys(skipped_refs)),
-            'unavailable_refs': list(dict.fromkeys(unavailable_refs)),
             'cursors': cursors,
             'counts': dict(counts),
             'complete': counts['failed_paths'] == 0 and not counts['cut_short'] and not skipped_refs,

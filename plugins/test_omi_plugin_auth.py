@@ -35,26 +35,18 @@ from fastapi.testclient import TestClient
 
 PLUGINS = Path(__file__).resolve().parent
 REPO = PLUGINS.parent
-REFERENCE = PLUGINS / "omi-twitter-chat-tools-app" / "omi_plugin_auth.py"
+REFERENCE = PLUGINS / "omi-slack-app" / "omi_plugin_auth.py"
 APP_ID = "synthetic-plugin-app"
 BASE = "https://plugin.example.invalid"
 UID = "user-a"
 OTHER = "user-b"
 
 BOUND_APPS = {
-    "omi-twitter-chat-tools-app",
     "omi-slack-app",
-    "omi-google-calendar-app",
     "omi-notion-app",
     "omi-dropbox-app",
-    "omi-linear-app",
-    "omi-whoop-app",
-    "omi-hive-app",
     "omi-clickup-app",
-    "omi-github-app",
 }
-# Bound apps whose /tools/* routes still use their own shared-secret guard.
-LEGACY_TOOL_AUTH = {"omi-github-app"}
 
 
 def _load_by_path(name: str, path: Path):
@@ -410,64 +402,32 @@ def test_oauth_state_is_random_and_bound_to_the_starting_browser():
 # (method, path, extra fields) of browser writes that must require the signed-in session.
 # The account and extra fields are sent both as query parameters and as form fields.
 SESSION_ROUTES = {
-    "omi-twitter-chat-tools-app": [("POST", "/disconnect", {})],
-    "omi-google-calendar-app": [
-        ("POST", "/disconnect", {}),
-        ("POST", "/update-calendar", {"calendar_id": "primary"}),
-    ],
-    "omi-hive-app": [
-        ("POST", "/disconnect", {}),
-        ("POST", "/settings/api-key", {"api_key": "synthetic"}),
-        ("POST", "/settings/default-project", {"project_id": "p", "project_name": "P"}),
-    ],
-    "omi-linear-app": [
-        ("POST", "/disconnect", {}),
-        ("POST", "/settings/default-team", {"team_id": "t", "team_name": "T"}),
-    ],
     "omi-dropbox-app": [
         ("POST", "/disconnect", {}),
         ("POST", "/settings", {"folder_name": "Omi"}),
     ],
     "omi-notion-app": [("POST", "/disconnect", {})],
-    "omi-whoop-app": [("POST", "/disconnect", {})],
 }
 # GET pages that render per-account settings or start OAuth.
 PAGE_ROUTES = {
     "omi-slack-app": ["/", "/auth"],
     "omi-clickup-app": ["/", "/auth"],
-    "omi-github-app": ["/", "/auth"],
-    "omi-twitter-chat-tools-app": ["/", "/auth/twitter"],
-    "omi-google-calendar-app": ["/", "/auth/google"],
-    "omi-hive-app": ["/"],
-    "omi-linear-app": ["/", "/auth/linear"],
     "omi-dropbox-app": ["/", "/auth/dropbox"],
     "omi-notion-app": ["/", "/auth/notion"],
-    "omi-whoop-app": ["/", "/auth/whoop"],
 }
 # Setup-status routes (the app's setup_completed_url).
 STATUS_ROUTES = {
-    "omi-twitter-chat-tools-app": "/setup/twitter",
     "omi-slack-app": "/setup-completed",
     "omi-clickup-app": "/setup-completed",
-    "omi-github-app": "/setup-completed",
-    "omi-google-calendar-app": "/setup/google",
-    "omi-hive-app": "/setup/hive",
-    "omi-linear-app": "/setup/linear",
     "omi-dropbox-app": "/setup/dropbox",
     "omi-notion-app": "/setup/notion",
-    "omi-whoop-app": "/setup/whoop",
 }
 # OAuth callback paths.
 CALLBACKS = {
     "omi-slack-app": "/auth/callback",
     "omi-clickup-app": "/auth/callback",
-    "omi-github-app": "/auth/callback",
-    "omi-twitter-chat-tools-app": "/auth/twitter/callback",
-    "omi-google-calendar-app": "/auth/google/callback",
-    "omi-linear-app": "/auth/linear/callback",
     "omi-dropbox-app": "/auth/dropbox/callback",
     "omi-notion-app": "/auth/notion/callback",
-    "omi-whoop-app": "/auth/whoop/callback",
 }
 # Backend webhooks keyed by the uid query value: path -> raw body?
 WEBHOOKS = {
@@ -520,7 +480,7 @@ class _StubFinder:
 # Provider client settings read at import time; values are inert placeholders.
 PROVIDER_ENV = {
     f"{provider}_{suffix}": "synthetic"
-    for provider in ("TWITTER", "GOOGLE", "NOTION", "DROPBOX", "LINEAR", "WHOOP", "SLACK", "CLICKUP")
+    for provider in ("NOTION", "DROPBOX", "SLACK", "CLICKUP")
     for suffix in ("CLIENT_ID", "CLIENT_SECRET", "APP_KEY", "APP_SECRET")
 }
 
@@ -566,8 +526,6 @@ def _dependency_calls(route):
 
 def test_every_tool_route_requires_a_signed_call(bound_app):
     name, module, app_auth = bound_app
-    if name in LEGACY_TOOL_AUTH:
-        return
     extra = EXTRA_TOOL_ROUTES.get(name, set())
     tool_routes = [route for route in _api_routes(module) if route.path.startswith("/tools/") or route.path in extra]
     assert {route.path for route in tool_routes} >= extra, name
@@ -722,10 +680,6 @@ OAUTH_FLOWS = {
         "clickup_client",
         {"exchange_code_for_token": {"access_token": "provider-token"}, "get_authorized_user": {"id": 7}, "get_workspaces": []},
     ),
-    "omi-github-app": (
-        "github_client",
-        {"exchange_code_for_token": {"access_token": "provider-token"}, "get_user_info": {"login": "octo"}, "list_user_repos": []},
-    ),
 }
 
 
@@ -778,27 +732,3 @@ def test_oauth_callback_in_another_browser_is_rejected(oauth_flow):
         assert response.status_code == 400, (name, response.status_code)
     client.exchange_code_for_token.assert_not_called()
     storage.save_user.assert_not_called()
-
-
-def test_github_settings_page_without_grant_leaks_nothing():
-    module, _ = _load_app("omi-github-app")
-    storage = mock.MagicMock()
-    storage.get_user.return_value = {
-        "access_token": "victim-token",
-        "github_username": "victim-login",
-        "available_repos": [{"full_name": "victim/private-repo", "private": True}],
-        "selected_repo": "victim/private-repo",
-        "agent_api_keys": {"cursor": "sk-victim-agent-key"},
-    }
-    storage.is_authenticated.return_value = True
-    storage.has_selected_repo.return_value = True
-    client = TestClient(module.app, base_url="https://testserver", follow_redirects=False)
-    with mock.patch.object(module, "SimpleUserStorage", storage):
-        for path in ("/", "/auth", "/setup-completed"):
-            response = client.get(path, params={"uid": UID})
-            assert response.status_code == 401, (path, response.status_code)
-            for secret in ("victim-login", "victim/private-repo", "sk-victim", "is_setup_completed", "provider.invalid"):
-                assert secret not in response.text, (path, secret)
-            assert "location" not in response.headers, path
-    storage.get_user.assert_not_called()
-    assert client.get("/").json()["status"] == "active"

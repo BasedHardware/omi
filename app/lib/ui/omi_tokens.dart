@@ -403,6 +403,9 @@ abstract final class OmiRadius {
   static const BorderRadius sheetTop = BorderRadius.vertical(top: Radius.circular(xl));
 }
 
+/// The accessibility text sizes, where a row of text and controls no longer fits side by side.
+bool isLargeText(BuildContext context) => MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+
 /// Spacing steps. Page gutters are [md] (16) or [lg] (20); stack gaps come from this list.
 abstract final class OmiSpacing {
   static const double xxs = 4;

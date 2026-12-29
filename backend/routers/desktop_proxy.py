@@ -61,6 +61,7 @@ from utils.managed_compute import Decision, authorize_managed_compute
 from utils.llm import desktop_ocr_embedding, screen_task_eligibility, screen_vector_gate
 from utils.llm.screen_task_admission import enforce_flagged_screen_task_proxy
 from utils.other.endpoints import get_current_user_uid
+from utils.stt import server_text, server_text_send
 from utils.subscription import RELEASE_PROBE_UID
 
 router = APIRouter(route_class=DesktopGeminiProxyRoute)
@@ -1132,6 +1133,8 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
     try:
         body = await _read_request_body(request)
         telemetry.shape = _payload_shape(body)
+        if await server_text_send.request_with_sound_refused(uid, body):
+            raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
         path, model, action = _path_parts(path)
         telemetry.model = model
         telemetry.action = action

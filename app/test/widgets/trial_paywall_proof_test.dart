@@ -162,7 +162,7 @@ void main() {
 
     await _scrollTo(tester, find.byKey(const Key('trial_paywall_yearly')));
     final proof = tester.getRect(_proof);
-    final features = tester.getRect(find.text('Unlimited Ask Omi'));
+    final features = tester.getRect(find.text('1,000 questions to Omi a month'));
     final plans = tester.getRect(find.byKey(const Key('trial_paywall_yearly')));
     expect(proof.top, greaterThanOrEqualTo(features.bottom), reason: 'under the feature list');
     expect(proof.bottom, lessThanOrEqualTo(plans.top), reason: 'above the plan cards');

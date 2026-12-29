@@ -47,6 +47,7 @@ def question(item_id='same_person:toy'):
 def harness(monkeypatch):
     db = DreamFirestore()
     monkeypatch.setattr(store, 'client', lambda: db)
+    monkeypatch.setattr('database._client.db', db)
     monkeypatch.setattr(store.firestore, 'transactional', lambda fn: fn)
     monkeypatch.setenv('REVIEW_SURFACE_MODE', 'on')
     monkeypatch.setattr(review, 'dream_visible', lambda uid: True)
@@ -123,7 +124,7 @@ def test_entity_question_admission_preserves_offer_source(harness, monkeypatch, 
     monkeypatch.setattr(review, 'dream_visible', lambda uid: dream_allowed)
     monkeypatch.setattr(entity_pages.knowledge_graph, 'get_knowledge_edges', lambda uid, **kwargs: [])
     monkeypatch.setattr(entity_pages, '_facts', lambda *args: ([], [], set()))
-    monkeypatch.setattr(entity_pages, '_entity_page_conversation_page', lambda uid: {})
+    monkeypatch.setattr(entity_pages, '_entity_page_conversation_page', lambda uid: ({}, set()))
     if exhausted:
         day = datetime.now(timezone.utc).date().isoformat()
         store.user(UID).collection('review_attention').document(day).set({'used': store.DAILY_BUDGET})

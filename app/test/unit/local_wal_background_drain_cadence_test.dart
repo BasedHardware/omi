@@ -168,7 +168,7 @@ void main() {
       }
     }
 
-    Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 60));
+    Future<void> settle() => sync.testWalIoQuiescent;
 
     Future<void> tick() async {
       final pendantTimers =

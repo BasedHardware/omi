@@ -221,11 +221,13 @@ GO_REFUSALS = [
     _go('go_unsupported_target'),
     _go('go_content_missing'),
     _go('go_submit_not_sent'),
+    _go('go_receipt_unfinished'),
     _go('go_router_ineligible'),
     _go('go_intake_ineligible'),
     _go('go_byok'),
     _go('go_missing_target'),
     _go('go_pin_changed'),
+    _go('go_v3_closed'),
     _go('python_intake_refused'),
     _go('repaired_clock_batch_declined'),
 ]

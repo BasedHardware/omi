@@ -63,7 +63,7 @@ final class SubscriptionEntitlementServiceTests: XCTestCase {
     let byok = TestFlag()
     let service = SubscriptionEntitlementService(
       ttl: 60,
-      observeAuthChanges: false,
+      authNotificationCenter: nil,
       now: { Date(timeIntervalSince1970: 1_800_000_000) },
       fetchSubscription: {
         fetches.value += 1
@@ -81,7 +81,7 @@ final class SubscriptionEntitlementServiceTests: XCTestCase {
 
   func testCachedDecisionFailsOpenUntilSnapshotLands() async throws {
     let service = SubscriptionEntitlementService(
-      observeAuthChanges: false,
+      authNotificationCenter: nil,
       fetchSubscription: { try Self.decodeSubscription(plan: "basic") },
       isByokActive: { false })
     XCTAssertEqual(service.cachedDecisionForManagedProactivity(), .allowManagedProactivity)
@@ -92,7 +92,7 @@ final class SubscriptionEntitlementServiceTests: XCTestCase {
 
   func testServiceFetchFailureFailsOpen() async {
     let service = SubscriptionEntitlementService(
-      observeAuthChanges: false,
+      authNotificationCenter: nil,
       fetchSubscription: { throw URLError(.notConnectedToInternet) },
       isByokActive: { false })
     let decision = await service.decisionForManagedProactivity()
@@ -101,8 +101,10 @@ final class SubscriptionEntitlementServiceTests: XCTestCase {
 
   func testAuthChangeInvalidatesCache() async throws {
     let fetches = TestCounter()
+    // A process-wide sign-out also calls main-actor observers left by other suites.
+    let center = NotificationCenter()
     let service = SubscriptionEntitlementService(
-      observeAuthChanges: true,
+      authNotificationCenter: center,
       fetchSubscription: {
         fetches.value += 1
         return try Self.decodeSubscription(plan: "plus")
@@ -110,7 +112,10 @@ final class SubscriptionEntitlementServiceTests: XCTestCase {
       isByokActive: { false })
     let before = await service.decisionForManagedProactivity()
     XCTAssertEqual(before, .allowManagedProactivity)
-    NotificationCenter.default.post(name: .userDidSignOut, object: nil)
+    XCTAssertEqual(fetches.value, 1)
+    XCTAssertNotNil(service.cachedSnapshot)
+    center.post(name: .userDidSignOut, object: nil)
+    XCTAssertNil(service.cachedSnapshot)
     let after = await service.decisionForManagedProactivity()
     XCTAssertEqual(after, .allowManagedProactivity)
     XCTAssertEqual(fetches.value, 2)

@@ -14,6 +14,9 @@ CUT_FIELDS = [
     'status',
     'claims',
     'deleted_spans',
+    'record_lane_owner',
+    'sync_live_target',
+    'capture_evidence.origin',
     SEND_BLOCKED,
     'v3_pending',
     'v3_backfill_run',
@@ -94,21 +97,27 @@ def _block_patch(recording, conversation_id, row):
     return {SEND_BLOCKED: ArrayUnion(spans)} if spans else {}
 
 
-def _recordings_of(client, uid, row):
+def recording_ids(row):
+    return set(row.get('v3_recording_ids') or []) | {p['recording_id'] for p in row.get('recording_pieces') or []}
+
+
+def _recordings_of(client, uid, row, sources):
     """The recordings a card was cut from, read without a lock: live speech rewrites them all the time."""
     if row.get('v3_claims_transferred_to'):
         return
     coll = client.collection('users').document(uid).collection('conversations')
-    ids = set(row.get('v3_recording_ids') or []) | {p['recording_id'] for p in row.get('recording_pieces') or []}
+    ids = recording_ids(row)
     if not ids:
         return
     for snapshot in client.get_all([coll.document(rid) for rid in sorted(ids)], field_paths=CUT_FIELDS):
         recording = snapshot.to_dict() or {}
+        if sources is not None and len(sources) < 16:
+            sources.append((snapshot, recording))
         if recording.get('recording'):
             yield snapshot, recording
 
 
-def plan_cut(client, uid, conversation_id, row):
+def plan_cut(client, uid, conversation_id, row, *, sources=None):
     """The writes that release a deleted card from its recordings: ``[(reference, patch, version)]``. Reads only.
 
     Commit them with the card's tombstone, each only if its recording is still at
@@ -121,13 +130,13 @@ def plan_cut(client, uid, conversation_id, row):
     """
     return [
         (snapshot.reference, patch, snapshot.update_time)
-        for snapshot, recording in _recordings_of(client, uid, row)
+        for snapshot, recording in _recordings_of(client, uid, row, sources)
         if (patch := _cut_patch(recording, conversation_id, row))
         and any(recording.get(field) != value for field, value in patch.items())
     ]
 
 
-def plan_send_block(client, uid, conversation_id, row):
+def plan_send_block(client, uid, conversation_id, row, *, sources=None):
     """The writes that keep a deleted interval from vendors until its cut: ``[(reference, patch, None)]``.
 
     Commit them with the card's tombstone too. They only append, so they hold at any
@@ -135,6 +144,6 @@ def plan_send_block(client, uid, conversation_id, row):
     """
     return [
         (snapshot.reference, patch, None)
-        for snapshot, recording in _recordings_of(client, uid, row)
+        for snapshot, recording in _recordings_of(client, uid, row, sources)
         if (patch := _block_patch(recording, conversation_id, row))
     ]

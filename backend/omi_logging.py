@@ -21,12 +21,16 @@ LOGGER_LEVELS = {
     'httpcore': logging.WARNING,
     'urllib3': logging.WARNING,
     'google.resumable_media': logging.WARNING,
+    # Its INFO lines carry the request URL, which holds the code a person typed.
+    'stripe': logging.WARNING,
     'uvicorn': logging.INFO,
     'uvicorn.error': logging.INFO,
     'uvicorn.access': logging.INFO,
     'nemo_logger': logging.INFO,
 }
 LB_LOGGED_SERVICES = frozenset({'diarizer', 'nllb', 'parakeet', 'pusher', 'vad'})
+# requests quotes the whole URL when a connection fails; its query can hold what a person typed.
+FAILED_URL_QUERY = re.compile(r'(with url: [^\s?]*)\?\S*')
 PROBE_PATHS = frozenset({'/health', '/v1/health', '/live', '/ready', '/metrics', '/batch/metrics'})
 NEMO_REPEATS = (
     'Timestamps requested, setting decoding timestamps to True',
@@ -95,6 +99,15 @@ def _exception_trace(error: BaseException | None) -> tuple[str, str, bool] | Non
     return None
 
 
+def _without_url_query(text: str) -> str:
+    return FAILED_URL_QUERY.sub(r'\1', text)
+
+
+class TextFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        return _without_url_query(super().format(record))
+
+
 class JsonFormatter(logging.Formatter):
     def __init__(self, service: str, environment: str, project: str | None) -> None:
         super().__init__()
@@ -110,7 +123,7 @@ class JsonFormatter(logging.Formatter):
             'severity': {logging.WARNING: 'WARNING', logging.CRITICAL: 'CRITICAL'}.get(
                 record.levelno, record.levelname
             ),
-            'message': message,
+            'message': _without_url_query(message),
             'logger': record.name,
             'timestamp': datetime.datetime.fromtimestamp(record.created, datetime.timezone.utc).isoformat(),
             'logging.googleapis.com/labels': {'service': self.service, 'environment': self.environment},
@@ -244,7 +257,7 @@ def configure_logging(
     handler.setFormatter(
         JsonFormatter(service, environment, project)
         if structured
-        else logging.Formatter('%(levelname)s %(name)s: %(message)s')
+        else TextFormatter('%(levelname)s %(name)s: %(message)s')
     )
     handler.setLevel(level)
     if on_kubernetes and service in ('backend', 'pusher'):

@@ -260,13 +260,17 @@ class _WebPaywallPageState extends State<WebPaywallPage> {
     const TypedEvents().emit(PaywallVariantFallback(variant: PaywallVariantFallbackVariant.web, reason: reason));
     Navigator.of(context).pushReplacement(
       omiPageRoute(
+        fullWindow: true,
         builder: (_) => UsagePage(showUpgradeDialog: true, paywallSource: widget.source, forceNativePaywall: true),
       ),
     );
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      OmiEdgeToEdge(background: const ColoredBox(color: Colors.black), child: _page(context));
+
+  Widget _page(BuildContext context) {
     // Play became known (or the reader cannot buy on Stripe here): never leave a payment page open.
     if (context.select<UsageProvider, bool>((usage) => usage.buysThroughPlay) && !_closed) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _closeForPlay());

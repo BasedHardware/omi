@@ -23,7 +23,7 @@ void main() {
   });
   String name(String marker) => 'audio_${marker}_opus_16000_1_fs320_1720000000.bin';
   Future<void> audio(String marker) async {
-    await File('${dir.path}/${name(marker)}').writeAsBytes([1, 0, 0, 0, 5]);
+    await nativeReceipt(await File('${dir.path}/${name(marker)}').writeAsBytes([1, 0, 0, 0, 5]));
   }
 
   test('native intake is idempotent by filename, preserves metadata and skips overflow', () async {

@@ -12,6 +12,7 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/storefront_region.dart';
 import 'package:omi/models/new_owner_offer.dart';
 import 'package:omi/models/paywall_decline_offer.dart';
+import 'package:omi/services/auth_service.dart';
 
 /// The body of `POST /v1/payments/checkout-session`. `superwall_paywall` says whether a Superwall
 /// paywall started this checkout; every build that knows the field sends it, true or false, so the
@@ -135,6 +136,10 @@ Map<String, dynamic> paymentErrorFromBody(int statusCode, String body) {
     // Not JSON: the caller shows its own text.
   }
   message = message?.trim();
+  if (message == monthlyProCodeDetail) {
+    code = 'monthly_only';
+    message = null;
+  }
   if (message != null && _bareCode.hasMatch(message)) {
     code ??= message;
     message = null;
@@ -480,7 +485,6 @@ Future<Map<String, String>?> createCustomerPortalSession() async {
     final generated = wire.GeneratedCustomerPortalSessionResponse.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
     );
-    Logger.debug('createCustomerPortalSession response: ${response.body}');
     return {'url': generated.url};
   }
   return null;
@@ -535,6 +539,13 @@ class PrepaidCodeRedemption {
   final int months;
 }
 
+/// A code is for the account that typed it: once another one signs the requests, nothing is sent, repeated or taken as
+/// an answer. The signing account changes before the app clears the state of the last one.
+bool Function() _sameSigner() {
+  final uid = AuthService.instance.signingUid;
+  return () => AuthService.instance.signingUid == uid;
+}
+
 /// Redeems a prepaid code for the signed-in user. Failures carry the server's reason code in
 /// `problem.detail` (invalid_code, code_used, code_expired, has_plan, not_prepaid, not_eligible, try_again).
 Future<ApiResult<PrepaidCodeRedemption>> redeemPrepaidCode(String code, {ApiSend? send}) async {
@@ -549,6 +560,7 @@ Future<ApiResult<PrepaidCodeRedemption>> redeemPrepaidCode(String code, {ApiSend
       body: jsonEncode({'code': trimmed}),
     ),
     send: send,
+    canSend: _sameSigner(),
     decode: (body) {
       final decoded = jsonDecode(body);
       if (decoded is! Map<String, dynamic>) throw const FormatException('prepaid code response');
@@ -576,6 +588,7 @@ Future<ApiResult<PrepaidCodeRedemption>> claimShopifyGrant(String token, {ApiSen
       body: jsonEncode({'token': trimmed}),
     ),
     send: send,
+    canSend: _sameSigner(),
     decode: (body) {
       final decoded = jsonDecode(body);
       if (decoded is! Map<String, dynamic>) throw const FormatException('shopify grant claim response');

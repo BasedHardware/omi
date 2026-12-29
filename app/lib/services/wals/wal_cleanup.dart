@@ -3,7 +3,8 @@ part of 'local_wal_sync.dart';
 // Non-worker stores verify at the last yield before their generation/lease checks.
 Future<FileStat?> _verifiedCopy(File file, Wal wal) async {
   final expected = wal.custodyDigest;
-  if (wal.needsAudioProofForCleanup || expected == null) return null;
+  bool authorized() => !wal.needsAudioProofForCleanup && expected == wal.custodyDigest;
+  if (!authorized() || expected == null) return null;
   try {
     final type = await FileSystemEntity.type(file.path, followLinks: false);
     if (type == FileSystemEntityType.notFound) {
@@ -26,25 +27,104 @@ Future<FileStat?> _verifiedCopy(File file, Wal wal) async {
       await reader.close();
     }
     final after = await file.stat();
-    if (expected != wal.custodyDigest || wal.needsAudioProofForCleanup || digest.toString() != expected) return null;
+    if (!authorized() || digest.toString() != expected) return null;
     return sameWalFile(before, after) ? after : null;
   } on FileSystemException {
     return null;
   }
 }
 
-/// Same switch for all SQLite mutation paths. The JSON store keeps its own
-/// deletion protocol. Never switch implementations partway through a pass.
 extension _WalCleanup on LocalWalSyncImpl {
-  static const killSwitchFlag = 'wal_worker_mutations_off';
-
-  bool get _workerCleanup {
-    if (!WalFileManager.sqliteIndexActive) return false;
-    try {
-      return !(_workerMutationsOff?.call() ?? AnalyticsManager().isBooleanFeatureEnabledCached(killSwitchFlag));
-    } catch (_) {
-      return true;
+  Future<bool> _deleteWal(
+    Wal wal, {
+    required int generation,
+    bool accountPurge = false,
+    bool confirmedOnly = false,
+    LiveWalPurgeSnapshot? liveWalPurgeSnapshot,
+  }) async {
+    if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
+    final recordedFilePath = wal.filePath;
+    // This name is retained only after the completed receiptless bytes were verified on disk.
+    final pendingReceiptlessName = accountPurge ? _receiptlessDirectorySyncPending[wal.id] : null;
+    final filePath =
+        pendingReceiptlessName ?? (recordedFilePath != null && recordedFilePath.isNotEmpty ? recordedFilePath : null);
+    if (filePath != null && filePath.isNotEmpty) {
+      try {
+        final fullPath = await Wal.getFilePath(filePath);
+        if (fullPath == null) return false;
+        if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
+        final type = await FileSystemEntity.type(fullPath, followLinks: false);
+        if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
+        if (type == FileSystemEntityType.file || type == FileSystemEntityType.link) {
+          // Unindexed batch recovery has its own journal/foreign-index proof. If it
+          // still exists after that pass, it was not authorized for deletion.
+          if (accountPurge && wal.recoveredBatchJournal && !_confirmedDurableWalKeys.contains(_durableKey(wal))) {
+            return false;
+          }
+          final file = File(fullPath);
+          if (accountPurge &&
+              LiveWalReceipt.isManagedBasename(path.basename(fullPath)) &&
+              !_confirmedDurableWalKeys.contains(_durableKey(wal)) &&
+              pendingReceiptlessName != filePath) {
+            final snapshot = liveWalPurgeSnapshot;
+            if (snapshot == null ||
+                !await WalFileManager.matchesPendingLiveWalPurge(
+                  file,
+                  wal,
+                  snapshot,
+                ) ||
+                !_isCurrent(generation) ||
+                !_isTrackedWal(wal)) {
+              return false;
+            }
+          }
+          final fileName = fullPath.split('/').last;
+          // Null: the cold count is unknown. Keep the file and the row; the delete can be retried.
+          bool? shared = _fileReferencedByOtherWal(wal, fileName);
+          if (!shared && _coldBefore != null) {
+            final cold = await _coldFileReferenced(fileName);
+            // Warm rows again after the read: a row it raced into the ledger was excluded from it.
+            shared = cold == null ? null : cold || _fileReferencedByOtherWal(wal, fileName);
+          }
+          FileStat? stamp;
+          if (confirmedOnly && !wal.playbackCopy) {
+            final revision = _referenceRevision;
+            stamp = await _verifiedCopy(file, wal);
+            if (stamp == null || revision != _referenceRevision) return false;
+          }
+          if (!_isCurrent(generation) || !_isTrackedWal(wal) || shared == null) return false;
+          if (shared) {
+            if (wal.liveFileWriteId != null && !await LiveWalReceipt.retireForSharedDeletion(file, wal)) return false;
+          } else if (stamp?.type != FileSystemEntityType.notFound) {
+            await withNativeBatchFileLocks([file], () async {
+              await file.delete();
+              if (wal.liveFileWriteId != null) await LiveWalReceipt.retireAfterFileDeletion(file, wal);
+            });
+            if (wal.fileBasename.startsWith('audio_omibatch')) {
+              final owner = File('$fullPath.owner.json');
+              if (await owner.exists()) await owner.delete();
+            }
+            final sidecar = File(nativeBatchGeolocationSidecarPath(fullPath));
+            if (await sidecar.exists()) await sidecar.delete();
+            if (!_isCurrent(generation)) return false;
+          }
+        } else if (type != FileSystemEntityType.notFound) {
+          return false;
+        }
+      } catch (e) {
+        Logger.debug(e.toString());
+        return false;
+      }
     }
+
+    final removed = _wals.remove(wal) | _retiredWals.remove(wal) | _foreignWals.remove(wal);
+    if (removed &&
+        pendingReceiptlessName == filePath &&
+        _receiptlessDirectorySyncPending[wal.id] == pendingReceiptlessName) {
+      _receiptlessDirectorySyncPending.remove(wal.id);
+    }
+    if (removed && wal.holdForUser && _isCurrent(generation)) heldRevision.value++;
+    return removed;
   }
 
   /// Playback copies are never custody, so they age out (and rows whose file is gone are dropped)
@@ -59,7 +139,7 @@ extension _WalCleanup on LocalWalSyncImpl {
     if (copies.isEmpty) return 0;
     final cutoff = _now().millisecondsSinceEpoch ~/ 1000 - LocalAudioRetention.defaultDays * Duration.secondsPerDay;
     final doomed = <Wal>[];
-    if (_workerCleanup && _playbackCopyPathOverride == null) {
+    if (_useSqliteWorker && _playbackCopyPathOverride == null) {
       final recent = copies.where((wal) => wal.timerStart + wal.seconds > cutoff).toList();
       final present = await _probeCopies(recent, generation, existenceOnly: true);
       if (!_isCurrent(generation)) return 0;
@@ -94,6 +174,15 @@ extension _WalCleanup on LocalWalSyncImpl {
   Future<Map<Wal, int>> _probeCopies(List<Wal> copies, int generation, {bool existenceOnly = false}) async {
     final sizes = HashMap<Wal, int>.identity();
     if (copies.isEmpty) return sizes;
+    if (!existenceOnly && (!_useSqliteWorker || _walFileLengthOverride != null)) {
+      for (var i = 0; i < copies.length && _isCurrent(generation); i++) {
+        if (i > 0 && i % 100 == 0) await Future<void>.delayed(Duration.zero);
+        final wal = copies[i];
+        final length = await (_walFileLengthOverride ?? _walFileLength)(wal);
+        if (length != null) sizes[wal] = length;
+      }
+      return sizes;
+    }
     final documents = (await getApplicationDocumentsDirectory()).path;
     String? cache;
     for (var start = 0; start < copies.length && _isCurrent(generation); start += 100) {
@@ -205,7 +294,7 @@ extension _WalCleanup on LocalWalSyncImpl {
               fileKey,
               wal.liveFileWriteId,
               authorized,
-              if (!purge && !wal.playbackCopy) wal.custodyDigest
+              if (!purge && !wal.playbackCopy) ...[wal.custodyDigest, DateTime.now().microsecondsSinceEpoch]
             ]);
             counts[fileKey] = refs;
           }

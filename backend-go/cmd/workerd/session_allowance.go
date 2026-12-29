@@ -27,7 +27,7 @@ const (
 	coverDueTimeout        = 25 * time.Second
 )
 
-// allowanceClaim reads "<seconds|funded>:<period>.<signature>", signed over the
+// allowanceClaim reads "<seconds|funded|recording>:<period>.<signature>", signed over the
 // request and the owner proof's subject, so it cannot be moved to another owner,
 // route or proof window. Anything else is no claim.
 func (s sessionHTTP) allowanceClaim(r *http.Request, subject string) *session.AllowanceClaim {
@@ -38,7 +38,9 @@ func (s sessionHTTP) allowanceClaim(r *http.Request, subject string) *session.Al
 		return nil
 	}
 	out := &session.AllowanceClaim{Period: period}
-	if amount == "funded" {
+	// "recording" lets one recording through and says nothing about the owner's uploads. An older
+	// workerd doesn't know the word and reads the plan, where "funded" would release all held audio.
+	if amount == "funded" || amount == "recording" {
 		out.Funded = true
 	} else if n, err := strconv.ParseInt(amount, 10, 64); err != nil || n < 0 {
 		return nil
@@ -66,22 +68,43 @@ func (s sessionHTTP) usage(w http.ResponseWriter, r *http.Request, uid string) {
 	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "periods": periods, "fresh": fresh, "metered": metered})
 }
 
+// waiting reports what usage does not have yet, so Python can keep room for it before it
+// gives the owner's minutes to something else. Apart from usage, which every publish reads.
+func (s sessionHTTP) waiting(w http.ResponseWriter, r *http.Request, uid string) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	waiting, err := s.store.OwnerWaiting(ctx, uid, s.clock.Now())
+	if err != nil {
+		batchComputeError(w, http.StatusServiceUnavailable)
+		return
+	}
+	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "waiting": waiting})
+}
+
 // paidRelease returns the proved owner's held audio to work once Python has saved
 // what covers it. The signed allowance decision says how much; without one workerd
 // reads the plan itself. The key makes a retry return the first call's state
 // without releasing anything again. A dry run answers the same and writes nothing,
-// so an operator can see what a release would do.
+// so an operator can see what a release would do. Older recovery is disabled.
 func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof sessionOwnerProof) {
 	uid := proof.uid
 	var request struct {
-		Key    string `json:"key"`
-		DryRun bool   `json:"dry_run"`
+		Key    string          `json:"key"`
+		DryRun bool            `json:"dry_run"`
+		Older  json.RawMessage `json:"older"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&request) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) ||
 		request.Key == "" || len(request.Key) > 256 {
 		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
+	}
+	// Main accepts only omission. RawMessage preserves even an explicit null.
+	if len(request.Older) != 0 {
+		writeBatchCompute(w, http.StatusUnprocessableEntity, map[string]any{
+			"version": batchComputeVersion, "error": "older audio releases are disabled",
+		})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -100,7 +123,7 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof s
 		}
 		slog.InfoContext(ctx, "go_session_paid_release", "tenant", s.tenantHash(uid), "state", release.State,
 			"chunks", release.Chunks, "seconds", release.Seconds, "reopened", release.Reopened, "over_limit", release.OverLimit,
-			"gone", release.Gone, "already_recorded", release.Recorded, "already_recorded_seconds", release.RecordedSeconds,
+			"gone", release.Gone, "barred", release.Barred, "already_recorded", release.Recorded, "already_recorded_seconds", release.RecordedSeconds,
 			"left_seconds", release.LeftSeconds, "dry_run", request.DryRun)
 		writeBatchCompute(w, http.StatusOK, map[string]any{
 			"version": 1, "state": release.State, "chunks": release.Chunks, "seconds": release.Seconds,

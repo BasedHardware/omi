@@ -6,6 +6,8 @@ Single-field range/equality queries use existing automatic indexes.
 
 from __future__ import annotations
 
+from database import conversation_markers
+from utils.action_item_visibility import task_sources, task_visible
 import json
 import re
 import zlib
@@ -15,6 +17,7 @@ from typing import Any, Mapping, Sequence
 from google.cloud.firestore_v1 import FieldFilter
 
 from database._client import get_firestore_client
+from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined
 from utils import encryption
 from utils.summary_context.composer_default_context import ReadBudget, bounds, live, person_ids, safe_id, text, utc
 from utils.manual_speaker_assignments import apply_manual_assignments
@@ -33,7 +36,8 @@ def _query(query: Any, limit: int, budget: ReadBudget) -> list[dict[str, Any]]:
     timeout = budget.reserve(limit)
     docs = list(query.limit(limit).stream(timeout=timeout, retry=None))
     budget.refund(limit, len(docs))
-    return [{**(doc.to_dict() or {}), 'id': doc.id} for doc in docs]
+    rows = [(doc.id, doc.to_dict() or {}) for doc in docs]
+    return [{**row, 'id': key, 'stored_id': row.get('id')} for key, row in rows]
 
 
 def _get(ref: Any, budget: ReadBudget) -> dict[str, Any]:
@@ -137,6 +141,7 @@ def prior(
             [
                 'started_at',
                 'finished_at',
+                'id',
                 'structured.title',
                 'structured.overview',
                 'manual_speaker_assignments',
@@ -147,13 +152,16 @@ def prior(
                 'discarded',
                 'status',
                 'episode_id',
+                QUARANTINE_FIELD,
+                'home_hidden_reason',
             ]
         )
     )
     result = []
     excluded = {row.get('id') for row in members}
+    matches = []
     for row in _query(query, 12, budget):
-        if not live(row) or row.get('discarded') or row['id'] in excluded:
+        if not live(row) or row.get('discarded') or row['id'] in excluded or is_pre_pairing_quarantined(row):
             continue
         # The durable identity receipt is a compact assignment projection.
         # Do not fetch/decode transcript text or a GCS pointer for matching.
@@ -182,7 +190,20 @@ def prior(
                     segments.append(seed)
             segments = apply_manual_assignments(segments, dict(receipt))
         shared = sorted(set(person_ids([{'transcript_segments': segments}])) & set(ids))
-        if not shared:
+        if shared:
+            matches.append((row, shared, conversation_markers.marker_ids(row['id'], row.get('stored_id'))))
+    if not matches:
+        return []
+    removed = conversation_markers.deleted_ids(
+        uid,
+        (key for _, _, keys in matches for key in keys),
+        client=firestore_client,
+        compact=True,
+        reserve=budget.reserve,
+    )
+    budget.check()
+    for row, shared, keys in matches:
+        if not removed.isdisjoint(keys):
             continue
         at = utc(row.get('started_at'))
         structured = row.get('structured') or {}
@@ -213,6 +234,7 @@ def actions(
 ) -> list[dict]:
     if not ids and not prior_rows and not member_ids:
         return []
+    firestore_client = firestore_client if firestore_client is not None else get_firestore_client()
     root = _root(uid, firestore_client)
     control = _get(root.collection('task_intelligence_control').document('state'), budget)
     generation = control.get('account_generation', 0)
@@ -261,6 +283,31 @@ def actions(
         # window supplies best-effort name matches after exact linked queries.
         for row in _query(root.collection('action_items').order_by('created_at', direction='DESCENDING'), 2, budget):
             candidates.setdefault(row['id'], row)
+    # Keep one read for the visibility probe even with full candidate windows.
+    loop_limit = min(8, max(1, budget.maximum - budget.reads - 1))
+    loops = []
+    for raw in _query(
+        root.collection('open_loops')
+        .where(filter=FieldFilter('status', 'in', sorted(OPEN_STATUSES)))
+        .order_by('status', direction='ASCENDING'),
+        loop_limit,
+        budget,
+    ):
+        row = _json(raw.get('data'), uid, bool(raw.get('data_compressed')))
+        if isinstance(row, Mapping) and live(raw) and live(row) and row.get('status') in OPEN_STATUSES and related(row):
+            loops.append((raw, row))
+    merged = set()
+    sources = [key for task in candidates.values() for key in task_sources(task)]
+    for _, loop in loops:
+        sources.extend(loop.get('source_conversation_ids') or [])
+        sources.extend(task_sources(loop))
+    removed = (
+        conversation_markers.deleted_ids(
+            uid, sources, merged=merged, client=firestore_client, compact=True, reserve=budget.reserve
+        )
+        if sources
+        else set()
+    )
     for row in candidates.values():
         if (
             live(row)
@@ -268,6 +315,7 @@ def actions(
             and row.get('account_generation', 0) == generation
             and row.get('status') not in {'completed', 'cancelled', 'done'}
             and related(row)
+            and task_visible(row, removed, merged)
         ):
             result.append(
                 {
@@ -276,15 +324,8 @@ def actions(
                     'due': text(row.get('due_at'), 60),
                 }
             )
-    for raw in _query(
-        root.collection('open_loops')
-        .where(filter=FieldFilter('status', 'in', sorted(OPEN_STATUSES)))
-        .order_by('status', direction='ASCENDING'),
-        8,
-        budget,
-    ):
-        row = _json(raw.get('data'), uid, bool(raw.get('data_compressed')))
-        if isinstance(row, Mapping) and live(raw) and live(row) and row.get('status') in OPEN_STATUSES and related(row):
+    for raw, row in loops:
+        if removed.isdisjoint(row.get('source_conversation_ids') or []) and removed.isdisjoint(task_sources(row)):
             result.append(
                 {
                     'source': f'stored open loop: open_loops/{raw["id"]}',

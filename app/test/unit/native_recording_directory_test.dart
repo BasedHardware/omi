@@ -13,7 +13,11 @@ void main() {
     final dir = await nativeRecordingDirectory();
 
     expect(dir.path, documents.path);
-    expect(SharedPreferencesUtil().getString('batchAudioDir'), documents.path);
+    expect(SharedPreferencesUtil().getString('batchAudioDir'), startsWith('${documents.path}/.capture-'));
+    final inbox = await configureNativeRecordingDirectory();
+    expect(inbox.parent.path, documents.path);
+    expect(SharedPreferencesUtil().getString('batchAudioDir'), inbox.path);
+    expect(SharedPreferencesUtil().getString('originalBatchAudioDir'), endsWith('OLD/Documents'));
   });
 
   test('a matching batch directory is used as is', () async {

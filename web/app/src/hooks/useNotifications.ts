@@ -19,6 +19,7 @@ import {
   loadNotifications,
   saveNotifications as storeNotifications,
 } from '@/lib/notificationStorage';
+import { showPageNotification } from '@/lib/pageNotifications';
 import {
   registeredPushToken,
   releaseOtherPushToken,
@@ -144,6 +145,7 @@ export function useNotifications(): UseNotificationsReturn {
   // Handle foreground message (defined before useEffect that uses it)
   const handleForegroundMessage = useCallback(
     (payload: MessagePayload) => {
+      if (!isCurrentSession()) return;
       const notification = payloadToNotification(payload);
 
       setNotifications((prev) => {
@@ -154,7 +156,7 @@ export function useNotifications(): UseNotificationsReturn {
 
       // Show browser notification for foreground messages
       if (Notification.permission === 'granted') {
-        const browserNotif = new Notification(notification.title, {
+        const browserNotif = showPageNotification(notification.title, {
           body: notification.body,
           icon: '/logo.png',
           tag: notification.id,
@@ -168,7 +170,7 @@ export function useNotifications(): UseNotificationsReturn {
         };
       }
     },
-    [router, saveNotifications],
+    [router, saveNotifications, isCurrentSession],
   );
 
   // Register this browser's push token for the signed-in account
@@ -352,7 +354,7 @@ export function useNotifications(): UseNotificationsReturn {
 
     // Also show a browser notification
     if (Notification.permission === 'granted') {
-      const browserNotif = new Notification(testNotification.title, {
+      const browserNotif = showPageNotification(testNotification.title, {
         body: testNotification.body,
         icon: '/logo.png',
         tag: testNotification.id,

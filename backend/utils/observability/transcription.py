@@ -337,7 +337,9 @@ def record_live_stt_pre_audio_failure(
         cohort.terminal('failure')
 
 
-def record_sync_intake_outcome(*, created: bool, projected_size_bucket: str | None = None) -> None:
+def record_sync_intake_outcome(
+    *, created: bool, projected_size_bucket: str | None = None, late_audio_reason: str | None = None
+) -> None:
     """Count one sync intake as created or merged. Never labeled by uid."""
 
     outcome = 'created' if created else 'merged'
@@ -350,6 +352,10 @@ def record_sync_intake_outcome(*, created: bool, projected_size_bucket: str | No
         OMI_SYNC_INTAKE_TOTAL.labels(outcome=outcome, projected_size_bucket=bucket).inc()
     try:
         suffix = f' projected_size_bucket={bucket}' if bucket is not None else ''
+        if created and late_audio_reason is not None:
+            if late_audio_reason not in ('session_sync_off', 'custom_transcription', 'listen_wal_custody'):
+                late_audio_reason = 'unknown'
+            suffix += f' late_audio_reason={late_audio_reason}'
         logger.info('omi_sync_intake outcome=%s%s', outcome, suffix)
     except Exception:
         pass
