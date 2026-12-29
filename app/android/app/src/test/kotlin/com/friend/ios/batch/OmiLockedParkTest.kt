@@ -25,6 +25,54 @@ class OmiLockedParkTest {
             "uid":"owner","recordingSessionId":"session","codec":"opus_fs320","sampleRate":16000}""").put("dir", dir.path)
     }
 
+    @Test fun `recreated streamer cannot reclaim a handoff from saved Flutter config`() {
+        CaptureAdmissionLatch.resetForTest()
+        val dir = folder.newFolder()
+        var now = 1_766_850_000_000L
+        val saved = config(dir)
+        prefs.edit()
+            .putString("flutter.nativeBleStreamConfig", saved.toString())
+            .putBoolean("flutter.nativeBleStreamingEnabled", true)
+            .putString("flutter.nativeAuthToken", "token")
+            .putBoolean("flutter.androidBgBatchJournalEnabled", true)
+            .putString("flutter.batchAudioDir", dir.absolutePath)
+            .putBoolean("flutter.autoSyncOfflineRecordings", true)
+            .putBoolean("flutter.nativeBackgroundPrivateCloudSyncEnabled", true)
+            .putString("flutter.nativeBackgroundPrivateCloudSyncUid", "owner")
+            .putString("flutter.nativeLocalPreviewGrantUid", "owner")
+            .putLong("flutter.nativeLocalPreviewGrantExpiresAtMs", now + 86_400_000L)
+            .commit()
+
+        fun restartAndCapture(): JSONObject {
+            val dispatched = mutableListOf<File>()
+            val streamer = OmiBackgroundAudioStreamer(
+                SharedPreferencesValues(prefs), { _, _ -> error("unexpected socket") },
+                { false }, { now }, { _, _ -> }, { _, _ -> },
+                dispatchUpload = { file, _ -> dispatched.add(file) },
+                availableBytes = { 1024L * 1024 * 1024 },
+            )
+            streamer.handleCharacteristic("DEVICE", "svc", "audio", byteArrayOf(0, 0, 0, 21))
+            streamer.seal("service_stopped")
+            now += 60_000L
+            return JSONObject(File(dispatched.single().path + ".batch-journal").readText())
+        }
+
+        assertEquals("session", restartAndCapture().getString("recording_session_id"))
+        val claims = SharedPreferencesValues(prefs)
+        assertTrue(claims.claimJournalHandoff("another-owner", "device", "session"))
+        assertTrue(claims.claimJournalHandoff("owner", "another-device", "session"))
+        assertFalse(claims.claimJournalHandoff("owner", "DEVICE", "session"))
+        val afterRestart = restartAndCapture()
+        assertEquals("/v2/sync-local-files", AndroidBackgroundBatchUploadWorker.uploadPath(afterRestart))
+        assertFalse(afterRestart.has("recording_session_id"))
+        assertTrue(afterRestart.getBoolean("post_handoff"))
+        assertEquals(saved.toString(), prefs.getString("flutter.nativeBleStreamConfig", null))
+
+        saved.put("recordingSessionId", "next")
+        prefs.edit().putString("flutter.nativeBleStreamConfig", saved.toString()).commit()
+        assertEquals("next", restartAndCapture().getString("recording_session_id"))
+    }
+
     private fun packet(writer: OmiBatchAudioWriter, byte: Byte = 5) =
         writer.handleCharacteristic("DEVICE", "svc", "audio", byteArrayOf(0, 0, 0, byte))
 

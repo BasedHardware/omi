@@ -33,6 +33,8 @@ class OmiBackgroundAudioStreamerTest {
             "uid" to "account-a", "nativeAuthToken" to "token-a",
         ))
         @Volatile var afterBooleanRead: ((String) -> Unit)? = null
+        override fun claimJournalHandoff(uid: String, deviceId: String, session: String) =
+            values.put("handoff:$uid:${deviceId.lowercase()}", session) != session
         override fun string(key: String, defaultValue: String) = values[key] as? String ?: defaultValue
         override fun boolean(key: String, defaultValue: Boolean): Boolean {
             val result = values[key] as? Boolean ?: defaultValue
