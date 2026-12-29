@@ -17530,6 +17530,60 @@ class AppLocalizationsTe extends AppLocalizations {
   String get cancelTrialAccept45 => 'మరో 15 ఉచిత రోజులు పొందండి';
 
   @override
+  String cancelPaidTitleMonth(String price) {
+    return 'వచ్చే నెల కేవలం $priceకే';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'వచ్చే ఏడాది ఖర్చులో సగం మేం భరిస్తాం';
+
+  @override
+  String get cancelPaidSubtitle => 'Omi Proతో కొనసాగి మీ ప్రయోజనాలన్నీ అలాగే పొందండి.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return '$priceకి ఒక నెల పొందండి';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => '6 నెలలు ఉచితంగా పొందండి';
+
+  @override
+  String get cancelPaidFreeYear => '6 నెలలు\nఉచితం';
+
+  @override
+  String get cancelPaidUnitYear => 'మీ వచ్చే ఏడాది సబ్‌స్క్రిప్షన్‌లో';
+
+  @override
+  String get cancelPaidUnitMonth => 'నెలంతా Omi Pro వాడుకోవడానికి';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'మీ సబ్‌స్క్రిప్షన్ $date వరకు చెల్లుతుంది.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return '$price ధరతో మీ నెల $dateన మొదలవుతుంది.';
+  }
+
+  @override
+  String get cancelPaidFact => 'అన్ని ఫీచర్లు అందుబాటులో ఉంటాయి';
+
+  @override
+  String get cancelPaidFactBody => 'Omi Pro ఫీచర్లన్నీ అలాగే పొందండి.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price రుసుము $dateన వసూలవుతుంది. తర్వాత నెలకు $renewal చొప్పున $renewalDate నుంచి వసూలవుతుంది. ఎప్పుడైనా రద్దు చేయవచ్చు.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return 'ఏడాదికి $price రుసుము $dateన వసూలవుతుంది. తర్వాత ఏడాదికి $renewal చొప్పున $renewalDate నుంచి వసూలవుతుంది. ఎప్పుడైనా రద్దు చేయవచ్చు.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'డివైస్ క్యాలెండర్';
 
   @override

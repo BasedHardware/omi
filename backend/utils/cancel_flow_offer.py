@@ -174,7 +174,7 @@ def _offer_for(group: str, reason: Optional[str]) -> Optional[str]:
     return TRIAL_EXTENSION if group in ('monthly_trial', 'yearly_trial') else None
 
 
-def _charge_history_refusal(customer_id: str, list_charges: Callable) -> Optional[str]:
+def charge_history_refusal(customer_id: str, list_charges: Callable) -> Optional[str]:
     """Only a complete Stripe list with explicit refund/dispute fields establishes eligibility."""
     seen = set()
     params = {'customer': customer_id, 'limit': 100}
@@ -268,10 +268,13 @@ def evaluate(
     if prices is None or _get(price, 'id') not in prices:
         return None, 'not_offered'
     customer_metadata = _get(customer, 'metadata') or {}
+    # A paid renewal can already hold the shared claim while its Stripe mutation is being retried.
+    if _get(customer_metadata, offer_redemption.PAID_RENEWAL_CLAIM):
+        return None, 'already_used'
     claimed = _get(customer_metadata, offer_redemption.CANCEL_CLAIM)
     if (claimed and claimed != _get(sub, 'id')) or _get(customer_metadata, offer_redemption.STAY_CLAIM):
         return None, 'already_used'
-    refusal = _charge_history_refusal(customer['id'], charges)
+    refusal = charge_history_refusal(customer['id'], charges)
     if refusal:
         return None, refusal
 

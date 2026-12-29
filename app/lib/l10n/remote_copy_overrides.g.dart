@@ -491,6 +491,14 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'cancelConsequenceSpeakers',
     'cancelConsequencesSubtitle',
     'cancelOfferConfirmKeep',
+    'cancelPaidAcceptYear',
+    'cancelPaidFact',
+    'cancelPaidFactBody',
+    'cancelPaidFreeYear',
+    'cancelPaidSubtitle',
+    'cancelPaidTitleYear',
+    'cancelPaidUnitMonth',
+    'cancelPaidUnitYear',
     'cancelReasonAudioQuality',
     'cancelReasonBatteryDrain',
     'cancelReasonDetailHint',
@@ -4764,6 +4772,12 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'cancelOfferPerMonthNextYear': ['price'],
     'cancelOfferStayPerMonth': ['price'],
     'cancelOfferSwitchToYearly': ['amount', 'date', 'renewal'],
+    'cancelPaidAcceptMonth': ['price'],
+    'cancelPaidTermsMonth': ['price', 'date', 'renewal', 'renewalDate'],
+    'cancelPaidTermsYear': ['price', 'date', 'renewal', 'renewalDate'],
+    'cancelPaidTitleMonth': ['price'],
+    'cancelPaidTodayMonth': ['price', 'date'],
+    'cancelPaidTodayYear': ['date'],
     'cancelTrialNotice': ['date'],
     'cancelTrialTermsMonth': ['date', 'price'],
     'cancelTrialTermsYear': ['date', 'price'],
@@ -7278,6 +7292,64 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String cancelOfferSwitchToYearly(String amount, String date, String renewal) =>
       RemoteCopy.active?.format('cancelOfferSwitchToYearly', localeName, [amount, date, renewal]) ??
       super.cancelOfferSwitchToYearly(amount, date, renewal);
+
+  @override
+  String cancelPaidAcceptMonth(String price) =>
+      RemoteCopy.active?.format('cancelPaidAcceptMonth', localeName, [price]) ?? super.cancelPaidAcceptMonth(price);
+
+  @override
+  String get cancelPaidAcceptYear =>
+      RemoteCopy.active?.text('cancelPaidAcceptYear', localeName) ?? super.cancelPaidAcceptYear;
+
+  @override
+  String get cancelPaidFact => RemoteCopy.active?.text('cancelPaidFact', localeName) ?? super.cancelPaidFact;
+
+  @override
+  String get cancelPaidFactBody =>
+      RemoteCopy.active?.text('cancelPaidFactBody', localeName) ?? super.cancelPaidFactBody;
+
+  @override
+  String get cancelPaidFreeYear =>
+      RemoteCopy.active?.text('cancelPaidFreeYear', localeName) ?? super.cancelPaidFreeYear;
+
+  @override
+  String get cancelPaidSubtitle =>
+      RemoteCopy.active?.text('cancelPaidSubtitle', localeName) ?? super.cancelPaidSubtitle;
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) =>
+      RemoteCopy.active?.format('cancelPaidTermsMonth', localeName, [price, date, renewal, renewalDate]) ??
+      super.cancelPaidTermsMonth(price, date, renewal, renewalDate);
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) =>
+      RemoteCopy.active?.format('cancelPaidTermsYear', localeName, [price, date, renewal, renewalDate]) ??
+      super.cancelPaidTermsYear(price, date, renewal, renewalDate);
+
+  @override
+  String cancelPaidTitleMonth(String price) =>
+      RemoteCopy.active?.format('cancelPaidTitleMonth', localeName, [price]) ?? super.cancelPaidTitleMonth(price);
+
+  @override
+  String get cancelPaidTitleYear =>
+      RemoteCopy.active?.text('cancelPaidTitleYear', localeName) ?? super.cancelPaidTitleYear;
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) =>
+      RemoteCopy.active?.format('cancelPaidTodayMonth', localeName, [price, date]) ??
+      super.cancelPaidTodayMonth(price, date);
+
+  @override
+  String cancelPaidTodayYear(String date) =>
+      RemoteCopy.active?.format('cancelPaidTodayYear', localeName, [date]) ?? super.cancelPaidTodayYear(date);
+
+  @override
+  String get cancelPaidUnitMonth =>
+      RemoteCopy.active?.text('cancelPaidUnitMonth', localeName) ?? super.cancelPaidUnitMonth;
+
+  @override
+  String get cancelPaidUnitYear =>
+      RemoteCopy.active?.text('cancelPaidUnitYear', localeName) ?? super.cancelPaidUnitYear;
 
   @override
   String get cancelReasonAudioQuality =>
