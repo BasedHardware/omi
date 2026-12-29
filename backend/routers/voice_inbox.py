@@ -572,8 +572,10 @@ def set_voice_inbox_events(
     key = lead_agent_db.get_owned_key(auth.uid, auth.key_id)
     if key is None:
         raise HTTPException(status_code=404, detail='API key not found')
-    if body.events and not lead_agent_db.voice_inbox_config(key).get('mode'):
-        raise HTTPException(status_code=409, detail='Set up delivery first: PUT /v1/mcp/voice-inbox/config')
+    if not lead_agent_db.voice_inbox_config(key).get('mode'):
+        if body.events:
+            raise HTTPException(status_code=409, detail='Set up delivery first: PUT /v1/mcp/voice-inbox/config')
+        return VoiceInboxEvents(events=[])  # Nothing is on, and a write would make the key look set up.
     events = list(dict.fromkeys(body.events))
     try:
         lead_agent_db.save_event_names(auth.key_id, events)
@@ -597,6 +599,14 @@ async def _ready_conversations(auth: VoiceInboxOwner, after: str) -> Optional[Li
     except WaitUnavailable:
         return None
     return _split_wakes(ids)[1] or None
+
+
+async def _check_access_again(auth: VoiceInboxOwner, request: Request, response: Response) -> bool:
+    """Scope, key revocation, and deletion may change during the wait. Returns whether it may see conversations."""
+    current = await get_mcp_api_key_auth(request.headers.get('Authorization', ''), request, response)
+    if current.key_id != auth.key_id or not has_scope(current.scopes, CHAT_READ_SCOPE):
+        raise HTTPException(status_code=403, detail='Voice inbox access is no longer available')
+    return has_scope(current.scopes, CONVERSATIONS_READ_SCOPE)
 
 
 def _cursor(moment: datetime) -> str:
@@ -624,11 +634,14 @@ async def wait_for_voice_prompts(
         created_after=datetime.fromtimestamp(after_ms / 1000, timezone.utc),
     )
     if pending:
+        conversation_ids = await _ready_conversations(auth, after)
+        if conversation_ids and not await _check_access_again(auth, request, response):
+            conversation_ids = None
         # One millisecond past the newest prompt, because created_at is finer than the cursor.
         return VoiceInboxWake(
             cursor=_cursor(pending[0]['created_at'] + timedelta(milliseconds=1)),
             message_ids=[message['id'] for message in reversed(pending)],
-            conversation_ids=await _ready_conversations(auth, after),
+            conversation_ids=conversation_ids,
             pending_count=len(pending),
         )
     try:
@@ -638,11 +651,7 @@ async def wait_for_voice_prompts(
         raise HTTPException(503, 'Voice wake temporarily unavailable', headers={'Retry-After': '5'}) from None
     ids, conversation_ids = _split_wakes(ids)
     if ids or conversation_ids:
-        # Scope, key revocation, and deletion may change during the wait.
-        current = await get_mcp_api_key_auth(request.headers.get('Authorization', ''), request, response)
-        if current.key_id != auth.key_id or not has_scope(current.scopes, CHAT_READ_SCOPE):
-            raise HTTPException(status_code=403, detail='Voice inbox access is no longer available')
-        if not has_scope(current.scopes, CONVERSATIONS_READ_SCOPE):
+        if not await _check_access_again(auth, request, response):
             conversation_ids = []
     elif after_ms < int((started - CURSOR_OVERLAP).timestamp() * 1000):
         # Nothing older is pending. Move an idle cursor up so the next scan reads only recent rows.

@@ -47,8 +47,10 @@ def run_created_webhook(uid: str, conversation: Conversation) -> None:
     from utils.voice_inbox import announce_conversation_ready
     from utils.webhooks import conversation_created_webhook
 
-    announce_conversation_ready(uid, conversation)
-    asyncio.run(conversation_created_webhook(uid, conversation))
+    try:
+        asyncio.run(conversation_created_webhook(uid, conversation))
+    finally:
+        announce_conversation_ready(uid, conversation)
 
 
 class ConversationAbsorbed(RuntimeError):

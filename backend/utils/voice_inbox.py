@@ -549,18 +549,24 @@ def announce_conversation_ready(uid: str, conversation: Any) -> None:
     """
     if conversation.is_locked or conversation.discarded or getattr(conversation, 'v3_quiet_repair', False) is True:
         return
+    from utils.conversations.outgoing import as_sent  # Heavy, and only a worker that finishes conversations needs it.
+
     try:
         agents = [
             agent_from_key(uid, key)
             for key in lead_agent_db.list_event_keys(uid, CONVERSATION_READY)
             if CONVERSATIONS_READ_SCOPE in effective_mcp_key_scopes(key)
         ]
+        # It may have been deleted or hidden while this waited for a worker.
+        current = as_sent(uid, conversation) if agents else None
+        if current is None:
+            return
         for agent in agents:
             if not agent.webhook_url:
                 voice_chat_wake.publish_conversation_ready(uid, agent.key_id, conversation.id)
         hooks = [agent for agent in agents if agent.webhook_url]
         if hooks:
-            asyncio.run(_post_conversation_ready(uid, hooks, conversation))
+            asyncio.run(_post_conversation_ready(uid, hooks, current))
     except Exception as e:
         logger.warning('conversation ready event failed uid=%s error=%s', uid, type(e).__name__)
 

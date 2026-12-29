@@ -32,6 +32,7 @@ from routers import api_key_management, voice_inbox as routes
 from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from tests.unit.fixtures.generic_firestore_fake import FakeDocumentReference, FakeFirestore, FakeQuery
 from utils import http_client, voice_inbox, webhook_delivery
+from utils.conversations import outgoing
 from utils.enrichment import admission
 from utils.other import endpoints as auth_endpoints
 from utils.voice_inbox_guide import HOOK_SCRIPT, LONG_POLL_LISTENER, VOICE_INBOX_GUIDE
@@ -1296,6 +1297,14 @@ def reader(agent_key):
     agent_key['scopes'] = ['chat.read', 'conversations.read']
 
 
+@pytest.fixture(autouse=True)
+def stored(monkeypatch):
+    """What the last look at the stored conversation gives. By default it did not change."""
+    look = MagicMock(side_effect=lambda uid, conversation: conversation)
+    monkeypatch.setattr(outgoing, 'as_sent', look)
+    return look
+
+
 @pytest.fixture
 def wakes(monkeypatch):
     redis = MagicMock()
@@ -1319,6 +1328,8 @@ def test_choosing_events_changes_nothing_else(client, db, reader):
 
 
 def test_events_need_the_scope_to_read_conversations(client, db):
+    assert _subscribe(client, []).json() == {'events': []}
+    assert 'voice_inbox' not in db.docs[f'mcp_api_keys/{KEY}']  # Still not set up.
     _configure(client)
     assert _subscribe(client).status_code == 403
     assert _subscribe(client, []).status_code == 200  # Turning them off always works.
@@ -1347,6 +1358,16 @@ def test_a_conversation_the_agent_cannot_read_is_not_announced(client, db, reade
     _configure(client)
     _subscribe(client)
     voice_inbox.announce_conversation_ready(UID, _conversation(**{hidden: True}))
+    wakes.assert_not_called()
+
+
+def test_a_conversation_deleted_before_the_send_is_not_announced(client, db, reader, stored, wakes):
+    voice_inbox.announce_conversation_ready(UID, _conversation())
+    stored.assert_not_called()  # Nobody asked, so nothing more is read.
+    _configure(client)
+    _subscribe(client)
+    stored.side_effect = lambda uid, conversation: None
+    voice_inbox.announce_conversation_ready(UID, _conversation())
     wakes.assert_not_called()
 
 
@@ -1399,12 +1420,17 @@ def test_a_listener_gets_the_conversation_id_from_wait(client, db, reader, wakes
     assert waited['message_ids'] == ['m2'] and 'conversation_ids' not in waited
 
 
-def test_wait_hides_conversations_when_the_scope_ends_during_it(client, reader, monkeypatch):
+def test_wait_hides_conversations_when_the_scope_ends_during_it(client, db, reader, monkeypatch):
     wake = voice_chat_wake.CONVERSATION_PREFIX + 'conv-1'
     monkeypatch.setattr(routes, 'wait_for_voice_inbox', AsyncMock(return_value=('200-0', [wake])))
     now = AsyncMock(return_value=dependencies.ApiKeyAuth(UID, ['chat.read'], 'mcp-api', KEY))
     monkeypatch.setattr(routes, 'get_mcp_api_key_auth', now)
     assert client.get('/v1/mcp/voice-inbox/wait').json() == {'cursor': '200-0', 'message_ids': []}
+    _add_prompt(db, 'm1')
+    waited = client.get('/v1/mcp/voice-inbox/wait').json()
+    assert waited['message_ids'] == ['m1'] and 'conversation_ids' not in waited
+    now.return_value = dependencies.ApiKeyAuth(UID, ['memories.read'], 'mcp-api', KEY)
+    assert client.get('/v1/mcp/voice-inbox/wait').status_code == 403
 
 
 def test_the_guide_explains_how_to_find_the_conversation_of_a_prompt():
