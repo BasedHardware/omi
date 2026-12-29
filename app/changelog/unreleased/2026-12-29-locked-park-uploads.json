@@ -1,0 +1,3 @@
+{
+  "change": "Fixed a sync delay that could leave recordings waiting to upload for hours while your phone was locked"
+}
