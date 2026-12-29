@@ -135,7 +135,7 @@ def run(stop: Event, budget: Budget, parallel: int = 1, *, stop_saves=0, check_s
                     return
                 CLAIMS.inc()
                 started = monotonic()
-                claims = go_session.claim_audio(limit)
+                claims, more = go_session.claim_audio(limit)
             except audio_saver_budget.DailyStop:
                 # Zero also means pull is off. Stay idle until a fresh grant, including across UTC midnight.
                 if credit_denied:
@@ -157,7 +157,9 @@ def run(stop: Event, budget: Budget, parallel: int = 1, *, stop_saves=0, check_s
                 return
             if guard.reason or budget.exhausted():
                 break
-            if len(claims) < limit or raised == len(claims):
+            if more and (not claims or raised < len(claims)):
+                stop.wait(1)
+            elif len(claims) < limit or raised == len(claims):
                 stop.wait(60 + uniform(0, 10))
 
     if not stop.is_set():

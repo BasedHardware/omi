@@ -4209,6 +4209,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'transcriptLineChanged',
     'transcriptLoadFailed',
     'transcriptPlaceholder',
+    'transcriptReadUnavailable',
     'transcriptReceived',
     'transcriptTab',
     'transcription',
@@ -22892,6 +22893,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get transcriptPlaceholder =>
       RemoteCopy.active?.text('transcriptPlaceholder', localeName) ?? super.transcriptPlaceholder;
+
+  @override
+  String get transcriptReadUnavailable =>
+      RemoteCopy.active?.text('transcriptReadUnavailable', localeName) ?? super.transcriptReadUnavailable;
 
   @override
   String get transcriptReceived =>

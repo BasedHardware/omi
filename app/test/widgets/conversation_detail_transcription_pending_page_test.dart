@@ -319,9 +319,9 @@ void main() {
         v3: v3,
         fetched: row(),
         fetchResult: (_) async => switch (scenario) {
-          'denied' => (item: null, ok: true, inaccessible: true),
-          'offline' => (item: null, ok: false, inaccessible: false),
-          _ => (item: row(), ok: true, inaccessible: false),
+          'denied' => (item: null, ok: true, inaccessible: true, transcriptUnavailable: false),
+          'offline' => (item: null, ok: false, inaccessible: false, transcriptUnavailable: false),
+          _ => (item: row(), ok: true, inaccessible: false, transcriptUnavailable: false),
         },
         tab: null,
         firstFrameOnly: true,

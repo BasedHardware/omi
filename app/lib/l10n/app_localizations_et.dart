@@ -18461,4 +18461,7 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi ei saanud sellises vormingus faili üles laadida. Abi saamiseks võtke ühendust toega.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

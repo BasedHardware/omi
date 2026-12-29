@@ -5497,5 +5497,6 @@
     "storageDeleteAllUnconfirmedNote": "Ääni ilman vahvistettua varmuuskopiota ({duration}) voi kadota pysyvästi.",
     "exportIncomplete": "Omi ei voinut sisällyttää kaikkia tietojasi. Tiedostoa ei jaettu.",
     "exportSaveFailed": "Vientiä ei voitu tallentaa tälle laitteelle. Tarkista käytettävissä oleva tallennustila ja yritä uudelleen.",
-    "syncInvalidFile": "Omi ei voinut ladata tiedostoa tällaisessa muodossa. Ota yhteyttä tukeen."
+    "syncInvalidFile": "Omi ei voinut ladata tiedostoa tällaisessa muodossa. Ota yhteyttä tukeen.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

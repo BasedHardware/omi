@@ -66,7 +66,7 @@ def test_claim_signature_and_edge_precedence(monkeypatch):
         )
 
     monkeypatch.setattr(api.httpx, 'stream', stream)
-    assert api.claim_audio() == [('a', 'b')]
+    assert api.claim_audio() == ([('a', 'b')], False)
     assert calls[0][1] == b'{"limit":64}'
     api.unsaved_audio('a', 'b')
     api.settle_audio('a', 'b', {}, finished=True)
@@ -96,7 +96,7 @@ def test_retry_idle_and_shutdown(monkeypatch, capsys):
             raise ValueError('private')
         if step == 'stop':
             stop.set()
-        return [] if step == 'empty' else [('private', step)]
+        return ([] if step == 'empty' else [('private', step)]), False
 
     calls = []
 
@@ -126,8 +126,8 @@ def test_full_batch_then_expired_claim(monkeypatch):
     def claim(limit):
         events.append('claim')
         if events.count('claim') == 1:
-            return [('u', str(i)) for i in range(8)]
-        return [('u', 'slow'), ('u', 'expired')]
+            return [('u', str(i)) for i in range(8)], False
+        return [('u', 'slow'), ('u', 'expired')], False
 
     def save(uid, session, **kwargs):
         events.append(session)
@@ -143,14 +143,15 @@ def test_full_batch_then_expired_claim(monkeypatch):
     assert events == ['claim', *map(str, range(8)), 'claim', 'slow']
 
 
-def test_full_batch_that_only_raises_waits(monkeypatch):
+@pytest.mark.parametrize('more', [False, True])
+def test_full_batch_that_only_raises_waits(monkeypatch, more):
     stop = Event()
     waits, claims = [], []
 
     def claim(limit):
         claims.append(1)
         assert len(claims) < 3, 'claimed again without waiting'
-        return [('u', str(i)) for i in range(8)]
+        return [('u', str(i)) for i in range(8)], more
 
     def save(uid, session, **kwargs):
         raise ConnectionError
@@ -181,7 +182,7 @@ def test_parallel_owner_exclusion_failure_and_drain(monkeypatch):
             stop.set()
         return {'saved': 1}
 
-    monkeypatch.setattr(api, 'claim_audio', lambda limit: [('x', 'a'), ('x', 'c'), ('y', 'b'), ('x', 'd')])
+    monkeypatch.setattr(api, 'claim_audio', lambda limit: ([('x', 'a'), ('x', 'c'), ('y', 'b'), ('x', 'd')], False))
     monkeypatch.setattr(worker.go_session_audio, 'save', save)
     worker.run(stop, PAID, 2)
     assert sorted(seen) == ['a', 'b', 'c'] and not active
@@ -191,7 +192,7 @@ def test_sibling_request_does_not_hide_unmetered_save(monkeypatch):
     budget = worker.Budget(1)
     together = Barrier(2, timeout=5)
     monkeypatch.setattr(budget, 'wait_seconds', lambda: 0)
-    monkeypatch.setattr(api, 'claim_audio', lambda limit: [('x', 'a'), ('y', 'b')])
+    monkeypatch.setattr(api, 'claim_audio', lambda limit: ([('x', 'a'), ('y', 'b')], False))
 
     def save(uid, session, **kwargs):
         together.wait()
@@ -214,6 +215,26 @@ def test_credit_refuses_old_or_invalid_response(monkeypatch):
             api.reserve_audio()
 
 
+@pytest.mark.parametrize('sessions', [[], [{'uid': 'a', 'session': 'b'}]])
+def test_saver_resumes_a_partial_walk_after_one_second(monkeypatch, sessions):
+    stop = Event()
+    events = []
+    replies = iter([{'sessions': sessions, 'more': True}, {'sessions': []}])
+
+    def wait(delay):
+        events.append(delay)
+        if len(events) >= 4:
+            stop.set()
+
+    monkeypatch.setattr(api, '_session_call', lambda *_: next(replies))
+    monkeypatch.setattr(worker.go_session_audio, 'save', lambda *args, **kwargs: {'saved': 1})
+    monkeypatch.setattr(PAID, 'ensure_credit', lambda: events.append('credit'))
+    monkeypatch.setattr(stop, 'wait', wait)
+    worker.run(stop, PAID)
+    assert events[:3] == ['credit', 1, 'credit']
+    assert 60 <= events[3] <= 70
+
+
 def _value(metric):
     return list(metric.collect())[0].samples[0].value
 
@@ -227,7 +248,7 @@ def test_parallel_sessions_cannot_pass_the_last_file(monkeypatch):
 
     def claim(limit):
         claims.append(limit)
-        return [('x', 'a'), ('y', 'b')]
+        return [('x', 'a'), ('y', 'b')], False
 
     def store(uid, target, at, pcm, level, created, **kwargs):
         if at == 0:
@@ -378,7 +399,7 @@ def test_first_bad_file_stops_claims_without_rewriting(world, playback, monkeypa
     def claim(limit):
         assert not claims
         claims.append(limit)
-        return [(UID, SESSION), ('x', 'next')]
+        return [(UID, SESSION), ('x', 'next')], False
 
     monkeypatch.setattr(api, 'claim_audio', claim)
     monkeypatch.setattr(stop, 'wait', lambda delay: stop.set())
@@ -410,7 +431,7 @@ def test_first_bad_file_stops_claims_without_rewriting(world, playback, monkeypa
     monkeypatch.setattr(world.bucket, 'blob', blob)
     world.bucket.after = after
     worker.run(stop, budget, stop_saves=2, check_share=1)
-    assert claims == [2] and budget.writes == 1 and len(world.stored) == 1
+    assert claims == [2] and budget.writes == 1 and not world.stored
     assert world.states == {} and world.finished == 0 and world.projected == []
     assert _value(metric) == before + 1 and _value(worker.STOPPED.labels('check')) == 1
 
@@ -441,7 +462,7 @@ def test_read_back_out_of_credit_twice_stops_only_capped_runs(world, playback, m
         with pytest.raises(api.GoAdmissionUnavailable):
             save_world(guard=guard)
         assert not guard.reason
-    assert reads == [1001, 1001] and guard.stored == 1
+    assert reads == [1001, 1001] and guard.stored == 1 and not world.stored
     assert world.states == {} and world.finished == 0 and world.projected == []
 
 
@@ -554,7 +575,7 @@ def test_capped_process_needs_a_fresh_operator_signal_after_any_restart(monkeypa
         worker, 'Budget', lambda *args, **kwargs: SimpleNamespace(**vars(PAID), meter_storage=lambda: None)
     )
     monkeypatch.setattr(worker, 'start_http_server', lambda port: None)
-    monkeypatch.setattr(api, 'claim_audio', lambda limit: claims.append(limit) or [('owner', 'session')])
+    monkeypatch.setattr(api, 'claim_audio', lambda limit: claims.append(limit) or ([('owner', 'session')], False))
 
     def save(uid, session, *, guard, **kwargs):
         guard.reason = 'saves'
@@ -588,7 +609,7 @@ def test_daily_credit_denial_idles_in_place_until_new_grant(monkeypatch):
     budget = worker.Budget(1, reserve=lambda: next(grants))
     monkeypatch.setattr(budget, 'wait_seconds', lambda: 0)
     monkeypatch.setattr(worker.STOPPED.labels('usd'), 'set', lambda value: waits.append(value))
-    monkeypatch.setattr(api, 'claim_audio', lambda limit: (claims.append(limit), stop.set(), [])[2])
+    monkeypatch.setattr(api, 'claim_audio', lambda limit: (claims.append(limit), stop.set(), ([], False))[2])
 
     def idle(seconds):
         assert not claims and 60 <= seconds <= 70
@@ -623,7 +644,7 @@ def test_rechecks_authority_between_claim_and_save_and_before_upload(world, monk
         claimed = [(UID, SESSION)]
         if when == 'after_claim':
             change()
-        return claimed
+        return claimed, False
 
     encode = storage.encode_pcm_to_opus
 
@@ -689,7 +710,7 @@ def test_workerd_restart_during_settlement_retries_once_lease_expires(world, pla
     monkeypatch.setattr(stop, 'wait', advance)
     worker.run(stop, budget, check_share=1)
     assert claims == list(range(0, 901, 60))
-    assert uploads == [START, START + 10] and len(playback.reads) == 2
+    assert uploads == [START, START + 10] and len(playback.reads) == 4
     assert world.states == dict.fromkeys(KEYS, 'saved') and world.finished == 1
 
 
@@ -703,7 +724,7 @@ def test_worker_logs_no_identity_path_or_provider_error(monkeypatch, capfd, capl
     monkeypatch.setattr(
         worker, 'Budget', lambda *args, **kwargs: SimpleNamespace(**vars(PAID), meter_storage=lambda: None)
     )
-    monkeypatch.setattr(api, 'claim_audio', lambda limit: [(UID, SESSION)])
+    monkeypatch.setattr(api, 'claim_audio', lambda limit: ([(UID, SESSION)], False))
     monkeypatch.setattr(stop, 'wait', lambda delay: stop.set())
 
     def fail(uid, session, **kwargs):
@@ -722,7 +743,7 @@ def test_workerd_credit_outage_retries_read_without_repeating_upload(world, play
     world.chunks = world.chunks[:1]
     budget = worker.Budget(1)
     monkeypatch.setattr(budget, 'wait_seconds', lambda: 0)
-    monkeypatch.setattr(api, 'claim_audio', lambda limit: [(UID, SESSION)])
+    monkeypatch.setattr(api, 'claim_audio', lambda limit: ([(UID, SESSION)], False))
     world.bucket.after = lambda *args: budget.record_request('write', 0)
     original = go_session_audio._read_back
 
@@ -764,3 +785,122 @@ def test_files_of_one_recording_share_a_live_check_for_five_seconds(monkeypatch)
     for _ in range(2):  # A refusal is never remembered as a yes.
         with pytest.raises(BatchPrivacyBlocked):
             guard.allow(first)
+
+
+@pytest.mark.parametrize('fault,delete_fails', [('bytes', False), ('bytes', True), ('span', True), ('clock', True)])
+def test_two_uncapped_pods_cannot_settle_a_bad_generation(world, playback, monkeypatch, fault, delete_fails):
+    world.chunks = world.chunks[:1]
+    upload = world.bucket.blob
+
+    def corrupt(name, generation=None):
+        blob = upload(name, generation)
+        write = blob.upload_from_string
+
+        def damaged(payload, **options):
+            if fault in ('span', 'clock'):
+                blob.metadata['v2_samples'] = '1'
+                write(payload, **options)
+            else:
+                write(payload + b'!', **options)
+
+        blob.upload_from_string = damaged
+        return blob
+
+    monkeypatch.setattr(world.bucket, 'blob', corrupt)
+    monkeypatch.setattr(go_session_audio, 'random', lambda: 0.009)
+    deletes = []
+
+    def refuse(blob):
+        deletes.append(blob.generation)
+        raise PermissionError
+
+    if delete_fails:
+        monkeypatch.setattr(go_session_audio.audio_purge, 'delete_generation', refuse)
+    first = go_session_audio.SaverGuard(0, 0.01)
+    assert save_world(guard=first) == {'failed': 1}
+    assert first.reason == 'check' and not world.states and not world.projected
+    (name,) = playback.reads
+    old = world.bucket.generations[name]
+    if fault == 'clock':  # The retry's clock differs under a millisecond and rounds to the same name.
+        world.bucket.metadata[name]['saver_check_start'] = repr(START + 0.0003)
+    monkeypatch.setattr(world.bucket, 'blob', upload)
+    monkeypatch.setattr(go_session_audio, 'random', lambda: 0.99)
+    second = go_session_audio.SaverGuard(0, 0.01)
+    result = save_world(guard=second)
+    if delete_fails:
+        assert result == {'failed': 1} and second.reason == 'check'
+        assert playback.reads == [name, name] and not world.states and not world.projected
+        assert deletes == [old] and world.bucket.generations[name] == old and name in world.bucket.names
+    else:
+        assert result == {'stored': 1, 'saved': 1}
+        assert world.bucket.generations[name] != old and world.states == {KEYS[0]: 'saved'}
+        assert world.projected == [(UID, CID)]
+
+
+@pytest.mark.parametrize('found', [False, True])
+def test_only_a_found_file_allows_a_submillisecond_start_delta(world, playback, found):
+    world.chunks = world.chunks[:1]
+
+    def shift(*args):
+        next(iter(world.bucket.metadata.values()))['v2_start'] = str(START + 0.0003)
+
+    world.bucket.after = shift
+    if found:
+        pcm = piece_audio.slices(_wav(10), START, None)[0][1]
+        piece_audio.store(UID, CID, START, pcm, 'standard', lambda blob: None)
+    result = save_world(guard=go_session_audio.SaverGuard(1, 1))
+    assert len(playback.reads) == 1
+    if found:
+        assert result == {'present': 1, 'saved': 1}
+    else:
+        assert result == {'failed': 1} and not world.stored
+
+
+@pytest.mark.parametrize('damaged', [False, True])
+def test_reused_prefix_is_checked_before_the_suffix_and_counted_once(world, playback, damaged):
+    world.chunks = world.chunks[:1]
+    pcm = piece_audio.slices(_wav(10), START, None)[0][1]
+    for seconds in (0, 2):
+        piece_audio.store(
+            UID, CID, START + seconds, pcm[seconds * 32000 : (seconds + 2) * 32000], 'standard', lambda blob: None
+        )
+    first, second = playback.payloads
+    if damaged:
+        playback.payloads[second] += b'!'
+    guard = go_session_audio.SaverGuard(1, 1)
+    before = _value(go_session_audio.REUSED)
+    result = save_world(guard=guard)
+    assert _value(go_session_audio.REUSED) == before + 1
+    assert playback.reads[:2] == [first, second]
+    if damaged:
+        assert result == {'failed': 1} and guard.reason == 'check' and guard.stored == 0
+        assert world.bucket.names == {first, second} and not world.states and not world.projected
+    else:
+        assert result == {'stored': 1, 'saved': 1} and len(playback.reads) == 3
+
+
+def test_replacement_survives_a_failed_upload_check(world, playback, monkeypatch):
+    world.chunks = world.chunks[:1]
+
+    def replaced(save, blob, *args):
+        world.bucket.generations[blob.name] += 1
+        return 'missing'
+
+    monkeypatch.setattr(go_session_audio, '_read_back', replaced)
+    assert save_world(guard=go_session_audio.SaverGuard(0, 1)) == {'failed': 1}
+    assert len(world.stored) == 1 and not world.states and not world.projected
+
+
+def test_killed_before_check_leaves_the_read_due_on_the_next_pod(world, playback, monkeypatch):
+    world.chunks = world.chunks[:1]
+
+    def interrupted(*args):
+        raise SystemExit
+
+    with monkeypatch.context() as patch:
+        patch.setattr(go_session_audio, '_read_back', interrupted)
+        with pytest.raises(SystemExit):
+            save_world(guard=go_session_audio.SaverGuard(0, 1))
+    assert not playback.reads and not world.states and not world.projected
+    assert save_world(guard=go_session_audio.SaverGuard(0, 0)) == {'present': 1, 'saved': 1}
+    assert playback.reads == list(playback.payloads)

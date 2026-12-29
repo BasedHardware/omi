@@ -18468,4 +18468,7 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi không thể tải lên tệp ở định dạng này. Hãy liên hệ bộ phận hỗ trợ để được trợ giúp.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

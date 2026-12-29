@@ -18507,4 +18507,7 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi не вдалося надіслати файл у цьому форматі. Зверніться по допомогу до служби підтримки.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }
