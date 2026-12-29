@@ -102,6 +102,18 @@ def main():
         # Compile the production I2C/HCI reads against controlled driver responses.
         imu = (app / "src/imu.c").read_text()
         transport = (app / "src/lib/core/transport.c").read_text()
+        core = app / "src/lib/core"
+        for name, start, end in (
+            ("pack", "static uint8_t storage_temp_data", "\n#endif\n\n/* One borrowed"),
+            ("send", "static bool send_storage_frame", "#define STORAGE_PACK_IDLE"),
+            ("frame", "static void push_storage_frame(", "void pusher(void)"),
+        ):
+            begin = transport.index(start)
+            block = transport[begin : transport.index(end, begin)]
+            (output / f"rf_{name}.inc").write_text(block)
+        run("weak-rf-compile", flags + ["-Werror", "-iquote", str(core), "-iquote", str(output),
+            str(fixtures / "weak_rf.c"), str(core / "custody.c"), "-o", "weak-rf"])
+        run("weak-rf", [str(output / "weak-rf")])
         (output / "temperature_reads.inc").write_text(
             imu[imu.index("#define LSM6DS_REG_STATUS") : imu.index("static void lsm6dsl_force_minimal_run_mode")]
             + transport[transport.index("static int8_t read_soc_temperature") : transport.index("static K_SEM_DEFINE(temperature_stop")]
