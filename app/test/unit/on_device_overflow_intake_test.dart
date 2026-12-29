@@ -21,9 +21,9 @@ import '../support/custody_test_helpers.dart';
 import '../support/on_device_fakes.dart';
 
 class _Listings implements IoCounter {
-  int count = 0;
+  final paths = <String>[];
   @override
-  void listing(String path) => count++;
+  void listing(String path) => paths.add(path);
   @override
   void syncCall(String path) {}
 }
@@ -480,11 +480,12 @@ void main() {
           await runner.run();
           if (tick % 10 == 0) await list.refresh();
         }
-        expect(listings.count, 0);
+        expect(listings.paths, isEmpty);
         expect(ledger.nativeIntake.walksForTesting, walks);
         // Explicit OS work still discovers files, and resume refreshes the UI.
         await runner.run(forceOverflowScan: true);
-        expect(listings.count, 1);
+        // Explicit intake collects the owner's native inbox before scanning Documents.
+        expect(listings.paths, [SharedPreferencesUtil().getString('batchAudioDir'), dir.path]);
         state.onLifecycle(AppLifecycleState.resumed);
         await list.refresh();
         expect(ledger.nativeIntake.walksForTesting, walks + 1);
