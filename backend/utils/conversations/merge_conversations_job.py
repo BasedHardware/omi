@@ -12,6 +12,7 @@ from database import conversation_merge_jobs as store, conversation_merge_policy
 from database import raw_live_routes
 from database.listen_audio_writers import REVISIONS
 from models.finalization_owner import python_owns_finalization
+from utils.conversations import merge_steps
 from utils.executors import db_executor, lifecycle_executor, run_blocking, start_background_task
 from utils.observability.fallback import record_fallback
 from config.audio_outbox import HOLD_SECONDS
@@ -85,7 +86,7 @@ def _wait_for_audio(job: dict) -> str:
             job['job_id'], waiting['dispatch_generation'], schedule_at=int(waiting['run_at'].timestamp())
         )
     except Exception as error:
-        logger.warning('event=conversation_merge outcome=recovery_pending exception_type=%s', type(error).__name__)
+        merge_steps.report(error, 'recovery_pending')
         _report_wait(waiting, 'not_queued')
         return 'recovery_pending'
     return 'waiting_for_audio'
