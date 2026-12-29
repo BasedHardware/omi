@@ -216,8 +216,8 @@ class EdgeRouter:
         return str(response.status_code)
 
     async def _websocket(self, scope: Scope, receive: Receive, send: Send, base: str) -> str:
-        import websockets
         from websockets.exceptions import ConnectionClosed, InvalidStatusCode
+        from websockets.legacy.client import connect
 
         first = await receive()
         if first["type"] != "websocket.connect":
@@ -225,7 +225,7 @@ class EdgeRouter:
         query = scope.get("query_string", b"").decode("latin-1")
         url = "ws" + base[len("http") :] + scope["path"] + (f"?{query}" if query else "")
         try:
-            upstream = await websockets.connect(
+            upstream = await connect(
                 url,
                 extra_headers=_forwarded_headers(scope, _HOP_BY_HOP | _WEBSOCKET_HANDSHAKE),
                 subprotocols=scope.get("subprotocols") or None,

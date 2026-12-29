@@ -129,7 +129,7 @@ async def prerecorded_check(client: Any, wav: bytes, timeout: float) -> dict[str
     return await asyncio.to_thread(transcribe)
 
 
-# Pinned websockets 12 ConnectionClosedOK: 1000, 1001, or an empty frame (1005).
+# websockets ConnectionClosedOK: 1000, 1001, or an empty frame (1005).
 CLEAN_CLOSE_CODES = {1000, 1001, 1005}
 
 
@@ -210,7 +210,7 @@ async def stream_check(streaming: Any, base: str, pcm: bytes, idle_seconds: floa
     socket = streaming.ParakeetWebSocketSocket(receive, url, SAMPLE_RATE)
     try:
         # Existing start() validates ready, after websockets validates status 101.
-        # The pinned websockets 12 client exposes response_headers, not status.
+        # The websockets legacy client exposes response_headers, not status.
         await socket.start()
         ws = socket._ws
         original_send = ws.send

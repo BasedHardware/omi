@@ -8,7 +8,7 @@ import struct
 import subprocess
 from urllib.request import urlopen
 
-import websockets
+from websockets.legacy.client import connect
 
 
 def kib(pid, field):
@@ -47,7 +47,7 @@ async def measure(binary, mib, count, limit_mib):
 
             async def peer(index):
                 url = f'ws://{addr}/v1/trigger/listen?uid=peer{index}&sample_rate=16000'
-                async with websockets.connect(url, compression=None, ping_interval=None) as ws:
+                async with connect(url, compression=None, ping_interval=None) as ws:
                     await ws.send(fragments(ws))
                     await (await ws.ping())
 

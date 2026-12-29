@@ -232,7 +232,7 @@ def test_suppression_never_fabricates_provider_timeline_spans(kind):
 @pytest.mark.parametrize('provider', ['deepgram', 'soniox', 'modulate', 'parakeet'])
 async def test_real_provider_constructor_wiring_refuses_before_sdk_or_wire(provider, monkeypatch):
     from utils.stt import streaming
-    import websockets
+    import websockets.legacy.client as websockets
 
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
     sdk = Mock(side_effect=AssertionError('denied constructor reached SDK'))

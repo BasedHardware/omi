@@ -1639,12 +1639,12 @@ sdist = { url = "https://files.pythonhosted.org/packages/89/34/e2de2d97f3288512b
 
 [[packages]]
 name = "websockets"
-version = "12.0"
-sdist = { url = "https://files.pythonhosted.org/packages/2e/62/7a7874b7285413c954a4cca3c11fd851f11b2fe5b4ae2d9bee4f6d9bdb10/websockets-12.0.tar.gz", upload-time = 2023-10-21T14:21:11Z, size = 104994, hashes = { sha256 = "81df9cbcbb6c260de1e007e58c011bfebe2dafc8435107b0537f393dd38c8b1b" } }
+version = "17.4"
+sdist = { url = "https://files.pythonhosted.org/packages/75/79/590c5f0cc7d1661195aeefccb0e342b79f4c77d368d526d028821a390332/websockets-17.4.tar.gz", upload-time = 2026-10-30T15:10:35Z, size = 191391, hashes = { sha256 = "09d3939b70df0c8ad2da145ebd50978bccaee1d565e838b0e7921a34d38571eb" } }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/02/73/9c1e168a2e7fdf26841dc98f5f5502e91dea47428da7690a08101f616169/websockets-12.0-cp311-cp311-macosx_10_9_universal2.whl", upload-time = 2023-10-21T14:19:46Z, size = 124047, hashes = { sha256 = "5d873c7de42dea355d73f170be0f23788cf3fa9f7bed718fd2830eefedce01b4" } },
-    { url = "https://files.pythonhosted.org/packages/95/aa/75fa3b893142d6d98a48cb461169bd268141f2da8bfca97392d6462a02eb/websockets-12.0-cp311-cp311-macosx_11_0_arm64.whl", upload-time = 2023-10-21T14:19:49Z, size = 121325, hashes = { sha256 = "ed2fcf7a07334c77fc8a230755c2209223a7cc44fc27597729b8ef5425aa61a3" } },
-    { url = "https://files.pythonhosted.org/packages/79/4d/9cc401e7b07e80532ebc8c8e993f42541534da9e9249c59ee0139dcb0352/websockets-12.0-py3-none-any.whl", upload-time = 2023-10-21T14:21:10Z, size = 118370, hashes = { sha256 = "dc284bbc8d7c78a6c69e0c7325ab46ee5e40bb4d50e494d8131a07ef47500e9e" } },
+    { url = "https://files.pythonhosted.org/packages/e7/d8/2d4ec550208432538d152a41f0c36dc6728cfae0050c6b1442605456d3bd/websockets-17.4-cp311-cp311-macosx_10_9_universal2.whl", upload-time = 2026-10-30T15:06:39Z, size = 218746, hashes = { sha256 = "06ea46717553cdd10f2682126cf7a66e91c8ed17b6969f4a95e94b4e01d06188" } },
+    { url = "https://files.pythonhosted.org/packages/3c/e9/3d4fb98e5d8aecc7bdbc59c4edf6380fdeddf935445e7f4a205466682991/websockets-17.4-cp311-cp311-macosx_11_0_arm64.whl", upload-time = 2026-10-30T15:06:42Z, size = 216709, hashes = { sha256 = "b8451f31ae24620cc9372acd2728d87922f2bb0cae3fa57aed68b152844cdf08" } },
+    { url = "https://files.pythonhosted.org/packages/eb/27/9db924cb0dbf22eade78d98fbae77790f9bf6bc729e6ab29aef9d68e4156/websockets-17.4-py3-none-any.whl", upload-time = 2026-10-30T15:10:34Z, size = 212900, hashes = { sha256 = "c6bd2c9781915592b209160d0f017d4c7c82ad53075e6b0c24d2a89299e7f9e9" } },
 ]
 
 [[packages]]

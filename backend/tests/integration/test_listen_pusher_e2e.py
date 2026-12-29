@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 import pytest
-import websockets
+import websockets.legacy.client
 
 # ─── Configuration ────────────────────────────────────────────────────────────
 
@@ -132,7 +132,7 @@ def ensure_private_cloud_sync(uid, enabled=True):
 async def connect_listen(extra_params="", timeout=30):
     """Connect to /v4/listen and wait for 'ready' status."""
     url = f"{LISTEN_URL}?uid={DEV_UID}&language=en&sample_rate=16000&codec=pcm8{extra_params}"
-    ws = await websockets.connect(url, extra_headers=DEV_AUTH_HEADER, max_size=10 * 1024 * 1024)
+    ws = await websockets.legacy.client.connect(url, extra_headers=DEV_AUTH_HEADER, max_size=10 * 1024 * 1024)
     start = time.time()
     while time.time() - start < timeout:
         try:

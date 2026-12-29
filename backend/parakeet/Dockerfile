@@ -54,7 +54,8 @@ RUN mkdir -p /usr/local/lib/python3.12/dist-packages/torch_audiomentations/core 
 # upgrading torch/torchvision/torchaudio in the NGC stack.
 RUN pip install --no-cache-dir \
     "fastapi>=0.115.0" \
-    "uvicorn[standard]>=0.30.0" \
+    "uvicorn[standard]==0.58.0" \
+    "websockets==17.4" \
     "python-multipart>=0.0.6" \
     "httpx>=0.28.0" \
     "langdetect>=1.0.9" \
@@ -77,6 +78,7 @@ COPY backend/parakeet/ .
 # /app/utils or the process loads NeMo's package and never sees logging_config.
 COPY backend/utils/logging_config.py ./omi_logging_config.py
 COPY backend/utils/speakers/policy.py ./omi_speaker_policy.py
+COPY backend/utils/websocket_write_lock.py ./omi_websocket_write_lock.py
 COPY backend/tests/container/ tests/container/
 
 ENV NVIDIA_VISIBLE_DEVICES=all
@@ -89,4 +91,5 @@ EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=5s --start-period=180s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')" || exit 1
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--loop", "uvloop"]
+# Keep the WebSocket server the backend tests cover. A later Uvicorn may map this name to another one.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--loop", "uvloop", "--ws", "websockets"]

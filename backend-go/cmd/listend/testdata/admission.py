@@ -38,7 +38,8 @@ os.environ.update(
 )
 
 import uvicorn
-import websockets
+from websockets.exceptions import ConnectionClosed, InvalidStatusCode
+from websockets.legacy.client import connect
 from fastapi import FastAPI
 from parity.port_goldens.snapshot import Emulator, changed_documents, compact, loopback_emulator_host
 from routers import transcribe
@@ -95,16 +96,16 @@ async def observe(origin, path, user, first):
             headers['Authorization'] = 'bad' if user == 'malformed' else 'Bearer ' + token
     frames = []
     try:
-        async with websockets.connect(origin + path, extra_headers=headers, close_timeout=1) as ws:
+        async with connect(origin + path, extra_headers=headers, close_timeout=1) as ws:
             if first is not None:
                 await ws.send(first)
             try:
                 while True:
                     frames.append(json.loads(await asyncio.wait_for(ws.recv(), 6)))
-            except websockets.ConnectionClosed as exc:
+            except ConnectionClosed as exc:
                 assert exc.code != 1006, (path, exc)
                 return [frames, exc.code, exc.reason]
-    except websockets.InvalidStatusCode as exc:
+    except InvalidStatusCode as exc:
         return [exc.status_code]
 
 
@@ -142,7 +143,7 @@ async def replay_claims(origin, edge):
     subject = base64.urlsafe_b64encode(b'{"sub":"uid-test-frames"}').decode().rstrip('=')
     token = os.environ['ADMIN_KEY'] + 'fixture.' + subject + '.test'
     with patch.object(transcribe, 'run_listen_session', receive), patch.object(receiver, 'parse_live_frame', observe_claim):
-        async with websockets.connect(
+        async with connect(
             origin + mobile + '?codec=pcm16&sample_rate=16000&source=phone',
             extra_headers={'Authorization': 'Bearer ' + token},
         ) as ws:

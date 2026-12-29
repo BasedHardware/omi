@@ -1,7 +1,7 @@
 import os
 import asyncio
 import time
-import websockets
+import websockets.legacy.client as websockets
 import logging
 from enum import Enum
 from typing import Any, Callable, List, Optional

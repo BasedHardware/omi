@@ -808,7 +808,7 @@ async def _connect(stack: Stack, uid: str, session_id: str | None) -> tuple[Any,
     params = urlencode(parameters)
     websocket = await websockets.connect(
         f'ws://127.0.0.1:{stack.backend_port}/v4/listen?{params}',
-        extra_headers={
+        additional_headers={
             'Authorization': f'Bearer {ADMIN_KEY}{uid}',
             'X-App-Platform': 'desktop',
         },

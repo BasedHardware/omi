@@ -35,6 +35,7 @@ RUN python -m venv /opt/venv && \
     pip install --no-cache-dir \
     fastapi==0.121.0 \
     uvicorn[standard]==0.34.0 \
+    websockets==17.4 \
     python-multipart==0.0.18 \
     httpx==0.28.1 \
     numpy==2.4.0 \
@@ -47,6 +48,7 @@ COPY backend/parakeet/stream_handler.py .
 # Same overwrite as the NeMo Dockerfile: this base has no utils package, and the
 # checkout shim imports utils, which is not copied into the image.
 COPY backend/utils/logging_config.py ./omi_logging_config.py
+COPY backend/utils/websocket_write_lock.py ./omi_websocket_write_lock.py
 
 ENV PARAKEET_INFERENCE_MODE=nim
 ENV NIM_INFERENCE_URL=http://localhost:9000

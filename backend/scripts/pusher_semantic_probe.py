@@ -27,7 +27,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
-import websockets
+# Two deploy workflows install websockets 12.0 for this script; the legacy client is the same API in 12.0 and 17.4.
+import websockets.legacy.client as websockets
+from websockets.exceptions import ConnectionClosed
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_PATH = ROOT / "backend/testing/release_fixtures/transcription-release-probe.wav"
@@ -884,7 +886,7 @@ def _early_listen_failure(task: asyncio.Task[tuple[bool, str]], progress: _Liste
     """Classify a socket that died before the durable conversation finalized."""
     try:
         task.result()
-    except websockets.exceptions.ConnectionClosed as error:
+    except ConnectionClosed as error:
         # The listen service uses 1011 when every STT leg has failed. Keep the
         # provider's free-form close reason out of the bounded probe receipt.
         if error.code == 1011:

@@ -55,4 +55,4 @@ typesense==0.21.0
 aiofiles==24.1.0
 deepgram-sdk==4.8.1
 langdetect==1.0.9
-websockets==12.0
+websockets==17.4

@@ -27,6 +27,7 @@ from batch_engine import BatchEngine, QueueFullError, QueueTimeoutError
 # The image build overwrites omi_logging_config.py with backend/utils/logging_config.py.
 # Importing utils.logging_config in the NeMo process hits NeMo's utils package.
 from omi_logging_config import configure_split_stream_logging, quiet_repetitive_nemo_logs
+from omi_websocket_write_lock import serialize_websocket_drains
 from transcribe import (
     detect_language_from_text,
     transcribe_file,
@@ -48,6 +49,7 @@ logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
 # nemo_logger does not propagate. Drop only the per-batch timestamps INFO and
 # the two repetitive Lhotse dataloader warnings; other NeMo errors still emit.
 quiet_repetitive_nemo_logs()
+serialize_websocket_drains()
 logger = logging.getLogger(__name__)
 
 _ASR_BUCKETS = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0)

@@ -23,9 +23,10 @@ from enum import Enum
 from typing import Any, Awaitable, Callable, Dict, Final, List, Optional, Tuple, cast
 
 import numpy as np
-import websockets
+import websockets.legacy.client as websockets
 from deepgram import DeepgramClient, DeepgramClientOptions, LiveTranscriptionEvents
 from deepgram.clients.live.v1 import LiveOptions
+from websockets.exceptions import ConnectionClosed, WebSocketException
 
 from config.stt_provider_policy import (
     DEEPGRAM_PROVIDERS,
@@ -1490,7 +1491,7 @@ def connect_to_deepgram(
             logger.error('Deepgram connection start() returned False — connection not established')
             return None
         return dg_connection
-    except websockets.exceptions.WebSocketException as e:
+    except WebSocketException as e:
         status = deepgram_rejection_status(e)
         if status is not None:
             # The endpoint answered the upgrade with a deterministic
@@ -1582,7 +1583,7 @@ def _modulate_rejection_status(error: BaseException) -> Optional[int]:
     return status if isinstance(status, int) else None
 
 
-# websockets 12.0's legacy client stops reading after the status line and
+# The websockets legacy client stops reading after the status line and
 # headers, so on a refused upgrade the only text still attached to the
 # exception is header values; the reason phrase and body survive only on the
 # new asyncio client's InvalidStatus.response. Bound whatever is there.
@@ -1968,7 +1969,7 @@ class SafeModulateSocket(STTSocket):
             self._mark_dead('live audio delivery expired', typed_reason=LOCAL_DELIVERY_EXPIRED)
         except RecoveryWriteStalled:
             self._mark_dead('recovery write stalled', typed_reason=LOCAL_DELIVERY_REPLAY_SEND_STALLED)
-        except websockets.exceptions.ConnectionClosed as e:
+        except ConnectionClosed as e:
             self._mark_dead(f'ws send closed: {e}', cause=connection_loss_cause(e))
             self.stream_end.record(self._ws, error=e)
         except Exception as e:
@@ -2042,7 +2043,7 @@ class SafeModulateSocket(STTSocket):
             if not self._closed and not self._done_event.is_set():
                 self._mark_dead('modulate ws closed cleanly without terminal frame', cause='clean_eof')
                 self.stream_end.record(self._ws, closer=VENDOR, reason='clean_eof')
-        except websockets.exceptions.ConnectionClosed as e:
+        except ConnectionClosed as e:
             self._mark_dead(f'ws recv closed: {e}', cause=connection_loss_cause(e))
             self.stream_end.record(self._ws, error=e)
         except Exception as e:

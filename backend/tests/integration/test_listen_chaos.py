@@ -26,7 +26,7 @@ import time
 import wave
 
 import pytest
-import websockets
+import websockets.legacy.client
 from websockets.exceptions import ConnectionClosed
 
 # Backend services
@@ -85,7 +85,7 @@ async def connect_listen(sample_rate=16000, codec='pcm8', timeout=120, extra_par
     url = (
         f"{LISTEN_URL}?language=en&sample_rate={sample_rate}&codec={codec}&conversation_timeout={timeout}{extra_params}"
     )
-    ws = await websockets.connect(url, extra_headers=DEV_AUTH_HEADER, close_timeout=10)
+    ws = await websockets.legacy.client.connect(url, extra_headers=DEV_AUTH_HEADER, close_timeout=10)
     return ws
 
 
@@ -965,7 +965,7 @@ class TestPusherStress:
     @pytest.mark.asyncio
     async def test_rapid_heartbeat_flood(self):
         """Send 100 heartbeats as fast as possible — Pusher should handle gracefully."""
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{PUSHER_URL}?uid=123&sample_rate=8000",
             close_timeout=5,
         )
@@ -992,7 +992,7 @@ class TestPusherStress:
     @pytest.mark.asyncio
     async def test_large_transcript_message(self):
         """Send a large transcript message with many segments — Pusher should handle it."""
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{PUSHER_URL}?uid=123&sample_rate=8000",
             close_timeout=5,
         )
@@ -1030,7 +1030,7 @@ class TestPusherStress:
     @pytest.mark.asyncio
     async def test_interleaved_header_types(self):
         """Send all valid header types in rapid succession."""
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{PUSHER_URL}?uid=123&sample_rate=8000",
             close_timeout=5,
         )

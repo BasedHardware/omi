@@ -241,13 +241,13 @@ async def run(
     With ``hold``, the stream then stays open sending ``silence`` frames, as a phone does through a pause,
     until ``hold(segment ids heard)`` returns True or ``hold_s`` passes.
     """
-    import websockets
+    from websockets.legacy.client import connect
 
     segments: dict[str, dict[str, Any]] = {}
     changed = {"at": 0.0}
     ready = asyncio.Event()
     headers = {"Authorization": f"Bearer {config.LOCAL_ADMIN_KEY}{uid}"}
-    async with websockets.connect(url, extra_headers=headers, max_size=None, open_timeout=30) as ws:
+    async with connect(url, extra_headers=headers, max_size=None, open_timeout=30) as ws:
 
         async def receive() -> None:
             async for raw in ws:

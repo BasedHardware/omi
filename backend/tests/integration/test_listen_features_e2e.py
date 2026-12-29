@@ -28,7 +28,7 @@ import uuid
 import wave
 
 import pytest
-import websockets
+import websockets.legacy.client
 from websockets.exceptions import ConnectionClosed
 
 # ---------------------------------------------------------------------------
@@ -126,7 +126,7 @@ async def connect_listen(
         url += f"&source={source}"
     if extra_params:
         url += extra_params
-    ws = await websockets.connect(url, extra_headers=DEV_AUTH_HEADER, close_timeout=10)
+    ws = await websockets.legacy.client.connect(url, extra_headers=DEV_AUTH_HEADER, close_timeout=10)
     return ws
 
 

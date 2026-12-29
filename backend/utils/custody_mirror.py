@@ -10,7 +10,7 @@ import secrets
 import struct
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
-import websockets
+import websockets.legacy.client as websockets
 
 from utils.executors import start_background_task
 

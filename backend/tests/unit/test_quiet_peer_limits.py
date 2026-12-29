@@ -15,7 +15,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-import websockets
+import websockets.legacy.client as websockets
+from websockets.exceptions import ConnectionClosedError
 from google.api_core import exceptions, gapic_v1, retry as retries
 from starlette.websockets import WebSocketState
 
@@ -160,7 +161,7 @@ class SlowPeer:
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(self._gone.wait(), self.seconds)
         if self.aborted:
-            raise websockets.exceptions.ConnectionClosedError(None, None)
+            raise ConnectionClosedError(None, None)
 
     async def send(self, data):
         await self._take()

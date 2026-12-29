@@ -18,7 +18,7 @@ from http import HTTPStatus
 from typing import Any, Callable, Optional
 from urllib.parse import parse_qs, urlsplit
 
-import websockets
+import websockets.legacy.server as websockets
 
 # The production pusher module currently exposes no named wire constants.  Keep
 # the unavoidable protocol literals at this single peer boundary rather than

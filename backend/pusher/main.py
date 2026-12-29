@@ -35,6 +35,9 @@ from utils.ws_drain import PUSHER_DRAIN
 from utils.env_loader import firebase_admin_options
 from utils.observability.pusher_http import PusherHTTPMetricsMiddleware
 from utils.stt.streaming import validate_streaming_stt_env
+from utils.websocket_write_lock import serialize_websocket_drains
+
+serialize_websocket_drains()
 
 firebase_admin_sdk: Any = firebase_admin
 try:

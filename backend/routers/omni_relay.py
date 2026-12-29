@@ -6,7 +6,7 @@ from typing import cast
 from urllib.parse import quote
 from uuid import uuid4
 
-import websockets
+import websockets.legacy.client as websockets
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, WebSocketException
 
 from utils.byok import BYOK_HEADERS, get_byok_key, get_byok_keys
@@ -40,6 +40,13 @@ from utils.subscription import get_chat_quota_snapshot
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def _connect_upstream(target, headers):
+    # Match Uvicorn's 16 MiB inbound message ceiling in the provider direction.
+    return websockets.connect(
+        target, extra_headers=headers or None, max_size=16 * 1024 * 1024, ping_interval=20, ping_timeout=20
+    )
 
 
 # Realtime "omni" relay.
@@ -441,9 +448,7 @@ async def _relay_session(
         close_reason: str | None = None
         await websocket.accept()
         try:
-            async with websockets.connect(
-                url, extra_headers=headers or None, max_size=None, ping_interval=20, ping_timeout=20
-            ) as upstream:
+            async with _connect_upstream(url, headers) as upstream:
 
                 async def client_to_upstream():
                     nonlocal model

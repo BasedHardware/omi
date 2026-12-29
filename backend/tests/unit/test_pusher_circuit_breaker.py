@@ -12,13 +12,9 @@ Verifies:
 
 import asyncio
 import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
-from tests.unit.pusher_websockets_stub import install_websockets_stub
-
-install_websockets_stub()
 
 from utils.pusher import (
     PusherCircuitBreaker,
@@ -355,7 +351,7 @@ async def test_stale_inflight_success_does_not_close_open_breaker():
 async def test_connect_builds_encoded_websocket_url():
     socket = MagicMock()
     with patch('utils.pusher.PusherAPI', 'https://pusher.example/base?existing=1'), patch(
-        'utils.pusher.websockets.connect', return_value=socket
+        'utils.pusher.websockets.connect', new=AsyncMock(return_value=socket)
     ) as connect:
         assert await _connect_to_trigger_pusher('user&admin=true', 16000, 'desktop_macos') is socket
 
@@ -374,7 +370,7 @@ async def test_connect_encodes_a_hostile_client_kind_rather_than_trusting_it():
     """
     socket = MagicMock()
     with patch('utils.pusher.PusherAPI', 'https://pusher.example/base'), patch(
-        'utils.pusher.websockets.connect', return_value=socket
+        'utils.pusher.websockets.connect', new=AsyncMock(return_value=socket)
     ) as connect:
         assert await _connect_to_trigger_pusher('user', 16000, 'evil&admin=true') is socket
 
@@ -384,7 +380,7 @@ async def test_connect_encodes_a_hostile_client_kind_rather_than_trusting_it():
 @pytest.mark.asyncio
 @pytest.mark.parametrize('url', [None, 'pusher.example', 'ftp://pusher.example'])
 async def test_connect_rejects_invalid_pusher_url(url):
-    with patch('utils.pusher.PusherAPI', url), patch('utils.pusher.websockets.connect') as connect:
+    with patch('utils.pusher.PusherAPI', url), patch('utils.pusher.websockets.connect', new=AsyncMock()) as connect:
         with pytest.raises(ValueError):
             await _connect_to_trigger_pusher('user', 8000)
 
