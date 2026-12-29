@@ -2301,9 +2301,8 @@ def persist_processing_result_with_lifecycle(
 
         if not getattr(existing_snapshot, 'exists', False):
             # A processor is never an authority to recreate a conversation.
-            # Deleting one is a decision its owner made, and a merge write to a
-            # missing document would create it, so a late processor could bring
-            # back what they removed and emit derived side effects from it.
+            # A late merge write could restore a deleted document and emit
+            # derived side effects from it.
             return declined('missing')
 
         existing = existing_snapshot.to_dict() or {}
@@ -2684,8 +2683,9 @@ def persist_processing_result_with_lifecycle(
     if persisted or stale_sync_revision:
         _sync_conversation_search_index(uid, conversation_data['id'])
     else:
-        # The owner is gone, so remove the search entry too.
-        delete_for("missing", _delete_conversation_search_index, uid, conversation_data['id'])
+        decline = outcome.reason if isinstance(outcome, conversations_v3_fence.PersistenceDecline) else None
+        reason = decline if decline in ("missing", "deleted") else "unknown"
+        delete_for(reason, _delete_conversation_search_index, uid, conversation_data['id'])
     if persisted and first_completed and on_first_completion is not None:
         try:
             on_first_completion()
