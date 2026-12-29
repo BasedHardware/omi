@@ -14,6 +14,7 @@ from threading import Lock
 KILL_SWITCHES = {
     'AUDIO_LINK_CLEANUP_ENABLED': True,
     'SYNC_ARCHIVE_FOLLOWUP_ENABLED': True,
+    'SYNC_LEGACY_CONFLICT_WAIT_ENABLED': True,
     'CLOUD_ADMISSION_GATE_ENABLED': False,
     'GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED': False,
     'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED': True,
@@ -27,6 +28,7 @@ KILL_SWITCHES = {
     'BATCH_FREE_MONTHLY_GRANT_ENABLED': True,
     # SCA-7612: off makes the held-audio review a dry run; a paid save then releases as workerd's own plan read allows.
     'BATCH_GO_COVER_RELEASE_ENABLED': True,
+    'GO_SESSION_AUDIO_QUIET_LISTING_ENABLED': True,
     # SCA-7612: debit Go's ordinary sync speech to the usage ledger so every reader sees it.
     'BATCH_GO_USAGE_PUBLISH_ENABLED': True,
     'BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED': True,
@@ -263,6 +265,7 @@ def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool 
         if value in {'false', '0', 'no'}:
             logger.warning("only 'off' disables %s; value '%s' keeps it ON", name, value)
     elif name in {
+        'SYNC_LEGACY_CONFLICT_WAIT_ENABLED',
         'CONVERSATION_TERMINAL_FAMILY_MODE',
         'BATCH_PIPELINE_FRESH_GUARD_ENABLED',
         'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED',

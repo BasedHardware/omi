@@ -26149,6 +26149,18 @@
             "title": "Conversation Ids",
             "type": "array"
           },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Durable job ID for polling. Absent on older servers.",
+            "title": "Job Id"
+          },
           "merged_conversation_id": {
             "anyOf": [
               {
@@ -26190,6 +26202,100 @@
           "conversation_ids"
         ],
         "title": "MergeConversationsResponse",
+        "type": "object"
+      },
+      "MergeJobStatusResponse": {
+        "properties": {
+          "failure_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Code"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "merged_conversation_id": {
+            "title": "Merged Conversation Id",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "success",
+              "rolled_back",
+              "held",
+              "failed",
+              "unknown"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "settled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settled At"
+          },
+          "source_conversation_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Conversation Ids",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "rolled_back",
+              "held",
+              "dead_letter"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "terminal": {
+            "title": "Terminal",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "job_id",
+          "state",
+          "terminal",
+          "outcome",
+          "failure_code",
+          "source_conversation_ids",
+          "merged_conversation_id",
+          "updated_at",
+          "settled_at"
+        ],
+        "title": "MergeJobStatusResponse",
         "type": "object"
       },
       "Message": {
@@ -27919,6 +28025,131 @@
           "type"
         ],
         "title": "PageContext",
+        "type": "object"
+      },
+      "PaidRenewalOfferRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "quote_id": {
+            "title": "Quote Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quote_id"
+        ],
+        "title": "PaidRenewalOfferRequest",
+        "type": "object"
+      },
+      "PaidRenewalOfferResponse": {
+        "description": "All amounts are USD cents and both dates are Unix seconds. Only treatment gets a redeemable quote.",
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "arm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arm"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "due": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due"
+          },
+          "experiment": {
+            "default": "cancel-paid-renewal",
+            "title": "Experiment",
+            "type": "string"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan"
+          },
+          "quote_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Id"
+          },
+          "regular": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regular"
+          },
+          "renews": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renews"
+          },
+          "today": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Today"
+          }
+        },
+        "title": "PaidRenewalOfferResponse",
         "type": "object"
       },
       "Participant": {
@@ -39276,6 +39507,17 @@
       },
       "SyncJobStatusResponse": {
         "properties": {
+          "audio_disposition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Disposition"
+          },
           "error": {
             "anyOf": [
               {
@@ -39389,6 +39631,17 @@
       },
       "SyncLocalFilesResultResponse": {
         "properties": {
+          "audio_disposition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Disposition"
+          },
           "errors": {
             "items": {
               "type": "string"
@@ -39432,6 +39685,17 @@
             },
             "title": "New Memories",
             "type": "array"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
           },
           "speech_detected_no_text": {
             "anyOf": [
@@ -44178,6 +44442,7 @@
         "type": "object"
       },
       "VoiceInboxConfigResponse": {
+        "description": "``ready`` only when real prompts reach this key. ``next_step`` says what is missing while they do not.",
         "properties": {
           "active_lead_agent_name": {
             "anyOf": [
@@ -44201,6 +44466,17 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
           },
           "ready": {
             "title": "Ready",
@@ -44390,7 +44666,7 @@
         "type": "object"
       },
       "VoiceInboxStatusResponse": {
-        "description": "What the calling key's agent needs to see why prompts do or do not arrive. Never the webhook secret.",
+        "description": "What the calling key's agent needs to see why prompts do or do not arrive. Never the webhook secret.\n\n``ready`` needs a working delivery setup and the Lead Agent role; ``listening`` is about delivery alone.",
         "properties": {
           "active_lead_agent_name": {
             "anyOf": [
@@ -44449,6 +44725,17 @@
             ],
             "title": "Mode"
           },
+          "next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
+          },
           "pending_count": {
             "title": "Pending Count",
             "type": "integer"
@@ -44479,7 +44766,19 @@
         "type": "object"
       },
       "VoiceInboxTestResponse": {
+        "description": "``ok`` is about this one test. Real prompts arrive only while ``is_lead_agent`` is true.",
         "properties": {
+          "active_lead_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Lead Agent Name"
+          },
           "error": {
             "anyOf": [
               {
@@ -44491,6 +44790,10 @@
             ],
             "title": "Error"
           },
+          "is_lead_agent": {
+            "title": "Is Lead Agent",
+            "type": "boolean"
+          },
           "mode": {
             "enum": [
               "webhook",
@@ -44498,6 +44801,17 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
           },
           "ok": {
             "title": "Ok",
@@ -44528,7 +44842,8 @@
         },
         "required": [
           "ok",
-          "mode"
+          "mode",
+          "is_lead_agent"
         ],
         "title": "VoiceInboxTestResponse",
         "type": "object"
@@ -56407,6 +56722,96 @@
           }
         ],
         "summary": "Merge Conversations",
+        "tags": [
+          "conversations"
+        ]
+      }
+    },
+    "/v1/conversations/merge/{job_id}": {
+      "get": {
+        "description": "Poll a manual merge independently of the visibility of its sources or target.",
+        "operationId": "get_merge_job_status_v1_conversations_merge__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeJobStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Merge Job Status",
         "tags": [
           "conversations"
         ]
@@ -76013,6 +76418,164 @@
         "summary": "Get Overage Info Endpoint"
       }
     },
+    "/v1/payments/paid-renewal-offer": {
+      "get": {
+        "description": "Check eligibility for both arms against the same Stripe preview before counting an exposure.",
+        "operationId": "get_paid_renewal_offer_v1_payments_paid_renewal_offer_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaidRenewalOfferResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Paid Renewal Offer"
+      },
+      "post": {
+        "description": "Only the quote reference travels back. Stripe and the authenticated subscription determine the terms.",
+        "operationId": "accept_paid_renewal_offer_v1_payments_paid_renewal_offer_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaidRenewalOfferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaidRenewalOfferResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Accept Paid Renewal Offer"
+      }
+    },
     "/v1/payments/payment-issue/monthly-switch": {
       "post": {
         "description": "Move a declined yearly renewal to the same plan's monthly price (utils/monthly_switch.py).\n\nCharges the monthly price now, then voids the unpaid yearly invoice. 402: declined, nothing\nchanged. 409: not offered for this subscription, or a switch is already running. 503: billing\nunreachable; a repeat replays the finished switch or refuses, it never charges twice.",
@@ -86131,13 +86694,13 @@
         "operationId": "export_all_user_data_v1_users_export_get",
         "parameters": [
           {
-            "description": "Stream the export lazily instead of spooling it server-side before headers. When true, clients MUST verify the body ends with the \"export_complete\": true completion suffix; a truncated body is a failed export even after HTTP 200.",
+            "description": "Stream the export lazily instead of spooling it server-side before headers. When true, clients MUST verify the body ends with the \"export_complete\": true completion suffix; a truncated body is a failed export even after HTTP 200. If conversation visibility cannot be verified, retry the entire export. Streaming returns export_complete=false with a retryable error, and eager export returns HTTP 503.",
             "in": "query",
             "name": "stream",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Stream the export lazily instead of spooling it server-side before headers. When true, clients MUST verify the body ends with the \"export_complete\": true completion suffix; a truncated body is a failed export even after HTTP 200.",
+              "description": "Stream the export lazily instead of spooling it server-side before headers. When true, clients MUST verify the body ends with the \"export_complete\": true completion suffix; a truncated body is a failed export even after HTTP 200. If conversation visibility cannot be verified, retry the entire export. Streaming returns export_complete=false with a retryable error, and eager export returns HTTP 503.",
               "title": "Stream",
               "type": "boolean"
             }
@@ -95330,6 +95893,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "conversation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Conversation Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -95476,6 +96055,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "conversation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Conversation Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -95600,6 +96195,22 @@
                 }
               ],
               "title": "Chat Session Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "conversation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Conversation Id"
             }
           },
           {

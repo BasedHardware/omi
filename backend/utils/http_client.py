@@ -213,13 +213,20 @@ async def pinned_request(
 
 @contextlib.asynccontextmanager
 async def pinned_stream(
-    client: httpx.AsyncClient, url: str, headers: dict[str, str], targets: list[tuple[str, dict]] | None = None
+    client: httpx.AsyncClient,
+    url: str,
+    headers: dict[str, str],
+    targets: list[tuple[str, dict]] | None = None,
+    *,
+    before_attempt: Callable[[Exception | None], Awaitable[None]] | None = None,
 ):
     """Open a GET stream to a user-supplied URL through the public-address guard,
     trying each checked address in order (see `pinned_request`). `targets` are the
     checked addresses when the caller looked them up itself."""
     last_error: Exception | None = None
     for pinned_url, pin in targets or await safe_request_targets_async(url):
+        if before_attempt is not None:
+            await before_attempt(last_error)
         cm = client.stream(
             'GET',
             pinned_url,

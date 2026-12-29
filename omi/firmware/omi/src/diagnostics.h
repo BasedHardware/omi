@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#define OMI_DIAGNOSTICS_SIZE 44U
+#define OMI_DIAGNOSTICS_SIZE 45U
 
 struct omi_diagnostics_snapshot {
     uint32_t reset_cause;
@@ -23,6 +23,7 @@ struct omi_diagnostics_snapshot {
     int16_t imu_temp_max_c_x10;
     int8_t soc_temp_c;
     int8_t soc_temp_max_c;
+    int8_t tx_power_dbm; /* Current connection, INT8_MIN until sampled */
 };
 
 /* Pure wire encoder: no Zephyr types or host byte-order assumptions. */

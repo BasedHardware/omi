@@ -491,6 +491,14 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'cancelConsequenceSpeakers',
     'cancelConsequencesSubtitle',
     'cancelOfferConfirmKeep',
+    'cancelPaidAcceptYear',
+    'cancelPaidFact',
+    'cancelPaidFactBody',
+    'cancelPaidFreeYear',
+    'cancelPaidSubtitle',
+    'cancelPaidTitleYear',
+    'cancelPaidUnitMonth',
+    'cancelPaidUnitYear',
     'cancelReasonAudioQuality',
     'cancelReasonBatteryDrain',
     'cancelReasonDetailHint',
@@ -509,6 +517,22 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'cancelSyncMessage',
     'cancelSyncQuestion',
     'cancelTransfer',
+    'cancelTrialAccept30',
+    'cancelTrialAccept45',
+    'cancelTrialBadge',
+    'cancelTrialFree30',
+    'cancelTrialFree45',
+    'cancelTrialReminder',
+    'cancelTrialReminderBody',
+    'cancelTrialSub30',
+    'cancelTrialSub45',
+    'cancelTrialTitle30',
+    'cancelTrialTitle45',
+    'cancelTrialToday',
+    'cancelTrialTodayBody',
+    'cancelTrialUnit',
+    'cancelTrialWas30',
+    'cancelTrialWas7',
     'cancelUpdate',
     'cancelled',
     'cancelling',
@@ -896,6 +920,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'connectDevice',
     'connectDeviceForOfflineSync',
     'connectDeviceMessage',
+    'connectDotSetUp',
+    'connectDotStepPaste',
     'connectExternalAiTools',
     'connectLater',
     'connectMacOsCalendar',
@@ -4746,7 +4772,15 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'cancelOfferPerMonthNextYear': ['price'],
     'cancelOfferStayPerMonth': ['price'],
     'cancelOfferSwitchToYearly': ['amount', 'date', 'renewal'],
+    'cancelPaidAcceptMonth': ['price'],
+    'cancelPaidTermsMonth': ['price', 'date', 'renewal', 'renewalDate'],
+    'cancelPaidTermsYear': ['price', 'date', 'renewal', 'renewalDate'],
+    'cancelPaidTitleMonth': ['price'],
+    'cancelPaidTodayMonth': ['price', 'date'],
+    'cancelPaidTodayYear': ['date'],
     'cancelTrialNotice': ['date'],
+    'cancelTrialTermsMonth': ['date', 'price'],
+    'cancelTrialTermsYear': ['date', 'price'],
     'captureChunksPending': ['pending'],
     'captureOfflineBufferingFor': ['minutes'],
     'captureRecordedBy': ['devices'],
@@ -7260,6 +7294,64 @@ mixin RemoteCopyOverrides on AppLocalizations {
       super.cancelOfferSwitchToYearly(amount, date, renewal);
 
   @override
+  String cancelPaidAcceptMonth(String price) =>
+      RemoteCopy.active?.format('cancelPaidAcceptMonth', localeName, [price]) ?? super.cancelPaidAcceptMonth(price);
+
+  @override
+  String get cancelPaidAcceptYear =>
+      RemoteCopy.active?.text('cancelPaidAcceptYear', localeName) ?? super.cancelPaidAcceptYear;
+
+  @override
+  String get cancelPaidFact => RemoteCopy.active?.text('cancelPaidFact', localeName) ?? super.cancelPaidFact;
+
+  @override
+  String get cancelPaidFactBody =>
+      RemoteCopy.active?.text('cancelPaidFactBody', localeName) ?? super.cancelPaidFactBody;
+
+  @override
+  String get cancelPaidFreeYear =>
+      RemoteCopy.active?.text('cancelPaidFreeYear', localeName) ?? super.cancelPaidFreeYear;
+
+  @override
+  String get cancelPaidSubtitle =>
+      RemoteCopy.active?.text('cancelPaidSubtitle', localeName) ?? super.cancelPaidSubtitle;
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) =>
+      RemoteCopy.active?.format('cancelPaidTermsMonth', localeName, [price, date, renewal, renewalDate]) ??
+      super.cancelPaidTermsMonth(price, date, renewal, renewalDate);
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) =>
+      RemoteCopy.active?.format('cancelPaidTermsYear', localeName, [price, date, renewal, renewalDate]) ??
+      super.cancelPaidTermsYear(price, date, renewal, renewalDate);
+
+  @override
+  String cancelPaidTitleMonth(String price) =>
+      RemoteCopy.active?.format('cancelPaidTitleMonth', localeName, [price]) ?? super.cancelPaidTitleMonth(price);
+
+  @override
+  String get cancelPaidTitleYear =>
+      RemoteCopy.active?.text('cancelPaidTitleYear', localeName) ?? super.cancelPaidTitleYear;
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) =>
+      RemoteCopy.active?.format('cancelPaidTodayMonth', localeName, [price, date]) ??
+      super.cancelPaidTodayMonth(price, date);
+
+  @override
+  String cancelPaidTodayYear(String date) =>
+      RemoteCopy.active?.format('cancelPaidTodayYear', localeName, [date]) ?? super.cancelPaidTodayYear(date);
+
+  @override
+  String get cancelPaidUnitMonth =>
+      RemoteCopy.active?.text('cancelPaidUnitMonth', localeName) ?? super.cancelPaidUnitMonth;
+
+  @override
+  String get cancelPaidUnitYear =>
+      RemoteCopy.active?.text('cancelPaidUnitYear', localeName) ?? super.cancelPaidUnitYear;
+
+  @override
   String get cancelReasonAudioQuality =>
       RemoteCopy.active?.text('cancelReasonAudioQuality', localeName) ?? super.cancelReasonAudioQuality;
 
@@ -7329,8 +7421,73 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get cancelTransfer => RemoteCopy.active?.text('cancelTransfer', localeName) ?? super.cancelTransfer;
 
   @override
+  String get cancelTrialAccept30 =>
+      RemoteCopy.active?.text('cancelTrialAccept30', localeName) ?? super.cancelTrialAccept30;
+
+  @override
+  String get cancelTrialAccept45 =>
+      RemoteCopy.active?.text('cancelTrialAccept45', localeName) ?? super.cancelTrialAccept45;
+
+  @override
+  String get cancelTrialBadge => RemoteCopy.active?.text('cancelTrialBadge', localeName) ?? super.cancelTrialBadge;
+
+  @override
+  String get cancelTrialFree30 => RemoteCopy.active?.text('cancelTrialFree30', localeName) ?? super.cancelTrialFree30;
+
+  @override
+  String get cancelTrialFree45 => RemoteCopy.active?.text('cancelTrialFree45', localeName) ?? super.cancelTrialFree45;
+
+  @override
   String cancelTrialNotice(String date) =>
       RemoteCopy.active?.format('cancelTrialNotice', localeName, [date]) ?? super.cancelTrialNotice(date);
+
+  @override
+  String get cancelTrialReminder =>
+      RemoteCopy.active?.text('cancelTrialReminder', localeName) ?? super.cancelTrialReminder;
+
+  @override
+  String get cancelTrialReminderBody =>
+      RemoteCopy.active?.text('cancelTrialReminderBody', localeName) ?? super.cancelTrialReminderBody;
+
+  @override
+  String get cancelTrialSub30 => RemoteCopy.active?.text('cancelTrialSub30', localeName) ?? super.cancelTrialSub30;
+
+  @override
+  String get cancelTrialSub45 => RemoteCopy.active?.text('cancelTrialSub45', localeName) ?? super.cancelTrialSub45;
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) =>
+      RemoteCopy.active?.format('cancelTrialTermsMonth', localeName, [date, price]) ??
+      super.cancelTrialTermsMonth(date, price);
+
+  @override
+  String cancelTrialTermsYear(String date, String price) =>
+      RemoteCopy.active?.format('cancelTrialTermsYear', localeName, [date, price]) ??
+      super.cancelTrialTermsYear(date, price);
+
+  @override
+  String get cancelTrialTitle30 =>
+      RemoteCopy.active?.text('cancelTrialTitle30', localeName) ?? super.cancelTrialTitle30;
+
+  @override
+  String get cancelTrialTitle45 =>
+      RemoteCopy.active?.text('cancelTrialTitle45', localeName) ?? super.cancelTrialTitle45;
+
+  @override
+  String get cancelTrialToday => RemoteCopy.active?.text('cancelTrialToday', localeName) ?? super.cancelTrialToday;
+
+  @override
+  String get cancelTrialTodayBody =>
+      RemoteCopy.active?.text('cancelTrialTodayBody', localeName) ?? super.cancelTrialTodayBody;
+
+  @override
+  String get cancelTrialUnit => RemoteCopy.active?.text('cancelTrialUnit', localeName) ?? super.cancelTrialUnit;
+
+  @override
+  String get cancelTrialWas30 => RemoteCopy.active?.text('cancelTrialWas30', localeName) ?? super.cancelTrialWas30;
+
+  @override
+  String get cancelTrialWas7 => RemoteCopy.active?.text('cancelTrialWas7', localeName) ?? super.cancelTrialWas7;
 
   @override
   String get cancelUpdate => RemoteCopy.active?.text('cancelUpdate', localeName) ?? super.cancelUpdate;
@@ -9035,6 +9192,13 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get connectDeviceMessage =>
       RemoteCopy.active?.text('connectDeviceMessage', localeName) ?? super.connectDeviceMessage;
+
+  @override
+  String get connectDotSetUp => RemoteCopy.active?.text('connectDotSetUp', localeName) ?? super.connectDotSetUp;
+
+  @override
+  String get connectDotStepPaste =>
+      RemoteCopy.active?.text('connectDotStepPaste', localeName) ?? super.connectDotStepPaste;
 
   @override
   String get connectExternalAiTools =>

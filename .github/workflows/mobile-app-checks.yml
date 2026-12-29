@@ -150,9 +150,9 @@ jobs:
           while :; do
             attempt=$(( attempt + 1 ))
             echo "::notice::checkout hydration attempt ${attempt}"
-            # A failed checkout can leave its index lock behind; no git process
-            # holds it once the checkout step has ended.
-            rm -f .git/index.lock
+            # A failed or timed-out checkout can leave its index lock or shallow
+            # fetch lock behind, blocking every retry until it is removed.
+            rm -f .git/index.lock .git/shallow.lock
             # The SHA is its own refspec: a pull_request checkout targets the
             # synthetic merge commit, which no branch or tag carries, while a
             # failed ref fetch leaves even an ordinary SHA absent. The all-refs

@@ -41,6 +41,7 @@ func parseNativeRecord(raw string, set bool) (bool, error) {
 // sessionRecordWire is the record evidence an admission may carry. Every
 // field is optional; an admission naming none is an external upload.
 type sessionRecordWire struct {
+	Source       *recordSource         `json:"record_source,omitempty"`
 	Kind         session.Kind          `json:"kind,omitempty"`
 	RecordRanges []session.RecordRange `json:"record_ranges,omitempty"`
 	Finish       *session.Finish       `json:"finish,omitempty"`
@@ -170,4 +171,15 @@ func (s *sessionRuntime) observeHandoff() {
 	if s.records.logger != nil {
 		s.records.logger.Warn("native record publication needs a rollover; session parked", "operation", "publish")
 	}
+}
+
+// admissionLimit bounds acceptance by the proof, not only the request's start:
+// a body that arrives after the proof expires is refused, and admission stops by then.
+func (s sessionHTTP) admissionLimit(proof sessionOwnerProof) (time.Duration, bool) {
+	limit := 25 * time.Second
+	if proof.expires.IsZero() {
+		return limit, true
+	}
+	remaining := proof.expires.Sub(s.clock.Now())
+	return min(limit, remaining), remaining > 0
 }

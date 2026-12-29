@@ -15,6 +15,7 @@ int main(void)
     assert(s.reset_cause == UINT32_MAX && s.battery_mv == UINT16_MAX && s.charging == UINT8_MAX);
     assert(s.uptime_s == 0 && s.mic_overrun_count == 0 && s.ble_tx_drop_count == 0 && s.storage_error_count == 0);
     assert(s.conn_interval == UINT16_MAX && s.conn_latency == UINT16_MAX && s.conn_timeout == UINT16_MAX);
+    assert(s.tx_power_dbm == INT8_MIN);
     assert(s.tx_phy == UINT8_MAX && s.rx_phy == UINT8_MAX);
     assert(s.imu_temp_c_x10 == INT16_MIN && s.imu_temp_max_c_x10 == INT16_MIN);
     assert(s.soc_temp_c == INT8_MIN && s.soc_temp_max_c == INT8_MIN);
@@ -45,6 +46,7 @@ int main(void)
     uint8_t buf[OMI_DIAGNOSTICS_SIZE + 2];
     memset(buf, 0xA5, sizeof(buf));
     omi_diagnostics_pack(buf + 1, &s);
+    assert(buf[45] == 0x80);
     assert(buf[0] == 0xA5 && buf[OMI_DIAGNOSTICS_SIZE + 1] == 0xA5 && rd(buf + 22) == 255);
     uint32_t x = 1;
     for (unsigned i = 0; i < 100000; i++) {

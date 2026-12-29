@@ -751,6 +751,10 @@
     "policy": "storage",
     "reason": "Audio custody: matches the Go session binding, reads the owner's protection level and cloud-sync choice, and marks that session's own row and the v3 cards that start with it. Scoped to the owner; returns no content."
   },
+  "backend/utils/batch_pipeline/go_session_audio_listing.py:collection": {
+    "policy": "storage",
+    "reason": "Audio custody: reads one old recording's own cards and their sources to update only their playback fields. Rechecks deletion, holds and cloud sync in the write transaction. Scoped to the owner; returns no content."
+  },
   "backend/utils/batch_pipeline/go_session_repeats.py:collection": {
     "policy": "storage",
     "reason": "Audio custody (SCA-10803): before audio is left out of a Go upload, checks that the earlier session's own conversation is still there. Reads only the deleted, merge and Go session binding fields, scoped to the owner; returns no content."
@@ -830,6 +834,14 @@
   "backend/utils/batch_pipeline/shadow_projection.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
+  },
+  "backend/utils/batch_pipeline/zero_span_sample.py:collection": {
+    "policy": "both",
+    "reason": "Owner-scoped sync measurement checks recording-layer live intervals and deletion markers. Only aggregate counts and durations leave the observer."
+  },
+  "backend/utils/conversations/recording_intervals.py:collection": {
+    "policy": "both",
+    "reason": "Owner-scoped range evidence for the current page. Nearby recording lines are used only to compare sync copies."
   },
   "backend/utils/conversations/media_disclosure.py:collection": {
     "policy": "both",
@@ -918,6 +930,10 @@
   "backend/utils/conversations/process_conversation.py:get_conversation": {
     "policy": "both",
     "reason": "Mixed boundary: capture/finalize/audio opt in; product operations reject recordings. The processor has a no-model recording guard."
+  },
+  "backend/utils/conversations/process_conversation.py:get_conversation_raw_snapshot": {
+    "policy": "conversations",
+    "reason": "Reprocess checks the current recording marker before generating notes. The projection returns no content."
   },
   "backend/utils/conversations/process_conversation.py:get_in_progress_conversation": {
     "policy": "both",

@@ -30375,6 +30375,198 @@ abstract class AppLocalizations {
   /// **'Keep My Plan'**
   String get cancelOfferConfirmKeep;
 
+  /// Cancel flow, longer free trial offer: title, a 7-day trial becomes 30 days
+  ///
+  /// In en, this message translates to:
+  /// **'Take 30 days, free'**
+  String get cancelTrialTitle30;
+
+  /// Cancel flow, longer free trial offer: title, a 30-day trial becomes 45 days
+  ///
+  /// In en, this message translates to:
+  /// **'Take 15 more days, free'**
+  String get cancelTrialTitle45;
+
+  /// Cancel flow, longer free trial offer: line under the title for the 30-day trial
+  ///
+  /// In en, this message translates to:
+  /// **'A week goes by fast. Have the whole month on us.'**
+  String get cancelTrialSub30;
+
+  /// Cancel flow, longer free trial offer: line under the title for the 45-day trial
+  ///
+  /// In en, this message translates to:
+  /// **'Not sure yet? Take your time, it\'s on us.'**
+  String get cancelTrialSub45;
+
+  /// Cancel flow, longer free trial offer: badge on the offer card
+  ///
+  /// In en, this message translates to:
+  /// **'One-time offer'**
+  String get cancelTrialBadge;
+
+  /// Cancel flow, longer free trial offer: the old trial length, struck through
+  ///
+  /// In en, this message translates to:
+  /// **'7 days'**
+  String get cancelTrialWas7;
+
+  /// Cancel flow, longer free trial offer: the old trial length, struck through
+  ///
+  /// In en, this message translates to:
+  /// **'30 days'**
+  String get cancelTrialWas30;
+
+  /// Cancel flow, longer free trial offer: the new trial length in very large type; keep the line break
+  ///
+  /// In en, this message translates to:
+  /// **'30 days\nfree'**
+  String get cancelTrialFree30;
+
+  /// Cancel flow, longer free trial offer: the new trial length in very large type; keep the line break
+  ///
+  /// In en, this message translates to:
+  /// **'45 days\nfree'**
+  String get cancelTrialFree45;
+
+  /// Cancel flow, longer free trial offer: under the large days: what the days are of
+  ///
+  /// In en, this message translates to:
+  /// **'of Omi Pro'**
+  String get cancelTrialUnit;
+
+  /// Cancel flow, longer free trial offer: row title: nothing is charged today
+  ///
+  /// In en, this message translates to:
+  /// **'\$0 today'**
+  String get cancelTrialToday;
+
+  /// Cancel flow, longer free trial offer: row text under $0 today
+  ///
+  /// In en, this message translates to:
+  /// **'Everything in Pro stays unlocked.'**
+  String get cancelTrialTodayBody;
+
+  /// Cancel flow, longer free trial offer: row title about the reminder
+  ///
+  /// In en, this message translates to:
+  /// **'No surprises'**
+  String get cancelTrialReminder;
+
+  /// Cancel flow, longer free trial offer: row text: a reminder is sent 3 days before the trial ends
+  ///
+  /// In en, this message translates to:
+  /// **'We\'ll remind you 3 days before it ends.'**
+  String get cancelTrialReminderBody;
+
+  /// Cancel flow, longer free trial offer: full price and date above the button, yearly plan
+  ///
+  /// In en, this message translates to:
+  /// **'Free until {date}, then {price}/year. Cancel anytime before.'**
+  String cancelTrialTermsYear(String date, String price);
+
+  /// Cancel flow, longer free trial offer: full price and date above the button, monthly plan
+  ///
+  /// In en, this message translates to:
+  /// **'Free until {date}, then {price}/month. Cancel anytime before.'**
+  String cancelTrialTermsMonth(String date, String price);
+
+  /// Cancel flow, longer free trial offer: button: take the 30-day trial
+  ///
+  /// In en, this message translates to:
+  /// **'Claim 30 Free Days'**
+  String get cancelTrialAccept30;
+
+  /// Cancel flow, longer free trial offer: button: take 15 more free days
+  ///
+  /// In en, this message translates to:
+  /// **'Claim 15 More Free Days'**
+  String get cancelTrialAccept45;
+
+  /// Cancellation for paid subscribers. Headline offering the next monthly period at the one-time price.
+  ///
+  /// In en, this message translates to:
+  /// **'Your next month for {price}'**
+  String cancelPaidTitleMonth(String price);
+
+  /// Cancellation for paid subscribers. Headline for half off one annual renewal.
+  ///
+  /// In en, this message translates to:
+  /// **'Half of next year is on us'**
+  String get cancelPaidTitleYear;
+
+  /// Cancellation for paid subscribers. Introduction to keeping all Pro features.
+  ///
+  /// In en, this message translates to:
+  /// **'Stay with Omi Pro and keep everything you have.'**
+  String get cancelPaidSubtitle;
+
+  /// Cancellation for paid subscribers. Button accepting a single discounted month.
+  ///
+  /// In en, this message translates to:
+  /// **'Claim My {price} Month'**
+  String cancelPaidAcceptMonth(String price);
+
+  /// Cancellation for paid subscribers. Button accepting half off a year, equivalent to six months free.
+  ///
+  /// In en, this message translates to:
+  /// **'Claim 6 Months Free'**
+  String get cancelPaidAcceptYear;
+
+  /// Cancellation for paid subscribers. Two-line headline of the annual discount card.
+  ///
+  /// In en, this message translates to:
+  /// **'6 months\nfree'**
+  String get cancelPaidFreeYear;
+
+  /// Cancellation for paid subscribers. Annual offer caption after the six months free headline.
+  ///
+  /// In en, this message translates to:
+  /// **'on your next year'**
+  String get cancelPaidUnitYear;
+
+  /// Cancellation for paid subscribers. Monthly offer caption under the one-time price.
+  ///
+  /// In en, this message translates to:
+  /// **'for a full month of Omi Pro'**
+  String get cancelPaidUnitMonth;
+
+  /// Cancellation for paid subscribers. Access is already paid through the date shown.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'re covered until {date}.'**
+  String cancelPaidTodayYear(String date);
+
+  /// Cancellation for paid subscribers. Start date of the one-time discounted month.
+  ///
+  /// In en, this message translates to:
+  /// **'Your {price} month starts {date}.'**
+  String cancelPaidTodayMonth(String price, String date);
+
+  /// Cancellation for paid subscribers. Heading confirming continued access.
+  ///
+  /// In en, this message translates to:
+  /// **'Everything stays unlocked'**
+  String get cancelPaidFact;
+
+  /// Cancellation for paid subscribers. The subscriber retains all Omi Pro features.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep all of Omi Pro.'**
+  String get cancelPaidFactBody;
+
+  /// Cancellation for paid subscribers. Monthly billing terms above acceptance. The price is for the first month, then renewal is the regular amount. Both dates and amounts are formatted.
+  ///
+  /// In en, this message translates to:
+  /// **'{price} on {date}, then {renewal}/month from {renewalDate}. Cancel anytime.'**
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate);
+
+  /// Cancellation for paid subscribers. Annual billing terms above acceptance. The price is for the first year, then renewal is the regular amount. Both dates and amounts are formatted.
+  ///
+  /// In en, this message translates to:
+  /// **'{price} for the year on {date}, then {renewal}/year from {renewalDate}. Cancel anytime.'**
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate);
+
   /// Name of the integration that reads calendars stored on this Android phone. Title on its settings page.
   ///
   /// In en, this message translates to:
@@ -32186,6 +32378,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'We can\'t load this transcript right now.'**
   String get transcriptReadUnavailable;
+
+  /// Second step of connecting OpenAI Dot: Omi copies the subscribe message and opens Dots so the user pastes it into their Dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste the copied message into your Dot'**
+  String get connectDotStepPaste;
+
+  /// Secondary button on the Dot page to open the Dot setup sheet again (for example, to move the pendant button from a ChatGPT chat to a Dot). Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Set Up in Dot'**
+  String get connectDotSetUp;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

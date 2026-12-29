@@ -11,7 +11,7 @@ from database import conversations as conversations_db
 from utils.conversations.media_disclosure import audio_allowed
 from utils.conversations.v3.outline import utc, playback_origin
 from models.playback_spans import unpack_audio_file
-from models.pre_pairing_quarantine import utc_datetime
+from utils.conversations import recording_intervals
 from utils.other.gcs_read_reuse import ReadMemo
 
 # The merge joins two chunks up to 1 ms apart without that gap, so a file can come out this much shorter per join
@@ -48,9 +48,14 @@ def _resolve(uid, conversation, audio_file, *, trim_source=False):
     recording = conversations_db.get_conversation(uid, rid)
     if (
         not recording
-        or not recording.get('recording')
         or recording.get('is_locked')
-        or not audio_allowed(uid, rid, recording, trim_source=trim_source)
+        # Apply recording disclosure to every alias, including whole-file precache on a visible source.
+        or not audio_allowed(
+            uid,
+            rid,
+            conversations_db.SnapshotRow.projected(recording, {**recording, 'recording': True}),
+            trim_source=trim_source,
+        )
         or not any(
             isinstance(c, dict) and c.get('conversation_id') == conversation['id']
             for c in recording.get('claims') or []
@@ -71,9 +76,10 @@ def playback_snapshot(uid, conversation) -> dict[str, Any]:
     an absent marker to the fingerprint, so their arrival self-heals the cache.
     """
     owner = conversations_db.get_conversation(uid, conversation['id'])
-    if not owner or owner.get('is_locked') or not audio_allowed(uid, conversation['id'], owner):
+    if not owner or owner.get('is_locked') or not audio_allowed(uid, conversation['id'], owner, pieces=True):
         raise HTTPException(404, 'Conversation not found')
     parts = []
+    copies = {}
     for piece in owner.get('recording_pieces') or []:
         alias = next(
             (
@@ -94,17 +100,20 @@ def playback_snapshot(uid, conversation) -> dict[str, Any]:
             stamps = original.get('chunk_timestamps') or []
             origin = playback_origin(original, recording)
             if origin is not None and stamps:
-                deleted = []
-                spans = recording.get('deleted_spans', [])
-                if not isinstance(spans, list):
-                    raise HTTPException(404)
-                for span in spans:
-                    if not isinstance(span, dict):
-                        raise HTTPException(404)
-                    start, end = utc_datetime(span.get('start')), utc_datetime(span.get('end'))
-                    if start is None or end is None or end <= start:
-                        raise HTTPException(404)
-                    deleted.append(((start - origin).total_seconds(), (end - origin).total_seconds()))
+                key = rid, recording.get('updated_at')
+                if key not in copies:
+                    try:
+                        # Playback requires a positive duration for every applied cut.
+                        recording_intervals.cut_windows(recording, playback=True)
+                        copies[key] = recording_intervals.selection(
+                            recording, recording_intervals.evidence(uid, [recording]), card=owner
+                        )
+                    except (ValueError, OverflowError) as exc:
+                        raise HTTPException(404) from exc
+                own, matched = copies[key]
+                deleted = [
+                    ((a - origin).total_seconds(), (b - origin).total_seconds()) for a, b in [*own, *matched.values()]
+                ]
                 part.update(
                     recording_id=rid,
                     source=original,

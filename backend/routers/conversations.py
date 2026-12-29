@@ -35,6 +35,7 @@ import database._client as db_client_module
 import database.action_items as action_items_db
 import database.redis_db as redis_db
 from database import processing_attention as attention_db
+from database import recording_writes
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.unsourced_reminders import cancel_unsourced_reminders, unsourced
@@ -62,6 +63,7 @@ from utils.client_device import delete_was_tapped
 from utils.conversations import end_checkpoint, speaker_budget
 from config import historical_tier
 from config.firestore_read_levers import lever_enabled
+from config.refactor_modes import default_on
 from config import reliability_experiments
 from config import play_billing as play_billing_config
 from utils.conversations import historical_projection, home_step, transcribing_hold, transcript_preview, wider_delete
@@ -97,6 +99,7 @@ from models.conversation import (
     DeleteActionItemRequest,
     MergeConversationsRequest,
     MergeConversationsResponse,
+    MergeJobStatusResponse,
     SearchRequest,
     SetConversationActionItemsStateRequest,
     SetConversationEventsStateRequest,
@@ -188,6 +191,7 @@ from utils.conversations.search import (
     search_conversations,
 )
 from utils.llm.conversation_processing import SummaryProviderError, generate_summary_with_prompt, stream_app_result
+from utils.llm.output_language import capture_output_language
 from utils.llm.gateway_error_contract import (
     BYOK_INVALID_KEY_ERROR_DETAIL,
     BYOK_QUOTA_ERROR_DETAIL,
@@ -373,6 +377,7 @@ def _get_valid_conversation_by_id(
     conversation_id: str,
     *,
     follow_sync_bridge: bool = False,
+    summary_wait: bool = False,
     allow_recording: bool = False,
     allow_hidden_history: bool = False,
 ) -> dict:
@@ -387,9 +392,8 @@ def _get_valid_conversation_by_id(
         allow_recording=allow_recording,
         allow_hidden_history=allow_hidden_history,
     )
-
     if follow_sync_bridge:
-        card = read_card(uid, conversation['id'], conversation).view
+        card = read_card(uid, conversation['id'], conversation, detail=not summary_wait).view
         if card is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         if card is not conversation:
@@ -447,15 +451,16 @@ def _validate_conversation_access(
     return conversation
 
 
-def read_card(uid: str, cid: str, conversation: dict, *, owner: bool = True) -> media_disclosure.CardRead:
-    """What its owner may see of a card. When that cannot be read now: the retryable 503, never the text."""
+def read_card(
+    uid: str, cid: str, row: dict, *, owner: bool = True, detail: bool = False, for_notes: bool = False
+) -> media_disclosure.CardRead:
+    """An unreadable card returns a retryable 503. Only detail, the public link and owner notes opt in."""
     with retry_if_unreadable('card_sources'):
-        return media_disclosure.read_card(uid, cid, conversation, owner=owner)
+        return media_disclosure.read_card(uid, cid, row, owner=owner, allow_claimed_sources=detail, for_notes=for_notes)
 
 
-def cut_view(uid: str, conversation_id: str, conversation: dict) -> dict | None:
+def cut_view(card: media_disclosure.CardRead) -> dict | None:
     """What the owner still sees of a card they deleted a piece of, else None. 404 where a detail read is one."""
-    card = read_card(uid, conversation_id, conversation)
     if card.view is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return card.view if card.cut else None
@@ -1477,7 +1482,8 @@ def _prepare_reprocess(
             )
         return pending
     try:
-        cut = cut_view(uid, conversation_id, conversation)
+        card = read_card(uid, conversation_id, conversation, for_notes=True)
+        cut = cut_view(card)
     except HTTPException:
         _release_reprocess_slot(uid, rate_limit_expiry)
         raise
@@ -1506,7 +1512,7 @@ def _prepare_reprocess(
     user_kept = was_discarded or bool(conversation.get('sync_relevance_user_kept'))
     # A hidden conversation's derived effects are not trusted to be current.
     effects_transcript = None if was_discarded else conversation.get(DERIVED_EFFECTS_TRANSCRIPT_FIELD)
-    before_persist = media_disclosure.refuse_deleted_text(uid, conversation_id, conversation)
+    before_persist = media_disclosure.refuse_deleted_text(uid, conversation_id, conversation, admitted=card)
     conversation = deserialize_conversation(conversation)
     if not language_code:
         language_code = conversation.language or 'en'
@@ -1549,6 +1555,8 @@ def _prepare_reprocess(
                                 emit_title=None if preserve_title else lambda text: emit('title', text),
                             )
                         )
+                token = recording_writes.admission.set((uid, conversation_id))
+                stack.callback(recording_writes.admission.reset, token)
                 result = execute_reprocess(
                     uid,
                     conversation_id,
@@ -1571,6 +1579,8 @@ def _prepare_reprocess(
             raise _restore_retry_http_exception() from error
         except Exception as error:
             attention_db.finish(uid, operation, 'failed')
+            if isinstance(error, recording_writes.SourceChanged):
+                raise HTTPException(status_code=404, detail='Conversation not found') from error
             retry_response = error
             if isinstance(error, (ProcessingNotCompleted, ProcessingPersistenceFenced)):
                 retry_response = reprocess_not_completed_http_exception(error)
@@ -2093,8 +2103,20 @@ def get_conversations(
         check_finish_deadline()
         admissions = transcribing_hold.read_admissions(uid, rows, budget=budget)
         history = history_gate.HistoryGate(uid)
-        for row in rows:
+        views = media_disclosure.page_views(
+            uid,
+            rows,
+            budget,
+            lambda ids: conversations_db.get_conversations_by_id_without_photos(
+                uid, ids, include_discarded, read_budget=budget
+            ),
+            capture=status_filter == ['in_progress'],
+        )
+        for stored in rows:
             check_finish_deadline()
+            row = views.get(stored.get('id'), stored)
+            if row is None:
+                continue
             projected = history.row(
                 historical_projection.project(
                     transcribing_hold.project(
@@ -2107,7 +2129,7 @@ def get_conversations(
             if wall_budget:
                 redact_conversations_for_list([projected])
                 check_finish_deadline()
-            finished.append((projected, checkpoints.get(id(row))))
+            finished.append((projected, checkpoints.get(id(stored))))
         if not wall_budget:
             redact_conversations_for_list([row for row, _ in finished])
 
@@ -3875,9 +3897,8 @@ def _get_conversation_to_share(uid: str, conversation_id: str, *, allow_hidden_h
     Stored note text can still hold transcript ids in parentheses. They are taken out for a shared
     page, its Markdown and JSON copies and the summary email.
     """
-    return present_shared_note(
-        _get_valid_conversation_by_id(uid, conversation_id, allow_hidden_history=allow_hidden_history)
-    )
+    raw = _get_valid_conversation_by_id(uid, conversation_id, allow_hidden_history=allow_hidden_history)
+    return conversations_db.SnapshotRow.projected(raw, present_shared_note(raw))
 
 
 def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
@@ -4102,7 +4123,7 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
         with retry_if_unreadable('conversation', (Exception,)):
             # The free-history rule is for the owner's own reads; a link they gave out keeps working.
             conversation = _get_conversation_to_share(uid, conversation_id, allow_hidden_history=True)
-            conversation = read_card(uid, conversation_id, conversation, owner=False).view
+            conversation = read_card(uid, conversation_id, conversation, owner=False, detail=True).view
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation is private")
     except HTTPException as exc:
@@ -4716,7 +4737,7 @@ def test_prompt(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "test:prompt")),
 ):
     conversation_data = _get_valid_conversation_by_id(uid, conversation_id)
-    cut = cut_view(uid, conversation_id, conversation_data)
+    cut = cut_view(read_card(uid, conversation_id, conversation_data))
     if cut is not None:
         conversation_data = {**conversation_data, 'transcript_segments': cut['transcript_segments']}
     conversation = deserialize_conversation(conversation_data)
@@ -4726,12 +4747,11 @@ def test_prompt(
     if not full_transcript:
         raise HTTPException(status_code=400, detail="Conversation has no text content to summarize.")
 
-    # Pass language code from conversation to match app behavior
     require_generated_compute(uid, 'daily_summary')
     try:
         with generated_compute_scope(uid):
             summary = generate_summary_with_prompt(
-                full_transcript, request.prompt, language_code=conversation.language or 'en'
+                full_transcript, request.prompt, language_code=capture_output_language(conversation.language)
             )
     except SummaryProviderError as exc:
         # The provider failed on its own account, so this is an upstream failure and not a fault
@@ -4750,7 +4770,18 @@ def test_prompt(
 # *********************************************
 
 
-@router.post('/v1/conversations/merge', response_model=MergeConversationsResponse, tags=['conversations'])
+async def _require_manual_merge_enabled(_uid: str = Depends(auth.get_current_user_uid)) -> None:
+    # Authenticate first, then refuse new requests before charging the merge quota.
+    if not default_on('MANUAL_CONVERSATION_MERGE_ENABLED'):
+        raise HTTPException(status_code=409, detail='manual_merge_unavailable')
+
+
+@router.post(
+    '/v1/conversations/merge',
+    response_model=MergeConversationsResponse,
+    tags=['conversations'],
+    dependencies=[Depends(_require_manual_merge_enabled)],
+)
 def merge_conversations(
     request: MergeConversationsRequest,
     background_tasks: BackgroundTasks,
@@ -4783,12 +4814,22 @@ def merge_conversations(
         raise HTTPException(status_code=409, detail='Conversation changed during merge admission')
     background_tasks.add_task(lifecycle_service.merge_jobs.run, job['job_id'], job['dispatch_generation'])
     return MergeConversationsResponse(
+        job_id=job['job_id'],
         status='merging',
         message='Merge started',
         warning=warning_message,
         conversation_ids=request.conversation_ids,
         merged_conversation_id=job['merge_target_id'],
     )
+
+
+@router.get('/v1/conversations/merge/{job_id}', response_model=MergeJobStatusResponse, tags=['conversations'])
+def get_merge_job_status(job_id: str, uid: str = Depends(auth.get_current_user_uid)):
+    """Poll a manual merge independently of the visibility of its sources or target."""
+    status = lifecycle_service.merge_jobs.get_status(uid, job_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail='Merge job not found')
+    return status
 
 
 @router.post(
@@ -4928,7 +4969,7 @@ async def wait_for_conversation_summary(
         raise HTTPException(status_code=404, detail='Not Found')
 
     def read_visible():
-        row = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
+        row = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True, summary_wait=True)
         _assert_detail_visible(row, None)
         return row
 

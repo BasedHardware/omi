@@ -16,7 +16,7 @@ from google.api_core.exceptions import NotFound
 from google.cloud.firestore_v1 import FieldFilter
 
 import database.button_agents as button_agents_db
-from config.mcp_agents import button_agent_for_id, key_supports_voice_inbox
+from config.mcp_agents import button_agent_for_id, is_same_app_agent, key_supports_voice_inbox
 from database._client import get_firestore_client
 from database.live_account_writes import change_user_row, merge_user_row
 from utils import encryption
@@ -209,19 +209,38 @@ def read_stored_lead_agent(uid: str, *, firestore_client: Any = None) -> StoredL
     return StoredLeadAgent(agent_id, works, pointer.get('lead_agent_chosen') is not False)
 
 
+def _is_replacement_key(uid: str, old_id: str, new_id: str, firestore_client: Any) -> bool:
+    """Whether ``new_id`` is a newer key that the app made for the agent holding ``old_id``."""
+    old = get_owned_key(uid, old_id, firestore_client=firestore_client)
+    new = get_owned_key(uid, new_id, firestore_client=firestore_client)
+    if not old or not new or not is_same_app_agent(old.get('name'), new.get('name')):
+        return False
+    old_made, new_made = old.get('created_at'), new.get('created_at')
+    return isinstance(old_made, datetime) and isinstance(new_made, datetime) and new_made > old_made
+
+
 def switch_lead_agent(
     uid: str, agent_id: str, *, keep: Optional[Literal['working', 'chosen']] = None, firestore_client: Any = None
 ) -> Optional[str]:
     """Make ``agent_id`` the Lead Agent. Without ``keep`` this is the person's own choice.
 
     ``keep='chosen'`` leaves a different working one that the person chose, ``keep='working'`` any working one.
-    Returns the replaced agent when it could not receive prompts, because its pending ones must move.
+    Either way a newer key of the same agent takes over from its old key, and the person's choice stays theirs.
+    Returns the replaced agent when its pending prompts must move: it could not receive them, or this is its new key.
     """
     old = read_stored_lead_agent(uid, firestore_client=firestore_client)
-    if keep and (old.agent_id == agent_id or (old.works and (keep == 'working' or old.chosen))):
+    if keep and old.agent_id == agent_id:
         return None
-    set_lead_agent_key_id(uid, agent_id, chosen=keep is None, firestore_client=firestore_client)
-    return None if old.works or old.agent_id == agent_id else old.agent_id
+    rotated = bool(
+        keep and old.agent_id and old.works and _is_replacement_key(uid, old.agent_id, agent_id, firestore_client)
+    )
+    if keep and old.works and not rotated and (keep == 'working' or old.chosen):
+        return None
+    chosen = old.chosen if rotated else keep is None
+    set_lead_agent_key_id(uid, agent_id, chosen=chosen, firestore_client=firestore_client)
+    if old.agent_id == agent_id or (old.works and not rotated):
+        return None
+    return old.agent_id
 
 
 def save_voice_inbox_config(

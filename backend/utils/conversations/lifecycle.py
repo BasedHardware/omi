@@ -8,6 +8,7 @@ lifecycle fields directly.
 
 from __future__ import annotations
 
+from utils.conversations.index_delete_reason import delete_for
 from utils.observability.sync_phases import sync_phase
 from config.batch_pipeline import live_record_enabled_for, record_capture_eligible
 from config import listen_reconnect, record_partial, server_batch
@@ -15,7 +16,6 @@ from config.refactor_modes import default_on
 from config.home import home_transcription_deadline_seconds
 from config.policy import resolve_batch_policy
 from database.batch_ramp import ramp_admission_policy
-
 import logging
 import os
 import threading
@@ -185,8 +185,7 @@ def create_in_progress_conversation(
         )
     if idempotent:
         return conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
-    conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data)
-    return True
+    return conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data) is not False
 
 
 def create_processing_conversation(uid: str, conversation_data: dict[str, Any], *, idempotent: bool = False) -> bool:
@@ -200,8 +199,7 @@ def create_processing_conversation(uid: str, conversation_data: dict[str, Any], 
     conversation_data.setdefault('processing_admitted_at', datetime.now(timezone.utc))
     if idempotent:
         return conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
-    conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data)
-    return True
+    return conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data) is not False
 
 
 def create_unadmitted_conversation(uid: str, conversation_data: dict[str, Any]) -> bool:
@@ -219,8 +217,7 @@ def create_completed_conversation(uid: str, conversation_data: dict[str, Any], *
     if idempotent:
         created = conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
     else:
-        conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data)
-        created = True
+        created = conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data) is not False
     if created and not conversation_data.get('deferred'):
         observe_completed_conversation_shape(uid, conversation_data)
     return created
@@ -1095,7 +1092,7 @@ def delete_empty_recording_conversation(
         try:
             from utils.conversations.typesense_index import delete_conversation_index_doc
 
-            delete_conversation_index_doc(uid, conversation_id)
+            delete_for("explicit_delete", delete_conversation_index_doc, uid, conversation_id)
         except Exception:
             logger.warning('empty-recording Typesense delete failed uid=%s conversation_id=%s', uid, conversation_id)
         # Parent deletion is transactionally fenced with content writes; photos

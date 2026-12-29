@@ -17559,6 +17559,118 @@ class AppLocalizationsTa extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'என் திட்டத்தைத் தொடரவும்';
 
   @override
+  String get cancelTrialTitle30 => '30 நாட்கள், இலவசம்';
+
+  @override
+  String get cancelTrialTitle45 => 'மேலும் 15 நாட்கள், இலவசம்';
+
+  @override
+  String get cancelTrialSub30 => 'ஒரு வாரம் விரைவாகக் கடந்துவிடும். முழு மாதமும் எங்கள் சார்பில்.';
+
+  @override
+  String get cancelTrialSub45 => 'இன்னும் முடிவு செய்யவில்லையா? நிதானமாக முடிவு செய்யுங்கள், இது எங்கள் சார்பில்.';
+
+  @override
+  String get cancelTrialBadge => 'ஒருமுறை சலுகை';
+
+  @override
+  String get cancelTrialWas7 => '7 நாட்கள்';
+
+  @override
+  String get cancelTrialWas30 => '30 நாட்கள்';
+
+  @override
+  String get cancelTrialFree30 => '30 நாட்கள்\nஇலவசம்';
+
+  @override
+  String get cancelTrialFree45 => '45 நாட்கள்\nஇலவசம்';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'இன்று \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Pro-இல் உள்ள அனைத்தும் திறந்தே இருக்கும்.';
+
+  @override
+  String get cancelTrialReminder => 'எதிர்பாராத கட்டணம் இல்லை';
+
+  @override
+  String get cancelTrialReminderBody => 'முடிவதற்கு 3 நாட்களுக்கு முன் நினைவூட்டுவோம்.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return '$date வரை இலவசம், பிறகு ஆண்டுக்கு $price. அதற்கு முன் எப்போது வேண்டுமானாலும் ரத்து செய்யலாம்.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return '$date வரை இலவசம், பிறகு மாதத்திற்கு $price. அதற்கு முன் எப்போது வேண்டுமானாலும் ரத்து செய்யலாம்.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => '30 இலவச நாட்களைப் பெறுங்கள்';
+
+  @override
+  String get cancelTrialAccept45 => 'மேலும் 15 இலவச நாட்களைப் பெறுங்கள்';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'அடுத்த மாதம் வெறும் $priceக்கு';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'அடுத்த ஆண்டுக்கான கட்டணத்தில் பாதியை நாங்கள் ஏற்கிறோம்';
+
+  @override
+  String get cancelPaidSubtitle => 'Omi Pro உடன் தொடருங்கள், எல்லாப் பலன்களையும் தக்கவைத்துக் கொள்ளுங்கள்.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return '$priceக்கு ஒரு மாதம் பெறுங்கள்';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => '6 மாதங்கள் இலவசமாகப் பெறுங்கள்';
+
+  @override
+  String get cancelPaidFreeYear => '6 மாதங்கள்\nஇலவசம்';
+
+  @override
+  String get cancelPaidUnitYear => 'உங்கள் அடுத்த ஆண்டு சந்தாவில்';
+
+  @override
+  String get cancelPaidUnitMonth => 'ஒரு மாதம் முழுவதும் Omi Pro பயன்படுத்த';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'உங்கள் சந்தா $date வரை செல்லுபடியாகும்.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return '$price விலையிலான உங்கள் மாதம் $date அன்று தொடங்கும்.';
+  }
+
+  @override
+  String get cancelPaidFact => 'எல்லா அம்சங்களும் கிடைக்கும்';
+
+  @override
+  String get cancelPaidFactBody => 'Omi Pro இன் அனைத்து அம்சங்களையும் தக்கவைத்துக் கொள்ளுங்கள்.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price கட்டணம் $date அன்று வசூலிக்கப்படும். பிறகு மாதம் $renewal வீதம் $renewalDate முதல் வசூலிக்கப்படும். எப்போது வேண்டுமானாலும் ரத்துசெய்யலாம்.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return 'ஆண்டுக்கான $price கட்டணம் $date அன்று வசூலிக்கப்படும். பிறகு ஆண்டுக்கு $renewal வீதம் $renewalDate முதல் வசூலிக்கப்படும். எப்போது வேண்டுமானாலும் ரத்துசெய்யலாம்.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'சாதன நாட்காட்டி';
 
   @override
@@ -18625,5 +18737,11 @@ class AppLocalizationsTa extends AppLocalizations {
       'இந்த வடிவத்திலான கோப்பை Omi பதிவேற்ற முடியவில்லை. உதவிக்கு ஆதரவு அணியைத் தொடர்பு கொள்ளுங்கள்.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'இந்த உரைப் பதிவை இப்போது ஏற்ற முடியவில்லை.';
+
+  @override
+  String get connectDotStepPaste => 'நகலெடுக்கப்பட்ட செய்தியை உங்கள் Dot-இல் ஒட்டவும்';
+
+  @override
+  String get connectDotSetUp => 'Dot-இல் அமைக்கவும்';
 }

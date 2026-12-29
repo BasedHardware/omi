@@ -17479,6 +17479,118 @@ class AppLocalizationsHu extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Megtartom az előfizetésem';
 
   @override
+  String get cancelTrialTitle30 => '30 nap ingyen';
+
+  @override
+  String get cancelTrialTitle45 => 'További 15 nap ingyen';
+
+  @override
+  String get cancelTrialSub30 => 'Egy hét gyorsan elszalad. Az egész hónap a mi ajándékunk.';
+
+  @override
+  String get cancelTrialSub45 => 'Még nem biztos benne? Ne siessen, a mi ajándékunk.';
+
+  @override
+  String get cancelTrialBadge => 'Egyszeri ajánlat';
+
+  @override
+  String get cancelTrialWas7 => '7 nap';
+
+  @override
+  String get cancelTrialWas30 => '30 nap';
+
+  @override
+  String get cancelTrialFree30 => '30 nap\ningyen';
+
+  @override
+  String get cancelTrialFree45 => '45 nap\ningyen';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'Ma \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'A Pro minden funkciója elérhető marad.';
+
+  @override
+  String get cancelTrialReminder => 'Nincs meglepetés';
+
+  @override
+  String get cancelTrialReminderBody => '3 nappal a vége előtt emlékeztetjük.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Ingyenes eddig: $date, utána $price évente. Előtte bármikor lemondható.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Ingyenes eddig: $date, utána $price havonta. Előtte bármikor lemondható.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => '30 ingyenes nap igénylése';
+
+  @override
+  String get cancelTrialAccept45 => 'További 15 ingyenes nap igénylése';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'A következő hónap $price-ért';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'A következő év felét mi fizetjük';
+
+  @override
+  String get cancelPaidSubtitle => 'Maradj az Omi Pro előfizetője, és tartsd meg minden előnyödet.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Kérek egy hónapot $price-ért';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Kérek 6 ingyenes hónapot';
+
+  @override
+  String get cancelPaidFreeYear => '6 hónap\ningyen';
+
+  @override
+  String get cancelPaidUnitYear => 'a következő előfizetési évben';
+
+  @override
+  String get cancelPaidUnitMonth => 'egy teljes hónapnyi Omi Próért';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Az előfizetésed $date napjáig érvényes.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'A kedvezményes hónap ára $price, kezdete $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Minden elérhető marad';
+
+  @override
+  String get cancelPaidFactBody => 'Tartsd meg az Omi Pro összes funkcióját.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return 'Az első díj $price, a terhelés napja $date. Utána havi $renewal, a kezdőnap $renewalDate. Bármikor lemondhatod.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return 'Az éves díj $price, a terhelés napja $date. Utána évi $renewal, a kezdőnap $renewalDate. Bármikor lemondhatod.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Eszköznaptár';
 
   @override
@@ -18541,5 +18653,11 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncInvalidFile => 'Omi nem tudott ilyen formátumú fájlt feltölteni. Segítségért fordulj a támogatáshoz.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Az átiratot most nem tudjuk betölteni.';
+
+  @override
+  String get connectDotStepPaste => 'Illeszd be a másolt üzenetet a Dotodba';
+
+  @override
+  String get connectDotSetUp => 'Beállítás a Dotban';
 }

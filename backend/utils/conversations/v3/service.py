@@ -33,6 +33,7 @@ from uuid import NAMESPACE_URL, uuid5
 from google.cloud.firestore_v1 import FieldFilter
 
 from utils.conversations.v3 import recovery_sweep, sweep_delivery, unopened
+from utils.conversations import recording_intervals
 from utils.conversations import end_checkpoint, media_disclosure, pre_pairing_quarantine, speaker_budget
 from config import historical_tier, reliability_experiments
 from utils.conversations.historical_batch import stamp_batch
@@ -924,11 +925,11 @@ async def _outlines_by_lines(
             evidence.visited(False)
             continue
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
-        previous = outlines[-1][-1] if outlines else None
+        previous = outlines[-1][-1] if outlines and not group.get('_restricted') else None
         preceding = (
             [('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line'])] if previous else []
         )
-        preview_key = f"{preview_prefix}{group['key']}" if custom_timing else None
+        preview_key = f"{preview_prefix}{group['key']}" if custom_timing and not group.get('_restricted') else None
         said = messages, [] if policy_name == 'key_np' else preceding
         lines_key = context.lines_key(group, *said)
         prompt_key = outline_reuse.prompt_key(said[1]) if reuse else None
@@ -1132,12 +1133,12 @@ async def _reconcile_outlines(
             evidence.visited(False)
             continue
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
-        previous = outlines[-1][-1] if outlines else None
+        previous = outlines[-1][-1] if outlines and not group.get('_restricted') else None
         # Resume evidence is part of the cache key too.
         preceding = (
             [('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line'])] if previous else []
         )
-        preview_key = f"{preview_prefix}{group['key']}" if custom_timing else None
+        preview_key = f"{preview_prefix}{group['key']}" if custom_timing and not group.get('_restricted') else None
         said, lines_key = (messages, preceding), context.lines_key(group, messages, preceding) if on_demand else None
         hit = by_lines.get(lines_key) if on_demand else None
         fingerprint = hit['fingerprint'] if hit else None
@@ -1779,7 +1780,11 @@ async def _plan_projection(
                 if not derive:
                     await effect(partial(enqueue, source='self_transcribing', at=now + timedelta(minutes=1)), uid)
             first_finish = not was_ended or (prior or {}).get('tile_state') == 'transcribing'
-            if ended and not quarantined_row and (first_finish and not waiting or quiet_late.first_owed(row, prior)):
+            if (
+                ended
+                and not quarantined_row
+                and (first_finish and not waiting or quiet_late.first_owed(row, prior) or recovered_native_notes)
+            ):
                 quiet_late.mark(row, prior, recordings, now)
             if ended and not waiting and needs_processing and not quarantined_row:
                 if outline_recovered:
@@ -1959,6 +1964,26 @@ def _resolve_quarantine_anchor(uid, recordings):
         recordings=recordings,
         firestore_client=store.get_firestore_client(),
     )
+
+
+async def _select_outline_groups(uid, groups, recordings, eligible, existing, conversation_id):
+    # Both outline policies must skip paid work before building prompts or consulting a paid cache.
+    for group in groups:
+        if any(historical_tier.is_historical(recordings.get(line['conversation_id'])) for line in group['lines']):
+            group['_v3_historical'] = True
+    selected = groups
+    if any(recording_intervals.has_sync(r) or recording_intervals.cut_windows(r) for r in eligible):
+        copies = await run_blocking(db_executor, recording_intervals.evidence, uid, eligible)
+        selected = await run_blocking(
+            db_executor,
+            outline.selected_groups,
+            groups,
+            recordings,
+            copies,
+            existing,
+            existing.get(conversation_id),
+        )
+    return selected
 
 
 @_measure_reconcile_writes
@@ -2269,15 +2294,12 @@ async def reconcile(
                 cuts=owner_cuts,
                 silence_gap=silence_gap,
             )
-        # Both outline policies must skip paid work before building prompts or consulting a paid cache.
-        for group in groups:
-            if any(historical_tier.is_historical(recordings.get(line['conversation_id'])) for line in group['lines']):
-                group['_v3_historical'] = True
+        selected = await _select_outline_groups(uid, groups, recordings, eligible, existing, conversation_id)
         outlines, cache = await _reconcile_outlines(
             uid,
             key,
             token,
-            groups,
+            selected,
             cached,
             report,
             silence_seconds=silence_seconds,
@@ -2914,7 +2936,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         writers.settle_processing(uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True)
         return
     try:
-        card = media_disclosure.read_card(uid, row['id'], row, owner=True)
+        card = media_disclosure.read_card(uid, row['id'], row, owner=True, for_notes=True)
     except media_disclosure.CardUnreadable:
         return DELETION_WAIT
     if card.holds_deleted:
@@ -2975,7 +2997,10 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         # Experiment live_words_cascade: the live words the phone showed before the End that closed this
         # conversation, less what stored text covers, follow the transcript in the notes prompt. Off, or
         # for a conversation no End closed, the text is empty and the prompt is the baseline.
-        tail_text, tail_words, tail_since = live_tail.for_conversation(uid, row)
+        # A listed source authorizes only the words already on the card.
+        tail_text, tail_words, tail_since = (
+            ('', None, None) if card.listed_source else live_tail.for_conversation(uid, row)
+        )
         if tail_words is not None:
             # The count is stamped before the notes are written, not when the pass settles: the batch
             # text for the same speech usually lands within seconds, while this pass is still running,
@@ -3000,7 +3025,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                     row.get('language') or 'en',
                     Conversation(**row),
                     persistence_observer=summary_persisted,
-                    before_persist=media_disclosure.refuse_deleted_text(uid, row['id'], row),
+                    before_persist=media_disclosure.refuse_deleted_text(uid, row['id'], row, admitted=card),
                     # Backfilled rows take the live trigger so relevance, speaker and meeting context and the
                     # short-clip floor match live notes; process_conversation withholds their derived effects.
                     trigger=ProcessingTrigger.CAPTURE_END,
@@ -3076,7 +3101,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         **memory_args,
         **end_request,
     )
-    if notes and row.get('v3_quiet_repair'):  # The settle above armed its memories. A lost wake is redriven.
+    if notes and (row.get('v3_quiet_repair') or policy.flag(result, 'v3_quiet_repair')):
         try:
             enqueue_memory(uid)
         except Exception as error:

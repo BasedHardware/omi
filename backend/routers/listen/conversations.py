@@ -1827,9 +1827,7 @@ class LiveConversationController:
         # A live batch row's stored recorded_end is its creation; a calendar window counts from speech.
         timed_row = dict(conversation, recorded_end=finished_at) if server_batch_owned(conversation) else conversation
         action = decide_lifecycle_action(
-            conversation_exists=True,
-            status=conversation.get('status'),
-            in_progress_status=ConversationStatus.in_progress,
+            conversation=conversation,
             seconds_since_last_update=(self.clock() - finished_at).total_seconds(),
             conversation_creation_timeout=continuation_timeout(timed_row, self.host.conversation_creation_timeout),
         )

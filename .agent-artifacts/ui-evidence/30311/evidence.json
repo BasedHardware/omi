@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-classic-share-all.png",
+      "platform": "mobile-ios",
+      "description": "All three files are present. Share Recording is available.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-classic-share-missing.png",
+      "platform": "mobile-ios",
+      "description": "A part is unavailable. The individual files remain accessible.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

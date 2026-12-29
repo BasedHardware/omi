@@ -1,9 +1,0 @@
-{
-  "strings": [
-    {
-      "key": "transcriptReadUnavailable",
-      "en": "We can't load this transcript right now.",
-      "description": "Shown with Try Again when the saved transcript cannot be read."
-    }
-  ]
-}

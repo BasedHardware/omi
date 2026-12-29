@@ -4122,10 +4122,23 @@ export interface MergeConversationsRequest {
 
 export interface MergeConversationsResponse {
   conversation_ids: Array<string>;
+  job_id?: string | null;
   merged_conversation_id?: string | null;
   message?: string;
   status?: string;
   warning?: string | null;
+}
+
+export interface MergeJobStatusResponse {
+  failure_code: string | null;
+  job_id: string;
+  merged_conversation_id: string;
+  outcome: "success" | "rolled_back" | "held" | "failed" | "unknown";
+  settled_at: string | null;
+  source_conversation_ids: Array<string>;
+  state: "queued" | "running" | "completed" | "rolled_back" | "held" | "dead_letter";
+  terminal: boolean;
+  updated_at: string | null;
 }
 
 export interface Message {
@@ -4416,6 +4429,23 @@ export interface PageContext {
   start_date?: string | null;
   title?: string | null;
   type: "conversation" | "task" | "memory" | "recap";
+}
+
+export interface PaidRenewalOfferRequest {
+  quote_id: string;
+}
+
+export interface PaidRenewalOfferResponse {
+  amount?: number | null;
+  arm?: string | null;
+  currency?: string | null;
+  due?: number | null;
+  experiment?: string;
+  plan?: string | null;
+  quote_id?: string | null;
+  regular?: number | null;
+  renews?: number | null;
+  today?: number | null;
 }
 
 export interface Participant {
@@ -6342,6 +6372,7 @@ export interface SyncJobStartResponse {
 }
 
 export interface SyncJobStatusResponse {
+  audio_disposition?: string | null;
   error?: string | null;
   failed_segments?: number;
   job_id: string;
@@ -6359,11 +6390,13 @@ export interface SyncJobStatusResponse {
 }
 
 export interface SyncLocalFilesResultResponse {
+  audio_disposition?: string | null;
   errors?: Array<string>;
   failed_segments?: number;
   frame_outcomes_v1?: Array<FrameProcessingRange> | null;
   held_audio?: boolean | null;
   new_memories?: Array<string>;
+  reason_code?: string | null;
   speech_detected_no_text?: boolean | null;
   total_segments?: number;
   updated_memories?: Array<string>;
@@ -7087,6 +7120,7 @@ export interface VoiceInboxConfigResponse {
   active_lead_agent_name?: string | null;
   is_lead_agent: boolean;
   mode: "webhook" | "long_poll";
+  next_step?: string | null;
   ready: boolean;
   webhook_secret?: string | null;
   webhook_url?: string | null;
@@ -7126,14 +7160,18 @@ export interface VoiceInboxStatusResponse {
   last_seen_at?: string | null;
   listening: boolean;
   mode?: "webhook" | "long_poll" | null;
+  next_step?: string | null;
   pending_count: number;
   ready: boolean;
   webhook_url?: string | null;
 }
 
 export interface VoiceInboxTestResponse {
+  active_lead_agent_name?: string | null;
   error?: string | null;
+  is_lead_agent: boolean;
   mode: "webhook" | "long_poll";
+  next_step?: string | null;
   ok: boolean;
   status_code?: number | null;
   test_id?: string | null;
@@ -7877,6 +7915,7 @@ export interface OmiApiSchemas {
   "MentorNotificationSettingsUpdate": MentorNotificationSettingsUpdate;
   "MergeConversationsRequest": MergeConversationsRequest;
   "MergeConversationsResponse": MergeConversationsResponse;
+  "MergeJobStatusResponse": MergeJobStatusResponse;
   "Message": Message;
   "MessageConversation": MessageConversation;
   "MessageConversationStructured": MessageConversationStructured;
@@ -7918,6 +7957,8 @@ export interface OmiApiSchemas {
   "OutcomeRecord": OutcomeRecord;
   "OverageInfoResponse": OverageInfoResponse;
   "PageContext": PageContext;
+  "PaidRenewalOfferRequest": PaidRenewalOfferRequest;
+  "PaidRenewalOfferResponse": PaidRenewalOfferResponse;
   "Participant": Participant;
   "PayPalPaymentDetailsResponse": PayPalPaymentDetailsResponse;
   "PaymentCheckoutSessionResponse": PaymentCheckoutSessionResponse;
@@ -9459,6 +9500,17 @@ export interface OmiApiPaths {
       responses: {
         "200": MergeConversationsResponse;
         "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/conversations/merge/{job_id}": {
+    get: {
+      operationId: "get_merge_job_status_v1_conversations_merge__job_id__get";
+      responses: {
+        "200": MergeJobStatusResponse;
+        "401": void;
+        "404": void;
         "422": HTTPValidationError;
       };
     };
@@ -11770,6 +11822,24 @@ export interface OmiApiPaths {
       operationId: "get_overage_info_endpoint_v1_payments_overage_info_get";
       responses: {
         "200": OverageInfoResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/payments/paid-renewal-offer": {
+    get: {
+      operationId: "get_paid_renewal_offer_v1_payments_paid_renewal_offer_get";
+      responses: {
+        "200": PaidRenewalOfferResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+    post: {
+      operationId: "accept_paid_renewal_offer_v1_payments_paid_renewal_offer_post";
+      responses: {
+        "200": PaidRenewalOfferResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -16679,6 +16749,25 @@ export async function merge_conversations_v1_conversations_merge_post(header: { 
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function get_merge_job_status_v1_conversations_merge__job_id__get(path: { job_id: string }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<MergeJobStatusResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/conversations/merge/${path.job_id}`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function search_conversations_endpoint_v1_conversations_search_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: SearchRequest, init?: OmiApiClientInit): Promise<SearchConversationsResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/conversations/search`;
@@ -21039,6 +21128,46 @@ export async function get_overage_info_endpoint_v1_payments_overage_info_get(hea
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function get_paid_renewal_offer_v1_payments_paid_renewal_offer_get(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<PaidRenewalOfferResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/paid-renewal-offer`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function accept_paid_renewal_offer_v1_payments_paid_renewal_offer_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: PaidRenewalOfferRequest, init?: OmiApiClientInit): Promise<PaidRenewalOfferResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/paid-renewal-offer`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function payment_issue_monthly_switch_endpoint_v1_payments_payment_issue_monthly_switch_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: MonthlySwitchRequest, init?: OmiApiClientInit): Promise<PaymentStatusMessageResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/payment-issue/monthly-switch`;
@@ -25294,7 +25423,7 @@ export async function create_initial_message_v2_initial_message_post(query: { ap
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function get_messages_v2_messages_get(query: { plugin_id?: string | null, app_id?: string | null, chat_session_id?: string | null, limit?: number, offset?: number }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Array<Message>> {
+export async function get_messages_v2_messages_get(query: { plugin_id?: string | null, app_id?: string | null, chat_session_id?: string | null, limit?: number, offset?: number, conversation_id?: string | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Array<Message>> {
   const _base = init?.baseURL ?? "";
   const _path = `/v2/messages`;
   const _params = query ? Object.entries(query)
@@ -25316,7 +25445,7 @@ export async function get_messages_v2_messages_get(query: { plugin_id?: string |
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function send_message_v2_messages_post(query: { plugin_id?: string | null, app_id?: string | null, chat_session_id?: string | null }, header: { X_App_Platform?: string, authorization?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: SendMessageRequest, init?: OmiApiClientInit): Promise<ResponseMessage> {
+export async function send_message_v2_messages_post(query: { plugin_id?: string | null, app_id?: string | null, chat_session_id?: string | null, conversation_id?: string | null }, header: { X_App_Platform?: string, authorization?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: SendMessageRequest, init?: OmiApiClientInit): Promise<ResponseMessage> {
   const _base = init?.baseURL ?? "";
   const _path = `/v2/messages`;
   const _params = query ? Object.entries(query)
@@ -25340,7 +25469,7 @@ export async function send_message_v2_messages_post(query: { plugin_id?: string 
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function clear_chat_messages_v2_messages_delete(query: { app_id?: string | null, plugin_id?: string | null, chat_session_id?: string | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Message> {
+export async function clear_chat_messages_v2_messages_delete(query: { app_id?: string | null, plugin_id?: string | null, chat_session_id?: string | null, conversation_id?: string | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Message> {
   const _base = init?.baseURL ?? "";
   const _path = `/v2/messages`;
   const _params = query ? Object.entries(query)

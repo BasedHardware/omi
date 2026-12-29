@@ -948,6 +948,8 @@ def test_held_upload_cancel_refuses_owner_cancelled_row_already_erased(api, held
 
 @pytest.mark.parametrize('deleted', [False, True])
 def test_support_read_never_returns_removed_recording_text(api, monkeypatch, deleted):
+    monkeypatch.setattr(support_ops.media_disclosure.copies, 'evidence', lambda *a, **kw: {})
+    monkeypatch.setattr(support_ops.media_disclosure, 'get_firestore_client', Mock())
     row = _stored_conversation(UID, 'conv-1')
     row.update(
         recording=True,

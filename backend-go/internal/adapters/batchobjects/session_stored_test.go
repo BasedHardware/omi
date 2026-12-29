@@ -2,7 +2,7 @@ package batchobjects
 
 import (
 	"errors"
-	"io"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -20,14 +20,27 @@ func TestStoredFindsOnlyTheExactGeneration(t *testing.T) {
 	key := session.OriginalKey("content", 1)
 	for name, tc := range map[string]struct {
 		current string // the generation under the name, empty for none
-		hold    string // the hold on it, as the bucket names it
 		status  int    // a failure of the bucket itself
+		held    bool
+		event   bool   // an event-based hold
+		marks   string // the copy's metadata
 		want    session.StagedCopy
 		err     error
 	}{
-		"stored":              {current: "42", want: session.CopyStored},
-		"locked":              {current: "42", hold: "temporaryHold", want: session.CopyHeld},
-		"held for an event":   {current: "42", hold: "eventBasedHold", want: session.CopyHeld},
+		"stored":             {current: "42", want: session.CopyStored},
+		"our hold":           {current: "42", held: true, marks: `"mux-held-audio":"chief-20261223"`, want: session.CopyHeld},
+		"our mark, no hold":  {current: "42", marks: `"mux-held-audio":"chief-20261223"`, want: session.CopyStored},
+		"our mark, not ours": {current: "42", held: true, marks: `"mux-held-audio":"other"`, want: session.CopyBarred},
+		"a legal hold":       {current: "42", held: true, marks: `"legal_hold_owner":"support_legal_hold"`, want: session.CopyBarred},
+		"our and a legal hold": {current: "42", held: true, marks: `"mux-held-audio":"chief-20261223","legal_hold_owner":"support_legal_hold"`,
+			want: session.CopyBarred},
+		"an event-based hold": {current: "42", event: true, want: session.CopyBarred},
+		"ours and an event-based hold": {current: "42", held: true, event: true, marks: `"mux-held-audio":"chief-20261223"`,
+			want: session.CopyBarred},
+		"a hold without a mark": {current: "42", held: true, want: session.CopyBarred},
+		"must not be opened":    {current: "42", held: true, marks: `"mux-keep":"pre-pairing"`, want: session.CopyBarred},
+		"ours, must not be opened": {current: "42", held: true, marks: `"mux-held-audio":"chief-20261223","mux-keep":"pre-pairing"`,
+			want: session.CopyBarred},
 		"deleted":             {},
 		"replaced":            {current: "43"},
 		"no access":           {current: "42", status: http.StatusForbidden, err: ErrStorageCall},
@@ -49,11 +62,11 @@ func TestStoredFindsOnlyTheExactGeneration(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				object := `{"generation":"` + tc.current + `"`
-				if tc.hold != "" && slices.Contains(strings.Split(q.Get("fields"), ","), tc.hold) { // the bucket sends only what was asked for
-					object += `,"` + tc.hold + `":true`
+				marks, event := tc.marks, tc.event && strings.Contains(q.Get("fields"), "eventBasedHold")
+				if !strings.Contains(q.Get("fields"), "metadata") {
+					marks = "" // the bucket sends only what was asked for
 				}
-				if _, err := io.WriteString(w, object+"}"); err != nil {
+				if _, err := fmt.Fprintf(w, `{"generation":%q,"temporaryHold":%t,"eventBasedHold":%t,"metadata":{%s}}`, tc.current, tc.held && strings.Contains(q.Get("fields"), "temporaryHold"), event, marks); err != nil {
 					t.Error(err)
 				}
 			}))

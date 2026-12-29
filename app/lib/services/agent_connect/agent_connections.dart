@@ -19,6 +19,10 @@ const chatGptBrandName = 'ChatGPT';
 final chatGptDirectoryUrl =
     Uri.parse('https://chatgpt.com/plugins/plugin_asdk_app_6a1490df4c588191b9339ae21978c873?q=omi');
 
+/// OpenAI Dots inside ChatGPT, where the person pastes Omi's subscribe message into their Dot instead of opening a
+/// blank Work chat.
+final chatGptDotsUrl = Uri.parse('https://chatgpt.com/dots');
+
 /// Opens ChatGPT with [prompt] typed in the composer.
 Uri chatGptPromptUrl(String prompt) => Uri.https('chatgpt.com', '/', {'q': prompt});
 

@@ -154,8 +154,11 @@ async def early_name(body: EarlyNameRequest, _retry: int = Depends(verify_cloud_
         return {}
     args = body.uid, body.cid, [body.revision, body.due]
     try:
-        claim = await run_blocking(db_executor, store.update_early_name, *args, retry=retried)
-        if 'wake' in claim:
+        rewrites = await run_blocking(db_executor, early_name_budget.rewrites_allowed)
+        claim = await run_blocking(db_executor, store.update_early_name, *args, retry=retried, rewrites=rewrites)
+        if claim.get('held'):
+            metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('rewrite_held').inc())
+        elif 'wake' in claim:
             await run_blocking(db_executor, triggers.enqueue_early_name, body.uid, body.cid, claim['wake'])
         elif 'attempt' in claim and live_title_enabled():
             try:
