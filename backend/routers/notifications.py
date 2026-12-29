@@ -131,7 +131,8 @@ def send_app_notification_to_user(
         raise HTTPException(status_code=403, detail="Invalid API key")
 
     # Get app details and convert to App model; a malformed stored app is treated as missing, not a 500.
-    app = App.deserialize_safe(get_available_app_by_id(aid, uid, fresh=True))
+    app_data = get_available_app_by_id(aid, uid, fresh=True)
+    app = App.deserialize_safe(app_data)
     if not app:
         raise HTTPException(status_code=404, detail='App not found')
 
