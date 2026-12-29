@@ -89,6 +89,7 @@ _PRECEDING_FIELDS = (
     'has_photos',
     'capture_group',
     'uses_custom_stt',
+    'own_key_refusal',
     'external_data.duplicate_capture_of',
     'relevance_decision.trigger',
     'sync_merged_into',

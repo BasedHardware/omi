@@ -87,7 +87,7 @@ def omit_null_processing_state(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def clear_summary_retryable(payload: dict[str, Any]) -> dict[str, Any]:
-    """A processing result answers a pending summary retry.
+    """A processing result answers a pending summary retry, and ends the wait for the person's own key.
 
     Used by the enrichment persists: a row that carried
     ``summary_retryable=True`` now holds the outcome of a new processing pass,
@@ -99,6 +99,8 @@ def clear_summary_retryable(payload: dict[str, Any]) -> dict[str, Any]:
         payload.pop('summary_retryable', None)
     else:
         payload['summary_retryable'] = None
+    if payload.get('own_key_refusal') is not None:
+        payload['own_key_refusal'] = None
     return payload
 
 

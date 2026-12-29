@@ -169,6 +169,7 @@ def neutralize_minimum_title(
     if (
         row.get('finalization_status') == 'dead_letter'
         or row.get('summary_retryable')
+        or row.get('own_key_refusal')
         or str(row.get('user_title') or '').strip()
     ):
         return row

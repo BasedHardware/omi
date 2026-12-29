@@ -103,6 +103,7 @@ from utils.other.endpoints import with_rate_limit, get_current_user_uid
 from utils.other.from_segments_503 import FromSegments503Route
 from utils.other.raise_site import serialized_detail_bytes
 from utils.llm.gateway_error_contract import (
+    byok_failure_class_of,
     is_retryable_processing_http_exception,
     retryable_processing_response,
     retryable_provider_failure_http_exception,
@@ -125,7 +126,7 @@ from utils import external_list_reads as external_lists
 from utils import external_polling_cache as polling_cache
 from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
 from utils.batch_pipeline.realtime_webhooks import dispatch_uploaded_transcript
-from utils.conversations import history_gate, media_disclosure, transcribing_hold
+from utils.conversations import history_gate, media_disclosure, own_key_uploads, transcribing_hold
 from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
 from config.conversations_v3 import released_audio_purge_paused
@@ -2354,6 +2355,9 @@ def _ingest_conversation_from_segments(
                 resumable_conversation = OmiConversation.model_validate(
                     strip_client_processing(dict(existing_conversation))
                 )
+            elif resumable and stale_claim is None and own_key_uploads.waits(existing_conversation):
+                own_key_uploads.require_own_key(uid, existing_conversation)
+                resumable_conversation = own_key_uploads.resume(existing_conversation)
             elif stale_claim is None:
                 if resumable and existing_conversation.get('status') == ConversationStatus.processing:
                     return _FromSegmentsUpload(request, conversation_id)
@@ -2483,6 +2487,8 @@ def _ingest_conversation_from_segments(
 def _replay_from_segments(
     uid: str, existing_conversation: dict, request: CreateConversationFromTranscriptRequest
 ) -> ConversationResponse:
+    if own_key_uploads.waits(existing_conversation):
+        raise own_key_uploads.refusal_answer(existing_conversation)
     existing_conversation = _bind_late_client_projection(uid, existing_conversation, request)
     if existing_conversation.get('status') == ConversationStatus.processing:
         # Clients can acknowledge uploads by HTTP status alone. Keep them retrying
@@ -2493,6 +2499,25 @@ def _replay_from_segments(
     if receipt is not None:
         existing_conversation['meeting_treatment_eligible'] = bool(receipt.get('meeting_treatment_eligible'))
     return _conversation_response_from_data(existing_conversation)
+
+
+def _answer_if_deleted_meanwhile(
+    uid: str, conversation_id: str, client_session_id: str
+) -> Optional[ConversationResponse]:
+    """A delete that commits while the notes run must win, whether they were written or refused.
+
+    Without this check the loser of the race stores the row the user just deleted. Both identities
+    are checked (derived uuid5 and the raw session id, matching admission), and a hit also purges
+    the row this call may have created, so the retired identity is not published by our response.
+    """
+    if not (
+        conversation_tombstones.is_deleted(uid, conversation_id)
+        or conversation_tombstones.is_deleted(uid, client_session_id)
+    ):
+        return None
+    logger.info('from_segments_tombstoned_suppress')
+    remove_deleted_upload_or_retry(uid, conversation_id)
+    return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
 
 
 def _process_from_segments_inline(
@@ -2507,10 +2532,13 @@ def _process_from_segments_inline(
     language_code, resumable_processing = upload.language_code, upload.resumable
     if create_conversation_obj is None:
         raise retryable_processing_response('from_segments_processing_in_flight')
+    shown_for = getattr(create_conversation_obj, 'own_key_refusal', None)
     if conversation_id:
         if create_payload is None:
             claim_updates = {'external_data.from_segments_claimed_at': datetime.now(timezone.utc)}
-            if stale_claim is None:
+            if shown_for:
+                admitted = own_key_uploads.claim(uid, create_conversation_obj)
+            elif stale_claim is None:
                 admitted = lifecycle_service.admit_processing(uid, conversation_id, extra_updates=claim_updates)
             else:
                 admitted = lifecycle_service.reclaim_stale_processing(
@@ -2563,9 +2591,17 @@ def _process_from_segments_inline(
         elif resumable_processing and not isinstance(error, HTTPException):
             provider_error = retryable_provider_failure_http_exception(error, route='conversation_processing')
         if conversation_id:
-            if provider_error is not None or (resumable_processing and is_retryable_processing_http_exception(error)):
+            refusal = (byok_failure_class_of(error) if resumable_processing else None) or shown_for
+            retried = resumable_processing and is_retryable_processing_http_exception(error)
+            if provider_error is not None or retried or refusal:
                 try:
-                    lifecycle_service.rollback_processing_admission(uid, conversation_id)
+                    if refusal:
+                        deleted = _answer_if_deleted_meanwhile(uid, conversation_id, request.client_session_id)
+                        if deleted is not None:
+                            return deleted
+                        own_key_uploads.show_without_notes(uid, create_conversation_obj, refusal, shown_for=shown_for)
+                    else:
+                        lifecycle_service.rollback_processing_admission(uid, conversation_id)
                 except Exception:
                     logger.warning('from_segments_claim_rollback_failed')
             else:
@@ -2580,33 +2616,16 @@ def _process_from_segments_inline(
     if client_projection is not None and not request.client_session_id:
         conversations_db.bind_client_processing(uid, conversation.id, client_processing_mutation(client_projection))
     if request.client_session_id:
-        # A delete committing while processing ran must win: re-check intent
-        # before the final persist, otherwise the loser of the admission race
-        # re-persists the row the user just deleted. Both identities are
-        # checked (derived uuid5 and the raw session id, matching admission),
-        # and a hit also purges the processing/processing-completed row this
-        # call may have created or completed, so the retired identity is not
-        # published by our own response path.
-        suppress_id = None
-        if conversation_tombstones.is_deleted(uid, conversation.id):
-            suppress_id = conversation.id
-        elif conversation_tombstones.is_deleted(uid, request.client_session_id):
-            suppress_id = request.client_session_id
-        if suppress_id is not None:
-            logger.info('from_segments_tombstoned_suppress')
-            remove_deleted_upload_or_retry(uid, conversation.id)
-            return ConversationResponse(id=conversation.id, status='deleted', discarded=True)
+        deleted = _answer_if_deleted_meanwhile(uid, conversation.id, request.client_session_id)
+        if deleted is not None:
+            return deleted
 
         lifecycle_service.persist_processed_conversation(
             uid, omit_null_processing_state(strip_client_processing(conversation.model_dump()))
         )
 
-    if request.folder_id is not None:
-        # A preset folder skips AI folder assignment, and with it the count refresh that assignment does.
-        try:
-            folders_db.update_folder_conversation_count(uid, request.folder_id)
-        except Exception:
-            logger.warning('from_segments_folder_count_refresh_failed')
+    # A preset folder skips AI folder assignment, and with it the count refresh that assignment does.
+    own_key_uploads.refresh_folder_count(uid, request.folder_id)
 
     conversation.external_data = {
         **(conversation.external_data or {}),
@@ -2643,11 +2662,8 @@ def _hand_off_from_segments(uid: str, upload: _FromSegmentsUpload, *, client_kin
         return
     if upload.create_payload is not None:
         payload = {**upload.create_payload, 'status': ConversationStatus.in_progress}
-        if lifecycle_service.create_unadmitted_conversation(uid, payload) and upload.request.folder_id is not None:
-            try:
-                folders_db.update_folder_conversation_count(uid, upload.request.folder_id)
-            except Exception:
-                logger.warning('from_segments_folder_count_refresh_failed')
+        if lifecycle_service.create_unadmitted_conversation(uid, payload):
+            own_key_uploads.refresh_folder_count(uid, upload.request.folder_id)
     elif upload.stale_claim is not None:
         lifecycle_service.rollback_processing_admission(uid, conversation_id)
     try:
@@ -2756,16 +2772,21 @@ async def create_conversation_from_segments_user(
     )
     if isinstance(upload, ConversationResponse):
         return upload
-    if durable:
+    if durable and not getattr(upload.conversation, 'own_key_refusal', None):
         await run_blocking(
             db_executor,
             partial(_hand_off_from_segments, uid, upload, client_kind=client_kind, app_build=app_build),
         )
         await run_blocking(db_executor, _send_uploaded_transcript, uid, upload, client_kind)
     elif upload.conversation is not None:
+        turn = await run_blocking(db_executor, own_key_uploads.OwnKeyRun, uid)
+        refusal = await run_blocking(db_executor, turn.hold, upload.conversation, upload.create_payload)
+        if refusal is not None:
+            raise refusal
+        notes = partial(_process_from_segments_inline, uid, upload, client_kind=client_kind, app_build=app_build)
 
         def process_and_send() -> ConversationResponse:
-            answer = _process_from_segments_inline(uid, upload, client_kind=client_kind, app_build=app_build)
+            answer = turn.run(notes)
             if answer.status != 'deleted':
                 _send_uploaded_transcript(uid, upload, client_kind)
             return answer

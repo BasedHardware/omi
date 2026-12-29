@@ -125,6 +125,7 @@ FULL = base(
     summary_retryable=True,
     home_step='ready',
     transcription_wait='overdue',
+    own_key_refusal='byok_quota',
     transcription_admission='processing',
     transcript_segments=[
         seg(id='s-1', speaker='SPEAKER_02', is_user=True, translations=[{'lang': 'de', 'text': 'hallo'}]),

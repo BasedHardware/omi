@@ -41,6 +41,15 @@ BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL = {
     'message': 'The configured OpenRouter workspace has no eligible endpoint. '
     'Review its guardrail, data policy, and provider key settings to restore processing.',
 }
+_BYOK_ERROR_DETAILS = {
+    detail['code']: detail
+    for detail in (
+        BYOK_RATE_LIMIT_ERROR_DETAIL,
+        BYOK_QUOTA_ERROR_DETAIL,
+        BYOK_INVALID_KEY_ERROR_DETAIL,
+        BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL,
+    )
+}
 # Anthropic's stable wordings for account state only the user can fix; direct-lane
 # BYOK raises them as a plain 400, so the provider's own text is the only classifier.
 _ANTHROPIC_QUOTA_EXHAUSTED_MARKERS = (
@@ -454,6 +463,13 @@ def is_byok_account_state_http_exception(error: BaseException) -> bool:
     if not isinstance(detail, Mapping):
         return False
     return _string_value(detail.get('code')) in _BYOK_ACCOUNT_STATE_FAILURE_CLASSES
+
+
+def byok_refusal_http_exception(code: str, retry_after_seconds: int) -> HTTPException:
+    """The typed refusal of ``conversation_processing_http_exception``, with the time of the next attempt."""
+    return HTTPException(
+        status_code=429, detail=_BYOK_ERROR_DETAILS[code], headers={'Retry-After': str(retry_after_seconds)}
+    )
 
 
 def is_retryable_processing_http_exception(error: BaseException) -> bool:

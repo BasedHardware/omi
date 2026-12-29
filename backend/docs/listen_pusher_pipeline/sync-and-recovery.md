@@ -578,7 +578,9 @@ derived from its content.
 
 Uploads carrying BYOK keys, deployments without Cloud Tasks and the developer API
 run the notes in the API process, because a job cannot hold request keys and the
-developer API answers with the finished conversation.
+developer API answers with the finished conversation. When a provider refuses the
+person's key, the conversation is shown with its text and without notes until a later
+upload succeeds ([runbook](../runbooks/byok-provider-failures.md#uploaded-transcripts-without-notes)).
 
 A delete during processing wins: the job finds the row gone, or the recording's
 session id tombstoned, and writes nothing. See the

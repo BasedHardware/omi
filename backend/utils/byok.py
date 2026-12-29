@@ -15,6 +15,7 @@ validated against enrolled fingerprints so that:
 
 import hashlib
 import hmac
+import json
 import logging
 import os
 import threading
@@ -146,6 +147,17 @@ def has_byok_keys() -> bool:
     """True if the current request carries at least one BYOK header."""
     keys = _byok_ctx.get()
     return bool(keys)
+
+
+def request_keys_fingerprint(uid: str) -> Optional[str]:
+    """One value for all keys of this request, or None without any. It changes when one of them does.
+
+    The account is part of it, so stored values do not show that two people use the same keys.
+    """
+    keys = get_byok_keys()
+    if not keys:
+        return None
+    return peppered_fingerprint(hashlib.sha256(json.dumps([uid, sorted(keys.items())]).encode()).hexdigest())
 
 
 def has_validated_byok_keys() -> bool:

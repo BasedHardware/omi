@@ -128,7 +128,7 @@ from utils.conversations.mcp_transcript_search import (
     search_transcript_conversation_ids,
 )
 from models.conversation_enums import ConversationStatus, ConversationVisibility
-from utils.conversations import media_disclosure
+from utils.conversations import media_disclosure, own_key_uploads
 from utils.conversations.outgoing import ask_again_if_unread
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
@@ -1479,6 +1479,8 @@ def _prepare_reprocess(
         return pending
     try:
         cut = cut_view(uid, conversation_id, conversation)
+        if cut is None:
+            own_key_uploads.require_own_key(uid, conversation)
     except HTTPException:
         _release_reprocess_slot(uid, rate_limit_expiry)
         raise

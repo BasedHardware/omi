@@ -3521,7 +3521,7 @@ def _process_conversation_steps(
         # minimum's local_pending); the object the caller returns must agree,
         # not answer the stale pending state back to the client.
         conversation.processing_state = None
-    conversation.summary_retryable = None  # merge-cleared by the payload the same way
+    conversation.summary_retryable = conversation.own_key_refusal = None  # merge-cleared by the payload the same way
     yield
     if is_initial_creation:
         persisted = lifecycle_service.create_completed_conversation(uid, payload, idempotent=True)

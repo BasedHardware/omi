@@ -711,6 +711,10 @@ case(
     'rowprep-minimum-title-dead-letter',
     base_row(finalization_status='dead_letter', structured={'title': ECHO_TITLE}, **SHORT),
 )
+case(
+    'rowprep-minimum-title-own-key-refused',
+    base_row(own_key_refusal='byok_quota', structured={'title': ECHO_TITLE}, **SHORT),
+)
 LAZY = [segment(0, 'one two three four five six seven eight nine ten'), segment(1, 'More.')]
 case(
     'rowprep-minimum-title-lazy-preview',

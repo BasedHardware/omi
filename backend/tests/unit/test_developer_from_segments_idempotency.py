@@ -848,10 +848,10 @@ def test_an_unreadable_deletion_marker_keeps_the_upload_for_its_retry(monkeypatc
 
 
 @pytest.mark.parametrize('headers', [{}, {'X-App-Platform': 'macos'}], ids=['default', 'macos'])
-def test_from_segments_returns_byok_rate_limit_and_releases_idempotent_claim(monkeypatch, headers):
-    """Typed processing errors retain the existing idempotent cleanup path."""
+def test_from_segments_returns_byok_rate_limit_and_keeps_the_transcript(monkeypatch, headers):
     expected_id = developer._from_segments_conversation_id('uid1', 'byok-rate-limited-session')
-    delete = MagicMock()
+    delete, claim = MagicMock(), MagicMock(return_value=True)
+    monkeypatch.setattr(conversations_db, 'claim_conversation_status', claim)
     monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
     monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
     monkeypatch.setattr(conversations_db, 'delete_conversation', delete)
@@ -889,7 +889,9 @@ def test_from_segments_returns_byok_rate_limit_and_releases_idempotent_claim(mon
         response.json()['detail']['message']
         == 'The configured provider account is rate limited. Please retry later or check its limits.'
     )
-    delete.assert_called_once_with('uid1', expected_id)
+    delete.assert_not_called()
+    assert claim.call_args.args == ('uid1', expected_id, ConversationStatus.processing, ConversationStatus.completed)
+    assert claim.call_args.kwargs['extra_updates']['own_key_refusal'] == 'byok_rate_limit'
 
 
 def test_client_session_id_atomic_claim_winner_processes_once(monkeypatch):

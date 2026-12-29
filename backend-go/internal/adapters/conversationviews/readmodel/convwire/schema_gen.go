@@ -63,6 +63,7 @@ func conversationSchema() *model {
 		{name: "client_processing", t: &typ{kind: kindOptional, elem: &typ{kind: kindModel, model: "ClientProcessing"}}, def: "null"},
 		{name: "processing_state", t: &typ{kind: kindOptional, elem: &typ{kind: kindLiteral, enum: true, lits: []any{"local_pending", "none"}}}, def: "null"},
 		{name: "summary_retryable", t: &typ{kind: kindOptional, elem: &typ{kind: kindBool}}, def: "null"},
+		{name: "own_key_refusal", t: &typ{kind: kindOptional, elem: &typ{kind: kindLiteral, lits: []any{"byok_quota", "byok_invalid_key", "byok_rate_limit", "byok_route_unavailable"}}}, def: "null"},
 		{name: "home_step", t: &typ{kind: kindOptional, elem: &typ{kind: kindLiteral, lits: []any{"ready", "transcribing", "writing_notes", "failed", "noise"}}}, def: "null"},
 		{name: "transcription_wait", t: &typ{kind: kindOptional, elem: &typ{kind: kindLiteral, lits: []any{"overdue", "failed"}}}, def: "null"},
 		{name: "transcription_admission", t: &typ{kind: kindOptional, elem: &typ{kind: kindLiteral, lits: []any{"allowance_held", "processing"}}}, def: "null"},

@@ -43,7 +43,9 @@ def test_admission_is_one_transaction_and_second_claim_cannot_strand_half_the_so
     assert len(tx.creates) == 1 and len(tx.updates) == 2
 
 
-@pytest.mark.parametrize('patch', [{'status': 'processing'}, {'deleted': True}, {'is_locked': True}])
+@pytest.mark.parametrize(
+    'patch', [{'status': 'processing'}, {'deleted': True}, {'is_locked': True}, {'own_key_refusal': 'byok_quota'}]
+)
 def test_admission_rereads_compatibility_before_any_source_mutation(store, patch):
     row(store, 'b').update(patch)
     assert admit(store) is None

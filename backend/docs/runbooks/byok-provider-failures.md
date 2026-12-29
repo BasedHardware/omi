@@ -59,6 +59,31 @@ restriction mapping. Recognized account restrictions still return a typed 429.
 Other terminal route exclusions return the generic 500. Notes can still recover
 through their one-shot reroute.
 
+## Uploaded transcripts without notes
+
+`POST /v1/conversations/from-segments` with own keys runs the notes in the request. When the provider refuses the
+key, also after the response wait has ended, the route:
+
+1. shows the conversation with its text: `completed`, the first words as title, no summary, and the reason in
+   `own_key_refusal`. `terminal_no_derived_effects` keeps memories, tasks, notifications, merges and server summary
+   repair away from it, and `POST /v1/conversations/merge` refuses it. Lists keep that title. The neutral "Recording · time" title would also hide the card on Home,
+   which takes such a row without a coming summary for noise;
+2. pauses the account (`database/own_key_pause.py`). Uploads that arrive meanwhile are shown the same way without a run.
+   All of them are answered with the same typed 429, plus `Retry-After`, so the client keeps its copy and sends again;
+3. lets one upload try after 1, 2, 4 … 60 minutes. Notes written ends the pause, and so do different keys. A discard
+   does not, because it can be decided without the provider.
+
+The notes come with a later upload of the same transcript, on the same conversation, which stays readable meanwhile.
+Nothing queues a job for them. A repeat or a "Generate Summary" without the person's keys gets the typed 429 until seven
+days after the last signal from the person's computer (`byok.last_seen_at` on the user). After that it is an ordinary Omi
+account: the request runs on Omi's keys, within the limits of its Omi plan.
+
+If the person deletes the recording while the provider refuses the key, the row is removed and the answer is `deleted`.
+
+The pause is one Redis record per account that expires after seven days. Its key fingerprint includes the account, so
+two people with the same keys have different ones. Without Redis every upload runs, as before.
+To end a pause by hand, delete `own_key_pause:v1:<uid>`.
+
 ## Metrics
 
 `omi_capture_finalization_failures_total{reason="byok_provider"}` carries these
