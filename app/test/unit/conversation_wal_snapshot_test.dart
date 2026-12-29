@@ -381,6 +381,46 @@ void main() {
     expect(posts.map((p) => p.pair), [s1c1]);
   });
 
+  // Such rows are admitted for the signed-in account, so its deletions must fence them too.
+  for (final owner in [null, 'legacy']) {
+    for (final restart in [false, true]) {
+      for (final manual in [false, true]) {
+        test('a deleted card with owner $owner is never sent, restart $restart, manual $manual', () async {
+          await twoCards(split: false);
+          await reopen();
+          final row = sync.testWals.last..ownerUid = owner;
+          final audio = await audioOf(row);
+          if (restart) {
+            await deleteCard('second');
+            await reopen();
+          } else {
+            await SharedPreferencesUtil().recordConfirmedConversationDelete('second');
+          }
+          final posts = await peer({s1c1, s2c2});
+          await sendAll(manual: manual);
+          await sendAll(manual: !manual);
+          expect(posts.map((p) => p.pair), [s1c1]);
+          final kept = sync.testWals.last;
+          expect((kept.ownerUid, kept.conversationId, kept.status), (owner, 'second', WalStatus.synced));
+          expect(await audioOf(kept), audio);
+        });
+      }
+    }
+  }
+
+  test('a card without an owner belongs to the account whose sign-out is still pending', () async {
+    await twoCards(split: false);
+    final row = sync.testWals.last..ownerUid = null;
+    final prefs = SharedPreferencesUtil();
+    await prefs.saveString(WalFileManager.ownerStampPendingKey, 'owner-b');
+    await deleteCard('second');
+    expect(row.status, WalStatus.miss);
+    await prefs.remove(WalFileManager.ownerStampPendingKey);
+    expect(isAutoUploadEligible(row), isTrue);
+    await deleteCard('second');
+    expect(row.status, WalStatus.synced);
+  });
+
   test('the mark adds no stored field', () async {
     await twoCards(split: false);
     final before = (await WalFileManager.loadIndexedWals()).map((w) => w.toJson()).toList();

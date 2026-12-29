@@ -7,8 +7,7 @@ typedef _CloseKey = (int generation, String owner, String? recording, int start)
 bool _uploadTargetDeleted(Wal wal) =>
     wal.onDeviceUploadFailure == WalProcessingPolicy.conversationDeleted ||
     (wal.conversationId?.isNotEmpty == true &&
-        wal.ownerUid?.isNotEmpty == true &&
-        wal.ownerUid == SharedPreferencesUtil().uid &&
+        _walOwnedBy(wal, _currentWalOwnerUid()) &&
         SharedPreferencesUtil().isConversationDeleteConfirmed(wal.conversationId!));
 
 /// A frame's place in its capture. The epoch grows whenever the source restarts its frame count.

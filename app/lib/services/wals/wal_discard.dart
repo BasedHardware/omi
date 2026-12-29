@@ -27,7 +27,7 @@ extension _WalDiscard on LocalWalSyncImpl {
   Future<bool> _settleDeletedCard(String owner, String id) async {
     if (!_walReady.isCompleted) return false;
     final generation = _sessionGeneration;
-    bool ofCard(Wal wal) => wal.conversationId == id && wal.ownerUid == owner;
+    bool ofCard(Wal wal) => wal.conversationId == id && _walOwnedBy(wal, owner);
     if (!_ledgerRows.any(ofCard)) return true;
     try {
       return await _enqueueBuffer(() async {

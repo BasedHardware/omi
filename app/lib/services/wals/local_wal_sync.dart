@@ -541,16 +541,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     if (_deletedOwners.contains(owner)) return false;
     // Native migration must resolve receipt ownership before any reader/drain sees it.
     if (walNeedsBatchOwner(wal)) return false;
-    return (owner ?? _ownerlessOwnerUid()) == _currentWalOwnerUid() || owner == 'legacy';
-  }
-
-  /// The one owner of every ownerless (pre-stamping) row: the account whose sign-out stamp
-  /// has not committed ([WalFileManager.pendingOwnerStamp]), else the signed-in one. Admission
-  /// (so display, playback and upload) and account purge both ask it, so no account sees,
-  /// uploads or deletes another's ownerless audio; it stays on disk until that stamp commits.
-  String _ownerlessOwnerUid() {
-    final pending = WalFileManager.pendingOwnerStamp;
-    return pending.isEmpty ? _currentWalOwnerUid() : pending;
+    return _walOwnedBy(wal, _currentWalOwnerUid());
   }
 
   /// Partitions a freshly-loaded disk index into current-session records and
