@@ -399,7 +399,13 @@ def test_actual_artifact_authorize_path_read_counts_and_exact_off_order(monkeypa
             for i in range(20):
                 db.rows[SOURCE_PATH]['title'] = f'live-{i}'
                 snapshots = {} if export_snapshots else None
-                outputs.append(retention.batch_artifact_authorize(store, item, snapshots=snapshots))
+                # Native admission receives the current subscription without requesting full snapshots.
+                db.rows['users', UID]['subscription'] = {'plan': 'plus', 'current_period_end': i}
+                subscription = {}
+                outputs.append(
+                    retention.batch_artifact_authorize(store, item, snapshots=snapshots, subscription_out=subscription)
+                )
+                assert subscription == {'plan': 'plus', 'current_period_end': i}
                 if snapshots is not None:
                     assert snapshots['conversations']['source']['title'] == f'live-{i}'
         counts.append(len(reads))
