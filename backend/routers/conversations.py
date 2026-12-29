@@ -448,15 +448,16 @@ def _validate_conversation_access(
     return conversation
 
 
-def read_card(uid: str, cid: str, row: dict, *, owner: bool = True, detail: bool = False) -> media_disclosure.CardRead:
-    """Only detail and the public link accept a visible source. An unreadable card returns a retryable 503."""
+def read_card(
+    uid: str, cid: str, row: dict, *, owner: bool = True, detail: bool = False, for_notes: bool = False
+) -> media_disclosure.CardRead:
+    """An unreadable card returns a retryable 503. Only detail, the public link and owner notes opt in."""
     with retry_if_unreadable('card_sources'):
-        return media_disclosure.read_card(uid, cid, row, owner=owner, allow_claimed_sources=detail)
+        return media_disclosure.read_card(uid, cid, row, owner=owner, allow_claimed_sources=detail, for_notes=for_notes)
 
 
-def cut_view(uid: str, conversation_id: str, conversation: dict) -> dict | None:
+def cut_view(card: media_disclosure.CardRead) -> dict | None:
     """What the owner still sees of a card they deleted a piece of, else None. 404 where a detail read is one."""
-    card = read_card(uid, conversation_id, conversation)
     if card.view is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return card.view if card.cut else None
@@ -1478,7 +1479,8 @@ def _prepare_reprocess(
             )
         return pending
     try:
-        cut = cut_view(uid, conversation_id, conversation)
+        card = read_card(uid, conversation_id, conversation, for_notes=True)
+        cut = cut_view(card)
     except HTTPException:
         _release_reprocess_slot(uid, rate_limit_expiry)
         raise
@@ -1507,7 +1509,7 @@ def _prepare_reprocess(
     user_kept = was_discarded or bool(conversation.get('sync_relevance_user_kept'))
     # A hidden conversation's derived effects are not trusted to be current.
     effects_transcript = None if was_discarded else conversation.get(DERIVED_EFFECTS_TRANSCRIPT_FIELD)
-    before_persist = media_disclosure.refuse_deleted_text(uid, conversation_id, conversation)
+    before_persist = media_disclosure.refuse_deleted_text(uid, conversation_id, conversation, admitted=card)
     conversation = deserialize_conversation(conversation)
     if not language_code:
         language_code = conversation.language or 'en'
@@ -4717,7 +4719,7 @@ def test_prompt(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "test:prompt")),
 ):
     conversation_data = _get_valid_conversation_by_id(uid, conversation_id)
-    cut = cut_view(uid, conversation_id, conversation_data)
+    cut = cut_view(read_card(uid, conversation_id, conversation_data))
     if cut is not None:
         conversation_data = {**conversation_data, 'transcript_segments': cut['transcript_segments']}
     conversation = deserialize_conversation(conversation_data)

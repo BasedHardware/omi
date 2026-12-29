@@ -179,6 +179,8 @@ class CardRead:
     releasing: bool = False
     # Only a row awaiting its lines may be reconsidered after an empty result.
     needs_lines: bool = False
+    # Notes were admitted through this card's claim on a source that is also listed.
+    listed_source: bool = False
 
 
 def _windows(
@@ -681,6 +683,7 @@ def read_card(
     listed: bool = False,
     preview: bool = False,
     allow_claimed_sources: bool = False,
+    for_notes: bool = False,
 ) -> CardRead:
     """Verify live reciprocal sources with masked reads, then check each card segment.
 
@@ -691,6 +694,7 @@ def read_card(
     into, as an app does.
     """
     ids = row.get('v3_recording_ids')
+    owner_notes = for_notes and owner and row.get('v3_derived') is True and row.get('id') == cid
     # A page has asked by now what was merged into its cards.
     asks_origins = page is None and not owner
     if ids is None or ids == []:
@@ -715,14 +719,16 @@ def read_card(
         elsewhere: list[dict[str, Any]] = []
         redirects: dict[str, str] = {}
         reads: list[datetime | None] = []
-        withheld = uncertain = missing = withdrawn = False
+        withheld = uncertain = missing = withdrawn = listed_source = False
         for rid in dict.fromkeys(ids):
             source, blocked, gone = _resolve_source(
-                uid, rid, client, user, sources, anchors, claimant=cid if allow_claimed_sources else None
+                uid, rid, client, user, sources, anchors, claimant=cid if allow_claimed_sources or owner_notes else None
             )
             if source is None:
                 uncertain = missing = True
                 continue
+            if owner_notes and source.get('recording') is not True:
+                listed_source = True
             if blocked:
                 # An unavailable source can only be isolated with authoritative bounds.
                 bounds = _interval(dict(start=source.get('started_at'), end=source.get('finished_at')))
@@ -760,7 +766,7 @@ def read_card(
                     continue
                 for claim in others[ref.id]:
                     # A line can straddle two live conversations. That hides nothing from the person who owns both.
-                    if owner and claim.get('start') and claim.get('end'):
+                    if owner and not listed_source and claim.get('start') and claim.get('end'):
                         shared.append(_claim_window(claim))
                     else:
                         elsewhere.append(claim)
@@ -794,6 +800,10 @@ def read_card(
                 if len(shown) == len(original):
                     for line, stored in zip(shown, original):
                         line.update({key: stored[key] for key in ('person_id', 'speaker_id') if key in stored})
+        # A writer uses the stored transcript, never a reduced view. Require full coverage by
+        # the card's own claims, without borrowing time from its neighbours.
+        if listed_source and view is not row:
+            return CardRead(None, holds_deleted=True, releasing=releasing)
         if asks_origins and view is not None and not _merge_kept(uid, cid, row, sources, client, user, markers):
             return CardRead(None)
         if view is not None and view is not row:
@@ -805,22 +815,24 @@ def read_card(
                 _stamp(view, row, [])
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
-        return CardRead(view, bool(cuts), holds_deleted, releasing)
+        return CardRead(view, bool(cuts), holds_deleted, releasing, listed_source=listed_source)
     except (*READ_ERRORS, KeyError, ConversationMarkersUnavailable) as error:
         raise CardUnreadable from error
     except (ValueError, OverflowError):
         return CardRead(None, holds_deleted=True, releasing=releasing)
 
 
-def refuse_deleted_text(uid: str, cid: str, row: dict[str, Any]) -> Callable[[Any], None]:
+def refuse_deleted_text(
+    uid: str, cid: str, row: dict[str, Any], *, admitted: CardRead | None = None
+) -> Callable[[Any], None]:
     """The check just before the save: a piece can be deleted while the model reads the text of ``row``."""
 
     def check(_conversation: Any) -> None:
         try:
-            card = read_card(uid, cid, row, owner=True)
+            card = read_card(uid, cid, row, owner=True, for_notes=True)
         except CardUnreadable as error:
             raise ProcessingPersistenceFenced('deletion_state_unreadable') from error
-        if card.holds_deleted:
+        if card.holds_deleted or (admitted and admitted.listed_source and not card.listed_source):
             raise ProcessingPersistenceFenced('deletion_state_unreadable' if card.releasing else PIECE_DELETED)
 
     return check
