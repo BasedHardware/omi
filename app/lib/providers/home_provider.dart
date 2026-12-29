@@ -462,9 +462,7 @@ class HomeProvider extends ChangeNotifier {
 
   String getLanguageName(String code) {
     // A stored code can outlive the list that offered it.
-    return primaryLanguageOption(availableLanguages, code)?.key ??
-        primaryLanguageOption(_bundledLanguages, code)?.key ??
-        code;
+    return primaryLanguageOption(availableLanguages, code, fallback: _bundledLanguages)?.key ?? code;
   }
 
   Future setUserPeople() async {

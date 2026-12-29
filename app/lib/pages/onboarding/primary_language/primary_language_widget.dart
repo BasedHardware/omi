@@ -115,8 +115,14 @@ class _PrimaryLanguageWidgetState extends State<PrimaryLanguageWidget> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final saved = SharedPreferencesUtil().userPrimaryLanguage;
-      final code = saved.isNotEmpty ? saved : WidgetsBinding.instance.platformDispatcher.locale.toLanguageTag();
-      final option = primaryLanguageOption(context.read<HomeProvider>().availableLanguages, code);
+      // A phone's country is not a regional speech preference. Keep the base default
+      // (especially en) unless the user has already selected a variant.
+      final locale = WidgetsBinding.instance.platformDispatcher.locale;
+      final options = context.read<HomeProvider>().availableLanguages;
+      final option = saved.isNotEmpty
+          ? primaryLanguageOption(options, saved)
+          : primaryLanguageOption(options, locale.languageCode) ??
+              primaryLanguageOption(options, locale.toLanguageTag());
       if (option == null && saved.isEmpty) return;
       setState(() {
         // A catalog alias is for display only. Keep a saved regional preference intact.

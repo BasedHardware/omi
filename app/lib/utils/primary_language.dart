@@ -1,4 +1,5 @@
 // Shared matching for the primary speech language in onboarding and Settings.
+// Search aliases and saved locale variants never add options to the served catalog.
 
 import 'dart:ui' show Locale;
 
@@ -8,7 +9,8 @@ String _tag(String code) => code.trim().replaceAll('_', '-').toLowerCase();
 
 /// Resolve only to a row the picker actually offers. Prefer a matching script
 /// over a generic language when a device also supplies a region.
-MapEntry<String, String>? primaryLanguageOption(Map<String, String> options, String code) {
+MapEntry<String, String>? primaryLanguageOption(Map<String, String> options, String code,
+    {Map<String, String> fallback = const {}}) {
   final tag = _tag(code);
   final parts = tag.split('-');
   for (final candidate in {
@@ -16,8 +18,10 @@ MapEntry<String, String>? primaryLanguageOption(Map<String, String> options, Str
     if (parts.length > 2 && parts[1].length == 4) '${parts.first}-${parts[1]}',
     parts.first
   }) {
-    for (final entry in options.entries) {
-      if (_tag(entry.value) == candidate) return entry;
+    for (final catalog in [options, fallback]) {
+      for (final entry in catalog.entries) {
+        if (_tag(entry.value) == candidate) return entry;
+      }
     }
   }
   return null;
