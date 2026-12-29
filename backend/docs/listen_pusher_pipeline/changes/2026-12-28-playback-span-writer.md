@@ -21,7 +21,7 @@ Use the merged PR and the image digest's build provenance, since branch commits 
 
 | Capability | PR (replace before rollout) | Required marker |
 | --- | --- | --- |
-| Lossless playback spans, including export readers | `#<packing-PR>` | `playback-spans-z1` |
+| Lossless playback spans, including export readers | `#31455` | `playback-spans-z1` |
 | Isolated damage and trimmed playback | `#<damage-handling-PR>` | `playback-damage-v2` |
 
 For each digest extract the deployed Python `models/playback_spans.py` or the actual Go executable.
