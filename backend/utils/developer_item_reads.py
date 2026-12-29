@@ -72,7 +72,11 @@ def read_conversation_item(
         conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
         if conversation is None and negative_key:
             polling_cache.remember_missing(cache_client(), negative_key)
-        cards = media_disclosure.visible_cards(uid, [conversation], owner=True) if conversation else []
+        cards = (
+            media_disclosure.visible_cards(uid, [conversation], owner=True, allow_claimed_sources=True)
+            if conversation
+            else []
+        )
         if not cards:
             status = 404
             returned_count = 0
