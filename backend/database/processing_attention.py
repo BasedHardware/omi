@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from database import conversation_markers
+from database import recording_writes
 import hashlib
 import os
 from datetime import datetime, timedelta, timezone
@@ -353,6 +354,8 @@ def claim_in_transaction(
     if not row or row.get('deleted') or row.get('is_deleted') or is_pre_pairing_quarantined(row):
         raise ClaimRejected('not_found')
     if conversation_markers.deleted_in(transaction, conv_ref.parent.parent, conv_ref.id, row.get('id')):
+        raise ClaimRejected('not_found')
+    if recording_release is None and recording_writes.recording_refused(row, 'claim'):
         raise ClaimRejected('not_found')
     revision = generation(row)
     if row.get('recording') and item_snapshot is not None and item_snapshot.exists:

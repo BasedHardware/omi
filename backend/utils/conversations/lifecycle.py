@@ -185,8 +185,7 @@ def create_in_progress_conversation(
         )
     if idempotent:
         return conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
-    conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data)
-    return True
+    return conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data) is not False
 
 
 def create_processing_conversation(uid: str, conversation_data: dict[str, Any], *, idempotent: bool = False) -> bool:
@@ -200,8 +199,7 @@ def create_processing_conversation(uid: str, conversation_data: dict[str, Any], 
     conversation_data.setdefault('processing_admitted_at', datetime.now(timezone.utc))
     if idempotent:
         return conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
-    conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data)
-    return True
+    return conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data) is not False
 
 
 def create_unadmitted_conversation(uid: str, conversation_data: dict[str, Any]) -> bool:
@@ -219,8 +217,7 @@ def create_completed_conversation(uid: str, conversation_data: dict[str, Any], *
     if idempotent:
         created = conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
     else:
-        conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data)
-        created = True
+        created = conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data) is not False
     if created and not conversation_data.get('deferred'):
         observe_completed_conversation_shape(uid, conversation_data)
     return created

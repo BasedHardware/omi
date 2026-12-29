@@ -15,6 +15,7 @@ from database.live_speaker_diagnostics import merge_owner_diagnostics as _merge_
 from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
 from database import conversation_merge_policy
+from database import recording_writes
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
@@ -1968,6 +1969,7 @@ def _collect_visible_conversation_page(
 @prepare_for_write(
     data_arg_name='conversation_data',
     prepare_func=partial(_prepare_conversation_for_write, writer='upsert', allow_offload=False),
+    preserve_refusal=True,
 )
 @after_write('conversations')
 def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
@@ -2011,6 +2013,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
         if getattr(existing_snapshot, 'exists', False):
             existing = existing_snapshot.to_dict() or {}
+            if recording_writes.recording_refused(existing, 'upsert'):
+                return False
             merge_job = write_data.get(conversation_merge_policy.TARGET_JOB)
             if merge_job is not None and existing.get(conversation_merge_policy.TARGET_JOB) != merge_job:
                 raise conversation_merge_policy.MergeTargetTaken()
@@ -2123,7 +2127,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         conversation_headroom.make_space(transaction, conversation_ref, uid, {}, stamped)
         transaction.set(conversation_ref, stamped)
 
-    run_preloaded_transactional(db, _write_processing_result)
+    if run_preloaded_transactional(db, _write_processing_result) is False:
+        return False
     summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
     if ledger_stages:
         # After the real commit, in the ledger's own fenced transaction.
@@ -2306,6 +2311,13 @@ def persist_processing_result_with_lifecycle(
             return declined('missing')
 
         existing = existing_snapshot.to_dict() or {}
+        if recording_writes.recording_refused(existing, 'processing'):
+            if recording_writes.admission.get() == (uid, conversation_data['id']):
+                raise recording_writes.SourceChanged
+            claim = summary_delivery.PROCESS_CONTEXT.get()
+            if claim and claim.get('claimed') and existing.get('summary_processing_owner') == claim['owner']:
+                transaction.update(conversation_ref, {'summary_processing_lease_until': 0})
+            return declined('recording')
         if idle_automatic and not preserve_idle_processing_write(existing, write_data):
             return declined('idle_policy_changed')
         if not python_owns_finalization(existing):
@@ -2659,6 +2671,8 @@ def persist_processing_result_with_lifecycle(
             outcome if isinstance(outcome, conversations_v3_fence.PersistenceDecline) else None,
             quiet=outcome == 'quiet',
         )
+    if isinstance(outcome, conversations_v3_fence.PersistenceDecline) and outcome.reason == 'recording':
+        return False
     persisted = outcome in ('stored', 'quiet')
     if persisted:
         summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
@@ -4039,6 +4053,9 @@ def _update_conversation_once(
     if not doc_snapshot.exists:
         return None
     current = doc_snapshot.to_dict() or {}
+    generated = any(str(key).partition('.')[0] in {'structured', 'apps_results'} for key in update_data)
+    if (generated or 'recording' in update_data) and recording_writes.recording_refused(current, 'patch'):
+        return None
     if only_if_folder_unassigned and (
         current.get('folder_user_set') or current.get('folder_id') or current.get('deleted')
     ):
@@ -4099,7 +4116,7 @@ def _update_conversation_once(
         unchanged = False  # Transforms and other uncomparable values still use Firestore's write path.
     if unchanged:
         return doc_snapshot
-    requires_precondition = (
+    requires_precondition = generated or (
         only_if_folder_unassigned or expected_audio_files is not None or changes_visibility or changes_transcript
     )
     fence = lambda: get_firestore_client().write_option(last_update_time=doc_snapshot.update_time)  # noqa: E731
