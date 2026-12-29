@@ -8,8 +8,8 @@ external artifact cleanup belongs to orchestrators (backend/database/ARCHITECTUR
 backend/docs/storing-conversations.md).
 """
 
+from utils.conversations.index_delete_reason import delete_for
 from utils.conversations import phase_shadow
-
 from database import conversation_visibility_counts, processing_backlog, speaker_auto_enroll, capture_group_notes
 from database.live_speaker_diagnostics import merge_owner_diagnostics as _merge_owner_diagnostics
 from database.live_producer import LiveProducer, permits_flush
@@ -2301,9 +2301,8 @@ def persist_processing_result_with_lifecycle(
 
         if not getattr(existing_snapshot, 'exists', False):
             # A processor is never an authority to recreate a conversation.
-            # Deleting one is a decision its owner made, and a merge write to a
-            # missing document would create it, so a late processor could bring
-            # back what they removed and emit derived side effects from it.
+            # A late merge write could restore a deleted document and emit
+            # derived side effects from it.
             return declined('missing')
 
         existing = existing_snapshot.to_dict() or {}
@@ -2687,9 +2686,9 @@ def persist_processing_result_with_lifecycle(
     if persisted or stale_sync_revision:
         _sync_conversation_search_index(uid, conversation_data['id'])
     else:
-        # A processor result for a conversation whose owner is already gone:
-        # converge the search index to absence too.
-        _delete_conversation_search_index(uid, conversation_data['id'])
+        decline = outcome.reason if isinstance(outcome, conversations_v3_fence.PersistenceDecline) else None
+        reason = decline if decline in ("missing", "deleted") else "unknown"
+        delete_for(reason, _delete_conversation_search_index, uid, conversation_data['id'])
     if persisted and first_completed and on_first_completion is not None:
         try:
             on_first_completion()
@@ -4482,7 +4481,8 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
     # pre-delete commit without leaving an orphan under a missing parent.
     for sub in conversation_ref.collections():
         delete_collection_recursive(sub, client=db)
-    _delete_conversation_search_index(uid, conversation_id)
+    reason = "merge" if merged_into or merge_claim else "explicit_delete"
+    delete_for(reason, _delete_conversation_search_index, uid, conversation_id)
 
 
 def _requires_full_conversation_delete(data: Mapping[str, Any]) -> bool:
@@ -6850,7 +6850,7 @@ def index_sync_assignment(uid: str, conversation_ids, donor_ids) -> None:
     invalidate_people_stats_cache(uid)
     donors = list(dict.fromkeys(str(donor_id) for donor_id in donor_ids))
     for donor_id in donors:
-        _delete_conversation_search_index(uid, donor_id)
+        delete_for("merge", _delete_conversation_search_index, uid, donor_id)
     for conversation_id in dict.fromkeys(conversation_ids):
         if conversation_id not in donors:
             _sync_conversation_search_index(uid, conversation_id)
