@@ -35,6 +35,7 @@ import database._client as db_client_module
 import database.action_items as action_items_db
 import database.redis_db as redis_db
 from database import processing_attention as attention_db
+from database import recording_writes
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.unsourced_reminders import cancel_unsourced_reminders, unsourced
@@ -1554,6 +1555,8 @@ def _prepare_reprocess(
                                 emit_title=None if preserve_title else lambda text: emit('title', text),
                             )
                         )
+                token = recording_writes.admission.set((uid, conversation_id))
+                stack.callback(recording_writes.admission.reset, token)
                 result = execute_reprocess(
                     uid,
                     conversation_id,
@@ -1576,6 +1579,8 @@ def _prepare_reprocess(
             raise _restore_retry_http_exception() from error
         except Exception as error:
             attention_db.finish(uid, operation, 'failed')
+            if isinstance(error, recording_writes.SourceChanged):
+                raise HTTPException(status_code=404, detail='Conversation not found') from error
             retry_response = error
             if isinstance(error, (ProcessingNotCompleted, ProcessingPersistenceFenced)):
                 retry_response = reprocess_not_completed_http_exception(error)
