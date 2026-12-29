@@ -7,6 +7,7 @@ import 'package:omi/pages/phone_calls/phone_calls_page.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/logger.dart';
 
 enum _VerifyStatus { calling, inProgress, missedCall, verified, timedOut }
 
@@ -51,6 +52,7 @@ class _PhoneSetupVerifyPageState extends State<PhoneSetupVerifyPage> with Single
     setState(() => _status = _VerifyStatus.calling);
 
     _pollingTimer?.cancel();
+    var checking = false;
     _pollingTimer = Timer.periodic(const Duration(seconds: 2), (timer) async {
       _pollCount++;
 
@@ -69,10 +71,20 @@ class _PhoneSetupVerifyPageState extends State<PhoneSetupVerifyPage> with Single
         return;
       }
 
-      var provider = context.read<PhoneCallProvider>();
-      var verified = await provider.checkVerification(widget.phoneNumber);
+      // Keep the timeout ticking while a slow request is in flight.
+      if (checking) return;
+      checking = true;
+      final bool verified;
+      try {
+        verified = await context.read<PhoneCallProvider>().checkVerification(widget.phoneNumber);
+      } catch (error) {
+        Logger.debug('Phone verification check failed: ${error.runtimeType}');
+        return;
+      } finally {
+        checking = false;
+      }
 
-      if (!mounted) return;
+      if (!mounted || !timer.isActive) return;
 
       if (verified) {
         timer.cancel();
@@ -88,6 +100,7 @@ class _PhoneSetupVerifyPageState extends State<PhoneSetupVerifyPage> with Single
   }
 
   Future<void> _retry() async {
+    _pollingTimer?.cancel();
     setState(() {
       _status = _VerifyStatus.calling;
     });
