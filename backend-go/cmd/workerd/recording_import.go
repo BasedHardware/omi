@@ -2,9 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -15,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -52,32 +50,6 @@ func recordingFlags(args []string) (recordingOptions, error) {
 	return opt, nil
 }
 
-// Verify the exact receipt bytes with a dedicated operator-provisioned key.
-func repairApproved(lookup lookupEnv, now time.Time) bool {
-	raw, _ := lookup("SCA_10783_APPROVAL_JSON")
-	signature, _ := lookup("SCA_10783_APPROVAL_HMAC")
-	key, _ := lookup("SCA_10783_APPROVAL_KEY")
-	sig, err := hex.DecodeString(signature)
-	if err != nil || len(key) < 32 {
-		return false
-	}
-	mac := hmac.New(sha256.New, []byte(key))
-	mac.Write([]byte(raw))
-	if !hmac.Equal(sig, mac.Sum(nil)) {
-		return false
-	}
-	var receipt struct {
-		Scope       string    `json:"scope"`
-		Environment string    `json:"environment"`
-		Expires     time.Time `json:"expires_at"`
-		Chief       string    `json:"chief_of_staff_ref"`
-		Lead        string    `json:"go_lead_ref"`
-	}
-	return json.Unmarshal([]byte(raw), &receipt) == nil &&
-		receipt.Scope == "repair-10783" && receipt.Environment == "prod" &&
-		receipt.Expires.After(now) && strings.TrimSpace(receipt.Chief) != "" && strings.TrimSpace(receipt.Lead) != ""
-}
-
 // finalization_stale_in_progress_candidates covers each status equality
 // and the finished_at range, with the document path breaking timestamp ties.
 func recordingImportScan(start time.Time) docstore.GroupScan {
@@ -107,6 +79,11 @@ func recordingMaintenance(ctx context.Context, args []string, lookup lookupEnv, 
 	}
 	stage, _ := lookup("OMI_ENV_STAGE")
 	project, _ := lookup("FIRESTORE_PROJECT")
+	// Production is preview-only. A production apply needs a separate reviewed Job.
+	nonProd := stage == "dev" || stage == "local" || stage == "test"
+	if repair && opt.apply && (!nonProd || project == prodFirestoreProject) {
+		return errors.New("repair-10783 apply requires an explicit non-production target")
+	}
 	db, e := readFirestoreDatabase(lookup, project)
 	if e != nil {
 		return e
@@ -114,11 +91,23 @@ func recordingMaintenance(ctx context.Context, args []string, lookup lookupEnv, 
 	if (stage == "prod") != (project == prodFirestoreProject) {
 		return errors.New("recording stage and project disagree")
 	}
-	if !projectID.MatchString(project) || (stage != "prod" && stage != "dev") {
+	if !projectID.MatchString(project) || (stage != "prod" && stage != "dev" && !(repair && nonProd)) {
 		return errors.New("invalid maintenance target")
 	}
-	if opt.apply && repair && stage == "prod" && !repairApproved(lookup, time.Now()) {
-		return errors.New("production repair requires a signed Chief of Staff and Go lead receipt")
+	var settlement *pgx.ConnConfig
+	var emulator string
+	if repair {
+		raw, _ := lookup("DATABASE_URL")
+		cfg, err := pgxpool.ParseConfig(raw)
+		if err != nil || !validDatabaseURL(raw) {
+			return errors.New("invalid settlement database")
+		}
+		settlement = cfg.ConnConfig
+		emulator, _ = lookup("FIRESTORE_EMULATOR_HOST")
+		// docstore.Open validates the emulator's literal loopback address.
+		if opt.apply && (emulator == "" || !configUsesOnlyLoopback(cfg)) {
+			return errors.New("repair-10783 apply requires local Postgres and a Firestore emulator")
+		}
 	}
 	if opt.apply {
 		enabled, _ := lookup("GO_RECORD_SEAL")
@@ -129,18 +118,14 @@ func recordingMaintenance(ctx context.Context, args []string, lookup lookupEnv, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	docs, e := docstore.Open(ctx, docstore.Config{Project: project, Database: db})
+	docs, e := docstore.Open(ctx, docstore.Config{Project: project, Database: db, Emulator: emulator})
 	if e != nil {
 		return errors.New("cannot open recording store")
 	}
 	defer docs.Close()
 	var conn *pgx.Conn
 	if repair {
-		raw, _ := lookup("DATABASE_URL")
-		if !validDatabaseURL(raw) {
-			return errors.New("invalid settlement database")
-		}
-		conn, e = pgx.Connect(ctx, raw)
+		conn, e = pgx.ConnectConfig(ctx, settlement)
 		if e != nil {
 			return errors.New("settlement database unavailable")
 		}

@@ -3,13 +3,13 @@ package main
 import (
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
 )
@@ -79,7 +79,8 @@ func TestRecordingImportRestart(t *testing.T) {
 func TestRepair10783Twice(t *testing.T) {
 	b := docstoretest.Open(t)
 	ctx := t.Context()
-	conn, e := pgx.Connect(ctx, pgtest.New(t))
+	dsn := pgtest.New(t)
+	conn, e := pgx.Connect(ctx, dsn)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -98,19 +99,44 @@ func TestRepair10783Twice(t *testing.T) {
 	}
 	put("users/u", recordingDoc{"private_cloud_sync_enabled": true})
 	job := recordingDoc{"uid": "u", "conversation_id": "r", "status": "dead_letter", "last_failure_code": "processing_failed", "finalization_revision": 1}
-	candidate := docstore.ScanRow{Path: "conversation_finalization_jobs/j", Fields: job}
-	put(candidate.Path, job)
+	put("conversation_finalization_jobs/j", job)
 	start := time.Now().Add(-120 * time.Hour)
 	end := start.Add(time.Minute)
 	put("users/u/conversations/r", recordingDoc{"started_at": start, "finished_at": end, "finalization_status": "dead_letter", "finalization_job_id": "j", "finalization_revision": 1, "sync_batch_session_id": "s", "sync_batch_session_revision": 1, "recording": true, "record_lane_owner": "batch_live_v1", "record_audio_closed": true, "private_cloud_sync_enabled": true, "server_batch_only": true, "listen_batch_producer": recordingDoc{"version": 1}, "has_content": true, "status": "completed", "claims": []any{recordingDoc{"conversation_id": "card"}}})
 	put("users/u/conversations/card", recordingDoc{"started_at": start, "finished_at": end, "v3_recording_ids": []string{"r"}, "v3_derived": true, "v3_process_failed": true, "v3_process_failure_reason": "transcription"})
-	for i, want := range []bool{true, true, false} {
-		changed, err := repair10783(ctx, b.Store, conn, candidate, i > 0)
-		if err != nil || changed != want {
-			t.Fatalf("pass %d changed=%t error=%v", i, changed, err)
+	env := map[string]string{
+		"OMI_ENV_STAGE": "dev", "FIRESTORE_PROJECT": strings.Split(b.Raw.Doc("users/u").Path, "/")[1],
+		"FIRESTORE_EMULATOR_HOST": os.Getenv(docstoretest.HostEnv), "DATABASE_URL": dsn,
+		"GO_RECORD_SEAL": "true", "GO_RECORDING_SHADOW": "true",
+	}
+	updated := func(path string) time.Time {
+		t.Helper()
+		snap, err := b.Raw.Doc(path).Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap.UpdateTime
+	}
+	const source, card, deadLetter = "users/u/conversations/r", "users/u/conversations/card", "conversation_finalization_jobs/j"
+	originalJob := updated(deadLetter)
+	for i, want := range []string{`{"eligible":1,"scanned":1}`, `{"committed":1,"eligible":1,"scanned":1}`, `{"scanned":1}`} {
+		beforeSource, beforeCard := updated(source), updated(card)
+		args := []string{"repair-10783"}
+		if i > 0 {
+			args = append(args, "--apply")
+		}
+		var out strings.Builder
+		if err := recordingMaintenance(ctx, args, envLookup(env), &out); err != nil || strings.TrimSpace(out.String()) != want {
+			t.Fatalf("pass %d output=%q error=%v", i, out.String(), err)
+		}
+		if !updated(deadLetter).Equal(originalJob) {
+			t.Fatalf("pass %d modified the dead letter", i)
+		}
+		if i != 1 && (!updated(source).Equal(beforeSource) || !updated(card).Equal(beforeCard)) {
+			t.Fatalf("pass %d unexpectedly wrote a repair", i)
 		}
 	}
-	snap, e := b.Raw.Doc("users/u/conversations/card").Get(ctx)
+	snap, e := b.Raw.Doc(card).Get(ctx)
 	if e != nil || snap.Data()["v3_quiet_repair"] != true || snap.Data()["v3_process_pending"] != true {
 		t.Fatal("missing quiet repair")
 	}

@@ -46,18 +46,25 @@ func repair10783(ctx context.Context, docs *docstore.Store, conn *pgx.Conn, c do
 	if uid == "" || cid == "" || id == c.Path {
 		return false, nil
 	}
-	sql, e := conn.Begin(ctx)
+	opts := pgx.TxOptions{AccessMode: pgx.ReadOnly}
+	if apply {
+		opts.AccessMode = pgx.ReadWrite
+	}
+	sql, e := conn.BeginTx(ctx, opts)
 	if e != nil {
 		return false, e
 	}
 	defer sql.Rollback(ctx)
 	var sid string
 	var rev int64
-	e = sql.QueryRow(ctx, `SELECT session_id,revision FROM sessions s WHERE uid=$1 AND conversation_id=$2
+	query := `SELECT session_id,revision FROM sessions s WHERE uid=$1 AND conversation_id=$2
  AND deleted_at IS NULL AND revision=flushed AND revision>0 AND dirty_since IS NULL
  AND EXISTS(SELECT FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id AND c.state='complete')
- AND NOT EXISTS(SELECT FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id AND c.state<>'complete')
- FOR UPDATE`, uid, cid).Scan(&sid, &rev)
+ AND NOT EXISTS(SELECT FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id AND c.state<>'complete')`
+	if apply {
+		query += " FOR UPDATE"
+	}
+	e = sql.QueryRow(ctx, query, uid, cid).Scan(&sid, &rev)
 	if e == pgx.ErrNoRows {
 		return false, nil
 	}

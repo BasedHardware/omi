@@ -12,54 +12,37 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
-func TestRepairApproval(t *testing.T) {
-	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
-	const valid = `{"scope":"repair-10783","environment":"prod","expires_at":"2026-12-29T13:00:00Z","chief_of_staff_ref":"decision-1","go_lead_ref":"decision-2"}`
+func TestRepairApplyRefusesUnsafeTargetsBeforeOpeningStores(t *testing.T) {
+	const local = "postgres://worker@127.0.0.1/test?sslmode=disable"
+	const emulator = "127.0.0.1:8080"
+	const receipt = `{"scope":"repair-10783","environment":"prod","expires_at":"9999-12-29T13:00:00Z","chief_of_staff_ref":"decision-1","go_lead_ref":"decision-2"}`
 	key := strings.Repeat("x", 32)
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte(receipt))
 	for _, tc := range []struct {
-		name, raw string
-		want      bool
+		name, stage, project, database, host, want string
 	}{
-		{"valid", valid, true},
-		{"unsigned", valid, false},
-		{"static", "chief-of-staff-and-go-lead", false},
-		{"expired", strings.Replace(valid, "13:00", "11:00", 1), false},
-		{"wrong scope", strings.Replace(valid, "10783", "10784", 1), false},
-		{"wrong environment", strings.Replace(valid, "prod", "dev", 1), false},
-		{"missing lead", strings.Replace(valid, "decision-2", " ", 1), false},
-		{"missing chief", strings.Replace(valid, "decision-1", "", 1), false},
-		{"tampered", valid, false},
-		{"missing key", valid, false},
+		{"production", "prod", prodFirestoreProject, local, emulator, "explicit non-production"},
+		{"production stage", "prod", "demo-test", local, emulator, "explicit non-production"},
+		{"production project", "dev", prodFirestoreProject, local, emulator, "explicit non-production"},
+		{"empty", "", "demo-test", local, emulator, "explicit non-production"},
+		{"unknown", "staging", "demo-test", local, emulator, "explicit non-production"},
+		{"remote database", "dev", "demo-test", "postgres://worker@prod.example/jobs?sslmode=require", emulator, "local Postgres"},
+		{"remote fallback", "test", "demo-test", "postgres://worker@127.0.0.1,prod.example/jobs?sslmode=require", emulator, "local Postgres"},
+		{"missing emulator", "local", "demo-test", local, "", "Firestore emulator"},
+		{"remote emulator", "dev", "demo-test", local, "remote.example:8080", "cannot open recording store"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mac := hmac.New(sha256.New, []byte(key))
-			mac.Write([]byte(tc.raw))
-			env := map[string]string{"SCA_10783_APPROVAL_KEY": key, "SCA_10783_APPROVAL_JSON": tc.raw, "SCA_10783_APPROVAL_HMAC": hex.EncodeToString(mac.Sum(nil))}
-			switch tc.name {
-			case "unsigned":
-				delete(env, "SCA_10783_APPROVAL_HMAC")
-			case "static":
-				env = map[string]string{"SCA_10783_APPROVAL": tc.raw}
-			case "tampered":
-				env["SCA_10783_APPROVAL_JSON"] = strings.Replace(valid, "decision-2", "decision-3", 1)
-			case "missing key":
-				delete(env, "SCA_10783_APPROVAL_KEY")
+			env := map[string]string{
+				"OMI_ENV_STAGE": tc.stage, "FIRESTORE_PROJECT": tc.project, "DATABASE_URL": tc.database, "FIRESTORE_EMULATOR_HOST": tc.host,
+				"GO_RECORD_SEAL": "true", "GO_RECORDING_SHADOW": "true",
+				"SCA_10783_APPROVAL_KEY": key, "SCA_10783_APPROVAL_JSON": receipt, "SCA_10783_APPROVAL_HMAC": hex.EncodeToString(mac.Sum(nil)),
 			}
-			if repairApproved(envLookup(env), now) != tc.want {
-				t.Fatal("unexpected approval result")
+			err := recordingMaintenance(t.Context(), []string{"repair-10783", "--apply"}, envLookup(env), io.Discard)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected %q, got %v", tc.want, err)
 			}
 		})
-	}
-}
-
-func TestRepairApplyRejectsLegacyApprovalBeforeOpeningStores(t *testing.T) {
-	env := map[string]string{
-		"OMI_ENV_STAGE": "prod", "FIRESTORE_PROJECT": prodFirestoreProject, "FIRESTORE_DATABASE_ID": "omi-uc1",
-		"SCA_10783_APPROVAL": "chief-of-staff-and-go-lead",
-	}
-	err := recordingMaintenance(t.Context(), []string{"repair-10783", "--apply"}, envLookup(env), io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "signed") {
-		t.Fatalf("expected receipt refusal, got %v", err)
 	}
 }
 

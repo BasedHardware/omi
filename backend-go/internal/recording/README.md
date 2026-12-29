@@ -43,13 +43,11 @@ of both recording switches for writes. Run a preview first.
 - `workerd repair-10783` checks the matching, flushed SQL revision and
   repairs only old, single-source transcription failures. The original
   dead letter remains history. A second apply finds the completed source
-  ineligible. Production apply requires Chief of Staff approval and Go lead
-  coordination. For `--apply`, supply `SCA_10783_APPROVAL_JSON` with
-  `scope` set to `repair-10783`, `environment` set to `prod`, an RFC3339
-  `expires_at`, and nonempty `chief_of_staff_ref` and `go_lead_ref`.
-  Set `SCA_10783_APPROVAL_HMAC` to the hex HMAC-SHA256 of the exact JSON
-  bytes. Operators provision `SCA_10783_APPROVAL_KEY` separately as a
-  dedicated random secret of at least 32 bytes.
+  ineligible. Production runs are dry-run only. A production apply requires
+  a separate Release-reviewed Job after the Chief of Staff and Go lead
+  approve the dry-run counts. No flag or approval receipt enables it here.
+  Local `--apply` requires `OMI_ENV_STAGE` set to `dev`, `local` or `test`,
+  a non-production project, a loopback Firestore emulator and local Postgres.
 
 Keep both commands offline until deployment owners have reviewed the preview,
 the Firestore read budget and the serving readers of quiet cards.
