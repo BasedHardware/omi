@@ -707,7 +707,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     return Scaffold(
       key: const ValueKey('settings_page_device'),
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.deviceSettings)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(context.l10n.deviceSettings)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, 48),
         children: [

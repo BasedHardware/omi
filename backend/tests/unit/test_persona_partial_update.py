@@ -20,10 +20,12 @@ patched — no HTTP client, no Firestore, no LLM.
 import asyncio
 import json
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
 import routers.apps as apps_router
+from database.conversation_markers import ConversationMarkersUnavailable
 
 EXISTING = {
     'id': 'persona-1',
@@ -101,6 +103,15 @@ def test_a_changed_name_regenerates_the_description(calls):
 
     assert calls['descriptions'] == 1
     assert calls['updates'][0]['description'] == 'generated for Ada Lovelace'
+
+
+def test_an_edit_whose_conversations_cannot_be_read_generates_and_saves_nothing(calls, monkeypatch):
+    unread = AsyncMock(side_effect=ConversationMarkersUnavailable())
+    monkeypatch.setattr(apps_router, 'generate_persona_prompt', unread)
+    with pytest.raises(ConversationMarkersUnavailable):
+        _patch({'name': 'Ada Lovelace', 'connected_accounts': ['omi']})
+    unread.assert_awaited_once()
+    assert calls['descriptions'] == 0 and calls['updates'] == []
 
 
 def test_a_caller_supplied_description_is_not_overwritten(calls):

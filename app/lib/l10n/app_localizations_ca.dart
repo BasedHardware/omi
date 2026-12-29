@@ -1549,7 +1549,8 @@ class AppLocalizationsCa extends AppLocalizations {
   String get enterApiKey => 'Introduïu la vostra clau API';
 
   @override
-  String get storedLocallyNeverShared => 'Desat en aquest telèfon. Només s\'envia al proveïdor de transcripció.';
+  String get storedLocallyNeverShared =>
+      'La clau de l’API es desa en aquest telèfon i s’envia al teu proveïdor de transcripció.';
 
   @override
   String get host => 'Amfitrió';
@@ -13747,13 +13748,10 @@ class AppLocalizationsCa extends AppLocalizations {
   String get connectChatGptTitle => 'Connecta ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Obrim Omi a ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Toca «Connecta» i després inicia la sessió a Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Torna a Omi';
+  String get connectChatGptStepSend => 'Envia el missatge que t\'hem escrit';
 
   @override
   String get openChatGpt => 'Obre ChatGPT';
@@ -13802,11 +13800,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get copyPrompt => 'Copia la indicació';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name està connectat';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Vols revocar la clau de $name?';
   }
@@ -13821,11 +13814,6 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Necessita més accés. Torna a connectar-ho per solucionar-ho.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name encara no s\'ha connectat';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Encara no s\'ha resumit';
@@ -14127,7 +14115,8 @@ class AppLocalizationsCa extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'El resum també s\'ha fet en aquest iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Ho conserveu tot en aquest telèfon, per això no hi ha resum.';
+  String get onDeviceWhyNoSummary =>
+      'No hi ha cap resum perquè els resums de les transcripcions fetes al dispositiu estan desactivats.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Per què Omi Cloud ha escrit aquest resum';
@@ -14147,10 +14136,11 @@ class AppLocalizationsCa extends AppLocalizations {
   String get onDeviceRedoHint => 'Passa a Omi Pro per separar els parlants i obtenir més precisió';
 
   @override
-  String get onDeviceKeepEverything => 'Conserva-ho tot en aquest telèfon';
+  String get onDeviceKeepEverything => 'Omet els resums de les transcripcions fetes al dispositiu';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Només transcripcions, sense resums';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Les transcripcions fetes al dispositiu no tenen resum automàtic. Omi pot continuar rebent àudio de la transcripció en directe i la sincronització al núvol, i text quan xateges, edites o desactives aquesta opció.';
 
   @override
   String get onDeviceAfterLiveHours => 'Quan arribis al teu límit';
@@ -16359,9 +16349,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Fas servir un altre dispositiu? Consulta tots els dispositius compatibles';
 
   @override
-  String get connectAgentChatApps => 'Aplicacions de xat';
-
-  @override
   String get connectClaudeTitle => 'Connecta Claude';
 
   @override
@@ -16372,6 +16359,30 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Toca «Afegeix» i després «Connecta», i inicia la sessió a Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Posa-li el nom Omi i enganxa el que hem copiat';
+
+  @override
+  String get connectClaudeStepApi => 'Toca API i després «Crea»';
+
+  @override
+  String get connectClaudeStepToken => 'Copia el token, torna i enganxa\'l';
+
+  @override
+  String get connectClaudePasteEmpty => 'No hi ha res per enganxar. Primer copia-ho a Claude.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Això no és el token. Copia\'l a Claude i enganxa\'l aquí.';
+
+  @override
+  String get connectClaudeRejected => 'Claude no ha acceptat aquest token. Crea\'n un de nou a Claude i enganxa\'l.';
+
+  @override
+  String get connectClaudeStepLink => 'Toca «Fet», copia l\'enllaç de l\'API, torna i enganxa\'l';
+
+  @override
+  String get connectClaudeLinkMissing => 'Això no és l\'enllaç de l\'API. Copia\'l a Claude i enganxa\'l aquí.';
 
   @override
   String get connectClaudeOpen => 'Copia l\'enllaç i obre Claude';
@@ -16850,9 +16861,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get connectAgentKeyWhat => 'Clau';
 
   @override
-  String get connectAgentYourAgents => 'Altres agents';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Desconnectar $name?';
   }
@@ -16880,6 +16888,12 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Altres';
+
+  @override
+  String get moreAgents => 'Més agents';
+
+  @override
+  String get moreApps => 'Més aplicacions';
 
   @override
   String get connectAgentAgents => 'Agents';
@@ -18067,18 +18081,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Copiar indicació de configuració de veu';
 
   @override
-  String get leadAgentStatusListening => 'Principal · Escoltant';
-
-  @override
-  String get leadAgentStatusWebhook => 'Principal · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Principal · A la cua fora de línia';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Veu a punt';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Enviat a $name';
   }
@@ -18459,32 +18461,56 @@ class AppLocalizationsCa extends AppLocalizations {
   String get waitingForSound => 'Esperant el so';
 
   @override
-  String get pendantButtonTitle => 'Botó del penjoll';
+  String get agentHandoffNotDelivered => 'No s\'ha lliurat';
 
   @override
-  String get pendantButtonOmi => 'Omi (per defecte)';
+  String get agentHandoffUnconfirmedTitle => 'No confirmat';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Potser $name ja ho té. Comproveu $name abans de tornar-ho a demanar.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ha arribat al límit';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name no està connectat';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'No s\'ha enviat. Omi no ho pot fer tot sol.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'També s\'envien els missatges recents del xat.';
+
+  @override
+  String get agentHandoffIncluded => 'Inclòs en una sol·licitud posterior.';
+
+  @override
+  String get agentHandoffAsksOnce => 'La propera vegada Omi ho enviarà directament, amb missatges recents si cal.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name també respondrà al botó del penjoll en lloc d\'Omi. Ho podeu canviar a Integracions.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Botó del penjoll';
 
   @override
   String get pendantButtonOmiDetail => 'Respon quan premeu el botó del penjoll';
 
   @override
-  String get pendantButtonLiveWebhook => 'En directe · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'En directe · Escoltant';
-
-  @override
-  String get pendantButtonQueuing => 'A punt · En cua sense connexió';
+  String pendantButtonPressOnce(String name) {
+    return 'Prem un cop per parlar amb $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Cal configurar la veu';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Configurar un agent per a la veu…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Toqueu un agent d\'aquesta llista per connectar-lo o copiar-ne la indicació de configuració de veu.';
 
   @override
   String get pendantButtonSendTest => 'Enviar prova';
@@ -18542,4 +18568,13 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi no ha pogut pujar un fitxer en aquest format. Contacteu amb el suport per obtenir ajuda.';
+
+  @override
+  String get transcriptReadUnavailable => 'Ara mateix no podem carregar aquesta transcripció.';
+
+  @override
+  String get connectDotStepPaste => 'Enganxeu el missatge copiat al vostre Dot.';
+
+  @override
+  String get connectDotSetUp => 'Configurar al Dot';
 }

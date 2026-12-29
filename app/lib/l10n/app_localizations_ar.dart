@@ -1528,7 +1528,8 @@ class AppLocalizationsAr extends AppLocalizations {
   String get enterApiKey => 'أدخل مفتاح API الخاص بك';
 
   @override
-  String get storedLocallyNeverShared => 'محفوظ على هذا الهاتف. يُرسل فقط إلى مزوّد النسخ.';
+  String get storedLocallyNeverShared =>
+      'يُحفظ مفتاح API على هذا الهاتف ويُرسل إلى مزوّد خدمة تحويل الكلام إلى نص الذي اخترته.';
 
   @override
   String get host => 'المضيف';
@@ -13601,13 +13602,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get connectChatGptTitle => 'ربط ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'نفتح Omi في ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'انقر على «اتصال»، ثم سجّل الدخول إلى Omi';
 
   @override
-  String get connectChatGptStepReturn => 'عُد إلى Omi';
+  String get connectChatGptStepSend => 'أرسل الرسالة التي كتبناها لك';
 
   @override
   String get openChatGpt => 'فتح ChatGPT';
@@ -13656,11 +13654,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get copyPrompt => 'نسخ الموجّه';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name متصل';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'إلغاء مفتاح $name؟';
   }
@@ -13675,11 +13668,6 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'يحتاج إلى صلاحيات أكثر. أعد الاتصال للإصلاح.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name لم يتصل بعد';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'لم يتم التلخيص بعد';
@@ -13974,7 +13962,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'كُتب الملخص أيضًا على هذا iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'تحتفظ بكل شيء على هذا الهاتف، لذا لا يوجد ملخص.';
+  String get onDeviceWhyNoSummary => 'لا يوجد ملخص لأن التلخيص معطّل للنصوص المفرّغة على الجهاز.';
 
   @override
   String get onDeviceWhyCloudTitle => 'لماذا كتب Omi Cloud هذا الملخص';
@@ -13994,10 +13982,11 @@ class AppLocalizationsAr extends AppLocalizations {
   String get onDeviceRedoHint => 'قم بالترقية إلى Omi Pro لفصل المتحدثين ودقة أعلى';
 
   @override
-  String get onDeviceKeepEverything => 'الاحتفاظ بكل شيء على هذا الهاتف';
+  String get onDeviceKeepEverything => 'تخطّي ملخصات النصوص المفرّغة على الجهاز';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'نصوص فقط، بدون ملخصات';
+  String get onDeviceKeepEverythingSubtitle =>
+      'لا يُنشأ ملخص تلقائي للنصوص المفرّغة على الجهاز. قد يظل Omi يتلقى الصوت من التفريغ المباشر والمزامنة السحابية، والنص عند الدردشة أو التعديل أو بعد إيقاف هذا الخيار.';
 
   @override
   String get onDeviceAfterLiveHours => 'عند بلوغ حدك';
@@ -16181,9 +16170,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get pairingHelpOtherDevices => 'تستخدم جهازًا آخر؟ اطّلع على جميع الأجهزة المدعومة';
 
   @override
-  String get connectAgentChatApps => 'تطبيقات الدردشة';
-
-  @override
   String get connectClaudeTitle => 'ربط Claude';
 
   @override
@@ -16194,6 +16180,30 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'اضغط على «إضافة»، ثم «اتصال»، وسجّل الدخول إلى Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'سمِّه Omi والصق ما نسخناه';
+
+  @override
+  String get connectClaudeStepApi => 'اضغط على API، ثم على «إنشاء»';
+
+  @override
+  String get connectClaudeStepToken => 'انسخ الرمز المميز، ثم عُد والصقه';
+
+  @override
+  String get connectClaudePasteEmpty => 'لا يوجد ما يمكن لصقه. انسخه من Claude أولاً.';
+
+  @override
+  String get connectClaudeTokenMissing => 'هذا ليس الرمز المميز. انسخه من Claude ثم الصقه هنا.';
+
+  @override
+  String get connectClaudeRejected => 'لم يقبل Claude هذا الرمز المميز. أنشئ رمزًا جديدًا في Claude والصقه.';
+
+  @override
+  String get connectClaudeStepLink => 'اضغط على «تم»، وانسخ رابط API، ثم عُد والصقه';
+
+  @override
+  String get connectClaudeLinkMissing => 'هذا ليس رابط API. انسخه من Claude ثم الصقه هنا.';
 
   @override
   String get connectClaudeOpen => 'انسخ الرابط وافتح Claude';
@@ -16664,9 +16674,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get connectAgentKeyWhat => 'المفتاح';
 
   @override
-  String get connectAgentYourAgents => 'وكلاء آخرون';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'قطع الاتصال بـ$name؟';
   }
@@ -16694,6 +16701,12 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'أخرى';
+
+  @override
+  String get moreAgents => 'المزيد من الوكلاء';
+
+  @override
+  String get moreApps => 'المزيد من التطبيقات';
 
   @override
   String get connectAgentAgents => 'الوكلاء';
@@ -17852,18 +17865,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'نسخ أمر إعداد الصوت';
 
   @override
-  String get leadAgentStatusListening => 'رئيسي · يستمع';
-
-  @override
-  String get leadAgentStatusWebhook => 'رئيسي · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'رئيسي · قيد الانتظار دون اتصال';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'الصوت جاهز';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'أُرسل إلى $name';
   }
@@ -18241,31 +18242,56 @@ class AppLocalizationsAr extends AppLocalizations {
   String get waitingForSound => 'في انتظار الصوت';
 
   @override
-  String get pendantButtonTitle => 'زر القلادة';
+  String get agentHandoffNotDelivered => 'لم يتم التسليم';
 
   @override
-  String get pendantButtonOmi => 'Omi (الافتراضي)';
+  String get agentHandoffUnconfirmedTitle => 'غير مؤكد';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'ربما وصل هذا إلى $name بالفعل. تحقق من $name قبل أن تطلب مرة أخرى.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return 'بلغ $name حدّه';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name غير متصل';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'لم يُرسل. لا يستطيع Omi القيام بذلك بنفسه.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'تُرسل معه رسائل الدردشة الأخيرة.';
+
+  @override
+  String get agentHandoffIncluded => 'أُدرج هذا في طلب لاحق.';
+
+  @override
+  String get agentHandoffAsksOnce => 'في المرة القادمة يرسل Omi مباشرةً، مع الرسائل الأخيرة عند الحاجة.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'سيجيب $name أيضًا عند الضغط على زر قلادتك بدلًا من Omi. يمكنك تغيير ذلك في التكاملات.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'زر القلادة';
 
   @override
   String get pendantButtonOmiDetail => 'يجيب عند الضغط على زر قلادتك';
 
   @override
-  String get pendantButtonLiveWebhook => 'مباشر · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'مباشر · يصغي';
-
-  @override
-  String get pendantButtonQueuing => 'جاهز · في قائمة الانتظار دون اتصال';
+  String pendantButtonPressOnce(String name) {
+    return 'اضغط مرة واحدة للتحدث إلى $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'يحتاج إلى إعداد الصوت';
-
-  @override
-  String get pendantButtonSetUpAgent => 'إعداد وكيل للصوت…';
-
-  @override
-  String get pendantButtonSetUpHint => 'اضغط على وكيل في هذه القائمة لربطه أو لنسخ أمر إعداد الصوت الخاص به.';
 
   @override
   String get pendantButtonSendTest => 'إرسال اختبار';
@@ -18320,4 +18346,13 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'لم يتمكن Omi من رفع ملف بهذه الصيغة. تواصل مع الدعم للحصول على مساعدة.';
+
+  @override
+  String get transcriptReadUnavailable => 'لا يمكننا تحميل هذا النص المكتوب حاليًا.';
+
+  @override
+  String get connectDotStepPaste => 'الصق الرسالة المنسوخة في Dot الخاص بك.';
+
+  @override
+  String get connectDotSetUp => 'الإعداد في Dot';
 }

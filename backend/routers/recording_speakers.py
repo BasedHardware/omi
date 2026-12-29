@@ -13,6 +13,7 @@ from models.recording_speakers import (
     RecordingSpeakerLimit,
 )
 from utils import recording_speakers
+from utils.observability.speaker_edits import observe_edit
 from utils.other import endpoints as auth
 
 router = APIRouter(tags=['conversations'])
@@ -66,6 +67,7 @@ def get_recording_speakers(
         409: {'model': RecordingSpeakerConflict, 'description': 'Recording rename disabled or speaker selection stale'},
         413: {'model': RecordingSpeakerLimit, 'description': 'Recording exceeds the member or segment limit'},
     },
+    dependencies=[Depends(observe_edit)],
 )
 def assign_recording_speakers(
     conversation_id: str,

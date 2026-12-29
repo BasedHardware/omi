@@ -180,7 +180,10 @@ def test_other_readers_of_a_task_with_the_mark(live_user, fake_firestore, marked
     tasks = task_recommendations.load_canonical_product_state(UID, firestore_client=fake_firestore)['tasks']
     assert 'harbor' in str(tasks) and WORD not in str(tasks)
     stored = [live_user.collection('action_items').document(name).get() for name in ('early', 'later')]
-    assert [task.id for task in workstreams._task_responses_from_snapshots(stored, context='test')] == ['later']
+    shown, _, incomplete = workstreams._task_responses_from_snapshots(
+        stored, context='test', uid=UID, client=fake_firestore, events=[]
+    )
+    assert [task.id for task in shown] == ['later'] and not incomplete
     assert [live(snapshot.to_dict()) for snapshot in stored] == [False, True]
 
 

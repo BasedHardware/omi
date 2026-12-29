@@ -125,8 +125,10 @@ type Request struct {
 
 // Transcript is the vendor-normalized result in memory.
 type Transcript struct {
-	Utterances []Utterance
-	Language   string
+	// AudioDurationMS comes only from the completed provider reply, never the request.
+	AudioDurationMS float64 `json:"-"`
+	Utterances      []Utterance
+	Language        string
 	// Release removes reserved vendor staging only after a durable receipt.
 	Release func() `json:"-"`
 }

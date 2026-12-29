@@ -130,7 +130,7 @@ def run_backfill(
                     if delete_index is not None:
                         uid = _uid_from_snapshot(snapshot) or last_uid
                         try:
-                            delete_index(uid, _conversation_id(snapshot))
+                            delete_index(uid, _conversation_id(snapshot), reason="repair")
                         except Exception:
                             pass
 

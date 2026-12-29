@@ -334,8 +334,8 @@ def test_undo_failure_sends_error_and_next_message_runs(monkeypatch):
 
 
 def test_channel_skips_discarded_legacy_prompt_but_keeps_tool_projection(monkeypatch, capsys):
-    from types import SimpleNamespace
     from unittest.mock import AsyncMock
+    from models.chat import Message
     from utils.retrieval import agentic
     from utils.messaging.contracts import Principal
     from utils.messaging.projection import SurfaceRuntime, surface_runtime
@@ -358,6 +358,8 @@ def test_channel_skips_discarded_legacy_prompt_but_keeps_tool_projection(monkeyp
         await args[4].end()
 
     monkeypatch.setattr(agentic, '_run_shaped_chat_stream', runner)
+    now = datetime.now(timezone.utc)
+    asked = Message(id='m1', text='Synthetic request', created_at=now, sender='human', type='text')
 
     async def run():
         token = surface_runtime.set(SurfaceRuntime('channel:fixture', '', Principal('test')))
@@ -367,7 +369,7 @@ def test_channel_skips_discarded_legacy_prompt_but_keeps_tool_projection(monkeyp
                 chunk
                 async for chunk in agentic.execute_agentic_chat_stream(
                     'test',
-                    [SimpleNamespace(text='Synthetic request', sender='human', files_id=[])],
+                    [asked],
                     callback_data=callback,
                     tz='UTC',
                     current_datetime_block='Today',

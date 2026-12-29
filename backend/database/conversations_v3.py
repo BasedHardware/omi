@@ -16,7 +16,7 @@ from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
-from database.conversation_tombstones import deletion_metadata
+from database.conversation_tombstones import DELETE_SCOPE, NOT_BY_PERSON, deletion_metadata, scope_fields
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
@@ -2719,6 +2719,8 @@ def commit_projection(
         checked = row.get(CHECKED_ENCODING)
         if checked is not None:
             encoded = copy.deepcopy(checked)
+            if transcript_pointer.count_reference_mismatch(uid, encoded['id'], encoded, 'builder'):
+                raise Conflict('recording_decode_unavailable')
         elif admit_parts or stored_multipart is not None:
             encoded = encode_row(uid, row, prior, allow_offload=False)
         else:
@@ -2757,6 +2759,15 @@ def commit_projection(
             ) != prior.get('data_protection_level', 'standard'):
                 # Rollback leaves changed speech pending and the stored manifest readable.
                 raise Conflict('v3_multipart_writer_disabled')
+            if prior.get('_v3_multipart_parent_id') != row['id']:
+                raise Conflict('source_changed')  # Read from one document, written to another.
+            # The revision fence retains the same manifest on the same document. Observe only.
+            transcript_pointer.count_reference_mismatch(
+                uid,
+                prior.get('_v3_multipart_parent_id'),
+                {'transcript_segments': stored_multipart},
+                'builder',
+            )
             encoded[transcript_multipart.STAGED_FIELD] = {'manifest': stored_multipart, 'writes': {}}
         return encoded
 
@@ -4028,15 +4039,17 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
                 deleted_cards = [span.get('conversation_id') for span in row.get('deleted_spans') or []]
                 cards = session_audio_purge_jobs.replaceable_cards(tx, client, uid, deleted_cards, rid)
         now = datetime.now(timezone.utc)
+        # A donor goes with the recording, so its record says the same.
+        scope = (intent.to_dict() or {}).get(DELETE_SCOPE) if intent.exists else NOT_BY_PERSON
         if not intent.exists:
-            tx.set(tombstones.document(rid), deletion_metadata(rid, row, now))
+            tx.set(tombstones.document(rid), {**deletion_metadata(rid, row, now), **scope_fields(scope)})
         for donor in donors:
             snapshot = donor_rows[donor]
             donor_row = (snapshot.to_dict() or {}) if snapshot.exists else {}
             if not donor_intents[donor]:
                 # The donor's own deletion intent: its batch purge requires it, and handoff,
                 # live upload and merge publication refuse a tombstoned donor.
-                tx.set(tombstones.document(donor), deletion_metadata(donor, donor_row, now))
+                tx.set(tombstones.document(donor), {**deletion_metadata(donor, donor_row, now), **scope_fields(scope)})
             stale = _custody_clear(donor_row)
             if snapshot.exists and (stale or not (donor_row.get('deleted') and donor_row.get('v3_audio_erased'))):
                 tx.update(conversations_ref.document(donor), {**stale, 'deleted': True, 'v3_audio_erased': True})
@@ -4194,7 +4207,9 @@ def outline_attempt(uid, token, fingerprint, source_ids=(), *, key='builder', pr
     return run_preloaded_transaction_with_contention_retry(client, begin)
 
 
-def update_early_name(uid, cid, wake, *, attempt=None, result=None, refund=False, retry=False, firestore_client=None):
+def update_early_name(
+    uid, cid, wake, *, attempt=None, result=None, refund=False, retry=False, rewrites=True, firestore_client=None
+):
     """Only the waiting task may claim. Only its exact input may publish or refund."""
     client = firestore_client or get_firestore_client()
     coll = user_conversations(client, uid)
@@ -4263,11 +4278,11 @@ def update_early_name(uid, cid, wake, *, attempt=None, result=None, refund=False
             if words < policy.MIN_TASK_WORDS:
                 return {}
             state.pop('wake')
-            if words - state.get('words', 0) < policy.MIN_TASK_WORDS:
-                # Count from the last paid name, even across several short additions.
+            if not policy.name_due(words, state.get('words', 0), rewrites):
+                # Count from the last saved name, even across several additions.
                 state['covered'] = revision
                 tx.update(ref, {policy.EARLY_NAME: state})
-                return {}
+                return {'held': policy.name_due(words, state.get('words', 0))}
             state['attempt'] = [revision, words]
             state.setdefault('first_due', due)
             tx.update(ref, {policy.EARLY_NAME: state})

@@ -142,6 +142,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if and (eq $learning.mode "live") (or (ne $learning.readback "approved") (not $learning.handlerUrl) (not $learning.invokerServiceAccount)) -}}
 {{- fail "live speaker learning needs readback=approved, handlerUrl and invokerServiceAccount" -}}
 {{- end -}}
+{{- if eq .Values.devWebhooks "live" -}}
+{{- fail "devWebhooks=live requires delivery checks before each POST" -}}
+{{- end -}}
 {{- if include "pushd.autoscaling" . -}}
 {{- $min := int .Values.autoscaling.minReplicas -}}
 {{- if or (lt $min 1) (lt (int .Values.autoscaling.maxReplicas) $min) (lt (int .Values.autoscaling.targetCPUUtilizationPercentage) 1) -}}

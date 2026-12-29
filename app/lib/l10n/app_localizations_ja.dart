@@ -1520,7 +1520,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get enterApiKey => 'APIキーを入力';
 
   @override
-  String get storedLocallyNeverShared => 'このスマートフォンに保存されます。文字起こしプロバイダーにのみ送信されます。';
+  String get storedLocallyNeverShared => 'API キーはこのスマートフォンに保存され、ご利用の文字起こしサービスの提供元に送信されます。';
 
   @override
   String get host => 'ホスト';
@@ -13477,13 +13477,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPTを接続';
 
   @override
-  String get connectChatGptStepOpen => 'ChatGPTでOmiを開きます';
-
-  @override
   String get connectChatGptStepApprove => '「接続」をタップしてOmiにサインイン';
 
   @override
-  String get connectChatGptStepReturn => 'Omiに戻る';
+  String get connectChatGptStepSend => '入力済みのメッセージを送信';
 
   @override
   String get openChatGpt => 'ChatGPTを開く';
@@ -13532,11 +13529,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get copyPrompt => 'プロンプトをコピー';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$nameは接続済み';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return '$nameのキーを取り消しますか？';
   }
@@ -13551,11 +13543,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => '追加のアクセス権が必要です。再接続して修正してください。';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$nameはまだ接続していません';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'まだ要約されていません';
@@ -13848,7 +13835,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => '要約もこのiPhoneで作成されました。';
 
   @override
-  String get onDeviceWhyNoSummary => 'すべてをこのスマホに保存する設定のため、要約はありません。';
+  String get onDeviceWhyNoSummary => '端末で作成した文字起こしの要約がオフになっているため、要約はありません。';
 
   @override
   String get onDeviceWhyCloudTitle => 'Omi Cloudが要約を作成した理由';
@@ -13867,10 +13854,11 @@ class AppLocalizationsJa extends AppLocalizations {
   String get onDeviceRedoHint => '話者の分離と精度向上のためにOmi Proにアップグレード';
 
   @override
-  String get onDeviceKeepEverything => 'すべてをこのスマホに保存';
+  String get onDeviceKeepEverything => '端末で作成した文字起こしの要約を省略';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => '文字起こしのみ、要約なし';
+  String get onDeviceKeepEverythingSubtitle =>
+      '端末で作成した文字起こしは自動で要約されません。リアルタイム文字起こしやクラウド同期では引き続き音声が、チャットや編集の際、またはこの設定をオフにした後にはテキストが Omi に送信されることがあります。';
 
   @override
   String get onDeviceAfterLiveHours => '上限に達したとき';
@@ -16023,9 +16011,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingHelpOtherDevices => '別のデバイスをお使いですか？対応デバイスをすべて見る';
 
   @override
-  String get connectAgentChatApps => 'チャットアプリ';
-
-  @override
   String get connectClaudeTitle => 'Claudeを接続';
 
   @override
@@ -16036,6 +16021,30 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => '「追加」、「接続」の順にタップしてOmiにサインイン';
+
+  @override
+  String get connectClaudeStepRoutine => '名前を「Omi」にして、コピー済みの内容を貼り付け';
+
+  @override
+  String get connectClaudeStepApi => '「API」、「作成」の順にタップ';
+
+  @override
+  String get connectClaudeStepToken => 'トークンをコピーし、戻って貼り付け';
+
+  @override
+  String get connectClaudePasteEmpty => '貼り付けるものがありません。先にClaudeでコピーしてください。';
+
+  @override
+  String get connectClaudeTokenMissing => 'これはトークンではありません。Claudeでコピーして、ここに貼り付けてください。';
+
+  @override
+  String get connectClaudeRejected => 'Claudeがこのトークンを受け付けませんでした。Claudeで新しく作成して貼り付けてください。';
+
+  @override
+  String get connectClaudeStepLink => '「完了」をタップし、APIリンクをコピーし、戻って貼り付け';
+
+  @override
+  String get connectClaudeLinkMissing => 'これはAPIリンクではありません。Claudeでコピーして、ここに貼り付けてください。';
 
   @override
   String get connectClaudeOpen => 'リンクをコピーしてClaudeを開く';
@@ -16501,9 +16510,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get connectAgentKeyWhat => 'キー';
 
   @override
-  String get connectAgentYourAgents => 'その他のエージェント';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return '$name の接続を解除しますか？';
   }
@@ -16531,6 +16537,12 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'その他';
+
+  @override
+  String get moreAgents => 'その他のエージェント';
+
+  @override
+  String get moreApps => 'その他のアプリ';
 
   @override
   String get connectAgentAgents => 'エージェント';
@@ -17677,18 +17689,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get leadAgentCopySetupPrompt => '音声セットアッププロンプトをコピー';
 
   @override
-  String get leadAgentStatusListening => 'リード · リスニング中';
-
-  @override
-  String get leadAgentStatusWebhook => 'リード · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'リード · オフラインで待機中';
-
-  @override
-  String get leadAgentStatusVoiceReady => '音声の準備ができました';
-
-  @override
   String leadAgentSentTo(String name) {
     return '送信先: $name';
   }
@@ -18062,31 +18062,56 @@ class AppLocalizationsJa extends AppLocalizations {
   String get waitingForSound => '音声待ち';
 
   @override
-  String get pendantButtonTitle => 'ペンダントボタン';
+  String get agentHandoffNotDelivered => '未配信';
 
   @override
-  String get pendantButtonOmi => 'Omi（デフォルト）';
+  String get agentHandoffUnconfirmedTitle => '未確認';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$nameにはすでに届いている可能性があります。もう一度頼む前に$nameを確認してください。';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$nameが上限に達しました';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$nameが接続されていません';
+  }
+
+  @override
+  String get agentHandoffDeclined => '送信していません。Omi自身ではこれを実行できません。';
+
+  @override
+  String get agentHandoffEarlierMessages => '最近のチャットメッセージも一緒に送信されます。';
+
+  @override
+  String get agentHandoffIncluded => '後のリクエストに含めて送信しました。';
+
+  @override
+  String get agentHandoffAsksOnce => '次回からOmiは確認せずに送信し、必要に応じて最近のメッセージも含めます。';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'ペンダントボタンにも、Omiの代わりに$nameが応答します。「連携」で変更できます。';
+  }
+
+  @override
+  String get pendantButtonTitle => 'ペンダントボタン';
 
   @override
   String get pendantButtonOmiDetail => 'ペンダントボタンに応答します';
 
   @override
-  String get pendantButtonLiveWebhook => 'ライブ · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'ライブ · リスニング中';
-
-  @override
-  String get pendantButtonQueuing => '準備完了 · オフラインで待機中';
+  String pendantButtonPressOnce(String name) {
+    return '1回押して$nameに話しかける';
+  }
 
   @override
   String get pendantButtonNeedsSetup => '音声設定が必要です';
-
-  @override
-  String get pendantButtonSetUpAgent => 'エージェントを音声用に設定…';
-
-  @override
-  String get pendantButtonSetUpHint => 'リスト内のエージェントをタップすると、接続または音声設定プロンプトのコピーができます。';
 
   @override
   String get pendantButtonSendTest => 'テストを送信';
@@ -18141,4 +18166,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omiではこの形式のファイルをアップロードできませんでした。サポートにお問い合わせください。';
+
+  @override
+  String get transcriptReadUnavailable => 'ただいまこの文字起こしを読み込めません。';
+
+  @override
+  String get connectDotStepPaste => 'コピーしたメッセージをDotに貼り付けます';
+
+  @override
+  String get connectDotSetUp => 'Dotでセットアップ';
 }

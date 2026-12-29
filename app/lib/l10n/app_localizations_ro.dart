@@ -1548,7 +1548,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get enterApiKey => 'Introdu cheia API';
 
   @override
-  String get storedLocallyNeverShared => 'Salvat pe acest telefon. Trimis doar furnizorului de transcriere.';
+  String get storedLocallyNeverShared =>
+      'Cheia API este stocată pe acest telefon și trimisă furnizorului tău de transcriere.';
 
   @override
   String get host => 'Gazdă';
@@ -13736,13 +13737,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get connectChatGptTitle => 'Conectează ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Deschidem Omi în ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Atinge „Conectare”, apoi conectează-te la Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Revino în Omi';
+  String get connectChatGptStepSend => 'Trimite mesajul pe care l-am scris pentru tine';
 
   @override
   String get openChatGpt => 'Deschide ChatGPT';
@@ -13792,11 +13790,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get copyPrompt => 'Copiază promptul';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name este conectat';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Revoci cheia pentru $name?';
   }
@@ -13811,11 +13804,6 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Are nevoie de mai mult acces. Reconectează pentru a remedia.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name nu s-a conectat încă';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Încă nu a fost rezumată';
@@ -14118,7 +14106,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Rezumatul a fost scris tot pe acest iPhone.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Păstrezi totul pe acest telefon, deci nu există rezumat.';
+  String get onDeviceWhyNoSummary =>
+      'Nu există niciun rezumat deoarece rezumatele transcrierilor realizate pe dispozitiv sunt dezactivate.';
 
   @override
   String get onDeviceWhyCloudTitle => 'De ce a scris Omi Cloud acest rezumat';
@@ -14138,10 +14127,11 @@ class AppLocalizationsRo extends AppLocalizations {
   String get onDeviceRedoHint => 'Treci la Omi Pro pentru separarea vorbitorilor și o precizie mai mare';
 
   @override
-  String get onDeviceKeepEverything => 'Păstrează totul pe acest telefon';
+  String get onDeviceKeepEverything => 'Omite rezumatele transcrierilor realizate pe dispozitiv';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Doar transcrieri, fără rezumate';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Transcrierile realizate pe dispozitiv nu primesc un rezumat automat. Omi poate primi în continuare audio din transcrierea în timp real și sincronizarea în cloud, iar text când discuți pe chat, editezi sau dezactivezi această opțiune.';
 
   @override
   String get onDeviceAfterLiveHours => 'Când atingi limita';
@@ -16349,9 +16339,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Folosești alt dispozitiv? Vezi toate dispozitivele compatibile';
 
   @override
-  String get connectAgentChatApps => 'Aplicații de chat';
-
-  @override
   String get connectClaudeTitle => 'Conectează Claude';
 
   @override
@@ -16362,6 +16349,30 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Atinge Adaugă, apoi Conectează și autentifică-te în Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Dă-i numele Omi și lipește ce am copiat';
+
+  @override
+  String get connectClaudeStepApi => 'Atinge API, apoi Creează';
+
+  @override
+  String get connectClaudeStepToken => 'Copiază tokenul, revino și lipește-l';
+
+  @override
+  String get connectClaudePasteEmpty => 'Nu este nimic de lipit. Copiază mai întâi în Claude.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Acesta nu este tokenul. Copiază-l în Claude și lipește-l aici.';
+
+  @override
+  String get connectClaudeRejected => 'Claude nu a acceptat acest token. Creează unul nou în Claude și lipește-l.';
+
+  @override
+  String get connectClaudeStepLink => 'Atinge Gata, copiază linkul API, revino și lipește-l';
+
+  @override
+  String get connectClaudeLinkMissing => 'Acesta nu este linkul API. Copiază-l în Claude și lipește-l aici.';
 
   @override
   String get connectClaudeOpen => 'Copiază linkul și deschide Claude';
@@ -16842,9 +16853,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get connectAgentKeyWhat => 'Cheie';
 
   @override
-  String get connectAgentYourAgents => 'Alți agenți';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Deconectezi $name?';
   }
@@ -16872,6 +16880,12 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Altele';
+
+  @override
+  String get moreAgents => 'Mai mulți agenți';
+
+  @override
+  String get moreApps => 'Mai multe aplicații';
 
   @override
   String get connectAgentAgents => 'Agenți';
@@ -18043,18 +18057,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Copiază promptul de configurare a vocii';
 
   @override
-  String get leadAgentStatusListening => 'Agent principal · Ascultă';
-
-  @override
-  String get leadAgentStatusWebhook => 'Agent principal · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Agent principal · În coadă offline';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Pregătit pentru voce';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Trimis către $name';
   }
@@ -18436,32 +18438,56 @@ class AppLocalizationsRo extends AppLocalizations {
   String get waitingForSound => 'Se așteaptă sunet';
 
   @override
-  String get pendantButtonTitle => 'Butonul pendantului';
+  String get agentHandoffNotDelivered => 'Nelivrat';
 
   @override
-  String get pendantButtonOmi => 'Omi (implicit)';
+  String get agentHandoffUnconfirmedTitle => 'Neconfirmat';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Este posibil ca $name să fi primit deja cererea. Verifică în $name înainte să ceri din nou.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name și-a atins limita';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nu este conectat';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Netrimis. Omi nu poate face asta singur.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Se trimit și mesajele recente din chat.';
+
+  @override
+  String get agentHandoffIncluded => 'Inclus într-o cerere ulterioară.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Data viitoare Omi trimite direct, cu mesajele recente dacă este nevoie.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name va răspunde și la butonul pendantului tău în locul Omi. Poți schimba asta în Integrări.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Butonul pendantului';
 
   @override
   String get pendantButtonOmiDetail => 'Răspunde la butonul pendantului tău';
 
   @override
-  String get pendantButtonLiveWebhook => 'Live · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Live · Ascultă';
-
-  @override
-  String get pendantButtonQueuing => 'Gata · Coadă offline';
+  String pendantButtonPressOnce(String name) {
+    return 'Apasă o dată pentru a vorbi cu $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Necesită configurare pentru voce';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Configurează un agent pentru voce…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'Atinge un agent din această listă pentru a-l conecta sau a copia promptul de configurare vocală.';
 
   @override
   String get pendantButtonSendTest => 'Trimite test';
@@ -18518,4 +18544,13 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi nu a putut încărca un fișier în acest format. Contactează echipa de suport pentru ajutor.';
+
+  @override
+  String get transcriptReadUnavailable => 'Nu putem încărca această transcriere momentan.';
+
+  @override
+  String get connectDotStepPaste => 'Lipește mesajul copiat în Dot-ul tău';
+
+  @override
+  String get connectDotSetUp => 'Configurează în Dot';
 }

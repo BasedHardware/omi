@@ -22,7 +22,6 @@ import database.notifications as notification_db
 import database.redis_db as redis_db
 from database.redis_db import release_daily_summary_lock, try_acquire_daily_summary_lock
 from models.notification_message import NotificationMessage
-from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import mass_sends
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.summary_selection import select_primary_summary
@@ -223,12 +222,8 @@ def _generate_and_store_daily_summary(
                 end_date=end_date_utc,
                 date_field='started_at',
             )
-        conversations_data = [
-            convo_data
-            for convo_data in (conversations_data or [])
-            if not convo_data.get('v3_quiet_repair') and not is_pre_pairing_quarantined(convo_data)
-        ]
-        if not conversations_data or len(conversations_data) == 0:
+            conversations_data = recap_window.as_shown(uid, conversations_data or [])
+        if not conversations_data:
             release_daily_summary_lock(uid, date_str)
             return None, False, _DECLINE_NO_CONVERSATIONS
 

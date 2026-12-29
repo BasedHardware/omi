@@ -1,12 +1,15 @@
 """Synthetic speech through the quiet task and the live read model."""
 
+import re
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 
 import fakeredis
 import pytest
+import yaml
 from starlette.routing import Match
 
 from database import conversations_v3 as store, conversations_v3_live as live
@@ -17,6 +20,7 @@ from tests.unit.test_conversations_v3_claim_growth import strict, owners_import,
 from utils import encryption
 from utils.conversations.v3 import metrics, models, policy, service, triggers
 
+BACKEND = Path(__file__).resolve().parents[2]
 CID = 'synthetic-card'
 NAME = ('Planning the release', 'Ship in October.')
 
@@ -285,15 +289,17 @@ async def test_the_daily_limit_stops_new_tasks_and_retries(strict, card, monkeyp
     task, calls = card
     sent = []
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.invalid')
-    monkeypatch.setattr(triggers, 'enqueue_named_task', lambda *args, **options: sent.append(args))
+    # The queue takes a name once. Asking again costs nothing.
+    monkeypatch.setattr(triggers, 'enqueue_named_task', lambda *args, **options: sent.append(args) or len(sent) == 1)
     wake = [task.revision, task.due]
     triggers.enqueue_early_name(UID, CID, wake)
-    assert len(sent) == 1 and spent(redis) == pytest.approx(early_name_budget.TASK_USD)
+    triggers.enqueue_early_name(UID, CID, wake)
+    assert len(sent) == 2 and spent(redis) == pytest.approx(early_name_budget.TASK_USD)
     monkeypatch.setattr(early_name_budget, 'DAILY_USD', 0.0)
     before = deepcopy(strict.rows)
     triggers.enqueue_early_name(UID, CID, wake)
     await tasks.early_name(task, 1)
-    assert len(sent) == 1 and not calls and strict.rows == before
+    assert len(sent) == 2 and not calls and strict.rows == before
 
 
 @pytest.mark.asyncio
@@ -311,6 +317,7 @@ async def test_projection_during_call_preserves_both(strict, card, answer):
 
 @pytest.mark.asyncio
 async def test_gist_hidden_then_recovered_and_twenty_cumulative_new_words(strict, card):
+    # A short talk: half of it is fewer than the 20-word minimum.
     task, calls = card
     await tasks.early_name(task, 0)
     for added in (19, 1):
@@ -322,6 +329,94 @@ async def test_gist_hidden_then_recovered_and_twenty_cumulative_new_words(strict
         await tasks.early_name(request(row), 0)
         assert live.early_overview(UID, strict.rows[path(CID)]) == NAME[1]
         assert len(calls) == (1 if added == 19 else 2)
+
+
+async def add_words(strict, count):
+    row = strict.rows[path(CID)]
+    row['sync_content_revision'] += 1
+    row['transcript_segments'][0]['text'] += 'new ' * count
+    policy.plan_name(row)
+    await tasks.early_name(request(row), 0)
+    return strict.rows[path(CID)][policy.EARLY_NAME]
+
+
+@pytest.mark.asyncio
+async def test_a_long_talk_is_named_again_only_after_it_doubled(strict, card):
+    calls = card[1]
+    strict.rows[path(CID)] = make_card(words=200)
+    await tasks.early_name(request(strict.rows[path(CID)]), 0)
+    # Counted from the last saved name: 200 words need 200 more, then 400 need 400 more.
+    for added, named, total in ((150, 200, 1), (49, 200, 1), (1, 400, 2), (399, 400, 2), (1, 800, 3)):
+        state = await add_words(strict, added)
+        assert (state['words'], len(calls)) == (named, total)
+        assert live.early_overview(UID, strict.rows[path(CID)]) == NAME[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('outcome', ['refused', 'failed'])
+async def test_an_unsaved_name_neither_counts_nor_retries_by_itself(strict, card, answer, outcome):
+    calls = card[1]
+    strict.rows[path(CID)] = make_card(words=200)
+    await tasks.early_name(request(strict.rows[path(CID)]), 0)
+    working, tried = models.early_name, []
+
+    def broken(uid, text):
+        tried.append(text)
+        if outcome == 'failed':
+            raise RuntimeError('synthetic')
+
+    answer(broken)
+    state = await add_words(strict, 200)
+    row = strict.rows[path(CID)]
+    policy.plan_name(row)
+    assert len(tried) == 1 and state['words'] == 200
+    assert 'wake' not in row[policy.EARLY_NAME] and row['structured']['title'] == NAME[0]
+    answer(working)
+    state = await add_words(strict, 1)
+    assert (state['words'], len(calls)) == (401, 2)
+
+
+@pytest.mark.asyncio
+async def test_first_names_come_before_rewrites(strict, card, redis, monkeypatch):
+    calls = card[1]
+    await tasks.early_name(card[0], 0)
+    line = early_name_budget.DAILY_USD * early_name_budget.REWRITE_SHARE
+    assert early_name_budget.reserve(line - spent(redis)) and early_name_budget.rewrites_allowed()
+    assert early_name_budget.reserve(0.01) and not early_name_budget.rewrites_allowed()
+
+    # Past the line a due rewrite is held: no call, and the saved name and gist stay on the card.
+    state = await add_words(strict, 20)
+    row = strict.rows[path(CID)]
+    assert (state['words'], len(calls)) == (20, 1) and 'attempt' in state and 'wake' not in state
+    assert row['structured']['title'] == NAME[0] and live.early_overview(UID, row) == NAME[1]
+
+    # A first name still goes through.
+    held = deepcopy(row)
+    strict.rows[path(CID)] = make_card()
+    await tasks.early_name(request(strict.rows[path(CID)]), 0)
+    assert len(calls) == 2 and strict.rows[path(CID)]['structured']['title'] == NAME[0]
+
+    # Once there is budget again, the next new word brings the held rewrite.
+    strict.rows[path(CID)] = held
+    redis.flushall()
+    state = await add_words(strict, 1)
+    assert (state['words'], len(calls)) == (41, 3)
+
+    # At the full limit neither gets a task or a model call.
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.invalid')
+    monkeypatch.setattr(triggers, 'enqueue_named_task', lambda *args, **options: pytest.fail('created'))
+    assert early_name_budget.reserve(early_name_budget.DAILY_USD - spent(redis))
+    triggers.enqueue_early_name(UID, CID, [9, 9])
+    assert not early_name_budget.reserve(models.early_cost({})) and not early_name_budget.rewrites_allowed()
+
+
+def test_the_series_survive_the_backend_sync_scrape_allow_list():
+    config = yaml.safe_load((BACKEND / 'deploy' / 'cloud_run_gmp_backend_sync.yaml').read_text())
+    rules = [rule['regex'] for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep']
+    series = [f'{name}_total' for name in ('calls', 'usd', 'tasks')]
+    series += [f'delay_seconds_{suffix}' for suffix in ('bucket', 'count', 'sum')]
+    for name in series:
+        assert any(re.fullmatch(rule, f'omi_conversations_v3_early_name_{name}') for rule in rules), name
 
 
 @pytest.mark.asyncio

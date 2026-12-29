@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"google.golang.org/api/option"
@@ -19,11 +20,14 @@ func TestStoredFindsOnlyTheExactGeneration(t *testing.T) {
 	key := session.OriginalKey("content", 1)
 	for name, tc := range map[string]struct {
 		current string // the generation under the name, empty for none
+		hold    string // the hold on it, as the bucket names it
 		status  int    // a failure of the bucket itself
-		want    bool
+		want    session.StagedCopy
 		err     error
 	}{
-		"stored":              {current: "42", want: true},
+		"stored":              {current: "42", want: session.CopyStored},
+		"locked":              {current: "42", hold: "temporaryHold", want: session.CopyHeld},
+		"held for an event":   {current: "42", hold: "eventBasedHold", want: session.CopyHeld},
 		"deleted":             {},
 		"replaced":            {current: "43"},
 		"no access":           {current: "42", status: http.StatusForbidden, err: ErrStorageCall},
@@ -45,7 +49,11 @@ func TestStoredFindsOnlyTheExactGeneration(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				if _, err := io.WriteString(w, `{"generation":"`+tc.current+`"}`); err != nil {
+				object := `{"generation":"` + tc.current + `"`
+				if tc.hold != "" && slices.Contains(strings.Split(q.Get("fields"), ","), tc.hold) { // the bucket sends only what was asked for
+					object += `,"` + tc.hold + `":true`
+				}
+				if _, err := io.WriteString(w, object+"}"); err != nil {
 					t.Error(err)
 				}
 			}))
@@ -58,7 +66,7 @@ func TestStoredFindsOnlyTheExactGeneration(t *testing.T) {
 			a := queuetest.Admitting(t, "owner")
 			ref := session.ObjectRef{URI: "gs://fixture/" + store.prefix("owner", key) + "audio", Generation: 42}
 			got, err := store.Stored(t.Context(), a, []session.Chunk{{Key: key, Object: ref}})
-			if !errors.Is(err, tc.err) || err == nil && !slices.Equal(got, []bool{tc.want}) {
+			if !errors.Is(err, tc.err) || err == nil && !slices.Equal(got, []session.StagedCopy{tc.want}) {
 				t.Fatalf("stored = %v %v", got, err)
 			}
 		})

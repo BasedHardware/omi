@@ -36,7 +36,7 @@ import database.folders as folders_db
 import database.conversations as conversations_db
 from database.conversation_markers import ConversationMarkersUnavailable, has_markers
 import database.action_items as action_items_db
-from utils.action_item_visibility import MARKER_RESERVE_SECONDS, visible_action_items
+from utils.action_item_visibility import MARKER_RESERVE_SECONDS, TASK_SOURCE_FIELDS, source_refs, visible_action_items
 import database.goals as goals_db
 import database.users as users_db
 import database.daily_summaries as daily_summaries_db
@@ -134,6 +134,7 @@ from utils.mcp_server.handlers.conversations import conversation_cards_page_core
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.helpers import conversation_participants
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
+from utils.unsourced_reminders import cancel_unsourced_reminders
 from utils.byok import has_byok_keys
 from utils.cloud_tasks import is_listen_finalization_dispatch_configured, is_listen_finalization_dispatch_enabled
 from utils.conversations.process_conversation import process_conversation
@@ -937,7 +938,9 @@ def get_action_items(
         if cached is not None:
             rows = json.loads(bytes(cached.body))
             # Older cached projections without a source field require an origin read.
+            sources = getattr(request.state, 'external_list_sources', None) or {}
             if all(isinstance(row, dict) and 'conversation_id' in row for row in rows):
+                rows = [{**row, 'provenance': sources.get(row['id'])} for row in rows]
                 visible = visible_action_items(uid, rows, budget=budget)
                 if not budget.truncated and len(visible) == len(rows):
                     return cached
@@ -956,8 +959,12 @@ def get_action_items(
                 probe_filtered_legacy=external_lists.lever_enabled(
                     'OMI_DEV_ACTION_ITEMS_FILTERED_LEGACY_PROBE_ENABLED'
                 ),
+                extra_fields=TASK_SOURCE_FIELDS,
             )
         action_items = visible_action_items(uid, action_items, budget=budget)
+        entry = getattr(request.state, 'external_list_cache_entry', None) if request is not None else None
+        if entry is not None:
+            entry.sources = {row.get('id'): refs for row in action_items if (refs := source_refs(row))}
 
     valid_action_items = external_lists.validate_developer_action_items(action_items, ActionItemResponse, uid, logger)
     observe_action_items_rows('returned', len(valid_action_items))
@@ -1120,7 +1127,7 @@ def update_action_item(
     """
     # Check if action item exists
     action_item = action_items_db.get_action_item(uid, action_item_id)
-    if not action_item:
+    if not action_item or not visible_action_items(uid, [action_item], include_evidence=True):
         raise HTTPException(status_code=404, detail="Action item not found")
     if action_item.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this action item.")
@@ -1532,13 +1539,10 @@ def ask_conversations(
     if not conversation_ids:
         return DeveloperAskResponse(answer=_ASK_NO_CONTEXT, sources=[])
 
-    # Re-check is_locked on the authoritative Firestore records: the search index's
-    # is_locked can lag, so a stale hit could otherwise leak a locked conversation
-    # into the answer. Mirrors the post-hydration filter in /v1/conversations/search.
+    # Recheck locks on the Firestore rows because the search index can lag.
     try:
-        cards = media_disclosure.visible_cards(
-            uid, conversations_db.get_conversations_by_id(uid, conversation_ids), owner=True, budget=budget
-        )
+        rows = conversations_db.get_conversations_by_id(uid, conversation_ids)
+        cards = media_disclosure.visible_cards(uid, rows, owner=True, budget=budget, allow_claimed_sources=True)
         # The index ranks titles and overviews. A cut card has neither, so nothing of it answers the question.
         raw_conversations = media_disclosure.uncut([c for c in history.rows(cards) if not c.get('is_locked')])
     except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as exc:
@@ -1613,6 +1617,8 @@ def get_conversations(
     uid = auth.uid
     status = 500
     returned_count = None
+    stage = 'admission'
+    budget = None
     try:
         if include_transcript:
             check_conversation_transcript_read_limit(auth, request=request)
@@ -1628,6 +1634,7 @@ def get_conversations(
             raise HTTPException(status_code=400, detail="Invalid category. Please provide a valid category.")
 
         budget = external_lists.developer_conversation_list_budget(request, response, auth)
+        stage = 'cache'
         history = history_gate.HistoryGate(uid)
         cached = (
             external_lists.cached_external_list(request, response, auth, locals())
@@ -1637,6 +1644,7 @@ def get_conversations(
         )
         if cached is not None:
             rows = json.loads(bytes(cached.body))
+            stage = 'cache_probe'
             # A nonempty cached body lacks the source ids needed to verify pairing and recording state.
             if not rows and not has_markers(uid, budget=budget):
                 status = 200
@@ -1647,6 +1655,7 @@ def get_conversations(
         next_cursor = None
         offset_advance = None
         if not include_transcript and folder_id is None and starred is None:
+            stage = 'cards'
             try:
                 conversations, next_cursor = conversation_cards_page_core(
                     uid,
@@ -1664,11 +1673,11 @@ def get_conversations(
                         "folder_id",
                         *transcribing_hold.READ_FIELDS,
                     ],
-                    marker_timeout_limit=budget.remaining_seconds if budget is not None else None,
                     **budget_kwargs,
                 )
             except ToolExecutionError as exc:
-                raise HTTPException(status_code=exc.http_status or 400, detail=exc.message) from exc
+                headers = {'Retry-After': '60'} if exc.http_status == 503 else None
+                raise HTTPException(status_code=exc.http_status or 400, detail=exc.message, headers=headers) from exc
             has_more = next_cursor is not None
         else:
             if cursor:
@@ -1677,10 +1686,13 @@ def get_conversations(
                 )
             # Defined after cached_external_list(..., locals()) so the cache key is unchanged.
             page: dict = {}
-            conversations = conversations_db.get_conversations_without_photos(
+            stage = 'filtered_page'
+            conversations = external_lists.developer_conversation_page(
+                conversations_db.get_conversations_without_photos,
                 uid,
                 limit + 1,
                 offset,
+                include_transcript=include_transcript,
                 include_discarded=False,
                 presentation=True,
                 statuses=["completed"],
@@ -1704,10 +1716,12 @@ def get_conversations(
             verification_budget = budget or list_read_budget_for_request(
                 request, route='developer-conversations', owner_uid=uid, context=auth
             )
+            stage = 'disclosure'
             conversations = media_disclosure.visible_cards(
-                uid, conversations[:limit], owner=True, budget=verification_budget
+                uid, conversations[:limit], owner=True, budget=verification_budget, allow_claimed_sources=True
             )
             conversations = history.rows(conversations)
+            stage = 'filtered_page'
         if budget is not None and budget.truncated and not conversations and offset == 0:
             # An incomplete first window has no verified position to resume from.
             raise ListReadBudgetExhausted(budget.exhaustion_reason or 'deadline')
@@ -1734,9 +1748,11 @@ def get_conversations(
             for conv in unlocked_conversations:
                 conv.pop('transcript_segments', None)
         else:
+            stage = 'speakers'
             enrichment_budget = {'budget': budget} if budget is not None else {}
             populate_speaker_names(uid, unlocked_conversations, preserve_api_values=True, **enrichment_budget)
 
+        stage = 'folders'
         populate_folder_names(uid, unlocked_conversations, **({'budget': budget} if budget is not None else {}))
 
         # Validate each record individually so a single malformed/legacy doc doesn't fail the whole page
@@ -1781,6 +1797,9 @@ def get_conversations(
         returned_count = 0 if returned_count is None else returned_count
         raise
     finally:
+        if status == 503 and request is not None:
+            request.state.developer_list_stage = stage
+            request.state.developer_list_deadline = budget.firestore_deadline_operation if budget is not None else None
         _audit_developer_read(
             request=request,
             auth=auth,
@@ -2828,6 +2847,21 @@ def create_conversation_from_segments(
     )
 
 
+def _widen_delete(uid: str, conversation_id: str) -> bool:
+    """Owe the memories of a conversation that a delete without them removed. False if there is nothing to add."""
+    from utils.conversations import wider_delete
+
+    scope = conversation_tombstones.DeleteScope.WITH_MEMORIES
+    try:
+        if not wider_delete.adds(uid, conversation_id, scope):
+            return False
+        wider_delete.accept(uid, conversation_id, scope)
+        wider_delete.accept_sources(uid, conversation_id, scope)
+    except Exception as error:
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
+    return True
+
+
 @router.delete(
     "/v1/dev/user/conversations/{conversation_id}",
     tags=["Conversations"],
@@ -2881,6 +2915,8 @@ def delete_conversation_endpoint(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
             ) from error
     gone = is_pre_pairing_quarantined(conversation) or not conversation or (hidden and not repeated)
+    if conversation is None and repeated and cascade and _widen_delete(uid, conversation_id):
+        return {"success": True}
     if gone or conversation.get('sync_merged_into'):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
@@ -2988,6 +3024,7 @@ def delete_conversation_endpoint(
                 # because Firestore does not cascade and the GCS objects have no other cleanup.
                 delete_conversation_screen_frames(uid, conversation_id)
 
+            cancel_unsourced_reminders(uid, conversation_id)
             # Decide the last source only after audio succeeds. Keep the same gate until the
             # parent and its joined sources are gone, so two overlapping cascades serialize here.
             try:
@@ -3027,6 +3064,8 @@ def delete_conversation_endpoint(
     vector_db.delete_vector(uid, conversation_id)
     vector_db.delete_transcript_chunk_vectors(uid, conversation_id)
     settle_interrupted_delete(uid, conversation_id, scope)
+    if repeated and cascade:
+        _widen_delete(uid, conversation_id)
     return {"success": True}
 
 

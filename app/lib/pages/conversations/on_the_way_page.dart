@@ -264,7 +264,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
           );
         }
         return Scaffold(
-          appBar: AppBar(leading: const OmiBackButton(), title: Text(l.onTheWayTitle)),
+          appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l.onTheWayTitle)),
           body: body,
         );
       },

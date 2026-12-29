@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
@@ -276,18 +277,39 @@ func (t TenantReadTx) DeletedConversations(ids []string) (DeletedSet, error) {
 	return deleted, nil
 }
 
-// NewestDeletion returns the deletion marker with the latest deleted_at in the fenced snapshot, or
-// no row, at one read. Every writer of a marker sets that field.
+// newestMarkers is how many of the latest markers NewestDeletion reads to look past merges.
+const newestMarkers = 10
+
+// NewestDeletion returns the latest deletion marker in the fenced snapshot that a merge alone did
+// not leave, or no row, at up to ten reads. A merge moves its words to another conversation, and
+// deleting that one writes a marker of its own. Ten merges in a row can hide an older deletion,
+// so the latest marker answers then. Every writer of a marker sets deleted_at.
 func (t TenantReadTx) NewestDeletion() ([]ScanRow, error) {
 	// The path order must follow the field's, or the query needs an index of its own.
 	rows, err := t.ScanChildren(nil, GroupScan{
-		Collection: "deleted_conversations", Fields: []string{"deleted_at"}, Limit: 1,
+		Collection: "deleted_conversations", Fields: []string{"deleted_at", "kept_by_merge", "sync_merged_into"}, Limit: newestMarkers,
 		Orders: []ScanOrder{{Field: "deleted_at", Descending: true}}, DocumentIDDescending: true,
 	})
 	if err != nil {
 		return nil, errors.Join(ErrDeletionsUnread, err)
 	}
-	return rows, nil
+	if i := slices.IndexFunc(rows, func(row ScanRow) bool { return !mergeMarker(row.Fields) }); i >= 0 {
+		return rows[i : i+1], nil
+	}
+	if len(rows) < newestMarkers {
+		return nil, nil
+	}
+	return rows[:1], nil
+}
+
+// mergeMarker is MERGE_FIELDS of backend/database/conversation_markers.py. A field of another
+// type is not read as a merge, and neither is a marker without a readable time.
+func mergeMarker(fields map[string]any) bool {
+	kept, keptOK := fields["kept_by_merge"].(bool)
+	into, intoOK := fields["sync_merged_into"].(string)
+	_, dated := fields["deleted_at"].(time.Time)
+	readable := (keptOK || fields["kept_by_merge"] == nil) && (intoOK || fields["sync_merged_into"] == nil)
+	return dated && readable && (kept || into != "")
 }
 
 // maxMasked is the largest set of ids Firestore takes in one "in" filter.

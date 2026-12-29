@@ -2570,7 +2570,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_frontend.yml/deploy": {
-      "budget_p50_minutes": 6,
+      "budget_p50_minutes": 7,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 0,
@@ -2579,7 +2579,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Plan 6-minute p50 (previously 5) for the local package install and consumer rebuild. Package-only note-shared edits now trigger the existing main/development or manual frontend deployment; expected PR runs/day stays zero, with no new runner.",
+      "rationale": "Allow one additional minute over the six-minute frontend build for full history checkout, product archive extraction and revision label verification. Production dispatch replaces main pushes and adds no PR runs.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4056,17 +4056,35 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "pr-metadata.yml/metadata-preflight": {
-      "budget_p50_minutes": 3,
-      "display_name": "PR Metadata Preflight",
+    "pr-metadata.yml/duplicate-pr": {
+      "budget_p50_minutes": 1,
+      "display_name": "Duplicate PR check",
       "expected_runs_class": "unsampled-pr-sentinel",
-      "expected_runs_per_day": 1,
-      "if": null,
+      "expected_runs_per_day": 650,
+      "if": "github.event.pull_request.draft == false",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Metadata-only pull_request edits (edited, labeled, unlabeled). Same preflight Repo Checks used to run inline; one short Linux job per metadata event. Shallow merge-base comparison normally avoids fetching branch history.",
+      "rationale": "2026-12-12 SCA-8741 gives the one-open-PR-per-issue contract its own cheap job so every pushed head SHA carries a verdict and a body edit re-runs it: p50 1 minute (shallow checkout plus an API read) over ~650 runs/day, measured as 406 Repo Checks PR events and 242 PR Metadata metadata events in the last 24 h. It moves out of Repo Checks' Hygiene lane, where a correct failure could only be cleared by a manual job re-run (PR #28188 and #28291).",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "pr-metadata.yml/metadata-preflight": {
+      "budget_p50_minutes": 3,
+      "display_name": "PR Metadata Preflight",
+      "expected_runs_class": "unsampled-pr-sentinel",
+      "expected_runs_per_day": 242,
+      "if": "contains(fromJSON('[\"edited\", \"labeled\", \"unlabeled\"]'), github.event.action)",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "Metadata-only pull_request edits (edited, labeled, unlabeled), gated at job level. Shallow merge-base comparison normally avoids fetching branch history. PR Metadata ran 242 times in the 24 h to 2026-12-12T18:00Z.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -5884,11 +5902,10 @@
     "gcp_app.yml": {
       "name": "Deploy App to Cloud Run",
       "owner": "CI maintainers",
-      "rationale": "The app follows the frontend's main/development auto-deploy pattern for app, shared-package, and public-build configuration changes. The no-traffic candidate, browser smoke, and automatic rollback pipeline addresses the 2026-09-29 rejected-production-deploy concern; expect one path-matched main/development push run per day, outside the PR run budget. SCA-763 adds an approved ancestor product-source input and two app-only probe script paths; the exact Linux candidate gate now precedes promotion, with the same app/environment concurrency and no new PR trigger. SCA-2471 adds the probe's lineage helper path so a helper-only fix on main redeploys the app; no new event, branch or environment is added.",
+      "rationale": "Path-filtered pushes deploy development only. Production moves to omi-deployer dispatches with an approved product SHA, preserving the Linux candidate probe, browser smoke and rollback. No new PR runs or runners.",
       "triggers": {
         "push": {
           "branches": [
-            "main",
             "development"
           ],
           "paths": [
@@ -6887,11 +6904,10 @@
     "gcp_frontend.yml": {
       "name": "Deploy Frontend to Cloud Run",
       "owner": "CI maintainers",
-      "rationale": "The frontend depends on @omi/note-shared; package-only edits must trigger its existing main/development deployment. No new PR event or runner. Allow one extra p50 minute for the local package install and consumer rebuild.",
+      "rationale": "Path-filtered pushes, including @omi/note-shared changes, deploy development only. Production moves to omi-deployer dispatches with an optional pinned product SHA. No new PR runs or runners. Retain the existing package install and rebuild allowance.",
       "triggers": {
         "push": {
           "branches": [
-            "main",
             "development"
           ],
           "paths": [
@@ -6917,6 +6933,12 @@
               ],
               "required": "false",
               "type": "choice"
+            },
+            "product_source": {
+              "default": "",
+              "description": "Optional approved full product SHA; carrier workflow remains at its dispatched main revision",
+              "required": "false",
+              "type": "string"
             },
             "release_version": {
               "default": "",
@@ -7817,13 +7839,17 @@
     "pr-metadata.yml": {
       "name": "PR Metadata",
       "owner": "CI maintainers",
-      "rationale": "Body and label preflight moved out of Repo Checks so metadata edits do not restart the code lane. The job name stays PR Metadata Preflight.",
+      "rationale": "Body and label preflight moved out of Repo Checks so metadata edits do not restart the code lane. The job name stays PR Metadata Preflight. 2026-12-12 SCA-8741 adds a Duplicate PR check job: its verdict reads the PR body, so it runs on every code action for a per-SHA verdict and on metadata edits so appending ISSUE_PR_SPLIT clears it without a manual re-run.",
       "triggers": {
         "pull_request": {
           "branches": [
             "main"
           ],
           "types": [
+            "opened",
+            "synchronize",
+            "reopened",
+            "ready_for_review",
             "edited",
             "labeled",
             "unlabeled"

@@ -210,7 +210,7 @@ func answerDesktop(t *testing.T, c desktopCase, raw []rules.Release) answer {
 		return landing(download, outcome, platform, served, "")
 	case "download_windows":
 		download, outcome := rules.WindowsDownload(entries, channel)
-		return landing(download, outcome, rules.Windows, channel, rules.WindowsNotice(channel, download.Served))
+		return landing(download, outcome, rules.Windows, channel, rules.WindowsNotice(channel, download.Served, entries))
 	}
 	feed, ok := rules.WindowsFeed(entries, channel)
 	if !ok {
@@ -286,4 +286,75 @@ func firstDifference(got, want string) string {
 	from := max(0, n-60)
 	return "at byte " + hex.EncodeToString([]byte{byte(n >> 8), byte(n)}) + ": got ..." + got[from:min(len(got), n+60)] +
 		"... want ..." + want[from:min(len(want), n+60)] + "..."
+}
+
+func TestWindowsChannelSelection(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		requested    rules.Channel
+		beta, stable string
+		served       rules.Channel
+		notice       bool
+	}{
+		{"promoted", rules.Beta, "1.0.35", "1.0.38", rules.Stable, false},
+		{"numeric patch", rules.Beta, "1.0.9", "1.0.10", rules.Stable, false},
+		{"new beta", rules.Beta, "1.0.10", "1.0.9", rules.Beta, false},
+		{"no beta", rules.Beta, "", "1.0.38", rules.Stable, true},
+		{"stable", rules.Stable, "1.0.39", "1.0.38", rules.Stable, false},
+		{"only beta", rules.Beta, "1.0.39", "", rules.Beta, false},
+		{"stable without installer", rules.Stable, "1.0.39", "", rules.Beta, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			entries := rules.LegacyEntries([]rules.Release{
+				windowsRelease(tc.beta, true, "2026-12-28"),
+				windowsRelease(tc.stable, false, "2026-12-27"),
+			}, rules.Windows)
+			want := tc.stable
+			if tc.served == rules.Beta {
+				want = tc.beta
+			}
+			download, outcome := rules.WindowsDownload(entries, tc.requested)
+			if outcome != rules.DownloadFound || download.Served != tc.served || download.Version != want || download.URL != "https://example.org/"+want {
+				t.Errorf("download = %+v, outcome %v", download, outcome)
+			}
+			if notice := rules.WindowsNotice(tc.requested, download.Served, entries); (notice != "") != tc.notice {
+				t.Errorf("unexpected notice %q", notice)
+			}
+			feed, ok := rules.WindowsFeed(entries, tc.requested)
+			if tc.requested == rules.Stable && tc.stable == "" {
+				if ok {
+					t.Errorf("stable leaked beta feed %+v", feed)
+				}
+				return
+			}
+			if !ok || feed.Requested != tc.requested || feed.Served != tc.served || feed.Version != want || !strings.HasSuffix(feed.URL, "/v"+want+"-windows/") {
+				t.Errorf("feed = %+v, found %v", feed, ok)
+			}
+		})
+	}
+}
+
+func windowsRelease(version string, beta bool, date string) rules.Release {
+	return rules.Release{
+		Tag: "v" + version + "-windows", Prerelease: beta, PublishedAt: date,
+		Assets: []rules.Asset{{Name: "latest.yml"}, {Name: "omi-setup.exe", URL: "https://example.org/" + version}},
+	}
+}
+
+func TestWindowsSelectsUsableReleasesPerAsset(t *testing.T) {
+	t.Parallel()
+	beta := windowsRelease("1.0.40", true, "2026-12-28")
+	beta.Assets = beta.Assets[:1]
+	stable := windowsRelease("1.0.41", false, "2026-12-27")
+	stable.Assets = stable.Assets[1:]
+	entries := rules.LegacyEntries([]rules.Release{beta, stable, windowsRelease("1.0.38", false, "2026-12-26")}, rules.Windows)
+	if feed, ok := rules.WindowsFeed(entries, rules.Beta); !ok || feed.Version != "1.0.40" {
+		t.Errorf("feed = %+v", feed)
+	}
+	download, outcome := rules.WindowsDownload(entries, rules.Beta)
+	if outcome != rules.DownloadFound || download.Version != "1.0.41" || rules.WindowsNotice(rules.Beta, download.Served, entries) != "" {
+		t.Errorf("download = %+v", download)
+	}
 }

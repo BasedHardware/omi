@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from enum import Enum
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
-from typing import Any, Iterator, List, Optional, Tuple
+from typing import Any, Iterator, List, Optional, Sequence, Tuple
 from uuid import uuid4
 
 from google.api_core.exceptions import Aborted, FailedPrecondition, InvalidArgument, NotFound
@@ -37,6 +37,8 @@ COLLECTION = 'deleted_conversations'
 ERASES_VOICE_SAMPLES = 'erases_voice_samples'
 # The delete checked a recording and no living conversation used it. Its erasure asks again.
 UNUSED_RECORDING = 'recording_unused'
+# On the mark of a merged source: the conversation that had its words, and that its owner deleted.
+ERASED_WITH = 'erased_with'
 # What a card's row says about the recordings it was cut from.
 CARD_FIELDS = (
     'finished_at',
@@ -254,6 +256,13 @@ def _recording_at_delete(rid, recording, conversation_id, row):
     return item
 
 
+def recording_claimants(row):
+    claims = row.get('claims')
+    if claims is not None and not isinstance(claims, list):
+        raise ValueError('unreadable claims')
+    return list(dict.fromkeys(source_list([claim['conversation_id'] for claim in claims or []])))
+
+
 def _tombstone_payload(
     conversation_id: str,
     row: dict,
@@ -262,6 +271,7 @@ def _tombstone_payload(
     kept_by_merge: bool = False,
     sources=(),
     unused_recording: bool = False,
+    scope: Optional[str] = None,
 ) -> dict:
     # Store only identifiers, timing and deletion metadata.
     external = row.get('external_data') or {}
@@ -271,7 +281,16 @@ def _tombstone_payload(
         'client_session_id': external.get('from_segments_client_session_id'),
         **({} if voice_samples_too is None else {ERASES_VOICE_SAMPLES: voice_samples_too}),
         **({UNUSED_RECORDING: True} if unused_recording else {}),
+        **scope_fields(scope),
     }
+    # The purge can run after removal of the recording. Keep only the identifiers needed to check its use.
+    payload['recording_claimants'] = None
+    try:
+        claimants = recording_claimants(row)
+        if len(claimants) <= 64:
+            payload['recording_claimants'] = claimants
+    except (KeyError, TypeError, ValueError, ConversationDeleteTargetChanged):
+        pass
     try:
         if row.get('status') == 'in_progress' and not external.get('merge_metadata'):
             payload['open_at_delete'] = [
@@ -330,10 +349,7 @@ def _keep_used_recording(
         return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
 
     try:
-        claims = row.get('claims')
-        if not isinstance(claims, (list, type(None))):
-            raise ValueError('unreadable claims')
-        claimants = dict.fromkeys(source_list([claim['conversation_id'] for claim in claims or []]))
+        claimants = dict.fromkeys(recording_claimants(row))
         claimants.pop(conversation_id, None)
         ends = (merge_end(cid, read(cid), read, stop=conversation_id) for cid in claimants)
         used = any(end not in (None, conversation_id) for end in ends)
@@ -360,6 +376,8 @@ def accept_deletion(
     seen_open: bool = False,
     voice_samples_too: Optional[bool] = False,
     condition: DeleteCondition | None = None,
+    follows: Sequence[str] = (),
+    owes: Optional['DeleteScope'] = None,
 ) -> None:
     """Accept a delete without the account gate: hide it now, owe its erasure durably.
 
@@ -382,6 +400,8 @@ def accept_deletion(
     ``seen_open``: the request read the row while it was in progress, so the app showed it.
     ``voice_samples_too``: a person started this delete (``ERASES_VOICE_SAMPLES``). A later delete can add it. None if
     a merge removed the row, whose words and voices live on. The same goes for a row that a merge has taken over.
+    ``follows``: the records of the delete that this one finishes. It covers what they say.
+    ``owes``: what the armed erasure takes. Everything if not given. The runner of a smaller one has its own jobs.
     """
     from database._client import get_firestore_client
     from database.conversation_batch_purge_jobs import accept_fields, erasure_job_ref
@@ -394,7 +414,10 @@ def accept_deletion(
     user = client.collection('users').document(uid)
     conversation_ref = user.collection('conversations').document(conversation_id)
     tombstone_ref = user.collection(COLLECTION).document(conversation_id)
-    obligation_ref = erasure_job_ref(client, uid, conversation_id)
+    owes = owes or DeleteScope.EVERYTHING
+    obligation_ref = erasure_job_ref(client, uid, conversation_id, collection=owes.collection)
+    armed_scope = owes if arm_erasure else DeleteScope.CONVERSATION
+    scope = recorded_scope(client, uid, *follows) if follows else armed_scope.value
 
     def body(transaction, write_recordings):
         row_snapshot = conversation_ref.get(
@@ -452,12 +475,13 @@ def accept_deletion(
             _plan_recordings(client, uid, conversation_id, row, cut=False, sources=seen) if write_recordings else []
         )
         if not tombstone_exists:
-            payload = _tombstone_payload(conversation_id, row, voices_too, sources=seen, unused_recording=unused)
+            payload = _tombstone_payload(
+                conversation_id, row, voices_too, sources=seen, unused_recording=unused, scope=scope
+            )
             # Only a new request can opt into tracing recordings. Retries have no stable tap identifier.
             if voices_too and expected_exists and not row.get('deleted'):
                 payload['voice_sources'] = True
-                scope = DeleteScope.EVERYTHING if arm_erasure else DeleteScope.CONVERSATION
-                payload['voice_scope'] = scope.value
+                payload['voice_scope'] = armed_scope.value
             if condition is not None:
                 payload['owner_delete'] = condition.receipt()
             if legal_hold_deferred:
@@ -466,7 +490,9 @@ def accept_deletion(
             transaction.create(tombstone_ref, payload)
         else:
             existing = tombstone.to_dict() or {}
-            added: dict[str, bool] = {ERASES_VOICE_SAMPLES: True} if voices_too else {}
+            added: dict[str, Any] = scope_fields(scope, existing)
+            if voices_too:
+                added[ERASES_VOICE_SAMPLES] = True
             if unused:
                 added[UNUSED_RECORDING] = True
             if legal_hold_deferred:
@@ -483,6 +509,8 @@ def accept_deletion(
             return
         arm(transaction, client, uid, conversation_id, row, owner_deleted=True)
         owed_fields = accept_fields(uid, conversation_id, audio_source_ids=sources)
+        if owes is DeleteScope.WITH_MEMORIES:
+            owed_fields['retract_memories'] = True
         if owed.exists:
             # The acceptance owes a full cascade. An earlier response-time audio purge cannot settle it.
             owed_fields['audio_purge_revision'] = None
@@ -635,6 +663,85 @@ class DeleteScope(Enum):
         from database.conversation_batch_purge_jobs import ERASURE_COLLECTION, PARTIAL_ERASURE_COLLECTION
 
         return ERASURE_COLLECTION if self is DeleteScope.EVERYTHING else PARTIAL_ERASURE_COLLECTION
+
+
+# What the delete covers, written with the record. A repeat only widens it. A record without it does not tell.
+DELETE_SCOPE = 'delete_scope'
+NOT_BY_PERSON = 'not_by_person'
+SCOPES = (
+    NOT_BY_PERSON,
+    DeleteScope.CONVERSATION.value,
+    DeleteScope.WITH_MEMORIES.value,
+    DeleteScope.EVERYTHING.value,
+)
+
+
+def scope_fields(scope: Any, record: Optional[dict] = None) -> dict[str, str]:
+    """``delete_scope`` for a new record, or for ``record`` if that widens it.
+
+    A record that does not say can already stand for the widest delete, so only that one can be added to it.
+    """
+    if scope not in SCOPES:
+        return {}
+    if record is not None:
+        said = record.get(DELETE_SCOPE)
+        if SCOPES.index(scope) <= (SCOPES.index(said) if said in SCOPES else len(SCOPES) - 2):
+            return {}
+    return {DELETE_SCOPE: scope}
+
+
+def recorded_scope(client: Any, uid: str, *marker_ids: str) -> Optional[str]:
+    """The widest scope that these records say. None if one does not say and could be wider."""
+    markers = client.collection('users').document(uid).collection(COLLECTION)
+    found = [snapshot.to_dict() or {} for i in marker_ids if (snapshot := markers.document(i).get()).exists]
+    said = {mark.get(DELETE_SCOPE) for mark in found}
+    widest = next((scope for scope in reversed(SCOPES) if scope in said), None)
+    return widest if widest == SCOPES[-1] or said <= set(SCOPES) else None
+
+
+def owner_scope(uid: str, conversation_id: str, *, firestore_client: Any = None) -> Optional[DeleteScope]:
+    """What the owner's delete of this conversation covers: the wider of what its record says and what it still owes.
+
+    A server from before ``DELETE_SCOPE`` can add an erasure and leave the record as it is. Once a full one is done,
+    an older record can still show it: only the app's cascade takes the voice samples.
+    None if nothing tells, or if no person deleted it.
+    """
+    client = firestore_client if firestore_client is not None else _client.get_firestore_client()
+    ref = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
+    return _scope_of(client, uid, conversation_id, ref.get().to_dict() or {})
+
+
+def _scope_of(client: Any, uid: str, conversation_id: str, mark: dict) -> Optional[DeleteScope]:
+    from database.conversation_batch_purge_jobs import erasure_job_ref
+
+    said = next((scope for scope in DeleteScope if scope.value == mark.get(DELETE_SCOPE)), None)
+    if said is DeleteScope.EVERYTHING:
+        return said
+    if mark.get(ERASES_VOICE_SAMPLES) is True or (mark.get('owner_delete') or {}).get('cascade') is True:
+        return DeleteScope.EVERYTHING
+    if erasure_job_ref(client, uid, conversation_id).get().exists:
+        return DeleteScope.EVERYTHING
+    if said is DeleteScope.WITH_MEMORIES:
+        return said
+    partial = erasure_job_ref(client, uid, conversation_id, collection=DeleteScope.CONVERSATION.collection).get()
+    if not partial.exists:
+        return said
+    retracts = (partial.to_dict() or {}).get('retract_memories') is True
+    return DeleteScope.WITH_MEMORIES if retracts else DeleteScope.CONVERSATION
+
+
+def adds_to_delete(uid: str, conversation_id: str, scope: DeleteScope, *, firestore_client: Any = None) -> bool:
+    """Whether a delete of this scope covers more than the one that is on record. A merge's removal is no delete."""
+    client = firestore_client if firestore_client is not None else _client.get_firestore_client()
+    mark = deletion_of(client, uid, conversation_id)
+    if mark is None:
+        return False
+    known = _scope_of(client, uid, conversation_id, mark)
+    if known is None:  # An old mark of a merge looks like that of a delete, unless it has one of these.
+        from database.go_conversation_purge import ERASED_WITH
+
+        return any(field in mark for field in (ERASES_VOICE_SAMPLES, ERASED_WITH, 'erasure_armed'))
+    return SCOPES.index(scope.value) > SCOPES.index(known.value)
 
 
 def check_delete_replay(
@@ -934,6 +1041,7 @@ def record_deletion(
         if owes is not None:
             owed_ref = erasure_job_ref(db, uid, conversation_id, collection=owes.collection)
 
+    scope = owes.value if owes is not None else None
     erased_sources = frozenset({conversation_id})
 
     def body(transaction, write_recordings, *, drop_content=False):
@@ -973,7 +1081,13 @@ def record_deletion(
         voices_too = None if source_has_merge_receipt(row) else voice_samples_too
         if not tombstone.exists:
             payload = _tombstone_payload(
-                conversation_id, row, voices_too, kept_by_merge=kept_by_merge, sources=seen, unused_recording=unused
+                conversation_id,
+                row,
+                voices_too,
+                kept_by_merge=kept_by_merge,
+                sources=seen,
+                unused_recording=unused,
+                scope=scope or NOT_BY_PERSON,
             )
             # Only a new request can opt into tracing recordings. Retries have no stable tap identifier.
             if voices_too and expected_exists and not row.get('deleted'):
@@ -982,9 +1096,12 @@ def record_deletion(
             if condition is not None:
                 payload['owner_delete'] = condition.receipt()
             transaction.create(tombstone_ref, payload)
-        elif voices_too or unused:
-            added = {ERASES_VOICE_SAMPLES: voices_too, UNUSED_RECORDING: unused}
-            transaction.update(tombstone_ref, {field: True for field, value in added.items() if value})
+        else:
+            flags = {ERASES_VOICE_SAMPLES: voices_too, UNUSED_RECORDING: unused}
+            added: dict[str, Any] = {field: True for field, value in flags.items() if value}
+            added.update(scope_fields(scope, tombstone.to_dict() or {}))
+            if added:
+                transaction.update(tombstone_ref, added)
         if row_snapshot.exists:
             # The erasure that follows reads them there, with the sources that the row lists.
             new = set(unresolved) - set(row.get(UNRESOLVED_SOURCES) or [])

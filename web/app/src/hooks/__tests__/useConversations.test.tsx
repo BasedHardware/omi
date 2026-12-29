@@ -12,16 +12,19 @@ import {
   invalidateCache,
   invalidationPatterns,
   setCache,
+  setCacheOwner,
   cacheKeys,
   CACHE_TTL,
 } from '@/lib/cache';
 
 vi.mock('@/lib/api', () => ({
   getConversations: vi.fn(),
+  getLiveRecordingPreview: vi.fn(),
 }));
 
-const { getConversations } = await import('@/lib/api');
+const { getConversations, getLiveRecordingPreview } = await import('@/lib/api');
 const { useConversations } = await import('@/hooks/useConversations');
+const { useLiveRecordingPreview } = await import('@/hooks/useLiveRecordingPreview');
 
 function page(offset: number, limit: number) {
   return Array.from({ length: limit }, (_, index) => {
@@ -581,6 +584,116 @@ describe('useConversations', () => {
       offset: 50,
     });
     expect(result.current.conversations.map((c) => c.id)).toContain('c50');
+  });
+
+  describe('with two pages loaded', () => {
+    const offsets = () =>
+      vi.mocked(getConversations).mock.calls.map(([params]) => params?.offset);
+
+    async function loadTwoPages() {
+      const { result } = renderConversations({});
+      await waitFor(() => expect(result.current.conversations).toHaveLength(50));
+      await act(() => result.current.loadMore());
+      expect(result.current.conversations).toHaveLength(100);
+      return result;
+    }
+
+    it('keeps the older page when only the newest one is read again', async () => {
+      const result = await loadTwoPages();
+      // A new conversation arrived, and c3 is gone from the newest page.
+      vi.mocked(getConversations).mockResolvedValueOnce([
+        ...page(-1, 50).filter((row) => row.id !== 'c3'),
+        page(49, 1)[0],
+      ] as never);
+      await act(async () => {
+        expect(await result.current.refreshNewest()).toBe(true);
+      });
+      const shown = ids(result.current.conversations);
+      expect(shown).toHaveLength(100);
+      expect(shown).toContain('c-1');
+      expect(shown).not.toContain('c3');
+      expect(shown.at(-1)).toBe('c99');
+
+      // Nothing is skipped or shown twice on the way down.
+      await act(() => result.current.loadMore());
+      await act(() => result.current.loadMore());
+      expect(offsets()).toEqual([0, 50, 0, 50, 100]);
+      const all = ids(result.current.conversations);
+      expect(all).toHaveLength(150);
+      expect(new Set(all).size).toBe(150);
+    });
+
+    it('drops the older page when a full refresh and a newest read meet', async () => {
+      for (const order of [
+        ['refresh', 'refreshNewest'],
+        ['refreshNewest', 'refresh'],
+      ] as const) {
+        clearAllCache();
+        const result = await loadTwoPages();
+        await act(() => Promise.all(order.map((read) => result.current[read]())));
+        expect(result.current.conversations).toHaveLength(50);
+      }
+    });
+
+    it('keeps the older page while a new conversation is processed', async () => {
+      vi.useFakeTimers();
+      vi.mocked(getConversations).mockImplementation(async (params) => {
+        const rows = page(params?.offset ?? 0, 50);
+        const busy = vi.mocked(getConversations).mock.calls.length < 4;
+        if (!params?.offset && busy) rows[0].status = 'processing';
+        return rows as never;
+      });
+      const { result } = renderConversations({});
+      await act(async () => {});
+      await act(() => result.current.loadMore());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(result.current.conversations[0].status).toBe('completed');
+      expect(result.current.conversations).toHaveLength(100);
+    });
+
+    it('keeps the older page when an open recording is missed once and comes back', async () => {
+      vi.useFakeTimers();
+      setCacheOwner('a');
+      const open = {
+        id: 'open',
+        status: 'in_progress',
+        tile_state: 'live',
+        created_at: '2026-09-02T00:00:00Z',
+        started_at: '2026-09-02T00:00:00Z',
+        structured: { title: 'Party' },
+      };
+      const live = vi.mocked(getLiveRecordingPreview);
+      live
+        .mockResolvedValueOnce({ v3: true, conversation: open } as never)
+        .mockResolvedValueOnce({ v3: true, conversation: null } as never)
+        .mockResolvedValue({ v3: true, conversation: open } as never);
+      const { result, unmount } = renderHook(() => {
+        const list = useConversations({ limit: 50 });
+        const { row } = useLiveRecordingPreview(
+          'a',
+          true,
+          list.refreshNewest,
+          list.conversations,
+        );
+        return { ...list, row };
+      });
+      await act(async () => {});
+      await act(() => result.current.loadMore());
+      expect(result.current.row?.id).toBe('open');
+
+      for (const shown of [undefined, 'open']) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(60_000);
+        });
+        expect(result.current.row?.id).toBe(shown);
+        expect(result.current.conversations).toHaveLength(100);
+      }
+      expect(offsets()).toEqual([0, 50, 0]);
+      unmount();
+      setCacheOwner(null);
+    });
   });
 
   it('loads a folder picked while the previous list is still loading', async () => {

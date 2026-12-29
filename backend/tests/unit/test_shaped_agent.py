@@ -15,6 +15,7 @@ from langchain_anthropic import ChatAnthropic
 from langchain_openai import ChatOpenAI
 
 from models.calendar_context import CalendarMeetingContext, MeetingParticipant
+from models.chat import Message
 from models.conversation import ExternalIntegrationCreateConversation
 from models.structured import Structured
 from models.structured_extraction import StructuredExtraction
@@ -389,7 +390,7 @@ def test_execute_chat_stream_mount_wiring_and_off_bytes(monkeypatch, mode, opt_i
     forbidden = AsyncMock(side_effect=AssertionError('Wrong serving path'))
     monkeypatch.setattr(agentic, '_run_openai_agent_stream', forbidden if new_path else runner)
     monkeypatch.setattr(agentic, '_run_shaped_chat_stream', runner if new_path else forbidden)
-    history = [SimpleNamespace(text='Hello', sender='human', files_id=[])]
+    history = [Message(id='m1', text='Hello', created_at=datetime.now(timezone.utc), sender='human', type='text')]
     callback_data = {}
 
     async def run():

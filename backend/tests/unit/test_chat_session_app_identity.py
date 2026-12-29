@@ -159,7 +159,7 @@ def test_over_quota_turn_in_a_named_session_carries_session_and_app(monkeypatch,
         )
 
     monkeypatch.setattr(chat_turn, 'enforce_chat_quota', _enforce)
-    monkeypatch.setattr(chat_router.chat_db, 'add_message', lambda uid, msg: added.append(msg))
+    monkeypatch.setattr(chat_router.chat_db, 'add_message', lambda uid, msg, **_: added.append(msg))
     monkeypatch.setattr(
         chat_router.chat_db,
         'add_message_to_chat_session',

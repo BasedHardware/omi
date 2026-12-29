@@ -13,8 +13,10 @@ fixed in code by #24370 (Nik's release gate still applies).
   flag project; serving SAs get read. Dev gets its own project.
   - `omi_flags/{key}`: `active`, `rollout_percentage` (0–100), optional `variant`,
     `payload` (JSON text), `allow_uids`, `deny_uids`, `surfaces` (copied from
-    `config/feature-flags.yaml`), optional `platforms`, plus `version`, `updated_at`,
-    `updated_by`. An empty or absent `platforms` admits every platform. A non-empty
+    `config/feature-flags.yaml`), optional `platforms`, optional `uid_payloads` (UID to
+    JSON text: the payload one admitted account gets in place of `payload`; mobile-only
+    flags, `set --uid-payload UID JSON` / `--no-uid-payload UID`), plus `version`,
+    `updated_at`, `updated_by`. An empty or absent `platforms` admits every platform. A non-empty
     list accepts only `ios` and `android`. The resolver checks it before UID allow
     and deny lists. Requests with a missing or unmatched platform receive
     `enabled: false` for that rule, including UID allowlist members. An invalid

@@ -279,7 +279,7 @@ def evaluate_plugins(policy, candidate, inverse=None):
     return {"verdict": verdict, "checks": checks}
 
 
-def evaluate(policy, candidate, inverse):
+def evaluate(policy, candidate, inverse, *, raw_routes=()):
     """Evaluate aggregate inputs in candidate/inverse order.
 
     Each input contains service response classes, service log statuses when
@@ -311,7 +311,11 @@ def evaluate(policy, candidate, inverse):
         excluded = sum(pair[index].excluded for pair in route_pairs.values())
         if excluded > population.errors:
             return {"verdict": "INSUFFICIENT_DATA", "reason": "refusal_records_exceed_service_5xx", "checks": {}}
+        # Validate even the matches we will not subtract on mixed pairs.
+        excluded -= sum(route_pairs[name][index].excluded for name in raw_routes)
         service_pair[index] = replace(population, errors=population.errors - excluded, excluded=excluded)
+    for name in raw_routes:
+        route_pairs[name] = [replace(pop, errors=pop.errors + pop.excluded, excluded=0) for pop in route_pairs[name]]
     scored = policy["scored_routes"]
     alpha = policy["alpha"] / (1 + len(scored))
     checks = {"service": compare(*service_pair, policy, alpha)}
@@ -561,29 +565,49 @@ class Telemetry:
             responses[revision][trace] = status
 
         slack = REFUSAL_RECORD_SLACK_SECONDS
-        # SCA-6161: the record may be the structured guard form
-        # ``sync_upload_refused status=503 class=designed reason=... trace=...`` (no uid)
-        # or the older ``sync_upload_refused uid=... status=503 reason=... trace=...``
-        # emitted by a revision that predates it. Both name the same request trace.
-        pattern = re.compile(
-            rf"(?:^|[\s:]){re.escape(record)}(?: uid=\S+)? status=(\d{{3}}) "
-            rf"(?:class=designed )?reason=[a-z0-9_]+ trace=([0-9a-f]{{32}})\s*$"
-        )
+        # Both historical text formats were subject to stdout sampling.
+        prefix = rf"(?:^|[\s:]){re.escape(record)}"
+        suffix = r"reason=[a-z0-9_]+ trace=([0-9a-f]{32})\s*$"
+        designed_pattern = re.compile(prefix + r" status=(\d{3}) class=designed " + suffix)
+        legacy_pattern = re.compile(prefix + r" uid=\S+ status=(\d{3}) " + suffix)
         text_status = " OR ".join(f'textPayload:"status={status}"' for status in statuses)
         filters = [
             f'logName="projects/{self.project}/logs/run.googleapis.com%2Fstdout"',
             *self.revision_filters(service, revisions, start - slack, end + slack),
-            f'textPayload:"{record} "',
-            f"({text_status})",
+            f'((textPayload:"{record} " AND ({text_status})) OR jsonPayload.event="{record}")',
         ]
         matched = {revision: Counter() for revision in revisions}
         claimed = set()
-        for row in self.entries(filters, "entries(resource/labels,textPayload,timestamp),nextPageToken"):
+        structured = set()
+        saw_text = False
+        fields = "entries(resource/labels,textPayload,jsonPayload,timestamp),nextPageToken"
+        for row in self.entries(filters, fields):
             revision = row["resource"]["labels"]["revision_name"]
-            match = pattern.search(row.get("textPayload") or "")
-            if revision not in responses or match is None:
+            if revision not in responses:
                 raise RefusalRecordsUnreconciled("unparseable_record")
-            status, trace = int(match[1]), match[2]
+            if "jsonPayload" in row:
+                data = row["jsonPayload"]
+                if (
+                    not isinstance(data, dict)
+                    or data.get("event") != record
+                    or data.get("class") != "designed"
+                    or type(data.get("status")) is not int
+                    or not 100 <= data["status"] <= 599
+                    or not isinstance(data.get("reason"), str)
+                    or not re.fullmatch(r"[a-z0-9_]{1,64}", data["reason"])
+                    or not isinstance(data.get("trace"), str)
+                    or not re.fullmatch(r"[0-9a-f]{32}", data["trace"])
+                ):
+                    raise RefusalRecordsUnreconciled("unparseable_record")
+                status, trace = data["status"], data["trace"]
+                structured.add(revision)
+            else:
+                payload = row.get("textPayload") or ""
+                match = designed_pattern.search(payload) or legacy_pattern.search(payload)
+                if match is None:
+                    raise RefusalRecordsUnreconciled("unparseable_record")
+                status, trace = int(match[1]), match[2]
+                saw_text = True
             if status not in statuses:
                 continue  # A designed refusal of another status, outside this policy.
             if (revision, trace) in claimed:
@@ -599,7 +623,10 @@ class Telemetry:
             elif start + slack < log_time(row["timestamp"]) <= end - slack:
                 # Its request must sit in this window on this route; it does not.
                 raise RefusalRecordsUnreconciled("unmatched_record")
-        return {revision: {status: value for status, value in counts.items()} for revision, counts in matched.items()}
+        # No surviving text also fits a sampled incumbent. Require positive
+        # evidence on both revisions before trusting structured exclusions.
+        mixed = bool(structured) and (saw_text or len(structured) != 2)
+        return {revision: dict(counts) for revision, counts in matched.items()}, mixed
 
 
 # The public backend target is also used by the API edge monitoring policies.
@@ -937,16 +964,19 @@ def read_window(
             name: {"service": series, "service_logs": logs[name], "routes": {}, "refusal_records": {}}
             for name, series in counts.items()
         }
+        raw_routes = set()
         if service_population(inputs[inverse], log_weights(policy)).requests:
             for name, route in policy["routes"].items():
                 statuses = telemetry.route_counts(service, candidate, inverse, start, end, route)
                 for revision, aggregate in statuses.items():
                     inputs[revision]["routes"][name] = aggregate
                 if designed_refusals(route):
-                    records = telemetry.refusal_counts(service, candidate, inverse, start, end, route)
+                    records, mixed = telemetry.refusal_counts(service, candidate, inverse, start, end, route)
+                    if mixed:
+                        raw_routes.add(name)
                     for revision, aggregate in records.items():
                         inputs[revision]["refusal_records"][name] = aggregate
-        return dict(identity, **evaluate(policy, inputs[candidate], inputs[inverse]))
+        return dict(identity, **evaluate(policy, inputs[candidate], inputs[inverse], raw_routes=raw_routes))
     except (TimeoutExpired, TimeoutError):
         return dict(unavailable, reason="telemetry_timeout")
     except (OSError, Refused, TypeError, ValueError, KeyError, AttributeError, OverflowError) as error:

@@ -109,7 +109,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         title: Text(context.l10n.recordingDetails),
         actions: [

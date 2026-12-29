@@ -132,16 +132,20 @@ const matchingSettlement = `state=$4 AND
     (CASE WHEN $5 THEN result IS NOT NULL AND result_revision >= 1
           ELSE result IS NULL AND (result_revision IS NULL OR kind='native_record') AND speech_seconds=0 END)`
 
-// keepNoAudio is true for a chunk whose audio must go once it is transcribed: its owner has cloud sync off.
+// erasesAudio is true for a chunk whose audio must go once it is transcribed.
+const erasesAudio = `(c.object_uri IS NOT NULL AND EXISTS (SELECT FROM session_owner_privacy o WHERE o.uid=c.uid AND ` + pg.SessionAudioErased + `))`
+
+// keepNoAudio is true while the owner's settings add no audio. Such a chunk gets no extra vendor try.
 const keepNoAudio = `(c.object_uri IS NOT NULL AND EXISTS (SELECT FROM session_owner_privacy o WHERE o.uid=c.uid AND o.purge_staging))`
 
 const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
 		ready_at=CASE WHEN $10 AND ` + secondError + ` THEN statement_timestamp()+interval '24 hours' ELSE c.ready_at END,
-		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb
+		metadata=CASE WHEN $11 THEN COALESCE(metadata,'{}'::jsonb) || '{"no_speech":true}'::jsonb
+			WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb
 			WHEN $9<>'' THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('failure_reason',$9::text)
 			|| CASE WHEN $10 AND ` + secondError + ` THEN '{"second_error_due":true}'::jsonb ELSE '{}'::jsonb END ELSE metadata END,
         lease_until=NULL,settled_at=clock_timestamp(),
-		staging_purge_at=CASE WHEN $4='complete' AND ` + keepNoAudio + ` THEN statement_timestamp() ELSE c.staging_purge_at END
+		staging_purge_at=CASE WHEN $4='complete' AND ` + erasesAudio + ` THEN statement_timestamp() ELSE c.staging_purge_at END
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
 		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk + `,
@@ -166,7 +170,7 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 	var byok, ordinary, fresh, counted, dated, publish bool
 	var due bool
 	var period string
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason, s.retriesVendor(result)).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish, &audio.extra)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason, s.retriesVendor(result), result.SilenceProved).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish, &audio.extra)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
@@ -278,7 +282,8 @@ func (s *Store) OwnerSpeech(ctx context.Context, uid string) (all, fresh, metere
 // yet, so they count in every month around now and in those of the decisions still current too:
 //   - a held one goes to the month of the decision that releases it, or to its own when the
 //     release is funded;
-//   - so does one whose hold ran out, while a covered release can still reopen it;
+//   - so does one whose hold ran out, while a covered release can still reopen it. Not once only a
+//     lock can keep its copy: the row does not know, and the release charges it then;
 //   - one that was over the cap is charged by Python, with its whole hold, to the latest month in it.
 const waitingSQL = `WITH files AS (
  SELECT COALESCE(c.metadata->>'hold_period',c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')) AS period,

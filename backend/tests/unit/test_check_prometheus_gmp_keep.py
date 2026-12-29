@@ -50,6 +50,19 @@ def _metrics(source: str):
 
 
 class PrometheusGmpKeepTest(unittest.TestCase):
+    def test_search_hydration_is_kept_on_serving_profiles(self):
+        for profile in ('sidecar', 'backend_integration', 'backend_sync', 'sync'):
+            config = BACKEND_DIR / 'deploy' / f'cloud_run_gmp_{profile}.yaml'
+            rules = check.profile_rules(config.read_text(encoding='utf-8'))
+            for suffix in (
+                'calls_total',
+                'step_duration_seconds_bucket',
+                'step_duration_seconds_count',
+                'step_duration_seconds_sum',
+            ):
+                with self.subTest(profile=profile, suffix=suffix):
+                    self.assertTrue(check.kept(rules, f'omi_mcp_search_conversations_hydrate_{suffix}'))
+
     def test_plain_conversation_search_is_kept_on_serving_profiles(self):
         for profile in ('sidecar', 'backend_integration', 'backend_sync', 'sync'):
             with self.subTest(profile=profile):

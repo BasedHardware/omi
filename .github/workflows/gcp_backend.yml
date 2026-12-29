@@ -1142,7 +1142,9 @@ jobs:
           retry_deadline=$(( SECONDS + 480 ))
           retry_delay=10
           while :; do
-            rm -f .git/index.lock
+            # A failed or timed-out checkout can leave its index lock or shallow
+            # fetch lock behind, blocking every retry until it is removed.
+            rm -f .git/index.lock .git/shallow.lock
             if git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --filter=blob:none --depth=1 origin "$source_ref" \
               && { [[ "$source_ref" == refs/heads/* ]] || [[ "$(git rev-parse FETCH_HEAD)" == "$source_ref" ]]; } \
               && TARGET_SHA="$(git rev-parse --verify 'FETCH_HEAD^{commit}')" \

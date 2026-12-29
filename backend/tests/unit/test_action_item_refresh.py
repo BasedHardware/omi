@@ -24,6 +24,7 @@ from database.conversation_markers import ConversationMarkersUnavailable
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
 from utils.conversations import action_item_refresh as flow, export_marker
 from utils.conversations import process_conversation as pc, smart_merge
+from utils.conversations.action_item_extraction import tasks_left_out
 from utils.conversations.processing_trigger import ProcessingTrigger as Trigger
 
 UID = 'synthetic-refresh'
@@ -225,6 +226,7 @@ def test_a_merged_desktop_conversation_suggests_only_what_no_task_says(world, mo
     merged = SimpleNamespace(id='survivor', source=pc.ConversationSource.desktop, structured=notes)
     pc._save_action_items(UID, merged, trigger=Trigger.MERGE)
     assert [[task.description for task in structured.action_items] for structured in proposed] == [['Book room']]
+    assert [task.description for task in tasks_left_out(merged)] == ['Send report']
     notes.action_items = [SimpleNamespace(description=text) for text in ('Send report', '')]
     monkeypatch.setattr(db, 'get_firestore_client', MagicMock(side_effect=RuntimeError('store unavailable')))
     pc._save_action_items(UID, merged, trigger=Trigger.MERGE)

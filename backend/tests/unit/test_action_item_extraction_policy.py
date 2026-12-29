@@ -326,6 +326,8 @@ def test_desktop_candidate_capture_also_filters_ownership_and_status(monkeypatch
     assert [candidate.description for candidate in capture.call_args.args[1].structured.action_items] == [
         'Send the link to Morgan'
     ]
+    # The stored notes still have the others, so a send has to know them.
+    assert [item.owner_name for item in extraction.tasks_left_out(conv)] == ['Morgan Vale', 'User']
 
 
 @pytest.mark.parametrize('rich', [False, True])

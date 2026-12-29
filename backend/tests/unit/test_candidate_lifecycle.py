@@ -1844,7 +1844,7 @@ def test_candidate_queries_have_required_firestore_composite_indexes():
     assert ('candidate_integration_outbox', ('account_generation', 'status', '__name__')) in signatures
 
 
-def test_accepting_a_task_candidate_with_a_due_date_arms_its_reminder(fake_db, monkeypatch):
+def test_accepting_a_task_candidate_with_a_due_date_arms_its_reminder(fake_db, monkeypatch, no_deletion_markers):
     import utils.notifications as notifications
 
     scheduled = []

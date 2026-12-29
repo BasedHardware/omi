@@ -29,6 +29,7 @@ from utils.conversations import task_dates
 from utils.http_client import close_all_clients
 from utils.sync.cap_hold_lifecycle import flush_active
 from utils.executors import drain_background_tasks, log_executor_health, start_background_task
+from utils.pusher_playback_coordinator import coordinator as playback_coordinator
 from utils.readiness import ReadinessGate
 from utils.ws_drain import PUSHER_DRAIN
 from utils.env_loader import firebase_admin_options
@@ -82,6 +83,7 @@ async def shutdown_event() -> None:
     # even if the chart preStop hook did not run. Existing in-flight sessions are
     # then drained by drain_background_tasks within the bounded grace period.
     ReadinessGate.begin_drain()
+    playback_coordinator().begin_drain()
     from database.pinecone_partition_state import drain_mutations
     from database.pinecone_mutation_lifecycle import drain_on_shutdown
 
@@ -91,6 +93,7 @@ async def shutdown_event() -> None:
         restore_signal()
     await flush_active(timeout=30.0)
     await asyncio.to_thread(task_dates.drain)
+    playback_coordinator().finish_on_shutdown()
     await drain_background_tasks(timeout=10.0)
     await close_all_clients()
 
@@ -148,6 +151,7 @@ async def drain(request: Request, wait: bool = False) -> Response:
     ReadinessGate.begin_drain()
     # Then trickle-close Listen->Pusher sockets across PUSHER_DRAIN_JITTER_SECONDS
     # (utils/ws_drain.py); preStop passes wait=true and holds SIGTERM until done.
+    playback_coordinator().begin_drain()
     task = PUSHER_DRAIN.begin()
     if wait:
         await asyncio.shield(task)
