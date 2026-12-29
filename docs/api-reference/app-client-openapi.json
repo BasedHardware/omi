@@ -44317,6 +44317,7 @@
         "type": "object"
       },
       "VoiceInboxConfigResponse": {
+        "description": "``ready`` only when real prompts reach this key. ``next_step`` says what is missing while they do not.",
         "properties": {
           "active_lead_agent_name": {
             "anyOf": [
@@ -44340,6 +44341,17 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
           },
           "ready": {
             "title": "Ready",
@@ -44529,7 +44541,7 @@
         "type": "object"
       },
       "VoiceInboxStatusResponse": {
-        "description": "What the calling key's agent needs to see why prompts do or do not arrive. Never the webhook secret.",
+        "description": "What the calling key's agent needs to see why prompts do or do not arrive. Never the webhook secret.\n\n``ready`` needs a working delivery setup and the Lead Agent role; ``listening`` is about delivery alone.",
         "properties": {
           "active_lead_agent_name": {
             "anyOf": [
@@ -44588,6 +44600,17 @@
             ],
             "title": "Mode"
           },
+          "next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
+          },
           "pending_count": {
             "title": "Pending Count",
             "type": "integer"
@@ -44618,7 +44641,19 @@
         "type": "object"
       },
       "VoiceInboxTestResponse": {
+        "description": "``ok`` is about this one test. Real prompts arrive only while ``is_lead_agent`` is true.",
         "properties": {
+          "active_lead_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Lead Agent Name"
+          },
           "error": {
             "anyOf": [
               {
@@ -44630,6 +44665,10 @@
             ],
             "title": "Error"
           },
+          "is_lead_agent": {
+            "title": "Is Lead Agent",
+            "type": "boolean"
+          },
           "mode": {
             "enum": [
               "webhook",
@@ -44637,6 +44676,17 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
           },
           "ok": {
             "title": "Ok",
@@ -44667,7 +44717,8 @@
         },
         "required": [
           "ok",
-          "mode"
+          "mode",
+          "is_lead_agent"
         ],
         "title": "VoiceInboxTestResponse",
         "type": "object"
