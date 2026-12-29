@@ -231,8 +231,13 @@ func TestJournalLeavesOutUnnamedSpeechAfterADeletion(t *testing.T) {
 		}`
 	}
 	whole := task(`"reason": "Secret reason", `+quoted, `"source_title": "Secret title", "source_started_at": "2026-12-01T09:00:00Z",`)
-	cut := task(`"reason": null, "context": null`, "")
+	cut := `{"change_id":"task","kind":"other","title":"Cleanup","snippet":null,"edit_kind":"retire_task",
+ "before":"Call the supplier","after":"","undone":false,"created_at":"2026-12-11T08:00:00Z",
+ "refs":[{"type":"task","id":"t1","label":"Call the supplier"}],"reason":null,"context":null}`
+	b.seed(t, journalRoot+"memory_items/one", map[string]any{"status": "active"})
+	b.seed(t, journalRoot+"people/p1", map[string]any{"name": "Jon"})
 
+	b.seed(t, journalRoot+"conversations/live", map[string]any{"id": "live"})
 	unnamed := []string{"task", "person", "person-name", "memory", "invalid"}
 	b.seed(t, "users/"+journalOwner+"/action_items/t1", map[string]any{"conversation_id": "live"})
 	marker := "users/" + journalOwner + "/deleted_conversations/other"
@@ -253,9 +258,15 @@ func TestJournalLeavesOutUnnamedSpeechAfterADeletion(t *testing.T) {
 		if tc.deleted != nil {
 			b.seed(t, marker, map[string]any{"deleted_at": tc.deleted})
 		}
-		// Seven rows, the account marker, one task, one deletion marker, that conversation's mark, the memory and the newest deletion. wire also asserts zero writes.
-		_, changes := b.wire(t, 7+1+1+1+1+1+1)
-		sameJSON(t, changes["named"], named)
+		// Seven rows, the account marker, one task, one deletion marker, that conversation's mark, the memory, the person and the newest deletion. wire also asserts zero writes.
+		_, changes := b.wire(t, 7+1+1+1+1+1+1+1)
+		if slices.Contains(tc.cut, "task") {
+			if _, exists := changes["named"]; exists {
+				t.Error("unanchored spelling after a recent deletion")
+			}
+		} else {
+			sameJSON(t, changes["named"], named)
+		}
 		if slices.Contains(tc.cut, "task") {
 			sameJSON(t, changes["task"], cut)
 		} else {
@@ -263,6 +274,12 @@ func TestJournalLeavesOutUnnamedSpeechAfterADeletion(t *testing.T) {
 		}
 		for _, id := range unnamed {
 			row, gone := changes[id], slices.Contains(tc.cut, id)
+			if id == "invalid" && gone {
+				if row != "" {
+					t.Error("unverified spelling survived a deletion")
+				}
+				continue
+			}
 			for _, speech := range []string{"Secret title", "Secret Jon speech", "Secret reason", "2026-12-01"} {
 				if strings.Contains(row, speech) == gone {
 					t.Errorf("%s: %s with %q: %s", tc.name, id, speech, row)

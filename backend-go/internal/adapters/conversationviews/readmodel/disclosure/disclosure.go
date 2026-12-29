@@ -326,3 +326,68 @@ func unread(err error) error {
 	}
 	return fmt.Errorf("%w: %w", ErrUnread, err)
 }
+
+// ReviewFields includes sourceFields because a card named by one change
+// can itself be the recording of another change on the page.
+func ReviewFields() []string {
+	return append(sourceFields(), "v3_recording_ids", "transcript_segments", "transcript_segments_compressed", "data_protection_level")
+}
+
+// Review keeps the reduction decision as well as the lazily selected lines.
+func (c *Cards) Review(row readmodel.Row, load func() ([]any, error)) (readmodel.Row, bool, error) {
+	return c.project(row, true, load)
+}
+
+// PrepareReview batches the recording lookups across a journal page. The
+// reader caches marker answers, including those for neighbouring claims.
+func (c *Cards) PrepareReview(rows map[string]docstore.Snapshot) error {
+	pending := map[string]bool{}
+	for id, row := range rows {
+		src := source{}
+		if row.Fields != nil {
+			src.fields = maps.Clone(row.Fields)
+			src.fields["updated_at"] = row.UpdateTime
+		}
+		c.sources[id] = src
+		for _, v := range as[[]any](row.Fields["v3_recording_ids"]) {
+			if rid, ok := validID(v); ok && rid != id {
+				pending[rid] = true
+			}
+		}
+	}
+	neighbours := map[string]bool{}
+	for range maxMergeHops {
+		if len(pending) == 0 {
+			break
+		}
+		if err := c.load(slices.Sorted(maps.Keys(pending))); err != nil {
+			return err
+		}
+		pending = c.reviewDependencies(pending, neighbours)
+	}
+	if len(neighbours) > 0 {
+		if _, err := c.read.GetMany(markers, slices.Sorted(maps.Keys(neighbours))); err != nil {
+			return unread(err)
+		}
+	}
+	return nil
+}
+
+func (c *Cards) reviewDependencies(pending, neighbours map[string]bool) map[string]bool {
+	next := map[string]bool{}
+	for rid := range pending {
+		src := c.sources[rid]
+		if to, ok := mergedInto(src.fields); ok && !src.marked {
+			if _, read := c.sources[to]; !read {
+				next[to] = true
+			}
+			continue
+		}
+		for _, v := range as[[]any](src.fields["claims"]) {
+			if id, ok := validID(as[map[string]any](v)["conversation_id"]); ok {
+				neighbours[id] = true
+			}
+		}
+	}
+	return next
+}

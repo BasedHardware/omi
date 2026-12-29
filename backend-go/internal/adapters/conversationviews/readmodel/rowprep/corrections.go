@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"strings"
 	"unicode"
 
@@ -424,4 +425,64 @@ func CorrectSegments(segments, entries []any) ([]any, error) {
 		return nil, err
 	}
 	return asList(projected), nil
+}
+
+// RetainedAnchors resolves corrections against the original capture, never the
+// renumbered projection. A previous edit may already have changed the quoted word.
+func RetainedAnchors(original []any, kept any) func([]map[string]any) bool {
+	lines, err := segmentMaps(original)
+	if err != nil {
+		return nil
+	}
+	places := linePlaces(lines)
+	type key struct {
+		start, end float64
+		text       string
+	}
+	identify := func(line map[string]any) (key, bool) {
+		start, a := realNumber(line["start"])
+		end, b := realNumber(line["end"])
+		text, c := line["text"].(string)
+		return key{start, end, text}, a && b && c && text != ""
+	}
+	retained := map[key]bool{}
+	for _, v := range asList(kept) {
+		line := asMap(v)
+		if k, ok := identify(line); ok {
+			retained[k] = true
+		}
+	}
+	return func(entries []map[string]any) bool {
+		for _, entry := range entries {
+			line := reviewLine(lines, places, entry)
+			k, ok := identify(line)
+			if !ok || !retained[k] {
+				return false
+			}
+		}
+		return len(entries) > 0
+	}
+}
+
+func reviewLine(lines []map[string]any, places map[string]int, entry map[string]any) map[string]any {
+	sid, ok := entry["segment_id"].(string)
+	if !ok && entry["segment_id"] != nil {
+		return nil
+	}
+	index, unique := places[sid]
+	if !unique {
+		i, valid := integer(pythonNumbers(entry["segment_index"]))
+		start, dated := realNumber(pythonNumbers(entry["start"]))
+		if !valid || !dated || i < 0 || i >= int64(len(lines)) {
+			return nil
+		}
+		index = int(i)
+		entry = maps.Clone(entry)
+		entry["start"], entry["segment_id"] = start, sid
+	}
+	line, err := anchoredSegment(lines, entry, int64(index), unique)
+	if err != nil {
+		return nil
+	}
+	return line
 }

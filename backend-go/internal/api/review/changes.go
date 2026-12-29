@@ -14,6 +14,12 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
+// Capture describes the original lines still visible on one journal source.
+type Capture struct {
+	Cut   bool
+	Keeps func([]map[string]any) bool
+}
+
 // ChangesReader pages the owner journal in a deletion-fenced snapshot.
 type ChangesReader interface {
 	Changes(context.Context, apix.Call, string) (ChangesPage, error)

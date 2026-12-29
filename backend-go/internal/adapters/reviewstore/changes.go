@@ -65,15 +65,16 @@ func (a DreamAudience) eligible(uid string, user map[string]any) bool {
 
 // ChangesStore owns the fenced journal scan and the Python envelope codec.
 type ChangesStore struct {
-	docs     *docstore.Store
-	clock    clock.Clock
-	codec    crypt.Codec
-	audience DreamAudience
+	docs       *docstore.Store
+	clock      clock.Clock
+	codec      crypt.Codec
+	audience   DreamAudience
+	recordings RecordingReader
 }
 
 // NewChanges binds the review feed to its fenced store and Dream policy.
-func NewChanges(docs *docstore.Store, clk clock.Clock, secret string, audience DreamAudience) *ChangesStore {
-	return &ChangesStore{docs: docs, clock: clk, codec: crypt.New(secret), audience: audience}
+func NewChanges(docs *docstore.Store, clk clock.Clock, secret string, audience DreamAudience, recordings RecordingReader) *ChangesStore {
+	return &ChangesStore{docs: docs, clock: clk, codec: crypt.New(secret), audience: audience, recordings: recordings}
 }
 
 // Changes returns the first page with a change to show, without writing the journal. The app
@@ -95,7 +96,7 @@ func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor strin
 			}
 			rows, readErr := tx.ScanChildren(nil, scan)
 			if readErr == nil {
-				page, readErr = s.journalPage(tx, uid, rows, showDream)
+				page, readErr = s.journalPage(ctx, tx, uid, rows, showDream)
 			}
 			if readErr != nil || len(page.Changes) > 0 || page.NextCursor == nil {
 				return readErr
@@ -110,7 +111,7 @@ func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor strin
 	return page, err
 }
 
-func (s *ChangesStore) journalPage(tx docstore.TenantReadTx, uid string, rows []docstore.ScanRow, showDream func() (bool, error)) (review.ChangesPage, error) {
+func (s *ChangesStore) journalPage(ctx context.Context, tx docstore.TenantReadTx, uid string, rows []docstore.ScanRow, showDream func() (bool, error)) (review.ChangesPage, error) {
 	decoded := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		fields, err := s.decodeJournal(uid, row.Fields)
@@ -126,7 +127,7 @@ func (s *ChangesStore) journalPage(tx docstore.TenantReadTx, uid string, rows []
 			return review.ChangesPage{}, err
 		}
 	}
-	return projectChanges(tx, decoded, show)
+	return s.projectChanges(ctx, tx, uid, decoded, show)
 }
 
 func journalScan(tx docstore.TenantReadTx, uid, cursor string, since time.Time) (docstore.GroupScan, error) {
@@ -247,33 +248,20 @@ func deletedSince(row map[string]any, newest func() ([]docstore.ScanRow, error))
 	return !known || !dated || !deleted.Before(created.Add(-cleanupLead)), nil
 }
 
-// dropUnnamedSpeech leaves the quoted speech, its conversation's title and date, and the reason
-// that explains it out of the answer when the change does not name that conversation and one was
-// deleted since, because it can be the same one.
-func dropUnnamedSpeech(row map[string]any, checked docstore.DeletedSet, newest func() ([]docstore.ScanRow, error)) error {
-	change := asObject(row["change"])
-	if change["context"] == nil || checked.Names(changeConversations(row)) {
-		return nil
-	}
-	since, err := deletedSince(row, newest)
-	if err != nil || !since {
-		return err
-	}
-	delete(change, "context")
-	delete(change, "reason")
-	return nil
-}
-
 // changeTasks lists the tasks whose words a change shows.
-func changeTasks(row map[string]any) []string {
+func changeTasks(row map[string]any) []string { return changeItems(row, "task", "action_items") }
+
+func changePeople(row map[string]any) []string { return changeItems(row, "person", "people") }
+
+func changeItems(row map[string]any, kind, collection string) []string {
 	var ids []string
 	for _, value := range list(asObject(row["change"])["refs"]) {
-		if ref := asObject(value); ref["type"] == "task" {
+		if ref := asObject(value); ref["type"] == kind {
 			ids = append(ids, text(ref["id"]))
 		}
 	}
 	for _, value := range list(row["edits"]) {
-		if edit := asObject(value); edit["collection"] == "action_items" {
+		if edit := asObject(value); edit["collection"] == collection {
 			ids = append(ids, text(edit["document_id"]))
 		}
 	}
@@ -285,7 +273,7 @@ func changeTasks(row map[string]any) []string {
 const earlyTask = "/"
 
 // taskConversations maps each stored task of these changes to its conversation.
-func taskConversations(tx docstore.TenantReadTx, rows []map[string]any) (map[string]string, error) {
+func taskConversations(tx docstore.TenantReadTx, rows []map[string]any, live map[string]bool) (map[string]string, error) {
 	var ids []string
 	for _, row := range rows {
 		ids = append(ids, changeTasks(row)...)
@@ -300,6 +288,7 @@ func taskConversations(tx docstore.TenantReadTx, rows []map[string]any) (map[str
 		}
 		for i, task := range tasks {
 			if task.Exists {
+				live["task/"+chunk[i]] = visibleItem(task)
 				found[chunk[i]] = text(task.Fields["conversation_id"])
 				if playback.Quarantined(task.Fields) {
 					found[chunk[i]] = earlyTask
@@ -327,25 +316,35 @@ func taskDeleted(row map[string]any, tasks map[string]string, deleted docstore.D
 	return deletedSince(row, newest)
 }
 
-// goneConversations is DeletedConversations with the ones that carry the pre-pairing mark
-// counted as deleted: a change must not show their words either.
-func goneConversations(tx docstore.TenantReadTx, ids []string) (docstore.DeletedSet, error) {
+// Read the capture with the pairing mark only for directly named cards.
+func (s *ChangesStore) goneConversations(tx docstore.TenantReadTx, ids []string, named map[string]bool, p *recordingPage) (docstore.DeletedSet, error) {
 	gone, err := tx.DeletedConversations(ids)
 	if err != nil {
 		return nil, err
 	}
-	var stored []string
-	for id, deleted := range gone {
-		if !deleted {
-			stored = append(stored, id)
+	p.marked = maps.Clone(gone)
+	for _, direct := range []bool{false, true} {
+		var batch []string
+		for id, deleted := range gone {
+			if !deleted && named[id] == direct {
+				batch = append(batch, id)
+			}
 		}
-	}
-	rows, err := tx.GetMasked("conversations", stored, playback.PairingReadFields())
-	if err != nil {
-		return nil, errors.Join(docstore.ErrDeletionsUnread, err)
-	}
-	for i, row := range rows {
-		gone[stored[i]] = playback.Quarantined(row.Fields)
+		fields := playback.PairingReadFields()
+		if direct {
+			fields = s.recordings.ReviewFields()
+		}
+		rows, readErr := tx.GetMasked("conversations", batch, fields)
+		if readErr != nil {
+			return nil, errors.Join(docstore.ErrDeletionsUnread, readErr)
+		}
+		for i, row := range rows {
+			id := batch[i]
+			gone[id] = playback.Quarantined(row.Fields)
+			if direct && !gone[id] {
+				p.cards[id] = row
+			}
+		}
 	}
 	gone[earlyTask] = true
 	return gone, nil
@@ -356,33 +355,43 @@ func applied(row map[string]any) bool {
 	return !present || phase == "applied"
 }
 
-// visibleChanges keeps the applied changes that this reader may see and that show nothing of a deleted or marked conversation.
-func visibleChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream bool) ([]map[string]any, error) {
+func changeSources(rows []map[string]any, showDream bool) ([]map[string]any, []string, map[string]bool) {
 	var shown []map[string]any
 	var sources []string
+	named := map[string]bool{}
 	for _, row := range rows {
 		if !applied(row) || !showDream && requiresAudience(row) {
 			continue
 		}
 		shown = append(shown, row)
-		sources = append(sources, changeConversations(row)...)
+		for _, id := range changeConversations(row) {
+			named[id] = true
+		}
 		for _, memory := range shownMemories(row) {
 			sources = append(sources, memoryConversations(memory)...)
 		}
 	}
-	tasks, err := taskConversations(tx, shown)
+	return shown, sources, named
+}
+
+// visibleChanges keeps the applied changes that this reader may see and that show nothing of a deleted or marked conversation.
+func (s *ChangesStore) visibleChanges(ctx context.Context, tx docstore.TenantReadTx, uid string, rows []map[string]any, showDream bool) ([]review.Change, error) {
+	shown, sources, named := changeSources(rows, showDream)
+	p := recordingPage{cards: map[string]docstore.Snapshot{}, live: map[string]bool{}}
+	tasks, err := taskConversations(tx, shown, p.live)
 	if err != nil {
 		return nil, err
 	}
-	deleted, err := goneConversations(tx, slices.AppendSeq(sources, maps.Values(tasks)))
+	sources = slices.AppendSeq(sources, maps.Keys(named))
+	deleted, err := s.goneConversations(tx, slices.AppendSeq(sources, maps.Values(tasks)), named, &p)
 	if err != nil {
 		return nil, err
 	}
-	if shown, err = withoutWithheld(tx, shown); err != nil {
+	if shown, err = withoutWithheld(tx, shown, p.live); err != nil {
 		return nil, err
 	}
 	newest := sync.OnceValues(tx.NewestDeletion)
-	var visible []map[string]any
+	var eligible []map[string]any
 	for _, row := range shown {
 		hidden := sourceDeleted(row, deleted)
 		if !hidden {
@@ -393,27 +402,17 @@ func visibleChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream b
 		if hidden {
 			continue
 		}
-		if err := dropUnnamedSpeech(row, deleted, newest); err != nil {
-			return nil, err
-		}
-		visible = append(visible, row)
+		eligible = append(eligible, row)
 	}
-	return visible, nil
+	return s.projectRows(ctx, tx, uid, p, eligible, newest)
 }
 
-func projectChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream bool) (review.ChangesPage, error) {
-	visible, err := visibleChanges(tx, rows[:min(journalSize, len(rows))], showDream)
+func (s *ChangesStore) projectChanges(ctx context.Context, tx docstore.TenantReadTx, uid string, rows []map[string]any, showDream bool) (review.ChangesPage, error) {
+	visible, err := s.visibleChanges(ctx, tx, uid, rows[:min(journalSize, len(rows))], showDream)
 	if err != nil {
 		return review.ChangesPage{}, err
 	}
-	page := review.ChangesPage{Changes: make([]review.Change, 0, len(visible))}
-	for _, row := range visible {
-		change, err := projectChange(row)
-		if err != nil {
-			return review.ChangesPage{}, err
-		}
-		page.Changes = append(page.Changes, change)
-	}
+	page := review.ChangesPage{Changes: visible}
 	if len(rows) > journalSize {
 		cursor, ok := asObject(rows[journalSize-1]["change"])["change_id"].(string)
 		if !ok {
