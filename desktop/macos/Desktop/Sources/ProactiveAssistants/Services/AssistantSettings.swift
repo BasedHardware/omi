@@ -171,6 +171,12 @@ class AssistantSettings {
     }
   }
 
+  /// Whether Omi may send screen history on its own. While screen capture is off it may not, and that
+  /// includes what was captured before: background senders ask right before each request.
+  nonisolated static var allowsBackgroundScreenUpload: Bool {
+    UserDefaults.standard.object(forKey: .screenAnalysisEnabled) as? Bool ?? true
+  }
+
   /// The single persisted source of truth for whether and when ambient audio is recorded.
   var audioRecordingMode: AudioRecordingMode {
     get {

@@ -211,6 +211,15 @@ final class ScreenActivityLosslessSyncTests: XCTestCase {
     }
     var reasons: [String] = []
 
+    let captureOff = await ScreenActivitySyncService.flushMeetingWindow(
+      meeting, database: queue,
+      push: { _ in
+        XCTFail("sent while screen capture is off")
+        return true
+      },
+      uploadAllowed: { false }, shouldContinue: { true }, recordFallback: { reasons.append($0) })
+    XCTAssertEqual(captureOff, .nothingPending)
+
     let pushFailed = await ScreenActivitySyncService.flushMeetingWindow(
       meeting, database: queue, push: { _ in false }, shouldContinue: { true },
       recordFallback: { reasons.append($0) })

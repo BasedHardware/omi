@@ -192,6 +192,13 @@ final class OnDeviceMeetingIdentityCallTileTests: XCTestCase {
 
     await OnDeviceMeetingIdentityService(
       provider: RecordingProvider(rows: rows), uploader: uploads, ownerIdentity: { .init(names: [], emails: []) },
+      captureAuthorization: { .forTesting() }, uploadAllowed: { false }
+    ).syncIdentity(overlapping: interval)
+    let uploadsWhileCaptureIsOff = await uploads.count
+    XCTAssertEqual(uploadsWhileCaptureIsOff, 0, "names read from the screen stay here while capture is off")
+
+    await OnDeviceMeetingIdentityService(
+      provider: RecordingProvider(rows: rows), uploader: uploads, ownerIdentity: { .init(names: [], emails: []) },
       captureAuthorization: { .forTesting() }
     ).syncIdentity(overlapping: interval)
     let uploadsForCurrentOwner = await uploads.count

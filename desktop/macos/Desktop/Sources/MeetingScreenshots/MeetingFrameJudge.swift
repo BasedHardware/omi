@@ -40,7 +40,8 @@ actor MeetingFrameJudge {
     authorization: MeetingEvidenceAuthorization,
     loadPixels: @Sendable (MeetingFrameCandidate) async throws -> Data = {
       try await RewindStorage.shared.loadScreenshotData(for: $0.moment.screenshot)
-    }
+    },
+    uploadAllowed: @Sendable () -> Bool = { AssistantSettings.allowsBackgroundScreenUpload }
   ) async throws -> ConversationScreenFrameSet {
     guard authorization.isCurrent else { throw MeetingEvidenceAuthorizationError.ownerChanged }
     // An empty offer is still sent: it is the "evidence pass done, nothing to show" stamp the
@@ -76,6 +77,8 @@ actor MeetingFrameJudge {
 
     // The pixels just read belong to the captured owner; never send them under anyone else's session.
     guard authorization.isCurrent else { throw MeetingEvidenceAuthorizationError.ownerChanged }
+    // The empty stamp carries no pixels, so it still goes and the notes do not wait for it.
+    guard wire.isEmpty || uploadAllowed() else { throw MeetingFramePixelsError.screenCaptureOff }
     let request = ScreenFrameAdjudicationRequestWire(subjectID: subjectID, candidates: wire)
     let response = try await APIClient.shared.adjudicateScreenFrames(
       request, authorizationSnapshot: authorization.snapshot)
@@ -134,6 +137,8 @@ actor MeetingFrameJudge {
 enum MeetingFramePixelsError: Error, LocalizedError, Equatable {
   /// A candidate's pixels could not be read for a reason that may clear (see `pixelsArePermanentlyGone`).
   case temporarilyUnreadable
+  /// Screen capture is off, so the pictures stay on this Mac. Nothing is stamped as final.
+  case screenCaptureOff
 
   var errorDescription: String? { "A meeting frame could not be read yet." }
 }

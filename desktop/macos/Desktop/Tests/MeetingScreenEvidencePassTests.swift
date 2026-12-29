@@ -598,6 +598,24 @@ final class MeetingScreenEvidencePassTests: XCTestCase {
     XCTAssertFalse(MeetingFrameJudge.pixelsArePermanentlyGone(CocoaError(.fileReadUnknown)))
   }
 
+  func testMeetingPicturesStayOnThisMacWhileScreenCaptureIsOff() async throws {
+    let pixels = try XCTUnwrap(
+      Data(
+        base64Encoded:
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+    let candidate = MeetingFrameCandidate(
+      id: 1, timestamp: Date(timeIntervalSince1970: 1_000), appName: "Keynote", windowTitle: "Roadmap",
+      imagePath: "frame.png", videoChunkPath: nil, frameOffset: 0, ocrText: nil)
+    do {
+      _ = try await MeetingFrameJudge.shared.adjudicateAndCommit(
+        candidates: [candidate], subjectID: "conversation", authorization: .forTesting(),
+        loadPixels: { _ in pixels }, uploadAllowed: { false })
+      XCTFail("a picture must not be sent while screen capture is off")
+    } catch {
+      XCTAssertEqual(error as? MeetingFramePixelsError, .screenCaptureOff)
+    }
+  }
+
   func testTheJudgeRefusesAnUploadForAReplacedOwner() async {
     do {
       _ = try await MeetingFrameJudge.shared.adjudicateAndCommit(

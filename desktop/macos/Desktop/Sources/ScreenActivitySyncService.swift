@@ -174,6 +174,7 @@ actor ScreenActivitySyncService {
         authorizationIsCurrent: { RuntimeOwnerIdentity.isAuthorizationCurrent(authorization) },
         cloudAllowed: { ScreenCloudEntitlementService.shared.allowsCloud(authorization) },
         mutation: mutation,
+        uploadAllowed: { AssistantSettings.allowsBackgroundScreenUpload },
         push: { rows in
           await self.pushRows(rows, authorizationSnapshot: authorization, periodic: true)
         })
@@ -194,9 +195,11 @@ actor ScreenActivitySyncService {
     authorizationIsCurrent: @escaping @Sendable () -> Bool,
     cloudAllowed: @escaping @Sendable () -> Bool,
     mutation: LocalMutationAuthorization,
+    uploadAllowed: () -> Bool = { true },
     push: ([[String: Any]]) async -> Bool,
     isolation: isolated (any Actor)? = #isolation
   ) async throws -> Int64? {
+    guard uploadAllowed() else { return nil }
     guard authorizationIsCurrent() else { throw LocalMutationAuthorizationError.revoked }
     let allowsCloud = cloudAllowed()
     let candidates: [ScreenActivitySyncCandidate] = try await mutation.withCommitLease {
@@ -267,6 +270,7 @@ actor ScreenActivitySyncService {
       // re-requires the owner inside the transaction, so a pool opened for the owner who was
       // signed in when this began can never mutate a replacement owner's rows.
       mutation: LocalMutationAuthorization { authorization.isCurrent },
+      uploadAllowed: { AssistantSettings.allowsBackgroundScreenUpload },
       shouldContinue: { Date() < deadline },
       recordFallback: { reason in
         DesktopDiagnosticsManager.shared.recordFallback(
@@ -303,6 +307,7 @@ actor ScreenActivitySyncService {
     authorizationIsCurrent: () -> Bool = { true },
     cloudAllowed: () -> Bool = { true },
     mutation: LocalMutationAuthorization = .unrestricted,
+    uploadAllowed: () -> Bool = { true },
     shouldContinue: () -> Bool,
     recordFallback: (String) -> Void,
     isolation: isolated (any Actor)? = #isolation
@@ -335,7 +340,7 @@ actor ScreenActivitySyncService {
             id: candidate.id, priorState: candidate.priorState,
             hasEmbedding: includeVectors && candidate.hasEmbedding, payload: payload)
         }
-        guard !candidates.isEmpty else { break }
+        guard !candidates.isEmpty, uploadAllowed() else { break }
         guard authorizationIsCurrent() else {
           log("ScreenActivitySync: meeting flush stopped; signed-in account changed")
           recordFallback("auth")
@@ -689,6 +694,7 @@ actor ScreenActivitySyncService {
           return false
         }
       }
+      guard AssistantSettings.allowsBackgroundScreenUpload else { return false }
       var (data, response) = try await URLSession.shared.data(for: request)
       if let authorizationSnapshot, !RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) { return false }
       guard var httpResponse = response as? HTTPURLResponse else { return false }
@@ -708,6 +714,7 @@ actor ScreenActivitySyncService {
           }
         }
         request.allHTTPHeaderFields = refreshedHeaders
+        guard AssistantSettings.allowsBackgroundScreenUpload else { return false }
         (data, response) = try await URLSession.shared.data(for: request)
         if let authorizationSnapshot, !RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) {
           return false

@@ -45,6 +45,14 @@ final class SBOnboardingSkipPermissionIntentTests: XCTestCase {
     }
   }
 
+  func testBackgroundScreenUploadFollowsTheCaptureSetting() {
+    XCTAssertTrue(AssistantSettings.allowsBackgroundScreenUpload, "on by default, like capture itself")
+    AssistantSettings.shared.screenAnalysisEnabled = false
+    XCTAssertFalse(AssistantSettings.allowsBackgroundScreenUpload)
+    AssistantSettings.shared.screenAnalysisEnabled = true
+    XCTAssertTrue(AssistantSettings.allowsBackgroundScreenUpload)
+  }
+
   private let appState = AppState()
 
   private func makeModel() -> SBOnboardingModel {

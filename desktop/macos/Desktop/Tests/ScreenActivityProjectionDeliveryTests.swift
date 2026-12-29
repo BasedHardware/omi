@@ -76,6 +76,27 @@ final class ScreenActivityProjectionDeliveryTests: XCTestCase {
     }
   }
 
+  func testNothingIsSentWhileScreenCaptureIsOffAndTheRowsWait() async throws {
+    for lossless in [false, true] {
+      let db = try fixture()
+      let cursor = try await ScreenActivitySyncService.deliverPeriodicBatch(
+        database: db, afterId: lossless ? nil : 0, limit: 100,
+        now: Date(timeIntervalSince1970: 4000), authorizationIsCurrent: { true },
+        cloudAllowed: { true }, mutation: .unrestricted, uploadAllowed: { false },
+        push: { _ in
+          XCTFail("sent while screen capture is off")
+          return true
+        })
+      XCTAssertNil(cursor)
+      var sends = 0
+      _ = try await deliver(db, cursor: lossless ? nil : 0, state: ProjectionDeliveryState()) { rows in
+        sends += rows.count
+        return true
+      }
+      XCTAssertEqual(sends, 1, "the row was kept, not marked as sent")
+    }
+  }
+
   func testFreeVectorlessDeliveryAndDowngradeRetainProjectionForUpgrade() async throws {
     for lossless in [false, true] {
       let db = try fixture()

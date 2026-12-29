@@ -638,7 +638,8 @@ extension MeetingScreenActivitySnapshot {
 }
 
 actor OnDeviceMeetingIdentityService {
-  static let shared = OnDeviceMeetingIdentityService()
+  static let shared = OnDeviceMeetingIdentityService(
+    uploadAllowed: { AssistantSettings.allowsBackgroundScreenUpload })
 
   /// The signed-in user's own names and emails, so their tile is never listed as someone else.
   struct OwnerIdentity: Sendable {
@@ -650,6 +651,7 @@ actor OnDeviceMeetingIdentityService {
   private let uploader: any DesktopMeetingUploading
   private let ownerIdentity: @Sendable () async -> OwnerIdentity
   private let captureAuthorization: @Sendable () -> MeetingEvidenceAuthorization?
+  private let uploadAllowed: @Sendable () -> Bool
   private var uploadedEventIDs = Set<String>()
 
   init(
@@ -660,8 +662,10 @@ actor OnDeviceMeetingIdentityService {
     },
     captureAuthorization: @escaping @Sendable () -> MeetingEvidenceAuthorization? = {
       MeetingEvidenceAuthorization.captureCurrentOwner()
-    }
+    },
+    uploadAllowed: @escaping @Sendable () -> Bool = { true }
   ) {
+    self.uploadAllowed = uploadAllowed
     self.captureAuthorization = captureAuthorization
     self.provider = provider
     self.uploader = uploader
@@ -693,6 +697,7 @@ actor OnDeviceMeetingIdentityService {
         log("OnDeviceMeetingIdentity: signed-in account changed; identity not uploaded")
         return
       }
+      guard uploadAllowed() else { return }
       try await uploader.upload(payload, authorizationSnapshot: authorization.snapshot)
       uploadedEventIDs.insert(payload.calendarEventID)
       log("OnDeviceMeetingIdentity: stored meeting identity")
