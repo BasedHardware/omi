@@ -324,6 +324,17 @@ def _claimed(claim, a, b):
     return start < b and max(end, start + timedelta(microseconds=1)) > a
 
 
+def _published(row, existing):
+    # A claim is an audio range. Its card can have gaps between the lines it actually published.
+    for claim in row.get('claims') or ():
+        card = existing.get(claim['conversation_id'])
+        if not card or card.get('deleted'):
+            continue
+        segments = card.get('transcript_segments')
+        if isinstance(segments, list):
+            yield claim, {s['id'] for s in segments if s.get('id')}, {line_key(s) for s in segments if not s.get('id')}
+
+
 def selection(row, sources, *, card=None, existing=None, new_card=False):
     target = row if card is None else card
     ranges = own_windows(row, target.get('id')) if card is not None else cut_windows(row)
@@ -332,6 +343,7 @@ def selection(row, sources, *, card=None, existing=None, new_card=False):
         return ranges, {}
     created = target.get('_v3_created') if existing is not None else getattr(target, 'created', None)
     now = datetime.now(timezone.utc)
+    published = list(_published(row, existing)) if new_card else []
     omitted = {}
     for cid, lines in matching_lines(row, sources, builder=new_card or existing is not None).items():
         if new_card and cid not in sources.records and len(sources.records) >= 64:
@@ -340,7 +352,7 @@ def selection(row, sources, *, card=None, existing=None, new_card=False):
         mark = None if sources is None else sources.record(cid)
         for key, (a, b) in lines.items():
             at = created
-            if existing is not None and card is None:
+            if not new_card and existing is not None and card is None:
                 # Background passes can contain both prior cards and first outlines.
                 owners = {c['conversation_id'] for c in row.get('claims') or () if _claimed(c, a, b)}
                 at = (
@@ -353,16 +365,11 @@ def selection(row, sources, *, card=None, existing=None, new_card=False):
                 # Shared by every projection in the export page, including project_card.
                 sources.incomplete = True
             DECISIONS.labels(decision).inc()
-            if new_card and any(_claimed(c, a, b) for c in row.get('claims') or ()):
+            if any(_claimed(c, a, b) and (key[0] in ids or key in keys) for c, ids, keys in published):
                 continue
             if decision in ('later', 'unavailable'):
                 omitted[key] = a, b
     return ranges, omitted
-
-
-def require_available(held):
-    if held:
-        raise Conflict('copy_evidence_unavailable')
 
 
 def _exclude_held(held, recordings, existing, eligible):
@@ -380,15 +387,27 @@ def _exclude_held(held, recordings, existing, eligible):
             break
         held.update(linked)
     eligible[:] = [r for r in eligible if r['id'] not in held]
-    if not eligible:
-        require_available(held)
     for rid in held:
         recordings.pop(rid, None)
     for cid in cards:
         existing.pop(cid, None)
+    return cards
 
 
-def builder_evidence(uid, eligible, existing, recordings, *, derive):
+RETRIES = 'v3_interval_retry_at'
+
+
+def deferred_sources(state, page):
+    """Use the lease already read for pending-page selection. Expiry makes each source eligible again."""
+    if page is None:
+        return frozenset()
+    now = datetime.now(timezone.utc)
+    page.interval_loaded = bool(state.get(RETRIES))
+    page.interval_retries = {rid: at for rid, at in (state.get(RETRIES) or {}).items() if at > now}
+    return frozenset(page.interval_retries)
+
+
+def builder_evidence(uid, eligible, existing, recordings, *, derive, page=None):
     """Select unclaimed lines on decoded inputs before grouping. Never change stored speech."""
     fresh = [
         row
@@ -413,7 +432,7 @@ def builder_evidence(uid, eligible, existing, recordings, *, derive):
             continue
         if local:
             local.incomplete = False
-        _, omitted = selection(row, local, new_card=True)
+        _, omitted = selection(row, local, existing=existing, new_card=True)
         if local and local.incomplete:
             held.add(row['id'])
             continue
@@ -422,7 +441,9 @@ def builder_evidence(uid, eligible, existing, recordings, *, derive):
             row['_v3_exact_capture_input'] = True
             row['transcript_segments'] = [s for s in row['transcript_segments'] if line_key(s) not in omitted]
     if held:
-        _exclude_held(held, recordings, existing, eligible)
+        cards = _exclude_held(held, recordings, existing, eligible)
+        if page is not None:
+            page.interval_cards = cards
     return sources, held
 
 

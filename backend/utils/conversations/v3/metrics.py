@@ -78,7 +78,6 @@ for _reason in (
     'document_too_large',
     'multiple_open_conversations',
     'recording_decode_unavailable',
-    'copy_evidence_unavailable',
     'request_too_large',
     'target_deleted',
     'target_exists',

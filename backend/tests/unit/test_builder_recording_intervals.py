@@ -53,11 +53,9 @@ def test_point_cut(monkeypatch, field, mark, label):
     monkeypatch.setattr(intervals, 'evidence', lambda *a, **kw: sources)
     counter = Mock()
     monkeypatch.setattr(intervals, 'DECISIONS', counter)
-    if mark is None:
-        with pytest.raises(Conflict, match='^copy_evidence_unavailable$'):
-            intervals.builder_evidence('owner', [row], {}, {row['id']: row}, derive=False)
-    else:
-        intervals.builder_evidence('owner', [row], {}, {row['id']: row}, derive=False)
+    _, held = intervals.builder_evidence('owner', [row], {}, {row['id']: row}, derive=False)
+    assert held == ({row['id']} if mark is None else set())
+    if mark is not None:
         assert bool(row['transcript_segments']) == (label != 'later')
     counter.labels.assert_called_once_with(label)
 
@@ -84,6 +82,8 @@ def test_linked_input_keeps_owned_speech_out_of_prompt(monkeypatch, claim):
     if claim is not None:
         row['claims'] = [dict(claim, conversation_id='card')]
     existing = {'card': {'v3_recording_ids': [row['id']], '_v3_created': T0 + timedelta(minutes=1)}}
+    if claim and claim.get('end'):
+        existing['card']['transcript_segments'] = deepcopy(row['transcript_segments'])
     sources = intervals.Sources(Mock(), None)
     sources['live'] = live((0, 5, LIVE_LINE), deleted_spans=[{'start': T0, 'end': T0, 'conversation_id': 'old'}])
     sources.records['old'] = {'erases_voice_samples': True, 'accepted': T0}
@@ -96,3 +96,21 @@ def test_linked_input_keeps_owned_speech_out_of_prompt(monkeypatch, claim):
         assert line['text'] == LIVE_LINE
         _, hidden = intervals.selection(row, sources, existing=existing)
         assert intervals.line_key(line) in hidden
+
+
+@pytest.mark.parametrize('owner', ['absent', 'other_card', 'other_line', 'same_line', 'no_id'])
+def test_bounded_claim_needs_published_line(monkeypatch, owner):
+    row = copy((0, 5, LIVE_LINE))
+    row['claims'] = [{'start': T0, 'end': T0 + timedelta(seconds=5), 'conversation_id': 'card'}]
+    if owner == 'no_id':
+        row['transcript_segments'][0].pop('id')
+    segment = deepcopy(row['transcript_segments'][0])
+    if owner == 'other_line':
+        segment['id'] = 'another'
+    existing = {'other' if owner == 'other_card' else 'card': {'transcript_segments': [segment]}}
+    sources = intervals.Sources(Mock(), None)
+    sources['live'] = live((0, 5, LIVE_LINE), deleted_spans=[{'start': T0, 'end': T0, 'conversation_id': 'old'}])
+    sources.records['old'] = {'erases_voice_samples': True}
+    monkeypatch.setattr(intervals, 'evidence', lambda *a, **kw: sources)
+    intervals.builder_evidence('owner', [row], {} if owner == 'absent' else existing, {row['id']: row}, derive=False)
+    assert bool(row['transcript_segments']) == (owner in ('same_line', 'no_id'))

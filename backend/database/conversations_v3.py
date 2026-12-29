@@ -1616,6 +1616,7 @@ def load(
     lease_token=None,
     lease_state: dict[str, Any] | None = None,
     pending_page: PendingPage | None = None,
+    interval_page: UnlockedPage | None = None,
     batch_gets=False,
     firestore_client=None,
     sibling_reads: SiblingReads | None = None,
@@ -1648,13 +1649,11 @@ def load(
     else:
         state = leases.lease_ref(client, uid, 'builder').get().to_dict() or {}
     state = _without_full_card(uid, state)
-    # Both holds skip bounded seeding. Only size-held sources are frozen to claimed lines; a head
-    # pulled back into the closure needs all its lines for the overlap and deleted-target checks.
+    # Only size-held sources freeze to claimed lines when the closure pulls them back in.
     held = _held_ids(state, datetime.now(timezone.utc)) if size_quarantine_filters() else frozenset()
     size_held = held.difference(state.get(SET_ASIDE_REASON_FIELD) or ())
     quarantined = held if unlocked_page is not None and not conversation_id else frozenset()
-    # The terminal scan already loaded these full snapshots under this pass's lease.
-    # Never extend the pending query just to speculate about a linked source.
+    quarantined |= recording_intervals.deferred_sources(state, unlocked_page or interval_page)
     scanned_sources = {}
     if pending_page and not conversation_id and _reuse_reconcile_snapshots(uid):
         scanned_sources = {doc.id: doc for doc in pending_page.snapshots if doc.id not in quarantined}
@@ -1670,8 +1669,7 @@ def load(
                 raise Conflict('v3_source_closure_budget')
         pending = [coll.document(rid).get() for rid in ids]
     else:
-        # A zero limit seeds only unlocked windows (the bounded retry's one-lane fallback).
-        # Over-fetch by the set-aside ids so a quarantined head never hides the backlog behind it.
+        # A zero limit seeds only unlocked windows. Otherwise read past the set-aside ids.
         seeded = pending_page.first(pending_limit + len(quarantined)) if pending_page and pending_limit else None
         if seeded is not None:
             pending = list(seeded)
@@ -2529,9 +2527,10 @@ def _unlocked_lease_update(lease, batch_rows, planned, page, key, clear_pending,
     unlocked = {row['id'] for row in batch_rows if row.get('v3_unlocked') and not row.get('deleted')}
     update = {}
     if key == 'builder' and clear_pending and final:
-        # A partial pass can retire visited obligations only. Intermediate batches may already
-        # have updated the index for newly written previews, which are also in the full plan.
-        remaining = indexed & page.remaining if page is not None else set()
+        # A partial pass retires only visited obligations, including across intermediate batches.
+        remaining = indexed & (page.remaining | page.interval_cards) if page is not None else set()
+        if page is not None and page.interval_retries != (lease.get(recording_intervals.RETRIES) or {}):
+            update[recording_intervals.RETRIES] = page.interval_retries
         if indexed or planned:
             update['unlocked_ids'] = sorted(planned | remaining)
         if page is not None and lease.get('v3_unlocked_cursor') != page.cursor:

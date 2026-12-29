@@ -1,6 +1,6 @@
 """A new sync recording after its matching card has left the builder's closure."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -51,6 +51,14 @@ def complete(arm, rid):
         'earlier',
         'pending',
         'outside',
+        'middle',
+        'middle_append',
+        'middle_completed',
+        'unplaced_middle',
+        'unplaced_middle_append',
+        'defer_one',
+        'defer_page',
+        'defer_unbounded',
         'append',
         'unplaced',
         'unplaced_other',
@@ -84,10 +92,13 @@ async def test_new_recording(pair, monkeypatch, case):
     a: dict = recording('a', DAY, 12)
     arm.coll.document('a').set(a)
     start = DAY + timedelta(seconds=-3 if case == 'earlier' else 1)
+    middle = 'middle' in case
+    if middle:
+        start -= timedelta(seconds=96)
     b: dict = recording(
         'b',
         start,
-        24 if case in ('outside', 'append', 'unplaced_outside') else 12,
+        36 if middle else 24 if case in ('outside', 'append', 'unplaced_outside') else 12,
         sync_live_target=False,
         sync_content_revision=1,
     )
@@ -95,9 +106,10 @@ async def test_new_recording(pair, monkeypatch, case):
         line['speaker_id_scope'] = 'sync:device'
         if case.startswith('unplaced'):
             line['audio_alignment'] = 'unplaced'
+        index = i - 12 if middle else i
         line['text'] = (
-            a['transcript_segments'][i]['text']
-            if i < 12 and case not in ('unrelated', 'unplaced_other')
+            a['transcript_segments'][index]['text']
+            if 0 <= index < 12 and case not in ('unrelated', 'unplaced_other')
             else f'This orchard has {i} green apple trees growing next to our house by the river bank'
         )
     ref = arm.coll.document('b')
@@ -133,6 +145,12 @@ async def test_new_recording(pair, monkeypatch, case):
         for i in range({'old_malformed': 1, 'old_overflow': 64, 'overflow_race': 65}[case]):
             cut = dict(spans[0], start=old, end=None if case == 'old_malformed' else old + timedelta(seconds=5))
             arm.coll.document(f'old{i}').set({'started_at': old, 'deleted_spans': [cut]})
+    if case.startswith('defer_'):
+        monkeypatch.setenv('CONVERSATIONS_V3_BOUNDED_PENDING', 'off' if case == 'defer_unbounded' else 'on')
+        original.update({'deleted_spans': [dict(spans[0], end=None)]})
+        count = 1 if case == 'defer_one' else 40
+        for i in range(1, count):
+            arm.coll.document(f'b{i}').set(dict(b, id=f'b{i}'))
     if case == 'unknown_actor':
         marker.set({'deleted_at': DAY})
     elif case in ('kept_by_merge', 'sync_merged_into', 'erased_with'):
@@ -171,7 +189,8 @@ async def test_new_recording(pair, monkeypatch, case):
     monkeypatch.setattr(service.models, 'outline', model)
     monkeypatch.setattr(service.handoff, 'hand_off', summaries)
     monkeypatch.setattr(service, '_after_summaries', AsyncMock())
-    monkeypatch.setattr(service, 'enqueue', Mock())
+    enqueue = Mock()
+    monkeypatch.setattr(service, 'enqueue', enqueue)
     races = Mock()
     monkeypatch.setattr(service.metrics, 'RACES', races)
     retry = case.startswith('mixed') or case in (
@@ -184,10 +203,31 @@ async def test_new_recording(pair, monkeypatch, case):
     )
     race = case in ('race', 'overflow_race')
     outcome = await service.reconcile(uid, background=True)
-    assert outcome == ('blocked' if retry else 'raced' if race else 'committed')
-    if retry:
-        lease = arm.user.collection('conversation_v3_leases').document('builder').get().to_dict()
-        assert lease['v3_blocked_reason'] == 'copy_evidence_unavailable' and lease['v3_backoff_until']
+    assert outcome == ('raced' if race else 'committed')
+    if retry or case.startswith('defer_'):
+        builder = arm.user.collection('conversation_v3_leases').document('builder')
+        lease = builder.get().to_dict()
+        assert not lease.get('v3_backoff_until') and not lease.get('v3_blocked_reason')
+        due = lease[recording_intervals.RETRIES]
+        assert due['b'] > datetime.now(timezone.utc)
+        enqueue.assert_any_call(uid, source='self_backoff', at=due['b'], continuation='backoff')
+        if case.startswith('defer_'):
+            assert len(due) == (1 if case == 'defer_one' else 40)
+            model.assert_not_called()
+            arm.coll.document('live').set(recording('live', DAY + timedelta(hours=5), 12))
+            with monkeypatch.context() as check:
+                check.setattr(recording_intervals, 'evidence', Mock(side_effect=AssertionError('early read')))
+                assert await service.reconcile(uid, background=True) == 'committed'
+            assert complete(arm, 'live')['v3_recording_ids'] == ['live']
+            assert ref.get().get('v3_pending') and not ref.get().get('claims')
+            original.update({'deleted_spans': spans})
+            builder.update(
+                {recording_intervals.RETRIES: dict(due, b=datetime.now(timezone.utc) - timedelta(seconds=1))}
+            )
+            assert await service.reconcile(uid, background=True) == 'committed'
+            assert not ref.get().get('v3_pending') and not ref.get().get('claims')
+            assert 'b' not in builder.get().get(recording_intervals.RETRIES)
+            return
     assert ref.get().get('transcript_segments') == b['transcript_segments']
     if mixed:
         assert complete(arm, 'live')['v3_recording_ids'] == ['live']
@@ -206,23 +246,31 @@ async def test_new_recording(pair, monkeypatch, case):
             else:
                 model.assert_not_called()
         return
-    result = complete(arm, 'b')
+    result = (
+        store.decode_row(uid, arm.coll.document(arm.conversation_of('b')).get())
+        if middle and case != 'middle_completed'
+        else complete(arm, 'b')
+    )
+    assert result is not None
     expected = (
         b['transcript_segments'][12:] if case in ('outside', 'append', 'unplaced_outside') else b['transcript_segments']
     )
+    if middle:
+        expected = b['transcript_segments'][:12] + b['transcript_segments'][24:]
     assert [s['text'] for s in result['transcript_segments']] == [s['text'] for s in expected]
-    if case in ('outside', 'append', 'unplaced_outside'):
+    if middle or case in ('outside', 'append', 'unplaced_outside'):
         assert model.called and 'Synthetic line' not in str(model.call_args_list)
-        if case == 'append':
+        append = case.endswith('append') or case == 'middle_completed'
+        if append:
             lines = b['transcript_segments']
-            for i in range(24, 27):
+            for i in range(len(lines), len(lines) + 3):
                 lines.append(
                     dict(lines[-1], id=f'b-s{i}', text=f'Harvest {i} begins tomorrow', start=i * 8, end=i * 8 + 6)
                 )
             ref.update(
                 {
                     'transcript_segments': lines,
-                    'finished_at': start + timedelta(seconds=214),
+                    'finished_at': start + timedelta(seconds=lines[-1]['end']),
                     'sync_content_revision': 2,
                 }
             )
@@ -232,8 +280,9 @@ async def test_new_recording(pair, monkeypatch, case):
         cards = [store.decode_row(uid, s) for s in arm.coll.stream() if s.to_dict().get('v3_derived')]
         words = [line['text'] for card in cards if card for line in card['transcript_segments']]
         assert words and 'Synthetic line' not in str(words) and 'Synthetic line' not in str(model.call_args_list)
-        if case == 'append':
-            assert 'Harvest 26 begins tomorrow' in words
+        assert sorted(words) == sorted(
+            [s['text'] for s in expected] + ([s['text'] for s in b['transcript_segments'][-3:]] if append else [])
+        )
 
 
 @pytest.mark.asyncio
