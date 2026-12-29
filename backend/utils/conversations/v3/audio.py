@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from database import conversations as conversations_db
 from utils.conversations.media_disclosure import audio_allowed
 from utils.conversations.v3.outline import utc, playback_origin
+from models.playback_spans import unpack_audio_file
 from models.pre_pairing_quarantine import utc_datetime
 from utils.other.gcs_read_reuse import ReadMemo
 
@@ -42,7 +43,7 @@ def resolve(uid, conversation, audio_file):
 def _resolve(uid, conversation, audio_file, *, trim_source=False):
     rid = audio_file.get('recording_id')
     if not rid:
-        return conversation['id'], audio_file, conversation
+        return conversation['id'], unpack_audio_file(audio_file), conversation
     # Both lookups are scoped to the authenticated owner, never a supplied UID.
     recording = conversations_db.get_conversation(uid, rid)
     if (
@@ -60,7 +61,7 @@ def _resolve(uid, conversation, audio_file, *, trim_source=False):
     original = next((af for af in recording.get('audio_files') or [] if af['id'] == source_id), None)
     if original is None:
         raise HTTPException(404, 'Audio file not found in recording')
-    return rid, original, recording
+    return rid, unpack_audio_file(original), recording
 
 
 def playback_snapshot(uid, conversation) -> dict[str, Any]:

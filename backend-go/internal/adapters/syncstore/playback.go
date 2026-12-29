@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -28,6 +29,9 @@ func PlaybackRow(docs *docstore.Store, allows func(docstore.TenantReadTx, string
 			}
 			visible, err := visibleAudio(tx, data, id, trim)
 			if err != nil || !visible {
+				return err
+			}
+			if err := audiospans.Expand(data); err != nil {
 				return err
 			}
 			data["id"] = id

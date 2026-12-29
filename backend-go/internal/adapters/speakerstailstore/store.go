@@ -11,6 +11,7 @@ import (
 	api "github.com/BasedHardware/omi/backend-go/internal/api/speakerstail"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -236,6 +237,9 @@ func (s *Store) Clip(ctx context.Context, c apix.Call, w api.Window) ([]byte, er
 		}
 		if (w.PromptID == nil) != (w.EvidenceID == nil) {
 			return api.ErrStale
+		}
+		if err := audiospans.Expand(m); err != nil {
+			return err
 		}
 		src.Files = array(m["audio_files"])
 		src.Version = version

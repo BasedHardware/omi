@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -182,18 +183,7 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 					"server_batch_audio_received", "server_batch_audio_closed", "server_batch_audio_end"},
 				Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
 				Orders:  []docstore.ScanOrder{{Field: "started_at"}},
-			}, func(row docstore.ScanRow) (bool, error) {
-				if look.reads++; look.reads > look.limit {
-					look.through = as[time.Time](row.Fields["started_at"]).Sub(time.Unix(0, 0)).Seconds()
-					return true, nil
-				}
-				by, spans := conversationAudio(row)
-				look.audio[by] = append(look.audio[by], spans...)
-				if open, ok := waitingAudio(row); ok {
-					look.waiting[recordedBy(row)] = append(look.waiting[recordedBy(row)], open)
-				}
-				return false, nil
-			}); err != nil || look.reads > look.limit {
+			}, look.record); err != nil || look.reads > look.limit {
 				return err
 			}
 		}
@@ -203,6 +193,22 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 		look.audio[by] = disjoint(spans)
 	}
 	return err
+}
+
+func (look *recordingLook) record(row docstore.ScanRow) (bool, error) {
+	if look.reads++; look.reads > look.limit {
+		look.through = as[time.Time](row.Fields["started_at"]).Sub(time.Unix(0, 0)).Seconds()
+		return true, nil
+	}
+	if err := audiospans.Expand(row.Fields); err != nil {
+		return false, err
+	}
+	by, spans := conversationAudio(row)
+	look.audio[by] = append(look.audio[by], spans...)
+	if open, ok := waitingAudio(row); ok {
+		look.waiting[recordedBy(row)] = append(look.waiting[recordedBy(row)], open)
+	}
+	return false, nil
 }
 
 func recordedBy(row docstore.ScanRow) capture {
