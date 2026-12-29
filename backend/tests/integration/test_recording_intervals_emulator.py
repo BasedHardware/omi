@@ -470,3 +470,28 @@ async def test_live_home_uses_no_copy_probes(pair, monkeypatch):
     assert response.status_code == 200
     assert card in {row['id'] for row in response.json()}
     assert not probes
+
+
+@pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
+def test_export_combines_card_and_phone_intervals(pair, monkeypatch, field):
+    arm = pair.old
+    arm.user.collection('deleted_conversations').document('part').set({'erases_voice_samples': True})
+    phone = recording('phone', DAY, 3, claims=[span(0, 22, 'card')], v3_pending=False)
+    card = recording(
+        'card',
+        DAY,
+        3,
+        recording=False,
+        v3_pending=False,
+        v3_derived=True,
+        v3_recording_ids=['phone'],
+        **{field: [span(16, 22, 'other')]},
+    )
+    for row in (phone, card):
+        row['transcript_segments'][0].update(text=LIVE_LINE, speaker_id_scope='sync:wal')
+        arm.coll.document(row['id']).set(row)
+    original = recording('live', DAY, 1, deleted_spans=[span(0, 6)], v3_pending=False)
+    original['transcript_segments'][0].update(text=LIVE_LINE, speaker_id_scope='socket:0')
+    arm.coll.document('live').set(original)
+    view = exported(arm.user.id, monkeypatch)['card']
+    assert [s['id'] for s in view['transcript_segments']] == ['card-s1']

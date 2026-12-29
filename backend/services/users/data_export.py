@@ -423,7 +423,9 @@ def _iter_user_data_export_from_spool(
             else:
                 visible = Disclosure(None, True)
             ranges = list(visible.ranges)
-            if visible.row and not conv.get('v3_recording_ids') and copies.has_sync(conv):
+            # Only an intact card reaches project_card with its original scope and snapshot identity.
+            intact_card = visible.row is conv and conv.get('v3_recording_ids') and not conv.get('recording')
+            if visible.row and not intact_card and copies.has_sync(conv):
                 _, matched = copies.selection(conv, copy_sources)
                 if matched:
                     ranges.extend(matched.values())
