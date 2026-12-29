@@ -3007,7 +3007,7 @@ def erase_created_originals(uid: str, created: List[Tuple[str, int]]) -> None:
             for path, generation in tuple(left):
                 try:
                     with suppress(NotFound, PreconditionFailed):
-                        bucket.blob(path).delete(
+                        bucket.blob(path, generation=generation).delete(
                             if_generation_match=generation, if_metageneration_match=1, timeout=10, retry=None
                         )
                     left.remove((path, generation))

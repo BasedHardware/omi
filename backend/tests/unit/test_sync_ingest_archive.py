@@ -725,3 +725,46 @@ def test_merged_into_links_owner_packs_before_raw_and_derived_cleanup(monkeypatc
     else:
         storage.delete_conversation_audio_files('owner', 'source', merged_into='target')
         assert not buckets['canonical'].blobs and not buckets['regional'].blobs
+
+
+@pytest.mark.parametrize('prefix', ['raw-sync', 'raw-mobile-batch'])
+@pytest.mark.parametrize('replaced', [False, True])
+@pytest.mark.parametrize('from_marker', [False, True])
+def test_refused_upload_erases_the_stored_generation_even_after_replacement(monkeypatch, prefix, replaced, from_marker):
+    path = f'{prefix}/owner/file'
+    saved = SimpleNamespace(name=path, generation=31, metageneration=1, metadata={'conversation_ids': '["deleted"]'})
+
+    class VersionedBucket:
+        live = 32 if replaced else 31
+        objects = {31: b'refused', **({32: b'other'} if replaced else {})}
+
+        def blob(self, name, generation=None):
+            assert name == path
+
+            def delete(*, if_generation_match, if_metageneration_match, **kwargs):
+                target = self.live if generation is None else generation
+                if (target, 1) != (if_generation_match, if_metageneration_match):
+                    raise PreconditionFailed('changed')
+                if target == self.live:
+                    self.live = None
+                # Without a generation selector a successful DELETE only archives the live object.
+                if generation is not None:
+                    del self.objects[target]
+
+            return SimpleNamespace(delete=delete)
+
+        def list_blobs(self, *, versions=False):
+            return [(g, data) for g, data in self.objects.items() if versions or g == self.live]
+
+    bucket = VersionedBucket()
+    monkeypatch.setattr(storage, 'get_private_cloud_sync_bucket', lambda: bucket)
+    monkeypatch.setattr(storage, 'owner_storage_write_gate', lambda *args: nullcontext())
+    if from_marker:
+        monkeypatch.setattr(storage, '_stored_originals', lambda *_: [(None, False, saved)])
+        monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', lambda *_: True)
+        monkeypatch.setattr(storage.legal_holds, 'assert_account_deletion_permitted', lambda *_: None)
+        storage.erase_deleted_originals('owner', ['file'])
+    else:
+        storage.erase_created_originals('owner', [(path, saved.generation)])
+    expected = [(32, b'other')] if replaced else []
+    assert bucket.list_blobs(versions=True) == bucket.list_blobs() == expected
