@@ -231,7 +231,7 @@ def test_mcp_post_to_private_address_is_refused(monkeypatch):
     monkeypatch.setattr(mcp_client.httpx, 'AsyncClient', _NoNetwork)
 
     with pytest.raises(UnsafeWebhookURLError):
-        asyncio.run(mcp_client._mcp_post('http://mcp.example/', {'jsonrpc': '2.0', 'method': 'x'}))
+        asyncio.run(mcp_client._mcp_post('http://mcp.example/', {'jsonrpc': '2.0', 'method': 'x'}, uid='owner'))
 
 
 def test_mcp_token_endpoint_from_metadata_is_guarded(monkeypatch):
@@ -239,7 +239,9 @@ def test_mcp_token_endpoint_from_metadata_is_guarded(monkeypatch):
     monkeypatch.setattr(mcp_client.httpx, 'AsyncClient', _NoNetwork)
 
     with pytest.raises(UnsafeWebhookURLError):
-        asyncio.run(mcp_client.exchange_oauth_code('http://idp.example/token', 'code', 'https://cb', 'client'))
+        asyncio.run(
+            mcp_client.exchange_oauth_code('http://idp.example/token', 'code', 'https://cb', 'client', uid='owner')
+        )
 
 
 def test_oauth_metadata_redirect_to_private_address_is_not_followed(monkeypatch):
@@ -267,7 +269,7 @@ def test_oauth_metadata_redirect_to_private_address_is_not_followed(monkeypatch)
 
     monkeypatch.setattr(mcp_client.httpx, 'AsyncClient', _Client)
 
-    assert asyncio.run(mcp_client.discover_oauth_metadata('https://mcp.example/mcp')) is None
+    assert asyncio.run(mcp_client.discover_oauth_metadata('https://mcp.example/mcp', uid='owner')) is None
     assert requested == [
         'https://93.184.216.34/.well-known/oauth-authorization-server',
         'https://93.184.216.34/mcp',

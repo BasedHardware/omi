@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowprep"
@@ -51,4 +52,9 @@ func Reader(docs *docstore.Store, clk clock.Clock, secret string, limit int, dur
 		}
 		return row, b.Charged, nil
 	})
+}
+
+// Changes binds the journal and the owner capture reader to the same tenant store.
+func Changes(docs *docstore.Store, clk clock.Clock, secret string) *reviewstore.ChangesStore {
+	return reviewstore.NewChanges(docs, clk, secret, reviewstore.DreamAudience{}, conversationviews.New(docs, crypt.New(secret)))
 }
