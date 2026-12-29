@@ -249,27 +249,26 @@ timeout and 1.25-second async attempt budget; cleanup shares one three-second to
 (`marker_retry_overflow` on saturation), with sanitized logs and `omi_pusher_projection_debt_total` outcomes. Persistent storage failure,
 saturation, or process death before commit can still prevent handoff; the marker is not a WAL.
 
-Playback repair walks the markers newest first, at most 1,000 a minute, in two lanes: what arrived since its last lap, starting with the last
-14 days, and everything older, at most once a day. It reads the row and the account's cloud audio setting before listing anything. A marker
-younger than 15 minutes is left for Pusher's own retries. Rows still recording, with a producer token, with cloud audio off, or gone for less
-than a day keep their marker without a listing. A marker whose conversation has been gone for a day is deleted at its observed version.
+Playback repair walks markers newest first, at most 1,000 a minute in two lanes: arrivals since its last lap (last 14 days first) and, at
+most daily, everything older. It reads the row and cloud audio setting before listing. Markers under 15 minutes old are left to Pusher. Rows
+still recording, holding a producer token, with cloud audio off, or gone under a day keep their marker unlisted; one gone a day loses its
+marker at the observed version.
 
-For the rest it compares stored audio with the saved list, from object metadata. A complete list settles the marker. A finished row with no
-stored audio retires it (`retired_no_objects`) in a transaction that rereads the marker version and `record_upload_sessions`: a producer mint
-or marker replacement before commit conflicts with deletion. Only a list that misses audio, or whose times are unusable, is rebuilt. Strict
-raw-validation refusals keep their marker (`raw_invalid`). So does a stored piece that no listing can use and whose time nothing else covers (`unreadable_piece`). `count` mode classifies and writes only the job's own position.
+Otherwise it compares stored audio with the saved list by metadata. A complete list settles the marker. A finished row with no stored audio
+retires it (`retired_no_objects`) in a transaction rereading the marker version and `record_upload_sessions`, so a producer mint or marker
+replacement first conflicts. Only a list missing audio, or with unusable times, is rebuilt. Strict raw-validation refusals (`raw_invalid`)
+keep their marker, as does a stored piece no listing can use whose time nothing else covers (`unreadable_piece`). `count` mode classifies
+and writes only its own position.
 
 A rebuild refuses a tombstone or absent conversation before discovery, then transactionally rechecks privacy, deletion and the prior
-`audio_files` revision. It refuses a list that would lose audio the saved one has (`would_shorten`). For a v3 recording the same commit updates
-`recording_pieces` and `audio_files` on the finished conversations named in its claims, and no other field. It starts no builder pass, so
-notes, titles, transcripts and Home order stay as they are and no model is called. No PCM or audio object is mutated. Privacy and generation
-holds and active producer fences retain debt. Marker deletion is always conditional on the observed version.
+`audio_files` revision, and refuses a list losing saved audio (`would_shorten`). For a v3 recording the same commit updates only
+`recording_pieces` and `audio_files` on the finished conversations its claims name. No builder or model runs: notes, titles, transcripts and
+Home order stay; no PCM or audio object changes. Privacy and generation holds and active producer fences retain debt; marker deletion is
+always conditional on the observed version.
 
-The job charges each pass to `record_projection_maintenance/playback-repair-v1` before it starts and stops itself before a pass could cross 5M
-Firestore reads in a UTC day or $35 in total. `record-projection-check` samples finished recordings daily, with or without a marker, and
-publishes `omi_playback_check_recordings{result}`. The terminal sweeper, when enabled, walks a fixed creation-time cohort by document ID and
-starts a new cohort one day after completing its current one. Rollout, dispositions and alerts: [playback repair
-runbook](../runbooks/playback-repair.md).
+The terminal sweeper, when enabled, walks a fixed creation-time cohort by document ID and starts the next a day after finishing one. Read
+and cost stops, the daily `record-projection-check` sample (`omi_playback_check_recordings{result}`), rollout, dispositions and alerts:
+[playback repair runbook](../runbooks/playback-repair.md).
 
 A consented mono listen original pack also awaits a coalesced marker write after its immutable media and manifest commit, before releasing
 its retained pack or sending a phone custody receipt. Failure retries that exact pack; no successful relay send grants storage coverage.
