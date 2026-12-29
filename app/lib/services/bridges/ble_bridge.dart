@@ -228,12 +228,14 @@ class BleBridge implements BleFlutterApi {
     _recoveryDisconnects.remove(key);
     _unexpectedDisconnects.remove(key);
     if (_ingressHealth[key]?.reason != CaptureIngressHealth.cccdRecoveryReason) _invalidateIngress(key);
+    DeviceHealthTelemetry.observeServices(key, services);
     _deviceReadyCallbacks[key]?.call(services);
   }
 
   @override
   Future<void> onPeripheralDisconnected(String peripheralUuid, String? error) async {
     final key = peripheralUuid.toUpperCase();
+    DeviceHealthTelemetry.observeDisconnect(key);
     final cccdRecovery = error == 'cccd_timeout' || error == 'cccd_timeout_exhausted';
     // Native supplies stable iOS reasons; Android carries the HCI status.
     // Unknown, manual, adapter-off and pairing failures never retain identity.

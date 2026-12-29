@@ -180,6 +180,8 @@ func (status *UploadStatus) addChunk(result *UploadResult, state session.State, 
 // finishedSQL keeps one row per requested (uid, handle) and matching chunk,
 // duplicates included; as in statusSQL, each distinct handle is looked up once
 // and the owner filter and queue_tenants key apply outside the lookup.
+// Both lateral lookups are unique by primary key. LIMIT 1 keeps a large
+// waiter batch from turning either lookup into a full-table hash join.
 const finishedSQL = `WITH w AS (SELECT w.uid,w.handle FROM unnest($1::text[],$2::text[]) AS w(uid,handle)),
 		c AS MATERIALIZED (SELECT h.handle,c.uid,c.session_id,c.chunk_key,c.state,c.allowance_deadline,c.authorized_at,c.result,c.metadata FROM (SELECT DISTINCT handle FROM w) h
 			JOIN session_chunks c ON c.upload_ids @> ARRAY[h.handle])
@@ -188,7 +190,9 @@ const finishedSQL = `WITH w AS (SELECT w.uid,w.handle FROM unnest($1::text[],$2:
 		c.result IS NOT NULL,COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false)
 		FROM w JOIN c ON c.handle=w.handle AND c.uid=w.uid
-		JOIN queue_tenants t ON t.uid=w.uid LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id`
+		CROSS JOIN LATERAL (SELECT 1 FROM queue_tenants WHERE uid=w.uid LIMIT 1) t
+		LEFT JOIN LATERAL (SELECT deleted_at,revision,flushed,conversation_id,live,session_id
+			FROM sessions WHERE uid=c.uid AND session_id=c.session_id LIMIT 1) s ON true`
 
 // Upload names one admitted upload of one owner.
 type Upload struct{ UID, Handle string }

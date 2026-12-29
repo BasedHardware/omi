@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Internal battery/I/O optimization removing per-frame directory scans and throttling periodic sidecar checkpoint writes in the default-off Android background batch journal."
+}

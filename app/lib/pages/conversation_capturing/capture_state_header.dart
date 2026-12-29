@@ -62,7 +62,8 @@ class ConversationStateAppBar extends StatelessWidget implements PreferredSizeWi
       automaticallyImplyLeading: false,
       backgroundColor: OmiColors.surface0,
       centerTitle: true,
-      leading: Center(child: OmiBackButton.circled(key: backKey)),
+      // In the side rail where there is one.
+      leading: OmiSideRail.shownIn(context) ? null : Center(child: OmiBackButton.circled(key: backKey)),
       title: !showStatus
           ? Text(sourceLabel ?? '', style: OmiType.headline)
           : Semantics(

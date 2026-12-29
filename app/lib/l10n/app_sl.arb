@@ -12971,5 +12971,6 @@
     "storageDeleteAllUnconfirmedNote": "Zvok brez potrjene varnostne kopije ({duration}) je lahko trajno izgubljen.",
     "exportIncomplete": "Omi ni uspelo vključiti vseh vaših podatkov. Nobena datoteka ni bila deljena.",
     "exportSaveFailed": "Izvoza ni bilo mogoče shraniti na tej napravi. Preverite razpoložljivi prostor za shranjevanje in poskusite ponovno.",
-    "syncInvalidFile": "Omi ni uspelo naložiti datoteke v tem formatu. Za pomoč kontaktirajte podporo."
+    "syncInvalidFile": "Omi ni uspelo naložiti datoteke v tem formatu. Za pomoč kontaktirajte podporo.",
+    "transcriptReadUnavailable": "We can't load this transcript right now."
 }

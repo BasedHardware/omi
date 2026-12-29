@@ -18460,4 +18460,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi kunne ikke laste opp en fil i dette formatet. Kontakt support for hjelp.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
 }

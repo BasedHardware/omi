@@ -16,6 +16,8 @@ import 'package:uuid/uuid.dart';
 
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/widgets/footer_glass.dart';
+import 'package:omi/widgets/home_bottom_bar.dart' show kAskOmiGlyph;
+import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
 import 'package:omi/widgets/top_bar_glass.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/messages.dart' show ChatPageContext;
@@ -139,6 +141,9 @@ class ConversationDetailPage extends StatefulWidget implements OmiPanePage {
 
   @override
   Object get paneKey => conversation.id;
+
+  @override
+  bool get sideRail => true;
 
   final ServerConversation conversation;
 
@@ -725,8 +730,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
             _recordResultViewed(provider, identityEpoch);
           }),
         );
-      } else if (provider.conversation.transcriptCarried) {
-        // The lines on screen were kept across a list refresh and may be stale: re-read quietly.
+      } else if (provider.conversation.transcriptCarried || provider.conversation.transcriptSegments.isEmpty) {
+        // Re-read carried lines and media-only rows quietly through the same detail handler.
         unawaited(provider.refreshConversation());
       } else if (provider.conversation.appResults.isEmpty) {
         final conversationId = provider.conversation.id;
@@ -751,7 +756,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       if (widget.openShareToContactsOnLoad && mounted) {
         // Small delay to ensure the page is fully rendered
         await _delay(const Duration(milliseconds: 500));
-        if (mounted) {
+        if (mounted && !provider.transcriptUnavailable) {
           _showShareToContactsBottomSheet();
         }
       }
@@ -1092,6 +1097,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   };
 
   void _handleMenuSelection(BuildContext context, String value, ConversationDetailProvider provider) async {
+    if (provider.transcriptUnavailable &&
+        const {'copy_transcript', 'export_transcript', 'test_prompt', 'reprocess'}.contains(value)) {
+      return;
+    }
     if (refuseWhileLive(context, provider.conversation, value)) return; // X11
     // Track the menu action selection
     PlatformManager.instance.analytics.conversationThreeDotsMenuActionSelected(
@@ -1157,7 +1166,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         await showConversationFolderSheet(context, provider.conversation, source: 'detail_page_menu');
         break;
       case 'visibility':
-        ConversationVisibilitySheet.show(context, provider.conversation);
+        if (!provider.transcriptUnavailable || provider.conversation.visibility == ConversationVisibility.shared) {
+          ConversationVisibilitySheet.show(context, provider.conversation);
+        }
         break;
       case 'recordings':
         final recordings = CaptureGroupPresentation.recordings(provider.conversation);
@@ -1333,7 +1344,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// agrees ("Anyone with the link can view"), and goes back to private if the share sheet reports
   /// that it was dismissed without sharing.
   Future<void> _shareConversation(ConversationDetailProvider provider) async {
-    if (refuseWhileLive(context, provider.conversation, 'share')) return; // X11
+    if (provider.transcriptUnavailable || refuseWhileLive(context, provider.conversation, 'share')) return; // X11
     HapticFeedback.mediumImpact();
     final conversation = provider.conversation;
     final end = await runConversationShare(
@@ -1382,7 +1393,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// Writes the full transcript to a text file, then opens the share sheet with it. The file is
   /// written first so a failure lands here, not as an unhandled error behind the sheet.
   Future<void> _exportTranscript(ConversationDetailProvider provider) async {
-    if (_isSharing) return; // one export or share at a time, Try Again included
+    if (_isSharing || provider.transcriptUnavailable) return; // Includes Try Again after an earlier export.
     final l10n = context.l10n;
     final dates = OmiDateFormat.of(context);
     final origin = shareSheetOrigin(_shareButtonKey);
@@ -1425,7 +1436,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     // Experimental design: glyphs drawn as an outline where the usual one is a filled shape.
     final outline = ExperimentalDesign.of(context);
     final summaryGroup = <PullDownMenuEntry>[
-      if (!conversation.discarded && !live) ...[
+      if (!conversation.discarded && !live && !provider.transcriptUnavailable) ...[
         PullDownMenuItem(
           title: l10n.summaryTemplate,
           subtitle: summarySelection.isApp ? (summaryApp?.name ?? l10n.unknownApp) : null,
@@ -1463,16 +1474,17 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           iconWidget: const FaIcon(FontAwesomeIcons.folder, size: 16),
           onTap: () => _handleMenuSelection(context, 'move_to_folder', provider),
         ),
-        PullDownMenuItem(
-          title: l10n.visibility,
-          iconWidget: FaIcon(
-            provider.conversation.visibility == ConversationVisibility.private_
-                ? (outline ? FontAwesomeIcons.eyeSlash : FontAwesomeIcons.lock)
-                : (outline ? FontAwesomeIcons.eye : FontAwesomeIcons.globe),
-            size: 16,
+        if (!provider.transcriptUnavailable || conversation.visibility == ConversationVisibility.shared)
+          PullDownMenuItem(
+            title: l10n.visibility,
+            iconWidget: FaIcon(
+              provider.conversation.visibility == ConversationVisibility.private_
+                  ? (outline ? FontAwesomeIcons.eyeSlash : FontAwesomeIcons.lock)
+                  : (outline ? FontAwesomeIcons.eye : FontAwesomeIcons.globe),
+              size: 16,
+            ),
+            onTap: () => _handleMenuSelection(context, 'visibility', provider),
           ),
-          onTap: () => _handleMenuSelection(context, 'visibility', provider),
-        ),
       ],
       if (provider.conversation.calendarEvent == null && !live)
         PullDownMenuItem(
@@ -1514,11 +1526,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         },
       ),
       const PullDownMenuDivider.large(),
-      PullDownMenuItem(
-        title: l10n.copyTranscript,
-        iconWidget: const FaIcon(FontAwesomeIcons.copy, size: 16),
-        onTap: () => _handleMenuSelection(context, 'copy_transcript', provider),
-      ),
+      if (!provider.transcriptUnavailable)
+        PullDownMenuItem(
+          title: l10n.copyTranscript,
+          iconWidget: const FaIcon(FontAwesomeIcons.copy, size: 16),
+          onTap: () => _handleMenuSelection(context, 'copy_transcript', provider),
+        ),
       if (provider.conversation.transcriptSegments.isNotEmpty)
         PullDownMenuItem(
           title: l10n.exportTranscript,
@@ -1545,11 +1558,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           iconWidget: const FaIcon(FontAwesomeIcons.clipboard, size: 16),
           onTap: () => _handleMenuSelection(context, 'copy_conversation_id', provider),
         ),
-        PullDownMenuItem(
-          title: l10n.testPrompt,
-          iconWidget: const FaIcon(FontAwesomeIcons.commentDots, size: 16),
-          onTap: () => _handleMenuSelection(context, 'test_prompt', provider),
-        ),
+        if (!provider.transcriptUnavailable)
+          PullDownMenuItem(
+            title: l10n.testPrompt,
+            iconWidget: const FaIcon(FontAwesomeIcons.commentDots, size: 16),
+            onTap: () => _handleMenuSelection(context, 'test_prompt', provider),
+          ),
       ],
     ];
     final deleteGroup = <PullDownMenuEntry>[
@@ -1571,7 +1585,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// Ask about this conversation (#4515), from the bottom bar's Ask button or Ask Omi bar. Chat is a
   /// pushed page (D1).
   void _openAskOmi(ConversationDetailProvider provider) {
-    if (OmiPanes.askOmiBeside(context)) return;
+    if (provider.transcriptUnavailable || OmiPanes.askOmiBeside(context)) return;
     trackConversationAction(ConversationActionAction.askOmi, ConversationActionSurface.detailBody);
     final convo = provider.conversation;
     trackConversationAskOpened(
@@ -1794,7 +1808,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// Header actions: Star and Share as 44pt icon buttons, then one overflow holding the summary
   /// template, Rename, Move to Folder, Recordings and the rest, Delete last. Ask Omi is the bottom bar.
   /// While the conversation is still going, Share is hidden until it ends.
-  Widget _buildHeaderActions(BuildContext context, ConversationDetailProvider provider) {
+  List<Widget> _headerButtons(BuildContext context, ConversationDetailProvider provider, {bool rail = false}) {
     final l10n = context.l10n;
     final starred = provider.conversation.starred;
     final live = _isLiveV3(provider.conversation);
@@ -1802,11 +1816,13 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     final glass = ExperimentalDesign.of(context);
     final ink = glass ? OmiColors.textSecondary : null;
     // On the shared capsule the buttons paint no circle of their own.
-    final fill = glass ? Colors.transparent : null;
-    final buttons = <Widget>[
+    final fill = glass && !rail ? Colors.transparent : null;
+    final diameter = rail ? kOmiMinTapTarget : kOmiIconCircleDiameter;
+    return <Widget>[
       OmiIconButton.filled(
         key: const Key('conversation_star'),
         fillColor: fill,
+        diameter: diameter,
         icon: _isTogglingStarred
             ? const OmiSpinner(size: OmiSpinnerSize.small)
             : FaIcon(starred ? FontAwesomeIcons.solidStar : FontAwesomeIcons.star, size: 16),
@@ -1823,12 +1839,13 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
               },
       ),
       // Also the share sheet's anchor (iPad needs one).
-      if (!live)
+      if (!live && !provider.transcriptUnavailable)
         KeyedSubtree(
           key: _shareButtonKey,
           child: OmiIconButton.filled(
             key: const Key('conversation_share'),
             fillColor: fill,
+            diameter: diameter,
             icon: _isSharing
                 ? const OmiSpinner(size: OmiSpinnerSize.small)
                 : const FaIcon(FontAwesomeIcons.arrowUpFromBracket, size: 16),
@@ -1849,6 +1866,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           builder: (buttonContext) => OmiIconButton.filled(
             key: const Key('conversation_more'),
             fillColor: fill,
+            diameter: diameter,
             icon: const FaIcon(FontAwesomeIcons.ellipsisVertical, size: 16),
             label: l10n.moreOptions,
             color: ink,
@@ -1872,6 +1890,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           buttonBuilder: (context, showMenu) => OmiIconButton.filled(
             key: const Key('conversation_more'),
             fillColor: fill,
+            diameter: diameter,
             icon: const FaIcon(FontAwesomeIcons.ellipsisVertical, size: 16),
             label: l10n.moreOptions,
             color: ink,
@@ -1885,6 +1904,11 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           ),
         ),
     ];
+  }
+
+  Widget _buildHeaderActions(BuildContext context, ConversationDetailProvider provider) {
+    final glass = ExperimentalDesign.of(context);
+    final buttons = _headerButtons(context, provider);
     // Experimental design: one capsule in the footer's style holds the three.
     return Padding(
       // The capsule ends on the page's 16pt margin.
@@ -1927,13 +1951,63 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   // One group for the page's frosted controls, top bar and footer: one read of the page for all.
   @override
   Widget build(BuildContext context) {
-    final page = _page(context);
+    final page = _sideRail(context, _page(context));
     return FooterGlassGroup(
       child: _pages > 1 ? SnapshotWidget(controller: _leaving, mode: SnapshotMode.permissive, child: page) : page,
     );
   }
 
+  /// The gap above the title where the top bar was, on a page whose controls are in the side rail.
+  static const double _railTopGap = 16;
+  static const _railGap = PreferredSize(preferredSize: Size.fromHeight(_railTopGap), child: SizedBox.expand());
+
+  /// Whether there is something to play or ask about, so the page offers Ask Omi: always on a
+  /// conversation still in progress, whose bar carries End before its transcript arrives.
+  static bool _hasBar(BuildContext context, ServerConversation conversation) =>
+      conversation.transcriptSegments.isNotEmpty ||
+      conversation.photos.isNotEmpty ||
+      conversation.externalIntegration != null ||
+      (context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false) &&
+          conversation.v3?.tileState == ConversationTileState.live);
+
+  /// iPhone Duo's side strip: Back, then the top bar's actions, and Ask Omi at the foot.
+  Widget _sideRail(BuildContext context, Widget page) {
+    final conversation = _providerInitialized ? _detailProvider.conversationOrNull : null;
+    if (!OmiSideRail.shownIn(context) || conversation == null) {
+      return OmiSideRail(leave: const OmiBackButton.circled(diameter: kOmiMinTapTarget), child: page);
+    }
+    return OmiSideRail(
+      leave: const OmiBackButton.circled(diameter: kOmiMinTapTarget),
+      actions: [
+        for (final button in _headerButtons(context, _detailProvider, rail: true))
+          AnimatedOpacity(
+            opacity: _arrivalDim ? 0.38 : 1,
+            duration: GlassStyle.dimFade,
+            child: IgnorePointer(ignoring: _arrivalDim, child: button),
+          ),
+      ],
+      foot: [
+        if (_isLiveV3(conversation) && ExperimentalDesign.of(context) && !_endKeepsPage)
+          LiveConversationPauseButton(conversation: conversation, trailingGap: 0),
+        if (_hasBar(context, conversation) && !_detailProvider.transcriptUnavailable && !OmiPanes.askOmiBeside(context))
+          OmiRailPrimaryButton(
+            key: const Key('conversation_rail_ask_omi'),
+            icon: const FaIcon(kAskOmiGlyph, size: 21),
+            label: context.l10n.askOmi,
+            onPressed: _arrivalDim
+                ? null
+                : () {
+                    HapticFeedback.mediumImpact();
+                    _openAskOmi(_detailProvider);
+                  },
+          ),
+      ],
+      child: page,
+    );
+  }
+
   Widget _page(BuildContext context) {
+    final rail = OmiSideRail.shownIn(context);
     // Empty shell on first build (before initState's setCachedConversation
     // post-frame); after init, an unresolved conversation pops the route.
     final detailProvider = context.watch<ConversationDetailProvider>();
@@ -1987,13 +2061,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       return const Scaffold();
     }
 
-    // The bottom bar (and its backdrop) shows once there is something to play or ask about, and always
-    // on a conversation still in progress, whose bar carries End before its transcript arrives.
-    final hasBar = conversation.transcriptSegments.isNotEmpty ||
-        conversation.photos.isNotEmpty ||
-        conversation.externalIntegration != null ||
-        (context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false) &&
-            conversation.v3?.tileState == ConversationTileState.live);
+    final hasBar = _hasBar(context, conversation);
+    // With Ask Omi in the side rail, the bar on Summary holds nothing, so nothing fades in behind it.
+    final barEmpty = rail && selectedTab == ConversationTab.summary && !_isLiveV3(conversation);
 
     return _ownPage = MessageListener<ConversationDetailProvider>(
       showError: (error) {
@@ -2062,29 +2132,31 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         // Experimental design: the top bar has no background of its own; the page scrolls behind
         // its buttons.
         extendBodyBehindAppBar: ExperimentalDesign.of(context),
-        appBar: AppBar(
-          automaticallyImplyLeading: false,
-          forceMaterialTransparency: ExperimentalDesign.of(context),
-          // Experimental design: Back's circle starts on the page's 16pt margin, as the content and
-          // the footer do (centred, it sat 8pt in).
-          leading: ExperimentalDesign.of(context)
-              ? Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: TopBarGlass(
-                    children: [
-                      OmiBackButton.circled(color: OmiColors.textSecondary, fillColor: Colors.transparent),
-                    ],
-                  ),
-                )
-              : const Center(child: OmiBackButton.circled()),
-          // The surfaces' shadows fall below the bar.
-          clipBehavior: ExperimentalDesign.of(context) ? Clip.none : null,
-          // No title: the tab bar below already names the active view, so a
-          // header label only crowds the row with the back button and actions.
-          // _getTabTitle still backs the `active_tab` search analytics property.
-          titleSpacing: 0,
-          actions: [_buildHeaderActions(context, detailProvider)],
-        ),
+        appBar: rail
+            ? _railGap
+            : AppBar(
+                automaticallyImplyLeading: false,
+                forceMaterialTransparency: ExperimentalDesign.of(context),
+                // Experimental design: Back's circle starts on the page's 16pt margin, as the content and
+                // the footer do (centred, it sat 8pt in).
+                leading: ExperimentalDesign.of(context)
+                    ? Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: TopBarGlass(
+                          children: [
+                            OmiBackButton.circled(color: OmiColors.textSecondary, fillColor: Colors.transparent),
+                          ],
+                        ),
+                      )
+                    : const Center(child: OmiBackButton.circled()),
+                // The surfaces' shadows fall below the bar.
+                clipBehavior: ExperimentalDesign.of(context) ? Clip.none : null,
+                // No title: the tab bar below already names the active view, so a
+                // header label only crowds the row with the back button and actions.
+                // _getTabTitle still backs the `active_tab` search analytics property.
+                titleSpacing: 0,
+                actions: [_buildHeaderActions(context, detailProvider)],
+              ),
         // Toasts float above the pinned Ask Omi bar instead of covering it.
         body: OmiFeedbackClearance(
           bottom: hasBar ? detailToastClearance(MediaQuery.viewPaddingOf(context).bottom) : 0,
@@ -2242,7 +2314,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
 
               // Floating bottom bar — hidden while keyboard is up (e.g. inline summary edit). The page
               // colour fades in behind it so text never runs under the bar.
-              if (MediaQuery.of(context).viewInsets.bottom == 0 && hasBar)
+              if (MediaQuery.of(context).viewInsets.bottom == 0 && hasBar && !barEmpty)
                 _DetailBarBackdrop(
                     barBottom: detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom),
                     soft: ExperimentalDesign.of(context),
@@ -2265,8 +2337,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                       if (mounted && !_reviewInterrupted) setState(() => _reviewInterrupted = true);
                     },
                     mode: ConversationBottomBarMode.detail,
-                    onAskOmi: () => _openAskOmi(detailProvider),
-                    askOmiBeside: OmiPanes.askOmiBeside(context),
+                    onAskOmi: detailProvider.transcriptUnavailable ? null : () => _openAskOmi(detailProvider),
+                    askOmiBeside: detailProvider.transcriptUnavailable || rail || OmiPanes.askOmiBeside(context),
+                    pauseBeside: rail,
                     askDimmed: _arrivalDim,
                     selectedTab: selectedTab,
                     conversation: conversation,
@@ -2325,7 +2398,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                   // the body Stack's diff was reusing this Positioned's
                   // element into the bar's slot and remounting the TextField.
                   key: const ValueKey('detail_search_overlay'),
-                  top: ExperimentalDesign.of(context) ? MediaQuery.viewPaddingOf(context).top + kToolbarHeight : 0,
+                  top: ExperimentalDesign.of(context)
+                      ? MediaQuery.viewPaddingOf(context).top + (rail ? _railTopGap : kToolbarHeight)
+                      : 0,
                   left: 0,
                   right: 0,
                   child: DetailSearchBar(

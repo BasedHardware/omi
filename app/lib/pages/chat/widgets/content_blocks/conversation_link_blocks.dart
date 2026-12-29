@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/conversation_open.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/conversation_detail/transcript_unavailable.dart';
 import 'package:omi/backend/schema/chat_content_block.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/chat/widgets/ai_message.dart' show resolveChatCitationConversation;
@@ -27,6 +29,7 @@ Future<ChatBlockLookup> openChatBlockConversation(
 }) async {
   final conversations = Provider.of<ConversationProvider>(context, listen: false);
   var lookup = ChatBlockLookup.failed;
+  final owner = SharedPreferencesUtil().uid;
   Future<ServerConversation?> read(String id) async {
     switch (await openConversation(id)) {
       case ConversationOpenFound(:final conversation):
@@ -37,6 +40,18 @@ Future<ChatBlockLookup> openChatBlockConversation(
         lookup = ChatBlockLookup.locked;
       case ConversationOpenOlderThanPlan():
         lookup = ChatBlockLookup.olderThanPlan;
+      case ConversationOpenTranscriptUnavailable(:final preview):
+        if (context.mounted && owner == SharedPreferencesUtil().uid) {
+          lookup = ChatBlockLookup.found;
+          await routeToPage(
+              context,
+              TranscriptUnavailablePage(
+                preview: preview,
+                id: id,
+                read: openConversation,
+                canOpen: () => owner == SharedPreferencesUtil().uid,
+              ));
+        }
       case ConversationOpenUnreachable():
         break;
     }

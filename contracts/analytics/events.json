@@ -6432,6 +6432,40 @@
       "correlation": null
     },
     {
+      "id": "mobileCv1ChargingHealthDaily",
+      "wire_name": "Mobile CV1 Charging Health Daily",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "chargingSocDropCount": {
+          "type": "int",
+          "wire_name": "charging_soc_drop_count"
+        },
+        "rapidSocDropCount": {
+          "type": "int",
+          "wire_name": "rapid_soc_drop_count"
+        },
+        "stuckLowWhileChargingCount": {
+          "type": "int",
+          "wire_name": "stuck_low_while_charging_count"
+        },
+        "disconnectSoonAfterUndockCount": {
+          "type": "int",
+          "wire_name": "disconnect_soon_after_undock_count"
+        },
+        "legacyWifiCharPresent": {
+          "type": "bool",
+          "wire_name": "legacy_wifi_char_present"
+        }
+      },
+      "consumers": [
+        "cv1-charging-health"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walStopDrain",
       "wire_name": "WAL Stop Drain",
       "status": "active",
