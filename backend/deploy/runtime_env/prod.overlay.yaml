@@ -62,6 +62,7 @@ overlay:
       values_file: backend/charts/parakeet/prod_omi_parakeet_lid_values.yaml
     backend-listen:
       env:
+        LISTEN_DRAIN_JITTER_SECONDS: {value: '80', category: reliability}
         CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
         LIVE_AUDIO_HOLD_ENABLED:
           config_map: {name: prod-omi-backend-config, key: LIVE_AUDIO_HOLD_ENABLED}
@@ -886,7 +887,7 @@ overlay:
           OMI_INDEXED_LIST_READS_ENABLED: {value: 'true', category: rollout}
           # SCA-7207 step 2b (same authority): stable owner percent 5 -> 25 -> 100, 60-min readback each step.
           # Rollback: delete this line (unset restores digest-only admission).
-          OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT: {value: '25', category: rollout}
+          OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT: {value: '100', category: rollout}
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}

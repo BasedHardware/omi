@@ -44,6 +44,7 @@ from utils.sync.repeat_work_metrics import (
 
 import database._client as db_client_module
 from database import redis_db
+from database import recording_writes
 from database.conversation_markers import deleted_ids
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
@@ -3353,6 +3354,13 @@ def _process_conversation_steps(
     try:
         if not is_initial_creation and _deleted(uid, conversation):
             raise ConversationEffectSourceChanged('conversation deleted')
+        if recording_writes.admission.get() is not None:
+            fields = ['recording', 'deleted']
+            current = conversations_db.get_conversation_raw_snapshot(uid, conversation.id, field_paths=fields)
+            if current is None or current.get('deleted'):
+                raise recording_writes.SourceChanged
+            if recording_writes.recording_refused(current, 'before_model'):
+                raise recording_writes.SourceChanged
         structured, discarded = _get_structured(uid, language_code, conversation, **structure_inputs)
     except ConversationEffectSourceChanged:
         # Same outcome as a delete that lands before the save: nothing is stored and no effect runs. No row

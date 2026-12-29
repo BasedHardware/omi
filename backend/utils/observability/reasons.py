@@ -81,6 +81,12 @@ class MemoryGateReason(StrEnum):
     UNKNOWN = 'unknown'
 
 
+class SmartMergeSkipReason(StrEnum):
+    UNKNOWN = 'unknown'
+    OFFER = 'removed_parts_offer'
+    WRITE = 'removed_parts_write'
+
+
 class CalendarLinkReason(StrEnum):
     """Why an overlapping calendar event was not linked to a conversation automatically."""
 
