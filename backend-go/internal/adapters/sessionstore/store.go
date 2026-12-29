@@ -33,7 +33,6 @@ type CopyLookup interface {
 
 // Store persists session and chunk state in Postgres.
 type Store struct {
-	HeldCopies       HeldCopier
 	RecordingFailure func() // non-nil enables shadow publication
 	ObserveDeletion  func(stage, outcome string)
 	ReadDeletion     func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error)

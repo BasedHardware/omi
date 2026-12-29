@@ -134,15 +134,15 @@ func TestInstallSchema(t *testing.T) {
 	if err = sessions.Ready(ctx); err != nil {
 		t.Fatal(err)
 	}
-	cfg := config{recordingShadow: true, allowanceColdline: true}
-	configureRecording(ctx, cfg, sessions, nil, slog.New(slog.DiscardHandler))
+	cfg := config{recordingShadow: true}
+	configureRecording(ctx, cfg, sessions, slog.New(slog.DiscardHandler))
 	if sessions.RecordingFailure != nil {
 		t.Fatal("enabled recording before installing 028")
 	}
 	if err = sessions.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	configureRecording(ctx, cfg, sessions, nil, slog.New(slog.DiscardHandler))
+	configureRecording(ctx, cfg, sessions, slog.New(slog.DiscardHandler))
 	if sessions.RecordingFailure == nil {
 		t.Fatal("recording still disabled after installing 028")
 	}

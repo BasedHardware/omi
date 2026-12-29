@@ -120,6 +120,8 @@ envFrom:
 runtimeConfigMapName: prod-omi-backend-config
 
 env:
+  - name: GO_RECORDING_SHADOW
+    value: "false"
   - name: CONVERSATIONS_V3_WAKE_COALESCE
     value: "passes"
   - name: CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT

@@ -114,6 +114,8 @@ privateSecretEnv:
     - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
 
 env:
+  - name: GO_RECORDING_SHADOW
+    value: "false"
   - name: CONVERSATIONS_V3_WAKE_COALESCE
     value: "passes"
   - name: CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT

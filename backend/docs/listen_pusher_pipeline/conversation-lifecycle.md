@@ -1229,7 +1229,7 @@ When a deletion hides a reopened upload, and when it does not: [deletion rule an
 
 ## Recording shadow
 
-`GO_RECORDING_SHADOW` defaults on. Install session migration 028 manually
+`GO_RECORDING_SHADOW` defaults on in code. Deployments pin it to `false`. Install session migration 028 manually
 and enable the seven-day `recording_facts.expires_at` TTL first. Release uses
 `scripts/batch_pipeline_ttl.py` with `--policy deploy/batch-pipeline/recording-facts-retention.json`.
 The index manifest only exempts the expiry field from indexing. Producers create immutable
@@ -1242,8 +1242,6 @@ exceeds the spare Firestore writes, only the open capture emits a fact. Closed w
 still get their ordinary notes and batch observations. The shadow never splits a commit.
 Stop producers first on rollback, then the drain.
 
-`GO_ALLOWANCE_COLDLINE_COPY_ENABLED` also defaults on. Set either switch to `false`, `off`, `no` or `0`
-to disable it. Before session migration 028 the worker skips both loops until restart. It checks
-cloud storage, retention, deletion and chunk ownership before copying a staged generation to
-`session-held/owners/{owner_hash}/{chunk_key}/audio` in the same namespace. Keep that prefix
-outside staging TTL. Disabling copies keeps reads and gated purges of existing copies available.
+Start the workerd reader before enabling producers. Reads, DSAR exports and gated erasure
+cover `session-held/owners/{owner_hash}/{chunk_key}/audio` even with the shadow off.
+This release creates no held copies. Keep it as the rollback image before enabling a future writer.

@@ -2,8 +2,12 @@
 
 SCA-11601 adds a [recording shadow](../conversation-lifecycle.md#recording-shadow)
 to compare durable checkpoints with Home. Chunk settlement retains its existing SQL.
-Both switches default on. Approve storage cost before deployment or set
-`GO_ALLOWANCE_COLDLINE_COPY_ENABLED=false` to prevent copies. The existing purge gate covers both prefixes even after rollback.
 
-The Go recording rules test every state pair. Worker tests race two outbox drains,
-and the storage and privacy adapter tests cover generation matching and sibling isolation.
+PR #31497 pins `GO_RECORDING_SHADOW=false` in deployment configuration until manual
+migration 028, the seven-day Firestore TTL and the workerd reader are live. The code
+defaults on when the setting is absent.
+
+This image creates no `session-held/` copies. It adds reads, DSAR export and gated
+erasure for that prefix first. Purge works with the shadow off and before migration
+028. A future writer must wait until this image is the rollback fallback. Earlier
+images may leave held objects behind.
