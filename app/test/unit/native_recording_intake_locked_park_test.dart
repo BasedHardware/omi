@@ -75,7 +75,7 @@ void main() {
     expect(row.status, WalStatus.uploaded);
     expect(row.jobId, 'bp_abc');
     expect(row.uploadedAt, 1720000005);
-    expect(row.recordingSessionId, 'session');
+    expect(row.recordingSessionId, isNull);
     expect(row.holdForUser, isFalse);
     expect(await file.readAsBytes(), bytes);
   });
@@ -88,11 +88,22 @@ void main() {
       await NativeRecordingIntake(ledger).scan();
       final row = (await ledger.getAllWals()).single;
       expect(row.status, WalStatus.miss);
+      expect(row.recordingSessionId, isNull);
       expect(row.jobId, isNull);
       expect(row.holdForUser, isFalse);
       expect(await file.readAsBytes(), bytes);
     });
   }
+
+  test('a live finish cannot reclaim a parked cut by timestamp', () async {
+    final ledger = await custodyLedger();
+    await NativeRecordingIntake(ledger).scan();
+    ledger.prepareConversationStamp('session');
+    await ledger.stampConversationId(1720000000, 'old-conversation');
+    final row = (await ledger.getAllWals()).single;
+    expect(row.conversationId, isNull);
+    expect(row.recordingSessionId, isNull);
+  });
 
   test('a different login or missing owner stamp cannot claim the file', () async {
     final owner = File('${file.path}.park.json');
@@ -122,10 +133,11 @@ void main() {
     // A file that lands while the first walk runs is picked up by the trailing walk.
     final late = File('${dir.path}/audio_omibatchpark43_opus_fs320_16000_1_fs320_1720000100.bin');
     await late.writeAsBytes(bytes);
-    await File('${late.path}.park.json').writeAsString(jsonEncode({'uid': 'owner', 'recordingSessionId': 'session'}));
+    await File('${late.path}.park.json').writeAsString(jsonEncode({'uid': 'owner'}));
     burst.add(intake.scan());
     await Future.wait(burst);
     expect(intake.walksForTesting, lessThanOrEqualTo(2));
+    expect((await ledger.getAllWals()).map((w) => w.recordingSessionId), everyElement(isNull));
     expect((await ledger.getAllWals()).map((w) => w.filePath?.split('/').last).toSet(),
         {file.path.split('/').last, late.path.split('/').last});
     await intake.scan();
@@ -258,7 +270,7 @@ void main() {
         await scan();
         final row = (await ledger.getAllWals()).single;
         expect(row.batchLiveSession, isNull);
-        expect(row.recordingSessionId, 'session');
+        expect(row.recordingSessionId, isNull);
         expect(pendant.advances, isEmpty);
         expect(custody.advanceTarget(device, 1), isNull);
       });

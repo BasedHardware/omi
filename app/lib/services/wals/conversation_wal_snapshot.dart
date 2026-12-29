@@ -99,6 +99,8 @@ extension _ConversationWalSnapshots on LocalWalSyncImpl {
       snapshot._ownerUid == _currentWalOwnerUid();
 
   bool _canStampConversationWal(Wal wal) =>
+      // A parked cut is independent even when the live recording spans its wall-clock time.
+      !wal.device.startsWith('omibatchpark') &&
       !wal.isRingMarker &&
       !wal.playbackCopy &&
       wal.conversationId == null &&

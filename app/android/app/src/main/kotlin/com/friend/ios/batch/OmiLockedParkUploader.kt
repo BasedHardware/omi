@@ -42,6 +42,9 @@ class OmiLockedParkUploader(context: Context, params: WorkerParameters) : Worker
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setInputData(workDataOf("name" to name)).build()
 
+        internal fun endpoint(config: JSONObject) = config.getString("apiBaseUrl").toHttpUrl().newBuilder()
+            .addPathSegments("v2/sync-local-files").query(null).build()
+
         internal fun enqueue(context: Context, file: File, config: JSONObject) {
             pending[file.name] = Pending(file, config)
             try {
@@ -90,9 +93,7 @@ class OmiLockedParkUploader(context: Context, params: WorkerParameters) : Worker
                 NativeAuthTokenRenewer(prefs).renew(owner) { token = it.orEmpty(); ready.countDown() }
                 if (!ready.await(15, TimeUnit.SECONDS) || token.isEmpty()) return Result.success()
             }
-            val url = config.getString("apiBaseUrl").toHttpUrl().newBuilder()
-                .addPathSegments("v2/sync-local-files")
-                .addQueryParameter("recording_session_id", config.getString("recordingSessionId")).build()
+            val url = endpoint(config)
             if (!url.isHttps) return Result.success()
             val bytes = item.file.readBytes()
             val multipart = MultipartBody.Builder().setType(MultipartBody.FORM)

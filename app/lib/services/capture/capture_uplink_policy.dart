@@ -424,7 +424,7 @@ extension _CaptureUplinkPolicy on CaptureController {
         if (ringEpoch != null) 'ringEpoch': ringEpoch,
         'dir': dir.path,
         'uid': uid,
-        'recordingSessionId': recording,
+        // The live socket has stopped. Park cuts use ordinary batch admission, even after reconnect.
         'deviceIdHash': _preferences.deviceIdHash,
         'phoneFirst': PhoneFirst.capable,
         if (Platform.isIOS && idTokenMatchesOwner(_preferences.authToken, uid)) 'token': _preferences.authToken,

@@ -136,7 +136,6 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
 
     func enterLockedPark(_ args: [String: Any]) -> Bool {
         guard park == nil, let uid = args["uid"] as? String, !uid.isEmpty,
-              let recording = args["recordingSessionId"] as? String, !recording.isEmpty,
               let dir = args["dir"] as? String, !dir.isEmpty,
               let config = parseConfig(args, dir: dir), config.deviceType == "omi",
               ["opus", "opus_fs320"].contains(config.codec), config.sampleRate == 16000 else { return false }
@@ -211,7 +210,6 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
         guard let upload, let park else { return }
         var stamp: [String: Any] = ["deviceId": upload["deviceId"] as? String ?? park.deviceId]
         stamp["uid"] = upload["uid"] as? String
-        stamp["recordingSessionId"] = upload["recordingSessionId"] as? String
         stamp["ringId"] = parkRingId
         stamp["ringEpoch"] = parkRingEpoch
         if let first = parkCut.first, let last = parkCut.last {

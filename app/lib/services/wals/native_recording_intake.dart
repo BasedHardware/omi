@@ -387,7 +387,6 @@ class NativeRecordingIntake {
         jobs.remove(name);
         continue;
       }
-      String? recording;
       Map? stamp;
       ({String job, int at})? receipt;
       final String? owner;
@@ -397,8 +396,7 @@ class NativeRecordingIntake {
           if (await meta.length() > _maxStampBytes) continue;
           stamp = jsonDecode(await meta.readAsString()) as Map;
           if (stamp['uid'] != uid) continue;
-          recording = stamp['recordingSessionId'] as String;
-          if (recording.isEmpty) continue;
+          // Old stamps copied the session at park entry onto every cut. It cannot identify this file.
         } catch (_) {
           continue; // Never assign an unstamped native cut to the current login.
         }
@@ -479,7 +477,6 @@ class NativeRecordingIntake {
           storage: WalStorage.disk,
           status: job == null ? WalStatus.miss : WalStatus.uploaded,
           uploadedAt: receipt?.at ?? (job == null ? 0 : DateTime.now().millisecondsSinceEpoch ~/ 1000),
-          recordingSessionId: recording,
           filePath: name,
           device: info.marker,
           ownerUid: owner,

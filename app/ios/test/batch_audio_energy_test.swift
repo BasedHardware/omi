@@ -31,6 +31,7 @@ final class StubServer: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
     override func startLoading() {
+        precondition(request.url?.path == "/v2/sync-local-files" && request.url?.query == nil)
         Self.lock.lock()
         Self.seen.append((request.value(forHTTPHeaderField: "Authorization") ?? "", Date()))
         let reply = Self.replies.count > 1 ? Self.replies.removeFirst() : Self.replies[0]
@@ -89,7 +90,7 @@ struct BatchAudioEnergyTests {
         defaults.set("owner", forKey: "flutter.uid")
         let config: [String: Any] = ["deviceId": "device", "serviceUuid": "svc", "characteristicUuid": "audio",
                                      "codec": "opus_fs320", "sampleRate": 16000, "deviceType": "omi",
-                                     "dir": dir.path, "uid": "owner", "recordingSessionId": "session"]
+                                     "dir": dir.path, "uid": "owner"]
         func packet(_ writer: OmiBatchAudioWriter, _ value: UInt8 = 5) -> Bool {
             writer.handle(peripheralUuid: "DEVICE", serviceUuid: "svc", characteristicUuid: "audio",
                           value: Data([0, 0, 0, value]))
@@ -213,7 +214,7 @@ struct BatchAudioEnergyTests {
         check(files.count == 2)
 
         let first = try stamp(files[0])
-        check(first["uid"] as? String == "owner" && first["recordingSessionId"] as? String == "session")
+        check(first["uid"] as? String == "owner" && first["recordingSessionId"] == nil)
         check(first["deviceId"] as? String == "Device")
         check(first["ringId"] as? Int64 == ring && first["ringEpoch"] as? Int == 3)
         check(first["firstPacketNumber"] as? Int == 65534 && first["lastPacketNumber"] as? Int == 1)
@@ -222,6 +223,7 @@ struct BatchAudioEnergyTests {
 
         // After a reconnect the packets no longer belong to the Dart connection that parked.
         let second = try stamp(files[1])
+        check(second["recordingSessionId"] == nil)
         check(second["ringId"] as? Int64 == ring && second["ringEpoch"] == nil && second["packetCount"] as? Int == 1)
         let marks = second["liveMarks"] as! [[String: Int]]
         check(marks.count <= 64 && marks.first?["seq"] == 100 && marks.last?["seq"] == 699)

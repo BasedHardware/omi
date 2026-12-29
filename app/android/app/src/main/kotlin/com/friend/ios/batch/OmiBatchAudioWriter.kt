@@ -63,7 +63,7 @@ class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(c
         val config = parseBatchAudioConfig(args.toString(), dir) ?: return false
         if (park != null || dir.isEmpty() || config.deviceType != "omi" ||
             config.codec !in listOf("opus", "opus_fs320") || config.sampleRate != 16000 ||
-            args.optString("recordingSessionId").isEmpty() || args.optString("uid").isEmpty()) return false
+            args.optString("uid").isEmpty()) return false
         val stt = stringPref("customSttConfig")
         if (stt.isNotEmpty() && runCatching { JSONObject(stt).getString("provider") }.getOrNull() != "omi") return false
         args.put("sttSnapshot", stt)
@@ -204,7 +204,6 @@ class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(c
             val name = "audio_${marker}_${config.codec}_${config.sampleRate}_1_fs${frameSize}_${startSec}.bin$PART_SUFFIX"
             upload?.let { args ->
                 val owner = JSONObject().put("uid", args.getString("uid"))
-                    .put("recordingSessionId", args.getString("recordingSessionId"))
                 val meta = File(config.dir, name.removeSuffix(PART_SUFFIX) + ".park.json")
                 meta.parentFile?.mkdirs()
                 meta.outputStream().use { it.write(owner.toString().toByteArray()); it.fd.sync() }

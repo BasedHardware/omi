@@ -273,6 +273,7 @@ void main() {
     await until(() => world.controller.lockedUplinkParkForTesting.nativeActive);
     expect(world.controller.lockedUplinkParkForTesting.nativeActive, isTrue);
     expect(nativeArgs, hasLength(1), reason: 'accepted on the first attempt');
+    expect(nativeArgs.single.containsKey('recordingSessionId'), isFalse);
     expect(nativeArgs.single['ringId'], 42);
     expect(nativeArgs.single['ringEpoch'], 1);
     expect(PendantRingCustody.shared.nativeOwnsLive(pendant.id), isTrue);

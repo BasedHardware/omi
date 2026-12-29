@@ -22,7 +22,7 @@ class OmiLockedParkTest {
     private fun config(dir: File): JSONObject {
         prefs.edit().clear().putString("flutter.uid", "owner").commit()
         return JSONObject("""{"deviceId":"device","deviceType":"omi","serviceUuid":"svc","characteristicUuid":"audio",
-            "uid":"owner","recordingSessionId":"session","codec":"opus_fs320","sampleRate":16000}""").put("dir", dir.path)
+            "uid":"owner","codec":"opus_fs320","sampleRate":16000}""").put("dir", dir.path)
     }
 
     private fun packet(writer: OmiBatchAudioWriter, byte: Byte = 5) =
@@ -55,6 +55,23 @@ class OmiLockedParkTest {
         writer.stop("ble_disconnected")
         assertTrue(folder.root.listFiles()!!.any { it.name.endsWith(".bin") })
         assertEquals(1, writer.exitLockedPark().size)
+    }
+
+    @Test fun disconnectedCutsNeverReuseTheLiveSession() {
+        val writer = OmiBatchAudioWriter(context)
+        val args = config(folder.root).put("recordingSessionId", "old").put("apiBaseUrl", "https://example.test/")
+        assertTrue(writer.enterLockedPark(args))
+        assertTrue(packet(writer))
+        writer.stop("ble_disconnected")
+        assertTrue(packet(writer))
+        val cuts = writer.exitLockedPark()
+        assertEquals(2, cuts.size)
+        for (cut in cuts) {
+            val stamp = JSONObject(File(cut.path + ".park.json").readText())
+            assertEquals("owner", stamp.getString("uid"))
+            assertFalse(stamp.has("recordingSessionId"))
+        }
+        assertEquals("https://example.test/v2/sync-local-files", OmiLockedParkUploader.endpoint(args).toString())
     }
 
     @Test fun manualCaptureWins() {
