@@ -2182,8 +2182,9 @@ async def test_finalizer_never_logs_a_provider_exception_body(monkeypatch, caplo
         ('desktop', {'conversation_role': 'meeting'}, True, None),
     ],
 )
+@pytest.mark.parametrize('quiet', [False, True])
 async def test_completed_conversation_replays_only_the_durable_fanout_boundary(
-    monkeypatch, source, external_data, discarded, expected_intent_kwargs
+    monkeypatch, quiet, source, external_data, discarded, expected_intent_kwargs
 ):
     async def inline_run_blocking(_executor, func, *args, **kwargs):
         return func(*args, **kwargs)
@@ -2209,6 +2210,7 @@ async def test_completed_conversation_replays_only_the_durable_fanout_boundary(
             'id': 'conversation-1',
             'status': ConversationStatus.completed.value,
             'discarded': False,
+            'v3_quiet_repair': quiet,
         },
     )
     monkeypatch.setattr(persisted_finalizer, 'deserialize_conversation', lambda value: conversation)
@@ -2234,14 +2236,17 @@ async def test_completed_conversation_replays_only_the_durable_fanout_boundary(
         lease_epoch=3,
     )
 
-    integrations.assert_awaited_once_with(
-        'uid-1',
-        conversation,
-        idempotency_key='conversation:conversation-1:finalization',
-        require_delivery=True,
-        last_delivery_attempt=False,
-    )
-    if discarded:
+    if quiet:
+        integrations.assert_not_awaited()
+    else:
+        integrations.assert_awaited_once_with(
+            'uid-1',
+            conversation,
+            idempotency_key='conversation:conversation-1:finalization',
+            require_delivery=True,
+            last_delivery_attempt=False,
+        )
+    if discarded or quiet:
         extracted.assert_not_called()
     else:
         extracted.assert_called_once_with('uid-1', conversation, effect_source=UndeletedConversation('conversation-1'))

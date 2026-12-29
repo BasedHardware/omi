@@ -14,7 +14,7 @@ from database import conversations_v3 as store, conversations_v3_leases as lease
 from database import conversations_v3_processing as writers
 from utils.app_integrations import ExternalIntegrationFanoutError
 from utils.conversations.processing_trigger import ProcessingTrigger
-from utils.conversations.v3 import created, delivery_origin, outline, planner, processing, service
+from utils.conversations.v3 import created, delivery_origin, outline, planner, policy, processing, service
 from utils.conversations.v3.finish_stamp import FINALIZATION_FINISH_OBSERVED_AT, FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 from utils.other.request_deadline import RequestDeadlineExceeded
@@ -73,6 +73,60 @@ def delivery(strict, monkeypatch):
     monkeypatch.setattr(created, 'trigger_external_integrations', trigger)
     monkeypatch.setattr(created, 'enqueue', lambda uid, at=None, **_: wakes.append(at))
     return SimpleNamespace(sent=sent, wakes=wakes, failures=failures)
+
+
+@pytest.mark.parametrize('on_open', [False, True])
+@pytest.mark.parametrize(
+    'fields, quiet, armed',
+    [
+        ({}, True, False),
+        ({'v3_speech_landed_at': None}, False, True),
+        ({'v3_notes_written': True}, False, True),
+        ({'v3_created_delivered_at': AT}, False, False),
+        ({'v3_created_withheld': True}, False, False),
+        ({'backfilled': True}, False, False),
+        ({'processing_tier': 'historical'}, False, False),
+    ],
+)
+def test_first_notes_on_old_words(strict, on_open, fields, quiet, armed):
+    strict.rows[C] = derived(**{'finished_at': AT, 'v3_speech_landed_at': AT, **fields})
+    if on_open:
+        token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+        notes = {'title': 'Plan', 'overview': 'Notes'}
+        result = writers.store_summary('synthetic', 'c', token, 1, notes, AT, firestore_client=strict)
+        assert strict.rows[C]['structured']['overview'] == 'Notes'
+    else:
+        result = settle(strict)
+    saved = strict.rows[C]
+    assert bool(saved.get('v3_quiet_repair')) is quiet
+    assert saved['v3_notes_written'] and saved['tile_state'] == 'done' and not saved['home_hidden']
+    assert result is armed and bool(saved.get('v3_created_pending')) is armed
+    if quiet:
+        if on_open:
+            leases.release('synthetic', 'summary-c', token, firestore_client=strict)
+        assert not settle(strict)
+        assert strict.rows[C]['v3_quiet_repair'] and not strict.rows[C].get('v3_created_pending')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('fresh', [False, True])
+async def test_recovery_of_native_notes_uses_the_newest_source_clock(builder, monkeypatch, fresh):
+    committed, _ = builder
+    prior = _prior(
+        home_hidden=False,
+        v3_notes_written=False,
+        v3_process_pending=True,
+        v3_speech_landed_at=AT,
+        **{policy.NATIVE_MANUAL_NOTES_VISIBILITY: {'finished_at': AT}},
+    )
+    recording = {**source(), 'v3_speech_landed_at': datetime.now(timezone.utc) if fresh else AT}
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {'c': prior}, []))
+    _visible_rebuild(monkeypatch, prior)
+    assert await service.reconcile('u') == 'committed'
+    (saved,) = committed[0][4]
+    assert saved['v3_notes_written'] and not saved['home_hidden']
+    assert bool(saved.get('v3_created_pending')) is fresh
+    assert bool(saved.get('v3_quiet_repair')) is not fresh
 
 
 def test_notes_settle_arms_one_delivery_for_a_visible_completed_row(strict):
@@ -492,7 +546,10 @@ async def test_hidden_window_with_notes_owes_delivery_when_it_first_shows(builde
 @pytest.mark.parametrize(
     'trigger, fields',
     [
-        (ProcessingTrigger.MERGE, {'merge_target_job_id': 'job', 'v3_recording_ids': ['a', 'b']}),
+        (
+            ProcessingTrigger.MERGE,
+            {'merge_target_job_id': 'job', 'v3_recording_ids': ['a', 'b'], 'v3_speech_landed_at': AT},
+        ),
         (ProcessingTrigger.USER_REPROCESS, {'v3_speech_landed_at': AT, 'v3_recording_ids': ['a']}),
     ],
 )

@@ -12,6 +12,7 @@ from database import conversations_v3_processing as writers
 from models.finalization_owner import FinalizationOwnedElsewhere
 from utils.conversations.media_disclosure import PIECE_DELETED
 from utils.conversations.processing_retry import ProcessingNotCompleted
+from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.summary_delivery import present
 from utils.conversations.v3 import Conflict, models, policy
 from utils.conversations.v3.triggers import enqueue
@@ -84,7 +85,10 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
 
     try:
         retry = policy.explicit_retry(row, kwargs.get('trigger'))
-        with leases.keepalive(uid, 'summary-' + conversation.id, token), fence.writer(uid, conversation.id, token):
+        requested = kwargs.get('trigger') == ProcessingTrigger.MERGE or (retry and not kwargs.get('automatic_retry'))
+        with leases.keepalive(uid, 'summary-' + conversation.id, token), fence.writer(
+            uid, conversation.id, token, requested
+        ):
             outcome = writers.begin_processing(uid, row, token, force=retry, backfill_prior=backfill_prior)
             if outcome is not True:
                 # A locked row is owned elsewhere and an exhausted row is already terminal: both are

@@ -356,3 +356,21 @@ async def test_a_backfill_is_not_marked(strict, monkeypatch):  # noqa: F811
     put(strict, synced('old', T0, 1000, READY))
     await reconcile_at(strict, monkeypatch, NOW, derive_run='run')
     assert not finished(strict, 'old').get('v3_quiet_repair')
+
+
+@pytest.mark.parametrize(
+    'waited, quiet', [(DAY - timedelta(seconds=1), False), (DAY, False), (DAY + timedelta(seconds=1), True)]
+)
+def test_first_notes_count_from_words_not_card_creation(waited, quiet):
+    row = {
+        'v3_derived': True,
+        'finished_at': T0,
+        'created_at': NOW,
+        'arrival_at': NOW,
+        'v3_speech_landed_at': READY,
+    }
+    assert bool(quiet_late.first_notes(row, READY + waited)) is quiet
+    assert not quiet_late.first_notes({**row, 'status': 'in_progress'}, NOW)
+    assert not quiet_late.first_notes(
+        row, NOW, [{'v3_speech_landed_at': READY, 'record_audio_partial': {'applied_at': NOW}}]
+    )

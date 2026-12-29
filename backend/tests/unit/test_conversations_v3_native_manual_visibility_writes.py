@@ -1,6 +1,6 @@
 """Native visibility receipts are written atomically with usable notes."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -89,3 +89,26 @@ def test_background_notes_stamp_visibility_before_worker_settle(strict, monkeypa
         (natural_window,) = planner.windows([group([line('r', 0, 15)], native=False)], [[entry(1)]])
         projected = planner.build(UID, natural_window, {'r': source}, saved)
         assert projected['home_hidden_reason'] == 'below_word_minimum'
+
+
+@pytest.mark.parametrize('on_open', [True, False])
+@pytest.mark.parametrize('late_upload', [True, False])
+def test_first_notes_use_the_native_source_already_read_by_the_fence(strict, on_open, late_upload):
+    source, card = rows()
+    source['v3_speech_landed_at'] = datetime.now(timezone.utc) if late_upload else END
+    card.update(status='completed', v3_speech_landed_at=END)
+    strict.rows[RAW] = source
+    cid = card['id']
+    path = (*RAW[:-1], cid)
+    strict.rows[path] = card
+    token = leases.acquire(UID, 'summary-' + cid, firestore_client=strict)
+    if on_open:
+        writers.store_summary(UID, cid, token, 1, {'overview': 'Notes'}, END, firestore_client=strict)
+    else:
+        writers.settle_processing(
+            UID, cid, token, card['sync_content_revision'], END, notes=True, firestore_client=strict
+        )
+    saved = strict.rows[path]
+    assert saved['v3_notes_written']
+    assert bool(saved.get('v3_quiet_repair')) is not late_upload
+    assert bool(saved.get('v3_created_pending')) is late_upload
