@@ -1779,7 +1779,11 @@ async def _plan_projection(
                 if not derive:
                     await effect(partial(enqueue, source='self_transcribing', at=now + timedelta(minutes=1)), uid)
             first_finish = not was_ended or (prior or {}).get('tile_state') == 'transcribing'
-            if ended and not quarantined_row and (first_finish and not waiting or quiet_late.first_owed(row, prior)):
+            if (
+                ended
+                and not quarantined_row
+                and (first_finish and not waiting or quiet_late.first_owed(row, prior) or recovered_native_notes)
+            ):
                 quiet_late.mark(row, prior, recordings, now)
             if ended and not waiting and needs_processing and not quarantined_row:
                 if outline_recovered:
@@ -3076,7 +3080,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         **memory_args,
         **end_request,
     )
-    if notes and row.get('v3_quiet_repair'):  # The settle above armed its memories. A lost wake is redriven.
+    if notes and (row.get('v3_quiet_repair') or policy.flag(result, 'v3_quiet_repair')):
         try:
             enqueue_memory(uid)
         except Exception as error:

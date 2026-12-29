@@ -684,6 +684,12 @@ async def test_delivery_check_labels_are_closed(delivery, delivery_check):
         'app_conversation',
         'app_audio',
         'app_transcript',
+        'app_tool',
+        'app_setup',
+        'mcp_oauth',
+        'mcp_rpc',
+        'mcp_verification',
+        'page_read',
     }
     assert all(set(sample.labels) == {'event_type', 'result'} for sample in samples)
     assert {(sample.labels['event_type'], sample.labels['result']) for sample in samples} == {

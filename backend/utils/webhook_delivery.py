@@ -1,4 +1,4 @@
-"""Account checks for webhook, hosted app and voice prompt delivery."""
+"""Account checks before sending to external apps, webhooks and user-selected URLs."""
 
 import asyncio
 
@@ -27,6 +27,12 @@ _CHECKS = {
         'app_conversation',
         'app_transcript',
         'app_audio',
+        'app_tool',
+        'app_setup',
+        'mcp_oauth',
+        'mcp_rpc',
+        'mcp_verification',
+        'page_read',
     )
 }
 
@@ -39,10 +45,19 @@ class DeliveryCheckUnavailable(RuntimeError):
     """Retry on the delivery schedule without changing endpoint health."""
 
 
+def delivery_check_for_attempt(uid: str, event_type: str):
+    """Check after address resolution, including every connection fallback."""
+
+    async def before_attempt(_last_error: Exception | None) -> None:
+        await check_delivery(uid, event_type=event_type)
+
+    return before_attempt
+
+
 async def check_delivery(uid: str, *, event_type: str, fresh: bool = True) -> None:
     checks = _CHECKS.get(event_type)
     try:
-        # Waiting for a webhook slot can outlast a check. Bound the read inside the slot, just before POST.
+        # Waiting for an outbound slot can outlast a check. Bound the read inside the slot, just before sending.
         async with asyncio.timeout(1):
             blocked = await run_blocking(db_executor, account_deletion_blocks_user_work, uid, fresh=fresh)
     except Exception as exc:
