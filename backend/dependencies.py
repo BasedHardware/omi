@@ -124,7 +124,7 @@ async def get_uid_from_mcp_api_key(
     await _enforce_cutover_access(user_id, request)
     if not directory_routing.routing_off():
         await run_blocking(db_executor, auth_endpoints._resolve_request_plane_or_503, user_id, request=request)
-    await _enforce_ladder_api(user_id, response)
+    await _enforce_ladder_api(user_id, response, request=request)
     await _check_api_key_rate_limit_async(
         prefix="mcp",
         uid=user_id,
@@ -172,7 +172,7 @@ async def get_mcp_api_key_auth(
         await run_blocking(
             db_executor, auth_endpoints._resolve_request_plane_or_503, user_data["user_id"], request=request
         )
-    await _enforce_ladder_api(user_data["user_id"], response)
+    await _enforce_ladder_api(user_data["user_id"], response, request=request)
     # Every REST /v1/mcp/* route authenticates here; the memory gate's MCP marker (config.on_demand_gates).
     feature_activity.note(user_data["user_id"], MCP)
 
@@ -369,7 +369,7 @@ async def get_api_key_auth(
         await run_blocking(
             db_executor, auth_endpoints._resolve_request_plane_or_503, user_data["user_id"], request=request
         )
-    await _enforce_ladder_api(user_data["user_id"], response)
+    await _enforce_ladder_api(user_data["user_id"], response, request=request)
 
     return ApiKeyAuth(
         uid=user_data["user_id"],
@@ -783,13 +783,19 @@ async def get_developer_memory_default_memory_batch_write_context(
     return auth_context
 
 
-async def _enforce_ladder_api(uid: str, response: Response | None) -> None:
+async def _enforce_ladder_api(uid: str, response: Response | None, *, request: Request | None = None) -> None:
     # MCP and developer API traffic is bounded by the daily request count and,
     # once wired, the per-request read limit. It does not draw the monthly
-    # usage budget.
+    # usage budget. Long-poll wait routes re-verify credentials on the same
+    # HTTP request after waking; charge at most one daily request per request.
+    state = getattr(request, 'state', None)
+    if state is not None and getattr(state, '_ladder_daily_cap_uid', None) == uid:
+        return
     daily = None
     if ladder_policy.mcp_daily_caps_enabled():
         daily = await run_blocking(db_executor, enforce_daily_cap, uid)
+    if state is not None:
+        state._ladder_daily_cap_uid = uid
     if daily is not None and response is not None:
         response.headers['X-Omi-Usage-State'] = daily['state']
         response.headers['X-Omi-Usage-Reset-At'] = str(daily['reset_at'])
