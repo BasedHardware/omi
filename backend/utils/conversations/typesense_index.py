@@ -54,7 +54,12 @@ from prometheus_client import Counter
 
 from models.conversation_enums import CategoryEnum
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
-from utils.conversations.index_delete_reason import current_reason, delete_for
+from utils.conversations.index_delete_reason import (
+    IndexDeleteReason,
+    current_reason,
+    delete_for,
+)
+from utils.observability.reasons import ReasonFamily, reason_label
 
 logger = logging.getLogger(__name__)
 
@@ -127,32 +132,23 @@ CONVERSATION_TYPESENSE_INDEX_EVENTS = Counter(
 )
 
 
-_DELETE_REASONS = (
-    "recording",
-    "deleted",
-    "duplicate",
-    "quarantined",
-    "encrypted",
-    "missing",
-    "explicit_delete",
-    "merge",
-    "repair",
-    "unknown",
-)
 _DELETE_RESULTS = ("positive", "zero", "not_found", "unknown", "error")
 CONVERSATION_TYPESENSE_DELETE = Counter(
     "omi_conversation_typesense_delete_total",
     "Conversation search index delete attempts by decision and outcome",
     ["reason", "result"],
 )
-for _reason in _DELETE_REASONS:
+for _reason in IndexDeleteReason:
     for _result in _DELETE_RESULTS:
-        CONVERSATION_TYPESENSE_DELETE.labels(reason=_reason, result=_result).inc(0)
+        CONVERSATION_TYPESENSE_DELETE.labels(
+            reason=reason_label(ReasonFamily.CONVERSATION_TYPESENSE_DELETE, _reason, IndexDeleteReason),
+            result=_result,
+        ).inc(0)
 
 
 def count_delete(reason: object, result: object) -> None:
     CONVERSATION_TYPESENSE_DELETE.labels(
-        reason=reason if isinstance(reason, str) and reason in _DELETE_REASONS else "unknown",
+        reason=reason_label(ReasonFamily.CONVERSATION_TYPESENSE_DELETE, reason, IndexDeleteReason),
         result=result if isinstance(result, str) and result in _DELETE_RESULTS else "unknown",
     ).inc()
 
