@@ -623,11 +623,11 @@ _REJECT_MUTATIONS = {
 @pytest.mark.parametrize('case', sorted(_REJECT_MUTATIONS))
 def test_rejected_flatten_absorb_writes_nothing(world, reads, case):
     _setup_pair(world)
-    if case == 'survivor_overlap':
-        world.add('old', 3, 2)
     before = {}
 
     def change():
+        if case == 'survivor_overlap':
+            world.add('old', 3, 2)
         _REJECT_MUTATIONS[case](world)
         before.update(_rows_without_decision(world))
 
